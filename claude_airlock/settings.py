@@ -329,13 +329,25 @@ def _project_path(path: str) -> str:
     return path
 
 
+def _base_dir(env: Mapping[str, str], name: str, default: str) -> str:
+    """A base directory of the XDG spec as the environment sets it, the
+    default when it is not set or not absolute: the spec has a relative
+    one ignored. Taken as it is, it would lead from the working directory,
+    the project, which a session can write: the config file of the next
+    launch, or the launcher's records."""
+    said = env.get(name, "")
+    return said if os.path.isabs(said) else default
+
+
 def detect_host(env: Mapping[str, str]) -> Host:
     home = env.get("HOME") or str(Path.home())
     return Host(
         home=home,
         project_dir=_project_path(_logical_cwd()),
-        config_home=env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"),
-        state_home=env.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state"),
+        config_home=_base_dir(env, "XDG_CONFIG_HOME", os.path.join(home, ".config")),
+        state_home=_base_dir(
+            env, "XDG_STATE_HOME", os.path.join(home, ".local", "state")
+        ),
     )
 
 
@@ -371,6 +383,8 @@ class Setting:
     # What to mount next to a project is a per-project choice, not a
     # default for every session: not taken from the config file
     config_file: bool = True
+    # For a list of globs of file names: none holds a blank, see _items
+    globs: bool = False
 
     @property
     def variable(self) -> str:
@@ -422,7 +436,12 @@ SETTINGS = (
         Kind.SWITCH,
         "1 lets a session see what Claude Code remembers of other projects",
     ),
-    Setting("SHADOW", Kind.MERGED, "extra file name globs to hide, colon separated"),
+    Setting(
+        "SHADOW",
+        Kind.MERGED,
+        "extra file name globs to hide, colon separated",
+        globs=True,
+    ),
     Setting(
         "PROTECT",
         Kind.MERGED,
@@ -510,6 +529,33 @@ def settings_help() -> str:
     return "\n".join(lines)
 
 
+def _quoted(value: str) -> bool:
+    """Whether a value is in quotes, as a shell would take them off."""
+    return len(value) > 1 and value[0] == value[-1] and value[0] in "\"'"
+
+
+def _items(setting: Setting, said: str) -> tuple[str, ...]:
+    """The items of a list, colon separated, each once and in order. Fatal
+    for one written as a shell would take it, in quotes or with blanks
+    around it, wherever it was set, and for a blank in a glob of names
+    (see Setting.globs): taken as it is, it would name nothing, and what
+    it was to hide would be left open without a word. A glob that is to
+    match a blank in a name has ? for it."""
+    found = [item for item in said.split(":") if item]
+    for item in found:
+        if _quoted(item) or item != item.strip():
+            raise Fatal(
+                f"{setting.variable}: each of its items is taken as it is written,"
+                f" without quotes and without blanks around it: {item}"
+            )
+        if setting.globs and any(character.isspace() for character in item):
+            raise Fatal(
+                f"{setting.variable}: the globs are separated by colons, a blank"
+                f" in a name is matched by ?: {item}"
+            )
+    return tuple(dict.fromkeys(found))
+
+
 def _read_config_file(path: str) -> dict[str, str]:
     """Defaults for the CLAUDE_AIRLOCK_* settings from the user's config
     file: one NAME=value per line, # comments, the value taken literally
@@ -544,8 +590,7 @@ def _read_config_file(path: str) -> dict[str, str]:
             raise Fatal(f"{path}: not a known setting: {line}")
         if name in values:
             raise Fatal(f"{path}: set twice: {name}")
-        quoted = len(value) > 1 and value[0] == value[-1] and value[0] in "\"'"
-        if quoted or value != value.strip():
+        if _quoted(value) or value != value.strip():
             raise Fatal(
                 f"{path}: a value is taken as it is written, without quotes"
                 f" and without blanks around it: {line}"
@@ -581,9 +626,6 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
         # otherwise start a session without its filter, and say nothing
         raise Fatal(f"not a known setting: {', '.join(unknown)}, see {NAME} --help")
 
-    def items(said: str) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(item for item in said.split(":") if item))
-
     def read(setting: Setting) -> Any:
         key, kind = setting.variable, setting.kind
         in_file = file_values.get(key)
@@ -591,9 +633,9 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
         if kind is Kind.NAME:
             return env.get(key, default if in_file is None else in_file)
         if kind is Kind.LIST:
-            return items(env.get(key, in_file or ""))
+            return _items(setting, env.get(key, in_file or ""))
         if kind is Kind.MERGED:
-            return items(f"{in_file or ''}:{env.get(key, '')}")
+            return _items(setting, f"{in_file or ''}:{env.get(key, '')}")
         if kind is Kind.SWITCH:
             default = "1" if default else "0"
         elif isinstance(default, enum.Enum):

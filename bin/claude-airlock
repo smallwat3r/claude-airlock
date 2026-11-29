@@ -83,7 +83,11 @@ def compile_apart() -> None:
     if sys.pycache_prefix is not None:
         return
     home = os.environ.get("HOME") or os.path.expanduser("~")
-    state = os.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    # A relative one is ignored, as the XDG spec has it and the package
+    # does (see _base_dir of settings.py): it would lead from the project
+    state = os.environ.get("XDG_STATE_HOME", "")
+    if not os.path.isabs(state):
+        state = os.path.join(home, ".local", "state")
     kept = os.path.join(state, "claude-airlock", "pycache")
     missing = []
     directory = kept

@@ -8,10 +8,12 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from harness import ROOT, LauncherTest
+from harness import LAUNCHER, ROOT, LauncherTest
 
 from claude_airlock import errors, settings
 
@@ -66,6 +68,49 @@ class SettingsListTest(LauncherTest):
             str(config),
         )
         assert (read.model, read.effort) == ("fable", "")
+
+    def test_an_item_of_a_list_written_as_a_shell_would_take_it_is_refused(
+        self, subtests: pytest.Subtests
+    ):
+        # Taken as it is, it would name nothing, and hide or protect
+        # nothing, without a word: from the environment as from the file
+        missing = str(self.work / "no-config")
+        config = self.work / "config"
+        for name, said in (
+            ("SHADOW", '"*.pem":.npmrc'),
+            ("SHADOW", "*.pem: .npmrc"),
+            ("PROTECT", "'~/kit'"),
+            ("EXTRA_DIRS", "/a:/b "),
+        ):
+            variable = f"CLAUDE_AIRLOCK_{name}"
+            with subtests.test(variable=variable, said=said):
+                with pytest.raises(errors.Fatal, match="without quotes and without"):
+                    settings.load_settings({variable: said}, missing)
+                if name != "EXTRA_DIRS":
+                    config.write_text(f"{variable}={said}\n")
+                    with pytest.raises(errors.Fatal, match="without quotes and"):
+                        settings.load_settings({}, str(config))
+        # A quote or a blank that is part of a name is one
+        read = settings.load_settings(
+            {"CLAUDE_AIRLOCK_SHADOW": "*.pem:it's", "CLAUDE_AIRLOCK_PROTECT": "/a b"},
+            missing,
+        )
+        assert (read.shadow, read.protect) == (("*.pem", "it's"), ("/a b",))
+
+    def test_globs_of_names_separated_by_blanks_are_refused(self):
+        # One glob that matches no name, where two were meant
+        missing = str(self.work / "no-config")
+        with pytest.raises(
+            errors.Fatal, match=r"separated by colons.*: \*\.pem \.npmrc"
+        ):
+            settings.load_settings({"CLAUDE_AIRLOCK_SHADOW": "*.pem .npmrc"}, missing)
+        config = self.work / "config"
+        config.write_text("CLAUDE_AIRLOCK_SHADOW=*.pem\t.npmrc\n")
+        with pytest.raises(errors.Fatal, match="separated by colons"):
+            settings.load_settings({}, str(config))
+        # A blank in a name is matched by ?
+        read = settings.load_settings({"CLAUDE_AIRLOCK_SHADOW": "my?keys.txt"}, missing)
+        assert read.shadow == ("my?keys.txt",)
 
     def test_the_config_file_takes_all_but_the_per_project_ones(self):
         left_out = {s.name for s in settings.SETTINGS} - settings.CONFIG_FILE_SETTINGS
@@ -142,6 +187,61 @@ class SettingsListTest(LauncherTest):
         }
         assert {"CLAUDE_AIRLOCK_PROTECT", "CLAUDE_AIRLOCK_DIRS"} <= given
         assert given - {"CLAUDE_AIRLOCK_SANDBOX"} <= set(NAMED.findall(told))
+
+
+class BaseDirectoryTest(LauncherTest):
+    """The directories of the XDG spec the launcher reads its config from
+    and keeps its records in: as the environment sets them when absolute,
+    the defaults when not, as the spec has it. Taken as they are, relative
+    ones would lead from the project, which a session can write."""
+
+    @pytest.fixture(autouse=True)
+    def in_the_project(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(self.project)
+        monkeypatch.delenv("PWD", raising=False)
+
+    def test_absolute_ones_are_taken(self):
+        elsewhere = self.work / "elsewhere"
+        host = settings.detect_host(
+            {
+                "HOME": str(self.home),
+                "XDG_CONFIG_HOME": str(elsewhere / "config"),
+                "XDG_STATE_HOME": str(elsewhere / "state"),
+            }
+        )
+        assert host.config_home == str(elsewhere / "config")
+        assert host.state_home == str(elsewhere / "state")
+
+    def test_relative_or_empty_ones_are_the_defaults(self, subtests: pytest.Subtests):
+        for said in ("", ".config", "./state", "rel/dir"):
+            with subtests.test(said=said):
+                host = settings.detect_host(
+                    {
+                        "HOME": str(self.home),
+                        "XDG_CONFIG_HOME": said,
+                        "XDG_STATE_HOME": said,
+                    }
+                )
+                assert host.config_home == str(self.home / ".config")
+                assert host.state_home == str(self.home / ".local" / "state")
+
+    def test_the_launcher_compiles_to_its_records_whatever_a_relative_one_says(self):
+        environment = {
+            "HOME": str(self.home),
+            "PATH": os.environ["PATH"],
+            "XDG_STATE_HOME": "state",
+        }
+        result = subprocess.run(
+            [sys.executable, str(LAUNCHER), "--help"],
+            cwd=self.project,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert list((self.state / "pycache").rglob("cli.*.pyc"))
+        assert not (self.project / "state").exists()
 
 
 class WorkingDirectoryTest:

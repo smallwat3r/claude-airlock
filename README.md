@@ -219,10 +219,14 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
   comments go on a line of their own. A leading `~` is your home in the
   settings that take a path.
 - **Mistakes stop the launcher**: a quoted value, an unknown name or one
-  given twice. Taken as written, they would quietly hide or protect
-  nothing.
+  given twice. So does an item of a list in quotes or with blanks around
+  it, in the file or the environment, and a blank inside a glob of
+  `CLAUDE_AIRLOCK_SHADOW`, where `?` matches a blank in a name. Taken as
+  written, they would quietly hide or protect nothing.
 - **Only your config directory is read**, never the project, which a
-  session can write to.
+  session can write to. An `XDG_CONFIG_HOME` that is not an absolute path
+  is ignored, as the XDG spec has it, and so is such an `XDG_STATE_HOME`
+  for where the launcher keeps its records.
 - `CLAUDE_AIRLOCK_EXTRA_DIRS` and `CLAUDE_AIRLOCK_EXTRA_DIRS_RO` are not
   accepted there, as extra directories belong to one project.
 - `CLAUDE_AIRLOCK_SHADOW` and `CLAUDE_AIRLOCK_PROTECT` add up: what the
