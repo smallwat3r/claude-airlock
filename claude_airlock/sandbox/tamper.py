@@ -91,7 +91,7 @@ class HostCheck:
         before = host_exec_fingerprint(
             watched, claude_dir, memory, shared_config, git_configs
         )
-        build = build_fingerprint(watched)
+        build = build_fingerprint(watched, git_configs)
         return cls(
             watched,
             claude_dir,
@@ -159,7 +159,8 @@ class HostCheck:
             self.shared_config,
         )
         if self.build is not None:
-            report_build_changes(self.build, build_fingerprint(self.watched), unchecked)
+            build = build_fingerprint(self.watched, self.git_configs)
+            report_build_changes(self.build, build, unchecked)
         if self.projects_taken:
             planted = planted_projects(
                 self.projects, self.own_projects, self.claude_dir

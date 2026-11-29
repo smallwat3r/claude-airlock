@@ -353,7 +353,12 @@ have to stay writable for git and claude to work, so they are checked
 rather than locked: the launcher warns when a session changed one.
 
 - In the project and every extra directory, for git: `.git/config` with
-  the files it includes, and the git hooks. Also those of the directory
+  the files it includes, and the git hooks, in `.git/hooks` and where
+  its `core.hooksPath` or yours has git take them from. When that is the
+  top of the working tree (`core.hooksPath = .`) or of an extra
+  directory, the files there named as git's hooks are watched
+  (`pre-commit` and the others of githooks(5)), not the rest of the
+  project. Also those of the directory
   that `.git/commondir` points git to instead of its own, and of each
   working tree made from it (`git worktree add`), whose own `commondir`
   can point elsewhere too.
@@ -374,7 +379,15 @@ rather than locked: the launcher warns when a session changed one.
   the files they include, where a session could write one: it is, or
   leads to, a file of the project or of an extra directory, as dotfiles
   kept in a repository often are. Git on the host runs what it says
-  (`core.fsmonitor`, an alias) wherever it is run.
+  (`core.fsmonitor`, an alias) wherever it is run. And the hooks its
+  `core.hooksPath` names, of it or of the files it includes, where that
+  is in the project or an extra directory, or is one: git on the host
+  runs them on a commit in every repository. A path that starts with
+  `~/` is in your home, and a relative one is that directory of each
+  repository the check finds, at the top and below it, as git takes it
+  from the top of the working tree it commits in. Where several configs
+  set one, git takes the last it reads, a repository's own over yours,
+  and all of them are watched.
 
 Listed apart, to read before you build, test or commit there:
 

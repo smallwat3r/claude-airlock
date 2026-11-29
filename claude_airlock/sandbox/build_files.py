@@ -30,6 +30,7 @@ from .fingerprint import (
     claude_files,
     git_dir_files,
     repository_files,
+    user_hooks_paths,
 )
 
 
@@ -119,21 +120,26 @@ PACKAGE_FILES = tuple("__init__" + ending for ending in MODULE_ENDINGS)
 COMPILED = "__pycache__"
 
 
-def build_fingerprint(directories: list[str]) -> dict[str, str]:
+def build_fingerprint(
+    directories: list[str], git_configs: Sequence[str] = ()
+) -> dict[str, str]:
     """Hashes, by path, of what a session can write that the tools of a
     project run on the host, see BUILD_FILES, anywhere in the mounted
     directories. With what the check of host_exec_fingerprint watches at
     the top of each, found below it: the instructions and settings Claude
     follows in a directory it works in, and the config and hooks of a
-    repository that is there, or that a session planted there. Those
-    trees and git directories within one Look, see _build_files."""
+    repository that is there, or that a session planted there, those a
+    relative core.hooksPath of the user's own git configs (git_configs)
+    names in it too, see user_hooks_paths. Those trees and git
+    directories within one Look, see _build_files."""
     fingerprint: dict[str, str] = {}
     watched: list[str] = []
     # First, should there be more files than are hashed
     watched += _launcher_files(directories, fingerprint)
     look = Look.of_a_fingerprint()
+    user_hooks = user_hooks_paths(git_configs, look)
     for root in directories:
-        watched += _build_files(root, fingerprint, directories, look)
+        watched += _build_files(root, fingerprint, directories, look, user_hooks)
     hash_files(watched[:MOST_BUILD_FILES], fingerprint)
     if len(watched) > MOST_BUILD_FILES:
         fingerprint[f"more than {MOST_BUILD_FILES} such files, the rest"] = UNWATCHED
@@ -142,12 +148,18 @@ def build_fingerprint(directories: list[str]) -> dict[str, str]:
 
 
 def _build_files(
-    root: str, fingerprint: dict[str, str], within: Sequence[str], look: Look
+    root: str,
+    fingerprint: dict[str, str],
+    within: Sequence[str],
+    look: Look,
+    user_hooks: Sequence[str],
 ) -> list[str]:
     """The files of one mounted directory that build_fingerprint hashes,
-    the git configs it finds on the way hashed as those are. Through a
-    link into a directory within, see tree_files, the trees and the git
-    directories no more than the look can take."""
+    the git configs it finds on the way hashed as those are, and in each
+    repository the hooks of the user's own core.hooksPath (user_hooks),
+    see git_dir_files. Through a link into a directory within, see
+    tree_files, the trees and the git directories no more than the look
+    can take."""
     watched: list[str] = []
     closed: list[str] = []
 
@@ -164,13 +176,17 @@ def _build_files(
             break
         names = {*subdirs, *files}
         if directory != root:
-            watched += _below_the_top(directory, names, fingerprint, within, look)
+            watched += _below_the_top(
+                directory, names, fingerprint, within, look, user_hooks
+            )
         if _named(files, _HEAD):
             # A git directory by what it holds, without a .git to say so:
             # git takes it for one from there on down, with what a session
             # left in it (core.fsmonitor runs a command on git status). At
             # the top too, where only the .git of the project is looked for.
-            watched += git_dir_files(directory, directory, fingerprint, within, look)
+            watched += git_dir_files(
+                directory, directory, fingerprint, within, look, user_hooks
+            )
         watched += _build_files_in(directory, names, subdirs, fingerprint, within, look)
         # In the order of their names: where there are more files than
         # are watched, the same ones fall past the count at the start and
@@ -197,13 +213,15 @@ def _below_the_top(
     fingerprint: dict[str, str],
     within: Sequence[str],
     look: Look,
+    user_hooks: Sequence[str],
 ) -> list[str]:
     """What is watched of a directory below the top of a project for
     git's and Claude's sake, as host_exec_fingerprint does of the top:
     the files to hash, the git configs hashed as those are. Of its
     repository as much as of the one at the top, see repository_files: a
     project can be a directory of clones, each with its submodules and
-    the hooks of a hook manager."""
+    the hooks of a hook manager, or of the user's own core.hooksPath
+    (user_hooks)."""
     watched: list[str] = []
     if _named(names, CLAUDE_MARKS):
         watched += claude_files(
@@ -216,7 +234,7 @@ def _below_the_top(
             look,
         )
     if _named(names, _GIT):
-        watched += repository_files(directory, fingerprint, within, look)
+        watched += repository_files(directory, fingerprint, within, look, user_hooks)
     return watched
 
 

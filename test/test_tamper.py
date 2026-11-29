@@ -195,6 +195,72 @@ class TamperingTest(LauncherTest):
         result = self.launch(session=f"{planted} >> gitconfig")
         assert f"  {xdg / 'config'}\n" in result.stderr
 
+    def test_the_hooks_the_users_git_config_names_in_the_project_are_reported(
+        self, subtests: pytest.Subtests
+    ):
+        # Kept with dotfiles that are the project: git on the host runs
+        # them on the next commit, in every repository
+        (self.project / "git" / "hooks").mkdir(parents=True)
+        home_config = self.home / ".gitconfig"
+        xdg_config = self.home / ".config" / "git" / "config"
+        xdg_config.parent.mkdir(parents=True)
+        for config, hooks, hook in (
+            (home_config, f"{self.project}/git/hooks", "git/hooks/pre-commit"),
+            (xdg_config, "~/proj/git/hooks", "git/hooks/post-merge"),
+            # The top of the project itself
+            (home_config, "~/proj", "pre-push"),
+        ):
+            with subtests.test(hooks=hooks):
+                for each in (home_config, xdg_config):
+                    each.write_text("")
+                config.write_text(f"[core]\n\thooksPath = {hooks}\n")
+                result = self.launch(session=f"echo x > {hook}")
+                assert self.REPORT in result.stderr
+                assert f"  {self.project}/{hook}\n" in result.stderr
+
+    def test_a_relative_hooks_path_of_the_users_is_watched_in_every_repository(
+        self,
+    ):
+        # Git takes it from the top of each repository it commits in, of
+        # the project and of one below its top alike
+        (self.home / ".gitconfig").write_text("[core]\n\thooksPath = .githooks\n")
+        (self.project / "vendor" / "lib" / ".git").mkdir(parents=True)
+        result = self.launch(
+            session="mkdir -p .githooks vendor/lib/.githooks;"
+            " echo x > .githooks/pre-commit; echo x > vendor/lib/.githooks/pre-commit"
+        )
+        assert self.REPORT in result.stderr
+        assert BuildFilesTest.REPORT in result.stderr
+        for changed in (".githooks/pre-commit", "vendor/lib/.githooks/pre-commit"):
+            assert f"  {self.project}/{changed}\n" in result.stderr
+        # A repository's own takes its place in git, both are watched all
+        # the same: what has git take one or the other can hold in one
+        # place and not in another
+        (self.project / ".git" / "config").write_text("[core]\n\thooksPath = .husky\n")
+        (self.project / ".husky").mkdir()
+        (self.project / ".husky" / "pre-commit").write_text("x\n")
+        configs = git_config.home_git_configs(self.host)
+        fingerprint = watched.host_exec_fingerprint(
+            [str(self.project)], git_configs=configs
+        )
+        for hook in (".husky/pre-commit", ".githooks/pre-commit"):
+            assert str(self.project / hook) in fingerprint
+
+    def test_hooks_paths_past_what_is_watched_hold_no_check(self):
+        # A session can write any number of them into a config that every
+        # repository reads, kept with dotfiles in the project
+        kept = self.project / "gitconfig"
+        values = "".join(f"\thooksPath = h{n}\n" for n in range(300))
+        kept.write_text("[core]\n" + values)
+        (self.home / ".gitconfig").symlink_to(kept)
+        configs = git_config.home_git_configs(self.host)
+        with unittest.mock.patch.object(bounded, "MOST_WATCHED", 50):
+            fingerprint = watched.host_exec_fingerprint(
+                [str(self.project)], git_configs=configs
+            )
+        rest = "more than 50 files and git directories, the rest"
+        assert fingerprint[rest] == bounded.UNWATCHED
+
     @pytest.mark.skipif(os.geteuid() == 0, reason="root looks into what is closed")
     def test_a_directory_closed_to_the_check_is_reported(self, cleanup):
         (self.project / "src").mkdir()
@@ -291,6 +357,29 @@ class TamperingTest(LauncherTest):
         (self.project / ".husky").mkdir()
         result = self.launch(session="echo x > .husky/pre-commit")
         assert f"  {self.project}/.husky/pre-commit\n" in result.stderr
+
+    def test_a_hook_where_git_was_told_the_top_of_the_project_is_reported(
+        self, subtests: pytest.Subtests
+    ):
+        # By the repository's own config and by the user's. Not the rest
+        # of the project, which every ordinary edit changes.
+        (self.project / "main.go").write_text("package main\n")
+        own = self.project / ".git" / "config"
+        own.write_text("[core]\n\thooksPath = .\n")
+        assert watched.moved_hooks_dirs(str(self.project)) == [str(self.project)]
+        for config, hook in (
+            (own, "pre-commit"),
+            (self.home / ".gitconfig", "pre-push"),
+        ):
+            with subtests.test(config=str(config)):
+                own.write_text("[core]\n\tbare = false\n")
+                config.write_text("[core]\n\thooksPath = .\n")
+                result = self.launch(session="echo code >> main.go")
+                assert self.REPORT not in result.stderr
+                result = self.launch(session=f"echo code >> main.go; echo x > {hook}")
+                assert self.REPORT in result.stderr
+                assert f"  {self.project}/{hook}\n" in result.stderr
+                assert "main.go" not in result.stderr
 
     def test_a_hook_where_a_config_of_this_repository_alone_says_is_reported(self):
         # Included on a condition of where the repository is, which git

@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import islice
 
 from ..files import (
@@ -22,7 +22,7 @@ from ..files import (
     read_plain,
     settings_object,
 )
-from ..paths import is_under
+from ..paths import is_under, is_within
 from ..settings import CLAUDE_TREES, CONFIG_FILES, CONFIG_TREES
 from .bounded import (
     MOST_STAMPED_FILES,
@@ -139,6 +139,22 @@ BRANCH_TARGETS = (b"remote", b"pushremote")
 # than this, it is a session's to write.
 COMMON_DIR = "commondir"
 COMMON_DIR_BYTES = 4096
+# The entry of a git config that has git take the hooks from another
+# directory than the hooks of the git directory, as git lists it
+HOOKS_PATH = b"core.hookspath"
+# The files git runs as hooks, by their names, as githooks(5) has them. Of
+# a directory of hooks that is the top of a working tree or of a mounted
+# directory, these alone are watched, see _hooks_files.
+HOOK_NAMES = (
+    *("applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit"),
+    *("pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit"),
+    *("pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive"),
+    *("update", "proc-receive", "post-receive", "post-update"),
+    *("reference-transaction", "push-to-checkout", "pre-auto-gc"),
+    *("post-rewrite", "sendemail-validate", "fsmonitor-watchman"),
+    *("p4-changelist", "p4-prepare-changelist", "p4-post-changelist"),
+    *("p4-pre-submit", "post-index-change"),
+)
 # The settings of Claude Code that it runs as a command, as it does a
 # hook's: what gives it a key for the API, renews a login to a cloud and
 # makes the headers of what it reports
@@ -332,13 +348,18 @@ def git_files(
 
 
 def repository_files(
-    directory: str, fingerprint: dict[str, str], within: Sequence[str], look: Look
+    directory: str,
+    fingerprint: dict[str, str],
+    within: Sequence[str],
+    look: Look,
+    user_hooks: Sequence[str] = (),
 ) -> list[str]:
     """What is watched of the repository of a directory, its .git, at the
     top of a project or below it, see git_dir_files. A .git that is a
     file, in a working tree or a submodule, is where its directory is."""
     git_dir = os.path.join(directory, ".git")
-    return [git_dir, *git_dir_files(git_dir, directory, fingerprint, within, look)]
+    found = git_dir_files(git_dir, directory, fingerprint, within, look, user_hooks)
+    return [git_dir, *found]
 
 
 def git_dir_files(
@@ -347,24 +368,58 @@ def git_dir_files(
     fingerprint: dict[str, str],
     within: Sequence[str],
     look: Look,
+    user_hooks: Sequence[str] = (),
 ) -> list[str]:
     """What is watched of a git directory: the files to hash, the git
     configs hashed as those are. Its config and hooks, those of its
     submodules, and those of the directory its core.hooksPath names, a
-    relative one from top. Top is the working tree of a .git, and the git
-    directory itself for one git takes for its own by what it holds, as
-    for a bare repository. No more than the look can take, see Look: the
-    bounds of each multiply, a session can make each submodule a
-    repository of working trees with hooks."""
+    relative one from top. With those that a relative core.hooksPath of
+    the user's own git configs names from top (user_hooks, see
+    user_hooks_paths): git takes such a one from the top of every
+    repository. Top is the working tree of a .git, and the git directory
+    itself for one git takes for its own by what it holds, as for a bare
+    repository: where git runs the hooks. No more than the look can
+    take, see Look: the bounds of each multiply, a session can make each
+    submodule a repository of working trees with hooks."""
     modules = module_git_dirs(os.path.join(git_dir, "modules"), look)
     watched: list[str] = []
     for each in (git_dir, *modules.into(fingerprint)):
         watched += git_files(each, fingerprint, within, look)
-    for source in git_sources(git_dir):
-        for moved in moved_hooks_dirs(top, source, within, look):
-            hooks = tree_files(moved, within=within, look=look)
-            watched += hooks.into(fingerprint)
+    moved = [
+        hooks
+        for source in git_sources(git_dir)
+        for hooks in moved_hooks_dirs(top, source, within, look)
+    ]
+    relative = [value for value in user_hooks if not os.path.isabs(value)]
+    tops = (top, *within)
+    moved += _hooks_dirs(top, relative, tops, look)
+    for hooks in dict.fromkeys(moved):
+        watched += _hooks_files(hooks, tops, within, fingerprint, look)
     return watched
+
+
+def _hooks_files(
+    hooks: str,
+    tops: Sequence[str],
+    within: Sequence[str],
+    fingerprint: dict[str, str],
+    look: Look,
+) -> list[str]:
+    """What is watched of a directory git takes the hooks from: all of
+    it, through a link into a directory within (see tree_files), as a
+    hook can run what is next to it (the helpers of husky). But of one
+    that is one of the tops, of a working tree or of a mounted directory,
+    the files git runs as hooks alone, by their names (see HOOK_NAMES),
+    and the directory itself, should it be a link: the rest is the
+    project, which every ordinary edit changes, and a check that names
+    all of it is one nobody reads. By the names git looks for: where case
+    does not tell names apart (macOS), what is found by one is the file
+    git runs, whatever its case."""
+    real = os.path.realpath(hooks)
+    if not any(real == os.path.realpath(top) for top in tops):
+        return tree_files(hooks, within=within, look=look).into(fingerprint)
+    named = (os.path.join(hooks, name) for name in HOOK_NAMES)
+    return [hooks, *(path for path in named if os.path.lexists(path))]
 
 
 def _config_values(config: str, name: bytes, look: Look, home: str = "") -> list[str]:
@@ -388,25 +443,60 @@ def moved_hooks_dirs(
 ) -> list[str]:
     """The directories core.hooksPath has git take its hooks from in place
     of .git/hooks (husky and the like), when they are in the project, or
-    in a directory within, those a session was given: one elsewhere is
-    out of a session's reach. By the config of the project's git
-    directory, or of the one given, and what it includes, where a
-    project keeps such a setting as often as in the config itself. Of
-    what is included on a condition, whether it holds or not (see
-    _config_values): it can hold in one place and not in another, and
-    more is watched then, not less. What git lists of the configs is had
-    from the look, see git_listing of git_config.py."""
+    in a directory within, those a session was given, or are the top of
+    one: one elsewhere is out of a session's reach. By the config of the
+    project's git directory, or of the one given, and what it includes,
+    where a project keeps such a setting as often as in the config
+    itself. Of what is included on a condition, whether it holds or not
+    (see _config_values): it can hold in one place and not in another,
+    and more is watched then, not less. What git lists of the configs is
+    had from the look, see git_listing of git_config.py. Each as git
+    takes it, see _hooks_dirs."""
     git_dir = git_dir or os.path.join(directory, ".git")
-    roots = [os.path.realpath(root) for root in (directory, *within)]
-    found = []
-    home = os.path.expanduser("~")
+    look = look or Look()
     config = os.path.join(git_dir, "config")
-    for value in _config_values(config, b"core.hookspath", look or Look()):
-        path = os.path.normpath(os.path.join(directory, expand_home(value, home)))
-        hooks = os.path.realpath(path)
-        if any(is_under(hooks, root) for root in roots) and path not in found:
-            found.append(path)
-    return found
+    values = _config_values(config, HOOKS_PATH, look)
+    return _hooks_dirs(directory, values, (directory, *within), look)
+
+
+def _hooks_dirs(
+    top: str, values: Iterable[str], within: Sequence[str], look: Look
+) -> list[str]:
+    """The directories some values of core.hooksPath name, as git takes
+    them: a leading ~ as a home (see os.path.expanduser), and a relative
+    one from top, where git runs the hooks. Each once, and only those
+    that lead into one of the directories within, or to one: one
+    elsewhere is out of a session's reach. Each value is one of what the
+    look may still take, a session can write any number of them, in a
+    config every repository reads."""
+    roots = [os.path.realpath(root) for root in within]
+    found: dict[str, None] = {}
+    for value in dict.fromkeys(values):
+        if not look.take():
+            break
+        path = os.path.normpath(os.path.join(top, os.path.expanduser(value)))
+        if any(is_within(os.path.realpath(path), root) for root in roots):
+            found[path] = None
+    return list(found)
+
+
+def user_hooks_paths(configs: Sequence[str], look: Look) -> list[str]:
+    """What core.hooksPath is in the user's own git configs, and in what
+    they include, whatever the condition (see _config_values), each once
+    and with a leading ~ as a home. Git takes such a one in every
+    repository on the host, a relative one from the top of each (see
+    git_dir_files), and the last of them it reads: ~/.gitconfig after
+    the one of ~/.config/git, and a repository's own config after both.
+    All of them are watched all the same, as those of a repository's own
+    configs are: which is the last read depends on conditions that hold
+    in one place and not in another, and more is watched then, not
+    less."""
+    values = (
+        os.path.expanduser(value)
+        for config in configs
+        for value in _config_values(config, HOOKS_PATH, look)
+    )
+    return list(dict.fromkeys(values))
 
 
 def commands_in(value: object) -> Iterator[str]:
@@ -565,6 +655,27 @@ def _home_git_configs(
                 fingerprint[path] = stamp
 
 
+def _user_hooks_files(
+    user_hooks: Sequence[str],
+    directories: Sequence[str],
+    fingerprint: dict[str, str],
+    look: Look,
+) -> list[str]:
+    """What is watched of the hooks the user's own git configs name by a
+    whole path (see user_hooks_paths), where a session could write them:
+    the directory leads into one it was given, or to one, as hooks kept
+    with dotfiles in a repository do. Git on the host takes its hooks
+    from there in every repository, of the project or not. As of a
+    repository, see _hooks_files. A relative one is of each repository,
+    see git_dir_files."""
+    whole = [value for value in user_hooks if os.path.isabs(value)]
+    watched: list[str] = []
+    # Git takes a whole path from no top, the root will do
+    for hooks in _hooks_dirs(os.sep, whole, directories, look):
+        watched += _hooks_files(hooks, directories, directories, fingerprint, look)
+    return watched
+
+
 def host_exec_fingerprint(
     directories: list[str],
     claude_dir: str = "",
@@ -585,16 +696,21 @@ def host_exec_fingerprint(
     directories, which is said apart (see _report_memory), and what
     steers the sessions of the config the sandboxed sessions share,
     which is too (see _report_shared_config). And the user's own git
-    configs, see _home_git_configs. Not seen: a CLAUDE.md below the top
+    configs, see _home_git_configs, with the hooks their core.hooksPath
+    names, see _user_hooks_files, and a relative one in each mounted
+    directory, see git_dir_files. Not seen: a CLAUDE.md below the top
     of a project, and what a script goes on to run. The git directories
     and the trees of all of it together are looked at within one Look:
     the plugins and the memory directories, bounded on their own, apart."""
     fingerprint: dict[str, str] = {}
     look = Look.of_a_fingerprint()
     _home_git_configs(git_configs, directories, fingerprint, look)
-    watched = []
+    user_hooks = user_hooks_paths(git_configs, look)
+    watched = _user_hooks_files(user_hooks, directories, fingerprint, look)
     for directory in directories:
-        watched += repository_files(directory, fingerprint, directories, look)
+        watched += repository_files(
+            directory, fingerprint, directories, look, user_hooks
+        )
         watched += claude_files(
             directory,
             PROJECT_FILES,
