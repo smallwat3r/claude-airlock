@@ -23,7 +23,7 @@ from .mounts import (
     refuse_withheld_dirs,
     writable_dirs,
 )
-from .withheld import HostMounts, Written
+from .withheld import HostMounts, Written, untold
 
 # What a file is to the system, whatever it is named and whatever leads to
 # it: the device it is on and its number there
@@ -148,6 +148,17 @@ def _led_into(files: Iterable[str], written: Written) -> list[_Led]:
     return led
 
 
+def _refuse_untold(path: str) -> None:
+    """Fatal for a path of the host mounted through HostMounts whose way
+    cannot be told to its end now, through a directory closed to the
+    launcher for one, see untold: a session that runs meanwhile can close
+    one it writes, for docker to follow a link it left there, which
+    nothing below would see."""
+    said = untold(path)
+    if said:
+        raise Fatal(f"refusing to mount {flat(path)}: {said}")
+
+
 @dataclass(frozen=True)
 class Placed:
     """What a session's mounts go from and to of the directories it is
@@ -155,9 +166,10 @@ class Placed:
     those directories by what it leads to, and each path below one, the
     directories held in place, the paths protected, the files hidden and
     the directories covered (see _Below). The paths of the host mounted
-    through HostMounts that lead into a directory a session can write,
-    by where they lead (see _led_into). With what refuse_withheld_dirs
-    asks of the directories again."""
+    through HostMounts (sources), each with what is hidden or held in
+    place below it, and of those the ones that lead into a directory a
+    session can write by where they lead (see _led_into). With what
+    refuse_withheld_dirs asks of the directories again."""
 
     host: Host
     dirs: tuple[ExtraDir, ...]
@@ -165,6 +177,7 @@ class Placed:
     roots: tuple[tuple[str, Identity], ...]
     below: tuple[_Below, ...]
     led: tuple[_Led, ...]
+    sources: tuple[str, ...] = ()
 
     @classmethod
     def of(
@@ -178,9 +191,10 @@ class Placed:
     ) -> Placed:
         """Where the mounts of protect_args and hidden.args go, and the
         directories they are in, as they are now, and where the paths of
-        the host mounted through from_host lead. Fatal for a path below
-        one of those directories that goes through a link, see
-        _Below.of."""
+        the host mounted through from_host lead, with what is hidden or
+        held in place below each. Fatal for a path below one of those
+        directories, or below a path mounted through from_host, that goes
+        through a link, see _Below.of."""
         roots = mounted_dirs(dirs, host)
         points = mount_points(inside, host, dirs, hidden)
         paths = (*points.held, *points.protected, *hidden.files, *hidden.covered)
@@ -189,6 +203,9 @@ class Placed:
             for path in dict.fromkeys(paths)
             if (root := nearest(path, roots, within=is_within)) is not None
         ]
+        sources = from_host.sources if from_host else []
+        under = from_host.placed_under if from_host else []
+        below += [_Below.of(source, path) for source, path in dict.fromkeys(under)]
         written = Written.of([*writable_dirs(dirs, host), *written_before])
         return cls(
             host,
@@ -196,7 +213,8 @@ class Placed:
             tuple(written_before),
             tuple((root, _root_identity(root)) for root in roots),
             tuple(below),
-            tuple(_led_into(from_host.sources if from_host else (), written)),
+            tuple(_led_into(sources, written)),
+            tuple(dict.fromkeys(sources)),
         )
 
     def refuse_moved(self) -> None:
@@ -208,16 +226,21 @@ class Placed:
         directory was. So each directory mounted is asked again what
         refuse_withheld_dirs asks of it, and has to lead to what it did,
         and no part of a path below one may be a link now, or another
-        than it was. The same of a path of the host that leads into such
-        a directory, which has to lead where it did: a session can swap
-        it there for a link to a key, or to the home, for docker to mount
-        that in its place. For right before docker run: docker resolves each path
-        itself once it has them, so a moment is left in which one can
-        still be moved, this keeps it to that."""
+        than it was. The same of a path of the host mounted through
+        HostMounts, whose way has to be told to its end still, see
+        _refuse_untold, and below which what is hidden or held in place
+        has to be as it was. One that leads into such a directory has to
+        lead where it did: a session can swap it there for a link to a
+        key, or to the home, for docker to mount that in its place. For
+        right before docker run: docker resolves each path itself once it
+        has them, so a moment is left in which one can still be moved,
+        this keeps it to that."""
         refuse_withheld_dirs(list(self.dirs), self.host, self.written_before)
         for root, was in self.roots:
             if _root_identity(root) != was:
                 raise _moved(root, "it is another directory than was checked")
+        for source in self.sources:
+            _refuse_untold(source)
         for led in self.led:
             if os.path.realpath(led.path) != led.below.path:
                 raise _moved(led.path, "it leads elsewhere than was planned")

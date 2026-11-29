@@ -805,6 +805,163 @@ class HomeTest(LauncherTest):
         under = f":{self.CLAUDE}/plugins/"
         assert not [flag for flag in result.flags if under in flag]
 
+    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    def test_a_part_through_a_directory_closed_to_the_launcher_is_not_mounted(self):
+        # The session pointed what is in the repository at a key, at the
+        # home, and closed the repository: the launcher could not see the
+        # links, docker would follow them as root
+        dotfiles = self.dotfiles_given("CLAUDE.md", "skills")
+        key = self.home / ".aws" / "credentials"
+        key.parent.mkdir()
+        key.write_text("aws_secret_access_key=x\n")
+        for name, leads_to in (("CLAUDE.md", key), ("skills", self.home)):
+            moved = dotfiles / name
+            moved.rename(dotfiles / f"old-{name}")
+            moved.symlink_to(leads_to)
+        dotfiles.chmod(0)
+        self.cleanup.callback(dotfiles.chmod, 0o700)
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        file = self.state / "history" / "stand-ins" / "CLAUDE.md"
+        empty = self.state / "history" / "empty"
+        for name, stand_in in (("CLAUDE.md", file), ("skills", empty)):
+            target = f"{self.CLAUDE}/{name}"
+            assert self.mounted_at(result.flags, target) == [
+                f"--volume={stand_in}:{target}:ro,z"
+            ]
+            assert (
+                f"{self.home / '.claude' / name} is not mounted, the session has an"
+                f" empty one: it goes through {dotfiles}, which the launcher cannot"
+                " look into, a session may have made it so: make it yours to read"
+                " again (chmod u+rx)"
+            ) in result.stderr
+
+    def test_files_of_secrets_in_a_part_are_hidden_where_it_is_mounted(self):
+        # Searched as the project is: a skill and a plugin's data, each
+        # with what holds a key
+        claude = self.home / ".claude"
+        deploy = claude / "skills" / "deploy"
+        deploy.mkdir()
+        (deploy / ".env").write_text("TOKEN=x\n")
+        (deploy / ".env.example").write_text("TOKEN=\n")
+        (deploy / "key.pem").write_text("a key\n")
+        # And of a link named as one, what it leads to
+        (deploy / "notes.md").write_text("TOKEN=x\n")
+        (deploy / ".netrc").symlink_to("notes.md")
+        for pruned in ("node_modules", ".git"):
+            (deploy / pruned).mkdir()
+            (deploy / pruned / ".env").touch()
+        data = claude / "plugins" / "data" / "mail"
+        data.mkdir(parents=True)
+        (data / ".env").write_text("API_KEY=x\n")
+        closed = claude / "agents" / "closed"
+        if os.getuid() != 0:
+            closed.mkdir()
+            closed.chmod(0)
+            self.cleanup.callback(closed.chmod, 0o700)
+        result = self.launch(CLAUDE_AIRLOCK_SHADOW="*.pem")
+        assert result.status == 0, result.stderr
+        skill = f"{self.CLAUDE}/skills/deploy"
+        for name in (".env", "key.pem", "notes.md"):
+            assert f"--volume=/dev/null:{skill}/{name}:ro" in result.flags
+        for name in (".env.example", ".netrc", "node_modules/.env", ".git/.env"):
+            assert not [f for f in result.flags if f":{skill}/{name}:" in f], name
+        plugin = f"{self.CLAUDE}/plugins/data/mail/.env"
+        assert f"--volume=/dev/null:{plugin}:ro" in result.flags
+        # Where a session writes, what is above it is held in place, as in
+        # the project: moved under node_modules, it would be read at the
+        # next launch. In what is read-only, nothing is.
+        for inner in ("data", "data/mail"):
+            held = f"--volume={claude}/plugins/{inner}:{self.CLAUDE}/plugins/{inner}:z"
+            assert held in result.flags
+        assert f"--volume={deploy}:{skill}:z" not in result.flags
+        if os.getuid() != 0:
+            empty = self.state / "history" / "empty"
+            assert f"--volume={empty}:{self.CLAUDE}/agents/closed:ro,z" in result.flags
+            assert f"  {closed}\n" in result.stderr
+
+    def test_what_is_hidden_in_a_directory_a_part_holds_is_hidden_through_it(self):
+        # The skills kept in a repository of dotfiles, one of them the
+        # project, another mounted next to it from where the search of
+        # the skills does not go (node_modules): what is hidden in each
+        # is hidden at its place through ~/.claude too
+        kept = self.home / "dotfiles" / "skills"
+        own = kept / "myskill"
+        vendored = kept / "node_modules" / "vendored"
+        for directory in (own, vendored):
+            directory.mkdir(parents=True)
+            (directory / ".env").write_text("TOKEN=x\n")
+        skills = self.home / ".claude" / "skills"
+        skills.rmdir()
+        skills.symlink_to(kept)
+        result = self.launch("--add-dir", str(vendored), cwd=own)
+        assert result.status == 0, result.stderr
+        for directory in (own, vendored):
+            assert f"--volume=/dev/null:{directory / '.env'}:ro" in result.flags
+            inner = f"{self.CLAUDE}/skills/{directory.relative_to(kept)}/.env"
+            assert f"--volume=/dev/null:{inner}:ro" in result.flags
+
+    def test_a_part_with_a_link_to_what_a_session_reads_unhidden_is_not_mounted(
+        self,
+    ):
+        # A file of secrets of a skill, kept in the project under a name
+        # that says nothing: hidden through ~/.claude, it would be read
+        # in the project
+        secret = self.project / "deploy.cfg"
+        secret.write_text("TOKEN=x\n")
+        skills = self.home / ".claude" / "skills"
+        (skills / "deploy").mkdir()
+        (skills / "deploy" / ".env").symlink_to(secret)
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        empty = self.state / "history" / "empty"
+        target = f"{self.CLAUDE}/skills"
+        assert self.mounted_at(result.flags, target) == [
+            f"--volume={empty}:{target}:ro,z"
+        ]
+        assert (
+            f"{skills} is not mounted, the session has an empty one: a link in it"
+            f" named as a file of secrets leads to {secret}, which is not hidden"
+            " from a session"
+        ) in result.stderr
+        # Named as one, it is hidden in the project, and so through the link
+        named = self.project / ".env.deploy"
+        secret.rename(named)
+        (skills / "deploy" / ".env").unlink()
+        (skills / "deploy" / ".env").symlink_to(named)
+        (self.work / "log").unlink()
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        assert self.mounted_at(result.flags, target) == [
+            f"--volume={skills}:{target}:ro,z"
+        ]
+        assert f"--volume=/dev/null:{named}:ro" in result.flags
+
+    def test_nothing_is_hidden_in_the_transcripts_the_history_covers(self):
+        # A session of another project left a file of secrets among its
+        # transcripts, which are covered: docker could not make a place
+        # to hide it in what is covered, and the session would not start.
+        # The project's own are searched as any part is.
+        other = self.home / ".claude" / "projects" / "-home-other"
+        other.mkdir(parents=True)
+        (other / ".env").write_text("TOKEN=x\n")
+        (self.transcripts / "memory").mkdir(parents=True)
+        (self.transcripts / "memory" / ".env").write_text("TOKEN=x\n")
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        projects = f"{self.CLAUDE}/projects"
+        empty = self.state / "history" / "empty"
+        assert f"--volume={empty}:{projects}/-home-other:ro,z" in result.flags
+        assert not [f for f in result.flags if f":{projects}/-home-other/" in f]
+        own = f"{projects}/{self.transcripts.name}/memory/.env"
+        assert f"--volume=/dev/null:{own}:ro" in result.flags
+        # Shared, nothing is covered, and all of them are searched
+        (self.work / "log").unlink()
+        result = self.launch(CLAUDE_AIRLOCK_SHARED_HISTORY="1")
+        assert result.status == 0, result.stderr
+        assert f"--volume=/dev/null:{projects}/-home-other/.env:ro" in result.flags
+        assert f"--volume=/dev/null:{own}:ro" in result.flags
+
     def test_a_file_where_a_directory_of_claude_goes_is_said_in_a_line(self):
         hooks = self.home / ".claude" / "hooks"
         hooks.rmdir()

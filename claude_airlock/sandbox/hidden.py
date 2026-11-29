@@ -1,7 +1,9 @@
 """The files of secrets in what a session is given, hidden from it: each
 read as empty, and a directory that could not be looked into for them
 covered whole. Which names say secrets, see names_secrets, is a rule of
-withheld.py too, for what of the host is mounted on its own."""
+withheld.py too, for what of the host is mounted on its own, and what is
+hidden in a directory of the host mounted on its own is found here by the
+same rules, see hidden_files_in."""
 
 from __future__ import annotations
 
@@ -9,7 +11,7 @@ import errno
 import fnmatch
 import os
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..docker import covered_arg, hidden_arg, refuse_past_most
@@ -29,6 +31,11 @@ SHADOW_PRUNED_DIRS = ("node_modules", ".git")
 # see refuse_past_most: a session can make any number of files of
 # secrets
 MOST_HIDDEN = 1000
+# No more directories are held in place above them than this, in what a
+# session is given, and again below what is mounted on its own, see
+# refuse_past_most: a session can make a file of secrets as deep as a
+# path goes
+MOST_HELD = 2000
 # The errors of where a link named as a file of secrets leads, when it
 # leads nowhere: to what is gone (GONE of files.py, nothing is there to
 # hide) or closed to the launcher (CLOSED, see openable), or round in a
@@ -134,14 +141,19 @@ def _not_looked_into(problem: OSError) -> Fatal:
 
 
 def _secrets_in(
-    root: str, roots: Sequence[str], patterns: Sequence[str], closed: dict[str, None]
+    root: str,
+    roots: Sequence[str],
+    patterns: Sequence[str],
+    closed: dict[str, None],
+    passed_over: Collection[str] = frozenset(),
 ) -> Iterator[tuple[str, bool]]:
     """The files of secrets in a mounted directory, as hidden_files has
     them, one at a time, and those links named as one lead to in any of
-    the roots, each with whether it was found through a link. What
-    cannot be looked into is added to closed. Fatal for a directory that
-    cannot be listed for another reason than that it is closed or gone,
-    see _not_looked_into."""
+    the roots, each with whether it was found through a link. Not in the
+    directories passed over, by their paths. What cannot be looked into
+    is added to closed. Fatal for a directory that cannot be listed for
+    another reason than that it is closed or gone, see
+    _not_looked_into."""
 
     def not_listed(problem: OSError) -> None:
         if problem.errno in GONE:
@@ -157,7 +169,12 @@ def _secrets_in(
             closed[directory] = None
             subdirs[:] = []
             continue
-        subdirs[:] = sorted(d for d in subdirs if d not in SHADOW_PRUNED_DIRS)
+        subdirs[:] = sorted(
+            d
+            for d in subdirs
+            if d not in SHADOW_PRUNED_DIRS
+            and os.path.join(directory, d) not in passed_over
+        )
         for name in sorted(files):
             if not names_secrets(name, patterns):
                 continue
@@ -217,21 +234,75 @@ def _hidden_again(path: str, roots: Sequence[str]) -> list[str]:
 
 
 def _refuse_past_most_hidden(
-    hidden: dict[str, None], closed: dict[str, None], root: str = ""
+    hidden: dict[str, None], closed: dict[str, None], root: str = "", before: int = 0
 ) -> None:
     """Fatal for more files to hide, with the directories that cannot be
-    looked into, than MOST_HIDDEN, the last found named, and the mounted
-    directory they were found in, when they were found in one."""
+    looked into and those hidden before them (before), than MOST_HIDDEN,
+    the last found named, and the mounted directory they were found in,
+    when they were found in one."""
     if not hidden and not closed:
         return
     last = next(reversed(closed or hidden))
     where = f" in {flat(root)}," if root else ""
     refuse_past_most(
-        len(hidden) + len(closed),
+        before + len(hidden) + len(closed),
         MOST_HIDDEN,
         "files of secrets to hide and directories that cannot be looked into,"
         f"{where} {flat(last)} among them",
     )
+
+
+@dataclass
+class _Found:
+    """What a search for files of secrets has found so far, each by its
+    path in the order found: the files to hide, those of them found
+    through a link, and the directories that cannot be looked into. With
+    how many were hidden before the search (before), which count with
+    them towards MOST_HIDDEN."""
+
+    before: int = 0
+    files: dict[str, None] = field(default_factory=dict)
+    linked: dict[str, None] = field(default_factory=dict)
+    closed: dict[str, None] = field(default_factory=dict)
+
+    def search(
+        self,
+        root: str,
+        roots: Sequence[str],
+        patterns: Sequence[str],
+        passed_over: Collection[str] = frozenset(),
+    ) -> None:
+        """Add what is found in a mounted directory, see _secrets_in.
+        Fatal past MOST_HIDDEN, as soon as it is."""
+        found = _secrets_in(root, roots, patterns, self.closed, passed_over)
+        for path, through_a_link in found:
+            self.files[path] = None
+            if through_a_link:
+                self.linked[path] = None
+            self.refuse_past_most(root)
+        self.refuse_past_most(root)
+
+    def refuse_past_most(self, root: str = "") -> None:
+        """Fatal past MOST_HIDDEN, see _refuse_past_most_hidden."""
+        _refuse_past_most_hidden(self.files, self.closed, root, self.before)
+
+    def hidden(self) -> Hidden:
+        """What is hidden of it: the files, and the directories that
+        cannot be looked into that a session could open, which are
+        hidden whole, and said. Not the files in those, one mount at a
+        place, see Hidden.hides."""
+        covered = [directory for directory in self.closed if openable(directory)]
+        if covered:
+            warn(
+                "these directories cannot be looked into for files of secrets"
+                " to hide, which a session can have made so: they hold nothing"
+                " for this session",
+                *(f"  {directory}" for directory in covered),
+                "Make them yours to read again (chmod u+rx) for a session to"
+                " see into them.",
+            )
+        files = [path for path in self.files if not _in_covered(path, covered)]
+        return Hidden(files, covered, list(self.linked))
 
 
 def hidden_files(
@@ -267,32 +338,39 @@ def hidden_files(
     patterns = SHADOWED_NAMES + settings.shadow
     # By path, in the order found: a directory mounted next to the project
     # can be inside it, and docker refuses to mount twice at one place
-    hidden: dict[str, None] = {}
-    linked: dict[str, None] = {}
-    closed: dict[str, None] = {}
+    found = _Found()
     for root in roots:
-        for path, through_a_link in _secrets_in(root, roots, patterns, closed):
-            hidden[path] = None
-            if through_a_link:
-                linked[path] = None
-            _refuse_past_most_hidden(hidden, closed, root)
-        _refuse_past_most_hidden(hidden, closed, root)
+        found.search(root, roots, patterns)
     for before in linked_before:
         again = dict.fromkeys(_hidden_again(before, roots))
-        hidden.update(again)
-        linked.update(again)
+        found.files.update(again)
+        found.linked.update(again)
     # Those hidden again are each a mount too, with all found before them
-    _refuse_past_most_hidden(hidden, closed)
-    covered = [directory for directory in closed if openable(directory)]
-    if covered:
-        warn(
-            "these directories cannot be looked into for files of secrets to"
-            " hide, which a session can have made so: they hold nothing for"
-            " this session",
-            *(f"  {directory}" for directory in covered),
-            "Make them yours to read again (chmod u+rx) for a session to see"
-            " into them.",
-        )
-    # Nothing is mounted in what is covered, see Hidden.hides
-    files = [path for path in hidden if not _in_covered(path, covered)]
-    return Hidden(files, covered, list(linked))
+    found.refuse_past_most()
+    return found.hidden()
+
+
+def hidden_files_in(
+    directory: str,
+    roots: Sequence[str],
+    shadow: Sequence[str] = (),
+    passed_over: Collection[str] = frozenset(),
+    before: int = 0,
+) -> Hidden:
+    """What hidden_files hides, by its rules, in a directory of the host
+    mounted on its own that is none of the directories a session is
+    given (roots), nor in one: a part of ~/.claude, through HostMounts
+    of withheld.py. The files of secrets in it, by the names of
+    SHADOWED_NAMES and the globs of shadow, and of a link under such a
+    name the file it leads to, in the directory or in the roots, which a
+    session has too. The directories in it that cannot be looked into,
+    those a session could open hidden whole, and said. But not in the
+    directories passed over, by their paths, which whoever asks covers
+    itself. Each where it is on the host, for whoever asks to hide where
+    the directory is mounted. Fatal past MOST_HIDDEN, with those hidden
+    before (before), and for what cannot be looked into otherwise, as
+    hidden_files is."""
+    found = _Found(before)
+    patterns = (*SHADOWED_NAMES, *shadow)
+    found.search(directory, (directory, *roots), patterns, passed_over)
+    return found.hidden()

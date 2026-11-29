@@ -21,15 +21,26 @@ What a session is given and what it is kept from.
   for the project: a launch started in such a link (`cd ~/code/app/docs`,
   where a session of `app` made `docs` a link to `~/.aws`) is refused.
   Start from the directory it leads to.
+- A path to mount whose way goes through a directory the launcher
+  cannot look into is refused, with that directory named: the project,
+  an extra directory, a path `CLAUDE_AIRLOCK_PROTECT` protects, and each
+  path of the host mounted on its own (see below). A link there is out
+  of the launcher's sight, and docker, which resolves the path as root,
+  would follow it. A session can take the right to look into a
+  directory it writes away, after it left a link there to your home or
+  to a key. Make the directory yours to read again (`chmod u+rx`) to
+  have the path mounted.
 - What the mounts go from and to is checked again right before
   `docker run`: each directory mounted against the rules above and
   against what it was when the mounts were planned, and each directory
   held in place, protected path, hidden file and hidden directory below
   one, a part at a time, for a link or another directory in its place.
   So is each path of the host mounted on its own (the git config, the
-  files it includes, a statusline, the parts of your `~/.claude`) that
+  files it includes, a statusline, the parts of your `~/.claude`): its
+  way has to go through no directory the launcher cannot look into, and
+  what is hidden or held in place below it has to be as it was. One that
   leads into a directory a session can write, or could at an earlier
-  launch: it has to lead where it did. A session that runs meanwhile and
+  launch, has to lead where it did. A session that runs meanwhile and
   can write there could otherwise swap a directory to be held in place
   for a link to your home, for docker to mount that writable, or
   `~/.gitconfig` or `~/.claude/CLAUDE.md` kept in a dotfiles repository
@@ -60,15 +71,18 @@ What a session is given and what it is kept from.
   into a dotfiles repository say, and is mounted while it leads where
   it should. Not one that goes through a link in a directory a session
   can write, or could at an earlier launch, and leads out of it, as with
-  the git config below, nor one that leads to a directory no session is
-  given (`~/.ssh`, the launcher's settings and records) or to your home,
-  nor a file with the name of a secrets file, nor what is hidden in a
-  directory a session is given (see below). The configuration has an
-  empty stand-in in its place then, read-only, and the launch says why.
-  What a session writes there (`plugins`, `projects`, the shared history,
-  the configuration with `CLAUDE_AIRLOCK_RW_CONFIG=1`) ends the launch
-  instead, with it named: what the session wrote to a stand-in would be
-  lost.
+  the git config below, nor one whose way goes through a directory the
+  launcher cannot look into (see above), nor one that leads to a
+  directory no session is given (`~/.ssh`, the launcher's settings and
+  records) or to your home, nor a file with the name of a secrets file,
+  nor what is hidden in a directory a session is given, nor a directory
+  that cannot be searched for secrets files or that has a link named as
+  one to a file a session would read unhidden (see below). The
+  configuration has an empty stand-in in its place then, read-only, and
+  the launch says why. What a session writes there (`plugins`,
+  `projects`, the shared history, the configuration with
+  `CLAUDE_AIRLOCK_RW_CONFIG=1`) ends the launch instead, with it named:
+  what the session wrote to a stand-in would be lost.
 - The login is shared all the same. The launcher carries it between the
   host and the sandbox while a session runs, so a session starts logged
   in. On macOS, where Claude Code keeps the login in the Keychain, the
@@ -139,27 +153,43 @@ What a session is given and what it is kept from.
   directory. That file stays hidden at later launches while it is there,
   link or no link, since a session can remove the link. The launcher
   remembers the latest 1000 such files, across all projects.
+  - Each directory of your `~/.claude` that is mounted (`skills`,
+    `plugins`, the transcripts of the project and the rest) is searched
+    the same way, and so are the git `templates`: what is found is
+    hidden at its place in the session, `~/.claude/skills/deploy/.env`
+    reads as empty. For a link there with such a name, the file it leads
+    to is hidden, if it is in that directory. One that leads to a file
+    in a mounted directory that is not hidden there keeps the part from
+    being mounted: the file would be read there by its own name. The
+    transcripts of other projects are covered, and not searched.
   - Where a part of your `~/.claude` leads into a mounted directory, what
     is hidden there is hidden through it too, as the same files are
     there under another name: through `~/.claude/skills` as a link into
     the shared directory, its `.env` files read as empty, and a
     directory hidden whole there is empty. A file there that is hidden,
     or in a directory hidden whole, is not mounted as a part of
-    `~/.claude`.
+    `~/.claude`. The same where a mounted directory is in a part: with
+    `~/.claude/skills` as a link to `~/dotfiles/skills` and the project
+    in `~/dotfiles/skills/app`, the project's `.env` files read as empty
+    under `~/.claude/skills/app` too.
   - The directories above a hidden file cannot be renamed or removed in a
-    session (`Device or resource busy`). A session cannot read the file,
-    but could otherwise move it under `node_modules`, where the next
-    launch would not hide it.
+    session (`Device or resource busy`), in a part of `~/.claude` a
+    session writes as in a mounted directory. A session cannot read the
+    file, but could otherwise move it under `node_modules`, where the
+    next launch would not hide it.
   - A directory the launcher cannot look into for such files, and that a
     session could open, is hidden whole: it is empty and read-only in the
     session, and the launch names it. A session can take away the right
     to list a directory and give it back later. Make it yours to read
-    again (`chmod u+rx`) to have it back. One it cannot look into for
-    another reason, a path deeper than the system takes for one, ends the
-    launch, with it named: docker could not mount anything there either.
-  - More than 1000 such files and directories, those hidden again
+    again (`chmod u+rx`) to have it back. A part of `~/.claude` that
+    cannot be looked into itself is not mounted, see
+    [Mounts](#mounts). One it cannot look into for another reason, a
+    path deeper than the system takes for one, ends the launch, with it
+    named: docker could not mount anything there either.
+  - More than 1000 such files and directories, those hidden in or
     through `~/.claude` among them, or more than 2000 directories held
-    above them, end the launch, with one of them named.
+    above them in the mounted directories, or 2000 more in the parts of
+    `~/.claude`, end the launch, with one of them named.
     Each is a mount of its own, and docker takes only so many.
 - **The history of other projects.** Their transcripts are covered by
   empty directories. The prompt history, the paste cache and the file

@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
+import re
 import shutil
 import tempfile
 import unittest.mock
@@ -317,6 +319,52 @@ class ExtraDirsTest(LauncherTest):
         result = self.launch("--add-dir-ro", "~/ref", "--add-dir", "~/ref/more")
         assert result.status == 0, result.stderr
 
+    @closed_to_its_owner
+    def test_a_directory_whose_way_is_closed_to_the_launcher_is_refused(self):
+        # A session of the project made vendor a link to the keys, and
+        # closed the project: the launcher would not see the link, docker
+        # would follow it as root. As a directory mounted next to the
+        # project, as the project, and as a path to protect.
+        keys = self.home / ".aws"
+        keys.mkdir()
+        vendor = self.project / "vendor"
+        vendor.symlink_to(keys)
+        self.project.chmod(0)
+        self.cleanup.callback(self.project.chmod, 0o755)
+        said = re.escape(
+            f"it goes through {self.project}, which the launcher cannot look"
+            " into, a session may have made it so: make it yours to read again"
+            " (chmod u+rx)"
+        )
+        extra = [mounts.ExtraDir(str(vendor))]
+        with pytest.raises(Fatal, match=f"refusing to mount {vendor}: {said}"):
+            mounts.refuse_withheld_dirs(extra, self.host)
+        started = dataclasses.replace(self.host, project_dir=str(vendor))
+        with pytest.raises(Fatal, match=f"refusing to mount {vendor}: {said}"):
+            mounts.refuse_withheld_dirs([], started)
+        protect = {"CLAUDE_AIRLOCK_PROTECT": str(vendor)}
+        launch = settings.load_settings(protect, os.devnull)
+        with pytest.raises(Fatal, match=f"cannot protect {vendor}: {said}"):
+            mounts.protected_dirs([], launch, self.host)
+        # Open again, the link is seen for what it is
+        self.project.chmod(0o755)
+        with pytest.raises(Fatal, match=f"a link out of {self.project}"):
+            mounts.refuse_withheld_dirs(extra, self.host)
+
+    @closed_to_its_owner
+    def test_a_part_that_cannot_be_looked_into_is_not_mounted(self):
+        # Nothing in it could be hidden: covered whole, it would be
+        # mounted over itself
+        agents = self.home / ".claude" / "agents"
+        (agents / ".env").touch()
+        agents.chmod(0)
+        self.cleanup.callback(agents.chmod, 0o755)
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        refused = from_host.claude_part("agents", "ro,z")
+        assert refused is not None
+        assert refused.said == withheld.CANNOT_BE_LOOKED_INTO
+        assert from_host.args == []
+
     def test_a_link_into_what_a_session_can_write_that_leads_out_is_refused(self):
         # The user keeps a link into the project, where a session pointed
         # what it leads to elsewhere, for the next launch to mount that
@@ -538,6 +586,55 @@ class TooManyMountsTest(LauncherTest):
                 self.host, roots=(str(self.project),), hidden=found
             ).mount(str(self.project), target, "z")
 
+    def test_more_files_to_hide_in_a_part_than_can_be_mounted_end_the_launch(self):
+        # The project has a .env and a .netrc: two, then two in a part of
+        # ~/.claude, which count with them
+        found = hidden_files(self.launch_settings(), [str(self.project)])
+        deploy = self.home / ".claude" / "skills" / "deploy"
+        deploy.mkdir()
+        for name in (".env", ".envrc"):
+            (deploy / name).touch()
+        roots = (str(self.project),)
+        with unittest.mock.patch(MOST_HIDDEN, 4):
+            from_host = withheld.HostMounts(self.host, roots=roots, hidden=found)
+            assert from_host.claude_part("skills", "ro,z") is None
+        assert len([arg for arg in from_host.args if "/dev/null" in arg]) == 2
+        skills = self.home / ".claude" / "skills"
+        with (
+            unittest.mock.patch(MOST_HIDDEN, 3),
+            pytest.raises(
+                Fatal,
+                match="more than 3 files of secrets to hide and directories that"
+                f" cannot be looked into, in {skills},",
+            ),
+        ):
+            withheld.HostMounts(self.host, roots=roots, hidden=found).claude_part(
+                "skills", "ro,z"
+            )
+
+    def test_more_directories_to_hold_in_a_part_than_can_be_mounted_end_it(self):
+        # In the plugins, which a session writes, as in the project
+        plugins = self.home / ".claude" / "plugins"
+        deep = plugins / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        (deep / ".env").touch()
+        roots = (str(self.project),)
+        from_host = withheld.HostMounts(self.host, roots=roots)
+        from_host.claude_part("plugins", "z", needed=True)
+        held = [arg for arg in from_host.args if arg.startswith(f"--volume={plugins}/")]
+        assert len(held) == 3
+        with (
+            unittest.mock.patch.object(withheld, "MOST_HELD", 2),
+            pytest.raises(
+                Fatal,
+                match="more than 2 directories to hold in place above the files"
+                f" hidden, with those under {plugins}",
+            ),
+        ):
+            withheld.HostMounts(self.host, roots=roots).claude_part(
+                "plugins", "z", needed=True
+            )
+
     def test_more_directories_to_hold_than_can_be_mounted_end_the_launch(self):
         deep = self.project / "a" / "b" / "c"
         deep.mkdir(parents=True)
@@ -713,6 +810,58 @@ class MovedMeanwhileTest(LauncherTest):
                 planned.placed.refuse_moved()
             (dotfiles / name).unlink()
             (dotfiles / f"old-{name}").rename(dotfiles / name)
+
+    @closed_to_its_owner
+    def test_a_way_closed_to_the_launcher_between_plan_and_run_ends_it(self):
+        # CLAUDE.md kept as a link into a repository of dotfiles, which a
+        # session that runs meanwhile closes once it is mounted: what is
+        # there then cannot be told, and docker would follow a link there
+        dotfiles = self.project / "dotfiles"
+        dotfiles.mkdir()
+        (dotfiles / "CLAUDE.md").write_text("# Mine\n")
+        claude_md = self.home / ".claude" / "CLAUDE.md"
+        claude_md.unlink()
+        claude_md.symlink_to(dotfiles / "CLAUDE.md")
+        written = withheld.Written.of([str(self.project)])
+        from_host = withheld.HostMounts(self.host, written, roots=(str(self.project),))
+        assert from_host.claude_part("CLAUDE.md", "ro,z") is None
+        dotfiles.chmod(0)
+        self.cleanup.callback(dotfiles.chmod, 0o755)
+        placed = Placed.of([], self.host, [], from_host=from_host)
+        with pytest.raises(
+            Fatal,
+            match=f"refusing to mount {claude_md}: it goes through {dotfiles},"
+            " which the launcher cannot look into",
+        ):
+            placed.refuse_moved()
+
+    def test_what_holds_a_file_hidden_in_a_part_swapped_for_a_link_ends_it(self):
+        # The plugins, which a session that runs meanwhile writes: what
+        # holds a file of secrets there swapped for a link, docker would
+        # hold the home in its place, and hide what is where that leads,
+        # not the file
+        data = self.home / ".claude" / "plugins" / "data"
+        (data / "mail").mkdir(parents=True)
+        (data / "mail" / ".env").write_text("API_KEY=x\n")
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        from_host.claude_part("plugins", "z", needed=True)
+        target = "/home/sandbox/.claude/plugins/data"
+        assert f"--volume=/dev/null:{target}/mail/.env:ro" in from_host.args
+        assert f"--volume={data}:{target}:z" in from_host.args
+        placed = Placed.of([], self.host, [], from_host=from_host)
+        placed.refuse_moved()
+        data.rename(data.parent / "moved")
+        data.symlink_to(self.home)
+        with pytest.raises(
+            Fatal, match=f"cannot mount at {data}: it goes through {data}, a link"
+        ):
+            placed.refuse_moved()
+        # Nor another directory in its place
+        data.unlink()
+        (data / "mail").mkdir(parents=True)
+        (data / "mail" / ".env").touch()
+        with pytest.raises(Fatal, match="it is another than was planned"):
+            placed.refuse_moved()
 
     def test_every_path_of_the_home_mounted_is_looked_at_again(self):
         # Whatever mounts it: each part of ~/.claude, the shared history,

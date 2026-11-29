@@ -50,9 +50,9 @@ from ..settings import (
     variable,
 )
 from .hidden import empty_dir
-from .history import PER_PROJECT_DIRS, PROMPT_HISTORY
+from .history import PER_PROJECT_DIRS, PROMPT_HISTORY, TRANSCRIPTS
 from .login import LOGIN
-from .withheld import HostMounts
+from .withheld import HostMounts, untold
 
 CONFIG = ".claude.json"
 # What the agents remember for every project (their memory of the user's
@@ -80,8 +80,10 @@ LIVE_SESSIONS = ("sessions", "teams")
 # What a session cannot change of ~/.claude: all that the check of
 # tamper.py watches there, the two are one list in settings.py
 PROTECTED_CONFIG = (*CONFIG_FILES, *CONFIG_TREES)
-# The directories of the host's ~/.claude that a session can write
-WRITABLE_TREES = ("plugins", "projects")
+# The directories of the host's ~/.claude that a session can write: the
+# plugins, and the transcripts, which go with the history (history.py)
+PLUGINS = "plugins"
+WRITABLE_TREES = (PLUGINS, TRANSCRIPTS)
 # What a mount or a tmpfs goes over in the base, the directories and the
 # files, see _put_right
 MOUNTED_TREES = (
@@ -154,12 +156,16 @@ def _make_missing(
     """Make the directories and the files of a directory that are not
     there, empty. A file that holds JSON says nothing as {}. Fatal for
     something else where a directory is to be: a session or the user put
-    it there, and nothing could be mounted over it."""
+    it there, and nothing could be mounted over it. Not for a link whose
+    way cannot be told, which withheld keeps back and says why, see
+    HostMounts.claude_part."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
             os.makedirs(path, exist_ok=True)
         except (FileExistsError, NotADirectoryError):
+            if untold(path):
+                continue
             raise Fatal(
                 f"{path} is not a directory, where Claude Code keeps its {name}:"
                 " move it aside for a session to start"
@@ -263,13 +269,13 @@ def place_in_base(host: Host, inner: str) -> bool:
 
 
 def home_args(host: Host, from_host: HostMounts) -> list[str]:
-    """The base as a session's ~/.claude, and the directories of the
-    host's that a session writes to, through from_host (see
-    HostMounts.claude_part). Plugins stay the host's and writable
-    (claude updates them itself): what a session changes of them is not
-    prevented, it is said when the session ends, see tamper.py."""
-    for name in WRITABLE_TREES:
-        from_host.claude_part(name, "z", needed=True)
+    """The base as a session's ~/.claude, and the host's plugins, through
+    from_host (see HostMounts.claude_part). They stay the host's and
+    writable (claude updates them itself): what a session changes of them
+    is not prevented, it is said when the session ends, see tamper.py.
+    The transcripts, which a session writes too, go with the history,
+    see history_args."""
+    from_host.claude_part(PLUGINS, "z", needed=True)
     return [mount_arg(host.sandbox_claude_dir, CONTAINER_CLAUDE, "z")]
 
 

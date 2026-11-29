@@ -19,12 +19,8 @@ from ..files import expand_home
 from ..notice import warn
 from ..paths import nearest, resolved_within
 from ..settings import SESSION_DIRS, Host, Settings, variable
-from .hidden import NO_SECRETS, Hidden
-from .withheld import Rule, Written, links_on_the_way, withheld
-
-# No more directories are held in place than this, see refuse_past_most:
-# a session can make a file of secrets as deep as a path goes
-MOST_HELD = 2000
+from .hidden import MOST_HELD, NO_SECRETS, Hidden
+from .withheld import Rule, Unresolved, Written, links_on_the_way, withheld
 
 
 @dataclass(frozen=True)
@@ -58,7 +54,9 @@ def refuse_withheld_dirs(
     the next time what it points to, named from there or from anywhere
     else. One the user keeps such a link to is named by where it is. The
     project too, started from such a link: a session of the project it is
-    in could have left it, for ~/.aws to be the next project mounted."""
+    in could have left it, for ~/.aws to be the next project mounted. Nor
+    one whose way goes through a directory closed to the launcher, where
+    such a link would be out of its sight, see links_on_the_way."""
     written = Written.of([*writable_dirs(dirs, host), *written_before])
     for path in mounted_dirs(dirs, host):
         refused = withheld(path, host, written)
@@ -159,13 +157,18 @@ def _refuse_protected_link(
     Each link on the way by the mounted directory it is in, the one
     nearest to it by where they lead, whether the link leads out of it or
     not: wherever the path is named from, ~/kit as a link into the shared
-    directory too, which is in none of them as it is written."""
+    directory too, which is in none of them as it is written. Nor one
+    whose way cannot be told, through a directory closed to the launcher
+    for one, see links_on_the_way: a link there is out of sight."""
     writable = writable_dirs(dirs, host)
     # Each by where it leads, the first of those that lead to the same
     by_real: dict[str, str] = {}
     for root in mounted_dirs(dirs, host):
         by_real.setdefault(os.path.realpath(root), root)
-    links, _ = links_on_the_way(path)
+    try:
+        links, _ = links_on_the_way(path)
+    except Unresolved as unresolved:
+        raise Fatal(f"cannot protect {raw}: {unresolved.said}") from None
     for link in links:
         real = nearest(link, by_real)
         root = by_real[real] if real else ""

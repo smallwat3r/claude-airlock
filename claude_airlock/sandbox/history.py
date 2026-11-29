@@ -1,7 +1,7 @@
 """Keeping what Claude Code remembers of other projects out of a session.
 
 Of the host's ~/.claude a session is given the transcripts (projects),
-Claude Code needs the project's own past there, see home.py. That
+Claude Code needs the project's own past there, see history_args. That
 directory also holds the past of every other project: every prompt,
 command output and file that was read. So do three things Claude Code
 keeps in ~/.claude for all projects at once: the prompts typed anywhere,
@@ -41,11 +41,13 @@ from ..files import json_object, last_lines, open_plain, private_dir, write_whol
 from ..projects import project_roots, transcript_dirs
 from ..settings import CONTAINER_CLAUDE, Host, Settings, variable
 from .hidden import empty_dir
-from .withheld import HostMounts
+from .withheld import HostMounts, untold
 
 # What Claude Code names the transcripts of a worktree after: the project's
 # own name, then its path below the project (.claude/worktrees/NAME) dashed
 WORKTREE_MARK = "--claude-worktrees-"
+# Where Claude Code keeps the transcripts, a directory for each project
+TRANSCRIPTS = "projects"
 # Kept per project, as directories
 PER_PROJECT_DIRS = ("file-history", "paste-cache")
 # The prompts typed in every project, a line each that names its project.
@@ -85,7 +87,7 @@ def _other_projects(host: Host) -> list[str]:
     for a directory of projects that cannot be listed: it is a session's
     to write, and to take the right to list away, for the next session to
     start with nothing covered and give it back."""
-    projects = Path(host.claude_dir, "projects")
+    projects = Path(host.claude_dir, TRANSCRIPTS)
     own = own_names(host)
     others = []
     try:
@@ -178,14 +180,15 @@ def _prepare_shared(host: Host) -> None:
     history is shared: there has to be something to mount. Made where
     nothing is, never through a link that leads nowhere: what such a
     link leads to is withheld's to say, see history_args, and making it
-    would make a file wherever it points. Fatal for what is no directory
-    where one is to be, nothing could be mounted over it."""
+    would make a file wherever it points. So is what a link leads to that
+    cannot be told, see untold. Fatal for what is no directory where one
+    is to be, nothing could be mounted over it."""
     for name in PER_PROJECT_DIRS:
         path = os.path.join(host.claude_dir, name)
         try:
             os.mkdir(path, 0o700)
         except FileExistsError:
-            if not os.path.isdir(path):
+            if not os.path.isdir(path) and not untold(path):
                 raise Fatal(
                     f"{path} is not a directory, where Claude Code keeps its"
                     f" {name}: move it aside for a session to start"
@@ -198,24 +201,29 @@ def _prepare_shared(host: Host) -> None:
 
 def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[str]:
     """What a session is given of the history, on top of its ~/.claude:
-    the project's own, with the transcripts of other projects covered, or
-    the host's when it is shared. Those of the host through from_host,
-    where each is asked where it leads, see HostMounts.claude_part: the
-    session writes to them, so one that is kept back ends the launch."""
+    the transcripts of the host, with those of other projects covered,
+    and the project's own of the rest, or the host's of all when it is
+    shared. Those of the host through from_host, where each is asked
+    where it leads and what is hidden in it, see HostMounts.claude_part:
+    the session writes to them, so one that is kept back ends the launch.
+    What is covered of the transcripts is passed over there, nothing can
+    be mounted in it."""
     claude = CONTAINER_CLAUDE
     kept = (*PER_PROJECT_DIRS, PROMPT_HISTORY)
     if settings.shared_history:
         _prepare_shared(host)
-        for name in kept:
+        for name in (TRANSCRIPTS, *kept):
             from_host.claude_part(name, "z", needed=True)
         # Said in docker/CLAUDE-airlock.md
         return [env_arg(variable("shared_history"), 1)]
     others = _other_projects(host)
+    from_host.claude_part(TRANSCRIPTS, "z", needed=True, passed_over=others)
     args = []
     if others:
         empty = empty_dir(host)
         args += [
-            mount_arg(empty, f"{claude}/projects/{name}", "ro,z") for name in others
+            mount_arg(empty, f"{claude}/{TRANSCRIPTS}/{name}", "ro,z")
+            for name in others
         ]
     store = _prepare_store(host)
     args += [mount_arg(str(store / name), f"{claude}/{name}", "z") for name in kept]
