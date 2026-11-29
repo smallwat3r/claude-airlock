@@ -11,7 +11,8 @@ it does there. It works from any shell, and from editors that can launch
 a custom `claude` program.
 
 ![The launcher on the host starts the session container, a capture sidecar
-and a process sidecar that share one network namespace, and reads their
+and a process sidecar that share one network namespace, on a docker
+network no other session is on, and reads their
 records and the transcript while the session runs, the egress proxy, the
 Docker socket proxy, the SSH agent and the gVisor runtime, which tells the
 launcher what runs, are opt-in](docs/img/architecture.excalidraw.png)
