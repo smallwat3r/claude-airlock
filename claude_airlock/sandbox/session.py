@@ -50,7 +50,7 @@ from .ending import Ending
 from .git_config import home_git_configs, included_configs
 from .home import home_args, place_in_base, session_state, statusline_of
 from .image import Image
-from .networks import PROXY_NETWORKS
+from .networks import PROXY_NAMES
 from .runtime import DOCKERS_OWN, Runtime
 from .withheld import HostMounts
 
@@ -92,7 +92,7 @@ def container_name(host: Host, env: Mapping[str, str]) -> Iterator[str]:
     while True:
         # Never the name of a proxy, running or not: a session of that
         # name would be taken for it, and removed as one that is idle
-        reserved = candidate in PROXY_NETWORKS
+        reserved = candidate in PROXY_NAMES
         claim = None if reserved else _claim_name(directory, candidate)
         if claim is not None:
             if not docker_ok("container", "inspect", candidate):

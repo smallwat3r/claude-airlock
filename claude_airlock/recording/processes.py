@@ -318,8 +318,9 @@ class Listener:
     @property
     def open(self) -> bool:
         """Whether it can be reached from outside the session: not one
-        that waits on the session's own loopback alone. A session shares
-        its network with the other sessions that run."""
+        that waits on the session's own loopback alone. A session's
+        network is its own, with the proxies it goes through on it, and
+        the host where it is open."""
         return not is_loopback(self.address)
 
     @property

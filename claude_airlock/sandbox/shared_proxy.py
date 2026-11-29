@@ -1,5 +1,5 @@
 """What the two proxies the sessions share have in common: how one is
-started, and how one started from something else is told."""
+started and confined, and how one started from something else is told."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..docker import (
+    DROP_CAPABILITIES,
     NO_NEW_PRIVILEGES,
     container_label,
     container_running,
@@ -32,13 +33,36 @@ PROXY_PIDS = 512
 class SharedProxy:
     """A proxy that sessions share, as it is to be started: its name, the
     network it starts on, its image, what it reads of the launcher's
-    checkout (by where it reads each file) and its other options."""
+    checkout (by where it reads each file), the megabytes of memory it may
+    use, the capabilities it is given back and its other options."""
 
     name: str
     network: str
     image: str
     files: Mapping[str, bytes]
+    memory: int
+    capabilities: tuple[str, ...] = ()
     options: tuple[str, ...] = ()
+
+    @property
+    def bounds(self) -> tuple[str, ...]:
+        """What confines it: no capability but those it is given back by
+        name, nothing it runs gains what it was not started with, a root
+        filesystem it cannot write (what it writes goes to a tmpfs or a
+        volume of its options), and bounds on its memory, without swap,
+        and on its processes. Every session it serves reaches it, and
+        one that has it hold more than it is meant to, or one gone wrong,
+        does not take the host's memory or fill it with processes."""
+        memory = f"{self.memory}m"
+        return (
+            DROP_CAPABILITIES,
+            *(f"--cap-add={capability}" for capability in self.capabilities),
+            NO_NEW_PRIVILEGES,
+            "--read-only",
+            f"--memory={memory}",
+            f"--memory-swap={memory}",
+            f"--pids-limit={PROXY_PIDS}",
+        )
 
     @property
     def config(self) -> str:
@@ -46,7 +70,7 @@ class SharedProxy:
         proxy joins the networks of other sessions after it starts."""
         digest = hashlib.sha256()
         files = (part for item in self.files.items() for part in item)
-        for part in (self.image, *files, *self.options):
+        for part in (self.image, *files, *self.bounds, *self.options):
             data = part.encode() if isinstance(part, str) else part
             digest.update(len(data).to_bytes(8, "big") + data)
         return digest.hexdigest()[:16]
@@ -68,17 +92,12 @@ class SharedProxy:
             "--detach",
             f"--name={self.name}",
             f"--network={self.network}",
-            # Should it die under its sessions. Not for longer than those:
-            # it is removed with the last of them, see session_network.
+            # Should it die under its sessions, at its memory limit for
+            # one. Not for longer than those: it is removed with the last
+            # of them, see session_network.
             "--restart=on-failure",
             f"--label={SIDECAR_CONFIG_LABEL}={self.config}",
-            # Nothing it runs gains what it was not started with, and one
-            # gone wrong does not fill the host with processes. Its
-            # capabilities are left as its image expects them, but where
-            # its options take them away: squid starts as root and gives
-            # its workers a user of their own, the socket proxy needs none.
-            NO_NEW_PRIVILEGES,
-            f"--pids-limit={PROXY_PIDS}",
+            *self.bounds,
             *(mount_arg(kept.copy(target), target, "ro,z") for target in self.files),
             *self.options,
             self.image,

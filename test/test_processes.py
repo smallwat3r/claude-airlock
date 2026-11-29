@@ -1338,8 +1338,8 @@ class SidecarTest(LauncherTest):
         with open(self.record_file, "a") as record:
             record.write("".join(json.dumps(line) + "\n" for line in waits))
         ended = self.watched()
-        # Only what the other sessions on its network can reach, and once
-        assert "waited for connections, open to the other" in ended.stderr
+        # Only what can be reached on its network, and once
+        assert "waited for connections, open to its network" in ended.stderr
         assert ended.stderr.count("tcp 0.0.0.0:8080") == 1
         assert "9229" not in ended.stderr
         self.write_transcript("0a", prompts_at(self.now, self.now + 10))

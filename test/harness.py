@@ -18,12 +18,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from claude_airlock import settings
+from claude_airlock.launcher import Launcher
+from claude_airlock.sandbox import networks
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = ROOT / "bin" / "claude-airlock"
@@ -41,10 +44,11 @@ COMPILED = tempfile.mkdtemp(prefix="claude-airlock-compiled-")
 atexit.register(shutil.rmtree, COMPILED, ignore_errors=True)
 
 # Records its arguments, fails the "does it exist" queries so everything gets
-# created (but says the containers named in FAKE_RUNNING are up, and of every
-# network what FAKE_NETWORK says: whether it is internal, then who is on it), keeps what
-# a build was given, says it is the docker of FAKE_VERSION, answers docker info
-# with FAKE_INFO, and runs FAKE_SESSION (a shell snippet) in place of the container
+# created (but says the containers named in FAKE_RUNNING are up, and has the
+# networks of FAKE_NETWORKS, see networks_env), refuses to make a network
+# with what FAKE_NETWORK_REFUSED says, keeps what a build was given, says it
+# is the docker of FAKE_VERSION, answers docker info with FAKE_INFO, and runs
+# FAKE_SESSION (a shell snippet) in place of the container
 FAKE_DOCKER = f"""#!{sys.executable}
 import fcntl, json, os, shutil, subprocess, sys
 args = sys.argv[1:]
@@ -64,9 +68,39 @@ OTHER_PARTS = {{
 with open(os.environ["FAKE_LOG"], "a") as log:
     fcntl.flock(log, fcntl.LOCK_EX)
     log.write(json.dumps(args) + "\\n")
-if args[:2] == ["network", "inspect"] and "FAKE_NETWORK" in os.environ:
-    print(os.environ["FAKE_NETWORK"])
+# What is run in a container is read the same as whichever user runs it
+if args[:1] == ["exec"] and args[1:2] and args[1].startswith("--user="):
+    del args[1]
+networks = json.loads(os.environ.get("FAKE_NETWORKS", "{{}}"))
+if args[:1] == ["network"] and networks:
+    with open(os.environ["FAKE_LOG"]) as log:
+        fcntl.flock(log, fcntl.LOCK_SH)
+        before = [json.loads(line) for line in log]
+    # What was done before this call, the last of its kind so far: those
+    # that are there once made are, those removed are not
+    before = before[: len(before) - before[::-1].index(sys.argv[1:]) - 1]
+    there = {{name for name, network in networks.items() if not network["made"]}}
+    for call in before:
+        if call[:2] == ["network", "create"] and call[-1] in networks:
+            there.add(call[-1])
+        elif call[:2] == ["network", "rm"]:
+            there.discard(call[-1])
+    networks = {{name: networks[name] for name in networks if name in there}}
+if args[:2] == ["network", "ls"]:
+    for name, network in networks.items():
+        print(name + "\\t" + network.get("label", ""))
     sys.exit(0)
+if args[:2] == ["network", "inspect"] and args[-1] in networks:
+    print(networks[args[-1]].get("on", ""))
+    sys.exit(0)
+if args[:2] == ["network", "create"]:
+    refused = os.environ.get("FAKE_NETWORK_REFUSED", "")
+    if args[-1] in networks:
+        refused = "Error response from daemon: network with name " + args[-1]
+        refused += " already exists"
+    if refused:
+        print(refused, file=sys.stderr)
+        sys.exit(1)
 if args[1:2] == ["inspect"] and "IPAddress" in args[2] and "FAKE_IP" in os.environ:
     print(os.environ["FAKE_IP"])
     sys.exit(0)
@@ -218,6 +252,36 @@ def mounted_copy(sidecar: list[str], target: str) -> Path:
     suffix = f":{target}:ro,z"
     [mount] = [arg for arg in sidecar if arg.endswith(suffix)]
     return Path(mount.removeprefix("--volume=").removesuffix(suffix))
+
+
+# A launcher that is gone, by a process id past those the system gives
+GONE = Launcher(2**22 + 1, "1")
+
+
+def made_for(
+    session: str,
+    filtered: bool = False,
+    socket: settings.SocketAccess = settings.SocketAccess.OFF,
+    launcher: Launcher = GONE,
+) -> tuple[str, str]:
+    """The name and the label of the network a launcher made for a
+    session, one that is gone unless told."""
+    made = networks.SessionNetwork(session, filtered, socket, launcher)
+    return made.name, made.label
+
+
+def networks_env(
+    *listed: tuple[str, str, str], made: Sequence[str] = ()
+) -> dict[str, str]:
+    """What has the fake docker list networks, each by its name, its label
+    (empty for none) and the containers on it, until it is removed. Those
+    made are there once the launcher has made them, the others from the
+    start: docker refuses to make one of those again."""
+    fake = {
+        name: {"label": label, "on": on, "made": name in made}
+        for name, label, on in listed
+    }
+    return {"FAKE_NETWORKS": json.dumps(fake)}
 
 
 # What only Linux has, and what Docker Desktop on macOS does not do

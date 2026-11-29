@@ -752,7 +752,7 @@ name of the `hello` and what it `offered` to speak once connected (ALPN),
 and `flagged` on the line of what stands out.
 
 A connection made to the session (`IN from`) is one somebody else opened:
-another container on its network, another session there, the host. The
+a proxy on its network, or the host where that network is open. The
 session has to wait on a port for it to be taken (see `listen` under
 [What ran](#what-ran)). One that nothing waits on is `refused`, which is
 nothing gone wrong for the session and not kept by `--failed`. `--json`
@@ -908,8 +908,9 @@ sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s
 
 A socket that starts to wait for connections is a line too (`listen`),
 with the process that holds it. One that waits on more than the session's
-own loopback is `OPEN to its network`, where the other running sessions
-can reach it, those of other projects too.
+own loopback is `OPEN to its network`, the session's own, where the
+proxies it goes through can reach it, and the host where that network
+is open.
 
 ```
 sandbox  listen  tcp 0.0.0.0:8080  OPEN to its network  by: [812] node server.js < bash < claude
@@ -1425,7 +1426,7 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
     tcp/https cdn.example (203.0.113.7):443: its hello asks for other.example, it was reached as cdn.example
   lookups that stand out:
     4a6f...3d.x.example.com: an unusually long name
-  waited for connections, open to the other sessions on its network:
+  waited for connections, open to its network:
     tcp 0.0.0.0:8080
   opened files of secrets:
     /home/me/.config/gh/hosts.yml, the login of gh

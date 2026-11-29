@@ -188,7 +188,7 @@ def _record_lines(record: ProcessRecord, until: float) -> list[str]:
         flat(listener.at) for listener in record.listeners if listener.open
     )
     lines += _headed(
-        "waited for connections, open to the other sessions on its network:",
+        "waited for connections, open to its network:",
         list(waited),
     )
     lines += _headed("opened files of secrets:", opened_files(record))

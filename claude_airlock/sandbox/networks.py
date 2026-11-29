@@ -1,45 +1,55 @@
-"""The docker networks the sessions are on, and which proxy is on which:
-one network that is open, one that is internal with no route out for the
-filtered sessions, and of each one more per mode of the Docker socket
-proxy. Made as needed and shared by the sessions of every project."""
+"""The docker networks of the sessions, and which proxy is on which.
+
+Each session has a network of its own, made when it starts and removed
+once it is over (see session_network of network.py): on a network every
+container reaches every other, by name and by address, and a session
+shares its own with the proxies it is given alone. A filtered session's
+is internal, with no route out, an open session's a plain bridge network,
+both user-defined so that the names of the proxies resolve there. A proxy
+joins the network of each session it serves, see join_served.
+
+The networks the sessions of a kind shared before each had its own may
+still have sessions of an earlier launcher on them, see SHARED_NETWORKS."""
 
 from __future__ import annotations
 
 import ipaddress
+import json
+import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 
 from ..docker import (
+    SIDECAR_SEPARATOR,
+    docker,
+    docker_answer,
     docker_ok,
     docker_output,
 )
 from ..errors import Fatal
-from ..notice import warn
+from ..files import json_object
+from ..launcher import Launcher
 from ..settings import SocketAccess
 
-# The container of the egress filter, by its name on the filtered networks
+# The container of the egress filter, by its name on the networks of the
+# filtered sessions
 EGRESS_PROXY = "claude-egress-proxy"
-# Filtered mode joins an internal network with no route out, open mode a
-# plain bridge network. Both are user-defined so container names resolve.
-# Each of the two is one network per socket mode, so that a session only
-# shares a network with the socket proxy it was given: on a network, every
-# container reaches every other by name.
-FILTER_NET = "claude-airlock-net"
-OPEN_NET = "claude-airlock-open-net"
+# What the name of a session's network adds to that of its container,
+# after the separator no session's name has (see container_name)
+NETWORK_SUFFIX = SIDECAR_SEPARATOR + "net"
+# What the launcher labels the network of a session with, see
+# SessionNetwork
+NETWORK_LABEL = "claude-airlock.network"
 
 
 @dataclass(frozen=True)
 class SocketProxy:
     """The socket proxy of a mode: the name of its container, and what
-    the names of the networks of its sessions end in."""
+    the names of the networks the sessions of its mode shared end in (see
+    SHARED_NETWORKS)."""
 
     name: str
-    net_suffix: str
-
-    @property
-    def networks(self) -> tuple[str, str]:
-        """The networks it can be on, the open one and the filtered."""
-        return (OPEN_NET + self.net_suffix, FILTER_NET + self.net_suffix)
+    shared_suffix: str
 
 
 SOCKET_PROXIES = {
@@ -47,12 +57,31 @@ SOCKET_PROXIES = {
     SocketAccess.FULL: SocketProxy("claude-airlock-proxy", "-full"),
 }
 SOCKET_PROXY_NAMES = frozenset(proxy.name for proxy in SOCKET_PROXIES.values())
-FILTER_NETS = (FILTER_NET, *(proxy.networks[1] for proxy in SOCKET_PROXIES.values()))
-# The networks each proxy can be on, by its name: where a session that uses
-# it would be found
-PROXY_NETWORKS = {
-    EGRESS_PROXY: FILTER_NETS,
-    **{proxy.name: proxy.networks for proxy in SOCKET_PROXIES.values()},
+PROXY_NAMES = frozenset((EGRESS_PROXY, *SOCKET_PROXY_NAMES))
+# The network the egress filter is made on, its own, which no session
+# joins. On a network the launcher makes, the proxy has docker's resolver
+# look up the hosts it lets through: one made on the default bridge, its
+# way out, would be given a copy of the host's resolv.conf instead.
+EGRESS_NET = EGRESS_PROXY + NETWORK_SUFFIX
+# The networks the sessions of a kind shared before each had its own, an
+# open one and a filtered one, and of each one more per mode of the
+# socket proxy, with the proxies that served each. A launcher of then can
+# still have sessions on them: no session joins them, a proxy that is
+# started joins those that are there, and each is removed once nothing
+# but proxies is on it (see Networks.left).
+SHARED_OPEN_NET = "claude-airlock-open-net"
+SHARED_FILTER_NET = "claude-airlock-net"
+SHARED_NETWORKS = {
+    SHARED_OPEN_NET: frozenset[str](),
+    SHARED_FILTER_NET: frozenset((EGRESS_PROXY,)),
+    **{
+        SHARED_OPEN_NET + proxy.shared_suffix: frozenset((proxy.name,))
+        for proxy in SOCKET_PROXIES.values()
+    },
+    **{
+        SHARED_FILTER_NET + proxy.shared_suffix: frozenset((EGRESS_PROXY, proxy.name))
+        for proxy in SOCKET_PROXIES.values()
+    },
 }
 # An internal network has no route out, but docker still gives its bridge
 # an address on it, the gateway, which is the host: whatever the host
@@ -63,106 +92,209 @@ GATEWAY_MODES = (
     "com.docker.network.bridge.gateway_mode_ipv6",
 )
 ISOLATED = "isolated"
-ISOLATED_SINCE = 28
+
+
+def network_name(session: str) -> str:
+    """The network of the session of a container's name."""
+    return session + NETWORK_SUFFIX
 
 
 @dataclass(frozen=True)
-class NetworkState:
-    """A network as docker has it: whether it is internal, whether the
-    host is kept off it (see GATEWAY_MODES), and the containers on it."""
+class SessionNetwork:
+    """The network of one session, and what its label says of it: the
+    session's container, whether the session is filtered, the mode of the
+    socket proxy it is given (OFF for none) and the launcher that made
+    it. The label is the launcher's, a session cannot make a network."""
 
-    internal: bool
-    isolated: bool
-    containers: frozenset[str]
+    session: str
+    filtered: bool
+    socket: SocketAccess
+    launcher: Launcher
 
     @property
-    def sessions(self) -> frozenset[str]:
-        """The containers on it that are not a proxy: the sessions, each
-        by the container that owns its network namespace."""
-        return self.containers - PROXY_NETWORKS.keys()
+    def name(self) -> str:
+        return network_name(self.session)
+
+    @property
+    def proxies(self) -> frozenset[str]:
+        """The proxies that serve it, which join it."""
+        proxies = {EGRESS_PROXY} if self.filtered else set()
+        if self.socket in SOCKET_PROXIES:
+            proxies.add(SOCKET_PROXIES[self.socket].name)
+        return frozenset(proxies)
+
+    @property
+    def label(self) -> str:
+        about = {
+            "session": self.session,
+            "filtered": self.filtered,
+            "socket": self.socket.value,
+        }
+        return json.dumps({**about, **self.launcher.as_fields()})
+
+    @classmethod
+    def from_label(cls, name: str, label: str) -> SessionNetwork | None:
+        """The network of a name and a label, none for one that is not a
+        session's."""
+        try:
+            about = json_object(label) or {}
+            session, filtered = about["session"], about["filtered"]
+            socket = SocketAccess(about["socket"])
+            launcher = Launcher.from_fields(about)
+        except (KeyError, ValueError, TypeError):
+            return None
+        if not isinstance(session, str) or not isinstance(filtered, bool):
+            return None
+        if network_name(session) != name:
+            return None
+        return cls(session, filtered, socket, launcher)
 
 
-def network_state(name: str) -> NetworkState | None:
-    """A network as docker has it, none for one that is not there."""
-    mode = f'{{{{index .Options "{GATEWAY_MODES[0]}"}}}}'
-    said = docker_output(
-        "network",
-        "inspect",
-        # The mode with a mark, it is empty on a network without one. No
-        # name of a container holds the mark.
-        f"--format={{{{.Internal}}}} mode={mode}"
-        " {{range .Containers}}{{.Name}} {{end}}",
-        name,
-    ).split()
-    if not said:
+@dataclass(frozen=True)
+class Networks:
+    """The networks of the sessions as docker lists them: those made for
+    a session each, and those of SHARED_NETWORKS that are there."""
+
+    made: tuple[SessionNetwork, ...]
+    shared: tuple[str, ...]
+
+    def served_by(self, proxy: str) -> list[str]:
+        """Those of the sessions a proxy serves, where a session that
+        uses it would be found."""
+        made = [network.name for network in self.made if proxy in network.proxies]
+        return made + [name for name in self.shared if proxy in SHARED_NETWORKS[name]]
+
+    def left(self) -> list[str]:
+        """Those that are no running launcher's: made by one that is gone,
+        and the shared ones. Each is removed once nothing but proxies is
+        on it, see remove_once_free."""
+        gone = [network.name for network in self.made if not network.launcher.alive]
+        return gone + list(self.shared)
+
+
+def listed_networks() -> Networks | None:
+    """The networks of the sessions there are now, none when docker did
+    not say."""
+    said = docker_answer(
+        "network", "ls", f'--format={{{{.Name}}}}\t{{{{.Label "{NETWORK_LABEL}"}}}}'
+    )
+    if said is None:
         return None
-    containers = frozenset(word for word in said[1:] if not word.startswith("mode="))
-    return NetworkState(said[0] == "true", f"mode={ISOLATED}" in said, containers)
+    made, shared = [], []
+    for line in said.splitlines():
+        name, _, label = line.partition("\t")
+        if name in SHARED_NETWORKS:
+            shared.append(name)
+        elif label and (network := SessionNetwork.from_label(name, label)):
+            made.append(network)
+    return Networks(tuple(made), tuple(shared))
 
 
-def _create_network(name: str, internal: bool) -> bool:
+def network_containers(name: str) -> frozenset[str] | None:
+    """The containers on a network, by name, none for a network that is
+    not there or when docker does not say."""
+    said = docker_answer(
+        "network", "inspect", "--format={{range .Containers}}{{.Name}} {{end}}", name
+    )
+    return None if said is None else frozenset(said.split())
+
+
+def _docker_refused(*args: str) -> str | None:
+    """Run a docker command, none once it succeeds, what docker said of
+    why not when it fails."""
+    ran = docker(*args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if ran.returncode == 0:
+        return None
+    return " ".join(ran.stderr.split()) or "docker did not say why"
+
+
+def _create_network(name: str, internal: bool, *options: str) -> str | None:
     """Create a network, an internal one with the host kept off it where
-    docker can (see GATEWAY_MODES), as it is without where it cannot."""
+    docker can (see GATEWAY_MODES), as it is without where it cannot.
+    None once made, what docker said of why not otherwise."""
+    create = ("network", "create", *options)
     if not internal:
-        return docker_ok("network", "create", name)
+        return _docker_refused(*create, name)
     isolated = [f"--opt={mode}={ISOLATED}" for mode in GATEWAY_MODES]
-    return docker_ok("network", "create", "--internal", *isolated, name) or docker_ok(
-        "network", "create", "--internal", name
+    if _docker_refused(*create, "--internal", *isolated, name) is None:
+        return None
+    return _docker_refused(*create, "--internal", name)
+
+
+def _not_made(name: str, said: str) -> Fatal:
+    """What is said of a network docker did not make: its own word, and
+    what is the likely cause with a network for each session."""
+    return Fatal(
+        f"the docker network {name} was not made: {said}. Each session has a"
+        " network of its own, and docker gives each the addresses of one of"
+        " its pools (default-address-pools in its daemon.json): once all are"
+        " taken, a network is made only when another is removed, or docker is"
+        " given more pools there"
     )
 
 
-def _can_isolate() -> bool:
-    """Whether the docker daemon can keep the host off a network."""
-    version = docker_output("version", "--format={{.Server.Version}}")
-    major = version.strip().split(".")[0]
-    return major.isdigit() and int(major) >= ISOLATED_SINCE
+def _take_off(name: str, containers: frozenset[str]) -> None:
+    """Take containers off a network, whatever they are doing on it."""
+    for container in sorted(containers):
+        docker_ok("network", "disconnect", "--force", name, container)
 
 
-def _isolate_network(name: str, state: NetworkState) -> NetworkState:
-    """Make an internal network from before the host was kept off it anew,
-    once no session is on it: docker sets this when a network is made. With
-    a session on it, it is left as it is and that is said, and so it is
-    without a word where docker cannot do this. The proxies on it are put
-    back by those who start them."""
-    if not _can_isolate():
-        return state
-    if state.sessions:
-        warn(
-            f"the docker network {name} lets a session reach what"
-            " the host listens on. It is made anew, without that, by the first"
-            " session started once none is on it.",
-        )
-        return state
-    for proxy in state.containers:
-        docker_ok("network", "disconnect", "--force", name, proxy)
-    if docker_ok("network", "rm", name) and not _create_network(name, True):
-        raise Fatal(f"the docker network {name} was not created")
-    return network_state(name) or state
+def make_session_network(network: SessionNetwork) -> None:
+    """Make the network of a session, labelled, internal when the session
+    is filtered. One of its name that is there was left by a launcher that
+    was killed, with the name: the name is this session's now (see
+    container_name), and what is on it is that other session's capture or
+    its proxies, so it is made anew. Fatal when docker does not make it."""
+    label = f"--label={NETWORK_LABEL}={network.label}"
+    said = _create_network(network.name, network.filtered, label)
+    left = network_containers(network.name) if said is not None else None
+    if left is not None:
+        _take_off(network.name, left)
+        docker_ok("network", "rm", network.name)
+        said = _create_network(network.name, network.filtered, label)
+    if said is not None:
+        raise _not_made(network.name, said)
 
 
-def ensure_network(name: str, internal: bool = False) -> set[str]:
-    """Create a network as needed, and give the containers on it. One
-    that is there is checked to be what was asked for: a filtered session
-    on a network with a route out would not be filtered."""
-    state = network_state(name)
-    if state is None:
-        created = _create_network(name, internal)
-        # Another launcher may have been first
-        state = network_state(name)
-        if state is None and not created:
-            raise Fatal(f"the docker network {name} was not created")
-        if state is None:
-            return set()
-        return set(state.containers)
-    if state.internal != internal:
-        raise Fatal(
-            f"the docker network {name} is {'not ' if internal else ''}internal,"
-            f" which it has to be. Remove it once no session is on it, the"
-            f" next one makes it anew: docker network rm {name}"
-        )
-    if internal and not state.isolated:
-        state = _isolate_network(name, state)
-    return set(state.containers)
+def make_egress_network() -> None:
+    """Make the network the egress filter is made on as needed (see
+    EGRESS_NET), internal: no session joins it, and the proxy's way out
+    is the default bridge. Fatal when docker does not make it."""
+    if network_containers(EGRESS_NET) is not None:
+        return
+    said = _create_network(EGRESS_NET, True)
+    if said is not None and network_containers(EGRESS_NET) is None:
+        raise _not_made(EGRESS_NET, said)
+
+
+def join_served(proxy: str) -> None:
+    """Have a proxy that was just started join the network of each session
+    it serves: those that run keep their way through it, a proxy that is
+    replaced leaves all of its networks."""
+    listed = listed_networks()
+    for name in listed.served_by(proxy) if listed else ():
+        docker_ok("network", "connect", name, proxy)
+
+
+def remove_once_free(name: str) -> None:
+    """Remove a network once nothing but proxies is on it, which are taken
+    off it first. Left as it is with anything else on it: a session, or
+    the capture that owns the network namespace of one (see capture.py),
+    and when docker does not say."""
+    containers = network_containers(name)
+    if containers is None or containers - PROXY_NAMES:
+        return
+    _take_off(name, containers)
+    docker_ok("network", "rm", name)
+
+
+def remove_left_networks() -> None:
+    """Remove the networks no running launcher has, see Networks.left, of
+    those that nothing but proxies is on. To be called by the one launcher
+    that may (see sidecars_locked)."""
+    listed = listed_networks()
+    for name in listed.left() if listed else ():
+        remove_once_free(name)
 
 
 def session_addresses(name: str) -> tuple[str, ...]:

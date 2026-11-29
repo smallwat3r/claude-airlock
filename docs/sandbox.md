@@ -226,6 +226,12 @@ What a session is given and what it is kept from.
   there cannot stand in for one of the image.
 - Writable space is the mounts, the cache volume and a few size-capped
   tmpfs (`/tmp`, `~/.config`, `~/.local/state/claude`).
+- Each session has a docker network of its own, made when it starts and
+  removed when it is over. No session reaches another by name or by
+  address, whether of another project or of the same one: a dev server,
+  a debugger or a notebook one runs is out of reach of the others. The
+  only other containers on its network are the proxies it is given, the
+  egress filter and the Docker socket proxy.
 - Containers still share the host kernel, unless the session runs under
   [gVisor](#gvisor).
 
@@ -566,16 +572,24 @@ Command lines and logs can still carry secrets.
 The proxy is given the daemon's socket at `/var/run/docker.sock`. A
 daemon that keeps its socket elsewhere, rootless or colima, is not
 reached: the session has no Docker, and the launch says so. It runs with
-all capabilities dropped, `no-new-privileges` and a read-only root
+all capabilities dropped, `no-new-privileges`, a read-only root
 filesystem, with a small tmpfs at `/tmp` for the config its image
-renders from the rules.
+renders from the rules, and a memory limit sized from the connections
+its rules let it take. It is on the networks of the sessions of its mode
+alone.
 
 **The egress filter**, with `CLAUDE_AIRLOCK_NET_FILTER=1`:
 
-- The session joins an internal network with no route out. Egress goes
+- The session's network is internal, with no route out. Egress goes
   through a squid sidecar that only allows the domains in
   `docker/allowed-domains.txt`, and external DNS is blackholed. What the
   host listens on is out of reach too (Docker 28 and later).
+- The proxy is on the network of each filtered session, and on the
+  default bridge for its way out. It runs with all capabilities dropped
+  but `SETUID` and `SETGID`, which squid gives up root with,
+  `no-new-privileges`, a read-only root filesystem with small tmpfs for
+  its pid file, its state and temporary files, and a memory limit sized
+  from the connections its config lets it hold.
 - `claude-airlock --net-log` lists the domains it refused, most frequent
   first, the quickest way to find what a project needs.
 - An edited allowlist is picked up by the next filtered session, or at once
@@ -631,6 +645,10 @@ you use the sandbox. The narrower ones:
   flagged in the trace (see
   [What a connection is](trace.md#what-a-connection-is)), asking for it
   inside the encryption is not seen.
+- Each session takes a docker network, and docker has addresses for only
+  so many (`default-address-pools` in its `daemon.json`, about 30 with
+  its defaults, your own networks and the egress filter's among them).
+  With all of them taken, a session does not start, and says why.
 - Python runs a project's compiled modules (`__pycache__`) in place of a
   module whose time and size they carry, and no diff shows them. A
   session can leave such a file. The launcher does not run its own from

@@ -2,14 +2,16 @@
 lasts: the egress filter in filtered mode, the Docker socket proxy when it
 is given one.
 
-The docker networks are those of networks.py, the two proxies those of
-egress_proxy.py and socket_proxy.py. They are shared by every session, of
-every project: who still uses a proxy is kept by proxy_use.py, and what is
-done to them is done by one launcher at a time (see sidecars_locked
+The network is the session's own, see networks.py, the two proxies those
+of egress_proxy.py and socket_proxy.py. The proxies are shared by every
+session, of every project, each on the networks of those it serves: who
+still uses one is kept by proxy_use.py, and what is done to them and to
+the networks is done by one launcher at a time (see sidecars_locked
 there)."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,9 +22,17 @@ from ..docker import (
 )
 from ..errors import Fatal
 from ..files import lock_file
-from ..settings import EGRESS_PORT, Host, Settings, variable
+from ..launcher import Launcher
+from ..settings import EGRESS_PORT, Host, Settings, SocketAccess, variable
 from .egress_proxy import egress_proxy_current, rotate_access_log, start_egress_proxy
-from .networks import EGRESS_PROXY, SOCKET_PROXY_NAMES, ensure_network
+from .networks import (
+    EGRESS_PROXY,
+    SessionNetwork,
+    make_session_network,
+    network_name,
+    remove_left_networks,
+    remove_once_free,
+)
 from .proxy_use import (
     proxy_use_file,
     remove_idle_proxies,
@@ -31,16 +41,16 @@ from .proxy_use import (
 )
 from .socket_proxy import (
     has_socket_proxy,
-    network_name,
     socket_proxy_name,
     start_socket_proxy,
 )
 
 
-def namespace_args(settings: Settings) -> list[str]:
-    """What sets up a session's network namespace, given to the container
-    that owns it: the session, or its capture sidecar (see capture.py)."""
-    network = f"--network={network_name(settings)}"
+def namespace_args(settings: Settings, name: str) -> list[str]:
+    """What sets up the network namespace of the session of a name, given
+    to the container that owns it: the session, or its capture sidecar
+    (see capture.py)."""
+    network = f"--network={network_name(name)}"
     if not settings.net_filter:
         return [network]
     # Blackhole external DNS: the proxy resolves hostnames (CONNECT
@@ -52,68 +62,81 @@ def namespace_args(settings: Settings) -> list[str]:
     return [network, "--dns=127.0.0.1"]
 
 
-def _prepare_network(settings: Settings, host: Host) -> None:
-    """Create the session's network as needed, and in filtered mode start
-    the egress proxy, or replace one started from another config."""
-    network = network_name(settings)
-    on_it = ensure_network(network, internal=settings.net_filter)
-    # Only the socket proxy of the session's mode belongs there. Another
-    # is from before each mode had its network, and would be a way to the
-    # Docker socket the session was not given.
-    mine = socket_proxy_name(settings) if has_socket_proxy(settings) else ""
-    for stray in on_it.intersection(SOCKET_PROXY_NAMES) - {mine}:
-        docker_ok("network", "disconnect", "--force", network, stray)
-    if not settings.net_filter:
-        return
-    if not egress_proxy_current(host):
-        start_egress_proxy(host)
-    # Not yet when the network was made since the proxy started, or made
-    # anew (see _isolate_network). Refused when it has joined already.
-    docker_ok("network", "connect", network, EGRESS_PROXY)
-    rotate_access_log()
+def _session_network(settings: Settings, name: str) -> SessionNetwork:
+    """The network of the session of a name, as this launcher makes it."""
+    given = has_socket_proxy(settings)
+    socket = settings.docker_socket if given else SocketAccess.OFF
+    return SessionNetwork(name, settings.net_filter, socket, Launcher.current())
+
+
+def _prepare_proxies(settings: Settings, host: Host, network: str) -> None:
+    """Start the proxies of a session as needed, and put them on its
+    network: in filtered mode the egress proxy, which replaces one started
+    from another config, and the socket proxy when it is given one."""
+    if settings.net_filter:
+        if not egress_proxy_current(host):
+            start_egress_proxy(host)
+        # Refused when it has joined already, as one just started has
+        docker_ok("network", "connect", network, EGRESS_PROXY)
+        rotate_access_log()
+    start_socket_proxy(settings, host, network)
+
+
+def _session_over(host: Host, network: str) -> None:
+    """Once a session is over and its containers are gone: the proxies
+    leave its network and it is removed, then what killed launchers left
+    and the proxies no session uses any more. Best effort, what is left
+    is for the next session to remove."""
+    try:
+        with sidecars_locked(host):
+            remove_once_free(network)
+            remove_left_networks()
+            remove_idle_proxies(host)
+    except (OSError, Fatal):
+        pass
 
 
 @contextmanager
-def session_network(settings: Settings, host: Host) -> Iterator[None]:
-    """For as long as a session lasts: its network, made as needed, and
-    the proxies it goes through, started as needed and said to be in use.
-    When it is over, the proxies no session uses any more are removed."""
-    with sidecars_locked(host):
-        _prepare_network(settings, host)
-        start_socket_proxy(settings, host)
-        uses = [
-            lock_file(proxy_use_file(host, proxy), shared=True)
-            for proxy in session_proxies(settings)
-        ]
-    try:
+def session_network(settings: Settings, host: Host, name: str) -> Iterator[None]:
+    """For as long as the session of a name lasts: its network, made for
+    it, and the proxies it goes through, started as needed, on it and said
+    to be in use. The networks that launchers which were killed left are
+    removed first, once nothing but proxies is on them, and so is the
+    session's once it is over, see _session_over. Meant to be left once
+    the session's containers are gone: its capture, whose network
+    namespace the session is in, is on its network in its place."""
+    network = _session_network(settings, name)
+    with contextlib.ExitStack() as held:
+        with sidecars_locked(host):
+            remove_left_networks()
+            make_session_network(network)
+            held.callback(_session_over, host, network.name)
+            _prepare_proxies(settings, host, network.name)
+            for proxy in session_proxies(settings):
+                use = lock_file(proxy_use_file(host, proxy), shared=True)
+                held.callback(os.close, use)
         yield
-    finally:
-        for use in uses:
-            os.close(use)
-        try:
-            with sidecars_locked(host):
-                remove_idle_proxies(host)
-        except (OSError, Fatal):
-            # Left for the next session to remove
-            pass
 
 
 def network_args(
-    settings: Settings, capture: str = "", asked: bool = False
+    settings: Settings, name: str, capture: str = "", asked: bool = False
 ) -> list[str]:
-    """Network: open egress by default, in the network namespace of the
-    capture sidecar when one is named (see capture.py). In filtered mode
-    the container joins an internal network with no route out, where
-    egress goes through a squid sidecar (dual-homed on the internal net and
-    the default bridge) that only allows domains listed in
+    """Network: the session of a name on a network of its own, with open
+    egress by default, in the network namespace of the capture sidecar
+    when one is named (see capture.py). In filtered mode the network is
+    internal, with no route out, and egress goes through a squid sidecar
+    (on it, on the networks of the other filtered sessions, and on the
+    default bridge) that only allows domains listed in
     docker/allowed-domains.txt. Filtering is by the host named in the
     CONNECT request, so it survives CDN IP churn. The network and the
-    sidecar are those of _prepare_network. asked says whether the user is
+    sidecar are those of session_network. asked says whether the user is
     asked about a host that is not listed, which the session is then
     told: only where there is a place to ask, see hosts_asked. Told all
     the same, a session would wait for an answer nobody is asked for."""
     namespace = (
-        [f"--network=container:{capture}"] if capture else namespace_args(settings)
+        [f"--network=container:{capture}"]
+        if capture
+        else namespace_args(settings, name)
     )
     if not settings.net_filter:
         return namespace

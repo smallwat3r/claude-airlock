@@ -1,7 +1,8 @@
 """The Docker socket proxy: the sidecar that holds the host's Docker
 socket for the sessions that are given it, and lets through only what
-their mode allows. One per mode, with networks of its own, so that a
-session only shares a network with the proxy it was given."""
+their mode allows. One per mode, on the networks of the sessions of its
+mode alone, so that a session only shares its network with the proxy it
+was given."""
 
 from __future__ import annotations
 
@@ -10,7 +11,6 @@ import stat
 from pathlib import Path
 
 from ..docker import (
-    DROP_CAPABILITIES,
     Tmpfs,
     docker_ok,
     env_arg,
@@ -18,7 +18,7 @@ from ..docker import (
 )
 from ..notice import warn
 from ..settings import DOCKERFILE_DIR, Host, Settings, SocketAccess, variable
-from .networks import FILTER_NET, OPEN_NET, SOCKET_PROXIES
+from .networks import SOCKET_PROXIES, join_served
 from .shared_proxy import SharedProxy
 
 # The image of the sidecar. It holds the host's Docker socket, so it is
@@ -38,15 +38,15 @@ RULES_TEMPLATE = "/usr/local/etc/haproxy/haproxy.cfg.template"
 # Where its entrypoint writes the config it renders from them, the one
 # file it writes, of a few kilobytes
 RENDERED = Tmpfs("/tmp", 1)  # noqa: S108, in the container
-
-
-def network_name(settings: Settings) -> str:
-    """The network of a session: by whether it is filtered, and by the
-    socket proxy it is given, if any."""
-    name = FILTER_NET if settings.net_filter else OPEN_NET
-    if not has_socket_proxy(settings):
-        return name
-    return name + SOCKET_PROXIES[settings.docker_socket].net_suffix
+# What the proxy can hold, which its memory limit is sized from: the rules
+# of either mode let HAProxy take PROXY_CONNECTIONS at once (maxconn), and
+# of each it keeps two buffers of 16 kB (tune.bufsize, one each way) and
+# what it knows of the connection. A base besides, for HAProxy and its
+# image's entrypoint.
+PROXY_CONNECTIONS = 4000
+CONNECTION_KILOBYTES = 34
+PROXY_BASE_MEGABYTES = 64
+PROXY_MEMORY = PROXY_BASE_MEGABYTES + PROXY_CONNECTIONS * CONNECTION_KILOBYTES // 1024
 
 
 def socket_proxy_name(settings: Settings) -> str:
@@ -88,16 +88,18 @@ def say_without_socket(settings: Settings) -> None:
     )
 
 
-def _socket_proxy(settings: Settings) -> SharedProxy:
-    """The socket proxy of the session's mode as it is to be started now,
-    its rules as they are on disk, for a session that has one."""
+def _socket_proxy(settings: Settings, network: str) -> SharedProxy:
+    """The socket proxy of the session's mode as it is to be started now
+    on the session's network, its rules as they are on disk, for a session
+    that has one."""
     rules = Path(DOCKERFILE_DIR, PROXY_RULES[settings.docker_socket])
     return SharedProxy(
         socket_proxy_name(settings),
-        network_name(settings),
+        network,
         PROXY_IMAGE,
         {RULES_TEMPLATE: rules.read_bytes()},
-        _socket_proxy_options(),
+        PROXY_MEMORY,
+        options=_socket_proxy_options(),
     )
 
 
@@ -122,38 +124,39 @@ def _socket_proxy_options() -> tuple[str, ...]:
     them up.
 
     It holds the socket of a daemon that runs as root, and every session
-    of its mode reaches it, so it is given no more than it needs. It runs
-    as root, the image's user, and reaches what it uses by the rights of
-    its owner or of everyone, which take no capability: the socket is
-    root's, the copy of the rules is for all to read, and the tmpfs it
-    writes to is root's. Its root filesystem is read-only, but for that
-    tmpfs, where its entrypoint renders the config (RENDERED): HAProxy
-    writes nothing, the rules name no pidfile, no state and no socket of
-    its own, and it listens on a port that needs no right of root's."""
+    of its mode reaches it, so it is given no more than it needs: no
+    capability, and a root filesystem it cannot write (see SharedProxy).
+    It runs as root, the image's user, and reaches what it uses by the
+    rights of its owner or of everyone, which take no capability: the
+    socket is root's, the copy of the rules is for all to read, and the
+    tmpfs it writes to is root's. That tmpfs is where its entrypoint
+    renders the config (RENDERED): HAProxy writes nothing, the rules name
+    no pidfile, no state and no socket of its own, and it listens on a
+    port that needs no right of root's."""
     return (
         mount_arg(DOCKER_SOCK, "/var/run/docker.sock", "ro"),
         # Among what the stock rules allow unless told: should they be
         # used after all, they do not
         env_arg("EVENTS", 0),
-        DROP_CAPABILITIES,
-        "--read-only",
         RENDERED.arg(),
     )
 
 
-def start_socket_proxy(settings: Settings, host: Host) -> None:
+def start_socket_proxy(settings: Settings, host: Host, network: str) -> None:
     """Start the Docker socket proxy of the session's mode as needed, and
-    put it on the session's network, which is that of its mode alone.
-    Opt-in, nothing without it. One started from other rules or another
-    image is replaced, which ends the calls other sessions have open."""
+    put it on the session's network. Opt-in, nothing without it. One
+    started from other rules or another image is replaced, which ends the
+    calls other sessions have open, and joins the networks of the
+    sessions of its mode, which keep their way to it."""
     if not has_socket_proxy(settings):
         return
-    proxy = _socket_proxy(settings)
-    if not proxy.current():
-        proxy.start(host)
-    # A proxy started by a session of the other network mode (filtered or
-    # open) sits on that one's network, attach it to ours too
-    docker_ok("network", "connect", proxy.network, proxy.name)
+    proxy = _socket_proxy(settings, network)
+    if proxy.current():
+        # Started for another session, on that one's network
+        docker_ok("network", "connect", network, proxy.name)
+        return
+    proxy.start(host)
+    join_served(proxy.name)
 
 
 def socket_proxy_args(settings: Settings) -> list[str]:

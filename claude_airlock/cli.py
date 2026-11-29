@@ -253,7 +253,7 @@ def session(plan: Plan) -> int:
     # The name, then the network and the proxies a session leans on, before
     # the arguments that name them
     with container_name(host, os.environ) as name, ending_passed_on(name) as ending:
-        with session_network(settings, host):
+        with session_network(settings, host, name):
             status = named_session(plan, name, ending, runtime)
         return ending.status(status)
 
@@ -336,7 +336,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         *extra_dir_args(dirs),
         *protect_args(protected, host, dirs, hidden),
         *protect_env_args(protected),
-        *network_args(settings, capture, plan.is_chat),
+        *network_args(settings, name, capture, plan.is_chat),
         *socket_proxy_args(settings),
         *from_host.args,
         *hidden.args(host),

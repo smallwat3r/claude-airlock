@@ -5,20 +5,48 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import subprocess
 import sys
+from unittest import mock
 
 import pytest
 from harness import (
     LAUNCHER,
     ROOT,
     LauncherTest,
-    Result,
+    made_for,
     mounted_copy,
     mounts_host_sockets,
+    networks_env,
 )
 
-from claude_airlock.sandbox import egress_proxy, session
+from claude_airlock import settings
+from claude_airlock.launcher import Launcher, process_started
+from claude_airlock.sandbox import egress_proxy, networks, session
+
+# What has docker keep the host off a network, see GATEWAY_MODES
+ISOLATED = [
+    f"--opt=com.docker.network.bridge.gateway_mode_ipv{version}=isolated"
+    for version in (4, 6)
+]
+
+
+def made_networks(calls: list[list[str]], name: str) -> list[list[str]]:
+    """The calls that made a network of a name."""
+    return [c for c in calls if c[:2] == ["network", "create"] and c[-1] == name]
+
+
+def labelled(made: list[str]) -> networks.SessionNetwork | None:
+    """The network of the session a call made, as its label tells."""
+    prefix = f"--label={networks.NETWORK_LABEL}="
+    (label,) = [arg.removeprefix(prefix) for arg in made if arg.startswith(prefix)]
+    return networks.SessionNetwork.from_label(made[-1], label)
+
+
+def session_index(calls: list[list[str]]) -> int:
+    """Where among the calls the session was started."""
+    return next(i for i, c in enumerate(calls) if c[0] == "run" and "--detach" not in c)
 
 
 class OptionsTest(LauncherTest):
@@ -99,25 +127,26 @@ class OptionsTest(LauncherTest):
 
     def test_filtered_egress(self):
         result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1")
-        assert "--network=claude-airlock-net" in result.flags
+        assert "--network=claude-proj.net" in result.flags
         assert "--dns=127.0.0.1" in result.flags
         assert "--env=HTTPS_PROXY=http://claude-egress-proxy:3128" in result.flags
-        # Without the host on it, which would be a way around the filter
-        isolated = [
-            f"--opt=com.docker.network.bridge.gateway_mode_ipv{version}=isolated"
-            for version in (4, 6)
-        ]
-        assert [
-            "network",
-            "create",
-            "--internal",
-            *isolated,
-            "claude-airlock-net",
-        ] in result.calls
+        # Its own, internal, without the host on it, which would be a way
+        # around the filter, and labelled with what it is for
+        (made,) = made_networks(result.calls, "claude-proj.net")
+        assert made[-1 - len(ISOLATED) : -1] == ISOLATED
+        assert made[-2 - len(ISOLATED)] == "--internal"
+        network = labelled(made)
+        assert network is not None
+        assert (network.session, network.filtered) == ("claude-proj", True)
+        assert network.socket is settings.SocketAccess.OFF
         # Waited for, a session must not start ahead of its proxy
         assert [c for c in result.calls if c[:2] == ["exec", "claude-egress-proxy"]]
         proxy = result.sidecar("claude-egress-proxy")
-        assert "--network=claude-airlock-net" in proxy
+        # Made on a network of its own, which no session joins, then put on
+        # the session's before the session starts
+        assert "--network=claude-egress-proxy.net" in proxy
+        joined = ["network", "connect", "claude-proj.net", "claude-egress-proxy"]
+        assert result.calls.index(joined) < session_index(result.calls)
         # Copies of its files kept with the launcher's records, a session
         # that can write the checkout does not change them under it
         kept = self.state / "proxy-files" / "claude-egress-proxy"
@@ -133,46 +162,241 @@ class OptionsTest(LauncherTest):
         for call in made:
             assert "--internal" in call
 
-    def test_a_filter_network_with_a_route_out_is_refused(self):
-        result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_NETWORK="false")
-        self.assert_refused(result, "claude-airlock-net is not internal")
-
-    def test_a_socket_proxy_left_on_the_network_is_taken_off_it(self):
-        result = self.launch(FAKE_NETWORK="false claude-airlock-proxy claude-other")
-        off = [call for call in result.calls if call[:2] == ["network", "disconnect"]]
-        assert off == [
-            [
-                *("network", "disconnect", "--force"),
-                *("claude-airlock-open-net", "claude-airlock-proxy"),
-            ]
+    def test_each_session_has_a_network_of_its_own(self):
+        first = self.launch()
+        assert "--network=claude-proj.net" in first.flags
+        assert [c[-1] for c in first.calls if c[:2] == ["network", "create"]] == [
+            "claude-proj.net"
         ]
+        (self.work / "log").unlink()
+        # Another session of the project runs, with the name it took and
+        # its network
+        alive = Launcher(os.getpid(), process_started(os.getpid()))
+        running = networks_env(
+            (*made_for("claude-proj", launcher=alive), "claude-proj")
+        )
+        with open(self.state / "names" / "claude-proj", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            second = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", **running)
+        assert "--network=claude-proj-2.net" in second.flags
+        assert "--network=claude-proj.net" not in second.flags
+        made = [c[-1] for c in second.calls if c[:2] == ["network", "create"]]
+        # And the egress proxy's, which no session joins
+        assert made == ["claude-proj-2.net", "claude-egress-proxy.net"]
+        # Nothing of this session's goes near the other's network
+        assert not [call for call in second.calls if "claude-proj.net" in call]
 
-    def test_a_filter_network_the_host_is_on_is_made_anew_once_free(self):
-        made_anew = ["network", "rm", "claude-airlock-net"]
-        # From before the host was kept off it, with its proxy alone on it
-        old = "true mode= claude-egress-proxy"
+    def test_a_network_is_known_by_its_label(self):
+        made = networks.SessionNetwork(
+            "claude-proj", True, settings.SocketAccess.FULL, Launcher(12, "34")
+        )
+        assert networks.SessionNetwork.from_label(made.name, made.label) == made
+        assert made.proxies == {"claude-egress-proxy", "claude-airlock-proxy"}
+        about = json.loads(made.label)
+        for name, label in (
+            # Another's
+            ("claude-other.net", made.label),
+            # Not a session's
+            (made.name, ""),
+            (made.name, "[]"),
+            (made.name, json.dumps({**about, "socket": "2"})),
+            (made.name, json.dumps({**about, "filtered": "yes"})),
+            (made.name, json.dumps({**about, "session": 1})),
+            (made.name, json.dumps({"session": "claude-proj", "filtered": True})),
+        ):
+            assert networks.SessionNetwork.from_label(name, label) is None, label
 
-        def filtered(network: str, version: str) -> Result:
+    def test_the_networks_sessions_shared_are_known_with_their_proxies(self):
+        egress, limited, full = (
+            "claude-egress-proxy",
+            "claude-airlock-ps-proxy",
+            "claude-airlock-proxy",
+        )
+        assert networks.SHARED_NETWORKS == {
+            "claude-airlock-open-net": set(),
+            "claude-airlock-net": {egress},
+            "claude-airlock-open-net-ps": {limited},
+            "claude-airlock-net-ps": {egress, limited},
+            "claude-airlock-open-net-full": {full},
+            "claude-airlock-net-full": {egress, full},
+        }
+
+    def test_the_network_of_a_session_goes_once_it_is_over(self):
+        # Its proxy is on it, and its capture until it is collected
+        def ended(on: str) -> list[list[str]]:
+            (self.work / "log").unlink(missing_ok=True)
+            listed = networks_env(("claude-proj.net", "", on), made=["claude-proj.net"])
+            result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", **listed)
+            assert result.status == 0, result.stderr
+            return result.calls
+
+        calls = ended("claude-egress-proxy")
+        gone = calls.index(["rm", "--force", "claude-proj"])
+        off = ["network", "disconnect", "--force", "claude-proj.net"]
+        left = calls.index([*off, "claude-egress-proxy"])
+        removed = calls.index(["network", "rm", "claude-proj.net"])
+        assert gone < left < removed
+        # Not with anything but proxies on it, as when its capture is left
+        calls = ended("claude-proj.capture claude-egress-proxy")
+        assert ["network", "rm", "claude-proj.net"] not in calls
+        assert [*off, "claude-egress-proxy"] not in calls
+
+    def test_a_network_of_the_name_left_behind_is_made_anew(self):
+        # By a session of the same name whose launcher was killed, with
+        # its capture yet to be collected
+        left = "claude-proj.capture claude-egress-proxy"
+        result = self.launch(**networks_env(("claude-proj.net", "", left)))
+        assert result.status == 0, result.stderr
+        calls = result.calls
+        made = [
+            index
+            for index, call in enumerate(calls)
+            if call[:2] == ["network", "create"] and call[-1] == "claude-proj.net"
+        ]
+        removed = calls.index(["network", "rm", "claude-proj.net"])
+        assert len(made) == 2
+        assert made[0] < removed < made[1]
+        for container in left.split():
+            off = ["network", "disconnect", "--force", "claude-proj.net", container]
+            assert made[0] < calls.index(off) < removed
+        assert "--network=claude-proj.net" in result.flags
+
+    def test_what_a_killed_launcher_left_is_removed_once_free(self):
+        alive = Launcher(os.getpid(), process_started(os.getpid()))
+        listed = networks_env(
+            (*made_for("claude-gone", filtered=True), "claude-egress-proxy"),
+            (*made_for("claude-busy"), "claude-busy.capture"),
+            # Of a launcher that runs, its session yet to start
+            (*made_for("claude-starting", launcher=alive), ""),
+            # Of docker's and the user's
+            ("bridge", "", ""),
+            ("their-own", "", ""),
+        )
+        calls = self.launch(**listed).calls
+        off = ["network", "disconnect", "--force", "claude-gone.net"]
+        removed = calls.index(["network", "rm", "claude-gone.net"])
+        assert calls.index([*off, "claude-egress-proxy"]) < removed
+        # Before the session's own is made, which can take what it frees
+        (made,) = made_networks(calls, "claude-proj.net")
+        assert removed < calls.index(made)
+        for kept in ("claude-busy.net", "claude-starting.net", "bridge", "their-own"):
+            assert ["network", "rm", kept] not in calls
+
+    def test_a_shared_network_of_before_is_served_until_nothing_is_on_it(self):
+        # A launcher of before has sessions on two of them
+        busy = networks_env(
+            ("claude-airlock-net", "", "claude-egress-proxy claude-old"),
+            ("claude-airlock-open-net-ps", "", "claude-old-2"),
+            ("claude-airlock-open-net", "", ""),
+        )
+        result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", **busy)
+        # No session joins one, a proxy that is started joins those it
+        # served, and one that nothing is on goes
+        assert "--network=claude-proj.net" in result.flags
+        egress = "claude-egress-proxy"
+        assert ["network", "connect", "claude-airlock-net", egress] in result.calls
+        joined = ["network", "connect", "claude-airlock-open-net-ps", egress]
+        assert joined not in result.calls
+        assert ["network", "rm", "claude-airlock-open-net"] in result.calls
+        for kept in ("claude-airlock-net", "claude-airlock-open-net-ps"):
+            assert ["network", "rm", kept] not in result.calls
+        # Once its sessions are gone
+        (self.work / "log").unlink()
+        free = networks_env(("claude-airlock-net", "", egress))
+        calls = self.launch(**free).calls
+        off = ["network", "disconnect", "--force", "claude-airlock-net", egress]
+        assert calls.index(off) < calls.index(["network", "rm", "claude-airlock-net"])
+
+    def test_a_network_docker_does_not_make_is_fatal_with_its_word(self):
+        said = "Error response from daemon: all predefined address pools have been"
+        said += " fully subnetted"
+        for filtered in ("0", "1"):
             (self.work / "log").unlink(missing_ok=True)
             result = self.launch(
-                CLAUDE_AIRLOCK_NET_FILTER="1",
-                FAKE_NETWORK=network,
-                FAKE_VERSION=version,
+                CLAUDE_AIRLOCK_NET_FILTER=filtered, FAKE_NETWORK_REFUSED=said
             )
-            assert result.status == 0, result.stderr
-            return result
+            made = f"the docker network claude-proj.net was not made: {said}."
+            self.assert_refused(result, made)
+            assert "default-address-pools in its daemon.json" in result.stderr
 
-        calls = filtered(old, "29.1.0").calls
-        assert made_anew in calls
-        off = ["network", "disconnect", "--force", "claude-airlock-net"]
-        assert [*off, "claude-egress-proxy"] in calls
-        # Not under a session, which is said
-        busy = filtered(old + " claude-other.capture", "29.1.0")
-        assert made_anew not in busy.calls
-        assert "lets a session reach what the host listens on" in busy.stderr
-        # Not where docker cannot, and not when it is so already
-        assert made_anew not in filtered(old, "27.5.1").calls
-        assert made_anew not in filtered("true mode=isolated", "29.1.0").calls
+    def test_a_proxy_started_anew_joins_the_sessions_it_serves(self):
+        listed = networks_env(
+            (*made_for("claude-a", filtered=True), "claude-a"),
+            (*made_for("claude-b", socket=settings.SocketAccess.LIMITED), "claude-b"),
+            (
+                *made_for("claude-c", True, settings.SocketAccess.FULL),
+                "claude-c.capture",
+            ),
+            ("claude-airlock-net-ps", "", "claude-old"),
+            ("claude-airlock-open-net-ps", "", "claude-old-2"),
+            ("their-own", "", ""),
+        )
+        with mock.patch.dict(os.environ, listed):
+            egress_proxy.start_egress_proxy(self.host)
+        calls = self.calls()
+        proxy = next(call for call in calls if call[0] == "run")
+        assert "--network=claude-egress-proxy.net" in proxy
+        # Made as needed, as internal as the sessions' are
+        (made,) = made_networks(calls, "claude-egress-proxy.net")
+        assert made[-2 - len(ISOLATED) :] == ["--internal", *ISOLATED, made[-1]]
+        # Its way out, then the networks of the filtered sessions there are
+        joined = [
+            call[2]
+            for call in calls
+            if call[:2] == ["network", "connect"] and call[3] == "claude-egress-proxy"
+        ]
+        assert joined == [
+            "bridge",
+            "claude-a.net",
+            "claude-c.net",
+            "claude-airlock-net-ps",
+        ]
+
+    def test_a_reloaded_egress_proxy_keeps_the_sessions_their_way_out(self):
+        listed = networks_env((*made_for("claude-a", filtered=True), "claude-a"))
+        result = self.launch("--net-reload", **listed)
+        assert result.status == 0, result.stderr
+        proxy = result.sidecar("claude-egress-proxy")
+        assert proxy is not None
+        joined = ["network", "connect", "claude-a.net", "claude-egress-proxy"]
+        assert result.calls.index(proxy) < result.calls.index(joined)
+
+    def test_the_egress_proxy_runs_with_what_it_needs_alone(self):
+        proxy = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1").sidecar(
+            "claude-egress-proxy"
+        )
+        assert proxy is not None
+        image = proxy.index(egress_proxy.SQUID_IMAGE)
+        memory = f"{egress_proxy.SQUID_MEMORY}m"
+        for option in (
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+            "--tmpfs=/run:size=1m",
+            "--tmpfs=/var/spool/squid:size=1m",
+            "--tmpfs=/tmp:size=1m",
+            "--volume=claude-egress-log:/var/log/squid",
+            f"--memory={memory}",
+            f"--memory-swap={memory}",
+            "--pids-limit=512",
+        ):
+            assert proxy.index(option) < image, option
+        # Those it gives up root with, nothing more
+        added = [arg for arg in proxy if arg.startswith("--cap-add=")]
+        assert added == ["--cap-add=SETGID", "--cap-add=SETUID"]
+        assert memory == "448m"
+
+    def test_the_egress_proxy_is_bounded_by_what_its_config_lets_it_hold(self):
+        conf = (ROOT / "docker" / "squid.conf").read_text().splitlines()
+        assert "cache deny all" in conf
+        assert f"max_filedescriptors {egress_proxy.SQUID_DESCRIPTORS}" in conf
+        (buffer,) = [
+            line.split()[1:]
+            for line in conf
+            if line.startswith("client_request_buffer_max_size ")
+        ]
+        assert buffer[1] == "KB"
+        assert int(buffer[0]) < egress_proxy.DESCRIPTOR_KILOBYTES
 
     def test_a_proxy_is_removed_with_the_last_session_that_uses_it(self):
         proxies = "claude-airlock-ps-proxy\nclaude-egress-proxy\nclaude-other"
@@ -183,12 +407,21 @@ class OptionsTest(LauncherTest):
             removed = [call[-1] for call in calls if call[:2] == ["rm", "--force"]]
             # After the container of the session itself
             assert removed[0].startswith("claude-proj")
+            if "claude-egress-proxy" in removed:
+                # With the network it is made on
+                last = calls.index(["rm", "--force", "claude-egress-proxy"])
+                rm = ["network", "rm", "claude-egress-proxy.net"]
+                assert calls.index(rm) > last
             return removed[1:]
 
         # Whichever session started them, and nothing that is not a proxy
         assert removed() == ["claude-airlock-ps-proxy", "claude-egress-proxy"]
-        # Not under a session on a network of theirs
-        assert removed(FAKE_NETWORK="false claude-other.capture") == []
+        # Not under a session on the network of one they serve, which
+        # outlived its launcher
+        socket = settings.SocketAccess.LIMITED
+        other = made_for("claude-other", filtered=True, socket=socket)
+        served = networks_env((*other, "claude-other.capture claude-egress-proxy"))
+        assert removed(**served) == []
         # Nor while another launcher says it uses one, its session yet to start
         in_use = self.state / "proxies" / "claude-egress-proxy"
         with open(in_use, "w") as held:
@@ -339,7 +572,7 @@ class ConfigFileTest(LauncherTest):
     def test_an_empty_switch_does_not_undo_the_file(self):
         self.write_config("CLAUDE_AIRLOCK_NET_FILTER=1")
         flags = self.launch(CLAUDE_AIRLOCK_NET_FILTER="").flags
-        assert "--network=claude-airlock-net" in flags
+        assert "--env=HTTPS_PROXY=http://claude-egress-proxy:3128" in flags
 
     def test_what_the_file_hides_the_environment_does_not_show(self):
         (self.project / "notes.secret").touch()

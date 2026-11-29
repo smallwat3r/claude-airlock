@@ -654,9 +654,10 @@ def _process_events(record: ProcessRecord) -> list[Event]:
 def listener_events(record: ProcessRecord, past: int = 0) -> list[Event]:
     """One event per socket that started to wait for connections, with
     the process that held it. One that waits on more than the session's
-    own loopback says so: the other sessions that run are on its network,
-    of other projects too. Of a record read as it grows, past being how
-    many it had at the last reading, only those that came since."""
+    own loopback says so: the proxies on its network reach it there, and
+    the host where that network is open. Of a record read as it grows,
+    past being how many it had at the last reading, only those that came
+    since."""
     events = []
     for listener in record.listeners[past:]:
         detail = flat(listener.at)

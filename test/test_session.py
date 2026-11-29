@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from harness import CHOSEN, LauncherTest, mounted_copy
+from harness import CHOSEN, LauncherTest, made_for, mounted_copy, networks_env
 
 from claude_airlock import docker, errors, launcher, settings
 from claude_airlock.recording import capture, sidecar
@@ -519,7 +519,11 @@ class DefaultSessionTest(LauncherTest):
         assert self.result.sidecar("claude-egress-proxy") is None
 
     def test_egress_is_open(self):
-        assert "--network=claude-airlock-open-net" in self.flags
+        # On a network of its own, with a route out
+        assert "--network=claude-proj.net" in self.flags
+        made = [c for c in self.result.calls if c[:2] == ["network", "create"]]
+        assert [call[-1] for call in made] == ["claude-proj.net"]
+        assert "--internal" not in made[0]
 
     def test_cache_is_a_per_project_volume(self):
         pattern = r"^--volume=claude-cache-proj-[0-9a-f]{8}:/home/sandbox/\.cache$"
@@ -978,7 +982,7 @@ class SharedProxyTest(LauncherTest):
     NAME = "claude-airlock-test-proxy"
 
     def proxy(self, files: dict[str, bytes]) -> shared_proxy.SharedProxy:
-        return shared_proxy.SharedProxy(self.NAME, "a-net", "an-image", files)
+        return shared_proxy.SharedProxy(self.NAME, "a-net", "an-image", files, 64)
 
     def start(self, files: dict[str, bytes]) -> list[str]:
         proxy = self.proxy(files)
@@ -995,11 +999,32 @@ class SharedProxyTest(LauncherTest):
             # The same rules, read from another place
             dataclasses.replace(proxy, files={"/etc/two.conf": b"one"}),
             dataclasses.replace(proxy, options=("--env=A=1",)),
+            # Confined otherwise, as a proxy of an earlier launcher was
+            dataclasses.replace(proxy, memory=128),
+            dataclasses.replace(proxy, capabilities=("SETUID",)),
         ]
         configs = {proxy.config, *(other.config for other in others)}
         assert len(configs) == len(others) + 1
         # Not its network, it joins those of other sessions as it runs
         assert dataclasses.replace(proxy, network="b-net").config == proxy.config
+
+    def test_a_proxy_is_confined_whatever_it_is(self):
+        proxy = dataclasses.replace(self.proxy({}), capabilities=("SETUID",))
+        proxy.start(self.host)
+        sidecar = [call for call in self.calls() if call[0] == "run"][-1]
+        image = sidecar.index("an-image")
+        for option in (
+            "--network=a-net",
+            "--cap-drop=ALL",
+            "--cap-add=SETUID",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+            "--memory=64m",
+            "--memory-swap=64m",
+            "--pids-limit=512",
+        ):
+            assert sidecar.index(option) < image, option
+        assert sidecar.index("--cap-drop=ALL") < sidecar.index("--cap-add=SETUID")
 
     def test_a_proxy_reads_copies_of_its_files_as_they_were_when_it_started(self):
         sidecar = self.start({"/etc/one.conf": b"one\n", "/etc/two": b"two\n"})
@@ -1039,7 +1064,7 @@ class SocketProxyTest(LauncherTest):
 
     def sidecar_for(self, mode: settings.SocketAccess) -> tuple[list[str], list[str]]:
         asked = settings.Settings(docker_socket=mode)
-        socket_proxy.start_socket_proxy(asked, self.host)
+        socket_proxy.start_socket_proxy(asked, self.host, "claude-proj.net")
         args = socket_proxy.socket_proxy_args(asked)
         sidecars = [call for call in self.calls() if call[0] == "run"]
         assert len(sidecars) == 1
@@ -1094,9 +1119,19 @@ class SocketProxyTest(LauncherTest):
                 "--security-opt=no-new-privileges",
                 "--read-only",
                 "--tmpfs=/tmp:size=1m",
+                # Within what its rules let it hold
+                "--memory=196m",
+                "--memory-swap=196m",
             ):
                 assert sidecar.index(option) < image, option
             assert not [arg for arg in sidecar if arg.startswith("--cap-add")]
+
+    def test_the_proxy_is_bounded_by_what_its_rules_let_it_hold(self):
+        for name in socket_proxy.PROXY_RULES.values():
+            rules = Path(settings.DOCKERFILE_DIR, name).read_text().splitlines()
+            assert f"    maxconn {socket_proxy.PROXY_CONNECTIONS}" in rules, name
+            # Buffers of HAProxy's own size
+            assert not [line for line in rules if "bufsize" in line], name
 
     def test_off_by_default(self):
         assert socket_proxy.socket_proxy_args(settings.Settings()) == []
@@ -1125,24 +1160,35 @@ class SocketProxyTest(LauncherTest):
             socket_proxy.say_without_socket(settings.Settings())
         assert capsys.readouterr().err == ""
 
-    def test_a_session_only_shares_a_network_with_the_proxy_of_its_mode(self):
-        names = {
-            mode: socket_proxy.network_name(settings.Settings(docker_socket=mode))
-            for mode in settings.SocketAccess
-        }
-        assert names == {
-            settings.SocketAccess.OFF: "claude-airlock-open-net",
-            settings.SocketAccess.LIMITED: "claude-airlock-open-net-ps",
-            settings.SocketAccess.FULL: "claude-airlock-open-net-full",
-        }
-        _, sidecar = self.sidecar_for(settings.SocketAccess.FULL)
-        assert "--network=claude-airlock-open-net-full" in sidecar
-        assert [
-            "network",
-            "connect",
-            "claude-airlock-open-net",
-            "claude-airlock-proxy",
-        ] not in self.calls()
+    def test_a_proxy_is_on_the_networks_of_the_sessions_of_its_mode_alone(self):
+        limited, full = settings.SocketAccess.LIMITED, settings.SocketAccess.FULL
+        listed = networks_env(
+            (*made_for("claude-a", socket=limited), "claude-a"),
+            (*made_for("claude-b", filtered=True, socket=limited), "claude-b"),
+            (*made_for("claude-c", filtered=True, socket=full), "claude-c"),
+            (*made_for("claude-d", filtered=True), "claude-d"),
+            ("claude-airlock-net-ps", "", "claude-old"),
+            ("claude-airlock-open-net-full", "", "claude-old-2"),
+            ("claude-airlock-open-net", "", "claude-old-3"),
+        )
+        with mock.patch.dict(os.environ, listed):
+            _, sidecar = self.sidecar_for(limited)
+        # Started on the network of the session that starts it, and put on
+        # those of the other sessions of its mode, which keep their way to it
+        assert "--network=claude-proj.net" in sidecar
+        joined = [c[2] for c in self.calls() if c[:2] == ["network", "connect"]]
+        assert joined == ["claude-a.net", "claude-b.net", "claude-airlock-net-ps"]
+        # Started already, it joins the network of the session alone
+        (self.work / "log").unlink()
+        with (
+            mock.patch.dict(os.environ, listed),
+            mock.patch.object(shared_proxy.SharedProxy, "current", return_value=True),
+        ):
+            asked = settings.Settings(docker_socket=full)
+            socket_proxy.start_socket_proxy(asked, self.host, "claude-proj.net")
+        assert self.calls() == [
+            ["network", "connect", "claude-proj.net", "claude-airlock-proxy"]
+        ]
 
     def test_a_proxy_is_labelled_with_what_it_was_started_from(self):
         _, sidecar = self.sidecar_for(settings.SocketAccess.LIMITED)

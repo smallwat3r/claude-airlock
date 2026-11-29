@@ -1802,7 +1802,8 @@ class CaptureSessionTest(LauncherTest):
         assert f"--network=container:{self.SIDECAR}" in result.flags
         sidecar = result.sidecar(self.SIDECAR)
         for flag in (
-            "--network=claude-airlock-open-net",
+            # The session's own network, which the session is on through it
+            "--network=claude-proj.net",
             "--cap-drop=ALL",
             "--cap-add=NET_RAW",
             "--entrypoint=sh",
@@ -1841,7 +1842,7 @@ class CaptureSessionTest(LauncherTest):
     def test_a_filtered_session_is_captured_inside_the_filter(self):
         result = self.captured(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_IP="172.20.0.5")
         sidecar = result.sidecar(self.SIDECAR)
-        assert "--network=claude-airlock-net" in sidecar
+        assert "--network=claude-proj.net" in sidecar
         assert "--dns=127.0.0.1" in sidecar
         assert f"--network=container:{self.SIDECAR}" in result.flags
         assert "--dns=127.0.0.1" not in result.flags
@@ -1855,7 +1856,7 @@ class CaptureSessionTest(LauncherTest):
     def test_switched_off_nothing_is_captured(self):
         result = self.launch()
         assert result.sidecar(self.SIDECAR) is None
-        assert "--network=claude-airlock-open-net" in result.flags
+        assert "--network=claude-proj.net" in result.flags
 
     def test_the_capture_is_copied_out_and_the_sidecar_removed(self):
         result = self.captured()
@@ -2248,6 +2249,9 @@ class EgressLogTest(LauncherTest):
         ]
         (asked,) = (call for call in self.calls() if call[0] == "exec")
         assert asked[-1].endswith(f"| tail -c {egress_log.MOST_READ + 1}")
+        # As the user that owns the log, root there has not the
+        # capabilities it would take to read it
+        assert asked[:3] == ["exec", "--user=proxy", "claude-egress-proxy"]
         assert capsys.readouterr().err == ""
 
     def test_a_log_longer_than_is_read_is_said_to_be(
@@ -2285,6 +2289,12 @@ class EgressLogTest(LauncherTest):
         ):
             given.return_value = b"100\n" + logged[100:350]
             offset, requests = egress_log.logged_since(100)
+            # As the user that owns the log, see the read of its end
+            assert given.call_args.args[:3] == (
+                "exec",
+                "--user=proxy",
+                "claude-egress-proxy",
+            )
             # As far as the last line that is all there
             assert offset == 100 + logged[100:350].rfind(b"\n") + 1
             assert len(requests) == logged[100:offset].count(b"\n") - 1

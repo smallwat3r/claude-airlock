@@ -19,7 +19,8 @@ launcher what runs, are opt-in](docs/img/architecture.excalidraw.png)
 What you get:
 
 - **A contained session.** Only the project is mounted, as your user, on a
-  read-only root filesystem with all capabilities dropped. `.env` files
+  read-only root filesystem with all capabilities dropped, on a docker
+  network no other session is on. `.env` files
   read as empty, and Claude's own configuration is read-only. On Linux it
   can also run on [gVisor](docs/sandbox.md#gvisor), a kernel of its own.
 - **A record of what it did.** Every connection, DNS lookup and process is

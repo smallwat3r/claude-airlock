@@ -29,6 +29,7 @@ from ..sandbox.egress_proxy import (
     EGRESS_LOG_DIR,
     EGRESS_LOG_VOLUME,
     SQUID_IMAGE,
+    SQUID_USER,
 )
 from ..sandbox.networks import EGRESS_PROXY
 from .procwatch import unmapped
@@ -218,12 +219,14 @@ def raw_log(stderr: int | None = None) -> bytes | None:
     None when it cannot be read. Read through the proxy's container, the
     volume it is in is not reachable from the host otherwise, and when
     the proxy is not running (no filtered session is) through one made
-    for it."""
+    for it. Through the proxy as the user that owns the log, see
+    SQUID_USER: root there has not the capabilities it would take to
+    read it."""
     # A byte more than is read, which tells a log that is longer
     script = end_of_log(EGRESS_ACCESS_LOG, MOST_READ + 1, marked=True)
     read = ("sh", "-c", script)
     log = docker(
-        *("exec", EGRESS_PROXY, *read),
+        *("exec", f"--user={SQUID_USER}", EGRESS_PROXY, *read),
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=False,
@@ -294,7 +297,9 @@ def logged_since(offset: int | None) -> tuple[int, list[ProxyRequest]] | None:
     for the next. None when the log cannot be read."""
     asked = [] if offset is None else [str(offset)]
     said = docker_bytes(
-        *("exec", EGRESS_PROXY, "sh", "-c", log_since(MOST_READ)),
+        # As the user that owns the log, see raw_log
+        *("exec", f"--user={SQUID_USER}", EGRESS_PROXY, "sh", "-c"),
+        log_since(MOST_READ),
         *("sh", EGRESS_ACCESS_LOG, *asked),
     )
     if said is None:

@@ -526,7 +526,7 @@ def _start_capture(
         "--detach",
         "--init",
         *sidecar.run_args(),
-        *namespace_args(settings),
+        *namespace_args(settings, session),
         "--entrypoint=sh",
         image_tag,
         # The script, the name it goes by, then the filters of the parts.

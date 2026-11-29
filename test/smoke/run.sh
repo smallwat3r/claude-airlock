@@ -185,6 +185,8 @@ defaults() {
   section "Session with the defaults"
   session defaults
   check "the session wrote into the project" [ -f "${PROJECT}/written-by-session" ]
+  check "the network of the session is gone with it" \
+    bash -c "! docker network inspect '${CONTAINER}.net'"
   check "a planted git hook is reported" \
     grep -q "changed files that can run commands on the host" "${SESSION_ERR}"
   rm -f "${PROJECT}/.git/hooks/pre-commit"
@@ -203,10 +205,22 @@ defaults() {
 egress_filter() {
   section "Session with the egress filter"
   session egress-filter CLAUDE_AIRLOCK_NET_FILTER=1
+  check "the network of the filtered session is gone with it" \
+    bash -c "! docker network inspect '${CONTAINER}.net'"
   check "--net-log lists the blocked domain" \
     bash -c "'${LAUNCHER}' --net-log | grep -q example.com"
+  # Read through the proxy that --net-reload started, as its user
   check "the proxy log survives a proxy restart" \
     bash -c "'${LAUNCHER}' --net-reload && '${LAUNCHER}' --net-log | grep -q example.com"
+  check "the proxy runs read-only, within a memory limit and without swap" \
+    bash -c "docker inspect claude-egress-proxy --format \
+      '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' |
+      awk '{ exit !(\$1 == \"true\" && \$2 > 0 && \$2 == \$3) }'"
+  check "the proxy has no capability but those it gives up root with" \
+    bash -c "docker inspect --format '{{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}}' \
+      claude-egress-proxy | grep -Eqi '^\[(CAP_)?ALL\] \[(CAP_)?SETGID (CAP_)?SETUID\]$'"
+  check "the proxy is on a network of its own" \
+    docker network inspect claude-egress-proxy.net
   # The proxy handles the signal a moment after the command returns
   check "the proxy log rotates on request" \
     bash -c "docker exec claude-egress-proxy squid -k rotate && sleep 2 &&

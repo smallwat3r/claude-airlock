@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..background import in_background
 from ..docker import (
+    Tmpfs,
     docker_must,
     docker_ok,
     mount_arg,
@@ -22,13 +23,56 @@ from ..docker import (
 from ..notice import warn
 from ..settings import DOCKERFILE_DIR, EGRESS_PORT, Host
 from .asked_hosts import asked_hosts_root
-from .networks import EGRESS_PROXY, FILTER_NET, FILTER_NETS, ensure_network
+from .networks import EGRESS_NET, EGRESS_PROXY, join_served, make_egress_network
 from .shared_proxy import SharedProxy
 
 # The image of the sidecar. It is the way out of the filtered sessions, so
 # it is pinned by digest (the tag is informative only), refreshed by
 # docker/update-pins.py.
 SQUID_IMAGE = "ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029"
+# The image's entrypoint runs as root, its user: it tries to make a
+# certificate squid is not given (make-ssl-cert), starts a tail of each
+# log for docker logs, has squid make its cache directories (squid -Nz)
+# and starts squid. Squid reads its config as root, writes its pid file
+# as root and gives up root for the user it was built with, which it runs
+# as from then on. That user owns the logs, which no other can read (the
+# umask of squid is 027), so what reads them runs as that user too.
+SQUID_USER = "proxy"
+# The capabilities squid is given back. It gives up root with setgroups,
+# setgid and setuid (leave_suid of squid's tools.cc), which take SETGID
+# and SETUID, in the entrypoint's squid -Nz, in squid itself and in the
+# squid -k rotate of rotate_access_log. Nothing else: what it reads as
+# root is for all to read, what it writes as root (its pid file) goes to
+# a tmpfs of root's, and it changes the owner or the mode of nothing.
+# Docker's other defaults go: CHOWN would be for make-ssl-cert, which
+# fails on the read-only root filesystem and is not waited for, and
+# DAC_OVERRIDE would let the tails of the entrypoint read the logs, which
+# nothing reads them through.
+SQUID_CAPABILITIES = ("SETGID", "SETUID")
+# Where squid and the entrypoint write, but for the log's volume and the
+# directory to ask through: a tmpfs of each, each written to by little
+SQUID_TMPFS = (
+    # Squid's pid file, which squid -k reads
+    Tmpfs("/run", 1),
+    # Squid's state (netdb_filename) and the image's other volume, which
+    # docker would make anew, and leave behind, for each proxy otherwise
+    Tmpfs("/var/spool/squid", 1),
+    # The temporary files of make-ssl-cert
+    Tmpfs("/tmp", 1),  # noqa: S108, in the container
+)
+# What squid can hold, which its memory limit is sized from. It keeps
+# nothing (cache deny all), so what it holds is what its connections
+# carry: squid.conf lets it have SQUID_DESCRIPTORS open at once
+# (max_filedescriptors), a connection each, and of none does it hold more
+# than DESCRIPTOR_KILOBYTES: of a request 128 kB at most
+# (client_request_buffer_max_size), of an answer a read of 64 kB, its
+# headers of 64 kB at most and the 16 kB it reads ahead of the session
+# (read_ahead_gap), of each end of a tunnel a read of 64 kB. A base besides
+# for squid itself, its helpers and what the entrypoint runs next to it.
+SQUID_DESCRIPTORS = 2048
+DESCRIPTOR_KILOBYTES = 160
+SQUID_BASE_MEGABYTES = 128
+SQUID_MEMORY = SQUID_BASE_MEGABYTES + SQUID_DESCRIPTORS * DESCRIPTOR_KILOBYTES // 1024
 # The proxy's log is kept in a volume, so it outlives the proxy's container,
 # as the current file and the one before it (logfile_rotate in squid.conf).
 # The current one is rotated out once it is over the limit, which bounds the
@@ -69,25 +113,32 @@ def _egress_proxy(host: Host) -> SharedProxy:
         # Made before the proxy is started, see start_egress_proxy.
         mount_arg(host.asked_hosts_dir, ASKED_HOSTS_MOUNT, "z"),
         f"--volume={EGRESS_LOG_VOLUME}:{EGRESS_LOG_DIR}",
+        *(tmpfs.arg() for tmpfs in SQUID_TMPFS),
     )
-    return SharedProxy(EGRESS_PROXY, FILTER_NET, SQUID_IMAGE, files, options)
+    return SharedProxy(
+        EGRESS_PROXY,
+        EGRESS_NET,
+        SQUID_IMAGE,
+        files,
+        SQUID_MEMORY,
+        SQUID_CAPABILITIES,
+        options,
+    )
 
 
 def start_egress_proxy(host: Host) -> None:
-    """(Re)create the squid sidecar on the internal networks, then give it
-    its other leg on the default bridge. Labelled with a hash of its config
-    and image, so an edited allowlist is noticed (see egress_proxy_current).
-    It reads copies of its files, what is edited while it runs is for the
-    proxy that replaces it."""
-    ensure_network(FILTER_NET, internal=True)
+    """(Re)create the squid sidecar on its own network (see EGRESS_NET),
+    give it its leg out on the default bridge, and put it on the network
+    of each filtered session there is: those that run keep their way out.
+    Labelled with a hash of its config and image, so an edited allowlist
+    is noticed (see egress_proxy_current). It reads copies of its files,
+    what is edited while it runs is for the proxy that replaces it."""
+    make_egress_network()
     # What it is given to ask through
     asked_hosts_root(host)
     _egress_proxy(host).start(host)
     docker_must("network", "connect", "bridge", EGRESS_PROXY)
-    # The internal networks of the sessions with a socket proxy, those that
-    # are there: sessions may be running on them
-    for network in FILTER_NETS[1:]:
-        docker_ok("network", "connect", network, EGRESS_PROXY)
+    join_served(EGRESS_PROXY)
     _wait_for_egress_proxy()
 
 
@@ -119,7 +170,9 @@ def egress_proxy_current(host: Host) -> bool:
 
 def rotate_access_log() -> None:
     """Rotate the proxy's log out once it is over the limit. Best effort,
-    a session is not held up over its proxy's housekeeping."""
+    a session is not held up over its proxy's housekeeping. As root, the
+    image's user: squid -k reads squid's pid file, which is root's, and
+    gives up root as squid does (see SQUID_CAPABILITIES)."""
     over_limit = f'[ "$(stat -c %s {EGRESS_ACCESS_LOG})" -gt {EGRESS_LOG_LIMIT} ]'
     docker_ok("exec", EGRESS_PROXY, "sh", "-c", f"{over_limit} && squid -k rotate")
 

@@ -7,7 +7,9 @@ in line mode (see chat/hosts.py), and a yes lets it through. Nothing is
 looked up or sent for the host before that.
 
 The proxy is shared by every filtered session and knows a session by its
-address alone. So the launcher of a session that asks keeps a directory
+address alone, which no other session that runs has: each is on a network
+of its own, and docker gives no two of its networks the same addresses.
+So the launcher of a session that asks keeps a directory
 named after that address, where the proxy's helper finds it (see
 docker/squid-ask-helper.sh, which says what is in it). A session without
 one is not asked for: its requests are refused as before.
