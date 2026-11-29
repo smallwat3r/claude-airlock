@@ -17,7 +17,7 @@ from harness import CHOSEN, LauncherTest, Result
 
 from claude_airlock import cli, notice, settings
 from claude_airlock.action import Action
-from claude_airlock.docker import covered_arg, mount_arg
+from claude_airlock.docker import Mount, Origin, RunArg, covering, mount_arg, rendered
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox import home, mounts, remembered, withheld
 from claude_airlock.sandbox.ending import Ending
@@ -488,11 +488,11 @@ class MountArgTest:
     def test_a_directory_with_a_colon_in_its_name_is_covered_the_long_way(self):
         # A session can make one: refused, every later launch would be
         with tempfile.TemporaryDirectory() as empty:
-            assert covered_arg(empty, "/p/a") == f"--volume={empty}:/p/a:ro,z"
+            assert covering(empty, "/p/a").arg == f"--volume={empty}:/p/a:ro,z"
             long = f"--mount=type=bind,source={empty},target=/p/a:b,readonly"
-            assert covered_arg(empty, "/p/a:b") == long
+            assert covering(empty, "/p/a:b").arg == long
             with pytest.raises(Fatal):
-                covered_arg(empty, "/p/a:b\nc")
+                covering(empty, "/p/a:b\nc")
 
     def test_a_bind_source_that_is_not_there_is_refused(self):
         # Docker would make a directory of it, owned by root
@@ -573,7 +573,7 @@ class TooManyMountsTest(LauncherTest):
                 self.host, roots=(str(self.project),), hidden=found
             )
             assert from_host.mount(str(self.project), target, "z") is None
-        assert f"--volume=/dev/null:{target}/.env:ro" in from_host.args
+        assert f"--volume=/dev/null:{target}/.env:ro" in rendered(from_host.args)
         with (
             unittest.mock.patch.object(withheld, "MOST_HIDDEN", 3),
             pytest.raises(
@@ -598,7 +598,8 @@ class TooManyMountsTest(LauncherTest):
         with unittest.mock.patch(MOST_HIDDEN, 4):
             from_host = withheld.HostMounts(self.host, roots=roots, hidden=found)
             assert from_host.claude_part("skills", "ro,z") is None
-        assert len([arg for arg in from_host.args if "/dev/null" in arg]) == 2
+        hiding = [arg for arg in rendered(from_host.args) if "/dev/null" in arg]
+        assert len(hiding) == 2
         skills = self.home / ".claude" / "skills"
         with (
             unittest.mock.patch(MOST_HIDDEN, 3),
@@ -621,8 +622,16 @@ class TooManyMountsTest(LauncherTest):
         roots = (str(self.project),)
         from_host = withheld.HostMounts(self.host, roots=roots)
         from_host.claude_part("plugins", "z", needed=True)
-        held = [arg for arg in from_host.args if arg.startswith(f"--volume={plugins}/")]
+        held = [
+            arg
+            for arg in rendered(from_host.args)
+            if arg.startswith(f"--volume={plugins}/")
+        ]
         assert len(held) == 3
+        # Each at its own place under where the plugins are mounted, and
+        # the file hidden there with nothing
+        placed = Placed.of([], self.host, [], from_host=from_host)
+        assert placed.checked_args(from_host.args) == rendered(from_host.args)
         with (
             unittest.mock.patch.object(withheld, "MOST_HELD", 2),
             pytest.raises(
@@ -763,7 +772,7 @@ class MovedMeanwhileTest(LauncherTest):
         home.prepare_home(self.host)
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
         assert mount_arg(str(gitconfig), "/home/sandbox/.gitconfig", "ro,z") in (
-            planned.args
+            rendered(planned.args)
         )
         planned.placed.refuse_moved()
         (dotfiles / "gitconfig").rename(dotfiles / "moved")
@@ -800,7 +809,9 @@ class MovedMeanwhileTest(LauncherTest):
         ):
             planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
             target = f"/home/sandbox/.claude/{name}"
-            assert mount_arg(str(claude / name), target, options) in planned.args
+            assert mount_arg(str(claude / name), target, options) in rendered(
+                planned.args
+            )
             planned.placed.refuse_moved()
             (dotfiles / name).rename(dotfiles / f"old-{name}")
             (dotfiles / name).symlink_to(leads_to)
@@ -846,8 +857,9 @@ class MovedMeanwhileTest(LauncherTest):
         from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
         from_host.claude_part("plugins", "z", needed=True)
         target = "/home/sandbox/.claude/plugins/data"
-        assert f"--volume=/dev/null:{target}/mail/.env:ro" in from_host.args
-        assert f"--volume={data}:{target}:z" in from_host.args
+        args = rendered(from_host.args)
+        assert f"--volume=/dev/null:{target}/mail/.env:ro" in args
+        assert f"--volume={data}:{target}:z" in args
         placed = Placed.of([], self.host, [], from_host=from_host)
         placed.refuse_moved()
         data.rename(data.parent / "moved")
@@ -897,7 +909,7 @@ class MovedMeanwhileTest(LauncherTest):
         own = (str(self.project), str(self.state))
         sources = {
             arg.removeprefix("--volume=").split(":")[0]
-            for arg in planned.args
+            for arg in rendered(planned.args)
             if arg.startswith(f"--volume={self.home}/")
         }
         from_home = {source for source in sources if not source.startswith(own)}
@@ -923,6 +935,172 @@ class MovedMeanwhileTest(LauncherTest):
         with (
             unittest.mock.patch.object(cli, "session_run_args", then_moved),
             pytest.raises(Fatal, match="it goes through"),
+        ):
+            cli.recorded_session(
+                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, ""
+            )
+        assert [call for call in self.calls() if call[0] == "run"] == []
+
+
+class CheckedMountsTest(LauncherTest):
+    """Each mount of a session goes from what its origin says, all of
+    them checked at once right before docker run, see
+    Placed.checked_args."""
+
+    def planned(self, dirs: list[mounts.ExtraDir] | None = None) -> cli.RunArgs:
+        launch = settings.load_settings({}, os.devnull)
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(launch, self.host, image, Action.RUN, dirs or [], [], [])
+        home.prepare_home(self.host)
+        return cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
+
+    def refused(self, planned: cli.RunArgs, *added: RunArg) -> str:
+        with pytest.raises(Fatal) as refused:
+            planned.placed.checked_args([*planned.args, *added])
+        return str(refused.value)
+
+    def test_what_a_session_is_planned_is_given_as_it_was_spelt(self):
+        planned = self.planned()
+        assert planned.placed.checked_args(planned.args) == rendered(planned.args)
+        assert any(isinstance(arg, Mount) for arg in planned.args)
+
+    def test_a_mount_spelt_as_an_option_is_refused(self):
+        planned = self.planned()
+        for spelt in (
+            f"--volume={self.home}:/h",
+            f"--mount=type=bind,source={self.home},target=/h",
+            "--volumes-from=another",
+            "-v",
+        ):
+            assert "a mount that was not checked" in self.refused(planned, spelt)
+
+    def test_a_path_of_the_host_past_host_mounts_is_refused(self):
+        # What the transcripts were before b63b52a: mounted without
+        # withheld or the search for secrets
+        planned = self.planned()
+        claude = self.home / ".claude"
+        (claude / "projects").mkdir(exist_ok=True)
+        for origin in (Origin.HOST, Origin.LAUNCHER, Origin.INSIDE):
+            mount = Mount(str(claude / "projects"), "/home/sandbox/.claude/x", origin)
+            assert f"it is said to be {origin.value}" in self.refused(planned, mount)
+        # Nor where HostMounts mounted another
+        settings_json = (str(claude / "settings.json"), "/home/sandbox/x")
+        mount = Mount(*settings_json, Origin.HOST, read_only=True)
+        assert "did not mount it there" in self.refused(planned, mount)
+
+    def test_the_launchers_records_are_none_of_its_own_a_session_is_given(self):
+        planned = self.planned()
+        copies = self.host.transcript_copies_dir
+        escape = os.path.join(self.host.history_dir, "..", "transcripts")
+        for source in (copies, escape, self.host.state_dir):
+            mount = Mount(source, "/x", Origin.LAUNCHER)
+            assert "in no part of it a session is given" in self.refused(planned, mount)
+        # What it is given of them is
+        drop = os.path.join(self.host.api_drop_dir, "claude-proj")
+        mount = Mount(drop, "/x", Origin.LAUNCHER)
+        planned.placed.checked_args([mount])
+
+    def test_a_directory_given_read_only_stays_so(self):
+        (self.home / "ro").mkdir()
+        (self.home / "rw").mkdir()
+        dirs = [
+            mounts.ExtraDir(str(self.home / "ro"), read_only=True),
+            mounts.ExtraDir(str(self.home / "rw")),
+        ]
+        planned = self.planned(dirs)
+        ro = str(self.home / "ro")
+        writable = Mount(ro, ro, Origin.GIVEN)
+        assert "and is given read-only" in self.refused(planned, writable)
+        # Nor is a directory not given, or one given elsewhere
+        for source, target in ((str(self.home), str(self.home)), (ro, "/x")):
+            mount = Mount(source, target, Origin.GIVEN, read_only=True)
+            assert "not one at its own path" in self.refused(planned, mount)
+
+    def test_a_path_inside_goes_to_its_own_place(self):
+        planned = self.planned()
+        inside = str(self.project / ".git")
+        planned.placed.checked_args([Mount(inside, inside, Origin.INSIDE)])
+        for source, target in (
+            (inside, "/elsewhere"),
+            (str(self.home), str(self.home)),
+            (f"{self.project}/../.ssh", f"{self.project}/../.ssh"),
+        ):
+            mount = Mount(source, target, Origin.INSIDE)
+            assert "not one at its own place" in self.refused(planned, mount)
+
+    def test_nothing_inside_what_is_read_only_is_mounted_writable(self):
+        # A writable directory given inside a read-only one, with a path
+        # protected in it: what holds that in place is in what is writable
+        deep = self.home / "ro" / "rw" / "a" / "b"
+        deep.mkdir(parents=True)
+        (self.home / "ro" / "x").mkdir()
+        dirs = [
+            mounts.ExtraDir(str(self.home / "ro"), read_only=True),
+            mounts.ExtraDir(str(self.home / "ro" / "rw")),
+        ]
+        launch = settings.load_settings({}, os.devnull)
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(launch, self.host, image, Action.RUN, dirs, [str(deep)], [])
+        home.prepare_home(self.host)
+        planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
+        held = str(self.home / "ro" / "rw" / "a")
+        assert f"--volume={held}:{held}:z" in planned.placed.checked_args(planned.args)
+        # Not in the read-only one, nor in what is protected
+        for path in (self.home / "ro" / "x", deep / "c"):
+            mount = Mount(str(path), str(path), Origin.INSIDE)
+            assert "read-only in the session" in self.refused(planned, mount)
+        # Nor in a part of ~/.claude mounted read-only
+        skills = self.home / ".claude" / "skills"
+        (skills / "one").mkdir()
+        mount = Mount(
+            str(skills / "one"), "/home/sandbox/.claude/skills/one", Origin.INSIDE
+        )
+        assert "is mounted read-only" in self.refused(planned, mount)
+
+    def test_what_hides_is_nothing_read_only(self):
+        planned = self.planned()
+        target = str(self.project / ".env")
+        for mount in (
+            Mount(str(self.home), target, Origin.HIDES, read_only=True),
+            Mount("/dev/null", target, Origin.HIDES),
+            Mount(str(self.home), target, Origin.COVERS, read_only=True),
+        ):
+            assert "read-only" in self.refused(planned, mount)
+
+    def test_of_the_daemon_and_the_volumes_only_the_agent_and_the_cache(self):
+        planned = self.planned()
+        daemon = Mount("/var/run/docker.sock", "/x", Origin.DAEMON)
+        assert "/run/host-services/ssh-auth.sock" in self.refused(planned, daemon)
+        volume = Mount("claude-cache-other-12345678", "/x", Origin.VOLUME)
+        assert "not that of the project" in self.refused(planned, volume)
+
+    def test_every_origin_is_checked(self):
+        planned = self.planned()
+        for origin in Origin:
+            mount = Mount("/nowhere/at/all", "/x", origin)
+            assert origin.value in self.refused(planned, mount)
+
+    def test_a_mount_not_accounted_for_ends_the_launch_before_docker_run(self):
+        planned = cli.session_run_args
+        key = self.home / ".ssh" / "id_ed25519"
+        key.parent.mkdir()
+        key.write_text("secret\n")
+
+        def past_withheld(*args: Any) -> cli.RunArgs:
+            run_args = planned(*args)
+            mount = Mount(str(key.parent), "/home/sandbox/.ssh", Origin.HOST)
+            return run_args._replace(args=[*run_args.args, mount])
+
+        off = ("NET_LOG", "PROC_LOG", "LINE_MODE")
+        launch = settings.load_settings(
+            {f"CLAUDE_AIRLOCK_{name}": "0" for name in off}, os.devnull
+        )
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
+        home.prepare_home(self.host)
+        with (
+            unittest.mock.patch.object(cli, "session_run_args", past_withheld),
+            pytest.raises(Fatal, match="HostMounts did not mount it there"),
         ):
             cli.recorded_session(
                 plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, ""

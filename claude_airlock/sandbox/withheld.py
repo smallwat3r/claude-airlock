@@ -11,7 +11,7 @@ import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from ..docker import NO_COLON, mount_arg, refuse_past_most, volume_takes
+from ..docker import NO_COLON, Mount, Origin, bind, refuse_past_most, volume_takes
 from ..errors import Fatal
 from ..events import flat
 from ..files import CLOSED, GONE
@@ -326,7 +326,7 @@ class HostMounts:
     roots: tuple[str, ...] = ()
     read_only: tuple[str, ...] = ()
     hidden: Hidden = NO_SECRETS
-    args: list[str] = field(default_factory=list)
+    args: list[Mount] = field(default_factory=list)
     mounted: list[tuple[str, str]] = field(default_factory=list)
     # Of each path mounted, what is hidden or held in place below it,
     # where it is on the host: a file of secrets, a directory covered, a
@@ -380,7 +380,7 @@ class HostMounts:
         if "ro" not in options.split(","):
             options = self._read_only_wins(path, options)
         writable = "ro" not in options.split(",")
-        self.args.append(mount_arg(path, target, options))
+        self.args.append(bind(path, target, Origin.HOST, options))
         self.args += self._hide(path, target, hidden, writable=writable)
         self.mounted.append((path, target))
         return None
@@ -536,7 +536,7 @@ class HostMounts:
 
     def _hide(
         self, path: str, target: str, hidden: Hidden, *, writable: bool
-    ) -> list[str]:
+    ) -> list[Mount]:
         """The mounts that hide what is hidden under target of a path of
         the host, see _hidden_below, and in one mounted writable those
         that hold the directories above it in place, see _held. Each kept
@@ -559,7 +559,12 @@ class HostMounts:
             for each in (*held, *below)
         ]
         holding = [
-            mount_arg(os.path.join(path, os.path.relpath(each, target)), each, "z")
+            bind(
+                os.path.join(path, os.path.relpath(each, target)),
+                each,
+                Origin.INSIDE,
+                "z",
+            )
             for each in held
         ]
         return holding + hidden.args(self.host)

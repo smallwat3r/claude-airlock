@@ -30,7 +30,8 @@ class SessionUserTest(LauncherTest):
         passwd = self.state / "passwd"
         with mock.patch.multiple(os, getuid=lambda: 501, getgid=lambda: 20):
             args = session.user_args(self.host)
-        assert args == ["--user=501:20", f"--volume={passwd}:/etc/passwd:ro,z"]
+        users = f"--volume={passwd}:/etc/passwd:ro,z"
+        assert docker.rendered(args) == ["--user=501:20", users]
         entries = passwd.read_text().splitlines()
         assert "sandbox:x:501:20::/home/sandbox:/bin/bash" in entries
         assert "root:x:0:0:root:/root:/bin/bash" in entries

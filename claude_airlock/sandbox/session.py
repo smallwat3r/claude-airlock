@@ -19,13 +19,15 @@ from ..docker import (
     DROP_CAPABILITIES,
     NO_NEW_PRIVILEGES,
     SIDECAR_SEPARATOR,
+    Origin,
+    RunArg,
     Tmpfs,
+    bind,
+    cache_volume,
     docker,
     docker_ok,
     docker_safe_name,
     env_arg,
-    mount_arg,
-    project_slug,
 )
 from ..files import (
     expand_home,
@@ -182,7 +184,8 @@ def _users_file(host: Host, uid: int, gid: int) -> str:
     """The passwd of a session whose user is not the image's, see
     user_args: a file of the launcher's, made when it is not there or
     says something else."""
-    path = os.path.join(private_dir(host.state_dir), "passwd")
+    private_dir(host.state_dir)
+    path = host.users_file
     content = KNOWN_USERS.format(uid=uid, gid=gid, home=CONTAINER_HOME)
     try:
         kept = Path(path).read_text(encoding="utf-8")
@@ -193,7 +196,7 @@ def _users_file(host: Host, uid: int, gid: int) -> str:
     return path
 
 
-def user_args(host: Host) -> list[str]:
+def user_args(host: Host) -> list[RunArg]:
     """Who a session runs as: the user of the launcher, so that what it
     writes in the project is theirs. The image knows one user, by the
     number IMAGE_UID. A session of a user with another number (501 on
@@ -203,9 +206,10 @@ def user_args(host: Host) -> list[str]:
     the SSH agent. So such a session is given a passwd in which that
     number is the image's user. Not root, which the image knows."""
     uid, gid = os.getuid(), os.getgid()
-    args = [f"--user={uid}:{gid}"]
+    args: list[RunArg] = [f"--user={uid}:{gid}"]
     if uid not in (0, IMAGE_UID):
-        args.append(mount_arg(_users_file(host, uid, gid), "/etc/passwd", "ro,z"))
+        users = _users_file(host, uid, gid)
+        args.append(bind(users, "/etc/passwd", Origin.LAUNCHER, "ro,z"))
     return args
 
 
@@ -215,7 +219,7 @@ def base_args(
     name: str,
     from_host: HostMounts,
     runtime: Runtime = DOCKERS_OWN,
-) -> list[str]:
+) -> list[RunArg]:
     """What every session gets: identity, the core mounts, the hardening and
     the resource limits, adjusted for its runtime. What is mounted of the
     host's ~/.claude goes through from_host, see home_args."""
@@ -270,7 +274,7 @@ def base_args(
         env_arg("GIT_CONFIG_VALUE_0", "false"),
         env_arg("GIT_CONFIG_KEY_1", "tag.gpgsign"),
         env_arg("GIT_CONFIG_VALUE_1", "false"),
-        mount_arg(host.project_dir, host.project_dir, "z"),
+        bind(host.project_dir, host.project_dir, Origin.GIVEN, "z"),
         *home_args(host, from_host),
         # ~/.local/share/claude is NOT mounted. It holds the versioned claude
         # binary the launcher symlinks to, mounting the host's copy shadows
@@ -396,7 +400,7 @@ def memory_megabytes(limit: str) -> float | None:
     return float(said.group(1)) * _MEGABYTES[said.group(2).lower()]
 
 
-def _scratch_args(settings: Settings, host: Host) -> list[str]:
+def _scratch_args(settings: Settings, host: Host) -> list[RunArg]:
     """What a session writes to that is not mounted from the host: the
     tmpfs of SCRATCH and those of what Claude Code keeps for one session
     (see session_state of home.py), sized for its memory limit (see
@@ -413,10 +417,10 @@ def _scratch_args(settings: Settings, host: Host) -> list[str]:
     if limit:
         wanted = sum(mount.megabytes for mount in mounts)
         share = min(1.0, limit * SCRATCH_SHARE / wanted)
-    args = [mount.arg(share) for mount in mounts]
+    args: list[RunArg] = [mount.arg(share) for mount in mounts]
     if settings.cache:
-        volume = f"claude-cache-{project_slug(host.project_dir)}"
-        args.append(mount_arg(volume, CACHE.target))
+        volume = cache_volume(host.project_dir)
+        args.append(bind(volume, CACHE.target, Origin.VOLUME))
     return args
 
 

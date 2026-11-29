@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
-from .docker import container_gone, docker_ok, remove_container
+from .docker import RunArg, container_gone, docker_ok, remove_container
 from .errors import Fatal
 from .notice import warn
 from .recording.address import session_address_recorded
@@ -296,9 +296,10 @@ def _hidden(plan: Plan, remembered: Remembered) -> Hidden:
 
 class RunArgs(NamedTuple):
     """The options of docker run for a session, and what its mounts go
-    from and to as it was when they were planned, see Placed."""
+    from and to as it was when they were planned, see Placed, which
+    checks them before docker run is given them (Placed.checked_args)."""
 
-    args: list[str]
+    args: list[RunArg]
     placed: Placed
 
 
@@ -328,7 +329,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     )
     mount_git_config(host, mounted, from_host)
     mount_own_statusline(host, mounted, from_host)
-    args = [
+    args: list[RunArg] = [
         *base_args(settings, host, name, from_host, runtime),
         *session_args(plan.action, os.environ),
         *protect_config_args(settings, host, from_host),
@@ -453,7 +454,9 @@ def recorded_session(
                 guarded=settings.injection_stop,
                 hosts=hosts,
             )
-        run_args = planned.args + agent_args + api_args
+        # Each mount of the session checked as one, those of its doors
+        # with the rest
+        run_args = planned.placed.checked_args([*planned.args, *agent_args, *api_args])
         try:
             planned.placed.refuse_moved()
             status = run_session(run_args, image, _command_args(plan), ending, through)

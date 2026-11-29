@@ -14,7 +14,7 @@ import stat
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 
-from ..docker import covered_arg, hidden_arg, refuse_past_most
+from ..docker import Mount, covering, hiding, refuse_past_most
 from ..errors import Fatal
 from ..events import flat
 from ..files import CLOSED, GONE, private_dir
@@ -63,13 +63,13 @@ class Hidden:
         place, and none in what is covered, which is read-only."""
         return path in self.files or _in_covered(path, self.covered)
 
-    def args(self, host: Host) -> list[str]:
+    def args(self, host: Host) -> list[Mount]:
         """The mounts that hide them."""
-        hidden = [hidden_arg(path) for path in self.files]
+        hidden = [hiding(path) for path in self.files]
         if not self.covered:
             return hidden
         empty = empty_dir(host)
-        return hidden + [covered_arg(empty, path) for path in self.covered]
+        return hidden + [covering(empty, path) for path in self.covered]
 
 
 # What hides nothing, for what is asked with nothing hidden
@@ -81,10 +81,15 @@ def _in_covered(path: str, covered: Sequence[str]) -> bool:
     return any(is_within(path, directory) for directory in covered)
 
 
+def empty_path(host: Host) -> str:
+    """Where empty_dir is."""
+    return os.path.join(host.history_dir, "empty")
+
+
 def empty_dir(host: Host) -> str:
     """A directory of the launcher's with nothing in it, to mount
     read-only over one that a session is not to see into."""
-    return private_dir(os.path.join(host.history_dir, "empty"))
+    return private_dir(empty_path(host))
 
 
 def openable(directory: str) -> bool:

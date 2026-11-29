@@ -60,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..background import in_background
-from ..docker import container_gone, env_arg, mount_arg
+from ..docker import Origin, RunArg, bind, container_gone, env_arg
 from ..errors import Fatal
 from ..files import (
     held_object,
@@ -144,10 +144,10 @@ _BODY_NAME = re.compile(
 )
 
 
-def api_log_args(drop: str) -> list[str]:
+def api_log_args(drop: str) -> list[RunArg]:
     """What gives a session its drop and has Claude Code write there."""
     return [
-        mount_arg(drop, DROP_TARGET, "z"),
+        bind(drop, DROP_TARGET, Origin.LAUNCHER, "z"),
         env_arg(WRITE_BODIES, f"file:{DROP_TARGET}"),
         # The session is told the setting, see docker/CLAUDE-airlock.md
         env_arg(variable("api_log"), 1),
@@ -749,7 +749,7 @@ def _say_what_is_missing(keeper: Keeper) -> None:
 
 
 @contextmanager
-def api_logged(settings: Settings, host: Host, session: str) -> Iterator[list[str]]:
+def api_logged(settings: Settings, host: Host, session: str) -> Iterator[list[RunArg]]:
     """While a session runs, take what Claude Code sends to the model and
     what is answered out of the session's drop, see the module. Gives the
     options of docker run that have the session write there, none unless

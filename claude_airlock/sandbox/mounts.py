@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from ..docker import env_arg, held_arg, mount_arg, refuse_past_most
+from ..docker import Origin, RunArg, bind, env_arg, holding, refuse_past_most
 from ..errors import Fatal
 from ..events import flat
 from ..files import expand_home
@@ -294,17 +294,17 @@ def mount_points(
 
 def protect_args(
     inside: list[str], host: Host, dirs: list[ExtraDir], hidden: Hidden = NO_SECRETS
-) -> list[str]:
+) -> list[RunArg]:
     """The read-only mounts of protected_dirs, on top of what they are
     in, and the mounts that keep them, see mount_points."""
     points = mount_points(inside, host, dirs, hidden)
-    held = [held_arg(path) for path in points.held]
-    return held + [mount_arg(path, path, "ro,z") for path in points.protected]
+    held: list[RunArg] = [holding(path) for path in points.held]
+    return held + [bind(path, path, Origin.INSIDE, "ro,z") for path in points.protected]
 
 
-def extra_dir_args(dirs: list[ExtraDir]) -> list[str]:
-    args = [
-        mount_arg(extra.path, extra.path, "ro,z" if extra.read_only else "z")
+def extra_dir_args(dirs: list[ExtraDir]) -> list[RunArg]:
+    args: list[RunArg] = [
+        bind(extra.path, extra.path, Origin.GIVEN, "ro,z" if extra.read_only else "z")
         for extra in dirs
     ]
     if dirs:

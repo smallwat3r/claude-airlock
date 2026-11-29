@@ -36,7 +36,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from ..docker import Tmpfs, env_arg, mount_arg
+from ..docker import Origin, RunArg, Tmpfs, bind, env_arg
 from ..errors import Fatal
 from ..files import json_object, private_dir, write_whole
 from ..notice import warn
@@ -268,7 +268,7 @@ def place_in_base(host: Host, inner: str) -> bool:
         return False
 
 
-def home_args(host: Host, from_host: HostMounts) -> list[str]:
+def home_args(host: Host, from_host: HostMounts) -> list[RunArg]:
     """The base as a session's ~/.claude, and the host's plugins, through
     from_host (see HostMounts.claude_part). They stay the host's and
     writable (claude updates them itself): what a session changes of them
@@ -276,7 +276,7 @@ def home_args(host: Host, from_host: HostMounts) -> list[str]:
     The transcripts, which a session writes too, go with the history,
     see history_args."""
     from_host.claude_part(PLUGINS, "z", needed=True)
-    return [mount_arg(host.sandbox_claude_dir, CONTAINER_CLAUDE, "z")]
+    return [bind(host.sandbox_claude_dir, CONTAINER_CLAUDE, Origin.LAUNCHER, "z")]
 
 
 def session_state() -> list[Tmpfs]:
@@ -344,7 +344,7 @@ def stand_in(host: Host, name: str) -> str:
 
 def protect_config_args(
     settings: Settings, host: Host, from_host: HostMounts
-) -> list[str]:
+) -> list[RunArg]:
     """The host's settings.json and hooks hold commands the host's own
     claude runs. Writable, a compromised session could plant a hook there
     and get code execution outside the sandbox, so they are mounted
@@ -363,7 +363,7 @@ def protect_config_args(
     the launch instead, as what a session wrote to a stand-in would be
     lost. What is returned is the stand-ins, and what the session is
     told."""
-    args = []
+    args: list[RunArg] = []
     for item in PROTECTED_CONFIG:
         if settings.rw_config:
             from_host.claude_part(item, "z", needed=True)
@@ -374,7 +374,12 @@ def protect_config_args(
         path = os.path.join(host.claude_dir, item)
         warn(f"{path} is not mounted, the session has an empty one: {refused.said}")
         args.append(
-            mount_arg(stand_in(host, item), f"{CONTAINER_CLAUDE}/{item}", "ro,z")
+            bind(
+                stand_in(host, item),
+                f"{CONTAINER_CLAUDE}/{item}",
+                Origin.LAUNCHER,
+                "ro,z",
+            )
         )
     if settings.rw_config:
         # Said in docker/CLAUDE-airlock.md

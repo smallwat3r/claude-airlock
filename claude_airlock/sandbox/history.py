@@ -35,7 +35,7 @@ import re
 from collections import deque
 from pathlib import Path
 
-from ..docker import env_arg, mount_arg, project_slug, refuse_past_most
+from ..docker import Origin, RunArg, bind, env_arg, project_slug, refuse_past_most
 from ..errors import Fatal
 from ..files import json_object, last_lines, open_plain, private_dir, write_whole
 from ..projects import project_roots, transcript_dirs
@@ -199,7 +199,7 @@ def _prepare_shared(host: Host) -> None:
         write_whole(prompts, "", replace=False)
 
 
-def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[str]:
+def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[RunArg]:
     """What a session is given of the history, on top of its ~/.claude:
     the transcripts of the host, with those of other projects covered,
     and the project's own of the rest, or the host's of all when it is
@@ -218,13 +218,16 @@ def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[
         return [env_arg(variable("shared_history"), 1)]
     others = _other_projects(host)
     from_host.claude_part(TRANSCRIPTS, "z", needed=True, passed_over=others)
-    args = []
+    args: list[RunArg] = []
     if others:
         empty = empty_dir(host)
         args += [
-            mount_arg(empty, f"{claude}/{TRANSCRIPTS}/{name}", "ro,z")
+            bind(empty, f"{claude}/{TRANSCRIPTS}/{name}", Origin.COVERS, "ro,z")
             for name in others
         ]
     store = _prepare_store(host)
-    args += [mount_arg(str(store / name), f"{claude}/{name}", "z") for name in kept]
+    args += [
+        bind(str(store / name), f"{claude}/{name}", Origin.LAUNCHER, "z")
+        for name in kept
+    ]
     return args

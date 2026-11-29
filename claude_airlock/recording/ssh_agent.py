@@ -25,7 +25,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
-from ..docker import env_arg, mount_arg
+from ..docker import DESKTOP_AGENT, Origin, RunArg, bind, env_arg
 from ..errors import Fatal
 from ..notice import warn
 from ..reader import Cursor, NotThis
@@ -95,7 +95,7 @@ USERAUTH_REQUEST = 50
 # Where the session finds the agent
 AGENT_TARGET = "/tmp/ssh-agent.sock"  # noqa: S108, in the session's own tmpfs
 # Where Docker Desktop on macOS has the host's agent, inside its machine
-MACOS_AGENT = "/run/host-services/ssh-auth.sock"
+MACOS_AGENT = DESKTOP_AGENT
 
 
 def fingerprint(key: bytes) -> str:
@@ -368,7 +368,7 @@ def refuse_unreachable_agent(
 @contextmanager
 def ssh_agent_door(
     settings: Settings, host: Host, session: str, env: Mapping[str, str]
-) -> Iterator[list[str]]:
+) -> Iterator[list[RunArg]]:
     """Forward the SSH agent for as long as a session runs, opt-in with
     CLAUDE_AIRLOCK_SSH_AGENT=1: the agent lets the container authenticate
     as you to every host your keys reach, not only the git remote. Loading
@@ -396,12 +396,12 @@ def ssh_agent_door(
                 f" could not listen in front of it: {problem}."
                 " CLAUDE_AIRLOCK_SSH_AGENT=0 runs without the agent."
             ) from problem
+    # The launcher's door, or where it cannot listen the agent of Docker
+    # Desktop, which is in the machine docker runs in
     mount = (
-        mount_arg(door.path, AGENT_TARGET, "z")
+        bind(door.path, AGENT_TARGET, Origin.LAUNCHER, "z")
         if door
-        else mount_arg(
-            agent, AGENT_TARGET, "z" if can_listen else "", daemons=not can_listen
-        )
+        else bind(agent, AGENT_TARGET, Origin.DAEMON)
     )
     try:
         yield [

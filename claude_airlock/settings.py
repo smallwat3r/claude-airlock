@@ -158,8 +158,9 @@ class Host:
     def state_dir(self) -> str:
         # The launcher's own records. Never mounted into a session, which
         # could otherwise edit what is kept about it, but for
-        # sandbox_claude_dir, history_dir and a session's own directory
-        # of api_drop_dir.
+        # sandbox_claude_dir, history_dir, users_file, a session's own
+        # directory of api_drop_dir and its socket in agent_sockets_dir,
+        # see Placed.checked_args of sandbox/placed.py.
         return os.path.join(self.state_home, NAME)
 
     @property
@@ -167,6 +168,12 @@ class Host:
         # The ~/.claude of the sandboxed sessions, see home.py. Mounted
         # into every session, with the named parts of the host's on top.
         return os.path.join(self.state_dir, "home")
+
+    @property
+    def users_file(self) -> str:
+        # The passwd of a session whose user is not the image's, see
+        # user_args of session.py, mounted into it read-only
+        return os.path.join(self.state_dir, "passwd")
 
     @property
     def history_dir(self) -> str:

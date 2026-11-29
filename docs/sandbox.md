@@ -47,6 +47,16 @@ What a session is given and what it is kept from.
   for a link to a key. Such a change ends the launch, with the path
   named. Docker resolves the paths itself after that, so a moment
   remains in which one can still be moved.
+- Every mount of the session is checked as one at that moment against
+  what makes it the session's to have: a directory it is given, at its
+  own path and read-only when given so, a path in one of those or in a
+  path of the host mounted on its own, never writable in what is
+  read-only there, a path of the host that went through the checks
+  above, nothing over a hidden file, or what the launcher gives of its
+  own (the base of `~/.claude`, the history, the drop of
+  `CLAUDE_AIRLOCK_API_LOG`, the door of the SSH agent). A mount that is
+  none of these ends the launch before `docker run`, with the path
+  named.
 - Read-only wins. A directory asked for both ways, by `--add-dir` and
   `--add-dir-ro` or their settings, the shared directory too, is mounted
   read-only, whichever came first. The project itself is always
