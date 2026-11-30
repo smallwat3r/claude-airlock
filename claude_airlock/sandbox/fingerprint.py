@@ -165,6 +165,9 @@ HELPER_KEYS = (
     "otelHeadersHelper",
 )
 COMMAND_KEYS = frozenset(("command", *HELPER_KEYS))
+# How a command of the settings names the directory of the project Claude
+# Code was started in, see _named_files
+PROJECT_DIR_VARIABLES = ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR")
 
 
 def _listing_hash(listing: bytes) -> str:
@@ -523,15 +526,18 @@ def commands_in(value: object) -> Iterator[str]:
             pending += value
 
 
-def _named_files(settings_file: str, base: str) -> list[str]:
+def _named_files(settings_file: str, base: str, projects: Sequence[str]) -> list[str]:
     """The files the commands of a settings file name. A hook that runs a
     script is changed by changing the script, with the settings as they
     were. Found by taking each word of a command for a path, relative ones
     from base, which catches the usual "path/to/script arguments" and
-    misses a path a shell would have to work out. A file a session made
-    too large or nested too deep to read names nothing, the check goes on
-    without it: it is hashed like any other, so the change that made it
-    so still shows."""
+    misses a path a shell would have to work out. $CLAUDE_PROJECT_DIR in
+    one is each of the projects it can be: of a project's own settings
+    that project, of the user's each directory a session is given, any
+    of which Claude Code can be started in on the host. A file a session
+    made too large or nested too deep to read names nothing, the check
+    goes on without it: it is hashed like any other, so the change that
+    made it so still shows."""
     commands = list(commands_in(settings_object(settings_file)))
     home = os.path.expanduser("~")
     found = []
@@ -541,11 +547,24 @@ def _named_files(settings_file: str, base: str) -> list[str]:
         except ValueError:
             words = command.split()
         for word in words:
-            for variable in ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR"):
-                word = word.replace(variable, base)
-            path = os.path.normpath(os.path.join(base, expand_home(word, home)))
-            if os.path.isfile(path):
-                found.append(path)
+            for named in _in_each_project(word, projects):
+                path = os.path.normpath(os.path.join(base, expand_home(named, home)))
+                if os.path.isfile(path):
+                    found.append(path)
+    return found
+
+
+def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
+    """A word of a command with $CLAUDE_PROJECT_DIR in it as it is in each
+    of the projects it can be, see _named_files. As it is without."""
+    if not any(variable in word for variable in PROJECT_DIR_VARIABLES):
+        return [word]
+    found = []
+    for project in projects:
+        named = word
+        for variable in PROJECT_DIR_VARIABLES:
+            named = named.replace(variable, project)
+        found.append(named)
     return found
 
 
@@ -599,12 +618,16 @@ def claude_files(
     fingerprint: dict[str, str],
     within: Sequence[str],
     look: Look,
+    projects: Sequence[str] | None = None,
 ) -> list[str]:
     """What is watched of a project or of ~/.claude for Claude's sake,
     what is not said in the fingerprint, see tree_files, which follows a
     link into a directory within, no more than the look can take. With
-    the files its instructions name to be read with them, and without
-    what Claude Code notes for itself of its routines, see _noted_in."""
+    the files its instructions name to be read with them, the files the
+    commands of its settings name, $CLAUDE_PROJECT_DIR in them each of
+    the projects (see _named_files), root when none are given, and
+    without what Claude Code notes for itself of its routines, see
+    _noted_in."""
     watched = [os.path.join(root, name) for name in files]
     for name in trees:
         tree = os.path.join(root, name)
@@ -612,7 +635,7 @@ def claude_files(
         noted = _noted_in(tree)
         watched += [path for path in found if not (noted and is_under(path, noted))]
     for name in command_files:
-        watched += _named_files(os.path.join(root, name), root)
+        watched += _named_files(os.path.join(root, name), root, projects or (root,))
     for name in files:
         if os.path.basename(name) in INSTRUCTION_NAMES:
             watched += imported_files(os.path.join(root, name))
@@ -730,6 +753,7 @@ def host_exec_fingerprint(
             fingerprint,
             directories,
             look,
+            projects=directories,
         )
     for directory in memory:
         watched += tree_files(directory, MOST_MEMORY_FILES).into(fingerprint)

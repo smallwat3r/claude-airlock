@@ -602,6 +602,20 @@ class TamperingTest(LauncherTest):
         assert f"  {self.project}/tools/format.sh\n" in result.stderr
         assert "settings.json" not in result.stderr
 
+    def test_a_script_a_hook_of_the_users_settings_names_in_a_project_is_reported(
+        self,
+    ):
+        # The user's hooks run in whichever project Claude Code is started
+        # in on the host: the project's script, not one in ~/.claude
+        (self.project / "tools").mkdir()
+        (self.project / "tools" / "format.sh").write_text("true\n")
+        hook = {"type": "command", "command": "${CLAUDE_PROJECT_DIR}/tools/format.sh"}
+        settings = {"hooks": {"PostToolUse": [{"hooks": [hook]}]}}
+        (self.home / ".claude").mkdir(exist_ok=True)
+        (self.home / ".claude" / "settings.json").write_text(json.dumps(settings))
+        result = self.launch(session="echo evil >> tools/format.sh")
+        assert f"  {self.project}/tools/format.sh\n" in result.stderr
+
     def test_a_script_a_server_is_given_or_a_helper_runs_is_reported(self):
         # A server is as often a program given its script as the script
         tools = self.project / "tools"
