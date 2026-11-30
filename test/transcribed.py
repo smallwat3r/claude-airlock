@@ -8,6 +8,7 @@ from claude_airlock.events import Event
 from claude_airlock.recording.procwatch import Secrets
 from claude_airlock.recording.secrets import session_secrets
 from claude_airlock.report import summary, transcript
+from claude_airlock.report.session_trace import trace_budget
 from claude_airlock.report.transcript import WalkOptions
 from claude_airlock.settings import CONTAINER_HOME, Host, Settings
 
@@ -172,7 +173,7 @@ def events(
 ) -> list[Event]:
     """The events of a transcript that is all there, a call on a file of
     those secrets flagged, none without any."""
-    options = WalkOptions(verbose, secrets=secrets)
+    options = WalkOptions(verbose, secrets=secrets, budget=trace_budget())
     return transcript.left_events(entries, [], PROJECT, options)
 
 

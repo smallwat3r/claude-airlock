@@ -38,6 +38,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+from ..budget import Budget
 from ..errors import Fatal
 from ..events import flat, labelled
 from ..projects import projects_dir
@@ -52,7 +53,7 @@ from ..settings import Host
 from .entries import SHORT_ID, name_clash, session_files, sessions_named
 from .layout import Layout, event_json
 from .session_list import session_rows
-from .session_trace import session_events, traced_session
+from .session_trace import session_events, trace_budget, traced_session
 from .stats import session_stats
 from .stats_shown import stats_json, stats_lines
 from .stream import EVERYTHING, Filter, record_event, wants_record
@@ -90,13 +91,15 @@ def render(
     host: Host,
     verbose: bool,
     layout: Layout,
+    budget: Budget,
     chosen: Filter = EVERYTHING,
     picked: list[str] | None = None,
 ) -> str:
-    """The trace as text: the header, then every event that is chosen.
-    With picked, the lines that say how the session was picked, after
-    that which names it, see _latest."""
-    header, events = session_events(path, host, verbose, chosen)
+    """The trace as text, within the budget (see trace_budget): the
+    header, then every event that is chosen. With picked, the lines that
+    say how the session was picked, after that which names it, see
+    _latest."""
+    header, events = session_events(path, host, verbose, budget, chosen)
     header = [*header[:1], *(picked or []), *header[1:]]
     lines = layout.header([*header, "", layout.columns])
     lines += layout.events(events)
@@ -104,14 +107,19 @@ def render(
 
 
 def render_json(
-    path: Path, host: Host, chosen: Filter = EVERYTHING, picked: list[str] | None = None
+    path: Path,
+    host: Host,
+    budget: Budget,
+    chosen: Filter = EVERYTHING,
+    picked: list[str] | None = None,
 ) -> str:
     """The trace as JSON Lines, an object per event, nothing shortened.
     Every line names its session, so the traces of several can go into one
     file or table. First what the text has above its events, see
-    record_event, with how it was picked as render has it."""
+    record_event, with how it was picked and within the budget as render
+    has it."""
     header, events = session_events(
-        path, host, verbose=True, chosen=chosen, lines=False
+        path, host, verbose=True, budget=budget, chosen=chosen, lines=False
     )
     header = [*header[:1], *(picked or []), *header[1:]]
     when = events[0].when if events else time.time()
@@ -133,14 +141,16 @@ def _every_trace(
     copy_rank. As JSON Lines, each starts with its record and every line
     names its session. As text, a blank line between two, each laid out
     on its own: at a terminal a day is said under its header, whatever
-    the day the trace before it ended on."""
+    the day the trace before it ended on. Each a trace of its own, within
+    a budget of its own."""
     for at, path in enumerate(reversed(files)):
         if "--json" in options:
-            yield render_json(path, host, chosen)
+            yield render_json(path, host, trace_budget(), chosen)
             continue
         verbose = "--verbose" in options
         layout = Layout.for_output(os.environ)
-        yield ("\n" if at else "") + render(path, host, verbose, layout, chosen)
+        traced = render(path, host, verbose, layout, trace_budget(), chosen)
+        yield ("\n" if at else "") + traced
 
 
 def _show(text: str) -> None:
@@ -175,12 +185,13 @@ def _show_all(files: list[Path], host: Host, given: TraceArgs) -> None:
 
 def _show_stats(files: list[Path], host: Host, given: TraceArgs) -> None:
     """The sessions summed up (see stats.py), from the trace of each with
-    every event: as the lines of a header, with --json as one object."""
+    every event, each within a budget of its own: as the lines of a
+    header, with --json as one object."""
     stats = session_stats(
         host.project_dir,
         files,
         given.since,
-        lambda path: traced_session(path, host, verbose=True, lines=False),
+        lambda path: traced_session(path, host, True, trace_budget(), lines=False),
     )
     if "--json" in given.options:
         _show(stats_json(stats))
@@ -218,12 +229,13 @@ def trace(host: Host, args: list[str]) -> int:
         path, picked = _named(files, given.name)
     else:
         path, picked = _latest(host, files)
+    budget = trace_budget()
     if "--json" in given.options:
-        _show(render_json(path, host, given.chosen, picked))
+        _show(render_json(path, host, budget, given.chosen, picked))
     else:
         layout = Layout.for_output(os.environ)
         verbose = "--verbose" in given.options
-        _show(render(path, host, verbose, layout, given.chosen, picked))
+        _show(render(path, host, verbose, layout, budget, given.chosen, picked))
     return 0
 
 

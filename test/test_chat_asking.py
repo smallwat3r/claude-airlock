@@ -387,7 +387,11 @@ class AskingTest:
         rows = [long[at : at + 37] for at in range(0, len(long), 37)]
         assert out.getvalue().splitlines() == [
             *(f"| {row}" for row in rows),
-            f"# chat        {again}",
+            # Nor a header line, which goes on as far in as its text
+            "# chat        claude-airlock",
+            "              --line-mode --resume",
+            "              " + "0" * 25,
+            "              " + "0" * 11,
         ]
         # In a file, as long as it is
         with written() as lines:
@@ -631,6 +635,53 @@ class AskingTest:
             )
         assert refused == asking.REFUSED
 
+    def test_what_is_too_long_to_be_read_is_refused_unasked(self):
+        # A question is answered once what it asks about was read: claude
+        # can ask about a call of any length, many times while one waits
+        refused = "# chat        REFUSED bash unasked: what it asks is too long"
+        lines_of = "\n".join(f"echo {number}" for number in range(6000))
+        line = "echo " + "x" * (asking.MOST_ASKED_CHARS + 10)
+        for command in (lines_of, line):
+            with written() as lines:
+                decision = self.asker(["y"]).decide(
+                    {"tool_name": "Bash", "input": {"command": command}}
+                )
+            assert decision == asking.TOO_LONG_REFUSED
+            assert self.asked == []
+            # Said, with how long it is, and nothing of it written
+            (said,) = lines
+            assert said.startswith(refused)
+            assert said.endswith(" characters)")
+        # One that holds more than is laid out is not, of any tool
+        huge = {"command": "x" * (asking.MOST_ASKED_HELD // 2)}
+        never = unittest.mock.patch.object(
+            asking, "call_parts", side_effect=AssertionError
+        )
+        with never, written() as lines:
+            decision = self.asker(["y"]).decide({"tool_name": "Bash", "input": huge})
+        assert decision == asking.TOO_LONG_REFUSED
+        assert lines == [f"{refused} to be read before it is answered"]
+        # Nor a plan, nor what claude asks itself
+        plan = {"plan": "step\n" * (asking.MOST_ASKED_ROWS + 1)}
+        questions = [{"question": "which?", "options": [{"label": "x"}] * 6000}]
+        for tool, given in (
+            ("ExitPlanMode", plan),
+            ("AskUserQuestion", {"questions": questions}),
+        ):
+            with written() as lines:
+                decision = self.asker(["1"]).decide({"tool_name": tool, "input": given})
+            assert decision == asking.TOO_LONG_REFUSED, tool
+            assert self.asked == [], tool
+            assert len(lines) == 1, tool
+        # One a little shorter is asked about, all of it shown
+        shorter = "\n".join(f"echo {number}" for number in range(4000))
+        with written() as lines:
+            decision = self.asker(["y"]).decide(
+                {"tool_name": "Bash", "input": {"command": shorter}}
+            )
+        assert decision["behavior"] == "allow"
+        assert "| $   echo 3999" in lines
+
     def test_a_question_whose_options_are_no_list_is_put_without_them(self):
         for options in (True, 3, "Red"):
             questions = [{"question": "Which?", "options": options}]
@@ -670,19 +721,22 @@ class AskingTest:
         assert max(map(len, lines)) <= 40
         # A question that is no prose is cut into rows, not wrapped at its
         # spaces: that takes dozens of times its length
-        long = {"question": "x" * 100_000, "options": [{"label": "y " * 50_000}]}
+        long = {"question": "x" * 60_000, "options": [{"label": "y " * 30_000}]}
         request = {"tool_name": "AskUserQuestion", "input": {"questions": [long]}}
         with narrow, written() as lines:
             self.asker(["1"]).decide(request)
         assert max(map(len, lines)) <= 40
-        assert sum(line.count("x") for line in lines) == 100_000
+        assert sum(line.count("x") for line in lines) == 60_000
         # In a file a line is as long as it is, an option still on its own
         request = {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
         with written() as lines:
             self.asker(["1"]).decide(request)
         assert lines[2:4] == ["|   1. Both layers", f"|      {about}"]
         # The call says what is asked, not its options as JSON
-        assert call_details("AskUserQuestion", request["input"], None, "/p", False) == [
+        shown = call_details(
+            "AskUserQuestion", request["input"], None, "/p", False, None
+        )
+        assert shown == [
             "question: Where should the check of what a session reads live?"
         ]
 

@@ -17,6 +17,7 @@ import time
 import unittest.mock
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Self
 
 import pytest
 from harness import LauncherTest
@@ -626,3 +627,114 @@ class LineTailTest:
         tail = files.LineTail(link, 100, FromTheStart())
         assert list(tail.new_lines(None)) == [b"one"]
         assert tail.readable
+
+    def test_what_tails_hold_together_is_bounded_and_given_back(self, tmp_path):
+        # A session can write as many files as are followed, each a line
+        # that never ends: no line of one is too long, all of them are
+        first, second = tmp_path / "first.jsonl", tmp_path / "second.jsonl"
+        first.write_bytes(b"a" * 60)
+        second.write_bytes(b"b" * 60)
+        held = files.Held(100)
+        ones = files.LineTail(first, 80, FromTheStart(), held=held)
+        twos = files.LineTail(second, 80, FromTheStart(), held=held)
+        assert list(ones.new_lines(None)) == []
+        assert held.held == 60
+        # No room for the second's, which is let go of to its end
+        assert list(twos.new_lines(None)) == [None]
+        assert twos.dropped is files.Dropped.NO_ROOM
+        assert held.held == 60
+        append(second, b"b" * 60)
+        assert list(twos.new_lines(None)) == []
+        # The end of a line gives back what was held of it
+        append(first, b"\n" + b"c" * 30)
+        assert list(ones.new_lines(None)) == [b"a" * 60]
+        assert held.held == 30
+        append(second, b"\nwhole\n" + b"d" * 50)
+        assert list(twos.new_lines(None)) == [b"whole"]
+        assert held.held == 80
+        # As does one read anew, or no longer read
+        twos.read_from(0)
+        assert held.held == 30
+        ones.let_go()
+        assert held.held == 0
+        # One too long for a tail is said as such, room or not
+        append(first, b"e" * 90)
+        assert list(ones.new_lines(None)) == [None]
+        assert ones.dropped is files.Dropped.TOO_LONG
+        assert held.held == 0
+
+    def test_a_hole_is_passed_over_and_its_line_let_go_of(self, tmp_path):
+        # A session can make a file a hole as large as the disk at no cost
+        # of its own: where the system says where one is, it is not read
+        # through as zeros, as Claude Code writes no line with one
+        path = tmp_path / "holed.jsonl"
+        path.write_bytes(b"one\nx" + bytes(1000) + b"rest\ntwo\n" + bytes(500))
+        holes = ((5, 1005), (1014, 1514))
+
+        def holed(name: str | Path) -> Holed:
+            return Holed(open(name, "rb"), *holes)
+
+        with unittest.mock.patch.object(files, "open_plain", holed):
+            tail = files.LineTail(path, 100, FromTheStart())
+            assert list(tail.new_lines(None)) == [b"one", None, b"two", None]
+            assert tail.dropped is files.Dropped.HOLE
+            # Neither hole was read
+            assert tail.taken == 14
+            assert not tail.behind
+            # What comes after the last is the rest of the line it is in
+            append(path, b"of it\nthree\n")
+            assert list(tail.new_lines(None)) == [b"three"]
+            # A hole is no more than a look is to take: one at its start
+            # is passed over, and the look goes on to that many bytes
+            path.write_bytes(b"one\n" + bytes(1000) + b"\nfour\nfive\n")
+            holes = ((4, 1004),)
+            anew = files.LineTail(path, 100, FromTheStart())
+            assert list(anew.new_lines(10)) == [b"one", None]
+            assert list(anew.new_lines(6)) == [b"four"]
+            assert list(anew.new_lines(None)) == [b"five"]
+        # Where no hole is told, the zeros are read as they are
+        with unittest.mock.patch.object(files, "READ_SIZE", 64):
+            tail = files.LineTail(path, 100, FromTheStart())
+            assert list(tail.new_lines(None)) == [b"one", None, b"four", b"five"]
+        assert tail.dropped is files.Dropped.TOO_LONG
+
+
+class Holed:
+    """A file of the disk, read as a system that tells where its holes are
+    has it, see Sparse: each from its start to its end, where the file
+    holds nothing but zeros, as it does here, where no hole is made."""
+
+    def __init__(self, file: io.BufferedReader, *holes: tuple[int, int]) -> None:
+        self._file = file
+        self.holes = sorted(holes)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._file.close()
+
+    def fileno(self) -> int:
+        return self._file.fileno()
+
+    def read(self, size: int = -1) -> bytes:
+        return self._file.read(size)
+
+    def tell(self) -> int:
+        return self._file.tell()
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        if whence not in (files.SEEK_DATA, files.SEEK_HOLE):
+            return self._file.seek(offset, whence)
+        size = os.fstat(self.fileno()).st_size
+        if offset >= size:
+            raise OSError(errno.ENXIO, "No such device or address")
+        inside = [(start, end) for start, end in self.holes if start <= offset < end]
+        if whence == files.SEEK_HOLE:
+            later = [start for start, _ in self.holes if start > offset]
+            return self._file.seek(offset if inside else min([*later, size]))
+        if inside:
+            offset = inside[0][1]
+            if offset >= size:
+                raise OSError(errno.ENXIO, "No such device or address")
+        return self._file.seek(offset)

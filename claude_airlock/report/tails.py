@@ -19,7 +19,15 @@ from pathlib import Path
 from typing import NamedTuple, Self
 
 from ..events import Event, Kind, Stage, Who, flat
-from ..files import LINE_LIMIT, LineTail, file_id, line_entry, replaced
+from ..files import (
+    Dropped,
+    Held,
+    LineTail,
+    Unreadable,
+    file_id,
+    line_entry,
+    replaced,
+)
 from ..recording.answers import OVER, Answer
 from ..recording.capture import (
     PARTS,
@@ -108,6 +116,34 @@ MOST_HISTORY = 4 << 20
 LAST_OF_HISTORY = f"its last {MOST_HISTORY >> 20} MB"
 # And of its start for a title, when nothing that was followed gave one
 TITLE_BYTES = 1 << 20
+# The longest line of a transcript that is taken in as it is followed,
+# far shorter than one a trace reads (LINE_LIMIT of files.py): the start
+# of a line is held until its end comes, and a session can have a
+# thousand transcripts followed. A result with a picture or a document in
+# it is the longest line Claude Code writes, 2.2 MB of the 374 MB of real
+# transcripts here: a picture is no more than the 5 MB the model's API
+# takes of one, a document can be more, and a line past this is said to
+# be, for --trace to show.
+LIVE_LINE = 8 << 20
+# And what all the transcripts one follower reads hold together of lines
+# whose end has not come (see Held of files.py): a session writes a line
+# at a time, and its subagents each theirs, a few lines of the longest at
+# once. Past it a line is let go of, and said to be.
+MOST_HELD = 64 << 20
+# What stands for a line of a transcript that was let go of as it was
+# followed (see Dropped of files.py), as an UNREADABLE line of it: --trace
+# reads what the launcher copied of it, with lines up to LINE_LIMIT
+LET_GO = {
+    Dropped.TOO_LONG: (
+        f"(a line longer than {LIVE_LINE >> 20} MB, too long to read as it is"
+        " followed, see --trace)"
+    ),
+    Dropped.HOLE: "(a line with a hole of a sparse file in it, which is not read)",
+    Dropped.NO_ROOM: (
+        "(a line not read as it is followed: the transcripts followed hold"
+        f" {MOST_HELD >> 20} MB of lines whose end has not come, see --trace)"
+    ),
+}
 
 
 class Seen(NamedTuple):
@@ -157,14 +193,20 @@ class Streak:
 class TranscriptTail:
     """A transcript read as it grows, from a place in it onward, a line
     at a time (see LineTail). It is the session's to write: a line longer
-    than LINE_LIMIT is dropped, not held in memory, and one written anew
-    is read again as a transcript of its own, see newly_rewritten."""
+    than LIVE_LINE is dropped, not held in memory, and so is one that
+    would have the transcripts followed with it hold more than held has
+    room for (see Held of files.py), each said as an UNREADABLE line (see
+    LET_GO). One written anew is read again as a transcript of its own,
+    see newly_rewritten. Once it is no longer followed, what it holds is
+    let go of, see let_go."""
 
     def __init__(
         self,
         path: Path,
         project_dir: str,
         options: WalkOptions,
+        *,
+        held: Held,
         offset: int = 0,
         agents: Iterator[int] | None = None,
         file: tuple[int, int] | None = None,
@@ -182,7 +224,7 @@ class TranscriptTail:
         # Its lines from offset on, of the file it was when that was
         # taken, with file, else of the one first opened. And whether it
         # was found written anew since that was said, see newly_rewritten
-        self._lines = LineTail(path, LINE_LIMIT, self._anew, offset, file)
+        self._lines = LineTail(path, LIVE_LINE, self._anew, offset, file, held=held)
         self._rewritten = False
         # Whether it is read from within and not from its start, see
         # latest: what it holds before is not looked at
@@ -197,7 +239,9 @@ class TranscriptTail:
         return start
 
     @classmethod
-    def latest(cls, path: Path, project_dir: str, options: WalkOptions) -> Self:
+    def latest(
+        cls, path: Path, project_dir: str, options: WalkOptions, held: Held
+    ) -> Self:
         """A transcript read from where its last MOST_HISTORY bytes
         begin, for what happened before it was followed. A call from
         before that is not known: its result is not shown when it comes,
@@ -206,7 +250,7 @@ class TranscriptTail:
             size = path.lstat().st_size
         except OSError:
             size = 0
-        tail = cls(path, project_dir, options)
+        tail = cls(path, project_dir, options, held=held)
         tail._lines.read_from(tail._history(size))
         return tail
 
@@ -233,7 +277,10 @@ class TranscriptTail:
         newly_behind."""
         events: list[Event] = []
         for line in self._lines.new_lines(most):
-            entry = line_entry(line)
+            if line is None:
+                entry: dict | None = Unreadable(LET_GO[self._lines.dropped])
+            else:
+                entry = line_entry(line)
             if entry:
                 events += self._events(entry)
         self._unread.look(not self._lines.readable)
@@ -248,6 +295,11 @@ class TranscriptTail:
         as one written anew, as ever, see newly_rewritten."""
         self.path = path
         self._lines.moved(path)
+
+    def let_go(self) -> None:
+        """It is no longer followed: what it holds of a line whose end has
+        not come is given back, for the transcripts followed instead."""
+        self._lines.let_go()
 
     def newly_behind(self) -> bool:
         """Whether LATE_AFTER looks in a row left some of it unread,

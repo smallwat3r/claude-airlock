@@ -903,7 +903,8 @@ class RecorderTest(LauncherTest):
             return [], []
 
         with unittest.mock.patch.object(session_trace, "network", network):
-            session_trace.session_events(transcript, self.host, verbose=False)
+            budget = session_trace.trace_budget()
+            session_trace.session_events(transcript, self.host, False, budget)
         return asked[0] if asked else None
 
     def test_what_was_recorded_is_looked_for_when_the_launcher_copied(self):
@@ -933,11 +934,13 @@ class RecorderTest(LauncherTest):
     def test_a_copied_transcript_that_says_nowhere_when_it_ran_is_looked_for(self):
         timeless = self.write_transcript("0b", [{"type": "user", "message": {}}])
         assert self.looked_through(timeless) is None
-        header, _ = session_trace.session_events(timeless, self.host, False)
+        budget = session_trace.trace_budget()
+        header, _ = session_trace.session_events(timeless, self.host, False, budget)
         assert labelled("network", session_trace.NO_TIME) in header
         recorder.catch_up(timeless, self.host_copy(timeless))
         assert self.looked_through(timeless)
-        header, _ = session_trace.session_events(timeless, self.host, False)
+        budget = session_trace.trace_budget()
+        header, _ = session_trace.session_events(timeless, self.host, False, budget)
         assert labelled("network", session_trace.NO_TIME) not in header
 
     def worktree(self, name: str = "fix") -> Path:

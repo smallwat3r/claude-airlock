@@ -40,7 +40,8 @@ from claude_airlock.report import calls, given, hooks, summary, told, transcript
 from claude_airlock.report import entries as entries_module
 from claude_airlock.report.entries import KEPT_WIDTH
 from claude_airlock.report.layout import Layout, alerting, event_json, went_wrong
-from claude_airlock.report.transcript import WalkOptions
+from claude_airlock.report.session_trace import trace_budget
+from claude_airlock.report.transcript import Renewed, WalkOptions
 from claude_airlock.settings import CONTAINER_HOME, Settings
 
 # The fields of a skill Claude Code gives again after a compaction
@@ -60,7 +61,7 @@ def flagged(event: Event) -> list[str]:
 
 def followed(entries: list[dict]) -> list[Event]:
     """The events of a transcript as it is written."""
-    walk = transcript.Walk(PROJECT, WalkOptions(live=True))
+    walk = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
     return [event for entry in entries for event in walk.take(entry)]
 
 
@@ -148,7 +149,7 @@ class CommandTest:
 
     def test_followed_the_result_has_what_the_command_changed(self):
         file = {"filePath": "/etc/hosts", "hunks": [hunk("+1.2.3.4 github.com")]}
-        walk = transcript.Walk(PROJECT, WalkOptions(live=True))
+        walk = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
         entries = [call("c1", command="x"), result("c1", toolUseResult=changed(file))]
         ended = [event for entry in entries for event in walk.take(entry)][1]
         assert ended.fields["stage"] == "result"
@@ -493,7 +494,9 @@ class SessionTest:
     def test_a_walk_asked_for_the_steps_tells_them_without_verbose(self):
         entry = step("m1", 1, input_tokens=500, output_tokens=90)
         for steps, expected in ((False, []), (True, ["step"])):
-            walk = transcript.Walk(PROJECT, WalkOptions(live=True, steps=steps))
+            walk = transcript.Walk(
+                PROJECT, WalkOptions(live=True, steps=steps, budget=Renewed())
+            )
             assert [event.what for event in walk.take(entry)] == expected
 
     def test_a_step_that_missed_the_cache_says_so_and_why(self):
@@ -545,7 +548,7 @@ class SessionTest:
         assert not any("MISSED" in line for line in said)
 
     def test_an_aside_between_a_call_and_its_result_names_the_result(self):
-        walk = transcript.Walk(PROJECT, WalkOptions(live=True))
+        walk = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
         edited = attached("edited_text_file", filename="/p/a.py")
         entries = [call("c1", command="make"), edited, result("c1", "done")]
         ended = [event for entry in entries for event in walk.take(entry)][-1]
@@ -1554,12 +1557,12 @@ class FindingsTest:
         assert lines < 1000
         # And so when its calls were taken out of the transcript
         gone = transcript.taken_out_events(
-            entries[:1], entries[1:], PROJECT, WalkOptions()
+            entries[:1], entries[1:], PROJECT, WalkOptions(budget=trace_budget())
         )
         assert sum("changed" in event.fields for event in gone) == 1
 
     def test_a_live_walk_keeps_no_more_of_a_call_than_it_needs(self):
-        walk = transcript.Walk(PROJECT, WalkOptions(live=True))
+        walk = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
         name = "mcp__s__" + "x" * 1_000_000
         long_id = "i" * 1_000_000
         entry = call(long_id, name, second=3)
@@ -1572,7 +1575,7 @@ class FindingsTest:
         assert len(issued.source) <= KEPT_WIDTH
         (ended,) = walk.take(result(long_id, "done"))
         assert ended.fields["id"] == long_id
-        timed = transcript.Walk(PROJECT, WalkOptions(live=True))
+        timed = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
         timed.take(call("c1", second=3))
         assert next(iter(timed._open.values())).started is not None
 
@@ -1753,7 +1756,9 @@ class HostileTest:
         layout = Layout()
         for verbose in (False, True):
             found = events(entries, verbose)
-            walk = transcript.Walk(PROJECT, WalkOptions(verbose, live=True))
+            walk = transcript.Walk(
+                PROJECT, WalkOptions(verbose, live=True, budget=Renewed())
+            )
             found += [event for entry in entries for event in walk.take(entry)]
             for event in found:
                 json.loads(event_json("s", event))

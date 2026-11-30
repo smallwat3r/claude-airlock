@@ -26,6 +26,10 @@ NAME_KEPT = 100
 # The calls without a result yet that are kept, a session can make any
 # number of them
 MOST_OPEN = 1000
+# Of what the session gave, as much as a line of the launcher's says (see
+# given), and what ends what was cut there
+GIVEN_WIDTH = 200
+CUT = "..."
 _COMMAND = re.compile(r"[\w:.-]{1,100}")
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # What /model says of the model it chose, by the name Claude Code shows
@@ -51,6 +55,23 @@ def kept_name(value: object, width: int = NAME_KEPT) -> str:
     """A name or a text claude gives, as it is kept: on one line and no
     longer than a width, empty for what is no text."""
     return flat(value)[:width] if isinstance(value, str) else ""
+
+
+def given(value: object, width: int = GIVEN_WIDTH) -> str:
+    """What the session gave, as a line of the launcher's says it: a
+    status, a reason, the name of a server, what claude asked for.
+    Cleaned and on one line, as the JSON it was read from when it is no
+    text, empty for none, and no longer than a width, with CUT where it
+    was cut: a line of the launcher's is written in one piece, and what
+    claude says can be as long as a line of the pipe. A text is cut
+    before it is cleaned too, one of that length is not gone through
+    whole."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        value = value[: width + 1]
+    said = flat(value)
+    return said if len(said) <= width else said[:width] + CUT
 
 
 def keep_open[T](calls: dict[str, T], call: str, kept: T) -> None:
@@ -93,11 +114,15 @@ def _command_names(given: object) -> list[str]:
     ]
 
 
-def _servers_of(given: object) -> list[tuple[str, str]]:
-    """The MCP servers claude lists, each with how it is."""
-    servers = given if isinstance(given, list) else []
+def _servers_of(listed: object) -> list[tuple[str, str]]:
+    """The MCP servers claude lists, each with how it is, no longer than
+    a name is kept: what is said of them is the launcher's line."""
+    servers = listed if isinstance(listed, list) else []
     return [
-        (flat(server.get("name", "?")), flat(server.get("status", "?")))
+        (
+            given(server.get("name", "?"), NAME_KEPT),
+            given(server.get("status", "?"), NAME_KEPT),
+        )
         for server in servers[:MOST_LISTED]
         if isinstance(server, dict)
     ]

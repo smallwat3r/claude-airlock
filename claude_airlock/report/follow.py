@@ -61,6 +61,7 @@ from pathlib import Path
 from ..docker import running_containers
 from ..errors import Fatal
 from ..events import Event, Kind, clean, flat, labelled
+from ..files import Held
 from ..projects import (
     Unread,
     project_root,
@@ -106,6 +107,7 @@ from .stream import (
 )
 from .tails import (
     LAST_OF_HISTORY,
+    MOST_HELD,
     MOST_POLLED,
     UNSEEN,
     CaptureTail,
@@ -120,7 +122,7 @@ from .tails import (
     WatcherTail,
 )
 from .trace_args import ALL, LIST, STATS, USAGE, picked_session, trace_options
-from .transcript import WalkOptions
+from .transcript import Renewed, WalkOptions
 
 # Seconds between two looks at what is followed
 INTERVAL = 1.0
@@ -164,12 +166,16 @@ class TranscriptFollower:
     each: which are followed and how long the others were when last
     looked at, what each gained since the last look, the turn each has
     in a look, and what is to be said of how they are read (see
-    _note_behind and _note_once). Each walked as walked says."""
+    _note_behind and _note_once). Each walked as walked says. What all of
+    them hold together of lines whose end has not come is bounded as
+    one (see MOST_HELD): a session can write as many as are followed."""
 
     def __init__(self, host: Host, walked: WalkOptions, only: Path | None = None):
         self._host = host
         self._walked = walked
         self._only = only
+        # What the transcripts followed hold together, see Held
+        self._held = Held(MOST_HELD)
         # The transcript of each session that is followed
         self.tails: dict[Path, TranscriptTail] = {}
         # The transcript of each subagent that is followed, with that of
@@ -217,6 +223,10 @@ class TranscriptFollower:
             self._only = path
             return False
         self._only = path
+        # What those before held is no longer theirs to hold
+        subagents = [tail for _, tail in self._subagents.values()]
+        for tail in [*self.tails.values(), *subagents]:
+            tail.let_go()
         self.tails.clear()
         self._subagents.clear()
         self._tail(path)
@@ -313,10 +323,15 @@ class TranscriptFollower:
         events are, see TranscriptTail.latest."""
         project_dir = project_root(path, self._host)
         if seen is None:
-            tail = TranscriptTail.latest(path, project_dir, self._walked)
+            tail = TranscriptTail.latest(path, project_dir, self._walked, self._held)
         else:
             tail = TranscriptTail(
-                path, project_dir, self._walked, offset=seen.size, file=seen.file
+                path,
+                project_dir,
+                self._walked,
+                held=self._held,
+                offset=seen.size,
+                file=seen.file,
             )
         self.tails[path] = tail
         self._seen.pop(path, None)
@@ -422,6 +437,7 @@ class TranscriptFollower:
                     path,
                     project_root(session, self._host),
                     dataclasses.replace(self._walked, name_results=True),
+                    held=self._held,
                     offset=seen.size,
                     agents=self._agents,
                     file=seen.file,
@@ -930,7 +946,9 @@ class Follower:
         # may come without its call, so it names it. The files of secrets
         # are made once for every transcript followed, those of the
         # project alone: which directories a session has next to it is
-        # not known when its transcript is first read.
+        # not known when its transcript is first read. And so is what
+        # comparing the sides of their Edits may take, all of them
+        # together, renewed every while, see Renewed.
         walked = WalkOptions(
             verbose,
             live=True,
@@ -938,6 +956,7 @@ class Follower:
             steps=steps,
             lines=lines,
             secrets=traced_secrets(host),
+            budget=Renewed(),
         )
         # What is followed, in two parts that each are read on their own
         self.transcripts = TranscriptFollower(host, walked, only)

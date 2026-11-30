@@ -302,7 +302,7 @@ class Brake:
             parts.asker.give_up(replaced=asks)
         parts.followed.show(now=True)
         said = stop_said(found, in_turn, asks)
-        parts.page.put(parts.page.layout.header(said, ALERT))
+        parts.page.put(parts.page.header(said, ALERT))
         parts.console.bell()
         if asks and first:
             parts.followed.settle(ASK_SETTLE)
@@ -333,7 +333,7 @@ class Brake:
         self._interrupt()
         parts.turns.current.guarded = True
         said = [labelled("chat", OWN_TURN)]
-        parts.page.put(parts.page.layout.header(said, ALERT))
+        parts.page.put(parts.page.header(said, ALERT))
 
     def _ask_to_go_on(self) -> None:
         """Ask whether claude goes on with what a turn was stopped for in
@@ -367,7 +367,7 @@ class Brake:
             kept = f"not cleared: {STILL_READ}"
         page = self._parts.page
         # Written together: the prompt that comes back is under both
-        said = page.layout.header([labelled("chat", kept)])
+        said = page.header([labelled("chat", kept)])
         page.put([*said, waiting_line(page.layout, self._parts.tasks.running)])
 
     def _said_yes(self, question: str) -> bool | None:

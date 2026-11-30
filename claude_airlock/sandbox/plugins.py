@@ -19,8 +19,21 @@ from ..files import settings_object
 USER_SETTINGS = ("settings.json",)
 PROJECT_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
 INSTALLED = "plugins/installed_plugins.json"
-# No more plugins than this are noted of a session
+# No more plugins than this are noted of a session, the first by name,
+# then how many more were switched on: the project's settings are the
+# session's to write, and what is noted of a session is kept in a record
+# of all projects, read whole as each session starts and ends (see
+# started.py)
 MOST_PLUGINS = 100
+# Of the name of a plugin, and of its version, no more than this is
+# noted, the rest is said to be cut: the names are keys of the project's
+# settings, the versions in what is noted of the installs, which a
+# session can write as well. Those of real plugins are a few dozen
+# characters, a version a few, or a commit of 40
+NAME_WIDTH = 100
+VERSION_WIDTH = 40
+# What a text cut to its width ends with
+CUT = "..."
 # The tool that runs a skill, and how it names one a plugin brought:
 # the plugin, then the skill. A path ahead of the skill is the directory
 # of the project a skill is kept for, not a plugin.
@@ -66,14 +79,26 @@ def enabled_plugins(claude_dir: str, project_dir: str) -> tuple[str, ...]:
     each as name@marketplace and the version installed, by name. What the
     settings say, not what Claude Code went on to load: a session can
     switch a plugin on or off as it runs, and one that is switched on
-    and not installed is named without a version."""
+    and not installed is named without a version. No more than
+    MOST_PLUGINS, then "and N more", and each name and version no longer
+    than its width, see NAME_WIDTH."""
     installed = settings_object(Path(claude_dir, INSTALLED)).get("plugins")
     installs = installed if isinstance(installed, dict) else {}
+    switched = _switched_on(claude_dir, project_dir)
     found = []
-    for name in _switched_on(claude_dir, project_dir)[:MOST_PLUGINS]:
-        version = _version(installs.get(name), project_dir)
+    for name in switched[:MOST_PLUGINS]:
+        version = _cut(_version(installs.get(name), project_dir), VERSION_WIDTH)
+        name = _cut(name, NAME_WIDTH)
         found.append(f"{name} {version}" if version else name)
+    if len(switched) > MOST_PLUGINS:
+        found.append(f"and {len(switched) - MOST_PLUGINS} more")
     return tuple(found)
+
+
+def _cut(text: str, width: int) -> str:
+    """A text no longer than a width, and the end of one that was cut
+    said to be, see CUT."""
+    return text if len(text) <= width else text[:width] + CUT
 
 
 def skill_plugin(tool: str, tool_input: dict) -> str:

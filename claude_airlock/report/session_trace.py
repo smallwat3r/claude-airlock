@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..budget import Budget
 from ..errors import Fatal
 from ..events import Event, Kind, Wrong, flat, labelled
 from ..projects import (
@@ -32,7 +33,7 @@ from ..recording.secrets import session_secrets
 from ..recording.started import Start, start_summary
 from ..settings import Host, Settings, load_settings
 from .api_events import place_calls
-from .entries import entry_times, step_of, title
+from .entries import Reading, entry_times, short_id, step_of, title
 from .net_events import network
 from .noted import noted_events
 from .planted import INJECTION, read_said
@@ -63,6 +64,16 @@ NO_TIME = (
 # What follows a directory mounted read-only, as the start of a session
 # notes it, see Start.of
 READ_ONLY_NOTED = " (ro)"
+# What the trace of a session may take, of all its transcripts together
+# (see Reading) and the diffs of their Edits (see Sides), before what is
+# left is said to be: what is read and held, more than ten times what the
+# largest session here takes (51 MB of transcripts, 330 MB read and held
+# with its copies), the steps of comparing, about two seconds of them and
+# more than a hundred times what that session's Edits took, and a time
+# for what neither foresees, a hundred times what tracing it takes
+TRACE_SECONDS = 300.0
+TRACE_BYTES = 4 << 30
+TRACE_STEPS = 20_000_000
 
 
 @dataclass(frozen=True)
@@ -79,6 +90,12 @@ class SessionTrace:
     title: str
     planted: int
     flagged: Flagged
+
+
+def trace_budget() -> Budget:
+    """What the trace of one session may take, see TRACE_BYTES: one for
+    each trace, of each session where several are traced."""
+    return Budget(TRACE_SECONDS, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
 
 
 def removed_events(
@@ -176,6 +193,48 @@ def _session_header(
     ]
 
 
+def _read_within(host: Host, path: Path, reading: Reading) -> ReadTranscript | None:
+    """A transcript next to the launcher's copies of it, as part of the
+    reading of all of a trace's, within its budget (see Reading). None
+    once that is spent, nothing of it is then read."""
+    compared = reading.compared(host, path)
+    if compared is None:
+        return None
+    taken = reading.transcript(path)
+    return ReadTranscript(path, taken.entries, compared, taken.whole)
+
+
+def _budget_header(reading: Reading, walked: bool) -> list[str]:
+    """The lines that say what the budget of a trace left out, none when
+    it left nothing: the transcripts it read in part or not at all, or,
+    of a trace that read them whole and spent it comparing the sides of
+    Edits as it walked them (walked), the Edits that were not compared.
+    And the names of a file read already, which were not read again."""
+    budget = reading.budget
+    lines = []
+    if reading.cut or reading.left:
+        parts = [f"{reading.cut} in part"] if reading.cut else []
+        parts += [f"{reading.left} not at all"] if reading.left else []
+        said = (
+            f"NOT ALL READ, {budget.said()}: {', '.join(parts)}, what is past"
+            " that is not told"
+        )
+        lines.append(labelled("transcripts", said))
+    elif walked:
+        said = (
+            f"NOT ALL COMPARED, {budget.said()}: the Edits after that are shown"
+            " as all taken out and all put in"
+        )
+        lines.append(labelled("transcripts", said))
+    if reading.again:
+        said = (
+            f"{reading.again} are other names of a file read already (a hard"
+            " link), shown once: Claude Code gives a transcript one name"
+        )
+        lines.append(labelled("transcripts", said))
+    return lines
+
+
 def _transcript_side(
     read: ReadTranscript, project_dir: str, options: WalkOptions
 ) -> tuple[list[Event], list[Event]]:
@@ -194,14 +253,18 @@ def _transcript_side(
     return known + removed, known if read.entries else removed
 
 
-def _steps_told(read: Sequence[ReadTranscript], unread: Unread) -> set[str] | None:
+def _steps_told(
+    read: Sequence[ReadTranscript], unread: Unread, left: int
+) -> set[str] | None:
     """The ids of the steps of the model that the transcripts of a
     session and of its subagents tell of, with what was taken out of
     them: what a request to the model is looked for among, see
-    place_calls. None when they were not all read, a step that is not
-    among them may then be in what was not: as the reading says, not as
-    an entry does, which is the session's to write."""
-    if unread or not all(of_one.whole for of_one in read):
+    place_calls. None when they were not all read, those past the first
+    so many (unread) or left for the budget of the trace among them: a
+    step that is not among them may then be in what was not, as the
+    reading says, not as an entry does, which is the session's to
+    write."""
+    if unread or left or not all(of_one.whole for of_one in read):
         return None
     steps: set[str] = set()
     for of_one in read:
@@ -261,11 +324,12 @@ def session_events(
     path: Path,
     host: Host,
     verbose: bool,
+    budget: Budget,
     chosen: Filter = EVERYTHING,
     lines: bool = True,
 ) -> tuple[list[str], list[Event]]:
     """The header lines of a session and its events, see traced_session."""
-    traced = traced_session(path, host, verbose, chosen, lines)
+    traced = traced_session(path, host, verbose, budget, chosen, lines)
     return traced.header, traced.events
 
 
@@ -273,6 +337,7 @@ def traced_session(
     path: Path,
     host: Host,
     verbose: bool,
+    budget: Budget,
     chosen: Filter = EVERYTHING,
     lines: bool = True,
 ) -> SessionTrace:
@@ -280,12 +345,23 @@ def traced_session(
     the transcript and of the network record together, in the order they
     happened. The header is of the whole session, the events are the
     chosen ones. Without lines, the events are for their values alone,
-    see WalkOptions."""
-    own = ReadTranscript.read(host, path)
+    see WalkOptions. Its transcripts are read, and the sides of their
+    Edits compared, within the budget (see trace_budget), and the header
+    says what that left out: the session's own first, then those of its
+    subagents. Fatal for a budget spent before the session's own is
+    read."""
+    reading = Reading(budget)
+    own = _read_within(host, path, reading)
+    if own is None:
+        raise Fatal(f"the transcript of {short_id(path)} was not read: {budget.said()}")
     project_dir = project_root(path, host)
     # What its subagents did is in a transcript of each, see subagent_files
     of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
-    subagents = [ReadTranscript.read(host, file) for file in of_subagents]
+    subagents = [
+        read
+        for file in of_subagents
+        if (read := _read_within(host, file, reading)) is not None
+    ]
     theirs = [entry for of_one in subagents for entry in of_one.known]
     net_lines: list[str] = []
     net_events: list[Event] = []
@@ -304,8 +380,12 @@ def traced_session(
         # the directories they were started with.
         noted_rows, noted = noted_events(host, *recorded.stay)
     secrets = traced_secrets(host, _mounted(noted))
-    walked = WalkOptions(verbose, lines=lines, secrets=secrets)
+    walked = WalkOptions(verbose, lines=lines, secrets=secrets, budget=budget)
+    # Spent from here to the end of the walk, the budget was spent by
+    # comparing the sides of Edits, or while they were compared
+    spent = budget.spent
     sides = [_transcript_side(read, project_dir, walked) for read in (own, *subagents)]
+    compared_short = lines and spent is None and budget.spent is not None
     told = [event for events, _ in sides for event in events]
     # Counted from the events: what was read and called is looked
     # through once
@@ -325,7 +405,8 @@ def traced_session(
         net_lines += unseen_summary(mark_unseen(told, recorded.watched))
         # Each request to the model next to the steps the transcripts have,
         # and where the capture of its session saw it go
-        place_calls(noted, path.stem, _steps_told([own, *subagents], unread))
+        told_steps = _steps_told([own, *subagents], unread, reading.left)
+        place_calls(noted, path.stem, told_steps)
         wire_rows, wire_events = on_the_wire(noted, recorded)
         noted_rows += wire_rows
         net_events += wire_events
@@ -336,6 +417,7 @@ def traced_session(
         net_lines = [labelled("network", NO_TIME)]
     header = [
         *_session_header(own, subagents, named, unread, taken),
+        *_budget_header(reading, compared_short),
         *summary(entries, project_dir, planted, flagged, figures),
         *(
             labelled("sandbox", start_summary(event))

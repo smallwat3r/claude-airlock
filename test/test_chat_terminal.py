@@ -27,6 +27,17 @@ from harness import ROOT, Terminal
 
 from claude_airlock.chat import asking, console, hosts, pipe, plain
 from claude_airlock.chat import screen as screens
+from claude_airlock.chat.page import HEADER_INDENT
+
+# Where a header line goes on in the row under it, see unwrapped
+NEW_ROW_OF_HEADER = "\n" + HEADER_INDENT
+
+
+def unwrapped(said: str) -> str:
+    """What was written with each header line on one line again: at a
+    terminal one longer than a row goes on in the rows under it, as far
+    in as its text, cut where a space was."""
+    return said.replace(NEW_ROW_OF_HEADER, " ")
 
 
 class TerminalTest(LineModeTest):
@@ -49,7 +60,8 @@ class TerminalTest(LineModeTest):
         assert re.search(r"# turn [^\n]*\n" + re.escape(head) + "> typ", said)
         assert re.search(r"user     prompt      typed\n", said)
         again = (
-            f"to go on with this session: claude-airlock --line-mode --resume {SESSION}"
+            "# chat        to go on with this session:\n"
+            f"#   claude-airlock --line-mode --resume {SESSION}\n"
         )
         assert again in said
 
@@ -424,7 +436,7 @@ class TerminalTest(LineModeTest):
         )
         assert (
             "# net         REFUSED example.com on port 443 (https) until the session"
-            f" ends{hosts.NOT_BY_YES}" in said
+            f" ends{hosts.NOT_BY_YES}" in unwrapped(said)
         )
 
     def test_in_a_shell_buffer_a_host_is_answered_by_a_line_after_one_entered(self):
@@ -438,6 +450,7 @@ class TerminalTest(LineModeTest):
             term="dumb",
             **self.asking(),
         )
+        said = unwrapped(said)
         assert asking.UNSEEN in said
         assert said.index(asking.NOT_SINCE) < said.index(hosts.QUESTION)
         assert (

@@ -5,6 +5,7 @@ says, and what it makes of the session it follows."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import queue
 import re
@@ -34,6 +35,7 @@ from harness import LauncherTest
 
 from claude_airlock.chat import commands, pipe, plain, talk
 from claude_airlock.chat import followed as following
+from claude_airlock.chat import page as paging
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
@@ -44,6 +46,11 @@ from claude_airlock.report import told as telling
 from claude_airlock.report.follow import Follower, Round
 from claude_airlock.report.layout import Layout
 from claude_airlock.settings import Host
+
+
+def page_indent() -> str:
+    """What the rows of a header line after its first start with."""
+    return paging.HEADER_INDENT
 
 
 class TalkTest(LauncherTest):
@@ -67,6 +74,58 @@ class TalkTest(LauncherTest):
         assert chat._parts.console._head == [
             "[claude-test] net:open  Fable 5.2 mode:plan  7d:95% used"
         ]
+
+    def test_what_the_session_gave_is_cut_in_a_line_of_the_chats_own(self):
+        # A line of the chat's own is written whole, and what claude says
+        # can be as long as a line of the pipe: at a terminal one longer
+        # than a row goes on under its text, never in the first column
+        claude = RecordedClaude()
+        # What claude asks that a chat cannot answer is refused
+        claude.refuse = lambda _asked, _why: True
+        chat = a_chat(self.host, claude)
+        page = chat._parts.page
+        # At a terminal, as wide as most
+        page.layout = dataclasses.replace(page.layout, compact=True)
+        chat._parts.console.columns = lambda: 80
+        limit = {"status": "x" * 3_000_000, "rateLimitType": "five_hour"}
+        servers = [{"name": "n" * 2_000_000, "status": "s" * 1_000_000}]
+        with written() as lines:
+            chat._listener.heard({"type": "rate_limit_event", "rate_limit_info": limit})
+            asks = {"subtype": "y" * 3_000_000}
+            chat._listener.heard(
+                {"type": "control_request", "request_id": "r9", "request": asks}
+            )
+            chat._parts.turns.begin()
+            ended = {"subtype": "z" * 10**6, "is_error": True, "result": "w" * 10**6}
+            chat._listener.heard({"type": "result", **ended})
+            chat._listener.heard(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "session_id": SESSION,
+                    "mcp_servers": servers,
+                }
+            )
+            chat._commands.do("/mcp")
+        assert max(map(len, lines)) < 80
+        # Each said, cut where it is long, and said to be
+        for start, given in (
+            ("# chat        usage limit: x", "x"),
+            ("# chat        claude asked for y", "y"),
+            ("# turn ", "z"),
+            ("# chat        MCP servers: NOT connected:", "n"),
+        ):
+            at = next(at for at, line in enumerate(lines) if line.startswith(start))
+            held = [lines[at]]
+            for line in lines[at + 1 :]:
+                if not line.startswith(page_indent()):
+                    break
+                held.append(line)
+            text = "".join(line.strip() for line in held)
+            assert 0 < text.count(given) <= saying.GIVEN_WIDTH, start
+            assert saying.CUT in text, start
+        # No row starts with what the session gave
+        assert not [line for line in lines if line[:1] not in "#| "]
 
     def test_a_prompt_waits_once_for_what_the_chat_asked_of_claude(self):
         claude = RecordedClaude()

@@ -19,15 +19,18 @@ from ..launcher import Launcher, session_alive
 from ..notice import warn
 from ..projects import memory_dirs
 from ..settings import Host
+from .bounded import CHECK_SECONDS, check_budget
 from .build_files import build_fingerprint
 from .fingerprint import agent_memory_dirs, host_exec_fingerprint, project_names
 from .git_config import home_git_configs
 from .history import own_names
 from .home import CONFIG, SHARED_AGENT_MEMORY
 from .tampered import (
+    not_all_looked_at,
     planted_projects,
     report_build_changes,
     report_left_out,
+    report_not_all_made,
     report_projects,
     report_tampering,
 )
@@ -87,11 +90,13 @@ class HostCheck:
         own_projects: Sequence[str] = (),
         git_configs: Sequence[str] = (),
     ) -> HostCheck:
-        """The check of a session about to start."""
+        """The check of a session about to start, its fingerprints within
+        one budget of work, see check_budget."""
+        work = check_budget()
         before = host_exec_fingerprint(
-            watched, claude_dir, memory, shared_config, git_configs
+            watched, claude_dir, memory, shared_config, git_configs, work=work
         )
-        build = build_fingerprint(watched, git_configs)
+        build = build_fingerprint(watched, git_configs, work=work)
         return cls(
             watched,
             claude_dir,
@@ -140,15 +145,21 @@ class HostCheck:
         )
 
     def report(self, unchecked: str = "") -> None:
-        """Compare with how the files are now and say what changed.
-        unchecked is the name of an earlier session that ended without
-        this check, when the report is the late one for it."""
+        """Compare with how the files are now and say what changed, the
+        fingerprints of now within one budget of work, as they were as
+        the session started, see check_budget. And say where a look of
+        either time did not get to all it watches by the deadline of the
+        check, see report_not_all_made. unchecked is the name of an
+        earlier session that ended without this check, when the report
+        is the late one for it."""
+        work = check_budget()
         after = host_exec_fingerprint(
             self.watched,
             self.claude_dir,
             self.memory,
             self.shared_config,
             self.git_configs,
+            work=work,
         )
         report_tampering(
             self.before,
@@ -158,9 +169,15 @@ class HostCheck:
             self.memory,
             self.shared_config,
         )
+        build: dict[str, str] = {}
         if self.build is not None:
-            build = build_fingerprint(self.watched, self.git_configs)
+            build = build_fingerprint(self.watched, self.git_configs, work=work)
             report_build_changes(self.build, build, unchecked)
+        report_not_all_made(
+            not_all_looked_at(self.before, self.build or {}),
+            not_all_looked_at(after, build),
+            unchecked,
+        )
         if self.projects_taken:
             planted = planted_projects(
                 self.projects, self.own_projects, self.claude_dir
@@ -256,4 +273,14 @@ def report_unchecked_sessions(directory: Path) -> None:
             continue
         if session_alive(launcher, file.stem):
             continue
+        # Said first: this launch waits for it, of whatever project, and
+        # it is the earlier session's to make long
+        warn(
+            f"checking what the session {file.stem} left behind in"
+            f" {', '.join(check.watched)}, which its launcher did not: for no"
+            f" more than {CHECK_SECONDS // 60} minutes.",
+            "Should a session have made that long, Ctrl-C leaves the check for"
+            f" the next launch, and removing {file} drops it: what changed there"
+            " is then yours to review (git status).",
+        )
         _run_kept(check, file, file.stem)

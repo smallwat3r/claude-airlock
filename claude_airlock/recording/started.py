@@ -25,7 +25,7 @@ from ..sandbox.mounts import ExtraDir
 from ..sandbox.runtime import Runtime
 from ..sandbox.socket_proxy import has_socket_proxy
 from ..settings import Host, Settings, SocketAccess
-from .notes import Notes
+from .notes import LEFT_OUT, Notes
 
 # The notes kept, two per session
 KEPT_STARTS = 2000
@@ -337,9 +337,12 @@ def start_event(said: dict) -> Event | None:
 
 
 def _shown(said: dict) -> Event:
-    """The note of a start as an event."""
+    """The note of a start as an event. What was too long to be noted
+    (see LONGEST_NOTE of notes.py) is said to be, by its name: the lines
+    that would say it are not there."""
     start = Start.from_note(said)
     container = _text(said, "session")
+    left = _texts(said, LEFT_OUT)
     filtered = "filtered to the allowed domains" if start.net_filter else "open"
     if start.asks:
         filtered += ", the user is asked about others"
@@ -354,8 +357,11 @@ def _shown(said: dict) -> Event:
             for label, key in SAID_WHEN_ANY
             if getattr(start, key)
         ),
+        *([f"NOT NOTED, too long to be: {', '.join(left)}"] if left else []),
     ]
     fields = {"container": container, **start.fields()}
+    if left:
+        fields[LEFT_OUT] = list(left)
     return Event(float(said["t"]), Who.SANDBOX, Kind.STARTED, details, fields)
 
 

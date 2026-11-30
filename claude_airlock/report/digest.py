@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from ..budget import Budget, Spent
 from ..errors import Fatal
 from ..events import flat
 from ..files import Unopened, json_object, open_locked, private_dir, write_whole
@@ -51,7 +52,7 @@ from ..recording.recorder import (
 from ..recording.records import TracedSession, recorded_sessions
 from ..settings import EGRESS_PORT, Host
 from .calls import outside_sandbox_calls, secrets_called, secrets_said, written_paths
-from .entries import read_entries, short_id, unreadable_lines
+from .entries import Reading, short_id, unreadable_lines
 from .net_events import (
     capture_incomplete,
     capture_recorders,
@@ -62,7 +63,7 @@ from .net_events import (
 from .noted import noted_events
 from .outcomes import outside
 from .planted import FLAG, read_said
-from .recorded import ReadTranscript, Recorded, Traced
+from .recorded import Recorded, Traced
 from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
 from .summary import planted_reads
 
@@ -78,6 +79,24 @@ KEPT_DESTINATIONS = 2000
 # What is said of a record of the session that is named and could not be
 # read: what it would tell is not said either way
 UNREAD_RECORD = "{} could NOT BE READ, what it holds of this session is not told"
+# What the digest may take as a session ends, with Ctrl-C held (one once
+# the session is over stops it): its transcripts are read within so many
+# bytes, read and held as Reading counts them, three times what the
+# largest session here takes (51 MB of transcripts, 330 MB with their
+# copies), and it is over within so many seconds, where that session's
+# takes two. What is left is for --trace to show.
+DIGEST_SECONDS = 60.0
+DIGEST_BYTES = 1 << 30
+# What is said of a part of the digest that was not looked at, with why
+# as its budget says it
+NOT_LOOKED_AT = "NOT LOOKED AT, {}: {}, see --trace"
+
+
+def digest_budget() -> Budget:
+    """What the digest of a session may take, see DIGEST_SECONDS: made
+    for it as the session ends, for the launcher to stop at Ctrl-C (see
+    Budget.stop) and to give to report_session."""
+    return Budget(DIGEST_SECONDS, most_bytes=DIGEST_BYTES)
 
 
 def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
@@ -308,18 +327,18 @@ def _denied_lines(recorded: Recorded) -> list[str]:
     ]
 
 
-def _added_since(read: ReadTranscript, length: int) -> list[dict]:
-    """The entries a transcript has gained since it was so long, all of
-    them when it was not there then. A session that is resumed goes on in
-    the transcript of the one before, and what that one did was said when
-    it ended: it is not said again with every session after it. All of
-    them too for a transcript that lines were taken out of, or that was
-    rewritten, since: where its entries then are says nothing of when
-    they came."""
-    compared = read.compared
+def _added_from(compared: Compared, length: int) -> int:
+    """Where what a transcript gained since it was so long begins, for
+    it to be read from there alone (see Reading.transcript): its start
+    when it was not there then. A session that is resumed goes on in the
+    transcript of the one before, and what that one did was said when it
+    ended: it is not said again with every session after it, nor read
+    again. Its start too for a transcript that lines were taken out of,
+    or that was rewritten, since: where its entries then are says
+    nothing of when they came."""
     if not length or compared.gone or compared.rewritten:
-        return read.entries
-    return read.entries[len(read_entries(read.path, most=length)) :]
+        return 0
+    return length
 
 
 def _compared_lines(named: str, compared: Compared, since: float = 0.0) -> list[str]:
@@ -381,7 +400,7 @@ def _unseen_lines(named: str, compared: Compared, since: float) -> list[str]:
 
 
 def _read_lines(
-    path: Path, read: ReadTranscript, added: list[dict], since: float = 0.0
+    path: Path, compared: Compared, added: list[dict], since: float = 0.0
 ) -> list[str]:
     """What a transcript of a session says of itself, of the entries it
     gained since it began (added), of the session that started at since:
@@ -405,7 +424,7 @@ def _read_lines(
     if signs:
         said = f"{FLAG} in {named}: {read_said(signs)}"
         lines.append(f"{said}, see --trace --failed")
-    lines += _compared_lines(named, read.compared, since)
+    lines += _compared_lines(named, compared, since)
     unreadable = unreadable_lines(added)
     if unreadable:
         lines.append(f"{named} has {unreadable} lines that cannot be read")
@@ -416,6 +435,7 @@ def _transcript_lines(
     host: Host,
     start: float,
     secrets: Secrets,
+    budget: Budget,
     lengths: Mapping[Path, int] | None = None,
 ) -> list[str]:
     """What the transcripts written to since a time say: the files
@@ -423,7 +443,10 @@ def _transcript_lines(
     through Anthropic, the files of secrets Claude Code's own tools were
     on (of the session's secrets), and what each says of itself, see
     _read_lines. With lengths, how long each was at that time, of what
-    each has gained since (see _added_since)."""
+    each has gained since (see _added_from). All of them read within the
+    budget, each file once (see Reading), and what that left is said:
+    what was read within its bytes is looked at, nothing more once it is
+    past its time or stopped."""
     lines: list[str] = []
     written: list[str] = []
     away: list[str] = []
@@ -431,13 +454,29 @@ def _transcript_lines(
     # By the launcher's copy of each: one moved to the directory of a
     # worktree of the project since is the same transcript, see copy_path
     before = {copy_path(host, path): size for path, size in (lengths or {}).items()}
+    reading = Reading(budget)
+    # Of those the budget left, how many were not looked at, and how many
+    # in part
+    unlooked = in_part = 0
     # Those of the subagents too, what one wrote is in its own
     for path in session_transcripts(host):
         if last_written(host, path) < start:
             continue
+        compared = reading.compared(host, path)
+        if compared is None:
+            unlooked += 1
+            continue
+        length = before.get(copy_path(host, path), 0)
+        read = reading.transcript(path, _added_from(compared, length))
+        if budget.spent in (Spent.TIME, Spent.STOPPED):
+            unlooked += 1
+            continue
+        in_part += read.cut
         project_dir = project_root(path, host)
-        read = ReadTranscript.read(host, path)
-        added = _added_since(read, before.get(copy_path(host, path), 0))
+        # Without the entry that says the rest was not read, which the
+        # line of what the budget left says, and is no line that cannot
+        # be read
+        added = read.entries[: len(read.entries) - read.cut]
         written.extend(
             flat(file)
             for file, cwd in written_paths(added)
@@ -448,7 +487,8 @@ def _transcript_lines(
         )
         found = secrets_called(added, project_dir, secrets)
         taken.extend(secrets_said(*one) for one in found)
-        lines += _read_lines(path, read, added, start)
+        lines += _read_lines(path, compared, added, start)
+    lines += _left_lines(reading, unlooked, in_part)
     # Not listed now: removed, or a session closed it or its directory to
     # the launcher, which is not one that is gone
     shown = "--trace shows the launcher's copy of it"
@@ -476,18 +516,44 @@ def _transcript_lines(
     ]
 
 
+def _left_lines(reading: Reading, unlooked: int, in_part: int) -> list[str]:
+    """The lines that say what of the transcripts the budget of the
+    digest left, of so many not looked at and so many looked at in part,
+    and how many were other names of one read already (a hard link),
+    which Claude Code does not make: none when there is nothing of
+    either."""
+    lines = []
+    if unlooked or in_part:
+        parts = [f"{unlooked} not at all"] if unlooked else []
+        parts += [f"{in_part} in part"] if in_part else []
+        said = f"the transcripts were NOT ALL LOOKED AT, {reading.budget.said()}"
+        lines.append(f"{said}: {', '.join(parts)}, see --trace")
+    if reading.again:
+        lines.append(
+            f"{reading.again} transcripts are other names of a file read"
+            " already (a hard link), looked at once: Claude Code gives a"
+            " transcript one name"
+        )
+    return lines
+
+
 def _session_digest(
     host: Host,
     session: str,
     start: float,
     secrets: Secrets,
+    budget: Budget,
     lengths: Mapping[Path, int] | None = None,
 ) -> list[str]:
     """The lines about a session of this project that has just ended:
-    the container of that name, started at that time. secrets and
-    lengths as for _transcript_lines. A part that cannot be read, or
+    the container of that name, started at that time. secrets, budget
+    and lengths as for _transcript_lines. A part that cannot be read, or
     whose record cannot be written (a full disk), says so and leaves the
-    others as they are."""
+    others as they are. The transcripts are looked at last, they are what
+    a session makes as large as it likes: what the launcher noted is not
+    left for them, and the network is not, though said ahead of them. A
+    part that comes once the budget is spent is not looked at, and that
+    is said."""
     end = time.time()
 
     def network() -> list[str]:
@@ -504,19 +570,34 @@ def _session_digest(
         return [f"{about} {said}" for about, said in rows]
 
     def transcript() -> list[str]:
-        return _transcript_lines(host, start, secrets, lengths)
+        return _transcript_lines(host, start, secrets, budget, lengths)
 
-    lines = []
+    said: dict[str, list[str]] = {}
+    unlooked: list[str] = []
     for about, part in (
         ("the network", network),
-        ("the transcript", transcript),
         ("what the launcher noted", noted),
+        ("the transcript", transcript),
     ):
+        if budget.spent is not None and part is not transcript:
+            # Which says what it left itself
+            unlooked.append(about)
+            continue
         try:
-            lines += part()
+            said[about] = part()
         except (OSError, Fatal) as problem:
-            lines.append(f"{about} could not be looked at: {flat(str(problem))[:200]}")
-    return lines
+            said[about] = [
+                f"{about} could not be looked at: {flat(str(problem))[:200]}"
+            ]
+    left = (
+        [NOT_LOOKED_AT.format(budget.said(), ", ".join(unlooked))] if unlooked else []
+    )
+    return [
+        *left,
+        *said.get("the network", []),
+        *said.get("the transcript", []),
+        *said.get("what the launcher noted", []),
+    ]
 
 
 def report_session(
@@ -526,16 +607,19 @@ def report_session(
     secrets: Secrets,
     heard: list[str] | None = None,
     lengths: Mapping[Path, int] | None = None,
+    *,
+    budget: Budget,
 ) -> None:
     """Say what is worth a look about a session that has just ended, of
     the files of secrets it had (see session_secrets of secrets.py), with
     what the launcher heard of it while it ran (see limits.py), and how
     long each transcript was when it started, for what is said to be of
-    what came since. What cannot be read is passed over: this runs as a
-    session ends, and what is left to do then (the check of tamper.py)
-    matters more."""
+    what came since. What cannot be read is passed over, and what is past
+    the budget (see digest_budget) is said to be and left for --trace:
+    this runs as a session ends, and what is left to do then (the check
+    of tamper.py) matters more."""
     try:
-        lines = _session_digest(host, session, start, secrets, lengths)
+        lines = _session_digest(host, session, start, secrets, budget, lengths)
     except Exception as problem:  # noqa: BLE001
         # What it reads is a session's to write. Said, and the check that
         # follows is still made.

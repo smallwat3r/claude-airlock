@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from ..events import Event, Who, flat, labelled
+from ..events import Event, Who, labelled
 from ..report.entries import measured
 from ..report.told import (
     api_error_event,
@@ -26,11 +26,14 @@ from ..report.told import (
     memory_saved_event,
 )
 from .page import Page
-from .said import kept_name
+from .said import given
 from .tasks import Tasks, ended_line, started_line
 
 # Of what an error is said to be about, and of how a task is said to end
 ABOUT_WIDTH = 200
+# Of the MCP servers that are not connected, how many are named in the
+# line that says so, the others counted: claude lists up to MOST_LISTED
+NAMED_SERVERS = 5
 # How claude says an MCP server is when it can be used
 CONNECTED = "connected"
 # What claude says set off another model when the model refused the
@@ -117,7 +120,10 @@ def _servers_line(servers: list[tuple[str, str]]) -> str:
     others = [f"{name} ({status})" for name, status in servers if status != CONNECTED]
     said = [f"{usable} connected"] if usable else []
     if others:
-        said.append("NOT connected: " + ", ".join(others))
+        named = others[:NAMED_SERVERS]
+        if len(others) > NAMED_SERVERS:
+            named.append(f"and {len(others) - NAMED_SERVERS} more, see /mcp")
+        said.append("NOT connected: " + ", ".join(named))
     return "MCP servers: " + ", ".join(said)
 
 
@@ -197,9 +203,9 @@ class Notices:
     def _plugin(self, message: dict) -> None:
         """How the installing of a plugin goes, as claude says it: its
         error is the plugin's word, and is said as no more than a line."""
-        status = kept_name(message.get("status"), ABOUT_WIDTH) or "?"
-        name = kept_name(message.get("name"), ABOUT_WIDTH)
-        error = kept_name(message.get("error"), ABOUT_WIDTH)
+        status = given(message.get("status"), ABOUT_WIDTH) or "?"
+        name = given(message.get("name"), ABOUT_WIDTH)
+        error = given(message.get("error"), ABOUT_WIDTH)
         said = f"plugin {name + ' ' if name else ''}install: {status}"
         self._page.note("chat", said + (f", {error}" if error else ""))
 
@@ -211,12 +217,12 @@ class Notices:
         """A message of another session for this one, which claude holds
         rather than gives the model, and what became of it. Whom it is
         from is what the sender says."""
-        state = kept_name(message.get("state"), ABOUT_WIDTH) or "?"
-        sender = kept_name(message.get("from_name"), ABOUT_WIDTH) or kept_name(
+        state = given(message.get("state"), ABOUT_WIDTH) or "?"
+        sender = given(message.get("from_name"), ABOUT_WIDTH) or given(
             message.get("from"), ABOUT_WIDTH
         )
-        lane = kept_name(message.get("lane"), ABOUT_WIDTH)
-        why = kept_name(message.get("cause") or message.get("outcome"), ABOUT_WIDTH)
+        lane = given(message.get("lane"), ABOUT_WIDTH)
+        why = given(message.get("cause") or message.get("outcome"), ABOUT_WIDTH)
         said = "a message of another session"
         said += f" said to be from {sender}" if sender else ""
         said += f" ({lane})" if lane else ""
@@ -229,7 +235,7 @@ class Notices:
         if servers == self._servers:
             return
         self._servers = list(servers)
-        self._page.note("chat", _servers_line(servers)[:ABOUT_WIDTH])
+        self._page.note("chat", _servers_line(servers))
 
     def cleared(self) -> None:
         self._page.note("chat", "a new conversation, the one before is cleared")
@@ -249,18 +255,20 @@ class Notices:
         completed, failed, stopped."""
         task = self._tasks.ended(message)
         if task is not None:
-            status = flat(message.get("status") or "ended")[:ABOUT_WIDTH]
+            status = given(message.get("status"), ABOUT_WIDTH) or "ended"
             self._page.say([ended_line(task, status, self._tasks.running)])
 
     def limit(self, info: object) -> None:
         """Say what claude tells of the limits of the account, when it is
         not that all is well and not what was said last."""
-        status = flat(info.get("status", "")) if isinstance(info, dict) else ""
+        status = (
+            given(info.get("status"), ABOUT_WIDTH) if isinstance(info, dict) else ""
+        )
         if status == self._limit:
             return
         self._limit = status
         if isinstance(info, dict) and status and status != "allowed":
-            kind = flat(info.get("rateLimitType", "")).replace("_", " ")
+            kind = given(info.get("rateLimitType"), ABOUT_WIDTH).replace("_", " ")
             line = labelled("chat", f"usage limit: {status} {kind}").rstrip()
             reset = measured(info.get("resetsAt"))
             if reset:

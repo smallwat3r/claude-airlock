@@ -630,13 +630,58 @@ def whole_lines(read: bytes, most: int) -> tuple[list[bytes], int]:
     return read[: whole - 1].split(b"\n"), whole
 
 
+class Held:
+    """What the tails of one whole (see LineTail) hold together of the
+    starts of lines whose end has not come, no more than most bytes: of
+    every transcript one follower reads. A session can write as many
+    files as are followed, each one line that never ends, and a bound on
+    each line is none on all of them: a thousand files of a line each,
+    holes that cost no disk, would have gigabytes held until the
+    launcher is killed. Past it, the line that would take more is let go
+    of to its end, as one too long is. What a tail holds is given back as
+    its lines end, or once it is let go of itself (see
+    LineTail.let_go)."""
+
+    def __init__(self, most: int) -> None:
+        self.most = most
+        self.held = 0
+
+    def take(self, size: int) -> bool:
+        """Hold so many bytes more, whether they are within most: none
+        are held when they are not."""
+        if self.held + size > self.most:
+            return False
+        self.held += size
+        return True
+
+    def give_back(self, size: int) -> None:
+        """No longer hold so many bytes."""
+        self.held = max(self.held - size, 0)
+
+
+class Dropped(enum.Enum):
+    """Why a LineTail let go of a line to its end, see LineTail.dropped."""
+
+    # Longer than the tail holds a line
+    TOO_LONG = enum.auto()
+    # With a hole of a sparse file in it, which is not read, see
+    # _UpToAHole: Claude Code writes no such line
+    HOLE = enum.auto()
+    # The tails it holds lines with hold all they may together, see Held
+    NO_ROOM = enum.auto()
+
+
 class LineTail:
     """A file a session writes, read as it grows, a line at a time, from
     a place in it onward. Never through a link nor from what is no plain
     file (see open_plain), and no more of it at a look than asked for,
     READ_SIZE at a time. The start of a line is not held past longest
-    before its end comes: the line is let go of to its end, and None
-    stands in its place. A line read whole at once is taken as it is.
+    before its end comes, nor past what the tails it is held with may
+    hold together, with held (see Held): the line is let go of to its
+    end, and None stands in its place, dropped says why. A line read
+    whole at once is taken as it is. A hole of a sparse file is not read
+    through as zeros, where the system says where one is (see
+    _UpToAHole): the line it is in is let go of, as one too long is.
 
     A session can empty its file, cut it short, put another in its place
     or write it over where it was read, to have what it wrote taken out:
@@ -644,7 +689,10 @@ class LineTail:
     to. The file is then found written anew (see _written_anew), and
     where it is read from then is for whatever reads it to say, by anew,
     given how long it is now. So is what to make of a line too long, and
-    of how each look went: readable, behind, taken."""
+    of how each look went: readable, behind, taken.
+
+    Without held, what it holds is bounded by longest alone: for one
+    tail of its own, of a file no more of which is followed."""
 
     def __init__(
         self,
@@ -653,10 +701,15 @@ class LineTail:
         anew: Callable[[int], int],
         offset: int = 0,
         file: tuple[int, int] | None = None,
+        *,
+        held: Held | None = None,
     ) -> None:
         self._path = path
         self._longest = longest
         self._anew = anew
+        self._held = held
+        # What of held this one holds, the start of a line
+        self._holding = 0
         # The file it is, by its device and inode: with file, the one it
         # was when offset was taken, else the one first opened
         self._file = file
@@ -666,6 +719,8 @@ class LineTail:
         self.readable = False
         self.behind = False
         self.taken = 0
+        # Why the last line that is None was let go of
+        self.dropped = Dropped.TOO_LONG
 
     def read_from(self, offset: int) -> None:
         """Read it from a place on. From the byte before: what is read
@@ -675,11 +730,38 @@ class LineTail:
         self._offset = max(offset - 1, 0)
         # The start of a line whose end is not written yet
         self._partial = b""
+        self._hold(0)
         # Whether what is read is the rest of a line that is not taken
         # in: one too long, or one it is read from within
         self._dropping = offset > 0
         # The last bytes read of it, up to where it was read to
         self._read_end = b""
+
+    def let_go(self) -> None:
+        """Hold nothing more of it, it is no longer read: what it held is
+        given back to held."""
+        self._partial = b""
+        self._hold(0)
+
+    def _hold(self, size: int) -> bool:
+        """Hold so much of the start of a line, more or less than before,
+        whether held has room for it. Nothing more is held when it has
+        not."""
+        more = size - self._holding
+        if more > 0 and self._held is not None and not self._held.take(more):
+            return False
+        if more < 0 and self._held is not None:
+            self._held.give_back(-more)
+        self._holding = size
+        return True
+
+    def _drop(self, why: Dropped) -> bool:
+        """Let go of the line being read to its end, why it is, and
+        whether that is to be said: not of one let go of already."""
+        said = not self._dropping
+        self._partial, self._dropping, self.dropped = b"", True, why
+        self._hold(0)
+        return said
 
     def moved(self, path: str | Path) -> None:
         """Read it on at another path, from where it was read to: the same
@@ -692,10 +774,11 @@ class LineTail:
         """The lines completed since the last look, each without its end,
         none while it is not a plain file that can be read. From where
         anew says of one found written anew. None in the place of a line
-        that was too long to hold. No further than the file went when it
-        was opened, and than most bytes when there is a most: what is
-        written meanwhile does not keep the look going. Raises OSError
-        for one that cannot be read."""
+        that was let go of, see dropped. No further than the file went
+        when it was opened, and than most bytes when there is a most:
+        what is written meanwhile does not keep the look going. A hole
+        passed over is not counted in that. Raises OSError for one that
+        cannot be read."""
         self.taken = 0
         self.behind = False
         file = open_plain(self._path)
@@ -710,24 +793,57 @@ class LineTail:
             self._file = this
             end = size if most is None else min(size, self._offset + most)
             self.behind = end < size
-            file.seek(self._offset)
             while self._offset < end:
-                data = file.read(min(READ_SIZE, end - self._offset))
+                hole = _hole_from(file, self._offset)
+                if hole == self._offset:
+                    if self._over_a_hole(file, size):
+                        yield None
+                    end = max(end, self._offset)
+                    self.behind = end < size
+                    continue
+                upto = end if hole is None else min(end, hole)
+                file.seek(self._offset)
+                data = file.read(min(READ_SIZE, upto - self._offset))
                 if not data:
                     return
-                self._offset += len(data)
-                self.taken += len(data)
-                self._read_end = (self._read_end + data)[-KEPT_END:]
-                if self._dropping:
-                    # The rest of a line that is not taken in, to its end:
-                    # one too long is said once, and none of it is kept
-                    _, ended, data = data.partition(b"\n")
-                    self._dropping = not ended
-                *lines, self._partial = (self._partial + data).split(b"\n")
+                lines, said = self._took(data)
                 yield from lines
-                if len(self._partial) > self._longest:
-                    self._partial, self._dropping = b"", True
+                if said:
                     yield None
+
+    def _took(self, data: bytes) -> tuple[list[bytes], bool]:
+        """Take in what was read next: the lines it completes, and
+        whether the one it goes on with was let go of and that is to be
+        said, see _drop."""
+        self._offset += len(data)
+        self.taken += len(data)
+        self._read_end = (self._read_end + data)[-KEPT_END:]
+        if self._dropping:
+            # The rest of a line that is not taken in, to its end: one too
+            # long is said once, and none of it is kept
+            _, ended, data = data.partition(b"\n")
+            self._dropping = not ended
+        *lines, partial = (self._partial + data).split(b"\n")
+        if len(partial) > self._longest:
+            return lines, self._drop(Dropped.TOO_LONG)
+        if self._hold(len(partial)):
+            self._partial = partial
+            return lines, False
+        return lines, self._drop(Dropped.NO_ROOM)
+
+    def _over_a_hole(self, file: BinaryIO, size: int) -> bool:
+        """Move on from a hole the file is read at to where it has data
+        again, or to its end, see _past_a_hole: the line it is in is let
+        go of, see Dropped.HOLE. Whether that is to be said. What is
+        known of what was read last is the zeros the hole reads as, see
+        _written_anew."""
+        here = self._offset
+        file.seek(here)
+        _past_a_hole(file)
+        self._offset = max(min(file.tell(), size), here + 1)
+        zeros = bytes(min(self._offset - here, KEPT_END))
+        self._read_end = (self._read_end + zeros)[-KEPT_END:]
+        return self._drop(Dropped.HOLE)
 
     def _written_anew(self, file: BinaryIO, size: int, this: tuple[int, int]) -> bool:
         """Whether the file at its path is not the one read so far: another
@@ -771,6 +887,20 @@ def last_lines(
         # The end of a line whose start is not read
         next(lines, None)
     return lines
+
+
+def _hole_from(file: IO[bytes], offset: int) -> int | None:
+    """Where the next hole of a file that is read starts from an offset
+    on, that offset when it is in one, the end of the file when none is
+    on the way. None where that cannot be told, a pipe, gVisor or a file
+    that was cut short meanwhile, which is then read as it is. Where the
+    file is read from is left to be set again."""
+    if SEEK_HOLE < 0:
+        return None
+    try:
+        return file.seek(offset, SEEK_HOLE)
+    except (OSError, ValueError):
+        return None
 
 
 def _past_a_hole(file: IO[bytes]) -> None:

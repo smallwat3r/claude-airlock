@@ -12,6 +12,7 @@ import difflib
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
+from ..budget import Budget
 from ..events import Event, Who, Wrong, clean, flat, holds_unseen
 from ..recording.procwatch import Secrets
 from ..recording.secrets import said
@@ -62,6 +63,14 @@ NOT_COMPARED = (
     "... alike in too many places to compare line by line,"
     " shown as all taken out and all put in"
 )
+# And of two that were not compared within the budget of the whole they
+# are part of, a trace or a while of following, with why as it says it
+NOT_COMPARED_PAST = (
+    "... not compared line by line ({}), shown as all taken out and all put in"
+)
+# What comparing the sides of the one Edit a question asks about may
+# take, besides DIFF_STEPS: a question is of one call, and comes once
+ASKED_SECONDS = 10.0
 # Said of a call that is asked about, see call_whole
 UNSEEN_FLAG = "CHARACTERS THAT DO NOT SHOW (control, direction or zero width)"
 # What tells the plugin a call is of, each value of the event with what
@@ -279,18 +288,25 @@ def _bash_details(
 
 class TooAlike(Exception):
     """Two sides have more places in common than there are steps to
-    compare them in, see Sides."""
+    compare them in, see Sides: with what is said of them."""
+
+    def __init__(self, said: str) -> None:
+        super().__init__(said)
+        self.said = said
 
 
 class Sides(difflib.SequenceMatcher[int]):
     """The two sides of an Edit held against each other as difflib does,
-    in no more than so many steps. Its look for the longest run that two
+    in no more than so many steps, each taken from the budget of the
+    whole they are part of too. Its look for the longest run that two
     stretches share takes a step for each line of the one and for each
     place the other has that line at, and it looks again in what is left
     on either side of the run. Sides written to be alike in many places
     make that the cube of their lines, seconds for one call, and both
     are the session's to write: a look past the steps there are raises
-    TooAlike.
+    TooAlike. And a bound on each call does not bound them all, a few
+    hundred such calls are hours, so a look the budget has no room for
+    raises it too.
 
     The lines are compared by a number that stands for each, so that a
     step takes as long whatever a line holds."""
@@ -300,13 +316,20 @@ class Sides(difflib.SequenceMatcher[int]):
     a: list[int]
     b2j: dict[int, list[int]]
 
-    def __init__(self, old: list[str], new: list[str], steps: int = DIFF_STEPS):
+    def __init__(
+        self,
+        old: list[str],
+        new: list[str],
+        budget: Budget,
+        steps: int = DIFF_STEPS,
+    ):
         numbers: dict[str, int] = {}
         super().__init__(
             None,
             [numbers.setdefault(line, len(numbers)) for line in old],
             [numbers.setdefault(line, len(numbers)) for line in new],
         )
+        self._budget = budget
         self._steps = steps
         # The steps a look takes from the first line of the old side up
         # to each: one for a line, and one for each place the new side
@@ -321,9 +344,12 @@ class Sides(difflib.SequenceMatcher[int]):
     ) -> difflib.Match:
         """As difflib looks, once the steps it takes are counted."""
         end = len(self.a) if ahi is None else ahi
-        self._steps -= self._taken[end] - self._taken[alo]
+        taken = self._taken[end] - self._taken[alo]
+        self._steps -= taken
         if self._steps < 0:
-            raise TooAlike
+            raise TooAlike(NOT_COMPARED)
+        if not self._budget.take(steps=taken):
+            raise TooAlike(NOT_COMPARED_PAST.format(self._budget.said()))
         return super().find_longest_match(alo, ahi, blo, bhi)
 
 
@@ -337,19 +363,20 @@ def _span(start: int, end: int) -> str:
     return f"{start + 1 if length else start},{length}"
 
 
-def unified(old: list[str], new: list[str]) -> list[str]:
+def unified(old: list[str], new: list[str], budget: Budget) -> list[str]:
     """What changed from one side to the other, as the lines of a unified
     diff with a line around each change: as difflib writes one, without
     the two lines that name the files. Sides that are not compared within
-    bounds (see Sides) are shown as one change of all of the first to all
-    of the second, which is true of any two, and a line says so."""
+    bounds, or within the budget (see Sides), are shown as one change of
+    all of the first to all of the second, which is true of any two, and
+    a line ahead of it says so and why: where only the start of a diff is
+    shown, that is not to be taken for a change of every line."""
     try:
-        hunks = list(Sides(old, new).get_grouped_opcodes(1))
-        said = []
-    except TooAlike:
+        hunks = list(Sides(old, new, budget).get_grouped_opcodes(1))
+        lines = []
+    except TooAlike as why:
         hunks = [[("replace", 0, len(old), 0, len(new))]]
-        said = [NOT_COMPARED]
-    lines = []
+        lines = [why.said]
     for hunk in hunks:
         (_, start, _, start_new, _), (_, _, end, _, end_new) = hunk[0], hunk[-1]
         lines.append(f"@@ -{_span(start, end)} +{_span(start_new, end_new)} @@")
@@ -361,22 +388,23 @@ def unified(old: list[str], new: list[str]) -> list[str]:
                 lines += ["-" + line for line in old[low:high]]
             if change != "delete":
                 lines += ["+" + line for line in new[low_new:high_new]]
-    return lines + said
+    return lines
 
 
-def edit_diff(tool_input: dict, verbose: bool = True) -> list[str]:
+def edit_diff(tool_input: dict, budget: Budget, verbose: bool = True) -> list[str]:
     """What an Edit call changes, as the lines of a unified diff, see
-    unified: the file is named with the call. Of the first DIFFED_LINES
-    of each side, fewer when only the start of the diff is shown:
-    comparing takes the square of the lines, which are the session's to
-    write, and a line says so when there were more."""
+    unified, compared within the budget: the file is named with the
+    call. Of the first DIFFED_LINES of each side, fewer when only the
+    start of the diff is shown: comparing takes the square of the lines,
+    which are the session's to write, and a line says so when there were
+    more."""
     most = DIFFED_LINES if verbose else DIFFED_LINES_BRIEF
     sides = [
         clean(tool_input.get(side, "")).splitlines()
         for side in ("old_string", "new_string")
     ]
     old, new = (side[:most] for side in sides)
-    diff = unified(old, new)
+    diff = unified(old, new, budget)
     longest = max(map(len, sides))
     if longest > most:
         hint = "" if verbose else ", more of it with --verbose"
@@ -391,17 +419,17 @@ def _file_details(
     cwd: str | None,
     project_dir: str,
     verbose: bool,
-    diffed: bool = True,
+    diffs: Budget | None,
 ) -> list[str]:
     """A call on a file: which one, flagged when it is written outside the
     project (from the directory the session was in, cwd, see outside),
     and what an Edit changes or a Write or a NotebookEdit puts there
-    (see PUT_IN). Not what an Edit changes unless diffed, see
+    (see PUT_IN). What an Edit changes only within diffs, see
     call_details."""
     about = "file: " + flat(path)
     changes: list[str] = []
-    if name == "Edit" and diffed:
-        diff = edit_diff(tool_input, verbose)
+    if name == "Edit" and diffs is not None:
+        diff = edit_diff(tool_input, diffs, verbose)
         changes = ["diff: " + line for line in clip(diff, verbose)]
     elif name in PUT_IN and PUT_IN[name][0] in tool_input:
         key, shown = PUT_IN[name]
@@ -448,13 +476,14 @@ def call_details(
     cwd: object,
     project_dir: str,
     verbose: bool,
-    diffed: bool = True,
+    diffs: Budget | None,
 ) -> list[str]:
     """The lines that describe a tool call, made where the session was in
     cwd as the entry of the call names it, none when that is not known.
-    Without diffed, not those of what an Edit changes: comparing its
-    sides is what takes time here, and is not done for lines that no one
-    is shown.
+    Those of what an Edit changes are compared within diffs, the budget
+    of the whole the call is part of (see Sides), and without one not
+    made: comparing its sides is what takes time here, and is not done
+    for lines that no one is shown.
 
     A call described in a way of its own (a command, a file) is so by
     some of its arguments, see _described. Every other one it has comes
@@ -462,7 +491,7 @@ def call_details(
     names: a tool takes more than it is described by (a command left to
     run in the background, a machine to run on), and a call is the
     model's to make with any argument."""
-    details = _described(name, tool_input, cwd, project_dir, verbose, diffed)
+    details = _described(name, tool_input, cwd, project_dir, verbose, diffs)
     untold = _untold(name, tool_input)
     if not untold:
         return details
@@ -481,7 +510,7 @@ def _described(
     cwd: object,
     project_dir: str,
     verbose: bool,
-    diffed: bool,
+    diffs: Budget | None,
 ) -> list[str]:
     """The lines that describe a tool call in a way of its own where the
     tool has one, see call_details: a command, the list of what claude
@@ -496,7 +525,7 @@ def _described(
     if name in DESCRIBED_BY_FILE and path is not None:
         within = working_dir(cwd)
         return _file_details(
-            name, path, tool_input, within, project_dir, verbose, diffed
+            name, path, tool_input, within, project_dir, verbose, diffs
         )
     if name == "AskUserQuestion" and isinstance(tool_input.get("questions"), list):
         return _question_details(tool_input["questions"])
@@ -559,8 +588,10 @@ def call_parts(
     for those characters."""
     shown = {key: value for key, value in tool_input.items() if key not in apart}
     # Asked before it runs, of no entry that says where the session is:
-    # a path that is not absolute is taken from the project
-    details = _described(name, shown, None, project_dir, True, True)
+    # a path that is not absolute is taken from the project. Of the one
+    # call asked about, compared within what one call may take
+    diffs = Budget(ASKED_SECONDS, most_steps=DIFF_STEPS)
+    details = _described(name, shown, None, project_dir, True, diffs)
     rest: list[str] = []
     for key in _untold(name, shown):
         rest += _argument_lines(flat(key), clean(shown[key]))
@@ -763,11 +794,11 @@ def call_event(
     block: dict,
     project_dir: str,
     verbose: bool,
-    diffed: bool = True,
+    diffs: Budget | None,
     secrets: Secrets | None = None,
 ) -> Event:
     """A call of a tool of Claude Code's as it was issued, how it ended
-    is added by the walk that finds its result. diffed as for
+    is added by the walk that finds its result. diffs as for
     call_details. One that acts outside the sandbox is flagged, see
     outside_sandbox, and so is one of Claude Code's own file tools on a
     file of secrets, of those it is given, see secrets_of. A call that
@@ -777,7 +808,7 @@ def call_event(
     name = flat(block.get("name", "?"))
     cwd = entry.get("cwd")
     within = working_dir(cwd)
-    details = call_details(name, tool_input, cwd, project_dir, verbose, diffed)
+    details = call_details(name, tool_input, cwd, project_dir, verbose, diffs)
     # A call without arguments is a call all the same, and has its line
     details = details or [NO_ARGUMENTS]
     fields = {"tool": name, "id": str(block.get("id")), "input": tool_input, "cwd": cwd}

@@ -127,6 +127,42 @@ class ConsoleTest(LauncherTest):
             assert screen.typed() == ""
         assert out.getvalue() == "one\n\ntwo\n> \nallow? "
 
+    def test_many_lines_are_written_a_piece_at_a_time_the_console_let_go_of(self):
+        # Whoever else writes, the listener as a second Ctrl-C comes among
+        # them, does not wait for all of them to be written
+        screen = console.Console(str(self.project))
+        out = io.StringIO()
+        pieces: list[str] = []
+        between: list[bool] = []
+        say = screen._say
+
+        def said(text: str) -> None:
+            pieces.append(text)
+            say(text)
+
+        def gives_way(_: float) -> None:
+            between.append(screen._lock.locked())
+
+        lines = [f"line {number}" for number in range(console.WRITTEN_LINES * 3 + 1)]
+        with (
+            contextlib.redirect_stdout(out),
+            unittest.mock.patch.object(screen, "_say", said),
+            unittest.mock.patch.object(console.time, "sleep", gives_way),
+        ):
+            # As if a line were being read, in a pipe nothing is erased
+            screen._reading, screen._on_screen = "> ", True
+            screen.write(lines)
+            # Nor more than so many characters, a long line on its own
+            long = "x" * console.WRITTEN_CHARS
+            screen.write(["a", long, "b"])
+        assert [piece.count("\n") for piece in pieces[:4]] == [101, 100, 100, 1]
+        assert between == [False] * 5
+        # The prompt once, under the last: not among the lines
+        assert out.getvalue().count("> ") == 2
+        assert out.getvalue().startswith("\nline 0\n")
+        assert out.getvalue().endswith(f"line 300\n> \na\n{long}\nb\n> ")
+        assert pieces[4:] == ["\na\n", f"{long}\n", "b\n> "]
+
     def test_the_head_is_above_the_prompt_and_written_with_what_comes_next(self):
         screen = console.Console(str(self.project))
         out = io.StringIO()

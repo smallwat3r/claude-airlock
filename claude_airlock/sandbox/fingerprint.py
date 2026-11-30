@@ -15,12 +15,13 @@ import shlex
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import islice
 
+from ..budget import Budget
 from ..files import (
     SETTINGS_BYTES,
     NotRead,
     expand_home,
+    json_object,
     read_plain,
-    settings_object,
 )
 from ..paths import is_under, is_within
 from ..settings import CLAUDE_TREES, CONFIG_FILES, CONFIG_TREES
@@ -32,7 +33,6 @@ from .bounded import (
     file_hash,
     file_stamp,
     hash_files,
-    listed,
     module_git_dirs,
     sha256_hex,
     tree_files,
@@ -176,9 +176,7 @@ def _listing_hash(listing: bytes) -> str:
     return sha256_hex(b"\0".join(_lasting_entries(listing)))
 
 
-def hash_git_config(
-    config: str, fingerprint: dict[str, str], look: Look | None = None
-) -> None:
+def hash_git_config(config: str, fingerprint: dict[str, str], look: Look) -> None:
     """Add a git config to a fingerprint without its branch tracking
     entries, they change on every push -u or checkout and cannot run
     anything, see _lasting_entries for those that are kept. One that
@@ -195,9 +193,14 @@ def hash_git_config(
     not run for includes, past the runs of the look, is not known, the
     look says so (see Look.into). An included file git has no listing
     of is not read, it is told from one written since as file_stamp
-    does: a config can name any number of files of any size."""
-    read = ConfigRead(config, look or Look())
+    does: a config can name any number of files of any size. Nothing
+    once the work of the look is spent, which the look says too: a
+    config git was not run for then would be hashed as a file where it
+    was not when the look got further."""
+    read = ConfigRead(config, look)
     for file, listing in read:
+        if not look.going():
+            return
         if listing is not None:
             fingerprint[file] = _listing_hash(listing)
         elif file == config:
@@ -301,7 +304,9 @@ def _worktree_sources(
     is. No more of them than MOST_WORKTREES, the rest is said to be left
     out, and each is one of what the look may still take."""
     worktrees = os.path.join(git_dir, GIT_WORKTREES)
-    listing = listed(worktrees, MOST_WORKTREES)
+    listing = look.listing(worktrees, MOST_WORKTREES)
+    if listing is None:
+        return []
     if listing.more:
         rest = f"{git_dir}: more than {MOST_WORKTREES} working trees, the rest"
         fingerprint[rest] = UNWATCHED
@@ -325,8 +330,8 @@ def _worktree_sources(
 def git_files(
     git_dir: str,
     fingerprint: dict[str, str],
-    within: Sequence[str] = (),
-    look: Look | None = None,
+    within: Sequence[str],
+    look: Look,
 ) -> list[str]:
     """What is watched of one git directory: the files to hash, its
     configs hashed as those are, with the files they include. The file
@@ -335,7 +340,6 @@ def git_files(
     those of the working trees it keeps. The hooks through a link that
     leads into a directory within, see tree_files. Nothing once the look
     can take no more, which it then says, see Look.into."""
-    look = look or Look()
     if not look.any_left():
         return []
     watched = [os.path.join(git_dir, COMMON_DIR)]
@@ -391,7 +395,7 @@ def git_dir_files(
     moved = [
         hooks
         for source in git_sources(git_dir)
-        for hooks in moved_hooks_dirs(top, source, within, look)
+        for hooks in moved_hooks_dirs(top, source, within, look=look)
     ]
     relative = [value for value in user_hooks if not os.path.isabs(value)]
     tops = (top, *within)
@@ -442,7 +446,8 @@ def moved_hooks_dirs(
     directory: str,
     git_dir: str | None = None,
     within: Sequence[str] = (),
-    look: Look | None = None,
+    *,
+    look: Look,
 ) -> list[str]:
     """The directories core.hooksPath has git take its hooks from in place
     of .git/hooks (husky and the like), when they are in the project, or
@@ -456,7 +461,6 @@ def moved_hooks_dirs(
     had from the look, see git_listing of git_config.py. Each as git
     takes it, see _hooks_dirs."""
     git_dir = git_dir or os.path.join(directory, ".git")
-    look = look or Look()
     config = os.path.join(git_dir, "config")
     values = _config_values(config, HOOKS_PATH, look)
     return _hooks_dirs(directory, values, (directory, *within), look)
@@ -526,32 +530,46 @@ def commands_in(value: object) -> Iterator[str]:
             pending += value
 
 
-def _named_files(settings_file: str, base: str, projects: Sequence[str]) -> list[str]:
-    """The files the commands of a settings file name. A hook that runs a
-    script is changed by changing the script, with the settings as they
-    were. Found by taking each word of a command for a path, relative ones
-    from base, which catches the usual "path/to/script arguments" and
-    misses a path a shell would have to work out. $CLAUDE_PROJECT_DIR in
-    one is each of the projects it can be: of a project's own settings
-    that project, of the user's each directory a session is given, any
-    of which Claude Code can be started in on the host. A file a session
-    made too large or nested too deep to read names nothing, the check
-    goes on without it: it is hashed like any other, so the change that
-    made it so still shows."""
-    commands = list(commands_in(settings_object(settings_file)))
+def _named_files(
+    settings_file: str, base: str, projects: Sequence[str], look: Look
+) -> list[str]:
+    """The files the commands of a settings file name, each once. A hook
+    that runs a script is changed by changing the script, with the
+    settings as they were. Found by taking each word of a command for a
+    path, relative ones from base, which catches the usual "path/to/script
+    arguments" and misses a path a shell would have to work out.
+    $CLAUDE_PROJECT_DIR in one is each of the projects it can be: of a
+    project's own settings that project, of the user's each directory a
+    session is given, any of which Claude Code can be started in on the
+    host. A file a session made too large or nested too deep to read
+    names nothing, the check goes on without it: it is hashed like any
+    other, so the change that made it so still shows. Read as Claude
+    Code reads it, see settings_object of files.py. The file is that many
+    bytes to parse of the work of the look, and each path tried a step of
+    it (see Look): a megabyte of settings is half a million words, each
+    a stat, and a session can link one file into any number of places.
+    No more once that is spent, which the look says."""
+    content = read_plain(settings_file, SETTINGS_BYTES, links=True)
+    if isinstance(content, NotRead) or not look.parse(len(content)):
+        return []
+    commands = list(commands_in(json_object(content) or {}))
     home = os.path.expanduser("~")
-    found = []
+    found: dict[str, None] = {}
     for command in commands:
+        if not look.going():
+            break
         try:
             words = shlex.split(command)
         except ValueError:
             words = command.split()
         for word in words:
             for named in _in_each_project(word, projects):
+                if not look.step():
+                    return list(found)
                 path = os.path.normpath(os.path.join(base, expand_home(named, home)))
                 if os.path.isfile(path):
-                    found.append(path)
-    return found
+                    found[path] = None
+    return list(found)
 
 
 def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
@@ -568,29 +586,37 @@ def _in_each_project(word: str, projects: Sequence[str]) -> list[str]:
     return found
 
 
-def _import_text(file: str) -> str:
+def _import_text(file: str, look: Look) -> str:
     """What a file of instructions says, nothing for one that is not
     there, is no plain file or is past what is read of one, as
-    settings_object has it of a settings file."""
+    settings_object has it of a settings file. That many bytes to parse
+    of the work of the look, nothing once that is spent."""
     content = read_plain(file, SETTINGS_BYTES, links=True)
-    return "" if isinstance(content, NotRead) else content.decode("utf-8", "replace")
+    if isinstance(content, NotRead) or not look.parse(len(content)):
+        return ""
+    return content.decode("utf-8", "replace")
 
 
-def imported_files(instructions: str) -> list[str]:
+def imported_files(instructions: str, look: Look) -> list[str]:
     """The files a file of instructions has Claude read with it, theirs
     too: each @path in it that is a file, a relative one from where the
     file that names it is. Changing one of those changes what Claude is
     told, with the CLAUDE.md as it was. As far from it as IMPORT_DEPTH
     and no more than MOST_IMPORTED: taken by the word, which also takes
-    what only looks like one and misses nothing Claude Code would
-    read."""
+    what only looks like one and misses nothing Claude Code would read.
+    Each file read is that many bytes to parse of the work of the look,
+    and each path tried a step of it (see Look): no more once that is
+    spent, which the look says."""
     home = os.path.expanduser("~")
     found: dict[str, None] = {}
     pending = [(instructions, 0)]
     while pending and len(found) < MOST_IMPORTED:
         file, depth = pending.pop()
-        for word in _IMPORT.findall(_import_text(file)):
+        for match in _IMPORT.finditer(_import_text(file, look)):
+            word = match[1]
             for named in dict.fromkeys((word, word.rstrip(_AFTER_IMPORT))):
+                if not look.step():
+                    return list(found)[:MOST_IMPORTED]
                 path = expand_home(named, home)
                 path = os.path.normpath(os.path.join(os.path.dirname(file), path))
                 if path in found or path == instructions or not os.path.isfile(path):
@@ -635,10 +661,11 @@ def claude_files(
         noted = _noted_in(tree)
         watched += [path for path in found if not (noted and is_under(path, noted))]
     for name in command_files:
-        watched += _named_files(os.path.join(root, name), root, projects or (root,))
+        settings = os.path.join(root, name)
+        watched += _named_files(settings, root, projects or (root,), look)
     for name in files:
         if os.path.basename(name) in INSTRUCTION_NAMES:
-            watched += imported_files(os.path.join(root, name))
+            watched += imported_files(os.path.join(root, name), look)
     return watched
 
 
@@ -705,6 +732,8 @@ def host_exec_fingerprint(
     memory: Sequence[str] = (),
     shared_config: str = "",
     git_configs: Sequence[str] = (),
+    *,
+    work: Budget,
 ) -> dict[str, str]:
     """Hashes, by path, of the files a session can write that run commands
     on the host once it is over, or that Claude follows there. In each
@@ -724,9 +753,11 @@ def host_exec_fingerprint(
     directory, see git_dir_files. Not seen: a CLAUDE.md below the top
     of a project, and what a script goes on to run. The git directories
     and the trees of all of it together are looked at within one Look:
-    the plugins and the memory directories, bounded on their own, apart."""
+    the plugins and the memory directories, bounded on their own, apart.
+    All of it within the work of the check it is a part of, see
+    check_budget of bounded.py."""
     fingerprint: dict[str, str] = {}
-    look = Look.of_a_fingerprint()
+    look = Look.of_a_fingerprint(work)
     _home_git_configs(git_configs, directories, fingerprint, look)
     user_hooks = user_hooks_paths(git_configs, look)
     watched = _user_hooks_files(user_hooks, directories, fingerprint, look)
@@ -756,13 +787,17 @@ def host_exec_fingerprint(
             projects=directories,
         )
     for directory in memory:
-        watched += tree_files(directory, MOST_MEMORY_FILES).into(fingerprint)
-    hash_files(watched, fingerprint)
+        remembered = tree_files(directory, MOST_MEMORY_FILES, look=look.apart())
+        watched += remembered.into(fingerprint)
+    hash_files(watched, fingerprint, look)
     for name in CONFIG_WATCHED_TREES if claude_dir else ():
         root = os.path.join(claude_dir, name)
-        for path in tree_files(root, MOST_STAMPED_FILES).into(fingerprint):
+        installed = tree_files(root, MOST_STAMPED_FILES, look=look.apart())
+        for path in installed.into(fingerprint):
             if name == PLUGIN_CACHE and _is_plugin_use_marker(path, root):
                 continue
+            if not look.in_time():
+                break
             fingerprint[path] = file_stamp(path)
     if shared_config:
         fingerprint.update(shared_config_hashes(shared_config))

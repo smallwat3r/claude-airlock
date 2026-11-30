@@ -1,33 +1,51 @@
 """How the launcher ends while it has a session: Ctrl-C is the session's,
 and a kill or a terminal that is gone ends the session first, then the
-launcher as after any session."""
+launcher as after any session. Once the session is over, Ctrl-C skips
+what can be skipped of what is left to do, never the check of what the
+session left behind."""
 
 from __future__ import annotations
 
+import contextlib
+import os
 import signal
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from ..budget import Budget
 from ..docker import docker_ok
 from ..errors import Fatal
+from ..settings import NAME
+from .bounded import CHECK_SECONDS
 
 # What tells the launcher to end: a kill, and a terminal that is gone (a
 # closed window, a killed Emacs buffer)
 END_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Seconds between two tries to stop a session the launcher was told to end
 STOP_EVERY = 0.5
+# What a Ctrl-C once the session is over is told, see Ending.interrupted:
+# before the check of what it left behind, and while that is made
+SKIPPED = (
+    f"Ctrl-C: what is said of this session stops short, {NAME} --trace has it"
+    " all. The check of what it left behind is always made."
+)
+CHECKED = (
+    "Ctrl-C: the check of what this session left behind is always made, in"
+    f" no more than {CHECK_SECONDS // 60} minutes."
+)
 
 
 @contextmanager
-def interrupts_held() -> Iterator[None]:
+def interrupts_held(ending: Ending) -> Iterator[None]:
     """Keep Ctrl-C from ending the launcher for as long as the block
     lasts: it has to outlive the session to collect what its sidecars
     recorded and to check what it left behind, and Ctrl-C twice is how
     Claude Code is left. Ctrl-C still reaches docker (same foreground
-    process group) and ends the session there. Held with a handler, one
-    that is ignored would be ignored by docker too."""
-    previous = signal.signal(signal.SIGINT, lambda *_: None)
+    process group) and ends the session there. Once the session is over
+    it skips what can be skipped, see Ending.interrupted. Held with a
+    handler, one that is ignored would be ignored by docker too."""
+    previous = signal.signal(signal.SIGINT, ending.interrupted)
     try:
         yield
     finally:
@@ -45,6 +63,14 @@ class Ending:
         self._over = threading.Event()
         # Whether docker was started to run the session
         self._ran = False
+        # What a Ctrl-C once the session is over stops, see interrupted:
+        # the budget of what is said of the session, none until it is
+        # made, whether one came before it was, whether the check has
+        # begun, and what was said of it, once each
+        self._skippable: Budget | None = None
+        self._skipped = False
+        self._checking = False
+        self._said: set[str] = set()
 
     def told(self, number: int, _frame: object) -> None:
         """The handler of the signals: the first one counts."""
@@ -69,6 +95,44 @@ class Ending:
     def session_over(self) -> None:
         self._over.set()
 
+    def interrupted(self, _number: int, _frame: object) -> None:
+        """The handler of Ctrl-C while it is held, see interrupts_held.
+        While the session runs Ctrl-C is docker's, which has it too. Once
+        it is over it stops what can be skipped, what is said of the
+        session (see skippable), at the next take of its budget: the
+        launcher is left as soon as it can be, the trace has the rest.
+        Never the check of what the session left behind, which runs on
+        to its end: it matters more than anything else left to do, and
+        has a deadline of its own (see check_budget). Said when it is
+        pressed, once of each: nothing else answers it, and it can be
+        held down."""
+        if not self._over.is_set():
+            return
+        if self._checking:
+            said = CHECKED
+        else:
+            self._skipped = True
+            if self._skippable is not None:
+                self._skippable.stop()
+            said = SKIPPED
+        if said not in self._said:
+            self._said.add(said)
+            _say(said)
+
+    def skippable(self, budget: Budget) -> Budget:
+        """The budget of what is said of the session once it is over,
+        which a Ctrl-C stops (see interrupted), at once when one came
+        already."""
+        self._skippable = budget
+        if self._skipped:
+            budget.stop()
+        return budget
+
+    def checking(self) -> None:
+        """The check of what the session left behind has begun, which a
+        Ctrl-C does not stop, see interrupted."""
+        self._checking = True
+
     @property
     def session_was_run(self) -> bool:
         """Whether docker was started to run the session: until then
@@ -80,6 +144,15 @@ class Ending:
         """What the launcher ends with: the session's status, or the way
         a shell reports the signal that ended it."""
         return status if self.signal is None else 128 + self.signal
+
+
+def _say(message: str) -> None:
+    """Say from the handler of a signal what warn says: past the buffer
+    of sys.stderr, which the code it came in the middle of may be
+    writing, a line written whole. Not at all to a terminal that is
+    gone."""
+    with contextlib.suppress(OSError):
+        os.write(2, f"{NAME}: {message}\n".encode())
 
 
 @contextmanager

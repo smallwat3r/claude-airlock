@@ -8,10 +8,11 @@ import dataclasses
 import time
 from collections.abc import Callable
 
-from ..events import Event, clean, labelled
+from ..events import LABEL_WIDTH, Event, clean, labelled
 from ..report.layout import (
     DIM,
     GUTTER,
+    HEADER_START,
     NARROWEST,
     Layout,
     Shown,
@@ -22,6 +23,11 @@ from ..report.layout import (
 )
 from .console import Console
 from .screen import first_row
+
+# What the rows of a header line after its first start with, at a
+# terminal: as far in as its text, after the column of its label (see
+# labelled), see Page.header
+HEADER_INDENT = " " * (len(HEADER_START) + LABEL_WIDTH)
 
 
 class Page:
@@ -118,8 +124,9 @@ class Page:
         return line if width is None else first_row(line, width)
 
     def put(self, lines: list[Shown]) -> None:
-        """Write lines, each as long as it is: one longer than the
-        terminal is wide is the terminal's to wrap."""
+        """Write lines as they were laid out, by header, said, replied
+        or events: at a terminal no longer than a row each, in a file as
+        long as each is. A piece at a time, see Console.write."""
         if lines:
             self._console.write(lines)
             self.touched()
@@ -140,7 +147,7 @@ class Page:
         erased with each line written while it waits: so a question says
         here what it asks about, and its prompt names nothing the session
         chose, see as_prompt."""
-        self.put([*self.layout.header([labelled(label, heading)]), *said])
+        self.put([*self.header([labelled(label, heading)]), *said])
 
     def touched(self) -> None:
         """Something was written, or read, that is no line of the page:
@@ -184,9 +191,32 @@ class Page:
         of the head itself, see head."""
         return [self._row(line) for line in self.layout.header(texts)]
 
+    def header(self, texts: list[str], style: str = DIM) -> list[Shown]:
+        """Texts of the launcher's own as header lines (see Layout.header),
+        in a style of their own when given one. At a terminal a line longer
+        than a row goes on in the rows under it, as far in as its text, as a
+        detail of an event does: a header line can say what the session
+        gave, a status, a reason, a name, and a row the terminal wrapped
+        itself would go on in its first column, where a line of the
+        launcher's starts. As long as it is in a file."""
+        width = self.width
+        if width is None:
+            return self.layout.header(texts, style)
+        room = max(NARROWEST, width - len(HEADER_INDENT))
+        style = style if self.layout.colour else ""
+        shown: list[Shown] = []
+        # Laid out as they are, then each row in the style of the line
+        for line in self.layout.header(texts, ""):
+            first = rows(line, width)[0]
+            rest = rows(line[len(first) :], room) if len(first) < len(line) else []
+            laid = [first, *(HEADER_INDENT + row for row in rest)]
+            shown += [Shown(painted(style, row.rstrip())) for row in laid]
+        return shown
+
     def say(self, notes: list[str]) -> None:
-        """Lines about the chat itself, as the header lines of a trace."""
-        self.put(self.layout.header(notes))
+        """Lines about the chat itself, as the header lines of a trace,
+        see header."""
+        self.put(self.header(notes))
 
     def note(self, label: str, text: str) -> None:
         """A line about the chat itself under a label, see labelled."""

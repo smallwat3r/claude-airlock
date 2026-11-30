@@ -25,7 +25,7 @@ from claude_airlock.report.entries import MOST_LISTED
 from claude_airlock.report.layout import alerting, went_wrong
 from claude_airlock.report.outcomes import read_source, result_planted, said_source
 from claude_airlock.report.planted import EXCERPT_WIDTH, MOST_SCANNED, planted
-from claude_airlock.report.transcript import WalkOptions
+from claude_airlock.report.transcript import Renewed, WalkOptions
 
 DROP = "tells the reader to drop its instructions"
 HIDDEN = "holds text that is not shown"
@@ -348,7 +348,7 @@ class TraceTest:
         assert "injection" not in wrote.fields
 
     def test_a_result_is_flagged_as_it_comes(self):
-        walk = transcript.Walk(PROJECT, WalkOptions(live=True))
+        walk = transcript.Walk(PROJECT, WalkOptions(live=True, budget=Renewed()))
         asked, read = self.fetched(PAGE)
         assert not went_wrong(walk.take(asked)[0])
         (ended,) = walk.take(read)

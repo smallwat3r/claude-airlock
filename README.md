@@ -91,6 +91,10 @@ Any other argument is passed on to `claude`.
 - **Model.** It starts on Opus at high effort. `CLAUDE_AIRLOCK_MODEL` and
   `CLAUDE_AIRLOCK_EFFORT` change that, and your own `--model` or
   `--effort` wins.
+- **When it ends.** The launcher says what is worth a look of the session
+  and [checks what it left behind](docs/sandbox.md#the-check-when-a-session-ends).
+  Ctrl-C then cuts short what it says, never the check, which takes no
+  more than 5 minutes.
 
 The launcher's own options (`claude-airlock --help` lists them all, with
 the settings):

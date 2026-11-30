@@ -566,7 +566,20 @@ no more than 20 000 files and directories, and runs git no more than
 1000 times to list a config, for what git and Claude follow and again
 for the build files. A directory reached by several paths is listed
 once, and git lists a config once. It reads at most 1 GB for what git and
-Claude follow, and as much again for the build files. Beyond that:
+Claude follow, and as much again for the build files.
+
+Those counts bound each kind of look, not all of them together: the same
+two files linked into a thousand directories are a thousand settings
+files whose commands are split into words, each word tried as a path. So
+all of the check at one time, as a session starts or once it is over, is
+one budget of work, counted the same both times: no more than 2 000 000
+directories and entries listed and words of commands and instructions
+tried, and no more than 32 MB of settings, instructions and what git
+lists of configs read to be parsed. Looking for build files it lists no
+more than 50 000 entries of one directory. What it found within that is
+compared as ever. And it takes no more than 5 minutes, a backstop no
+project comes near: the check of a large one takes a second. Beyond
+that:
 
 - A git config over 1 MB, or one git lists as more than 4 MB, is compared
   by its content as a file, and so is one past the runs of git, without
@@ -575,16 +588,29 @@ Claude follow, and as much again for the build files. Beyond that:
   100 000 of them are compared by when they changed.
 - What is past a count shows as `the rest`, unwatched, when a session
   made it so, and so does a watched directory with more entries, or more
-  directories below it, than the count. A launch says which are past a
-  count already as the session starts. A change there goes unseen, review
-  it yourself.
+  directories below it, than the count, and what is past the work of the
+  check. A launch says which are past a count already as the session
+  starts. A change there goes unseen, review it yourself.
 - A file over 64 MB is read that far, and one past the total that is read
   is not read at all. Both are still compared by when they changed.
+- Past its 5 minutes the check says it is NOT ALL MADE, as the session
+  starts or once it is over. A clock does not stop the two looks at the
+  same place, so what one of them did not get to is taken neither for a
+  change nor for none: only what both looked at is compared. Review the
+  rest yourself.
+
+Once a session is over, the launcher collects what was recorded, says
+what is worth a look of the session (see
+[When a session ends](trace.md#when-a-session-ends)) and makes the check.
+Ctrl-C then cuts short what it says, `--trace` has all of it, and never
+the check, which it says is always made.
 
 A session that ends without its launcher, a killed terminal say, is
-checked by the next `claude-airlock` launch instead. If that check fails
-to run, the launch says so and goes on, and the launch after it tries
-again.
+checked by the next `claude-airlock` launch instead, of whatever project.
+That launch first says whose check it is, what it looks at, and which
+file to remove to be rid of it: Ctrl-C there leaves the check for the
+launch after. If that check fails to run, the launch says so and goes on,
+and the launch after it tries again.
 
 ## The opt-in doors
 

@@ -656,8 +656,12 @@ class Chat:
         resumed = self._handover is not None and self._handover.session
         session = self._parts.session.id
         if session and self._life.left and not resumed:
-            again = f"claude-airlock --line-mode --resume {session}"
-            self._parts.page.note("chat", f"to go on with this session: {again}")
+            # On a line of its own, to be copied: at a terminal a line
+            # longer than a row is laid out in rows, see Page.header
+            again = f"  claude-airlock --line-mode --resume {session}"
+            self._parts.page.say(
+                [labelled("chat", "to go on with this session:"), again]
+            )
 
 
 def _joined(lines: list[str], line: str) -> str | None:

@@ -88,6 +88,26 @@ def let_through(typed: str | None) -> bool | None:
 
 
 REFUSED = {"behavior": "deny", "message": "The user refused this call."}
+# What a question shows of what claude asks about, at the most: so many
+# rows as they are written, and so many characters of them in all. A
+# question is answered once what it asks about was read, and a call of
+# thousands of lines is not read, nor one line of megabytes: past either
+# what claude asks is refused unasked, too long to be read, and both
+# claude and the user are told why. A file of a few thousand lines that
+# claude writes whole is still asked about. Nor is what claude asks laid
+# out at all once it holds more than MOST_ASKED_HELD (see waiting_size),
+# which one too long to be read does long before
+MOST_ASKED_ROWS = 5000
+MOST_ASKED_CHARS = 1 << 20
+MOST_ASKED_HELD = 8 << 20
+TOO_LONG = "too long to be read before it is answered"
+TOO_LONG_REFUSED = {
+    "behavior": "deny",
+    "message": (
+        "The user was not asked: this is too long to be read in a chat of"
+        " line mode, and was refused."
+    ),
+}
 # Of the name of a tool in a question, in its prompt and in the line that
 # says what always allows
 NAME_WIDTH = 80
@@ -642,7 +662,7 @@ class Asker:
             return self._questions(tool_input)
         return self._permission(tool, tool_input, _suggested_rule(request))
 
-    def _reviewed(self, tool: str, tool_input: dict) -> None:
+    def _reviewed(self, tool: str, tool_input: dict) -> bool:
         """Show the call that is asked about, whole, on the rows above the
         question (see Page.put_about), which names none of it: all it
         would be made with, the diff of an edit, the arguments of a tool,
@@ -651,11 +671,14 @@ class Asker:
         Page.said): the lines of a call under the line that says they
         are, a plan as a reply. What the transcript told of the call is
         not relied on for it, a line of a subagent's can come after the
-        question."""
+        question. Whether it was shown: not when it is too long to be
+        read, see MOST_ASKED_ROWS, which is said instead."""
+        name = asked_name(tool)
+        if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
+            return self._too_long(name, "")
         plan = tool_input.get("plan")
         if tool == "ExitPlanMode" and isinstance(plan, str):
-            self._planned(tool, tool_input, plan)
-            return
+            return self._planned(tool, tool_input, plan)
         details, rest = call_parts(tool, tool_input, self._project_dir)
         rest, unseen = _apart(rest, tool_input)
         # On one line: a name is claude's to give, and what followed a
@@ -670,9 +693,26 @@ class Asker:
             diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], "")
         )
         said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
-        self._page.put_about(label, "the call whole:", said)
+        return self._shown(name, label, "the call whole:", said)
 
-    def _planned(self, tool: str, tool_input: dict, plan: str) -> None:
+    def _shown(self, name: str, label: str, heading: str, said: list[Shown]) -> bool:
+        """Show what a question asks about, see Page.put_about, unless it
+        is too long to be read (see MOST_ASKED_ROWS), which is said
+        instead. Whether it was shown."""
+        chars = sum(map(len, said))
+        if len(said) > MOST_ASKED_ROWS or chars > MOST_ASKED_CHARS:
+            return self._too_long(name, f" ({len(said):,} rows, {chars:,} characters)")
+        self._page.put_about(label, heading, said)
+        return True
+
+    def _too_long(self, name: str, size: str) -> bool:
+        """Say that what claude asks of the tool of a name is refused
+        unasked, as too long to be read: no question is put for it."""
+        said = f"REFUSED {name} unasked: what it asks is {TOO_LONG}{size}"
+        self._page.note("chat", said)
+        return False
+
+    def _planned(self, tool: str, tool_input: dict, plan: str) -> bool:
         """Show the plan claude asks to go ahead with as a reply, and the
         other arguments of its call, which a yes allows as well: those
         that grant what the plan needs (allowedPrompts) among them, and
@@ -684,15 +724,16 @@ class Asker:
         besides, unseen = _apart(whole, tool_input)
         if besides:
             heading = labelled("plan", "what else a yes allows with it:")
-            shown += [*self._page.layout.header([heading]), *self._page.said(besides)]
+            shown += [*self._page.header([heading]), *self._page.said(besides)]
         shown += self._flagged("plan", unseen)
-        self._page.put_about("plan", "what claude asks to go ahead with:", shown)
+        heading = "what claude asks to go ahead with:"
+        return self._shown(asked_name(tool), "plan", heading, shown)
 
     def _flagged(self, label: str, said: list[str]) -> list[Shown]:
         """What the launcher says of a call as header lines under a
         label, in the style of what is wrong: that some of it does not
         show, see _apart."""
-        return self._page.layout.header([labelled(label, line) for line in said], ALERT)
+        return self._page.header([labelled(label, line) for line in said], ALERT)
 
     def _permission(
         self, tool: str, tool_input: dict, rule: tuple[str, dict] | None
@@ -703,11 +744,12 @@ class Asker:
         tool, which the chat then remembers itself. The question names
         the tool alone (see asked_name), and that a file it writes is
         outside the project, which the launcher says: the call is above
-        it, see _reviewed."""
+        it, see _reviewed. One too long to be read is refused unasked."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
         if tool in self._allowed:
             return allowed
-        self._reviewed(tool, tool_input)
+        if not self._reviewed(tool, tool_input):
+            return TOO_LONG_REFUSED
         # On one line and no longer than a name: it is claude's to give
         scope = rule[0] if rule else f"every call of {flat(tool).lower()[:NAME_WIDTH]}"
         self._page.note("chat", f"a: not asked again in this session for {scope}")
@@ -728,9 +770,14 @@ class Asker:
         """Put the questions claude has for the user, each with its
         options, and give it the answers. A question and its options are
         claude's to write, and are written above the prompt as its word
-        is, see _reviewed."""
+        is, see _reviewed. All are refused once one is too long to be
+        read, see MOST_ASKED_ROWS."""
         asked = tool_input.get("questions")
         answers = {}
+        name = asked_name("AskUserQuestion")
+        if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
+            self._too_long(name, "")
+            return TOO_LONG_REFUSED
         for question in asked if isinstance(asked, list) else []:
             if not isinstance(question, dict):
                 continue
@@ -746,7 +793,10 @@ class Asker:
                 more = flat(option.get("description", ""))
                 if more:
                     lines += _laid_out(" " * len(start), more, width)
-            self._page.put_about("question", "claude asks:", self._page.said(lines))
+            if not self._shown(
+                name, "question", "claude asks:", self._page.said(lines)
+            ):
+                return TOO_LONG_REFUSED
             typed = self.ask(ANSWER_PROMPT)
             if typed is None:
                 return REFUSED

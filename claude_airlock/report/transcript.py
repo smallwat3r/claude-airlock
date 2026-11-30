@@ -10,12 +10,15 @@ can be given stops the reading."""
 
 from __future__ import annotations
 
+import math
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from ..budget import Budget
 from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
 from ..files import Unreadable
 from ..oldest import forget_oldest
@@ -74,6 +77,13 @@ from .told import (
 # A live walk of a transcript lets go of the oldest calls once this many
 # wait for a result, and of the oldest steps it has shown
 MOST_REMEMBERED = 10_000
+# The live walks of what is followed compare the sides of Edits in no more
+# steps than this (see Sides) in each while of so many seconds, all
+# together, see Renewed: about a fifth of a second of comparing in each
+# while, more than ten times what the Edits of the busiest session here
+# took in all its hours
+LIVE_SECONDS = 1.0
+LIVE_STEPS = 2_000_000
 # Of the call a result is named after, when other things came between
 CALL_LABEL_WIDTH = 100
 # What a result is named after when its call is nowhere to be found, and
@@ -435,6 +445,45 @@ def _side_of(who: Who, entry: dict) -> tuple[Who, str]:
     return who, bounded_id(kept(entry.get("agentId")))
 
 
+class Renewed:
+    """A budget made anew every so many seconds, for the live walks of
+    what is followed, which run as long as their sessions do: a budget
+    of all of that would be spent for good within hours, and every Edit
+    after it shown as not compared. Renewed by the clock, not by a look
+    or a turn, which are the follower's and the chat's to have, and
+    which a walk knows nothing of: comparing then takes no more than its
+    share of each while, however often what is followed is looked at and
+    however the session writes its Edits, and a session can have no more
+    than those of one while go uncompared."""
+
+    def __init__(
+        self,
+        seconds: float = LIVE_SECONDS,
+        most_steps: int = LIVE_STEPS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._seconds = seconds
+        self._most_steps = most_steps
+        self._clock = clock
+        self._began = clock()
+        self._budget = self._made()
+
+    def _made(self) -> Budget:
+        """The budget of a while, of so many steps. Its time is the
+        while's, which is kept here: a deadline of its own could pass
+        between the budget being given and the comparing it is for."""
+        return Budget(math.inf, most_steps=self._most_steps, clock=self._clock)
+
+    def now(self) -> Budget:
+        """The budget of the while it is now, made when the last is
+        over."""
+        now = self._clock()
+        if now - self._began >= self._seconds:
+            self._began = now
+            self._budget = self._made()
+        return self._budget
+
+
 @dataclass(frozen=True)
 class WalkOptions:
     """How a transcript is walked, see Walk."""
@@ -456,6 +505,10 @@ class WalkOptions:
     # walks, from the settings and the directories the session had. None
     # flags no call.
     secrets: Secrets | None = None
+    # What comparing the sides of an Edit takes from (see Sides): the one
+    # budget of a trace, or live that of the while it is, see Renewed.
+    # Made once by what walks, for all it walks.
+    budget: Budget | Renewed = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -490,7 +543,8 @@ class Walk:
     name_results, for when not every event is shown), and both carry the
     id of the call and its number. Of what is said only the first line is
     shown. What a live walk remembers is bounded, the transcript is the
-    session's to write.
+    session's to write, and so is what comparing the sides of its Edits
+    takes, by the budget of the whole it is part of, see WalkOptions.
 
     Live, the walk of a subagent's transcript is given agents, where it
     takes the number of its subagent from when it has its first event:
@@ -518,7 +572,7 @@ class Walk:
     def __init__(
         self,
         project_dir: str,
-        options: WalkOptions = WalkOptions(),
+        options: WalkOptions,
         usage: dict[str, dict] | None = None,
         other: OtherPart | None = None,
         agents: Iterator[int] | None = None,
@@ -529,7 +583,9 @@ class Walk:
         self._tell_steps = options.verbose or options.steps
         self._live = options.live
         self._name_results = options.name_results
-        self._diffed = options.lines
+        # What the sides of an Edit are compared within, none where its
+        # lines are for no one to read
+        self._diffs = options.budget if options.lines else None
         self._other = other or OtherPart()
         # How many results were added to the event of their call: an
         # entry that gives no event may have told of something all the
@@ -832,7 +888,7 @@ class Walk:
             block,
             self._project_dir,
             self._verbose,
-            self._diffed,
+            self._diffs.now() if isinstance(self._diffs, Renewed) else self._diffs,
             self._secrets,
         )
         return [self._opened(event, who, entry, block)]
@@ -918,7 +974,7 @@ class Walk:
             block,
             self._project_dir,
             verbose=False,
-            diffed=False,
+            diffs=None,
         )
         return _open_call(event, issued, block, whole=False)
 

@@ -17,6 +17,18 @@ from dataclasses import dataclass
 
 from ..files import append_kept, json_object, stamp_settled, stat_stamp
 
+# The longest line a note is added as: what it says can be a session's to
+# choose in part (the plugins a project's settings switch on, what a door
+# was asked, what claude said), and a record is read whole as each note is
+# added, by the launchers of every project. Thousands of lines are kept,
+# and the longest of a launcher's own is a few kB. Of a note that would be
+# longer, what is no short value (see _short) is left out and named under
+# LEFT_OUT, for what reads it to say
+LONGEST_NOTE = 32 << 10
+LEFT_OUT = "left_out"
+# A text of a note that is kept in one that is too long, see _short
+SHORT_TEXT = 200
+
 
 @dataclass(frozen=True)
 class Notes:
@@ -27,10 +39,17 @@ class Notes:
 
     def add(self, project: str, session: str, **said: object) -> None:
         """Add a note of a session to the record, the oldest go past
-        what is kept."""
+        what is kept. No longer than LONGEST_NOTE: of one that would be,
+        each value that is no short one is left out and named, see
+        LEFT_OUT."""
         note = {"t": round(time.time(), 3), "project": project, "session": session}
         # What is said of it does not stand in for when and whose it is
-        append_kept(self.path, json.dumps({**said, **note}), self.kept)
+        line = json.dumps({**said, **note})
+        if len(line) > LONGEST_NOTE:
+            kept = {name: value for name, value in said.items() if _short(value)}
+            left = sorted(name for name in said if name not in kept)
+            line = json.dumps({**kept, LEFT_OUT: left, **note})
+        append_kept(self.path, line, self.kept)
 
     def read(
         self, project: str, start: float, end: float, session: str | None = None
@@ -55,6 +74,15 @@ class Notes:
         except OSError:
             return []
         return found
+
+
+def _short(value: object) -> bool:
+    """Whether a value of a note is kept in one that is too long: a
+    switch, a number, or a text no longer than SHORT_TEXT. Not a list or
+    an object, which can hold any number of them."""
+    if isinstance(value, str):
+        return len(value) <= SHORT_TEXT
+    return value is None or isinstance(value, (bool, int, float))
 
 
 class NewNotes:

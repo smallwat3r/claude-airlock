@@ -14,9 +14,9 @@ from harness import LauncherTest, gvisor_socket, prompts_at
 
 from claude_airlock import settings
 from claude_airlock.events import Who
-from claude_airlock.recording import started
+from claude_airlock.recording import notes, started
 from claude_airlock.report.noted import NewlyNoted, noted_events
-from claude_airlock.sandbox import runtime
+from claude_airlock.sandbox import plugins, runtime
 from claude_airlock.sandbox.mounts import ExtraDir
 
 
@@ -265,6 +265,87 @@ class LaunchTest(LauncherTest):
             "off@market 2.0.0",
             "tool@market 1.3.0",
         ]
+
+    def test_what_the_project_switches_on_is_noted_within_its_widths(self):
+        # The project's settings are the session's to write, and the record
+        # of starts is shared by every project: no name as long as a
+        # settings file, and none of the user's left out without a word
+        claude = self.home / ".claude"
+        (claude / "plugins").mkdir(parents=True, exist_ok=True)
+        (claude / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"zz-real@market": True}})
+        )
+        long = "\u00e9" * 300_000
+        installs = {long + "@m": [{"scope": "user", "version": "9" * 1000}]}
+        # As long as a settings file is read to, in UTF-8
+        (claude / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"version": 2, "plugins": installs}, ensure_ascii=False)
+        )
+        first = {f"!{number:03d}@x": True for number in range(plugins.MOST_PLUGINS)}
+        (self.project / ".claude").mkdir(exist_ok=True)
+        (self.project / ".claude" / "settings.json").write_text(
+            json.dumps(
+                {"enabledPlugins": {long + "@m": True, **first}}, ensure_ascii=False
+            )
+        )
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        start, _ = self.noted()
+        noted = start["plugins"]
+        assert len(noted) == plugins.MOST_PLUGINS + 1
+        # Two sorted after those noted, the user's own among them, and said
+        assert noted[-1] == "and 2 more"
+        assert max(map(len, noted)) <= plugins.NAME_WIDTH + 3
+        record = self.state / "session-starts.jsonl"
+        assert record.stat().st_size < notes.LONGEST_NOTE * 2
+        # The longest name and version, cut and said to be
+        (self.project / ".claude" / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {long + "@m": True}}, ensure_ascii=False)
+        )
+        assert plugins.enabled_plugins(str(claude), str(self.project)) == (
+            "zz-real@market",
+            "\u00e9" * plugins.NAME_WIDTH
+            + "... "
+            + "9" * plugins.VERSION_WIDTH
+            + "...",
+        )
+
+    def test_a_note_too_long_says_what_was_left_out_of_it(self):
+        record = started.start_record(self.host)
+        long = ["x" * 1000] * 100
+        record.add(
+            str(self.project),
+            "claude-proj",
+            did=started.STARTED,
+            runtime="runc",
+            net_filter=True,
+            plugins=long,
+            dirs=["/srv/data"],
+            image="i" * 1000,
+        )
+        line = (self.state / "session-starts.jsonl").read_text()
+        assert len(line) <= notes.LONGEST_NOTE
+        (said,) = record.read(str(self.project), 0.0, time.time() + 1)
+        # What a note is known by is kept, and the short values
+        assert (said["did"], said["session"], said["runtime"]) == (
+            "started",
+            "claude-proj",
+            "runc",
+        )
+        assert said["net_filter"] is True
+        assert said[notes.LEFT_OUT] == ["dirs", "image", "plugins"]
+        event = started.start_event(said)
+        assert event.details[-1] == "NOT NOTED, too long to be: dirs, image, plugins"
+        assert event.fields[notes.LEFT_OUT] == ["dirs", "image", "plugins"]
+        assert "plugins: " not in "\n".join(event.details)
+        # One that is not too long is noted whole
+        record.add(
+            str(self.project), "claude-proj", did=started.ENDED, transcripts=long[:5]
+        )
+        assert (
+            record.read(str(self.project), 0.0, time.time() + 1)[-1]["transcripts"]
+            == long[:5]
+        )
 
     def test_the_language_servers_of_the_image_are_noted(self):
         self.launch(CLAUDE_AIRLOCK_FEATURES="python go typst")

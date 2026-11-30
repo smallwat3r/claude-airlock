@@ -100,7 +100,7 @@ def _git_says(*args: str) -> bytes | None:
     return said
 
 
-def git_listing(file: str, look: Look | None = None) -> bytes | None:
+def git_listing(file: str, look: Look) -> bytes | None:
     """The entries of a git config as git lists them with -z, none for
     one that git is not asked about or has no answer for (see _git_says).
     Git is not given what is no plain file, a pipe a session of this
@@ -109,13 +109,17 @@ def git_listing(file: str, look: Look | None = None) -> bytes | None:
     once the look has no runs of git left, which it then says, see
     Look.into. What git said is kept in the look, no more of it than
     KEPT_SAID_BYTES: a config is asked about for its hash and for its
-    hooksPath, and in every working tree that reads it."""
-    look = look or Look()
+    hooksPath, and in every working tree that reads it. Each time it is
+    given, it is that many bytes for the asker to parse, of the work of
+    the look (see Look.parse): none once that is spent."""
     if file in look.said:
-        return look.said[file]
-    said = _listing(file, look)
-    if said is None or len(said) <= KEPT_SAID_BYTES:
-        look.said[file] = said
+        said = look.said[file]
+    else:
+        said = _listing(file, look)
+        if said is None or len(said) <= KEPT_SAID_BYTES:
+            look.said[file] = said
+    if said is not None and not look.parse(len(said)):
+        return None
     return said
 
 
@@ -163,7 +167,9 @@ def included_configs(
     seen = set(configs)
     pending = list(reversed(configs))
     found: list[str] = []
-    look = Look()
+    # No part of the check of a session: bounded by MOST_INCLUDED, and by
+    # what git is given and says of each, alone
+    look = Look(None)
     while pending and len(found) < MOST_INCLUDED:
         config = pending.pop()
         listing = git_listing(config, look)

@@ -21,11 +21,11 @@ from ..recording.capture import session_capture
 from ..recording.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
 from ..recording.pcap import Capture
 from ..recording.processes import ProcessRecord, session_record
-from ..recording.recorder import Compared, compare
+from ..recording.recorder import Compared
 from ..recording.records import TracedSession, recorded_sessions
 from ..recording.started import stay_between
 from ..settings import Host
-from .entries import read_transcript, unreadable_lines
+from .entries import unreadable_lines
 from .links import Links
 
 
@@ -176,17 +176,13 @@ class Recorded:
 @dataclass(frozen=True)
 class ReadTranscript:
     """A transcript as it is now, next to what the launcher copied of
-    it, and whether it was read whole, see read_transcript."""
+    it, and whether it was read whole: as a trace reads it, within its
+    budget (see Reading of entries.py)."""
 
     path: Path
     entries: list[dict]
     compared: Compared
     whole: bool
-
-    @classmethod
-    def read(cls, host: Host, path: Path) -> ReadTranscript:
-        entries, whole = read_transcript(path)
-        return cls(path, entries, compare(host, path), whole)
 
     @property
     def known(self) -> list[dict]:

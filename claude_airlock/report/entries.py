@@ -9,22 +9,33 @@ a count is one a session could reach, a list and a text are bounded."""
 from __future__ import annotations
 
 import functools
+import os
 import re
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
+from ..budget import Budget
 from ..errors import Fatal
 from ..events import Who, clean, flat
 from ..files import (
     Unreadable,
     bounded_lines,
+    file_id,
     held_object,
     line_read,
     open_plain,
 )
 from ..projects import listed_transcripts, transcript_dirs
-from ..recording.recorder import copy_rank
+from ..recording.recorder import (
+    Compared,
+    compare,
+    copy_path,
+    copy_rank,
+    length,
+    put_aside,
+)
 from ..settings import Host
 
 # The times an entry can say it was written at, as seconds since the
@@ -54,6 +65,10 @@ NOT_ALL_READ = f"(the rest of the transcript, past {MOST_READ >> 20} MB, was not
 # not read takes none of it.
 MOST_HELD = 2 << 30
 NOT_ALL_HELD = "(the rest of the transcript was not read, it holds too much to keep)"
+# What is said in the place of the rest of a transcript that the reading of
+# all the transcripts of a whole left, with why as its budget says it, see
+# Reading
+NOT_ALL_TAKEN = "(the rest of the transcript was not read, the reading is {})"
 # Of a session id, as much as names it in a line
 SHORT_ID = 8
 # A session id as Claude Code makes them, which names its session alone
@@ -191,41 +206,154 @@ def read_transcript(path: Path, most: int | None = None) -> TranscriptRead:
     read, and it is not read whole: a session can make its transcript as
     long as the disk, and all of it is held here, a line of a few bytes
     as an entry of hundreds. With most, those of its first so many bytes
-    and no word of the rest, for what only asks how it starts."""
+    and no word of the rest, for what only asks how it starts. Of one
+    of the transcripts of a whole, a trace or what is said as a session
+    ends, see Reading: what bounds one does not bound them all."""
     file = open_plain(path)
     if file is None:
         return TranscriptRead([], True)
-    entries: list[dict] = []
-    held = 0
-    limit = MOST_READ if most is None else min(most, MOST_READ)
     with file:
-        for line in bounded_lines(file):
-            if line is not None and not line.endswith(b"\n"):
-                # A last line may be half written by a running session,
-                # and is none until it is whole
-                entry, takes = held_object(line)
-                takes = takes if entry else 0
-            else:
-                entry, takes = line_read(line)
-            held += takes
-            if held > MOST_HELD:
-                entries.append(Unreadable(NOT_ALL_HELD))
-                return TranscriptRead(entries, False)
-            if entry:
-                entries.append(entry)
-            if file.tell() >= limit:
-                if most is not None:
-                    return TranscriptRead(entries, False)
-                if file.read(1):
-                    entries.append(Unreadable(NOT_ALL_READ))
-                    return TranscriptRead(entries, False)
-                break
-    return TranscriptRead(entries, True)
+        read, _ = _entries_in(file, most)
+    return read
 
 
 def read_entries(path: Path, most: int | None = None) -> list[dict]:
     """The entries of a transcript, see read_transcript."""
     return read_transcript(path, most).entries
+
+
+def _lines_from(file: BinaryIO, start: int) -> Iterator[bytes | None]:
+    """The lines of an open transcript as bounded_lines has them, those
+    after the one the byte before start is in."""
+    if not start:
+        return bounded_lines(file)
+    file.seek(start - 1)
+    lines = bounded_lines(file)
+    # The rest of the line the byte before start is in, which is no more
+    # than its end where start is where a line begins
+    next(lines, None)
+    return lines
+
+
+def _entry_of(line: bytes | None) -> tuple[dict | None, int]:
+    """The entry a line read of a transcript holds, see line_read, with
+    what it takes once read. A last line may be half written by a
+    running session, and is none until it is whole."""
+    if line is not None and not line.endswith(b"\n"):
+        entry, takes = held_object(line)
+        return entry, takes if entry else 0
+    return line_read(line)
+
+
+def _entries_in(
+    file: BinaryIO,
+    most: int | None = None,
+    budget: Budget | None = None,
+    start: int = 0,
+) -> tuple[TranscriptRead, bool]:
+    """The entries of an open transcript as read_transcript has them, of
+    the lines after the one the byte before start is in, with whether
+    the budget left some unread. With a budget each line takes from it
+    what it holds once read (see held_size), or how far the reading went
+    past it when that is more, of one too long to hold that is read
+    through all the same: once that would spend it, an entry says the
+    rest was not read and why, see NOT_ALL_TAKEN."""
+    entries: list[dict] = []
+    held = 0
+    limit = start + (MOST_READ if most is None else min(most, MOST_READ))
+    lines = _lines_from(file, start)
+    at = file.tell()
+    for line in lines:
+        entry, takes = _entry_of(line)
+        held += takes
+        if held > MOST_HELD:
+            entries.append(Unreadable(NOT_ALL_HELD))
+            return TranscriptRead(entries, False), False
+        moved, at = file.tell() - at, file.tell()
+        if budget is not None and not budget.take(size=max(moved, takes)):
+            entries.append(Unreadable(NOT_ALL_TAKEN.format(budget.said())))
+            return TranscriptRead(entries, False), True
+        if entry:
+            entries.append(entry)
+        if file.tell() >= limit:
+            if most is not None:
+                return TranscriptRead(entries, False), False
+            if file.read(1):
+                entries.append(Unreadable(NOT_ALL_READ))
+                return TranscriptRead(entries, False), False
+            break
+    return TranscriptRead(entries, True), False
+
+
+class Taken(NamedTuple):
+    """A transcript as the reading of a whole took it, see Reading: its
+    entries, whether that is all of it, and whether the budget of the
+    reading left some of it unread, said by the reading as whole is."""
+
+    entries: list[dict]
+    whole: bool
+    cut: bool = False
+
+
+class Reading:
+    """The reading of all the transcripts of one whole, a trace or what
+    is said as a session ends, under one budget, see budget.py. A bound
+    on each transcript does not bound them all: a session can make as
+    many as Claude Code lets it have, each written to take many times
+    its length once read, or each another name of one file, as many
+    gigabytes held as there are names of a few megabytes on disk. So
+    each line takes from the budget (see _entries_in), and so does the
+    comparing of a transcript with the launcher's copies of it, and each
+    file is read once, by its device and inode: another name of a file
+    read already holds the same entries. Claude Code gives a transcript
+    one name.
+
+    It counts what it left out: the transcripts it did not read at all
+    for the budget (left, see compared), those it read in part (cut),
+    and the names of a file read before (again)."""
+
+    def __init__(self, budget: Budget) -> None:
+        self.budget = budget
+        self._files: set[tuple[int, int]] = set()
+        self.left = 0
+        self.cut = 0
+        self.again = 0
+
+    def compared(self, host: Host, path: Path) -> Compared | None:
+        """A transcript next to the launcher's copies of it, see compare,
+        once what that reads is taken from the budget: the copies, and
+        the transcript where there are any, which it is read again to be
+        compared with. None when that would spend the budget, or it is
+        spent: nothing of it is then compared, and it is not to be read
+        either, what comes after the point the budget is spent at is left
+        out whole."""
+        if self.budget.spent is None:
+            copy = copy_path(host, path)
+            copies = sum(length(one) or 0 for one in (*put_aside(copy), copy))
+            size = (length(path) or 0) if copies else 0
+            if self.budget.take(size=copies + size):
+                return compare(host, path)
+        self.left += 1
+        return None
+
+    def transcript(self, path: Path, start: int = 0) -> Taken:
+        """The entries of a transcript as read_transcript has them, of
+        the lines after the one the byte before start is in (all of them
+        without), within the budget. No entries of a name of a file read
+        already, which are told under the name it was read by (see
+        again), and that is all there is of it."""
+        file = open_plain(path)
+        if file is None:
+            return Taken([], True)
+        with file:
+            this = file_id(os.fstat(file.fileno()))
+            if this in self._files:
+                self.again += 1
+                return Taken([], True)
+            self._files.add(this)
+            read, cut = _entries_in(file, budget=self.budget, start=start)
+        self.cut += cut
+        return Taken(read.entries, read.whole, cut)
 
 
 def counted(value: object) -> int | None:

@@ -87,6 +87,14 @@ PASTE_WAIT = 0.05
 PASTE_GAP = 0.3
 # How much of a paste is read past the line entered, in bytes
 PASTE_LIMIT = 1 << 20
+# What is written at a time with the console held, in lines and in
+# characters, whole lines each time (see Console.write): whoever else
+# writes waits no longer than that, the listener with its note that a
+# turn is interrupted, the thread that reads at the end of a line, and a
+# second Ctrl-C with either. A terminal, a shell buffer of Emacs most of
+# all, takes its time with a great many lines
+WRITTEN_LINES = 100
+WRITTEN_CHARS = 1 << 16
 
 
 def _read_whatever_comes(stream: TextIO) -> None:
@@ -788,11 +796,19 @@ class Console:
 
     def write(self, lines: list[Shown]) -> None:
         """Write lines, above the line being typed when one is. Lines
-        that were laid out, see Shown: a text is not written as it is."""
-        if not lines:
-            return
-        with self._lock:
-            self._put("\n".join(lines) + "\n", self._reading)
+        that were laid out, see Shown: a text is not written as it is. A
+        piece at a time (see WRITTEN_LINES), the console let go of in
+        between, for whoever else writes to have its turn: what they
+        write goes between two pieces, whole lines all of it. The prompt
+        comes after the last, where nothing is erased."""
+        pieces = _pieces(lines)
+        for at, piece in enumerate(pieces, 1):
+            with self._lock:
+                self._put(piece, self._reading, prompted=at == len(pieces))
+            if at < len(pieces):
+                # Whoever waits for the console is woken as it is let go
+                # of, and takes it if this thread gives way
+                time.sleep(0)
 
     def bell(self) -> None:
         """Ring, for a user who looks elsewhere while a turn runs: where
@@ -810,9 +826,11 @@ class Console:
                 self._say("\n")
             self._on_screen = False
 
-    def _put(self, text: str, prompt: str | None) -> None:
+    def _put(self, text: str, prompt: str | None, prompted: bool = True) -> None:
         """Write text and under it the prompt of the line being read, if
-        one is. Called with the lock held."""
+        one is. Not prompted, where nothing is erased the prompt is left
+        for what is written next to bring: more is to come, and it would
+        stand among the lines. Called with the lock held."""
         was = self._reading
         above = self._above() if prompt is not None else ""
         if was is None:
@@ -833,7 +851,8 @@ class Console:
             # Nothing is erased: what is written starts on a line of its
             # own, and the prompt comes after it unless it is held back
             out = ("\n" if self._on_screen else "") + text
-            shows = prompt is not None and (not self._held or self._asked is not None)
+            asked = not self._held or self._asked is not None
+            shows = prompted and prompt is not None and asked
             if not text and not shows:
                 return
             if shows:
@@ -862,3 +881,21 @@ class Console:
         """The same of a line that was entered, from where readline left
         the cursor, see Library.erased_entered."""
         return self._library.erased_entered(prompt, typed, self.columns())
+
+
+def _pieces(lines: list[Shown]) -> list[str]:
+    """Lines as the pieces they are written in, each of whole lines and
+    no more than WRITTEN_LINES of them, nor than WRITTEN_CHARS unless it
+    is one line, each with its end."""
+    pieces: list[str] = []
+    piece: list[str] = []
+    size = 0
+    for line in lines:
+        if piece and (len(piece) >= WRITTEN_LINES or size + len(line) > WRITTEN_CHARS):
+            pieces.append("\n".join(piece) + "\n")
+            piece, size = [], 0
+        piece.append(line)
+        size += len(line) + 1
+    if piece:
+        pieces.append("\n".join(piece) + "\n")
+    return pieces

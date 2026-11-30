@@ -49,7 +49,7 @@ from claude_airlock.recording import (
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.report import follow, net_events, noted, stream, tails, transcript
 from claude_airlock.report.layout import Layout
-from claude_airlock.report.transcript import WalkOptions
+from claude_airlock.report.transcript import Renewed, WalkOptions
 
 # Marks the last thing a test wrote: what came before it has been shown
 # once this is
@@ -61,6 +61,20 @@ PATIENCE = 30.0
 def add(file: Path, *entries: dict) -> None:
     with open(file, "a") as transcript:
         transcript.write("".join(json.dumps(entry) + "\n" for entry in entries))
+
+
+def room() -> files.Held:
+    """As much room for what is held of lines whose end has not come as
+    one follower has for all it follows, see MOST_HELD."""
+    return files.Held(tails.MOST_HELD)
+
+
+def followed_alone(
+    path: Path, options: WalkOptions | None = None, **given: Any
+) -> tails.TranscriptTail:
+    """A transcript followed alone, with the room of a follower, see room."""
+    options = options or WalkOptions(live=True, budget=Renewed())
+    return tails.TranscriptTail(path, "/proj", options, held=room(), **given)
 
 
 @pytest.fixture
@@ -479,7 +493,7 @@ class FollowTest(LauncherTest):
 
     def test_a_call_the_session_went_on_without_does_not_run_for_ever(self):
         now = time.time()
-        walk = transcript.Walk("/p", WalkOptions(live=True))
+        walk = transcript.Walk("/p", WalkOptions(live=True, budget=Renewed()))
         timeline = stream.Timeline()
 
         def taken(ago: float, *entries: dict, step: str = "") -> list[Event]:
@@ -1649,7 +1663,7 @@ class TranscriptTailTest:
         return [event.details[0] for event in tail.poll()]
 
     def test_a_line_is_read_once_it_is_whole(self):
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         whole = json.dumps(prompt("hello")) + "\n"
         self.file.write_text(whole[:20])
         assert self.said(tail) == []
@@ -1664,19 +1678,22 @@ class TranscriptTailTest:
         assert self.said(tail) == []
 
     def test_what_a_session_writes_as_the_launchers_word_is_not_taken_for_it(self):
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         forged = {"type": files.UNREADABLE, "text": "the rest was not read"}
         add(self.file, forged, prompt("after"))
         assert self.said(tail) == ["after"]
 
     def test_a_line_too_long_to_hold_is_dropped_and_said_to_be(self):
-        with mock.patch.object(tails, "LINE_LIMIT", 100):
-            tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        with mock.patch.object(tails, "LIVE_LINE", 100):
+            tail = followed_alone(self.file)
             add(self.file, prompt("x" * 500))
             # Still without its end, which the next look finds
             with open(self.file, "a") as transcript:
                 transcript.write(json.dumps(prompt("y" * 500))[:400])
-            too_long = "UNREADABLE line of the transcript: (a line too long to read)"
+            too_long = (
+                "UNREADABLE line of the transcript: (a line longer than 8 MB, too"
+                " long to read as it is followed, see --trace)"
+            )
             assert self.said(tail) == ["x" * 200 + "...", too_long]
             with open(self.file, "a") as transcript:
                 transcript.write("the rest of it\n")
@@ -1684,12 +1701,14 @@ class TranscriptTailTest:
             assert self.said(tail) == ["after"]
 
     def test_a_line_many_times_too_long_is_said_once(self):
-        too_long = "UNREADABLE line of the transcript: (a line too long to read)"
+        too_long = (
+            "UNREADABLE line of the transcript: " + tails.LET_GO[files.Dropped.TOO_LONG]
+        )
         with (
-            mock.patch.object(tails, "LINE_LIMIT", 100),
+            mock.patch.object(tails, "LIVE_LINE", 100),
             mock.patch.object(files, "READ_SIZE", 64),
         ):
-            tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+            tail = followed_alone(self.file)
             # Read in pieces, and found again without its end every time
             with open(self.file, "a") as transcript:
                 transcript.write(json.dumps(prompt("x" * 2000))[:1000])
@@ -1703,7 +1722,7 @@ class TranscriptTailTest:
             assert self.said(tail) == ["after"]
 
     def test_a_look_takes_in_no_more_than_it_is_to(self):
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         texts = [f"line {number}" for number in range(100)]
         add(self.file, *map(prompt, texts))
         count = tails.LATE_AFTER + 2
@@ -1753,6 +1772,53 @@ class TranscriptTailTest:
                 " what is shown of it is LATE"
             )
         ]
+
+    def test_what_all_the_transcripts_followed_hold_together_is_bounded(self):
+        # A session can have as many followed as there is room for, each
+        # one line that never ends, none of them too long on its own
+        host = mock.Mock(project_dir="/proj")
+        agents = [self.file.with_name(f"agent-a{number}.jsonl") for number in range(5)]
+        for path in agents:
+            path.touch()
+        line = json.dumps(prompt("x" * 400)) + "\n"
+        no_room = (
+            "UNREADABLE line of the transcript: " + tails.LET_GO[files.Dropped.NO_ROOM]
+        )
+        with (
+            mock.patch.object(follow, "project_root", return_value="/proj"),
+            mock.patch.object(follow, "subagent_files", return_value=agents),
+            mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            mock.patch.object(follow, "MOST_HELD", 1000),
+        ):
+            follower = follow.Follower(host, False, only=self.file)
+            follower.network._docker = False
+            follower.poll()
+            for path in agents:
+                with open(path, "a") as transcript:
+                    transcript.write(line[:300])
+            said = [event.details[0] for _, event in follower.poll().events]
+            # The first three are held, the other two would be past it
+            assert said == [no_room, no_room]
+            for path in agents:
+                with open(path, "a") as transcript:
+                    transcript.write(line[300:])
+                add(path, prompt(f"after {path.stem}"))
+            said = [event.details[0] for _, event in follower.poll().events]
+            # Each line held is read whole, those let go of not at all,
+            # and what comes after each is read
+            assert sorted(said) == [
+                *(f"after {path.stem}" for path in agents),
+                *["x" * 200 + "..."] * 3,
+            ]
+            # Those followed no longer give back what they held
+            for path in agents[:2]:
+                with open(path, "a") as transcript:
+                    transcript.write(line[:300])
+            follower.poll()
+            assert follower.transcripts._held.held == 600
+            with mock.patch.object(follow, "copy_path", lambda _, path: path):
+                follower.follow_only(self.file.with_name("0b.jsonl"))
+            assert follower.transcripts._held.held == 0
 
     def test_a_look_takes_in_no_more_of_all_the_transcripts_than_it_is_to(self):
         # A session can write to as many as are followed, as fast as they
@@ -1863,22 +1929,22 @@ class TranscriptTailTest:
         texts = [f"before {number}" for number in range(200)]
         add(self.file, *map(prompt, texts))
         lines = self.file.read_bytes().splitlines(keepends=True)
-        options = WalkOptions(live=True)
+        options = WalkOptions(live=True, budget=Renewed())
         # From within a line: the rest of that one is let go of, and is
         # no line that cannot be read
         within = sum(map(len, lines[-7:])) + 20
         with mock.patch.object(tails, "MOST_HISTORY", within):
-            tail = tails.TranscriptTail.latest(self.file, "/proj", options)
+            tail = tails.TranscriptTail.latest(self.file, "/proj", options, room())
         assert tail.cut
         assert self.said(tail) == texts[-7:]
         # From where a line starts, that line is whole
         with mock.patch.object(tails, "MOST_HISTORY", within - 20):
-            tail = tails.TranscriptTail.latest(self.file, "/proj", options)
+            tail = tails.TranscriptTail.latest(self.file, "/proj", options, room())
         assert self.said(tail) == texts[-7:]
         add(self.file, prompt("now"))
         assert self.said(tail) == ["now"]
         # One that is no longer than is looked at is read from its start
-        whole = tails.TranscriptTail.latest(self.file, "/proj", options)
+        whole = tails.TranscriptTail.latest(self.file, "/proj", options, room())
         assert not whole.cut
         assert len(whole.poll(None)) == len(texts) + 1
 
@@ -1906,10 +1972,8 @@ class TranscriptTailTest:
     def test_the_title_is_read_from_the_start_of_a_transcript_alone(self):
         late = {"type": "ai-title", "aiTitle": "named later"}
         add(self.file, prompt("the first prompt"), *map(prompt, "x" * 50), late)
-        options = WalkOptions(live=True)
-        ended = tails.TranscriptTail(
-            self.file, "/proj", options, self.file.stat().st_size
-        )
+        options = WalkOptions(live=True, budget=Renewed())
+        ended = followed_alone(self.file, options, offset=self.file.stat().st_size)
         with (
             mock.patch.object(tails, "TITLE_BYTES", 300),
             mock.patch.object(tails, "read_entries", wraps=tails.read_entries) as read,
@@ -1917,7 +1981,7 @@ class TranscriptTailTest:
             assert ended.title == "the first prompt"
         read.assert_called_once_with(self.file, 300)
         # One that an entry it followed gave a title has that one
-        followed = tails.TranscriptTail(self.file, "/proj", options)
+        followed = followed_alone(self.file, options)
         followed.poll(None)
         assert followed.title == "named later"
 
@@ -1927,12 +1991,12 @@ class TranscriptTailTest:
         add(self.file, prompt("one"))
         within = self.file.stat().st_size - 10
         add(self.file, prompt("two"))
-        options = WalkOptions(live=True)
-        tail = tails.TranscriptTail(self.file, "/proj", options, within)
+        options = WalkOptions(live=True, budget=Renewed())
+        tail = followed_alone(self.file, options, offset=within)
         assert self.said(tail) == ["two"]
         # From where a line starts, that line is whole
         start = len(json.dumps(prompt("one"))) + 1
-        tail = tails.TranscriptTail(self.file, "/proj", options, start)
+        tail = followed_alone(self.file, options, offset=start)
         assert self.said(tail) == ["two"]
 
     def test_no_more_transcripts_are_followed_than_there_are_room_for(self):
@@ -1983,7 +2047,7 @@ class TranscriptTailTest:
     def test_a_transcript_written_anew_is_read_again_from_its_start(self):
         # A session can take out what it did, and what is written after
         # is not to be read from where the old one was read to
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         add(self.file, prompt("one"), prompt("two"))
         assert self.said(tail) == ["one", "two"]
         assert not tail.newly_rewritten()
@@ -2003,7 +2067,7 @@ class TranscriptTailTest:
     def test_a_transcript_written_anew_is_walked_as_one_of_its_own(self):
         # The calls read before are no part of what it holds now: none
         # is left without a result, and one it has again is no other
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         add(self.file, call("t1", "Bash", command="make"))
         assert self.said(tail) == ["$ make"]
         self.file.write_text("")
@@ -2072,7 +2136,7 @@ class TranscriptTailTest:
         secret.write_text(json.dumps(prompt("a secret")) + "\n")
         self.file.unlink()
         self.file.symlink_to(secret)
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        tail = followed_alone(self.file)
         assert self.said(tail) == []
         self.file.unlink()
         os.mkfifo(self.file)

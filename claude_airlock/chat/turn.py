@@ -16,7 +16,7 @@ from ..report.entries import INPUT_TOKENS, content_blocks, measured
 from ..report.layout import BOLD, BRIGHT_GREEN, together
 from .drift import Drift
 from .page import Page
-from .said import NAME_KEPT, keep_open, kept_id, own
+from .said import NAME_KEPT, given, keep_open, kept_id, own
 
 # Said once a turn is over, and how in colour: bold bright green, see
 # ready_line of listener.py
@@ -28,6 +28,9 @@ READY_STYLE = together(BOLD, BRIGHT_GREEN)
 # QUIET seconds.
 QUIET = 5.0
 QUIET_MOST = 60.0
+# Of the errors claude gives for a turn that ended badly, how many are
+# looked at for why: what is said of them is a line, see given
+MOST_REASONS = 10
 # The least a context window can be, in tokens, see _window_of
 LEAST_WINDOW = 1.0
 
@@ -317,7 +320,7 @@ def turn_line(turn: Turn, result: dict, more: Sequence[str] = ()) -> str:
         # An error of the API ends a turn that is said to have gone well
         # otherwise (Credit balance is too low): the subtype says nothing
         subtype = result.get("subtype", "?")
-        line += "  ENDED" + ("" if subtype == "success" else f" {flat(subtype)}")
+        line += "  ENDED" + ("" if subtype == "success" else f" {given(subtype)}")
         reason = _reason(result)
         line += f": {reason}" if reason else ""
     return line
@@ -325,10 +328,11 @@ def turn_line(turn: Turn, result: dict, more: Sequence[str] = ()) -> str:
 
 def _reason(result: dict) -> str:
     """Why a turn ended badly, as claude says it: in result for an error
-    of the API, in errors for a subtype of its own."""
+    of the API, in errors for a subtype of its own. As a line of the
+    launcher's says what the session gave, see given."""
     said = result.get("result")
     errors = result.get("errors")
     parts = [said] if isinstance(said, str) else []
     if isinstance(errors, list):
-        parts += [error for error in errors if isinstance(error, str)]
-    return flat("; ".join(part.strip() for part in parts if part.strip()))
+        parts += [error for error in errors[:MOST_REASONS] if isinstance(error, str)]
+    return given("; ".join(given(part).strip() for part in parts if part.strip()))

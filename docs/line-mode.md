@@ -164,7 +164,11 @@ session wrote:
 At a terminal a line of it that is longer than a row goes on in the next
 row, under the `| `, where the terminal would have wrapped it to the first
 column: code too, which is never wrapped at its spaces. A detail of an
-event goes on under its column, as in `--trace`.
+event goes on under its column, as in `--trace`, and a line of the
+chat's own (`# chat`) under its text, as far in as that starts. What the
+session gave that such a line says, a status, a reason, what claude asked
+for or the name of an MCP server, is no longer than 200 characters there,
+with `...` where it was cut.
 
 ## The status
 
@@ -362,6 +366,17 @@ are asked one call at a time. No more than 100 calls wait to be asked
 about, nor more than 256 MB of what they would be made with: a call
 asked about past that is refused at once, and a line says so
 (`REFUSED bash unasked`).
+
+A question is answered once what it is about was read. A call, a plan or
+a question of claude's that would take more than 5000 rows above the
+question, or more than a million characters, is not asked about: it is
+refused, and a line says so with how long it is (`REFUSED bash unasked:
+what it asks is too long to be read before it is answered`). Claude is
+told why. A file of a few thousand lines that claude writes whole is
+still asked about. What is shown is written a hundred lines at a time,
+and what else the chat says can come between two of them: a long call
+written to a slow terminal holds up neither the rest of the chat nor
+Ctrl-C.
 
 When claude asks you a question with options, it is shown above the
 prompt as claude wrote it, the options numbered, and you answer with a

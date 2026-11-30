@@ -7,7 +7,9 @@ import errno
 import json
 import os
 import time
+from collections.abc import Iterator
 from datetime import datetime
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -26,6 +28,7 @@ from packets import (
 )
 
 from claude_airlock import files, projects
+from claude_airlock.budget import Budget
 from claude_airlock.recording import processes, records
 from claude_airlock.recording.recorder import Compared, Unseen
 from claude_airlock.recording.secrets import session_secrets
@@ -226,7 +229,10 @@ class DigestTest(LauncherTest):
         full = OSError(errno.ENOSPC, "No space left on device")
         secrets = session_secrets(Settings(), self.host, [self.host.project_dir])
         with mock.patch.object(digest, "Recorded", side_effect=full):
-            digest.report_session(self.host, "claude-proj", start, secrets)
+            budget = digest.digest_budget()
+            digest.report_session(
+                self.host, "claude-proj", start, secrets, budget=budget
+            )
         said = capsys.readouterr().err
         assert "  the network could not be looked at: [Errno 28] No space" in said
         assert "  written outside the project:\n    /home/me/.bashrc\n" in said
@@ -493,4 +499,135 @@ class DigestTest(LauncherTest):
         assert (
             "    tcp/https known.test (198.51.100.7):443: its hello asks for"
             " other.test, it was reached as known.test" in said
+        )
+
+
+class DigestBudgetTest(LauncherTest):
+    """What the digest takes as a session ends, with Ctrl-C held, is
+    bounded for all of its transcripts together, by what is read and held
+    and by time, and Ctrl-C once the session is over stops it: what it
+    left is said, for --trace to show."""
+
+    @staticmethod
+    def wrote(call: str, path: str) -> dict:
+        stamp = prompts_at(time.time())[0]["timestamp"]
+        write: dict[str, object] = {"type": "tool_use", "id": call, "name": "Write"}
+        write["input"] = {"file_path": path, "content": "x"}
+        entry = {"type": "assistant", "timestamp": stamp}
+        return {**entry, "message": {"content": [write]}}
+
+    def three(self) -> list[Path]:
+        """Three transcripts written in the session, each one line of a
+        write outside the project, the lines as long as each other."""
+        return [
+            self.write_transcript(f"0{name}", [self.wrote("c1", f"/home/me/.{name}1")])
+            for name in "abc"
+        ]
+
+    def said(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        budget: Budget,
+        lengths: dict[Path, int] | None = None,
+    ) -> str:
+        secrets = session_secrets(Settings(), self.host, [self.host.project_dir])
+        start = time.time() - 5
+        digest.report_session(
+            self.host, "claude-proj", start, secrets, lengths=lengths, budget=budget
+        )
+        return capsys.readouterr().err
+
+    @staticmethod
+    def outside(said: str) -> list[str]:
+        return [name for name in ("a", "b", "c") if f"/home/me/.{name}1\n" in said]
+
+    def test_the_transcripts_are_looked_at_within_one_budget(self, capsys):
+        (first, *_) = self.three()
+        # Room for one of them, its line as it takes once read
+        room = files.held_size(first.read_bytes())
+        said = self.said(capsys, Budget(60, most_bytes=room))
+        assert len(self.outside(said)) == 1
+        assert (
+            f"  the transcripts were NOT ALL LOOKED AT, past its limit of {room:,}"
+            " bytes: 1 not at all, 1 in part, see --trace\n" in said
+        )
+        # With the room as a session ends, all of them
+        said = self.said(capsys, digest.digest_budget())
+        assert self.outside(said) == ["a", "b", "c"]
+        assert "NOT ALL LOOKED AT" not in said
+
+    def test_a_digest_past_its_time_looks_at_no_more(self, capsys):
+        self.three()
+        now = [0.0]
+        budget = Budget(60, clock=lambda: now[0])
+        found = digest.written_paths
+
+        def later(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
+            # Once one is read, as it is looked at
+            now[0] = 61.0
+            return found(entries)
+
+        with mock.patch.object(digest, "written_paths", later):
+            said = self.said(capsys, budget)
+        assert len(self.outside(said)) == 1
+        assert (
+            "  the transcripts were NOT ALL LOOKED AT, past its limit of 60"
+            " seconds: 2 not at all, see --trace\n" in said
+        )
+
+    def test_a_second_ctrl_c_stops_the_digest(self, capsys):
+        self.three()
+        budget = digest.digest_budget()
+        found = digest.written_paths
+
+        def stopped(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
+            # From the handler of the signal, between any two lines
+            budget.stop()
+            return found(entries)
+
+        with mock.patch.object(digest, "written_paths", stopped):
+            said = self.said(capsys, budget)
+        assert len(self.outside(said)) == 1
+        assert (
+            "  the transcripts were NOT ALL LOOKED AT, stopped by Ctrl-C:"
+            " 2 not at all, see --trace\n" in said
+        )
+        # Stopped before it began, nothing is looked at, and that is said
+        budget = digest.digest_budget()
+        budget.stop()
+        said = self.said(capsys, budget)
+        assert self.outside(said) == []
+        assert (
+            "  NOT LOOKED AT, stopped by Ctrl-C: the network, what the launcher"
+            " noted, see --trace\n" in said
+        )
+        assert (
+            "  the transcripts were NOT ALL LOOKED AT, stopped by Ctrl-C:"
+            " 3 not at all, see --trace\n" in said
+        )
+
+    def test_what_a_resumed_transcript_had_is_not_read_again(self, capsys):
+        # Of a session that goes on in a transcript of before, what that
+        # one held is neither said again nor read, to spend the budget
+        before = [*prompts_at(*range(1_000_000_000, 1_000_000_050))]
+        before.append(self.wrote("c0", "/home/me/.old"))
+        transcript = self.write_transcript("0a", before)
+        length = transcript.stat().st_size
+        added = json.dumps(self.wrote("c1", "/home/me/.new")) + "\n"
+        with transcript.open("a") as file:
+            file.write(added)
+        room = files.held_size(added.encode())
+        said = self.said(capsys, Budget(60, most_bytes=room), {transcript: length})
+        assert "  written outside the project:\n    /home/me/.new\n" in said
+        assert ".old" not in said
+        assert "NOT ALL LOOKED AT" not in said
+
+    def test_a_transcript_of_several_names_is_looked_at_once(self, capsys):
+        (first, *_) = self.three()
+        os.link(first, first.with_name("0d.jsonl"))
+        said = self.said(capsys, digest.digest_budget())
+        assert self.outside(said) == ["a", "b", "c"]
+        assert (
+            "  1 transcripts are other names of a file read already (a hard"
+            " link), looked at once: Claude Code gives a transcript one name\n" in said
         )

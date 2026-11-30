@@ -910,6 +910,9 @@ compares the two. The header says what came of it:
 # transcript  NOT ALL KEPT: rewritten 9 times, of what the launcher had copied 1048576 bytes had no room left, what was taken out of it with them is not known
 # transcript  1 lines CANNOT BE READ, shown as UNREADABLE: what was done there is not told
 # subagents   NOT ALL READ: 23 transcripts past the first 1000, 2 directories of them not looked into, what those subagents did is not told
+# transcripts NOT ALL READ, past its limit of 4,096 MB: 1 in part, 41 not at all, what is past that is not told
+# transcripts NOT ALL COMPARED, past its limit of 20,000,000 steps: the Edits after that are shown as all taken out and all put in
+# transcripts 3 are other names of a file read already (a hard link), shown once: Claude Code gives a transcript one name
 ```
 
 - The fourth line is that of a session run outside the sandbox.
@@ -978,10 +981,31 @@ What a session can make large is bounded:
 - A transcript is read as far as 512 MB, or as far as what it holds takes
   2 GB once read (counted by its values, a comma inside a text is none).
   The rest is one `UNREADABLE` line that says so.
+- All the transcripts of a trace together, the session's own first and
+  then those of its subagents, are read within 4 GB and five minutes: a
+  line counts for what it takes once read, or for its length where that
+  is more (one too long to read is read through), and comparing a
+  transcript with the launcher's copies for what both hold. The largest
+  session here, 51 MB of transcripts, takes 330 MB of it. What is past
+  that is said in the header (`NOT ALL READ`: how many were read in part
+  and not at all), and where it stopped as an `UNREADABLE` line. A bound
+  on each transcript is none on all of them, a session can have a
+  thousand.
+- A file is read once, whatever its names: Claude Code gives a
+  transcript one name, and a thousand hard links to one file would be
+  read and held a thousand times. The header says how many names were of
+  a file read already, whose entries are shown once.
 - The diff of an Edit is shown over its first 5000 lines (500 without
   `--verbose`). Sides written to be alike in very many places, which
   would take seconds to compare, are shown as all taken out and all put
-  in, and a line says so.
+  in, and a line ahead of them says so.
+- All the Edits of a trace are compared within 20,000,000 steps, about
+  two seconds, more than a hundred times what those of the largest
+  session here take: a few hundred written to take the most each would
+  be hours. Those after that are shown as all taken out and all put in,
+  the line ahead of each says why (`not compared line by line (past its
+  limit of 20,000,000 steps)`), and so does the header (`NOT ALL
+  COMPARED`). As JSON, which shows no diff, nothing is compared.
 - Of the lines found gone or put in, as many as take 256 MB once read in
   all are shown, those gone first, the others counted.
 - A line too long to read (32 MB) is still compared, by what stands for
@@ -1345,7 +1369,7 @@ sandbox  started  language servers: gopls, pyright
 | `recorded` | What the launcher kept of the session from outside it: its connections, its processes, or under gVisor its memory and CPU use. And `requests to the model` with `CLAUDE_AIRLOCK_API_LOG=1`, which the session writes itself, see [The requests to the model](#the-requests-to-the-model) |
 | `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` config, the history of other projects, the connectors, telemetry, and a file hidden or protected in a directory that folds case (`case-folding`, see [Known limits](sandbox.md#known-limits)). Not there when nothing was |
 | `mounted` | The directories mounted next to the project. Not there without any |
-| `plugins` | The plugins switched on in `~/.claude/settings.json` and the project's settings, each as `name@marketplace` with the installed version. Not there without any |
+| `plugins` | The plugins switched on in `~/.claude/settings.json` and the project's settings, each as `name@marketplace` with the installed version, the first 100 by name and then how many more (`and 3 more`). Not there without any |
 | `language servers` | The language servers of the [image](image.md), which the launcher gives Claude Code as a plugin of its own, whatever the settings switch on. Not there without any |
 
 - It is of the session, not of the settings: the SSH agent is only named
@@ -1356,6 +1380,12 @@ sandbox  started  language servers: gopls, pyright
   `--plugin-dir`. The launcher's own plugin is not among them, its
   servers are on the `language servers` line. A server named on both
   lines is declared twice, by a plugin of the settings and by the image.
+- The project's settings are the session's to write, and the record of
+  starts is kept for every project together: of the name of a plugin no
+  more than 100 characters are noted, of its version 40, the rest is
+  said to be cut (`...`). A note longer than 32 kB is not kept whole:
+  what makes it long is left out, and a line says what
+  (`NOT NOTED, too long to be: plugins`).
 - A session that goes on in a new container (`--resume`) has a start for
   each, and so has each of several sessions that ran at the same time.
 - `--trace --follow` shows a start when a session starts, line mode
@@ -1633,6 +1663,7 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   the transcript of 7c1e22aa CANNOT BE READ, closed to the launcher: --trace shows the launcher's copy of it
   the transcript of 3fa9c0de was NOT SEEN from 2026-01-02 10:05:12 to 10:07:40, closed to the launcher: what the session wrote and took out of it then is in no copy
   the subagents of 3fa9c0de were NOT ALL READ: 23 transcripts past the first 1000, neither copied nor read, what those subagents did is not told
+  the transcripts were NOT ALL LOOKED AT, past its limit of 60 seconds: 12 not at all, 1 in part, see --trace
   ssh agent 4 requests, 2 signatures
   requests 44 to the model, 9 MB sent, 1 without an answer
   requests bodies kept in /home/me/.local/state/claude-airlock/api-log/claude-api-1767344531
@@ -1645,8 +1676,24 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   when it closes.
 - What the transcripts say is of what they gained since the session
   started: a resumed session goes on in the transcript of the one before,
-  whose writes and reads were said when that one ended. A transcript that
-  lines were taken out of meanwhile is looked at again whole.
+  whose writes and reads were said when that one ended, and which is not
+  read again. A transcript that lines were taken out of meanwhile is
+  looked at again whole.
+- This runs with Ctrl-C held, ahead of the check of what the session
+  left behind, and a session can write as many transcripts as it likes:
+  they are read within 1 GB, counted as a trace counts them (see [The
+  transcript](#the-transcript)), three times what the largest session
+  here takes, and within a minute, where that session's take two
+  seconds. Ctrl-C once the session is over stops it there (`stopped by
+  Ctrl-C`), the check is made all the same. What the launcher noted and
+  the network
+  are looked at first, what is left of the transcripts is said (`NOT ALL
+  LOOKED AT`, how many not at all and how many in part), and `--trace`
+  shows all of it. A part that comes once it is stopped says so (`NOT
+  LOOKED AT, stopped by Ctrl-C: the network`).
+- A transcript with several names (a hard link, which Claude Code does
+  not make) is looked at once, and how many names were of one looked at
+  already is said.
 - A record that is not whole says so here as in a trace: a capture or a
   proxy's log that is `INCOMPLETE`, a record of processes with `GAPS`,
   transcripts `NOT ALL COPIED`.
@@ -1749,6 +1796,24 @@ it, so it can be started and stopped at any time.
   together: first that of the session followed, or else of the session
   begun to be followed last, then the others in turn. A session that
   writes to many has them shown late, and not the rest held up.
+- The start of a line is held until its end comes, and a session can
+  write as many transcripts as are followed, each one line that never
+  ends. So a line longer than 8 MB is not read as it is followed, nor one
+  that would have the transcripts followed hold more than 64 MB together
+  of lines whose end has not come: each shows as an `UNREADABLE` line
+  that says which, and `--trace` reads it from the launcher's copy. The
+  longest line of real transcripts, a result with a picture in it, is a
+  few MB. Where the file system says where the holes of a sparse file
+  are, a hole is not read through as zeros: the line it is in is an
+  `UNREADABLE` line too, Claude Code writes no such line.
+- The Edits of all the transcripts followed are compared within
+  2,000,000 steps a second together, about a fifth of a second of
+  comparing: past that, an Edit is shown as all taken out and all put in,
+  the line ahead of it says why, and the next second has its own. Renewed
+  by the clock, not by a look or a turn of a chat: comparing takes no
+  more than its share of each second however the session writes its
+  Edits, and a session can have no more than the Edits of one second go
+  uncompared, `--trace` compares them.
 - A line says when the capture of a session starts to be followed and
   when it ended, with the session: a session that starts later is picked
   up. What the session did last comes before that line, read from the

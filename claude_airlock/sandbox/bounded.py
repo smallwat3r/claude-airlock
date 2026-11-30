@@ -7,7 +7,15 @@ any depth, is a session's to make, and the check of what it left behind
 What a bound leaves out is never left unsaid. A look that was cut says so
 in what it gives back (see Bounded), or in the Look of all the looks of a
 fingerprint (see Look.into), for whoever asked to pass on: into a
-fingerprint, where it shows as a change when a session made it so."""
+fingerprint, where it shows as a change when a session made it so.
+
+A bound on each look does not bound them all: a few megabytes written the
+right way, the same files linked into a thousand directories, can be
+looked at for hours. So all the looks of a check at one time, as a
+session starts or once it is over, take from one budget of work (see
+check_budget), counted the same both times, and a deadline is the
+backstop for what no count foresaw. What the deadline cut is said as
+such, see NOT_ALL_LOOKED_AT."""
 
 from __future__ import annotations
 
@@ -19,6 +27,7 @@ from itertools import islice
 from operator import attrgetter
 from typing import NamedTuple
 
+from ..budget import Budget, Spent
 from ..files import GONE, open_plain
 from ..paths import is_under
 
@@ -46,9 +55,44 @@ MOST_WATCHED = 20_000
 # config: each run is a process, and a session can have every git
 # directory it makes include a hundred configs
 MOST_GIT_RUNS = 1000
+# The work of all the looks of the check at one time, see check_budget.
+# The bytes read to be parsed, of the settings files whose commands are
+# split into words, of the files of instructions searched for the files
+# they name, and of what git lists of a config: those of a project, all of
+# its CLAUDE.md files with what they import, come to a few megabytes at
+# most, and 32 MB of commands take shlex some 15 seconds here.
+MOST_PARSED_BYTES = 32 * 1024 * 1024
+# And its steps: each directory listed and each entry of it, each word of
+# a command or of instructions tried for a path, each a stat or two. A
+# large repository with what its builds leave lists a few hundred
+# thousand entries, and two million steps take no more than 15 seconds
+# here. What is found within them is then hashed within the bounds of
+# hash_files, which a count of the work does not cut.
+MOST_STEPS = 2_000_000
+# And its deadline, a backstop for what no count foresaw (a slow file
+# system, git made to wait), well above the minute the counts above and
+# those of the looks (MOST_GIT_RUNS, MOST_HASHED_BYTES) allow at most, and
+# the second a check of a large project takes. The check is not given up
+# for it: what it did not get to by then is said, see NOT_ALL_LOOKED_AT.
+CHECK_SECONDS = 300
 # What a fingerprint has in the place of a hash for what it does not
 # watch, by a name that says what that is
 UNWATCHED = "unwatched"
+# What a fingerprint has by this name, with why, when its look was cut
+# by the deadline of the check: what it did not get to is not in it, and
+# a clock cuts the look at the start of a session and the one at its end
+# at different places, so that is neither a change nor the absence of
+# one. Two fingerprints are then compared on what both have, and the
+# check is said to be not all made, see differing of tampered.py.
+NOT_ALL_LOOKED_AT = "not all looked at"
+
+
+def check_budget() -> Budget:
+    """The budget of the work of the check at one time, as a session
+    starts or once it is over, taken from by all of its looks, of every
+    fingerprint (see Look): one budget for the whole, as the bound is on
+    the whole. Made as that work begins, its deadline counts from there."""
+    return Budget(CHECK_SECONDS, most_bytes=MOST_PARSED_BYTES, most_steps=MOST_STEPS)
 
 
 # How the entry of what a count left out ends, see Bounded
@@ -140,51 +184,126 @@ class Look:
     """What one fingerprint may still look at, and what it looked at
     already: no more than most of what is watched (see MOST_WATCHED) and
     runs of git (see MOST_GIT_RUNS), none for no such bound, and what is
-    past either is said at the end, see into. The directories listed, by
-    where each is, so that one reached by several paths, the hooks of
-    every working tree of a repository through a link say, is listed
-    once. And what git said of each config, by its path, so that one is
-    listed once however often it is asked about, but for one that says
-    too much to be kept (see git_listing of git_config.py). Taken anew
-    for each fingerprint, in the same order at the start and at the end
-    of a session: the same are past a bound both times, unless a session
-    changed what comes before them."""
+    past either is said at the end, see into. All of it within the work
+    of the check it is a part of (see check_budget), which it shares with
+    the other looks of that check, none for a look that is no part of
+    one: no more steps (a directory listed and its entries, a word tried
+    for a path) and bytes parsed than that has, and no later than its
+    deadline. Once that is spent nothing more is looked for, so that a
+    count cuts the look at the same place at the start and at the end of
+    a session, and what was found is hashed but past the deadline, see
+    in_time. The directories listed, by where each
+    is, so that one reached by several paths, the hooks of every working
+    tree of a repository through a link say, is listed once. And what git
+    said of each config, by its path, so that one is listed once however
+    often it is asked about, but for one that says too much to be kept
+    (see git_listing of git_config.py). Taken anew for each fingerprint,
+    in the same order at the start and at the end of a session: the same
+    are past a bound both times, unless a session changed what comes
+    before them."""
 
-    def __init__(self, most: int | None = None, runs: int | None = None) -> None:
+    def __init__(
+        self, work: Budget | None, most: int | None = None, runs: int | None = None
+    ) -> None:
+        self._work = work
         self._watched = _Budget(most)
         self._runs = _Budget(runs)
         self.listed: set[str] = set()
         self.said: dict[str, bytes | None] = {}
 
     @classmethod
-    def of_a_fingerprint(cls) -> Look:
-        return cls(MOST_WATCHED, MOST_GIT_RUNS)
+    def of_a_fingerprint(cls, work: Budget) -> Look:
+        return cls(work, MOST_WATCHED, MOST_GIT_RUNS)
+
+    def apart(self) -> Look:
+        """A look of its own, for a tree bounded by a count of its own
+        (the memory, the plugins), within the same work."""
+        return Look(self._work)
+
+    def going(self) -> bool:
+        """Whether the work may go on, without taking any of it."""
+        return self._work is None or self._work.take()
 
     def take(self) -> bool:
         """Whether one more may be looked at, which then it is."""
-        return self._watched.take()
+        return self.going() and self._watched.take()
 
     def any_left(self) -> bool:
         """Whether more may be looked at, without taking any, see
         _Budget.any_left."""
-        return self._watched.any_left()
+        return self.going() and self._watched.any_left()
 
     def run(self) -> bool:
         """Whether git may be run once more, which then it is."""
-        return self._runs.take()
+        return self.going() and self._runs.take()
+
+    def step(self) -> bool:
+        """Whether one more step of the work may be done, a word tried
+        for a path, which then it is."""
+        return self._work is None or self._work.take(steps=1)
+
+    def in_time(self) -> bool:
+        """Whether what was found may still be hashed or stamped: not
+        once the deadline of the work cut it, after which what is read
+        would be no part of the same look taken again. Past a count of
+        the work it may: what was found before it is the same each time,
+        and is read within bounds of its own, see hash_files."""
+        if self._work is None:
+            return True
+        # Takes nothing, and has the deadline noticed while it is not spent
+        self._work.take()
+        return self._work.spent in (None, Spent.BYTES, Spent.STEPS)
+
+    def parse(self, size: int) -> bool:
+        """Whether so many more bytes may be parsed, of a settings file,
+        a file of instructions or what git lists of a config, which then
+        they are. Asked before they are: a piece past what is left is not
+        parsed at all."""
+        return self._work is None or self._work.take(size=size)
+
+    def listing(self, directory: str, most: int) -> Listing | None:
+        """What a directory holds, as listed has it, the directory and
+        each of its entries a step of the work. None once the work can
+        take no more, when nothing of it is to be looked at."""
+        if not self.going():
+            return None
+        found = listed(directory, most)
+        if self._work is not None and not self._work.take(steps=1 + len(found.entries)):
+            return None
+        return found
 
     def into(self, fingerprint: dict[str, str]) -> None:
         """Say in a fingerprint, as unwatched, what is past the bounds:
         one entry for what was not looked at, however many trees and git
         directories that cut, and one for the configs git was not run
         for, whose includes and the hooks they name are not watched. Each
-        once the look refused one of its kind."""
+        once the look refused one of its kind. Of the work, the count it
+        went past, or the deadline it was cut by, see NOT_ALL_LOOKED_AT."""
         if self._watched.refused:
             past = f"more than {self._watched.most} files and git directories"
             fingerprint[past + LEFT_OUT] = UNWATCHED
         if self._runs.refused:
             past = f"more than {self._runs.most} git configs, what they include"
             fingerprint[past + LEFT_OUT] = UNWATCHED
+        if self._work is not None:
+            _work_into(self._work, fingerprint)
+
+
+def _work_into(work: Budget, fingerprint: dict[str, str]) -> None:
+    """Say in a fingerprint what the work of the check left out, once it
+    is spent: past a count, what is after it as unwatched, as the bounds
+    of a look are said. Past the deadline, or stopped, why, by the name
+    of NOT_ALL_LOOKED_AT: what no count cut is not in a fingerprint taken
+    the same way again."""
+    spent = work.spent
+    if spent is Spent.BYTES:
+        past = f"settings, instructions and git configs to read, {work.said()}"
+        fingerprint[past + LEFT_OUT] = UNWATCHED
+    elif spent is Spent.STEPS:
+        past = f"directories, entries and words to look at, {work.said()}"
+        fingerprint[past + LEFT_OUT] = UNWATCHED
+    elif spent is not None:
+        fingerprint[NOT_ALL_LOOKED_AT] = work.said()
 
 
 def sha256_hex(data: bytes) -> str:
@@ -220,16 +339,19 @@ def file_hash(path: str) -> str:
     return digest.hexdigest()
 
 
-def hash_files(paths: list[str], fingerprint: dict[str, str]) -> None:
+def hash_files(paths: list[str], fingerprint: dict[str, str], look: Look) -> None:
     """Add the hash of each file or link among the paths to a
     fingerprint, while no more than MOST_HASHED_BYTES were read for it.
     A file that would go past that is told apart as file_stamp does: any
     number of files of any size is a session's to make, and the check
     must end. The paths are in the same order at the start and the end
     of a session, so the same files are read both times unless one of
-    them changed."""
+    them changed. As many as were found within the work of the look, and
+    none once its deadline is past, see Look.in_time."""
     left = MOST_HASHED_BYTES
     for path in paths:
+        if not look.in_time():
+            return
         if not (os.path.isfile(path) or os.path.islink(path)):
             continue
         try:
@@ -273,7 +395,8 @@ def tree_files(
     root: str,
     most: int = MOST_TREE_FILES,
     within: Sequence[str] = (),
-    look: Look | None = None,
+    *,
+    look: Look,
 ) -> Bounded:
     """The files under a directory, no more than most of them: of a tree
     with more the rest is said to be left out, see Bounded. A link to a
@@ -293,8 +416,8 @@ def tree_files(
     make any number of directories for one file to be lost among, so
     both have the rest said to be left out as well. And each file and
     directory is one of what the look may still take, past which the
-    rest is said by the look, see Look.into."""
-    look = look or Look()
+    rest is said by the look, see Look.into, as is the end of its work,
+    when no more of the tree is listed."""
     roots = [os.path.realpath(directory) for directory in within]
     found: list[str] = []
     closed: list[str] = []
@@ -316,7 +439,9 @@ def tree_files(
         if not look.take():
             return Bounded(found[:most], closed=tuple(closed))
         look.listed.add(real)
-        listing = listed(directory, most)
+        listing = look.listing(directory, most)
+        if listing is None:
+            return Bounded(found[:most], closed=tuple(closed))
         cut |= listing.more
         if listing.closed:
             closed.append(directory)
@@ -377,16 +502,16 @@ def listed(directory: str, most: int) -> Listing:
     return Listing(sorted(taken, key=attrgetter("name")), len(taken) > most)
 
 
-def module_git_dirs(directory: str, look: Look | None = None) -> Bounded:
+def module_git_dirs(directory: str, look: Look) -> Bounded:
     """The git directories of the submodules kept under a directory, and of
     theirs, no more than MOST_MODULES of them and of the directories
     looked into for them: the rest is said to be left out, see Bounded.
     Each directory looked into is one of what the look may still take,
-    past which the rest is said by the look, see Look.into. A
-    submodule's name can hold slashes, so they sit at any depth. Without
-    recursion: a session can nest directories deeper than Python calls,
-    and the check must not be made to fail."""
-    look = look or Look()
+    past which the rest is said by the look, see Look.into, as is the
+    end of its work, when no more is listed. A submodule's name can hold
+    slashes, so they sit at any depth. Without recursion: a session can
+    nest directories deeper than Python calls, and the check must not be
+    made to fail."""
     found: list[str] = []
     closed: list[str] = []
     pending = [directory]
@@ -397,7 +522,9 @@ def module_git_dirs(directory: str, look: Look | None = None) -> Bounded:
         if not look.take():
             return Bounded(found[:MOST_MODULES], closed=tuple(closed))
         looked_into = pending.pop()
-        listing = listed(looked_into, MOST_MODULES)
+        listing = look.listing(looked_into, MOST_MODULES)
+        if listing is None:
+            return Bounded(found[:MOST_MODULES], closed=tuple(closed))
         cut |= listing.more
         if listing.closed:
             closed.append(looked_into)

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from ..notice import warn
 from ..paths import is_within
 from ..settings import CHECKOUT_DIR, NAME
-from .bounded import left_out
+from .bounded import NOT_ALL_LOOKED_AT, left_out
 from .build_files import is_launcher_file
 from .fingerprint import (
     CONFIG_WATCHED_TREES,
@@ -38,14 +38,27 @@ def _whose(unchecked: str) -> str:
     return f"the session {unchecked}" if unchecked else "this session"
 
 
+def not_all_looked_at(*fingerprints: dict[str, str]) -> str:
+    """Why the look that took one of the fingerprints did not get to all
+    it watches, cut by the deadline of the check (see NOT_ALL_LOOKED_AT
+    of bounded.py), empty when each of them did."""
+    return next(
+        (each[NOT_ALL_LOOKED_AT] for each in fingerprints if NOT_ALL_LOOKED_AT in each),
+        "",
+    )
+
+
 def differing(before: dict[str, str], after: dict[str, str]) -> list[str]:
     """The paths two fingerprints do not agree on, in their order: those
-    of a file that changed, came or went."""
-    return sorted(
-        path
-        for path in before.keys() | after.keys()
-        if before.get(path) != after.get(path)
-    )
+    of a file that changed, came or went. Of two one of which was not all
+    looked at, see not_all_looked_at, only the paths both have: what one
+    look did not get to and the other did is neither a change nor none,
+    and the check is said to be not all made, see report_not_all_made."""
+    if not_all_looked_at(before, after):
+        paths = before.keys() & after.keys()
+    else:
+        paths = before.keys() | after.keys()
+    return sorted(path for path in paths if before.get(path) != after.get(path))
 
 
 def _first_named(paths: list[str]) -> list[str]:
@@ -89,7 +102,18 @@ def report_left_out(*fingerprints: dict[str, str]) -> None:
     """Say, as a session starts, what is larger already than the check
     of what it changes watches (see left_out): what a session changes
     past that goes unseen. Said at the end too when a session made it
-    so, this is for what was so before."""
+    so, this is for what was so before. And, loudly, a look cut by the
+    deadline of the check: what it did not get to now is not compared
+    when the session ends, see report_not_all_made."""
+    said = not_all_looked_at(*fingerprints)
+    if said:
+        warn(
+            f"the check of what this session changes is NOT ALL MADE, its look"
+            f" as the session starts went {said}: what it did not get to is not"
+            " compared when the session ends, a change there is not said.",
+            "Review what changed yourself (git status) before you build or"
+            " commit outside the sandbox.",
+        )
     cut = sorted({path for each in fingerprints for path in left_out(each)})
     if not cut:
         return
@@ -99,6 +123,31 @@ def report_left_out(*fingerprints: dict[str, str]) -> None:
         *_first_named(cut),
         "Review what changed there yourself (git status) before you build or"
         " commit outside the sandbox.",
+    )
+
+
+def report_not_all_made(started: str, ended: str, unchecked: str = "") -> None:
+    """Say that the check of a session did not get to all it watches,
+    when the deadline of the check cut its look as the session started
+    (started) or once it was over (ended), each why, empty for one that
+    was not cut. Never as a change or as none: what a look did not get to
+    is not compared (see differing), and the user is told to look
+    themselves. unchecked as for report_tampering."""
+    if not (started or ended):
+        return
+    whose = _whose(unchecked)
+    if not ended:
+        at = f"as {whose} started"
+    elif started:
+        at = f"as {whose} started and once it was over"
+    else:
+        at = f"once {whose} was over"
+    warn(
+        f"the check of what {whose} left behind is NOT ALL MADE, its look {at}"
+        f" went {started or ended}: what it did not get to is not compared, a"
+        " change there is not said, nor is a file removed.",
+        "Review what changed yourself (git status) before you use git or claude,"
+        " build, test or commit there outside the sandbox.",
     )
 
 

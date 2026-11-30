@@ -22,7 +22,7 @@ from .guard import Brake
 from .notices import Notices
 from .parts import Parts
 from .pipe import Agent
-from .said import NAME_KEPT, kept_id, own
+from .said import NAME_KEPT, given, kept_id, own
 from .tasks import Running, still_running
 from .turn import READY, READY_STYLE, ended_badly, turn_line
 
@@ -266,9 +266,8 @@ class Listener:
             page.note("chat", NO_ID)
             return
         if not isinstance(request, dict) or request.get("subtype") != "can_use_tool":
-            what = (
-                flat(request.get("subtype", "?")) if isinstance(request, dict) else "?"
-            )
+            what = given(request.get("subtype")) if isinstance(request, dict) else ""
+            what = what or "?"
             page.say(
                 [
                     labelled(

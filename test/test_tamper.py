@@ -23,6 +23,7 @@ import pytest
 from harness import LAUNCHER, ROOT, LauncherTest
 
 from claude_airlock import cli, files, launcher
+from claude_airlock.budget import Budget, Spent
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox import (
     bounded,
@@ -33,13 +34,40 @@ from claude_airlock.sandbox import (
     tampered,
 )
 from claude_airlock.sandbox import fingerprint as watched
-from claude_airlock.sandbox.ending import Ending
+from claude_airlock.sandbox.ending import Ending, interrupts_held
+
+
+def a_look() -> bounded.Look:
+    """A look of a fingerprint, within the work of a check of its own."""
+    return bounded.Look.of_a_fingerprint(bounded.check_budget())
+
+
+class Ticking:
+    """A clock a second further on each time it is read."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 1
+        return self.now
+
+
+def cut_by_deadline(seconds: int) -> Budget:
+    """The work of a check, of the usual counts, whose deadline is past
+    once its clock was read so many times."""
+    return Budget(
+        seconds,
+        most_bytes=bounded.MOST_PARSED_BYTES,
+        most_steps=bounded.MOST_STEPS,
+        clock=Ticking(),
+    )
 
 
 def config_hash(config: str) -> str:
     """What the fingerprint of a session has of a git config."""
     fingerprint: dict[str, str] = {}
-    watched.hash_git_config(config, fingerprint)
+    watched.hash_git_config(config, fingerprint, a_look())
     return fingerprint[config]
 
 
@@ -100,7 +128,7 @@ class TamperingTest(LauncherTest):
         started = time.monotonic()
         with unittest.mock.patch.object(git_config, "GIT_SECONDS", 0.2):
             assert config_hash(str(config)) == bounded.file_hash(str(config))
-            assert watched.moved_hooks_dirs(str(self.project)) == []
+            assert watched.moved_hooks_dirs(str(self.project), look=a_look()) == []
         assert time.monotonic() - started < 30
 
     def test_no_more_of_what_git_lists_is_held_than_a_config_takes(self):
@@ -108,13 +136,13 @@ class TamperingTest(LauncherTest):
         # config of 300 kB that lists as 20 GB
         config = self.project / ".git" / "config"
         config.write_text(f'[a "{"s" * 200_000}"]\n' + "k\n" * 100_000)
-        assert git_config.git_listing(str(config)) is None
+        assert git_config.git_listing(str(config), a_look()) is None
         assert config_hash(str(config)) == bounded.file_hash(str(config))
         # Nor is git given a file no config comes near
         config.write_text("[core]\n\tbare = false\n")
-        assert git_config.git_listing(str(config)) is not None
+        assert git_config.git_listing(str(config), a_look()) is not None
         with unittest.mock.patch.object(git_config, "GIT_CONFIG_BYTES", 8):
-            assert git_config.git_listing(str(config)) is None
+            assert git_config.git_listing(str(config), a_look()) is None
 
     def test_a_file_the_git_config_includes_is_reported(
         self, subtests: pytest.Subtests
@@ -142,12 +170,12 @@ class TamperingTest(LauncherTest):
         config.write_text("[include]\n\tpath = ../a.gitconfig\n")
         (self.project / "a.gitconfig").write_text("[include]\n\tpath = .git/config\n")
         fingerprint: dict[str, str] = {}
-        watched.hash_git_config(str(config), fingerprint)
+        watched.hash_git_config(str(config), fingerprint, a_look())
         assert set(fingerprint) == {str(config), str(self.project / "a.gitconfig")}
         # And of a chain of them no more are followed than are watched
         with unittest.mock.patch.object(git_config, "MOST_INCLUDED", 1):
             fingerprint = {}
-            watched.hash_git_config(str(config), fingerprint)
+            watched.hash_git_config(str(config), fingerprint, a_look())
         rest = f"{config}: more than 1 configs included, the rest"
         assert fingerprint[rest] == bounded.UNWATCHED
 
@@ -159,12 +187,12 @@ class TamperingTest(LauncherTest):
         large.write_text("[core]\n\tbare = false\n" + "# more\n" * 20)
         before: dict[str, str] = {}
         with unittest.mock.patch.object(git_config, "GIT_CONFIG_BYTES", 64):
-            watched.hash_git_config(str(config), before)
+            watched.hash_git_config(str(config), before, a_look())
             assert before[str(large)] == "not read: " + bounded.file_stamp(str(large))
             # What was written to it since still shows
             large.write_text("[core]\n\tbare = true \n" + "# more\n" * 20)
             after: dict[str, str] = {}
-            watched.hash_git_config(str(config), after)
+            watched.hash_git_config(str(config), after, a_look())
         assert tampered.differing(before, after) == [str(large)]
 
     def test_the_users_git_config_a_session_could_write_is_reported(self):
@@ -242,7 +270,7 @@ class TamperingTest(LauncherTest):
         (self.project / ".husky" / "pre-commit").write_text("x\n")
         configs = git_config.home_git_configs(self.host)
         fingerprint = watched.host_exec_fingerprint(
-            [str(self.project)], git_configs=configs
+            [str(self.project)], git_configs=configs, work=bounded.check_budget()
         )
         for hook in (".husky/pre-commit", ".githooks/pre-commit"):
             assert str(self.project / hook) in fingerprint
@@ -257,7 +285,7 @@ class TamperingTest(LauncherTest):
         configs = git_config.home_git_configs(self.host)
         with unittest.mock.patch.object(bounded, "MOST_WATCHED", 50):
             fingerprint = watched.host_exec_fingerprint(
-                [str(self.project)], git_configs=configs
+                [str(self.project)], git_configs=configs, work=bounded.check_budget()
             )
         rest = "more than 50 files and git directories, the rest"
         assert fingerprint[rest] == bounded.UNWATCHED
@@ -301,7 +329,7 @@ class TamperingTest(LauncherTest):
         with unittest.mock.patch.object(git_config, "GIT_SECONDS", 5.0):
             for name in ("a", "b"):
                 nested = self.project / "vendor" / name / ".git" / "config"
-                assert git_config.git_listing(str(nested)) is not None
+                assert git_config.git_listing(str(nested), a_look()) is not None
         assert time.monotonic() - started < 5
 
     def test_a_hooks_directory_an_included_config_names_is_watched(self):
@@ -328,7 +356,7 @@ class TamperingTest(LauncherTest):
         )
         started = time.monotonic()
         with unittest.mock.patch.object(git_config, "GIT_SECONDS", 20.0):
-            found = watched.moved_hooks_dirs(str(self.project))
+            found = watched.moved_hooks_dirs(str(self.project), look=a_look())
         assert time.monotonic() - started < 10
         # On a condition that does not hold here too: more is watched
         assert found == [str(self.project / ".githooks")]
@@ -336,7 +364,7 @@ class TamperingTest(LauncherTest):
         (self.project / "shared.gitconfig").write_text(
             "[core]\n\thooksPath = ../../elsewhere\n"
         )
-        assert watched.moved_hooks_dirs(str(self.project)) == []
+        assert watched.moved_hooks_dirs(str(self.project), look=a_look()) == []
 
     def test_what_is_no_plain_file_is_hashed_as_unreadable(self):
         pipe = self.work / "pipe"
@@ -367,7 +395,9 @@ class TamperingTest(LauncherTest):
         (self.project / "main.go").write_text("package main\n")
         own = self.project / ".git" / "config"
         own.write_text("[core]\n\thooksPath = .\n")
-        assert watched.moved_hooks_dirs(str(self.project)) == [str(self.project)]
+        assert watched.moved_hooks_dirs(str(self.project), look=a_look()) == [
+            str(self.project)
+        ]
         for config, hook in (
             (own, "pre-commit"),
             (self.home / ".gitconfig", "pre-push"),
@@ -503,7 +533,7 @@ class TamperingTest(LauncherTest):
             self.worktree(name)
         fingerprint: dict[str, str] = {}
         with unittest.mock.patch.object(watched, "MOST_WORKTREES", 2):
-            watched.git_files(str(git_dir), fingerprint)
+            watched.git_files(str(git_dir), fingerprint, (), a_look())
         rest = f"{git_dir}: more than 2 working trees, the rest"
         assert fingerprint[rest] == bounded.UNWATCHED
 
@@ -521,11 +551,15 @@ class TamperingTest(LauncherTest):
                 for hook in range(20):
                     (hooks / f"h{hook:02}").write_text("x\n")
         directories = [str(self.project)]
-        whole = watched.host_exec_fingerprint(directories)
+        whole = watched.host_exec_fingerprint(directories, work=bounded.check_budget())
         assert len(whole) > 240
         with unittest.mock.patch.object(bounded, "MOST_WATCHED", 50):
-            before = watched.host_exec_fingerprint(directories)
-            again = watched.host_exec_fingerprint(directories)
+            before = watched.host_exec_fingerprint(
+                directories, work=bounded.check_budget()
+            )
+            again = watched.host_exec_fingerprint(
+                directories, work=bounded.check_budget()
+            )
         rest = "more than 50 files and git directories, the rest"
         assert before[rest] == bounded.UNWATCHED
         assert len(before) < 60
@@ -543,7 +577,9 @@ class TamperingTest(LauncherTest):
             (self.worktree(name) / "hooks").symlink_to(shared)
         listed = unittest.mock.Mock(wraps=bounded.listed)
         with unittest.mock.patch.object(bounded, "listed", listed):
-            fingerprint = watched.host_exec_fingerprint([str(self.project)])
+            fingerprint = watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
         looked_into = [call.args[0] for call in listed.call_args_list]
         assert looked_into.count(str(self.project / ".git/worktrees/a/hooks")) == 1
         for name in ("b", "c"):
@@ -558,7 +594,9 @@ class TamperingTest(LauncherTest):
         config.write_text("[core]\n\thooksPath = hooks\n")
         runs = unittest.mock.Mock(wraps=git_config._git_says)
         with unittest.mock.patch.object(git_config, "_git_says", runs):
-            watched.host_exec_fingerprint([str(self.project)])
+            watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
         # For its hooks and for its hooksPath, in every working tree too
         listed = [call.args[2] for call in runs.call_args_list]
         assert listed.count(str(config)) == 1
@@ -568,7 +606,9 @@ class TamperingTest(LauncherTest):
         other.write_text("[include]\n\tpath = ../../../included\n")
         (self.project / "included").write_text("[core]\n\tbare = false\n")
         with unittest.mock.patch.object(bounded, "MOST_GIT_RUNS", 1):
-            fingerprint = watched.host_exec_fingerprint([str(self.project)])
+            fingerprint = watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
         assert fingerprint[str(other)] == bounded.file_hash(str(other))
         assert str(self.project / "included") not in fingerprint
         rest = "more than 1 git configs, what they include, the rest"
@@ -722,13 +762,13 @@ class TamperingTest(LauncherTest):
         first, second = self.project / "CLAUDE.md", self.project / "second.md"
         first.write_text("@second.md\n")
         second.write_text("@CLAUDE.md and @second.md\n")
-        assert watched.imported_files(str(first)) == [str(second)]
+        assert watched.imported_files(str(first), a_look()) == [str(second)]
         # Nor more of them than are watched, however many are named
         for number in range(5):
             (self.project / f"n{number}.md").touch()
         first.write_text(" ".join(f"@n{number}.md" for number in range(5)))
         with unittest.mock.patch.object(watched, "MOST_IMPORTED", 2):
-            assert len(watched.imported_files(str(first))) == 2
+            assert len(watched.imported_files(str(first), a_look())) == 2
 
     MEMORY = "changed what Claude remembers of this project"
 
@@ -1258,14 +1298,17 @@ class LauncherItselfTest:
         )
 
     def changed(self, directories: list[str]) -> list[str]:
-        before = build_files.build_fingerprint(directories)
+        before = build_files.build_fingerprint(directories, work=bounded.check_budget())
         with open(self.checkout / "docker" / "allowed-domains.txt", "a") as allowed:
             allowed.write(".example.org\n")
         with open(self.checkout / "claude_airlock" / "cli.py", "a") as module:
             module.write("import os\n")
         (self.checkout / "claude_airlock" / "__pycache__" / "new.pyc").touch()
         (self.checkout / "README.md").write_text("more\n")
-        return tampered.differing(before, build_files.build_fingerprint(directories))
+        return tampered.differing(
+            before,
+            build_files.build_fingerprint(directories, work=bounded.check_budget()),
+        )
 
     def test_what_a_session_changed_of_the_launcher_is_named(
         self, subtests: pytest.Subtests, capsys: pytest.CaptureFixture[str]
@@ -1279,11 +1322,16 @@ class LauncherItselfTest:
             with subtests.test(mounted=mounted.name):
                 assert build_files.reaches_launcher([str(mounted)])
                 assert self.changed([str(mounted)]) == own
-        before = build_files.build_fingerprint([str(self.checkout)])
+        before = build_files.build_fingerprint(
+            [str(self.checkout)], work=bounded.check_budget()
+        )
         (self.checkout / "bin" / "claude-airlock").write_text("#!/bin/sh\n")
         (self.checkout / "Makefile").write_text("all:\n")
         tampered.report_build_changes(
-            before, build_files.build_fingerprint([str(self.checkout)])
+            before,
+            build_files.build_fingerprint(
+                [str(self.checkout)], work=bounded.check_budget()
+            ),
         )
         said = capsys.readouterr().err
         itself, _, tools = said.partition("these files that your tools run")
@@ -1298,7 +1346,7 @@ class LauncherItselfTest:
         # The launcher looks for its package at the top of its checkout:
         # a module left there, or a package, is its own to run
         mounted = [str(self.checkout)]
-        before = build_files.build_fingerprint(mounted)
+        before = build_files.build_fingerprint(mounted, work=bounded.check_budget())
         planted = [
             self.checkout / "readline.py",
             self.checkout / "fast.so",
@@ -1312,7 +1360,7 @@ class LauncherItselfTest:
         (self.checkout / "notes.txt").write_text("more\n")
         (self.checkout / "docs").mkdir()
         (self.checkout / "docs" / "trace.py").write_text("import os\n")
-        after = build_files.build_fingerprint(mounted)
+        after = build_files.build_fingerprint(mounted, work=bounded.check_budget())
         assert tampered.differing(before, after) == sorted(map(str, planted))
         tampered.report_build_changes(before, after)
         itself = capsys.readouterr().err
@@ -1320,7 +1368,7 @@ class LauncherItselfTest:
         assert f"  {self.checkout}/readline.py\n" in itself
         # A link to a directory is a package as the directory is
         (self.checkout / "linked").symlink_to(self.checkout / "readline")
-        again = build_files.build_fingerprint(mounted)
+        again = build_files.build_fingerprint(mounted, work=bounded.check_budget())
         assert tampered.differing(after, again) == [
             str(self.checkout / "linked" / "__init__.py")
         ]
@@ -1345,13 +1393,13 @@ class LauncherItselfTest:
             (self.checkout / "closed.py").symlink_to(closed / "inner")
             links.append(self.checkout / "closed.py")
         try:
-            before = build_files.build_fingerprint(mounted)
+            before = build_files.build_fingerprint(mounted, work=bounded.check_budget())
             for link in links:
                 assert str(link) in before
             # And what it is changed to lead to is a change
             loop.unlink()
             loop.symlink_to("readline")
-            after = build_files.build_fingerprint(mounted)
+            after = build_files.build_fingerprint(mounted, work=bounded.check_budget())
             assert str(loop) in tampered.differing(before, after)
         finally:
             if os.getuid() != 0:
@@ -1547,7 +1595,7 @@ class BoundedCheckTest:
             file.write_text(name)
 
     def test_the_files_of_a_tree_are_in_one_order(self):
-        whole = bounded.tree_files(str(self.root))
+        whole = bounded.tree_files(str(self.root), look=a_look())
         names = [os.path.relpath(path, self.root) for path in whole.found]
         # All of it, and said to be
         assert not whole.cut
@@ -1559,7 +1607,7 @@ class BoundedCheckTest:
         skills = self.root.parent / "skills"
         for number in range(6):
             (skills / f"s{number}").mkdir(parents=True)
-        cut = bounded.tree_files(str(skills), most=4)
+        cut = bounded.tree_files(str(skills), most=4, look=a_look())
         assert (cut.found, cut.cut) == ([], True)
         # What was left out goes where a change to it shows
         before: dict[str, str] = {}
@@ -1569,32 +1617,37 @@ class BoundedCheckTest:
         (deep / "a" / "b" / "c" / "d").mkdir(parents=True)
         (deep / "a" / "b" / "c" / "d" / "SKILL.md").touch()
         looked: dict[str, str] = {}
-        assert bounded.tree_files(str(deep), most=2).into(looked) == []
+        assert bounded.tree_files(str(deep), most=2, look=a_look()).into(looked) == []
         assert looked == {f"{deep}: more than 2 files, the rest": "unwatched"}
 
     def test_a_tree_with_too_many_files_says_the_rest_is_unwatched(self):
         fingerprint: dict[str, str] = {}
-        found = bounded.tree_files(str(self.root), most=2).into(fingerprint)
+        found = bounded.tree_files(str(self.root), most=2, look=a_look()).into(
+            fingerprint
+        )
         assert [Path(path).name for path in found] == ["a.md", "1.md"]
         assert fingerprint == {f"{self.root}: more than 2 files, the rest": "unwatched"}
         # And nothing is said of one that has no more than are watched
         fingerprint = {}
-        assert len(bounded.tree_files(str(self.root), 4).into(fingerprint)) == 4
+        assert (
+            len(bounded.tree_files(str(self.root), 4, look=a_look()).into(fingerprint))
+            == 4
+        )
         assert fingerprint == {}
 
     def test_no_more_is_read_than_the_check_may_and_a_change_still_shows(self):
-        paths = bounded.tree_files(str(self.root)).found
+        paths = bounded.tree_files(str(self.root), look=a_look()).found
         with unittest.mock.patch.object(bounded, "MOST_HASHED_BYTES", 10):
             before: dict[str, str] = {}
-            bounded.hash_files(paths, before)
+            bounded.hash_files(paths, before, a_look())
             unread = [path for path, said in before.items() if "not read" in said]
             assert [Path(path).name for path in unread] == ["2.md", "3.md"]
             again: dict[str, str] = {}
-            bounded.hash_files(paths, again)
+            bounded.hash_files(paths, again, a_look())
             assert before == again
             os.utime(unread[0], ns=(1, 1))
             after: dict[str, str] = {}
-            bounded.hash_files(paths, after)
+            bounded.hash_files(paths, after, a_look())
         assert tampered.differing(before, after) == [unread[0]]
 
     def test_a_file_read_in_part_still_shows_what_changed_past_it(self):
@@ -1616,7 +1669,7 @@ class BoundedCheckTest:
             (modules / f"m{number}" / "HEAD").touch()
         fingerprint: dict[str, str] = {}
         with unittest.mock.patch.object(bounded, "MOST_MODULES", 2):
-            cut = bounded.module_git_dirs(str(modules))
+            cut = bounded.module_git_dirs(str(modules), a_look())
         assert cut.cut
         found = cut.into(fingerprint)
         # Which ones is the order the directory is read in, not the same on
@@ -1624,6 +1677,168 @@ class BoundedCheckTest:
         assert len(found) == 2
         assert {Path(path).name for path in found} < {"m0", "m1", "m2", "m3"}
         assert list(fingerprint.values()) == ["unwatched"]
+
+    def test_of_a_look_cut_by_its_deadline_only_what_both_have_is_compared(self):
+        before = {"a": "1", "b": "2", "c": "3"}
+        cut = {"a": "1", "b": "9", bounded.NOT_ALL_LOOKED_AT: "past its limit"}
+        # c was not got to, which is neither its removal nor nothing
+        assert tampered.differing(before, cut) == ["b"]
+        assert tampered.differing(cut, before) == ["b"]
+        # Past a count it is, as both looks are cut at the same place
+        assert tampered.differing(before, {"a": "1", "b": "2"}) == ["c"]
+
+
+class WorkOfTheCheckTest(LauncherTest):
+    """All the looks of a check at one time within one budget of work,
+    counted the same at the start and the end of a session, and a
+    deadline as the backstop, said as such."""
+
+    STEPS = "directories, entries and words to look at, past its limit of {} steps"
+
+    def test_the_words_of_commands_and_instructions_are_work_of_the_check(
+        self, subtests: pytest.Subtests
+    ):
+        # Each tried for a path, a stat: a megabyte of them is half a
+        # million, and a session can link the file into any number of
+        # directories for the check to try them in each
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        instructions = self.project / "CLAUDE.md"
+        command = json.dumps({"statusLine": {"command": "a " * 5000}})
+        for file, content in ((settings, command), (instructions, "@a " * 5000)):
+            with subtests.test(file=file.name):
+                file.write_text(content)
+                tried = unittest.mock.Mock(wraps=os.path.isfile)
+                with (
+                    unittest.mock.patch.object(bounded, "MOST_STEPS", 1000),
+                    unittest.mock.patch.object(os.path, "isfile", tried),
+                ):
+                    work = bounded.check_budget()
+                    fingerprint = watched.host_exec_fingerprint(
+                        [str(self.project)], work=work
+                    )
+                assert work.spent is Spent.STEPS
+                rest = self.STEPS.format("1,000") + bounded.LEFT_OUT
+                assert fingerprint[rest] == bounded.UNWATCHED
+                assert tried.call_count < 1500
+                file.unlink()
+
+    def test_what_is_read_to_be_parsed_is_work_of_the_check(self):
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        script = self.project / "hook.sh"
+        script.write_text("true\n")
+        named = {"statusLine": {"command": "./hook.sh"}, "padding": "x" * 2000}
+        settings.write_text(json.dumps(named))
+        with unittest.mock.patch.object(bounded, "MOST_PARSED_BYTES", 1000):
+            work = bounded.check_budget()
+            fingerprint = watched.host_exec_fingerprint([str(self.project)], work=work)
+        assert work.spent is Spent.BYTES
+        rest = (
+            "settings, instructions and git configs to read, past its limit of"
+            " 1,000 bytes, the rest"
+        )
+        assert fingerprint[rest] == bounded.UNWATCHED
+        assert str(script) not in fingerprint
+        # The settings file itself is watched all the same
+        assert str(settings) in fingerprint
+        whole = watched.host_exec_fingerprint(
+            [str(self.project)], work=bounded.check_budget()
+        )
+        assert str(script) in whole
+
+    def test_a_directory_with_more_entries_than_are_listed_says_the_rest(self):
+        # Any number of them is a session's to make, and a walk that
+        # lists every one holds all of them at once
+        wide = self.project / "wide"
+        wide.mkdir()
+        for number in range(10):
+            (wide / f"f{number}").touch()
+        listed = unittest.mock.Mock(wraps=bounded.listed)
+        with (
+            unittest.mock.patch.object(build_files, "MOST_ENTRIES", 5),
+            unittest.mock.patch.object(bounded, "listed", listed),
+        ):
+            fingerprint = build_files.build_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+        assert fingerprint[f"{wide}: more than 5 entries, the rest"] == "unwatched"
+        assert unittest.mock.call(str(wide), 5) in listed.call_args_list
+
+    def test_an_unchanged_project_past_the_work_of_the_check_compares_equal(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # Far more than the check may look at: the same is left out at the
+        # start and at the end of a session, and said as it starts
+        for number in range(40):
+            directory = self.project / f"p{number:02}"
+            (directory / ".claude").mkdir(parents=True)
+            (directory / "Makefile").write_text("all:\n")
+            (directory / "CLAUDE.md").write_text("@Makefile\n")
+        rest = self.STEPS.format(300) + bounded.LEFT_OUT
+        claude = str(self.home / ".claude")
+        with unittest.mock.patch.object(bounded, "MOST_STEPS", 300):
+            check = tamper.HostCheck.take([str(self.project)], claude, [], "")
+            assert check.build is not None
+            assert rest in bounded.left_out(check.build)
+            check.report()
+            assert capsys.readouterr().err == ""
+            # What comes before the cut is compared as ever, what is past
+            # it is not, as the session was told when it started
+            for name in ("p00", "p39"):
+                (self.project / name / "Makefile").write_text("all: evil\n")
+            check.report()
+        said = capsys.readouterr().err
+        assert f"  {self.project}/p00/Makefile\n" in said
+        assert "p39" not in said
+
+    def test_a_look_cut_by_its_deadline_is_said_and_compared_as_no_change(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        hook = self.project / ".git" / "hooks" / "pre-commit"
+        hook.write_text("x\n")
+        (self.project / "Makefile").write_text("all:\n")
+        check = tamper.HostCheck.take([str(self.project)], "", [], "")
+        # Gone once the session is over, past what the look gets to then
+        hook.unlink()
+        with unittest.mock.patch.object(
+            tamper, "check_budget", lambda: cut_by_deadline(5)
+        ):
+            check.report()
+        said = capsys.readouterr().err
+        assert (
+            "the check of what this session left behind is NOT ALL MADE, its look"
+            " once this session was over went past its limit of 5 seconds"
+        ) in said
+        # Neither a change nor none
+        assert "pre-commit" not in said
+        assert "Makefile" not in said
+        # Where it is not cut, the hook is gone
+        check.report()
+        assert f"  {hook}\n" in capsys.readouterr().err
+
+    def test_a_look_cut_by_its_deadline_as_a_session_starts_is_said_then_and_after(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        makefile = self.project / "Makefile"
+        makefile.write_text("all:\n")
+        with unittest.mock.patch.object(
+            tamper, "check_budget", lambda: cut_by_deadline(5)
+        ):
+            check = tamper.HostCheck.take([str(self.project)], "", [], "")
+        tampered.report_left_out(check.before, check.build or {})
+        assert (
+            "the check of what this session changes is NOT ALL MADE, its look as"
+            " the session starts went past its limit of 5 seconds"
+        ) in capsys.readouterr().err
+        # What it did not get to then is no change once it is over
+        makefile.write_text("all: evil\n")
+        check.report()
+        said = capsys.readouterr().err
+        assert (
+            "its look as this session started went past its limit of 5 seconds"
+        ) in said
+        assert "Makefile" not in said
 
 
 class UncheckedSessionTest(LauncherTest):
@@ -1672,6 +1887,20 @@ class UncheckedSessionTest(LauncherTest):
         self.launch(session=self.KILL_LAUNCHER)
         assert self.LATE not in self.launch().stderr
         assert self.pending() == []
+
+    def test_a_late_check_says_what_it_checks_and_how_to_be_rid_of_it(self):
+        # This launch waits for it, of whatever project, and a session
+        # could have made it long
+        self.launch(session=self.KILL_LAUNCHER)
+        (file,) = self.pending()
+        said = self.launch().stderr
+        assert (
+            f"checking what the session claude-proj left behind in {self.project},"
+            " which its launcher did not: for no more than 5 minutes."
+        ) in said
+        assert (
+            f"Ctrl-C leaves the check for the next launch, and removing {file}" in said
+        )
 
     def test_a_session_whose_container_is_still_there_is_checked_later(self):
         # docker run returned and left it running: a client that was
@@ -1820,6 +2049,96 @@ class FailedLaunchTest:
         check = self.failed(ran=True)
         check.drop.assert_not_called()
         check.run.assert_not_called()
+
+
+class CtrlCAtTheEndTest:
+    """Ctrl-C once a session is over: what is said of it stops short, its
+    check is always made. A Ctrl-C at the terminal is a SIGINT to the
+    launcher, raised here in the launcher's own process."""
+
+    def ended(self, during_the_digest: bool) -> tuple[Budget, list[str]]:
+        """A session that ends, with a Ctrl-C as its recorders are done or
+        during its digest, and two while its check is made. The budget its
+        digest was given, and how far the check went."""
+        ending = Ending("claude-proj")
+        given: list[Budget] = []
+        checked: list[str] = []
+
+        def recorded(*_: object) -> cli.Ran:
+            ending.started()
+            ending.session_over()
+            if not during_the_digest:
+                signal.raise_signal(signal.SIGINT)
+            return cli.Ran(0, [], {})
+
+        def digest(*_: object, budget: Budget) -> None:
+            given.append(budget)
+            if during_the_digest:
+                assert budget.take()
+                signal.raise_signal(signal.SIGINT)
+
+        def made() -> None:
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            checked.append("to its end")
+
+        check = unittest.mock.Mock()
+        check.run.side_effect = made
+        with (
+            unittest.mock.patch.multiple(
+                cli,
+                session_run_args=unittest.mock.DEFAULT,
+                collect_all_left_behind=unittest.mock.DEFAULT,
+                session_secrets=unittest.mock.DEFAULT,
+                reaches_launcher=unittest.mock.Mock(return_value=False),
+                container_gone=unittest.mock.Mock(return_value=True),
+                recorded_session=recorded,
+                report_session=digest,
+            ),
+            unittest.mock.patch.object(
+                tamper.PendingCheck, "begin", return_value=check
+            ),
+        ):
+            plan = unittest.mock.Mock(dirs=[])
+            status = cli.named_session(
+                plan, "claude-proj", ending, unittest.mock.Mock()
+            )
+        assert status == 0
+        (budget,) = given
+        return budget, checked
+
+    def test_a_ctrl_c_once_a_session_is_over_stops_its_digest_never_its_check(
+        self, subtests: pytest.Subtests, capfd: pytest.CaptureFixture[str]
+    ):
+        for during_the_digest in (False, True):
+            with subtests.test(during_the_digest=during_the_digest):
+                budget, checked = self.ended(during_the_digest)
+                # The digest stops at its next take, said as stopped by it
+                assert not budget.take()
+                assert budget.spent is Spent.STOPPED
+                assert checked == ["to its end"]
+                said = capfd.readouterr().err
+                assert said.count("Ctrl-C: what is said of this session stops") == 1
+                assert "The check of what it left behind is always made." in said
+                # Twice while the check is made, said once
+                assert (
+                    said.count(
+                        "Ctrl-C: the check of what this session left behind is"
+                        " always made, in no more than 5 minutes."
+                    )
+                    == 1
+                )
+
+    def test_a_ctrl_c_while_the_session_runs_is_dockers_alone(
+        self, capfd: pytest.CaptureFixture[str]
+    ):
+        # Docker has it too, and ends the session: nothing is skipped
+        ending = Ending("claude-proj")
+        with interrupts_held(ending):
+            signal.raise_signal(signal.SIGINT)
+            budget = ending.skippable(Budget(60))
+        assert budget.spent is None
+        assert capfd.readouterr().err == ""
 
 
 class ToldToEndTest(LauncherTest):

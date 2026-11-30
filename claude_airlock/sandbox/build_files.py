@@ -7,20 +7,23 @@ to read before building, see report_build_changes of tampered.py."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.machinery
 import os
 from collections.abc import Iterable, Sequence
 
+from ..budget import Budget
 from ..paths import is_under, resolved_overlap
 from ..settings import CHECKOUT_DIR
 from .bounded import (
+    LEFT_OUT,
     MOST_TREE_FILES,
     UNWATCHED,
+    Listing,
     Look,
     closed_entry,
     hash_files,
-    listed,
     tree_files,
 )
 from .fingerprint import (
@@ -105,6 +108,12 @@ NOT_LOOKED_INTO = frozenset((".git", "node_modules", ".venv", "__pycache__"))
 WORKTREES = os.path.join(".claude", "worktrees")
 # No more of them than this are watched, a session can make any number
 MOST_BUILD_FILES = 5000
+# No more entries of one directory are listed than this as they are looked
+# for, the rest of one with more is said to be left out. A directory of a
+# project holds a few thousand at most, one of generated files or of data
+# some tens of thousands, and a session can put any number in one, all of
+# which a listing holds at once.
+MOST_ENTRIES = 50_000
 # What of its checkout the launcher runs and starts its sidecars from: its
 # programs, its modules, and the parts of the image with the rules of the
 # two proxies. Watched when a session can write them, see _launcher_files.
@@ -121,7 +130,7 @@ COMPILED = "__pycache__"
 
 
 def build_fingerprint(
-    directories: list[str], git_configs: Sequence[str] = ()
+    directories: list[str], git_configs: Sequence[str] = (), *, work: Budget
 ) -> dict[str, str]:
     """Hashes, by path, of what a session can write that the tools of a
     project run on the host, see BUILD_FILES, anywhere in the mounted
@@ -131,16 +140,17 @@ def build_fingerprint(
     repository that is there, or that a session planted there, those a
     relative core.hooksPath of the user's own git configs (git_configs)
     names in it too, see user_hooks_paths. Those trees and git
-    directories within one Look, see _build_files."""
+    directories within one Look, see _build_files, all of it within the
+    work of the check it is a part of, see check_budget of bounded.py."""
     fingerprint: dict[str, str] = {}
+    look = Look.of_a_fingerprint(work)
     watched: list[str] = []
     # First, should there be more files than are hashed
-    watched += _launcher_files(directories, fingerprint)
-    look = Look.of_a_fingerprint()
+    watched += _launcher_files(directories, fingerprint, look)
     user_hooks = user_hooks_paths(git_configs, look)
     for root in directories:
         watched += _build_files(root, fingerprint, directories, look, user_hooks)
-    hash_files(watched[:MOST_BUILD_FILES], fingerprint)
+    hash_files(watched[:MOST_BUILD_FILES], fingerprint, look)
     if len(watched) > MOST_BUILD_FILES:
         fingerprint[f"more than {MOST_BUILD_FILES} such files, the rest"] = UNWATCHED
     look.into(fingerprint)
@@ -159,21 +169,32 @@ def _build_files(
     repository the hooks of the user's own core.hooksPath (user_hooks),
     see git_dir_files. Through a link into a directory within, see
     tree_files, the trees and the git directories no more than the look
-    can take."""
+    can take. Each directory as the look lists it, no more of it than
+    MOST_ENTRIES, the rest of one with more said to be left out, and
+    none once the work of the look is spent, which the look says: a
+    session can make any number of entries and directories for the walk
+    to list. Without recursion, as tree_files."""
     watched: list[str] = []
     closed: list[str] = []
-
-    def not_looked_into(problem: OSError) -> None:
-        if isinstance(problem.filename, str) and not isinstance(
-            problem, (FileNotFoundError, NotADirectoryError)
-        ):
-            closed.append(problem.filename)
-
-    for directory, subdirs, files in os.walk(root, onerror=not_looked_into):
+    pending = [root]
+    while pending:
         # A directory closed counts as a file: a session can close any
         # number of them, each a part of the fingerprint
         if len(watched) + len(closed) > MOST_BUILD_FILES:
+            past = f"{root}: more than {MOST_BUILD_FILES} such files"
+            fingerprint[past + LEFT_OUT] = UNWATCHED
             break
+        directory = pending.pop()
+        listing = look.listing(directory, MOST_ENTRIES)
+        if listing is None:
+            break
+        if listing.closed:
+            closed.append(directory)
+            continue
+        if listing.more:
+            past = f"{directory}: more than {MOST_ENTRIES} entries"
+            fingerprint[past + LEFT_OUT] = UNWATCHED
+        subdirs, files, links = _kinds(listing)
         names = {*subdirs, *files}
         if directory != root:
             watched += _below_the_top(
@@ -195,16 +216,44 @@ def _build_files(
         # hide build files in a NODE_MODULES, which is none where case
         # tells names apart.
         trees = set(_named(subdirs, BUILD_TREES))
-        subdirs[:] = [
-            name
-            for name in sorted(subdirs)
+        below = [
+            os.path.join(directory, name)
+            for name in subdirs
             if name not in NOT_LOOKED_INTO
             and name not in trees
+            and name not in links
             and os.path.join(directory, name) != os.path.join(root, WORKTREES)
         ]
+        # The first by its name is the next looked into
+        pending += reversed(below)
     for directory in closed[:MOST_BUILD_FILES]:
         fingerprint[closed_entry(directory)] = UNWATCHED
     return watched
+
+
+def _kinds(listing: Listing) -> tuple[list[str], list[str], set[str]]:
+    """The names of a listing, in its order, told apart as os.walk does:
+    those of the directories in it, a link to one among them, then those
+    of the rest, and which of the directories are links, which are not
+    walked into, a session can point one at the whole disk. One that
+    cannot be told is no directory, and one that cannot be told a link is
+    walked into, where what cannot be listed is said, see closed_entry."""
+    subdirs: list[str] = []
+    files: list[str] = []
+    links: set[str] = set()
+    for entry in listing.entries:
+        try:
+            directory = entry.is_dir()
+        except OSError:
+            directory = False
+        if not directory:
+            files.append(entry.name)
+            continue
+        subdirs.append(entry.name)
+        with contextlib.suppress(OSError):
+            if entry.is_symlink():
+                links.add(entry.name)
+    return subdirs, files, links
 
 
 def _below_the_top(
@@ -292,7 +341,9 @@ def reaches_launcher(directories: Sequence[str]) -> bool:
     return any(resolved_overlap(d, CHECKOUT_DIR) for d in directories)
 
 
-def _modules_at_top(checkout: str, fingerprint: dict[str, str]) -> list[str]:
+def _modules_at_top(
+    checkout: str, fingerprint: dict[str, str], look: Look
+) -> list[str]:
     """What Python would take for a module or a package at the top of
     the launcher's checkout, besides the launcher's own: the launcher
     looks for its package there (see bin/claude-airlock), after
@@ -301,8 +352,11 @@ def _modules_at_top(checkout: str, fingerprint: dict[str, str]) -> list[str]:
     Python at hand is: readline is tried, and missing from some. So what
     could be one is watched, a file by how its name ends, a directory or
     a link to one by the file that makes it a package. No more entries
-    are looked at than files of a tree are watched, the rest is said."""
-    listing = listed(checkout, MOST_TREE_FILES)
+    are looked at than files of a tree are watched, the rest is said, and
+    none once the work of the look is spent, which the look says."""
+    listing = look.listing(checkout, MOST_TREE_FILES)
+    if listing is None:
+        return []
     if listing.more:
         fingerprint[f"{checkout}: more than {MOST_TREE_FILES} entries, the rest"] = (
             UNWATCHED
@@ -333,7 +387,7 @@ def _modules_at_top(checkout: str, fingerprint: dict[str, str]) -> list[str]:
 
 
 def _launcher_files(
-    directories: Sequence[str], fingerprint: dict[str, str]
+    directories: Sequence[str], fingerprint: dict[str, str], look: Look
 ) -> list[str]:
     """The files of the launcher itself, when a session can write them:
     its checkout is the project, or in it, or mounted next to it. They
@@ -341,16 +395,16 @@ def _launcher_files(
     filter lets through, the rules of the socket proxy, and run on the
     host with the next launch. And what Python would run in their place
     from the top of the checkout, see _modules_at_top. Not what Python
-    compiled of them, which changes without a session's doing."""
+    compiled of them, which changes without a session's doing. Each tree
+    bounded on its own, within the work of the look."""
     if not reaches_launcher(directories):
         return []
     compiled = os.sep + COMPILED + os.sep
-    return [
-        path
-        for tree in LAUNCHER_TREES
-        for path in tree_files(os.path.join(CHECKOUT_DIR, tree)).into(fingerprint)
-        if compiled not in path
-    ] + _modules_at_top(CHECKOUT_DIR, fingerprint)
+    found = []
+    for tree in LAUNCHER_TREES:
+        files = tree_files(os.path.join(CHECKOUT_DIR, tree), look=look.apart())
+        found += [path for path in files.into(fingerprint) if compiled not in path]
+    return found + _modules_at_top(CHECKOUT_DIR, fingerprint, look)
 
 
 def is_launcher_file(path: str) -> bool:

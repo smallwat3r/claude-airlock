@@ -33,7 +33,7 @@ from .recording.secrets import session_secrets
 from .recording.socket_watch import socket_proxy_watched
 from .recording.ssh_agent import refuse_unreachable_agent, ssh_agent_door
 from .recording.started import Start, note_end, note_start
-from .report.digest import report_session
+from .report.digest import digest_budget, report_session
 from .report.follow import follow
 from .report.trace import trace
 from .sandbox.asked_hosts import hosts_asked
@@ -532,8 +532,9 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
     # would be reported as one that ended without it
     check = PendingCheck.begin(host, name, watched)
     started = time.time()
-    # From here to the end of the checks, see interrupts_held
-    with interrupts_held():
+    # From here to the end of the checks, see interrupts_held: once the
+    # session is over, Ctrl-C skips the digest, never the check
+    with interrupts_held(ending):
         try:
             status, limits, lengths = recorded_session(
                 plan, name, ending, runtime, capture
@@ -549,12 +550,15 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
             # Of the session's own files of secrets, as the recorder has
             # them, see session_secrets
             secrets = session_secrets(settings, host, watched)
-            report_session(host, name, started, secrets, limits, lengths)
+            # Its deadline counts from here, see Ending.skippable for Ctrl-C
+            budget = ending.skippable(digest_budget())
+            report_session(host, name, started, secrets, limits, lengths, budget=budget)
         finally:
             # Whatever became of the digest: this check matters more.
             # Of a session that is over: one whose container is still
             # there could change what was just checked, so its check is
             # left for the next launch, which runs it once it is gone
+            ending.checking()
             if container_gone(name):
                 check.run()
             else:
