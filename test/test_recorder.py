@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from harness import LauncherTest, prompts_at
 
-from claude_airlock import files
+from claude_airlock import files, projects
 from claude_airlock.events import labelled
 from claude_airlock.recording import recorder
 from claude_airlock.report import session_trace
@@ -687,17 +687,24 @@ class RecorderTest(LauncherTest):
 
     def test_one_of_many_older_transcripts_is_found_in_its_turn(self):
         older = [self.decoy(f"d{number}", 10) for number in range(5)]
+        # Looked at two at a time, in the order the directory lists them,
+        # which is the file system's, the transcript of the session among
+        # them: the turn of the one resumed is by where it is in that order
+        listed = projects.session_transcripts(self.host)
+        assert sorted(listed) == sorted([self.transcript, *older])
+        resumed = next(path for path in listed[2:4] if path in older)
         with unittest.mock.patch.object(recorder, "MOST_CHECKED", 2):
             copier = recorder.Copier(self.host, time.time() + 60)
             # A resumed session adds to one of them
-            with open(older[3], "ab") as resumed:
-                resumed.write(b"x")
+            with open(resumed, "ab") as adding:
+                adding.write(b"x")
             looks = 0
-            while not self.host_copy(older[3]).exists() and looks < 5:
+            while not self.host_copy(resumed).exists() and looks < 5:
                 copier.look()
                 looks += 1
-        assert self.host_copy(older[3]).read_bytes() == older[3].read_bytes()
-        assert 1 < looks <= 3
+        assert self.host_copy(resumed).read_bytes() == resumed.read_bytes()
+        # The third or the fourth, in the second look
+        assert looks == 2
 
     def test_one_resumed_once_as_many_are_followed_as_can_be_is_said(self):
         older = [self.decoy(f"o{number}", 10) for number in range(4)]
