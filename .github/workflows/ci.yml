@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The uv every job runs, the one of the image (docker/base.Dockerfile),
+  # refreshed with it by docker/update-pins.py
+  UV_VERSION: 0.13.8
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -17,6 +22,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
       # ruff, its formatter, shellcheck and mypy, as the Makefile runs them.
       # Which files and which rules: pyproject.toml. Which versions: uv.lock
       - run: make lint types
@@ -44,6 +51,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
       - run: uv run --locked --no-default-groups --group test pytest
       # pytest assembled every feature already (test_image.py), this is the
@@ -70,6 +78,8 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
       - run: echo "UV_PYTHON=$PYTHON" >> "$GITHUB_ENV"
         env:
           PYTHON: ${{ steps.python.outputs.python-path }}

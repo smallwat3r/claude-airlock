@@ -322,9 +322,20 @@ def pin_keyring(arg: str) -> Callable[[Pins], None]:
     return pin
 
 
+# Where uv is pinned, with how it is written there: the image of the uv the
+# Dockerfiles copy it from, and the uv CI runs (.github/workflows/ci.yml),
+# the same version
+UV_PINS = (
+    (r"astral-sh/uv:[0-9.]+", "astral-sh/uv:{}"),
+    (r"UV_VERSION: [0-9.]+", "UV_VERSION: {}"),
+)
+
+
 def pin_uv(pins: Pins) -> None:
     uv = plain(github_latest_tag("astral-sh/uv"), "uv")
-    pins.substitute(r"astral-sh/uv:[0-9.]+", f"astral-sh/uv:{uv}", "uv")
+    for pattern, pinned in UV_PINS:
+        if pins.has(pattern):
+            pins.substitute(pattern, pinned.format(uv), "uv")
     print("uv", uv)
 
 
@@ -548,7 +559,7 @@ PINNERS: list[tuple[str, Callable[[Pins], None]]] = [
     (arg_marker("MCAP_VERSION"), pin_mcap),
     (arg_marker("TERRAFORM_VERSION"), pin_terraform),
     (arg_marker("TERRAFORM_LS_VERSION"), pin_terraform_ls),
-    (r"astral-sh/uv:[0-9.]+", pin_uv),
+    ("|".join(pattern for pattern, _ in UV_PINS), pin_uv),
     *((arg_marker(arg), pin_npm(packages)) for arg, packages in NPM_PINS.items()),
     (arg_marker("GOPLS_VERSION"), pin_gopls),
     *((arg_marker(arg), pin_keyring(arg)) for arg in KEYRINGS),

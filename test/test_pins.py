@@ -290,3 +290,33 @@ def test_what_the_locks_are_made_from_is_among_the_files_of_a_run(
     assert FEATURES / "python" / "requirements.in" in paths
     assert FEATURES / "excalidraw" / "package.json" in paths
     assert not [path for path in paths if path.name.endswith((".txt", "lock.json"))]
+
+
+def test_ci_runs_the_uv_of_the_image_and_the_two_are_refreshed_together():
+    image = (ROOT / "docker" / "base.Dockerfile").read_text()
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    (of_image,) = re.findall(r"astral-sh/uv:([0-9.]+)", image)
+    (of_ci,) = re.findall(r"UV_VERSION: ([0-9.]+)", ci)
+    assert of_ci == of_image
+    # Every setup of uv is given it
+    setups = ci.count("astral-sh/setup-uv@")
+    assert setups == ci.count("version: ${{ env.UV_VERSION }}") > 0
+    marker = {pin: marker for marker, pin in pins.PINNERS}[pins.pin_uv]
+    assert re.search(marker, image)
+    assert re.search(marker, ci)
+
+
+def test_uv_is_refreshed_wherever_it_is_pinned(tmp_path, monkeypatch):
+    monkeypatch.setattr(pins, "github_latest_tag", lambda _repo: "0.99.0")
+    image = tmp_path / "base.Dockerfile"
+    image.write_text("FROM ghcr.io/astral-sh/uv:0.1.0 AS uv\n")
+    ci = tmp_path / "ci.yml"
+    ci.write_text("env:\n  UV_VERSION: 0.1.0\n")
+    both = pins.Pins([image, ci])
+    pins.pin_uv(both)
+    assert both.texts[image] == "FROM ghcr.io/astral-sh/uv:0.99.0 AS uv\n"
+    assert both.texts[ci] == "env:\n  UV_VERSION: 0.99.0\n"
+    # A run given one of them alone does not end for the other
+    alone = pins.Pins([image])
+    pins.pin_uv(alone)
+    assert alone.texts[image] == "FROM ghcr.io/astral-sh/uv:0.99.0 AS uv\n"
