@@ -446,9 +446,11 @@ The first object is of the trace itself, with `what` as `record`: its
 `lines` are the header of the text. With `all`, each session starts with
 its own. That is where the launcher says a
 record is not all there (a transcript `CHANGED` or `NOT ALL COPIED`, a
-capture `STOPPED` or `INCOMPLETE`), which the events alone do not tell.
-`--follow` gives one whenever it has such a line to say. `--only` leaves
-them out unless it names `record`.
+capture `STOPPED` or `INCOMPLETE`), which the events alone do not tell,
+and what `--failed` left out (`shown`). `--follow` starts with one too,
+of what it follows and what of it is shown, and gives one whenever it
+has such a line to say. `--only` leaves them out unless it names
+`record`: a stream that does not start with one was narrowed by it.
 
 Every object has `session`, `time`, `who` and `what`, the rest depends on
 the event. Those four are the launcher's and no value of an event takes

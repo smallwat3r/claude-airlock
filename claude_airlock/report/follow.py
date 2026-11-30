@@ -898,10 +898,15 @@ class Output:
         self._chosen = EVERYTHING
 
     def start(self, project_dir: str, chosen: Filter) -> None:
+        """Say what is followed and what of it is shown, which a stream
+        that is filtered must say: in JSON Lines in the record it starts
+        with, as a trace does (see render_json). Not with --only unless
+        it names the record, see wants_record: a stream that does not
+        start with one was narrowed by it."""
         self._chosen = chosen
-        if self._layout:
-            about = labelled("following", f"{flat(project_dir)}, until interrupted")
-            self._say([about, *chosen.header(), self._layout.columns])
+        about = labelled("following", f"{flat(project_dir)}, until interrupted")
+        header = [about, *chosen.header()]
+        self._say([*header, self._layout.columns] if self._layout else header)
 
     def write(self, found: Round) -> None:
         self._say(found.notes)

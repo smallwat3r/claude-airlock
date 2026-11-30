@@ -185,6 +185,23 @@ class FollowTest(LauncherTest):
             "read",
         ]
 
+    def test_json_starts_with_what_is_followed_and_what_of_it_is_shown(self):
+        following = Following(self, "--json")
+        whole = json.loads(following.until('"what": "record"').splitlines()[0])
+        assert whole["what"] == "record"
+        (about,) = whole["lines"]
+        assert about.startswith("following   ")
+        assert about.endswith(", until interrupted")
+        following.stop()
+        for args, shown in (
+            (("--failed",), "only what went wrong"),
+            (("--only=read,record",), "only read, record"),
+        ):
+            following = Following(self, "--json", *args)
+            said = json.loads(following.until('"what": "record"').splitlines()[0])
+            assert said["lines"] == [about, labelled("shown", shown)], args
+            following.stop()
+
     def test_only_the_latest_of_what_came_before_is_shown(self):
         add(self.file, *(prompt(f"number {n}", n) for n in range(1, 21)))
         shown = Following(self).until("number 20")
@@ -516,8 +533,9 @@ class FollowTest(LauncherTest):
         add(self.file, prompt("one\n\ntwo", 4), prompt(DONE, 5))
         said = [json.loads(line) for line in following.until(DONE).splitlines()]
         # What is said of the following and its records, then the events
-        assert said[0]["what"] == "record"
-        assert "no session of this project is recorded" in said[0]["lines"][0]
+        assert said[0]["what"] == said[1]["what"] == "record"
+        assert said[0]["lines"][0].startswith("following   ")
+        assert "no session of this project is recorded" in said[1]["lines"][0]
         told = [event for event in said if event["what"] != "record"]
         assert told[1]["text"] == "one\n\ntwo"
 
