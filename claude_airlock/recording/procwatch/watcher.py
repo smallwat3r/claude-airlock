@@ -28,7 +28,7 @@ from .linked import Linked, identity
 from .proc import ProcessRead, kept_path, process
 from .record import LineFile, Note, Room, stamped
 from .rules import OpenedOnce, Secrets, Telling
-from .tables import Holders, Sockets, sockets, started_last, watched
+from .tables import Holders, Socket, Sockets, sockets, started_last, watched
 
 # Seconds between two looks
 INTERVAL = 0.04
@@ -87,6 +87,17 @@ def _take_identity(uid: int, gid: int) -> None:
         raise OSError(ctypes.get_errno(), "could not drop the capabilities")
 
 
+def _new(current: Sockets, noted: set[Socket]) -> Sockets:
+    """The sockets of a look that were not noted yet. Of those noted, the
+    ones that are not there any more are let go of. Told apart by their
+    inode as well as their ports: a session that closes a connection and
+    makes another on the same ports between two looks, or while the
+    first is still listed, has made a new one all the same, which a
+    process of its own may hold."""
+    noted.intersection_update(current.items())
+    return {key: inode for key, inode in current.items() if (key, inode) not in noted}
+
+
 class Watch:
     def __init__(
         self,
@@ -120,9 +131,12 @@ class Watch:
         # and whether that has stopped, see MOST_ALOUD
         self._spoken = 0
         self._hushed = False
-        self._connections: set[tuple[int, str, int]] = set()
-        self._listening: set[tuple[int, str, int]] = set()
-        self._tries: dict[tuple[int, str, int], int] = {}
+        # The connections and the sockets that wait for them that were
+        # noted and are still there, see _new, and how often the holder
+        # of each connection not noted yet was looked for
+        self._connections: set[Socket] = set()
+        self._listening: set[Socket] = set()
+        self._tries: dict[Socket, int] = {}
         self._holders = Holders()
         self._said_unreadable = False
         # Whether it was said that the sockets were more than are kept
@@ -436,21 +450,21 @@ class Watch:
         process can make itself, and a connection must not go without a
         word for that. Only those that are watched, see watched of tables.py."""
         current = {key: inode for key, inode in current.items() if watched(key)}
-        self._connections &= current.keys()
-        self._tries = {key: n for key, n in self._tries.items() if key in current}
-        new = {
-            key: inode for key, inode in current.items() if key not in self._connections
+        new = _new(current, self._connections)
+        self._tries = {
+            found: n for found, n in self._tries.items() if found in new.items()
         }
         if not new:
             return
         holders = self._holders.of(set(new.values()), pids)
-        for key, inode in new.items():
+        for found in new.items():
+            key, inode = found
             held_by = holders.get(inode, [])
             if not held_by:
-                self._tries[key] = self._tries.get(key, 0) + 1
-                if self._tries[key] < MOST_TRIES:
+                self._tries[found] = self._tries.get(found, 0) + 1
+                if self._tries[found] < MOST_TRIES:
                     continue
-            self._connections.add(key)
+            self._connections.add(found)
             port, to, to_port = key
             self._looked_at_again(held_by)
             held_by = self._by_start(held_by)
@@ -483,17 +497,13 @@ class Watch:
         to connect to. One on the session's own loopback is nothing else's
         to connect to, and has no part of what is kept for those that
         are: a session opens and closes them as fast as it likes."""
-        self._listening &= current.keys()
-        new = {
-            key: inode
-            for key, inode in current.items()
-            if key not in self._listening and key[1] != RESOLVER
-        }
+        current = {key: inode for key, inode in current.items() if key[1] != RESOLVER}
+        new = _new(current, self._listening)
         if not new:
             return
         holders = self._holders.of(set(new.values()), pids)
         for key, inode in new.items():
-            self._listening.add(key)
+            self._listening.add((key, inode))
             port, on, _ = key
             held_by = holders.get(inode, [])
             reachable = not is_loopback(on)

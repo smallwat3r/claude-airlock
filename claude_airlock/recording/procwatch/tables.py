@@ -31,6 +31,10 @@ def address(encoded: str) -> str:
 
 
 Sockets = dict[tuple[int, str, int], str]
+# One of those, by what it is listed under and its inode: listed under the
+# same with another inode, it is another socket, made on the ports of one
+# before
+Socket = tuple[tuple[int, str, int], str]
 # No more sockets of each kind are kept from one look than this: some 300
 # bytes each, and a session can open as many as it likes
 MOST_SOCKETS = 20_000

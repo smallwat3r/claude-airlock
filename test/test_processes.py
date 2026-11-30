@@ -519,6 +519,37 @@ class WatcherTest:
         assert [line for line in kept if "pid" in line] == []
         assert len([line for line in kept if "port" in line]) == 2
 
+    def test_a_socket_made_again_on_the_ports_of_one_before_is_noted(self):
+        # Closed and made again between two looks, or while the first is
+        # still listed: the same ports, another socket
+        out, aloud = io.StringIO(), io.StringIO()
+        watch = self.holding(out, aloud)
+        connection, listener = (40212, "203.0.113.9", 443), (8080, "0.0.0.0", 0)
+        for inode in ("7", "8", "8"):
+            watch._look_at_connections({connection: inode}, [812])
+            watch._look_at_listeners({listener: inode}, [812])
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert len([line for line in kept if "port" in line]) == 2
+        assert len([line for line in kept if "listen" in line]) == 2
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert len([line for line in said if "port" in line]) == 2
+
+    def test_a_socket_made_again_is_looked_for_as_often_as_any(self):
+        # One whose holder was not found is given up on after MOST_TRIES:
+        # another on its ports is not given up on sooner for it
+        out = io.StringIO()
+        watch = watcher.Watch(out, aloud=io.StringIO())
+        watch._holders.of = lambda inodes, pids: {}
+        connection = (40212, "203.0.113.9", 443)
+        for _ in range(watcher.MOST_TRIES - 1):
+            watch._look_at_connections({connection: "7"}, [])
+        watch._look_at_connections({connection: "8"}, [])
+        assert "port" not in out.getvalue()
+        for _ in range(watcher.MOST_TRIES - 1):
+            watch._look_at_connections({connection: "8"}, [])
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [line["pids"] for line in kept if "port" in line] == [[]]
+
     def test_the_holder_started_last_is_named_whatever_its_id(self):
         # Ids start over in a long session: curl, which the shell started
         # and handed the socket to, has the lower one
