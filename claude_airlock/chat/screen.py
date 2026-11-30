@@ -185,6 +185,29 @@ def erased(prompt: str, typed: str, columns: int) -> str:
     return f"{up}\r\x1b[J"
 
 
+def _ends_at_edge(prompt: str, typed: str, columns: int) -> bool:
+    """Whether the last row of a prompt and what is typed after it ends
+    at the edge of the terminal, its columns counted the fewest."""
+    whole = SGR.sub("", prompt).rpartition("\n")[2] + typed
+    last = _row_columns(whole.rpartition("\n")[2], columns)
+    return last > 0 and last % columns == 0
+
+
+def erased_entered(prompt: str, typed: str, columns: int, *, editline: bool) -> str:
+    """The escapes that erase a line that was entered, with its prompt
+    and the head of that, from where Enter left the cursor: at the
+    start of the row under it. Of a last row that ends at the edge,
+    editline goes on from the row it had the cursor on, the next (see
+    cursor_back). GNU readline writes the last character again for the
+    cursor to stay on that row, and goes on from there: one row less,
+    which is also the fewer where it had the cursor elsewhere in the
+    line and went on from the row after (see columns_of for why the
+    fewer)."""
+    columns = max(1, columns)
+    kept_on_row = not editline and _ends_at_edge(prompt, typed, columns)
+    return ("" if kept_on_row else "\x1b[1A") + erased(prompt, typed, columns)
+
+
 def cursor_back(prompt: str, typed: str, before: str, columns: int) -> str:
     """The escapes that follow a prompt and what was typed, written
     again: they leave the cursor where readline has it, after what is
@@ -199,8 +222,7 @@ def cursor_back(prompt: str, typed: str, before: str, columns: int) -> str:
     columns = max(1, columns)
     prompt = SGR.sub("", prompt).rpartition("\n")[2]
     whole, part = prompt + typed, prompt + before
-    last = _row_columns(whole.rpartition("\n")[2], columns)
-    out = " \r" if last and last % columns == 0 else ""
+    out = " \r" if _ends_at_edge(prompt, typed, columns) else ""
     if before == typed:
         return out
     up = max(0, _rows_above(whole, columns) - _rows_above(part, columns, fewest=False))

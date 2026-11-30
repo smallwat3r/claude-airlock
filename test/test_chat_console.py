@@ -550,6 +550,7 @@ class ConsoleTest(LauncherTest):
             str(self.project), sent="1;7", out=out, columns=lambda: 10
         )
         screen._redrawn, screen._reading = True, "> "
+        screen._editline = True
         screen._entered("hi")
         # A line as wide as the terminal took a row more
         screen._entered("x" * 8)
@@ -558,6 +559,32 @@ class ConsoleTest(LauncherTest):
             out.getvalue() == "\x1b[1A\r\x1b[J\x1b[1;7m> hi\x1b[0m\n"
             "\x1b[1A\x1b[1A\r\x1b[J\x1b[1;7m> xxxxxxxx\x1b[0m\n"
         )
+
+    def test_an_entered_line_is_erased_from_where_enter_left_the_cursor(self):
+        # Of a line to the edge, editline goes on from the row it had the
+        # cursor on, under it: GNU readline writes its last character
+        # again and goes on from that row, one less. Counted as editline
+        # has it, the line above the prompt would be erased with it
+        erased = screens.erased_entered
+        assert erased("> ", "x" * 8, 10, editline=True) == "\x1b[1A\x1b[1A\r\x1b[J"
+        assert erased("> ", "x" * 8, 10, editline=False) == "\x1b[1A\r\x1b[J"
+        # Short of the edge, or past it, both go on from the row under it
+        for editline in (True, False):
+            assert erased("> ", "x" * 7, 10, editline=editline) == "\x1b[1A\r\x1b[J"
+            assert erased("> ", "x" * 9, 10, editline=editline) == (
+                "\x1b[1A\x1b[1A\r\x1b[J"
+            )
+            # Of what was pasted, the last row is the one Enter is after
+            pasted = "x" * 8 + "\nab"
+            assert erased("> ", pasted, 10, editline=editline) == (
+                "\x1b[1A\x1b[2A\r\x1b[J"
+            )
+        terminal = pyte.Screen(10, 6)
+        terminal.set_mode(pyte.modes.LNM)
+        # As GNU readline leaves it
+        pyte.Stream(terminal).feed("call\n> xxxxxxxx \r\x1b[A\x1b[9Cx\r\n")
+        pyte.Stream(terminal).feed(erased("> ", "x" * 8, 10, editline=False) + "> ok")
+        assert [row.rstrip() for row in terminal.display[:2]] == ["call", "> ok"]
 
     def test_an_entered_line_leaves_no_working_line_above_it(self):
         out = io.StringIO()

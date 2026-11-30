@@ -75,6 +75,7 @@ from .screen import (
     as_written,
     cursor_back,
     erased,
+    erased_entered,
     first_row,
     shown_typed,
     uncounted,
@@ -686,7 +687,7 @@ class Console:
                 unfinished = self._typed_on
                 if self._redrawn:
                     # The line entered alone, written again with the rest
-                    out = "\x1b[1A" + self._erased(self._shown, shown_typed(line))
+                    out = self._erased_entered(self._shown, shown_typed(line))
                     self._forget(line)
                     if not unfinished:
                         typed = shown_typed(text)
@@ -749,9 +750,9 @@ class Console:
         working = bool(self._working and self._above())
         if prompt is None or not (styled or working):
             return
-        # The cursor is on the row after it, where Enter left it
+        # From where Enter left the cursor, under it
         shown = self._shown if working else SGR.sub("", prompt)
-        out = "\x1b[1A" + self._erased(shown, line)
+        out = self._erased_entered(shown, line)
         if working and self._head:
             out += "\n".join(self._head) + "\n"
         # A prompt in a colour of its own keeps it, a question is: the
@@ -987,6 +988,12 @@ class Console:
         """The escapes that erase a prompt and what is typed after it, at
         a terminal as wide as it is now, see erased of screen.py."""
         return erased(prompt, typed, self.columns())
+
+    def _erased_entered(self, prompt: str, typed: str) -> str:
+        """The same of a line that was entered, from where the readline
+        this is run with left the cursor, see erased_entered of
+        screen.py."""
+        return erased_entered(prompt, typed, self.columns(), editline=self._editline)
 
 
 class Page:

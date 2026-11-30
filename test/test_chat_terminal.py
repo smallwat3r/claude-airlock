@@ -170,7 +170,8 @@ class TerminalTest(LineModeTest):
         row = "x" * 98
         said = self.at_a_terminal(
             ("> ", "slow\r"),
-            ("two", f"{row}\rab"),
+            # The reply's own row, not the "two" of a line about the network
+            ("\x1b[Jtwo", f"{row}\rab"),
             ("three", "\r"),
             ("first line", "\x04"),
         )
