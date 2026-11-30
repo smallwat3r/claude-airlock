@@ -202,18 +202,43 @@ def _still_named(file: IO[Any], path: str | Path) -> bool:
 def append_kept(path: str, line: str, kept: int) -> None:
     """Add a line to one of the launcher's records, a file of its state
     directory for the user alone, and let go of the oldest lines past
-    kept. Those that stay are written under another name and given the
-    record's, see write_whole: cut short where it is, a record would be
-    left empty by a launcher that is killed, or a disk that is full,
-    before they are written back."""
+    kept. The line goes in whole or not at all, on a line of its own,
+    see _append_line. Those that stay are written under another name and
+    given the record's, see write_whole: cut short where it is, a record
+    would be left empty by a launcher that is killed, or a disk that is
+    full, before they are written back."""
     private_dir(os.path.dirname(path))
     with open_locked(path, "a+") as record:
-        record.write(line + "\n")
-        record.flush()
+        _append_line(record.fileno(), line)
         record.seek(0)
         lines = record.readlines()
         if len(lines) > kept:
             write_whole(path, "".join(lines[-kept:]))
+
+
+def _append_line(descriptor: int, line: str) -> None:
+    """Add a line to the end of a file, by its descriptor, open to be
+    read and added to and held under the lock of whoever else writes
+    there. On a line of its own: a file that ends in half of one, as a
+    launcher killed while it wrote leaves it, is given an end of line
+    first, the two glued together would spoil both. And whole or not at
+    all: what went in of a line that could not all be written (a full
+    disk, a launcher stopped) is taken out again before the error is
+    raised, nothing of it is left for the next line to be glued to."""
+    end = os.fstat(descriptor).st_size
+    data = line.encode("utf-8", "replace") + b"\n"
+    if end and os.pread(descriptor, 1, end - 1) != b"\n":
+        data = b"\n" + data
+    try:
+        while data:
+            written = os.write(descriptor, data)
+            if not written:
+                raise OSError(errno.EIO, "nothing could be written")
+            data = data[written:]
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.ftruncate(descriptor, end)
+        raise
 
 
 def try_lock_file(path: str) -> int | None:
