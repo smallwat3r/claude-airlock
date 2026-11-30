@@ -106,12 +106,16 @@ def add_extra_dir(
     """Add a directory to mount. One that was added before is not added
     again, docker rejects a repeated mount destination, and read-only
     wins whichever way it was asked for first: what one setting keeps a
-    session from, another does not give back without a word. The project
-    is already mounted, and writable: asked for read-only it is refused,
-    there is no session that does not write to it. What is never to be
-    mounted is refused with the rest, see refuse_withheld_dirs."""
+    session from, another does not give back without a word. Told by
+    where it is, through the links on the way: mounted at a path of its
+    own for each of its names, it would be writable at one of them. The
+    project is already mounted, and writable: asked for read-only it is
+    refused, there is no session that does not write to it. What is
+    never to be mounted is refused with the rest, see
+    refuse_withheld_dirs."""
     path = _resolve_dir(raw, host)
-    if path == host.project_dir:
+    real = os.path.realpath(path)
+    if real == os.path.realpath(host.project_dir):
         if read_only:
             raise Fatal(
                 f"cannot mount {raw} read-only: it is the project of this"
@@ -119,12 +123,14 @@ def add_extra_dir(
             )
         return
     for at, extra in enumerate(dirs):
-        if extra.path != path:
+        if os.path.realpath(extra.path) != real:
             continue
+        if extra.path != path:
+            warn(f"{path} is {extra.path}, it is mounted there alone")
         if read_only:
-            dirs[at] = ExtraDir(path, read_only=True)
+            dirs[at] = ExtraDir(extra.path, read_only=True)
         elif extra.read_only:
-            warn(f"{path} stays read-only: it was asked for read-only as well")
+            warn(f"{extra.path} stays read-only: it was asked for read-only as well")
         return
     dirs.append(ExtraDir(path, read_only))
 

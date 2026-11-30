@@ -457,6 +457,28 @@ class ExtraDirsTest(LauncherTest):
                 last = [*env, *args][-2:-1] == ["--add-dir"]
                 assert ("stays read-only" in result.stderr) == last
 
+    def test_a_directory_asked_for_read_only_by_a_link_is_read_only(self):
+        # The same directory by another name: mounted at each, it would be
+        # writable at the one asked for writable
+        self.shared.mkdir()
+        link = self.home / "shared-link"
+        link.symlink_to(self.shared)
+        for args in (
+            ["--add-dir", "~/claude-shared", "--add-dir-ro", "~/shared-link"],
+            ["--add-dir-ro", "~/shared-link", "--add-dir", "~/claude-shared"],
+        ):
+            result = self.launch_anew(*args)
+            volumes = [flag for flag in result.flags if flag.startswith("--volume=")]
+            mounted = [flag for flag in volumes if str(self.shared) in flag]
+            mounted += [flag for flag in volumes if str(link) in flag]
+            assert len(mounted) == 1, mounted
+            assert mounted[0].endswith(":ro,z")
+            assert "it is mounted there alone" in result.stderr
+        # Nor read-only by a link to the project
+        (self.home / "project-link").symlink_to(self.project)
+        refused = self.launch_anew("--add-dir-ro", "~/project-link")
+        self.assert_refused(refused, "it is the project of this session")
+
     def test_the_project_asked_for_read_only_is_refused(self):
         result = self.launch("--add-dir-ro", ".")
         self.assert_refused(result, "cannot mount . read-only: it is the project")
