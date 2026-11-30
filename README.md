@@ -369,6 +369,8 @@ make upgrade        # refresh the pins, then rebuild the image
 
 The unit tests run the launcher against a fake `docker` that records
 every call. `make` runs the tools through [uv](https://docs.astral.sh/uv/)
-at the versions pinned in `uv.lock`. Run `make smoke` on the host after
+at the versions pinned in `uv.lock`. Inside a sandbox it keeps them in
+`~/.cache/claude-airlock-venv`, not in the project's `.venv`, which is
+the host's. Run `make smoke` on the host after
 changing the launcher, the Dockerfile parts or the sidecar configuration.
 CI runs it too, on Linux, and builds the image for arm64 as well.

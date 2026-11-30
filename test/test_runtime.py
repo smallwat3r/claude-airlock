@@ -98,7 +98,7 @@ class WorkersTest:
     def test_a_sandbox_gets_the_workers_its_process_limit_has_room_for(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        assert self.workers(monkeypatch, "512") == 8
+        assert self.workers(monkeypatch, "512") == 16
         # Never more than there are cores, and never none
         assert self.workers(monkeypatch, "4096") == 24
         assert self.workers(monkeypatch, "16") == 1

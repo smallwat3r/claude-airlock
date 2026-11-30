@@ -16,14 +16,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # The processes one worker is given of the limit of a sandbox the checks
-# run in, which makes 8 workers of the default limit of 512. Far more
-# than a worker has at a time, with the launchers, fake dockers, shells
-# and terminals its checks start: the rest is room for what else the
-# session runs meanwhile, such as the same checks for another reviewer.
-# Under gVisor, where the host counts slots that are not given back, one
-# run took 380 of them on 24 workers and 220 on 8, three runs at once 990
-# and 520.
-PROCESSES_A_WORKER = 64
+# run in, which makes 16 workers of the default limit of 512: more than a
+# worker has at a time, with room left for what else the session runs.
+PROCESSES_A_WORKER = 32
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:

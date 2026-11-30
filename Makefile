@@ -4,6 +4,13 @@
 
 # The tools and the Python they run on are uv's, at the versions of uv.lock
 UV_RUN ?= uv run --locked
+# Inside a sandbox the project's .venv is the host's, made for a Python the
+# sandbox may not have, and uv would make it again for the sandbox's and
+# break it for the host. The sandbox's own environment is kept in its
+# cache instead, which outlives the session unless CLAUDE_AIRLOCK_CACHE=0
+ifdef CLAUDE_AIRLOCK_SANDBOX
+export UV_PROJECT_ENVIRONMENT ?= $(HOME)/.cache/claude-airlock-venv
+endif
 PYTHON ?= $(UV_RUN) python
 RUFF ?= $(UV_RUN) ruff
 MYPY ?= $(UV_RUN) mypy
