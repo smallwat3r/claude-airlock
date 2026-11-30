@@ -46,9 +46,10 @@ import glob
 import itertools
 import json
 import os
+import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,11 +67,14 @@ from ..files import (
 from ..notice import warn
 from ..projects import (
     SUBAGENTS_DIR,
+    TRANSCRIPT_SUFFIX,
+    projects_dir,
     session_transcripts,
     subagent_session,
     transcript_dirs,
 )
 from ..settings import Host
+from .records import moment
 
 # Seconds between two looks at the transcripts
 LOOK_EVERY = 0.5
@@ -113,16 +117,34 @@ LISTING_SHARE = 10
 # make large
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
-# Copies older than this many days go, as long as Claude Code keeps a
-# transcript by default
+# The copies of a transcript that is no longer there go this many days
+# after a launcher last added to them, as long as Claude Code keeps a
+# transcript by default. Those of one that is there stay, see
+# let_go_of_old_copies.
 KEPT_DAYS = 30
 ASIDE_SUFFIX = ".was"
 # Of the file that says what the copies of a transcript do not hold, next
 # to its copy, see Beyond. No more of it is read than this
 BEYOND_SUFFIX = ".beyond"
 BEYOND_BYTES = 4096
+# Of the file that says when a launcher first added to the copies of a
+# transcript, by its own clock, next to its copy, see copied_between. No
+# more of it is read than this
+FIRST_SUFFIX = ".first"
+FIRST_BYTES = 64
 # Of the directory the copies of a session's subagents are kept in
 SUBAGENTS_SUFFIX = ".subagents"
+# The name of a file the copies of a transcript are kept in, with the
+# name of the copy it goes with: the copy itself, one put aside (see
+# put_aside), or a note next to it, also one a launcher that was killed
+# left half made (see Beyond.note)
+_OF_A_COPY = re.compile(
+    rf"(?P<copy>.+{re.escape(TRANSCRIPT_SUFFIX)})"
+    rf"(?:\.[0-9]+{re.escape(ASIDE_SUFFIX)}"
+    rf"|(?:{re.escape(BEYOND_SUFFIX)}|{re.escape(FIRST_SUFFIX)})(?:\.[0-9]+)?)?"
+)
+# That of a copy put aside, with when it was, see _start_anew
+_PUT_ASIDE = re.compile(rf"(?P<copy>.+)\.(?P<at>[0-9]+){re.escape(ASIDE_SUFFIX)}")
 
 
 def copy_path(host: Host, transcript: Path) -> Path:
@@ -141,8 +163,23 @@ def copy_path(host: Host, transcript: Path) -> Path:
 
 
 def put_aside(copy: Path) -> list[Path]:
-    """The earlier copies of a transcript, from before it was rewritten."""
-    return sorted(copy.parent.glob(f"{glob.escape(copy.name)}.*{ASIDE_SUFFIX}"))
+    """The earlier copies of a transcript, from before it was rewritten,
+    the first put aside first, see _put_aside_when."""
+    return [path for _, path in _put_aside_when(copy)]
+
+
+def _put_aside_when(copy: Path) -> list[tuple[int, Path]]:
+    """The earlier copies of a transcript, each with when it was put
+    aside, by the launcher's clock in nanoseconds, the first first. Told
+    by the whole of their names: that of the copy of another transcript
+    can start with the name of this one's, and what is put aside of it is
+    not this one's to be compared with."""
+    found = []
+    for path in copy.parent.glob(f"{glob.escape(copy.name)}.*{ASIDE_SUFFIX}"):
+        named = _PUT_ASIDE.fullmatch(path.name)
+        if named and named["copy"] == copy.name:
+            found.append((int(named["at"]), path))
+    return sorted(found)
 
 
 @dataclass(frozen=True)
@@ -238,6 +275,31 @@ def _note_no_room(copy: Path) -> None:
             dataclasses.replace(before, no_room=True).note(copy)
 
 
+def _note_first(copy: Path) -> None:
+    """Note next to a copy that a launcher first added to it now, by its
+    own clock, unless that was noted before: of a copy started anew for
+    a transcript that was rewritten, it was. Under the lock of the copy,
+    the note is made whole or not at all."""
+    noted = Path(f"{copy}{FIRST_SUFFIX}")
+    if noted.exists():
+        return
+    made = Path(f"{noted}.{os.getpid()}")
+    made.write_text(repr(time.time()))
+    os.replace(made, noted)
+
+
+def _first_copied(copy: Path) -> float | None:
+    """When a launcher first added to the copies of a transcript, as
+    noted next to its copy, none without a note or one that does not hold
+    up: copies made before it was noted have none."""
+    try:
+        with open(f"{copy}{FIRST_SUFFIX}", "rb") as note:
+            said = note.read(FIRST_BYTES).decode("ascii")
+        return moment(float(said))
+    except (OSError, ValueError):
+        return None
+
+
 def catch_up(transcript: Path, copy: Path, most: int = MOST_COPIED) -> int:
     """Add to a copy what its transcript has gained, no more than most
     bytes of it, and return how many that was. Under a lock, the launchers
@@ -263,6 +325,8 @@ def catch_up(transcript: Path, copy: Path, most: int = MOST_COPIED) -> int:
                 break
             kept.write(data)
             added += len(data)
+        if added and not have:
+            _note_first(copy)
     return added
 
 
@@ -486,21 +550,68 @@ class Copier:
 
 
 def let_go_of_old_copies(host: Host) -> None:
+    """Let go of the copies of the transcripts that are no longer there,
+    KEPT_DAYS after a launcher last added to them. The copies of one
+    transcript go together, and none while it is there: one put aside is
+    never written again, and it is what says the transcript was
+    rewritten as long as that can be traced. Nor those of the subagents
+    of a session while its transcript is there, its trace shows what
+    they did from them (see removed_subagents). Those of a transcript
+    that was removed are what says it was, see removed_transcripts."""
     oldest = time.time() - KEPT_DAYS * 86400
-    kept = Path(host.transcript_copies_dir)
-    # Those of the sessions, then those of their subagents
-    for copy in [*kept.glob("*/*"), *kept.glob(f"*/*{SUBAGENTS_SUFFIX}/*")]:
+    projects = projects_dir(host)
+    # By the directory Claude Code keeps a project's transcripts in
+    for kept in Path(host.transcript_copies_dir).glob("*"):
+        there = projects / kept.name
+        _let_go_of_old(kept, there, oldest)
+        for theirs in kept.glob(f"*{SUBAGENTS_SUFFIX}"):
+            session = theirs.name.removesuffix(SUBAGENTS_SUFFIX)
+            if not _plain_file(there / f"{session}{TRANSCRIPT_SUFFIX}"):
+                _let_go_of_old(theirs, there / session / SUBAGENTS_DIR, oldest)
+            with contextlib.suppress(OSError):
+                # Once it is empty
+                theirs.rmdir()
+
+
+def _let_go_of_old(kept: Path, there: Path, oldest: float) -> None:
+    """Let go of the copies in a directory of them whose transcripts are
+    no longer in theirs (there), each with those put aside and the notes
+    next to it, where the latest of those was last written before
+    oldest. A file that is of no copy goes by its own time."""
+    for copy, files in _copies_in(kept).items():
         try:
-            if copy.is_dir():
+            if _plain_file(there / copy.name):
                 continue
-            if copy.stat().st_mtime < oldest:
-                copy.unlink()
+            if max(file.stat().st_mtime for file in files) >= oldest:
+                continue
+            for file in files:
+                file.unlink(missing_ok=True)
         except OSError:
             continue
-    for directory in kept.glob(f"*/*{SUBAGENTS_SUFFIX}"):
-        with contextlib.suppress(OSError):
-            # Once it is empty
-            directory.rmdir()
+
+
+def _copies_in(kept: Path) -> dict[Path, list[Path]]:
+    """The files of a directory of copies, by the copy each goes with,
+    see _OF_A_COPY: a file that is of none by itself."""
+    found: dict[Path, list[Path]] = {}
+    try:
+        with os.scandir(kept) as listed:
+            names = [entry.name for entry in listed if _plain_entry(entry)]
+    except OSError:
+        return {}
+    for name in names:
+        of = _OF_A_COPY.fullmatch(name)
+        found.setdefault(kept / (of["copy"] if of else name), []).append(kept / name)
+    return found
+
+
+def _plain_entry(entry: os.DirEntry[str]) -> bool:
+    """Whether an entry of a directory is a plain file, not through a
+    link."""
+    try:
+        return entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False
 
 
 def _keep_copying(copier: Copier, stop: threading.Event) -> None:
@@ -651,6 +762,32 @@ def last_written(host: Host, transcript: Path) -> float:
     except OSError:
         written = 0.0
     return max(written, copied_at(host, transcript))
+
+
+def copied_between(host: Host, transcript: Path) -> tuple[float, float] | None:
+    """From when to when launchers copied a transcript, by their own
+    clock: from when one first added to its copies (see _note_first) to
+    when one last added to them, put one aside or noted what they do not
+    hold, by the times of its own files. Of copies made before the first
+    was noted, from the earliest of those. None without a copy. What a
+    session wrote there was copied in that time, which the session
+    cannot move: the times its entries give are its own to write."""
+    copy = copy_path(host, transcript)
+    aside = _put_aside_when(copy)
+    files = [copy, Path(f"{copy}{BEYOND_SUFFIX}"), *(path for _, path in aside)]
+    noted = [_first_copied(copy), *(moment(at / 1e9) for at, _ in aside)]
+    times = [*_written_at(files), *(when for when in noted if when is not None)]
+    return (min(times), max(times)) if times else None
+
+
+def _written_at(files: Iterable[Path]) -> list[float]:
+    """When each of the launcher's files was last written, of those that
+    are there."""
+    times = []
+    for file in files:
+        with contextlib.suppress(OSError):
+            times.append(file.stat().st_mtime)
+    return times
 
 
 @dataclass

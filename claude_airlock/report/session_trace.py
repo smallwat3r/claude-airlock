@@ -26,7 +26,7 @@ from ..projects import (
     subagents_unread,
 )
 from ..recording.procwatch import Secrets
-from ..recording.recorder import Compared, removed_subagents
+from ..recording.recorder import Compared, copied_between, removed_subagents
 from ..recording.secrets import session_secrets
 from ..recording.started import Start, start_summary
 from ..settings import Host, Settings, load_settings
@@ -55,7 +55,7 @@ REMOVED = "REMOVED FROM THE TRANSCRIPT"
 # say nowhere when it ran
 NO_TIME = (
     "NOT LOOKED AT, nor what was noted of the session: its transcript"
-    " says nowhere when it ran"
+    " says nowhere when it ran, and the launcher copied none of it"
 )
 # What follows a directory mounted read-only, as the start of a session
 # notes it, see Start.of
@@ -216,6 +216,23 @@ def _mounted(noted: Sequence[Event]) -> list[str]:
     ]
 
 
+def _when_ran(
+    host: Host, read: Sequence[ReadTranscript], entries: list[dict]
+) -> tuple[float, float] | None:
+    """When a session ran, as what the launcher recorded is looked
+    through for: from the earliest to the latest of when the launcher
+    copied the transcripts read (see copied_between), by its own clock,
+    and of the times their entries give, with what was taken out of
+    them. Those are the session's to write, in any order: they may make
+    the span longer, never move it off the launcher's own. By them alone
+    where the launcher copied none, of a session run outside the
+    sandbox. None when neither says."""
+    times = [when.timestamp() for when in entry_times(entries)]
+    for of_one in read:
+        times.extend(copied_between(host, of_one.path) or ())
+    return (min(times), max(times)) if times else None
+
+
 def session_events(
     path: Path,
     host: Host,
@@ -246,12 +263,6 @@ def traced_session(
     of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
     subagents = [ReadTranscript.read(host, file) for file in of_subagents]
     theirs = [entry for of_one in subagents for entry in of_one.known]
-    # With what was taken out: when the session ran is not what is left
-    # of it. By the earliest and the latest, the order is the session's.
-    times = [
-        when.timestamp()
-        for when in entry_times([*own.entries, *own.compared.gone, *theirs])
-    ]
     net_lines: list[str] = []
     net_events: list[Event] = []
     # What the launchers noted of the sessions: how the sandbox of each
@@ -259,7 +270,10 @@ def traced_session(
     # in what Claude Code says
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
-    recorded = Recorded.between(host, min(times), max(times)) if times else None
+    span = _when_ran(
+        host, [own, *subagents], [*own.entries, *own.compared.gone, *theirs]
+    )
+    recorded = Recorded.between(host, *span) if span else None
     if recorded is not None:
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in

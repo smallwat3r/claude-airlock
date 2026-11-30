@@ -587,8 +587,12 @@ The name of a destination is what the session looked up or asked for, the
 address is what was reached. Trust the address where the two differ.
 
 A trace looks through these records, and what the launcher noted of the
-session, for the time its transcripts say it ran. When no transcript says
-when, the header says they were `NOT LOOKED AT`.
+session, for the time the launcher copied its transcripts, by its own
+clock, from when it first copied them to when it last did. The times the
+transcripts say they were written can make that longer, never move it: a
+session writes those itself. Of a session the launcher has no copy of,
+run outside the sandbox, for the time its transcripts say alone. When
+nothing says when, the header says they were `NOT LOOKED AT`.
 
 - Connections are numbered in the order they were made in the trace,
   those made to the session among them. The number ties the lines of one
@@ -828,8 +832,11 @@ compares the two. The header says what came of it:
 - The third line is that of a session run outside the sandbox.
 - All of [Besides the calls](#besides-the-calls), who allowed a call and
   what a command changed are the transcript's word too.
+- The copies of a transcript are kept as long as it is there, those of
+  the subagents of a session as long as the session's is: what says it
+  was rewritten does not go while it can be traced.
 - A session that removed its transcript is still listed and traced, from
-  the launcher's copy, for as long as that is kept.
+  the launcher's copy, for 30 days from when the launcher last copied it.
 - The latest session, the one `--trace` shows when none is named, is the
   one whose transcript the launcher added to last, by its own clock: the
   time of a file is the session's to set, ahead as well as back. A
@@ -1488,7 +1495,7 @@ log:
 | `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB, more by what a session logs within 10 seconds |
 | `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule. At most 206 MB for the connections, 104 MB each for the resolver's lookups, the other DNS servers and what is not TCP, 18 MB for what went to the model and as much for the rest, 22 MB for what the model sent back and 11 MB for the sample of what came in from elsewhere: near 0.6 GB for one capture. The latest 100 |
 | `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
-| `transcripts` | The launcher's copy of each transcript | For 30 days, 2 GB a session at most |
+| `transcripts` | The launcher's copy of each transcript, and when it began | As long as the transcript is there, then 30 days. 2 GB a session at most |
 | `net-sessions.jsonl` | A line per recorded session | The latest 1000 |
 | `door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
 | `session-starts.jsonl` | How each session was started, and when it was over | The latest 2000 lines |

@@ -16,7 +16,9 @@ import pytest
 from harness import LauncherTest, prompts_at
 
 from claude_airlock import files
+from claude_airlock.events import labelled
 from claude_airlock.recording import recorder
+from claude_airlock.report import session_trace
 
 
 def call(number: int, when: float, command: str) -> list[dict]:
@@ -624,12 +626,63 @@ class RecorderTest(LauncherTest):
         said = capsys.readouterr().err
         assert "more than the 1 a launcher follows in one session" in said
 
-    def test_old_copies_go(self):
+    def kept_copies(self) -> list[Path]:
+        """The files the launcher keeps of the transcript: its copy, a
+        copy put aside, and what is noted next to them."""
         recorder.catch_up(self.transcript, self.copy)
+        self.rewrite(self.entries[:1])
+        recorder.catch_up(self.transcript, self.copy)
+        recorder.catch_up(self.transcript, self.copy)
+        recorder.Beyond(no_room=True).note(self.copy)
+        kept = sorted(self.copy.parent.glob(f"{self.copy.name}*"))
+        beyond = Path(f"{self.copy}{recorder.BEYOND_SUFFIX}")
+        aside = recorder.put_aside(self.copy)
+        assert aside
+        assert {self.copy, beyond, *aside} <= set(kept)
+        return kept
+
+    def test_the_copies_of_a_transcript_stay_while_it_is_there(self):
+        kept = self.kept_copies()
         long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
-        os.utime(self.copy, (long_ago, long_ago))
+        for file in kept:
+            os.utime(file, (long_ago, long_ago))
+        # What says it was rewritten is never written again
         recorder.let_go_of_old_copies(self.host)
-        assert not self.copy.exists()
+        assert all(file.exists() for file in kept)
+
+    def test_the_copies_of_a_removed_transcript_go_together_when_old(self):
+        kept = self.kept_copies()
+        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        for file in kept[1:]:
+            os.utime(file, (long_ago, long_ago))
+        self.transcript.unlink()
+        # They tell it was removed, as long as the launcher added to any
+        # of them lately
+        recorder.let_go_of_old_copies(self.host)
+        assert all(file.exists() for file in kept)
+        os.utime(kept[0], (long_ago, long_ago))
+        recorder.let_go_of_old_copies(self.host)
+        assert not any(file.exists() for file in kept)
+
+    def test_the_copies_of_another_transcript_are_none_of_its_own(self):
+        recorder.catch_up(self.transcript, self.copy)
+        # Named so that what is put aside of it is named as of this one
+        other = self.write_transcript("0a.jsonl.1.was", prompts_at(self.now + 9))
+        other_copy = self.host_copy(other)
+        recorder.catch_up(other, other_copy)
+        other.write_text("")
+        recorder.catch_up(other, other_copy)
+        assert recorder.put_aside(other_copy)
+        assert recorder.put_aside(self.copy) == []
+        assert recorder.compare(self.host, self.transcript).gone == []
+        # Nor go with them
+        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        for file in self.copy.parent.iterdir():
+            os.utime(file, (long_ago, long_ago))
+        other.unlink()
+        recorder.let_go_of_old_copies(self.host)
+        assert self.copy.exists()
+        assert not recorder.put_aside(other_copy)
 
     def subagent(self, entries: list[dict]) -> Path:
         """Leave the transcript of a subagent of the session, where Claude
@@ -694,7 +747,63 @@ class RecorderTest(LauncherTest):
         recorder.catch_up(theirs, copy)
         recorder.catch_up(self.transcript, self.copy)
         long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
-        os.utime(copy, (long_ago, long_ago))
+        for file in copy.parent.iterdir():
+            os.utime(file, (long_ago, long_ago))
+        recorder.let_go_of_old_copies(self.host)
+        assert copy.exists()
+        # Not while the transcript of their session is there, whose trace
+        # shows what they did, also once theirs is removed
+        theirs.unlink()
+        recorder.let_go_of_old_copies(self.host)
+        assert copy.exists()
+        self.transcript.unlink()
         recorder.let_go_of_old_copies(self.host)
         assert not copy.parent.exists()
         assert self.copy.exists()
+
+    def looked_through(self, transcript: Path) -> tuple[float, float] | None:
+        """The span of time a trace of a transcript looks through what the
+        launcher recorded for, none when it looks through none."""
+        asked: list[tuple[float, float]] = []
+
+        def network(recorded, _verbose):
+            asked.append((recorded.start, recorded.end))
+            return [], []
+
+        with unittest.mock.patch.object(session_trace, "network", network):
+            session_trace.session_events(transcript, self.host, verbose=False)
+        return asked[0] if asked else None
+
+    def test_what_was_recorded_is_looked_for_when_the_launcher_copied(self):
+        # The times its entries give are the session's to write
+        long_ago = 1_000_000_000.0
+        self.rewrite(prompts_at(long_ago, long_ago + 1))
+        assert self.looked_through(self.transcript) == (long_ago, long_ago + 1)
+        started = time.time()
+        recorder.catch_up(self.transcript, self.copy)
+        start, end = self.looked_through(self.transcript) or (0.0, 0.0)
+        assert start == long_ago
+        assert started - 1 <= end <= time.time() + 1
+
+    def test_what_was_recorded_is_looked_for_since_the_copy_began(self):
+        first = time.time() - 3 * 86400
+        with unittest.mock.patch.object(recorder.time, "time", return_value=first):
+            recorder.catch_up(self.transcript, self.copy)
+        # A later session writes times ahead of its own, in the place of
+        # what an earlier one wrote
+        self.rewrite(prompts_at(4e9, 4e9 + 1))
+        recorder.catch_up(self.transcript, self.copy)
+        recorder.catch_up(self.transcript, self.copy)
+        start, end = self.looked_through(self.transcript) or (0.0, 0.0)
+        assert start <= first
+        assert end == 4e9 + 1
+
+    def test_a_copied_transcript_that_says_nowhere_when_it_ran_is_looked_for(self):
+        timeless = self.write_transcript("0b", [{"type": "user", "message": {}}])
+        assert self.looked_through(timeless) is None
+        header, _ = session_trace.session_events(timeless, self.host, False)
+        assert labelled("network", session_trace.NO_TIME) in header
+        recorder.catch_up(timeless, self.host_copy(timeless))
+        assert self.looked_through(timeless)
+        header, _ = session_trace.session_events(timeless, self.host, False)
+        assert labelled("network", session_trace.NO_TIME) not in header

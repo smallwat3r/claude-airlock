@@ -47,11 +47,17 @@ def sandboxed_root(host: Host) -> str:
     return project_roots(host)[-1]
 
 
+def projects_dir(host: Host) -> Path:
+    """Where Claude Code keeps the transcripts of every project, each in
+    a directory of its own, see _transcript_dir."""
+    return Path(host.claude_dir, "projects")
+
+
 def _transcript_dir(host: Host, root: str) -> Path:
     """Where Claude Code keeps the transcripts of the sessions that knew
     the project as root: named after the path, everything but letters and
     digits dashed."""
-    return Path(host.claude_dir, "projects", re.sub(r"[^A-Za-z0-9]", "-", root))
+    return projects_dir(host) / re.sub(r"[^A-Za-z0-9]", "-", root)
 
 
 def subagent_session(path: Path) -> Path | None:
