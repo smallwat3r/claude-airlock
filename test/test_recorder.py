@@ -612,6 +612,28 @@ class RecorderTest(LauncherTest):
         assert self.host_copy(older[3]).read_bytes() == older[3].read_bytes()
         assert 1 < looks <= 3
 
+    def test_one_resumed_once_as_many_are_followed_as_can_be_is_said(self):
+        older = [self.decoy(f"o{number}", 10) for number in range(4)]
+        with (
+            unittest.mock.patch.object(recorder, "MOST_FOLLOWED", 2),
+            unittest.mock.patch.object(recorder, "MOST_CHECKED", 2),
+        ):
+            copier = recorder.Copier(self.host, time.time() + 60)
+            copier.look()
+            # The session has as many followed as can be, of its own
+            for number in range(2):
+                self.decoy(f"n{number}", 10)
+            copier.look()
+            assert not copier.unfollowed
+            # Then resumes one that was there before it, which is still
+            # looked at in its turn
+            with open(older[2], "ab") as resumed:
+                resumed.write(b"x")
+            for _ in range(3):
+                copier.look()
+        assert copier.unfollowed
+        assert not self.host_copy(older[2]).exists()
+
     def test_a_time_ahead_of_the_launcher_s_clock_is_not_taken_for_a_write(self):
         # Set by a session, as far ahead as it likes: taken for a write,
         # its transcripts would be followed by every session after it

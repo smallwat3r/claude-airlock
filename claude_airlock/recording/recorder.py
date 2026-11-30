@@ -33,7 +33,8 @@ at a time, to the transcripts in the order they were first written to
 than MOST_FOLLOWED, nor look at more of the others than MOST_CHECKED at a
 time, nor list them all at every look when that takes long (see
 LISTING_SHARE): a session that makes many does not have the looks come
-far apart.
+far apart. One written to once as many are followed as can be is still
+looked at in its turn, and said when the session is over.
 
 What this does not give: a line a session takes back within the moment
 before it is copied, what is written once a launcher has no room left or
@@ -366,8 +367,9 @@ class Copier:
     _take_in: a look takes as long as the transcripts it looks at, and a
     session can make any number. Nor are they all listed at every look,
     see LISTING_SHARE. One written to once there are as many as are
-    followed is not copied, which is said when the session is over, and
-    they are no longer listed then."""
+    followed is not copied, a new one or one that was there before, which
+    is said when the session is over, and they are no longer listed
+    then."""
 
     def __init__(self, host: Host, since: float) -> None:
         self._host = host
@@ -492,14 +494,14 @@ class Copier:
         are not followed yet, no more are looked at than MOST_CHECKED:
         those that were not there when the session started first, they
         are what was written since, then the others in their turn, a
-        resumed session adds to one of those. Once as many are followed
-        as can be, the new ones alone, until one of them is found to be
-        written to, which is then said (see unfollowed): nothing more is
-        listed then, see look."""
-        full = len(self._written) >= MOST_FOLLOWED
+        resumed session adds to one of those. So too once as many are
+        followed as can be, a session can have them be that many before
+        it resumes one, until one of them is found to be written to,
+        which is then said (see unfollowed): nothing more is listed then,
+        see look."""
         unknown = [path for path in transcripts if path not in self._written]
         new = [path for path in unknown if path not in self._lengths][:MOST_CHECKED]
-        old = [] if full else [path for path in unknown if path in self._lengths]
+        old = [path for path in unknown if path in self._lengths]
         for transcript in filter(self.written_to, [*new, *self._in_turn(old, new)]):
             if len(self._written) >= MOST_FOLLOWED:
                 self.unfollowed = True

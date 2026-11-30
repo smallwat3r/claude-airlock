@@ -881,9 +881,10 @@ What a session can make large is bounded:
   copies made as far apart as it likes. Where listing them all takes
   long, it lists them a tenth of the time at most: those it follows are
   copied as often, one first written to meanwhile is found that much
-  later. One first written to once the limit is reached is not copied,
-  which is said when the session ends, and its trace says the launcher
-  has no copy.
+  later. One written to once the limit is reached, new or resumed, is
+  not copied, which is said when the session ends: the trace of a new
+  one says the launcher has no copy, that of a resumed one compares
+  what it had with the copy of before.
 - A transcript rewritten shorter has its copy put aside and a new one
   started, however often. Past the fifth time, what a copy held is added
   to the last one put aside, up to 512 MB, and what has no room there is
