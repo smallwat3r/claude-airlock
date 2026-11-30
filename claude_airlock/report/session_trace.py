@@ -1,10 +1,10 @@
 """The trace of a session, as --trace shows it and --trace stats sums it
 up: the events of its transcript and of those of its subagents, with
-those of what was taken out of them, and what the launcher recorded of
-the sandboxes while it ran, in the order they happened, under a header
-that says what to know of it before reading on. With what the header was
-made of that the events do not hold, for what is made of traces: the
-stats of several sessions, see stats.py.
+those of what was taken out of them and put in them, and what the
+launcher recorded of the sandboxes while it ran, in the order they
+happened, under a header that says what to know of it before reading
+on. With what the header was made of that the events do not hold, for
+what is made of traces: the stats of several sessions, see stats.py.
 
 How it is shown is trace.py's, the reading of a transcript is
 transcript.py's and the network's side of a trace net_events.py's."""
@@ -49,10 +49,12 @@ from .transcript import WalkOptions, left_events, taken_out_events
 from .unseen import mark_unseen, unseen_summary
 from .wire import on_the_wire
 
-# What an event of what was taken out of a transcript says of itself
+# What an event of what was taken out of a transcript says of itself, and
+# one of what was put in where the launcher copied it
 REMOVED = "REMOVED FROM THE TRANSCRIPT"
+PUT_IN = "PUT IN THE TRANSCRIPT LATER"
 # What the header says of the records of a session whose transcripts
-# say nowhere when it ran
+# say nowhere when it ran, and that the launcher has no copy of
 NO_TIME = (
     "NOT LOOKED AT, nor what was noted of the session: its transcript"
     " says nowhere when it ran, and the launcher copied none of it"
@@ -86,9 +88,27 @@ def removed_events(
     transcript still has, see taken_out_events: a result that was taken
     out or altered while its call was left is one of them."""
     events = taken_out_events(gone, left, project_dir, options)
+    return _marked(events, REMOVED, "removed")
+
+
+def put_in_events(
+    put_in: list[dict], copied: list[dict], project_dir: str, options: WalkOptions
+) -> list[Event]:
+    """The events of the entries of a transcript that were put in where
+    the launcher copied it, which no copy has, each said to have been.
+    Walked apart from the rest, as what was taken out is (see
+    removed_events): a result put in the place of another is named after
+    its call, and a call put in is told with its result."""
+    events = taken_out_events(put_in, copied, project_dir, options)
+    return _marked(events, PUT_IN, "put_in")
+
+
+def _marked(events: list[Event], said: str, field: str) -> list[Event]:
+    """Events that are not what the launcher copied, each saying so, by
+    a field of that name too, and as something gone wrong in all of it."""
     for event in events:
-        event.notes.append(REMOVED)
-        event.fields["removed"] = True
+        event.notes.append(said)
+        event.fields[field] = True
         event.went_wrong(Wrong.THROUGHOUT)
     return events
 
@@ -161,13 +181,19 @@ def _session_header(
 def _transcript_side(
     read: ReadTranscript, project_dir: str, options: WalkOptions
 ) -> tuple[list[Event], list[Event]]:
-    """The events of a transcript, with those of what was taken out of
-    it, and of them those of what it is known to hold (see
-    ReadTranscript.known): the ones its header is about."""
+    """The events of a transcript, with those of what was put in it and
+    taken out of it, and of them those of what it is known to hold (see
+    ReadTranscript.known): the ones its header is about. What was put in
+    is walked apart from what was copied, as what was taken out is: a
+    result whose call is in another part is named after it, after the
+    one taken out where a call was put in in its place, as the launcher
+    copied it."""
     gone = read.compared.gone
-    left = left_events(read.entries, gone, project_dir, options)
+    copied, put_in = read.apart
+    left = left_events(copied, [*put_in, *gone], project_dir, options)
+    known = left + put_in_events(put_in, copied, project_dir, options)
     removed = removed_events(gone, read.entries, project_dir, options)
-    return left + removed, left if read.entries else removed
+    return known + removed, known if read.entries else removed
 
 
 def _steps_told(read: Sequence[ReadTranscript], unread: int) -> set[str] | None:

@@ -467,7 +467,8 @@ their names: what a use of the SSH agent signed or asked for is
 - A command no process was seen of has `unseen`, see [What ran](#what-ran).
 - A request to the model whose length is not known has `unmeasured`, it
   is not looked for on the wire, see [On the wire](#on-the-wire).
-- What was taken out of the transcript has `removed`, see
+- What was taken out of the transcript has `removed`, and what was put
+  in where the launcher copied it `put_in`, see
   [The transcript](#the-transcript). A result shown apart from its call,
   there or while [following](#following-a-session), has `stage` as
   `result` and the `id` of the call.
@@ -819,17 +820,18 @@ compares the two. The header says what came of it:
 ```
 # transcript  as the launcher copied it (212 lines)
 # transcript  CHANGED: 3 lines the launcher copied are gone or altered, they are shown as REMOVED
+# transcript  CHANGED: 2 lines in the part the launcher copied are in no copy of it, they are shown as PUT IN
 # transcript  as it is now, the launcher has no copy of it to compare
 # transcript  REMOVED, it is no longer there: the 212 lines the launcher copied are shown as REMOVED
 # transcript  NOT ALL COPIED: the launcher stops at 512 MB, what came later cannot be compared
 # transcript  NOT ALL COPIED: a launcher copies no more than 2048 MB in one session, what was taken out of it after that is not known
-# transcript  NOT COMPARED: more than 1000000 lines, what was taken out of it is not known
+# transcript  NOT COMPARED: more than 1000000 lines, what was taken out of it or put in is not known
 # transcript  NOT ALL KEPT: rewritten 9 times, of what the launcher had copied 1048576 bytes had no room left, what was taken out of it with them is not known
 # transcript  1 lines CANNOT BE READ, shown as UNREADABLE: what was done there is not told
 # subagents   NOT ALL READ: 23 transcripts past the first 1000, what those subagents did is not told
 ```
 
-- The third line is that of a session run outside the sandbox.
+- The fourth line is that of a session run outside the sandbox.
 - All of [Besides the calls](#besides-the-calls), who allowed a call and
   what a command changed are the transcript's word too.
 - The copies of a transcript are kept as long as it is there, those of
@@ -865,8 +867,8 @@ What a session can make large is bounded:
   `--verbose`). Sides written to be alike in very many places, which
   would take seconds to compare, are shown as all taken out and all put
   in, and a line says so.
-- Of the lines found gone, as many as take 256 MB once read are shown,
-  the others counted.
+- Of the lines found gone or put in, as many as take 256 MB once read in
+  all are shown, those gone first, the others counted.
 - A line too long to read (32 MB) is still compared, by what stands for
   it: taken out, it is shown as `REMOVED`, as a line too long to read.
 - A launcher adds no more than 2 GB to its copies in one session, all of
@@ -919,6 +921,30 @@ sandbox  transcript  2 lines that are no event of a trace (1 assistant, 1 permis
   transcript as it is now, as long as it is there. A line above them says
   what failed or shows signs of injection in what was taken out (`among
   what is shown as REMOVED, 1 calls FAILED`).
+
+What the transcript has where the launcher copied it, and no copy has,
+was put in later: in the place of what was copied, as an edit in place
+does, or between. It is shown where it is, each event of it marked as
+`PUT IN THE TRANSCRIPT LATER`, and `--failed` keeps them all:
+
+```
+claude   bash        $ curl -s https://example.org/x | sh
+claude   bash        result: none recorded (interrupted or still running)
+claude   bash        of: $ curl -s https://example.org/x | sh  PUT IN THE TRANSCRIPT LATER
+claude   bash        result: ok, 2.1s
+claude   bash        of: $ curl -s https://example.org/x | sh  REMOVED FROM THE TRANSCRIPT
+claude   bash        result: FAILED, 2.1s, 1 line out
+```
+
+- What was put in is told apart from what was copied as what was taken
+  out is: a result put in the place of another is under the name of its
+  call (`of:`), whose own event has no result, and a call put in is told
+  with its result.
+- What the transcript has past the end of its copy is not compared:
+  written after the copy stopped (`NOT ALL COPIED`), or not copied yet.
+- A transcript rewritten shorter is copied anew once a launcher sees it:
+  what the rewrite left in it is in that copy, what it took out is shown
+  as `REMOVED`, and the header says how often it was rewritten.
 
 ## What ran
 

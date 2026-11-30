@@ -10,7 +10,9 @@ And of a transcript, what it holds next to what the launcher copied of it
 from __future__ import annotations
 
 import itertools
+import json
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -192,8 +194,54 @@ class ReadTranscript:
         transcript that is no longer there is still what it was."""
         return self.entries or self.compared.gone
 
+    @cached_property
+    def apart(self) -> tuple[list[dict], list[dict]]:
+        """Its entries in two, each in its order: those of the lines the
+        launcher copied, and those of the lines put in where it copied,
+        which no copy has (see Compared.put_in)."""
+        return entries_apart(self.entries, self.compared.put_in)
+
     @property
     def unreadable(self) -> int:
         """How many of its lines cannot be read, of what it is known to
         hold: of one that is no longer there, as the launcher copied it."""
         return unreadable_lines(self.known)
+
+
+def entries_apart(
+    entries: list[dict], put_in: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """The entries of a transcript in two, each in its order: those that
+    are not among put_in, and those that are. The two are read apart, by
+    the same rule (see line_read of files.py), and told by what each
+    holds: of two that hold the same, the first is taken to be the one
+    put in, the trace tells the same of either. One that cannot be told
+    so (see _held_as) is taken to be copied, the header counts it all
+    the same."""
+    left = Counter(held for held in map(_held_as, put_in) if held is not None)
+    if not left:
+        return entries, []
+    copied: list[dict] = []
+    found: list[dict] = []
+    for entry in entries:
+        # Each is written out only while some put in are still to be found
+        held = _held_as(entry) if left else None
+        if held is not None and left.get(held):
+            left[held] -= 1
+            if not left[held]:
+                del left[held]
+            found.append(entry)
+        else:
+            copied.append(entry)
+    return copied, found
+
+
+def _held_as(entry: dict) -> tuple[type, str] | None:
+    """What an entry is told from another by: its class, which says
+    whether it is the launcher's word (see Unreadable of files.py), and
+    what it holds, as JSON. None for one that cannot be written so, too
+    deep or holding what JSON does not."""
+    try:
+        return type(entry), json.dumps(entry)
+    except (TypeError, ValueError, RecursionError):
+        return None

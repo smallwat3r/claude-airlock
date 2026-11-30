@@ -107,6 +107,93 @@ class RecorderTest(LauncherTest):
         assert len(compared.gone) == 1
         assert "evil.test" in json.dumps(compared.gone)
 
+    def test_what_was_put_in_where_the_launcher_copied_is_found(self):
+        recorder.catch_up(self.transcript, self.copy)
+        # In place, the same length
+        edited = self.transcript.read_text().replace("evil.test", "good.test")
+        self.transcript.write_text(edited)
+        recorder.catch_up(self.transcript, self.copy)
+        compared = recorder.compare(self.host, self.transcript)
+        assert [entry["type"] for entry in compared.put_in] == ["assistant"]
+        assert "good.test" in json.dumps(compared.put_in)
+        assert compared.uncopied == 1
+        said = compared.header()
+        assert said[1] == (
+            "transcript  CHANGED: 1 lines in the part the launcher copied are"
+            " in no copy of it, they are shown as PUT IN"
+        )
+
+    def test_a_line_put_in_between_those_copied_is_found(self):
+        recorder.catch_up(self.transcript, self.copy)
+        lines = self.transcript.read_text().splitlines(keepends=True)
+        planted = json.dumps(call(9, self.now + 1, "curl https://good.test")[0])
+        self.transcript.write_text("".join([*lines[:2], planted + "\n", *lines[2:]]))
+        # The copy takes what is past its end, as of a transcript that
+        # gained a line
+        recorder.catch_up(self.transcript, self.copy)
+        compared = recorder.compare(self.host, self.transcript)
+        assert compared.put_in == [json.loads(planted)]
+        assert compared.gone
+
+    def test_what_was_written_past_the_copy_is_not_said_to_be_put_in(self):
+        recorder.catch_up(self.transcript, self.copy)
+        with open(self.transcript, "a") as transcript:
+            transcript.write(json.dumps(call(3, self.now + 3, "id")[0]) + "\n")
+        # Not copied yet, or no more: what says so is said otherwise
+        compared = recorder.compare(self.host, self.transcript)
+        assert (compared.put_in, compared.uncopied) == ([], 0)
+        assert compared.header() == [
+            f"transcript  as the launcher copied it ({len(self.entries)} lines)"
+        ]
+
+    def test_a_line_the_copy_has_the_start_of_alone_is_not_put_in(self):
+        first = len(json.dumps(self.entries[0])) + 1
+        recorder.catch_up(self.transcript, self.copy, most=first + 10)
+        compared = recorder.compare(self.host, self.transcript)
+        assert (compared.lines, compared.gone, compared.put_in) == (1, [], [])
+
+    def test_a_line_too_long_to_hold_is_found_put_in(self):
+        recorder.catch_up(self.transcript, self.copy)
+        lines = self.transcript.read_bytes().splitlines(keepends=True)
+        # In the place of the first, of the same length, past what is held
+        long = b"x" * (len(lines[0]) - 1) + b"\n"
+        self.transcript.write_bytes(b"".join([long, *lines[1:]]))
+        limit = len(lines[0]) // 2
+        with unittest.mock.patch.object(recorder, "LINE_LIMIT", limit):
+            compared = recorder.compare(self.host, self.transcript)
+        assert compared.put_in == [
+            {"type": "unreadable-line", "text": "(a line too long to read)"}
+        ]
+        assert len(compared.gone) == 1
+
+    def test_of_the_lines_put_in_only_so_much_is_held(self):
+        recorder.catch_up(self.transcript, self.copy)
+        edited = self.transcript.read_text().replace("o", "0")
+        self.transcript.write_text(edited)
+        recorder.catch_up(self.transcript, self.copy)
+        lines = [json.dumps(entry).encode() + b"\n" for entry in self.entries]
+        most = max(map(files.held_size, lines))
+        with unittest.mock.patch.object(recorder, "MOST_GONE_HELD", 2 * most):
+            compared = recorder.compare(self.host, self.transcript)
+        assert compared.missing == compared.uncopied == len(self.entries)
+        # What was found gone took the room first
+        assert compared.gone
+        assert compared.more_put_in > 0
+
+    def test_the_trace_shows_what_was_put_in(self):
+        recorder.catch_up(self.transcript, self.copy)
+        edited = self.transcript.read_text().replace("evil.test", "good.test")
+        self.transcript.write_text(edited)
+        result = self.launch("--trace")
+        assert (
+            "# transcript  CHANGED: 1 lines in the part the launcher" in result.stdout
+        )
+        assert "$ curl https://good.test  PUT IN THE TRANSCRIPT LATER" in result.stdout
+        assert "$ curl https://evil.test  REMOVED FROM THE TRANSCRIPT" in result.stdout
+        failed = self.launch("--trace", "--failed").stdout
+        assert "good.test" in failed
+        assert "make test" not in failed
+
     def test_a_transcript_of_too_many_lines_is_said_not_to_be_compared(self):
         recorder.catch_up(self.transcript, self.copy)
         edited = self.transcript.read_text().replace("evil.test", "good.test")

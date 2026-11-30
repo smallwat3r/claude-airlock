@@ -178,6 +178,19 @@ class TallyTest:
             "bytes_in": 14,
         }
 
+    def test_a_command_put_in_a_transcript_later_is_not_counted(self):
+        # The transcript's as the launcher copied it: a command put in
+        # where it was copied is flagged, not counted as one that ran
+        summed = stats.Stats("proj")
+        fields = {"tool": "Bash", "input": {"command": "make all"}}
+        for more in ({}, {"put_in": True}, {"removed": True}):
+            event = Event(1.0, Who.CLAUDE, "Bash", ["bash"], {**fields, **more})
+            event.call = True
+            summed._add_command(event)
+        assert dict(summed.commands.counts) == {"make": {"calls": 1, "failed": 0}}
+        put_in = Event(1.0, Who.CLAUDE, "Bash", ["bash"], {**fields, "put_in": True})
+        assert stats._marked([put_in, put_in], "put_in") == 2
+
     def test_uses_of_a_door_not_recorded_one_by_one_count_as_many(self):
         network = stats.Network()
         said = {"t": 1.0, "door": "ssh-agent"}

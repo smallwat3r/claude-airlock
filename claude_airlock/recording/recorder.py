@@ -7,7 +7,10 @@ copies what the project's transcripts gain to its state directory, which is
 not mounted into any session, a moment after it is written. Those of the
 subagents too, what a subagent ran is in a transcript of its own. --trace reads
 the transcript, and says what the copy has that the transcript no longer
-does.
+does, and what the transcript has where it was copied that the copy never
+did. The copies of a transcript are kept as long as it is there, and when
+the launcher copied it, by its own clock, is what --trace looks through
+its records for.
 
 A copy is the transcript's bytes from its first one on, so how long the
 copy is says where to go on, whichever launcher does: a transcript is
@@ -121,9 +124,9 @@ MOST_CHECKED = 2000
 # followed as can be, nothing more is taken in then.
 LISTING_SHARE = 10
 # A transcript of more different lines than this is not compared with its
-# copies, and of the lines found gone no more is held than this, as the
-# entries they are once read (see held_size): both are a session's to
-# make large
+# copies, and of the lines found gone or put in no more is held than this,
+# all of them together, as the entries they are once read (see
+# held_size): both are a session's to make large
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
 # The copies of a transcript that is no longer there go this many days
@@ -678,27 +681,41 @@ def transcripts_copied(host: Host) -> Iterator[Copier]:
             )
 
 
-def _lines_of(path: Path) -> Iterator[tuple[bytes, bytes | None]]:
+def _lines_of(
+    path: Path, end: int | None = None
+) -> Iterator[tuple[bytes, bytes | None]]:
     """The whole lines of a transcript or of a copy, one at a time, each
     as what stands for it and the line itself, none for a file that
-    cannot be read. A last line without its end is still being written,
-    or was when the copy was made. Of a line too long to be held there is
-    what stands for it alone, see digested_lines: it is compared like any
-    other, by that."""
+    cannot be read: those that end within its first end bytes when told
+    so. A last line without its end is still being written, or was when
+    the copy was made. Of a line too long to be held there is what stands
+    for it alone, see digested_lines: it is compared like any other, by
+    that."""
     file = open_plain(path)
     if file is None:
         return
     with file:
-        yield from digested_lines(file, LINE_LIMIT)
+        if end is None:
+            yield from digested_lines(file, LINE_LIMIT)
+            return
+        # Where each line ends, by its length: asked of the file only for
+        # one that is not held, too long or with a hole that was not read
+        ends = 0
+        for digest, line in digested_lines(file, LINE_LIMIT):
+            ends = file.tell() if line is None else ends + len(line)
+            if ends > end:
+                return
+            yield digest, line
 
 
-def line_digests(path: Path, most: int) -> set[bytes] | None:
-    """What stands for each line of a transcript, none for one of more
-    than so many different lines: they are not all held to be compared
-    with, a transcript can be made of lines of a byte each."""
-    digests: set[bytes] = set()
+def line_digests(path: Path, most: int) -> dict[bytes, bool] | None:
+    """What stands for each line of a transcript, each with whether a
+    copy has that line too, not yet. None for one of more than so many
+    different lines: they are not all held to be compared with, a
+    transcript can be made of lines of a byte each."""
+    digests: dict[bytes, bool] = {}
     for digest, _ in _lines_of(path):
-        digests.add(digest)
+        digests[digest] = False
         if len(digests) > most:
             return None
     return digests
@@ -823,8 +840,15 @@ class Compared:
     # How many more lines are gone than the entries of gone, which holds
     # no more than MOST_GONE_HELD of them
     more_gone: int = 0
+    # The entries of the lines the transcript has, where its copy holds
+    # what it had, that no copy has: put in later, in the place of what
+    # was copied or between, in the order they are in it
+    put_in: list[dict] = field(default_factory=list)
+    # How many more lines were put in than the entries of put_in, which
+    # holds no more than MOST_GONE_HELD leaves of them after gone
+    more_put_in: int = 0
     # Whether the transcript has more lines than are compared: what was
-    # taken out of it is then not known
+    # taken out of it or put in is then not known
     uncompared: bool = False
     # How many bytes of what the copies held when it was rewritten could
     # not be kept, see Beyond: what was taken out among them is not known
@@ -839,6 +863,12 @@ class Compared:
         """How many lines the copies have that the transcript no longer
         does."""
         return len(self.gone) + self.more_gone
+
+    @property
+    def uncopied(self) -> int:
+        """How many lines the transcript has that no copy has, where its
+        copy holds what it had."""
+        return len(self.put_in) + self.more_put_in
 
     def header(self, subagents: int = 0) -> list[str]:
         """The line of a trace that says how far its transcript is to be
@@ -865,7 +895,7 @@ class Compared:
         if self.uncompared:
             limit.append(
                 f"{name}NOT COMPARED: more than {MOST_COMPARED} lines, what was"
-                f" taken out of {it} is not known"
+                f" taken out of {it} or put in is not known"
             )
         if self.dropped:
             limit.append(
@@ -876,34 +906,75 @@ class Compared:
         if self.removed and not subagents:
             said = f"the {self.lines} lines the launcher copied are shown as REMOVED"
             return [f"{name}REMOVED, it is no longer there: {said}", *limit]
-        if not self.gone and not self.rewritten:
+        changed = self._changed(name, it)
+        if not changed:
             said = f"{name}as the launcher copied {it} ({self.lines} lines)"
             return limit or [said]
-        said = f"{self.missing} lines the launcher copied are gone or altered"
-        if self.rewritten:
-            said += f", rewritten {self.rewritten} times"
-        return [f"{name}CHANGED: {said}, they are shown as REMOVED", *limit]
+        return [*changed, *limit]
+
+    def _changed(self, name: str, it: str) -> list[str]:
+        """The lines of the header that say what the copies have that the
+        transcript no longer does, and what it has that they never did,
+        none when it is as they are."""
+        changed = []
+        if self.missing or self.rewritten:
+            said = f"{self.missing} lines the launcher copied are gone or altered"
+            if self.rewritten:
+                said += f", rewritten {self.rewritten} times"
+            changed.append(f"{name}CHANGED: {said}, they are shown as REMOVED")
+        if self.uncopied:
+            changed.append(
+                f"{name}CHANGED: {self.uncopied} lines in the part the launcher"
+                f" copied are in no copy of {it}, they are shown as PUT IN"
+            )
+        return changed
 
     def with_(self, other: Compared) -> Compared:
-        """The two as one: copied when both are, and what either lost."""
+        """The two as one: copied when both are, and what either lost or
+        had put in."""
         return Compared(
-            self.copied and other.copied,
-            self.lines + other.lines,
-            self.gone + other.gone,
-            self.rewritten + other.rewritten,
-            self.removed or other.removed,
-            self.cut_short or other.cut_short,
-            self.more_gone + other.more_gone,
-            self.uncompared or other.uncompared,
-            self.dropped + other.dropped,
-            self.no_room or other.no_room,
+            copied=self.copied and other.copied,
+            lines=self.lines + other.lines,
+            gone=self.gone + other.gone,
+            rewritten=self.rewritten + other.rewritten,
+            removed=self.removed or other.removed,
+            cut_short=self.cut_short or other.cut_short,
+            more_gone=self.more_gone + other.more_gone,
+            put_in=self.put_in + other.put_in,
+            more_put_in=self.more_put_in + other.more_put_in,
+            uncompared=self.uncompared or other.uncompared,
+            dropped=self.dropped + other.dropped,
+            no_room=self.no_room or other.no_room,
         )
+
+
+@dataclass
+class _Room:
+    """How much more the entries of the lines found gone or put in may
+    take once read, see MOST_GONE_HELD."""
+
+    left: int
+
+    def held(self, line: bytes | None) -> tuple[dict | None, bool]:
+        """A line as the entry it holds, and whether there was room for
+        it, which an entry then takes: what it takes once read, a line of
+        small values takes dozens of times its length. One that holds no
+        entry is one too, as that, and so is one too long to be read (see
+        line_read). An empty line is none."""
+        entry, size = line_read(line)
+        if size > self.left:
+            return None, False
+        if entry:
+            self.left -= size
+        return entry, True
 
 
 def compare(host: Host, transcript: Path) -> Compared:
     """What the launcher's copies of a transcript have that it no longer
-    does, line by line: a session that edits its transcript can do so in
-    place, without making it shorter."""
+    does, line by line, and what it has that they never did where its
+    copy holds what it had: a session that edits its transcript can do
+    so in place, without making it shorter, and can put a line in among
+    those that were copied."""
     copy = copy_path(host, transcript)
     copies = [*put_aside(copy), copy]
     beyond = Beyond.of(copy)
@@ -920,29 +991,69 @@ def compare(host: Host, transcript: Path) -> Compared:
         return found
     found.copied = True
     # Neither side is held whole: the copies are read a line at a time,
-    # against what stands for each line of the transcript
+    # against what stands for each line of the transcript, then the
+    # transcript against what of it the copies were found to have
     current = line_digests(transcript, MOST_COMPARED)
-    seen: set[bytes] = set()
-    held = 0
-    for digest, line in itertools.chain([first], copied):
-        found.lines += 1
-        if current is None or digest in current or digest in seen:
-            continue
-        if len(seen) < MOST_COMPARED:
-            seen.add(digest)
-        # What it takes once read, as an entry: a line of small values
-        # takes dozens of times its length. One that holds no entry is
-        # said to be gone too, as that, and so is one too long to be read
-        entry, size = line_read(line)
-        if held + size > MOST_GONE_HELD:
-            found.more_gone += 1
-            continue
-        if entry:
-            held += size
-            found.gone.append(entry)
+    room = _Room(MOST_GONE_HELD)
+    _find_gone(found, itertools.chain([first], copied), current, room)
+    if current is not None:
+        _find_put_in(found, transcript, current, length(copy) or 0, room)
     found.uncompared = current is None
     found.removed = not _plain_file(transcript)
     found.cut_short = (length(copy) or 0) >= MOST_COPIED and (
         length(transcript) or 0
     ) > (length(copy) or 0)
     return found
+
+
+def _find_gone(
+    found: Compared,
+    copied: Iterable[tuple[bytes, bytes | None]],
+    current: dict[bytes, bool] | None,
+    room: _Room,
+) -> None:
+    """Count the lines of the copies, and add to what was found the
+    entries of those the transcript no longer has (current, none when it
+    is not compared), each once, as far as there is room. Of those it
+    still has, note that a copy has them."""
+    seen: set[bytes] = set()
+    for digest, line in copied:
+        found.lines += 1
+        if current is None or digest in seen:
+            continue
+        if digest in current:
+            current[digest] = True
+            continue
+        if len(seen) < MOST_COMPARED:
+            seen.add(digest)
+        entry, held = room.held(line)
+        if not held:
+            found.more_gone += 1
+        elif entry:
+            found.gone.append(entry)
+
+
+def _find_put_in(
+    found: Compared,
+    transcript: Path,
+    current: dict[bytes, bool],
+    covered: int,
+    room: _Room,
+) -> None:
+    """Add to what was found the entries of the lines of a transcript
+    that no copy has (see current), of those within its first so many
+    bytes (covered), as far as there is room: its copy holds what it had
+    there. What it has past those was written after the copy stopped,
+    which is said otherwise (see Beyond and cut_short), or is still to be
+    copied. Not read again when a copy has every line it has."""
+    if all(current.values()):
+        return
+    for digest, line in _lines_of(transcript, covered):
+        # One it did not have when it was first read is none of those
+        if current.get(digest, True):
+            continue
+        entry, held = room.held(line)
+        if not held:
+            found.more_put_in += 1
+        elif entry:
+            found.put_in.append(entry)

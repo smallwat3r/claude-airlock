@@ -44,6 +44,7 @@ FLAGS_SAID: dict[str, Callable[[int], str]] = {
     "secrets_calls": lambda count: f"{count} calls on a FILE OF SECRETS",
     "outside_project": lambda count: f"{count} files written {OUTSIDE_FLAG.strip()}",
     "removed": lambda count: f"{count} entries REMOVED FROM A TRANSCRIPT",
+    "put_in": lambda count: f"{count} entries PUT IN A TRANSCRIPT LATER",
 }
 
 

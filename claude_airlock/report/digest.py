@@ -306,13 +306,19 @@ def _added_since(read: ReadTranscript, length: int) -> list[dict]:
 def _compared_lines(named: str, compared: Compared) -> list[str]:
     """What a transcript compared with the launcher's copy of it says, see
     Compared: that lines the launcher copied are gone or altered, that it
-    was not all copied, or is too long to compare, and that it was
-    rewritten more often than the launcher keeps all it had copied."""
+    has lines where it was copied that no copy has, that it was not all
+    copied, or is too long to compare, and that it was rewritten more
+    often than the launcher keeps all it had copied."""
     lines = []
-    if compared.gone or compared.rewritten:
+    if compared.missing or compared.rewritten:
         lines.append(
             f"{named} was changed:"
             f" {compared.missing} lines the launcher copied are gone or altered"
+        )
+    if compared.uncopied:
+        lines.append(
+            f"{named} was changed: {compared.uncopied} lines were put in where"
+            " the launcher copied it"
         )
     if compared.cut_short:
         lines.append(f"{named} was not all copied, it is past the launcher's limit")

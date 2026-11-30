@@ -25,6 +25,7 @@ from packets import (
 )
 
 from claude_airlock import files, projects
+from claude_airlock.recording.recorder import Compared
 from claude_airlock.recording.secrets import session_secrets
 from claude_airlock.report import digest
 from claude_airlock.settings import CONTAINER_HOME, Settings
@@ -345,6 +346,19 @@ class DigestTest(LauncherTest):
             "  the transcript of 0abcdef0 was changed: 2 lines the launcher copied"
             in said
         )
+
+    def test_lines_put_in_where_the_launcher_copied_are_said(self):
+        put_in = Compared(
+            copied=True, lines=3, put_in=[{"type": "user"}], more_put_in=1
+        )
+        assert digest._compared_lines("x", put_in) == [
+            "x was changed: 2 lines were put in where the launcher copied it"
+        ]
+        # And all that are gone, those past what is held too
+        gone = Compared(copied=True, lines=3, more_gone=4)
+        assert digest._compared_lines("x", gone) == [
+            "x was changed: 4 lines the launcher copied are gone or altered"
+        ]
 
     def test_nothing_is_said_without_a_record(self):
         assert HEADING not in self.launch().stderr

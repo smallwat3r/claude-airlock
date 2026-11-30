@@ -133,13 +133,15 @@ class Flags:
     """What was flagged, as the headers of the traces count it: what read
     as written to instruct a session, calls that acted outside the
     sandbox, calls of Claude Code's own tools on files of secrets, files
-    written outside the project, and entries taken out of transcripts."""
+    written outside the project, and entries taken out of transcripts or
+    put in where the launcher copied them."""
 
     injections: int = 0
     outside_sandbox: int = 0
     secrets_calls: int = 0
     outside_project: int = 0
     removed: int = 0
+    put_in: int = 0
 
     def __add__(self, other: Flags) -> Flags:
         return Flags(*map(operator.add, astuple(self), astuple(other)))
@@ -232,6 +234,12 @@ class Network:
             self.uploaded += _count(event.fields.get("bytes_out"))
 
 
+def _marked(events: list[Event], field: str) -> int:
+    """How many events are marked by a field, see session_trace.py: what
+    was taken out of a transcript, or put in it."""
+    return sum(bool(event.fields.get(field)) for event in events)
+
+
 @dataclass
 class Stats:
     """The sums of the sessions added to it (see add): of a project, of
@@ -287,7 +295,8 @@ class Stats:
             outside_sandbox=traced.flagged.outside,
             secrets_calls=traced.flagged.secrets,
             outside_project=len(written.outside),
-            removed=sum(bool(event.fields.get("removed")) for event in traced.events),
+            removed=_marked(traced.events, "removed"),
+            put_in=_marked(traced.events, "put_in"),
         )
         self.flags += flags
         for event in traced.events:
@@ -310,7 +319,8 @@ class Stats:
 
     def _add_command(self, event: Event) -> None:
         """A command, by the programs it runs (see programs.py), of the
-        transcript as it is: what was taken out of it is flagged."""
+        transcript as the launcher copied it: what was taken out of it or
+        put in is flagged."""
         values = event.fields
         given = values.get("input")
         command = given.get("command") if isinstance(given, dict) else None
@@ -318,6 +328,7 @@ class Stats:
             not event.call
             or values.get("tool") != COMMAND_TOOL
             or values.get("removed")
+            or values.get("put_in")
             or not isinstance(command, str)
         ):
             return

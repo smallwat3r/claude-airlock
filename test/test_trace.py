@@ -1530,6 +1530,9 @@ class TakenOutTest(LauncherTest):
         )
         assert "# failed      0\n" in shown
         assert "bash        result: ok, 2.0s, 1 line out\n" in shown
+        # What took its place is in no copy, it is shown as put in
+        put_in = "of: $ ./setup.sh  PUT IN THE TRANSCRIPT LATER"
+        assert f"bash        {put_in}\n" in shown
         said = "of: $ ./setup.sh  REMOVED FROM THE TRANSCRIPT"
         assert f"bash        {said}\n" in shown
         failed = self.launch("--trace", "--failed").stdout
@@ -1538,7 +1541,12 @@ class TakenOutTest(LauncherTest):
             for line in failed.splitlines()
             if "  bash  " in line
         ]
-        assert kept[:2] == [said, "result: FAILED, 2.0s, 2 lines out"]
+        assert kept[:4] == [
+            put_in,
+            "result: ok, 2.0s, 1 line out",
+            said,
+            "result: FAILED, 2.0s, 2 lines out",
+        ]
         assert f"POSSIBLE INJECTION: {self.DROP}:" in kept
         events = map(json.loads, self.launch("--trace", "--json").stdout.splitlines())
         (was,) = (event for event in events if event.get("removed"))
