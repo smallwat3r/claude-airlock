@@ -9,6 +9,7 @@ import io
 import sys
 import unittest.mock
 
+import pyte
 import pytest
 from chat_harness import written
 from harness import LauncherTest
@@ -510,6 +511,38 @@ class ConsoleTest(LauncherTest):
         assert back("> ", "abc", "abc", 10) == ""
         assert back("head\n> ", "x" * 8, "x" * 8, 10) == " \r"
         assert back("> ", "one\ntwo", "on", 10) == "\x1b[1A\r\x1b[4C"
+
+    def test_a_typed_row_to_the_edge_leaves_the_line_above_the_prompt(self):
+        # Readline and editline write a row that ends at the edge with a
+        # row of its own before its line break: written again without
+        # it, the next erase would take the line above with it, the
+        # call a question asks about
+        typed = "x" * 8 + "\nab"
+        assert screens.as_written("> ", typed, 10) == "x" * 8 + " \r\nab"
+        assert screens.as_written("> ", "x" * 7 + "\nab", 10) == "x" * 7 + "\nab"
+        assert screens.as_written("> ", "x\n" + "y" * 10 + "\n", 10) == (
+            "x\n" + "y" * 10 + " \r\n"
+        )
+        # The colours of a prompt take no column, the last of its rows
+        # is the one typed after
+        assert screens.as_written("\x1b[1mhead\x1b[0m\n> ", typed, 10).count(" \r") == 1
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, columns=lambda: 10)
+        screen._redrawn, screen._reading, screen._shown = True, "> ", "> "
+        screen._editline = False
+        with (
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as buffer,
+            unittest.mock.patch.object(console, "_point", lambda: len(typed)),
+        ):
+            buffer.return_value = typed
+            screen.write(["one"])
+            screen.write(["two"])
+        terminal = pyte.Screen(10, 8)
+        terminal.set_mode(pyte.modes.LNM)
+        # The call, then the line as readline wrote it
+        pyte.Stream(terminal).feed("call\n> " + "x" * 8 + " \r\nab" + out.getvalue())
+        rows = [row.rstrip() for row in terminal.display]
+        assert rows[:6] == ["call", "one", "two", "> xxxxxxxx", "", "ab"]
 
     def test_an_entered_line_is_written_again_in_its_style(self):
         out = io.StringIO()

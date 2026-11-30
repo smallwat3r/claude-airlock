@@ -72,6 +72,7 @@ from ..report.layout import Layout, Shown, Styled, painted, prefixed
 from .screen import (
     SGR,
     Prompt,
+    as_written,
     cursor_back,
     erased,
     first_row,
@@ -554,7 +555,7 @@ class Console:
         _set_up: as many times as it is pressed."""
         while True:
             above, shown, begun = self._prompt_set(prompt, headed)
-            given = self._given(above, shown) + shown_typed(begun)
+            given = self._given(above, shown, begun)
             typed = self._typed(given if self._redrawn else "")
             if not (self._editline and self._redrawn):
                 return typed
@@ -589,8 +590,9 @@ class Console:
                     self._begun, self._filled = self._filled, ""
                     if self._editline:
                         # The head is written here, and editline given
-                        # the prompt alone, see _given
-                        self._say(above)
+                        # the prompt alone, see _given. So are the rows
+                        # of the start before its last, with the prompt
+                        self._say(above + self._begun_rows(shown))
                 elif not self._held or self._asked is not None:
                     self._shown = above
                     self._say(above + shown)
@@ -617,18 +619,36 @@ class Console:
             self._filled = line + "\n"
         return None
 
-    def _given(self, above: str, shown: str) -> str:
-        """The prompt readline is given to write: it counts the columns
-        of one, and takes an escape of colour for none only when told
-        so, a question can be in colour. With the head above it, which
-        GNU readline writes once and leaves alone. Not for editline,
-        which has the head written for it, see _line: it writes an
-        escape with the character after it, and before a line break it
-        writes neither, so a head in colour would share a row with the
-        prompt. And it counts the rows of a prompt as one, and breaks
-        the last where all of them together are as wide as the
-        terminal."""
-        return uncounted(shown if self._editline else above + shown)
+    def _given(self, above: str, shown: str, begun: str) -> str:
+        """The prompt readline is given to write, with what the line
+        starts with that it does not have (see _line): it counts the
+        columns of one, and takes an escape of colour for none only when
+        told so, a question can be in colour. With the head above it,
+        which GNU readline writes once and leaves alone. Not for
+        editline, which has the head written for it, see _line: it
+        writes an escape with the character after it, and before a line
+        break it writes neither, so a head in colour would share a row
+        with the prompt. And it counts the rows of a prompt as one, and
+        breaks the last where all of them together are as wide as the
+        terminal: of a start of several rows it is given the last, the
+        others are written for it with the prompt, see _begun_rows."""
+        typed = shown_typed(begun)
+        if not self._editline:
+            return uncounted(above + shown) + typed
+        if "\n" in typed:
+            return typed.rpartition("\n")[2]
+        return uncounted(shown) + typed
+
+    def _begun_rows(self, shown: str) -> str:
+        """The prompt and the rows of what the line starts with before
+        its last, as they are written for editline, which is given the
+        last alone (see _given). None when it starts with one row: the
+        prompt is then editline's to write. Called with the lock held."""
+        typed = shown_typed(self._begun)
+        if "\n" not in typed:
+            return ""
+        rows = typed.rpartition("\n")[0] + "\n"
+        return shown + as_written(shown, rows, self.columns())
 
     def _typed(self, prompt: str) -> str:
         """Wait for a line, the one place Ctrl-C ends as
@@ -669,7 +689,10 @@ class Console:
                     out = "\x1b[1A" + self._erased(self._shown, shown_typed(line))
                     self._forget(line)
                     if not unfinished:
-                        out += self._shown + shown_typed(text)
+                        typed = shown_typed(text)
+                        out += self._shown + as_written(
+                            self._shown, typed, self.columns()
+                        )
                         readline.add_history(text.removesuffix("\n"))
                     self._say(out)
                 if not unfinished:
@@ -912,10 +935,12 @@ class Console:
             raw = self._buffer()
             typed, before = shown_typed(raw), shown_typed(self._before_cursor(raw))
             shown = above + (prompt or "")
+            columns = self.columns()
             # Erased from where the cursor is, and the cursor put back
             # there: readline goes on from where it left it
-            out = self._erased(self._shown, before) + text + shown + typed
-            out += cursor_back(shown, typed, before, self.columns())
+            out = erased(self._shown, before, columns) + text + shown
+            out += as_written(shown, typed, columns)
+            out += cursor_back(shown, typed, before, columns)
             self._shown = shown
         else:
             # Nothing is erased: what is written starts on a line of its

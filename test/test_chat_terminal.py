@@ -163,6 +163,39 @@ class TerminalTest(LineModeTest):
         assert said.count("user     prompt      one\n") == 1
         assert turns(said) == 1
 
+    def test_at_a_terminal_a_paste_typed_on_keeps_what_is_above_it(self):
+        # Its first row ends at the edge of the hundred columns, and has a
+        # row of its own before its line break: written again without
+        # it, what is written above would erase a line more each time
+        row = "x" * 98
+        said = self.at_a_terminal(
+            ("> ", "slow\r"),
+            ("two", f"{row}\rab"),
+            ("three", "\r"),
+            ("first line", "\x04"),
+        )
+        typed_on = _screen(said[: said.index("three") + len("three")])
+        reply = next(
+            at for at, r in enumerate(typed_on) if r.endswith("claude   reply")
+        )
+        assert typed_on[reply + 1 : reply + 4] == ["one", "two", "three"]
+        assert said.count(f"user     prompt      {row}\n") == 1
+
+    def test_at_a_terminal_a_paste_typed_on_is_written_as_it_is(self):
+        # Its rows together reach the edge: editline, given them with the
+        # prompt, would break the last where they do, and write the rest
+        # of it over its start
+        rows = ["> one", "y" * 97 + "z"]
+        said = self.at_a_terminal(
+            ("> ", f"one\r{'y' * 97}"),
+            ("y" * 97, "z"),
+            ("z", "\r"),
+            ("first line", "\x04"),
+        )
+        typed_on = _screen(said[: said.index("first line")])
+        assert any(typed_on[at : at + 2] == rows for at in range(len(typed_on)))
+        assert said.count("user     prompt      one\n") == 1
+
     def test_in_a_shell_buffer_of_emacs_lines_sent_together_are_one_prompt(self):
         said = self.at_a_terminal(
             ("> ", "one\ntwo\nthree\n"), ("first line", "\x04"), term="dumb"

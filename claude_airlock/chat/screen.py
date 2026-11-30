@@ -209,6 +209,25 @@ def cursor_back(prompt: str, typed: str, before: str, columns: int) -> str:
     return out + "\r" + (f"\x1b[{across}C" if across else "")
 
 
+def as_written(prompt: str, typed: str, columns: int) -> str:
+    """What is typed after a prompt as it is written for it to take the
+    rows counted for it, see erased: as readline and editline write it.
+    A row of it that ends at the edge, with a line break after it, has
+    a row of its own between: a terminal keeps the cursor on the row of
+    what ends at its edge, and the line break would go to the next one,
+    the row counted for it erased with the line above the prompt. A
+    space takes the cursor there first, as for the last row (see
+    cursor_back)."""
+    columns = max(1, columns)
+    *rows, last = typed.split("\n")
+    first = SGR.sub("", prompt).rpartition("\n")[2]
+    written = []
+    for at, row in enumerate(rows):
+        taken = _row_columns(first + row if at == 0 else row, columns)
+        written.append(f"{row} \r" if taken and taken % columns == 0 else row)
+    return "\n".join([*written, last])
+
+
 def shown_typed(text: str) -> str:
     """What was typed or pasted as it is to be written to the terminal,
     as readline shows it: a control character as a caret and a letter,
