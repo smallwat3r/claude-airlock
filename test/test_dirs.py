@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harness import CHOSEN, LauncherTest, Result
+from harness import CHOSEN, FOLDS_CASE, LauncherTest, Result
 
 from claude_airlock import cli, notice, settings
 from claude_airlock.action import Action
@@ -33,6 +33,14 @@ MOST_HIDDEN = "claude_airlock.sandbox.hidden.MOST_HIDDEN"
 closed_to_its_owner = pytest.mark.skipif(
     os.getuid() == 0, reason="no directory is closed to root"
 )
+
+
+def planned_settings(env: dict[str, str] | None = None) -> settings.Settings:
+    """The settings of a launch a check plans itself through
+    cli.session_run_args, from env: let go ahead where the temporary
+    directories fold case, as the launches of the harness are (see
+    FOLDS_CASE of harness.py), for the project's .env not to refuse it."""
+    return settings.load_settings({**FOLDS_CASE, **(env or {})}, os.devnull)
 
 
 class ExtraDirsTest(LauncherTest):
@@ -789,7 +797,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = settings.load_settings({}, os.devnull)
+        launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         home.prepare_home(self.host)
@@ -822,7 +830,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = settings.load_settings({}, os.devnull)
+        launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         home.prepare_home(self.host)
@@ -860,7 +868,7 @@ class MovedMeanwhileTest(LauncherTest):
         key = self.home / ".ssh" / "id_ed25519"
         key.parent.mkdir(exist_ok=True)
         key.write_text("secret\n")
-        launch = settings.load_settings({}, os.devnull)
+        launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         home.prepare_home(self.host)
@@ -979,7 +987,7 @@ class MovedMeanwhileTest(LauncherTest):
             '{"statusLine": {"type": "command", "command": "~/line.sh"}}\n'
         )
         shared = {"CLAUDE_AIRLOCK_SHARED_HISTORY": "1"}
-        launch = settings.load_settings(shared, os.devnull)
+        launch = planned_settings(shared)
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
@@ -1004,9 +1012,7 @@ class MovedMeanwhileTest(LauncherTest):
             return run_args
 
         off = ("NET_LOG", "PROC_LOG", "LINE_MODE")
-        launch = settings.load_settings(
-            {f"CLAUDE_AIRLOCK_{name}": "0" for name in off}, os.devnull
-        )
+        launch = planned_settings({f"CLAUDE_AIRLOCK_{name}": "0" for name in off})
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         home.prepare_home(self.host)
@@ -1026,7 +1032,7 @@ class CheckedMountsTest(LauncherTest):
     Placed.checked_args."""
 
     def planned(self, dirs: list[mounts.ExtraDir] | None = None) -> cli.RunArgs:
-        launch = settings.load_settings({}, os.devnull)
+        launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, dirs or [], [], [])
         home.prepare_home(self.host)
@@ -1116,7 +1122,7 @@ class CheckedMountsTest(LauncherTest):
             mounts.ExtraDir(str(self.home / "ro"), read_only=True),
             mounts.ExtraDir(str(self.home / "ro" / "rw")),
         ]
-        launch = settings.load_settings({}, os.devnull)
+        launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, dirs, [str(deep)], [])
         home.prepare_home(self.host)
@@ -1170,9 +1176,7 @@ class CheckedMountsTest(LauncherTest):
             return run_args._replace(args=[*run_args.args, mount])
 
         off = ("NET_LOG", "PROC_LOG", "LINE_MODE")
-        launch = settings.load_settings(
-            {f"CLAUDE_AIRLOCK_{name}": "0" for name in off}, os.devnull
-        )
+        launch = planned_settings({f"CLAUDE_AIRLOCK_{name}": "0" for name in off})
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
         home.prepare_home(self.host)
