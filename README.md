@@ -360,3 +360,4 @@ The unit tests run the launcher against a fake `docker` that records
 every call. `make` runs the tools through [uv](https://docs.astral.sh/uv/)
 at the versions pinned in `uv.lock`. Run `make smoke` on the host after
 changing the launcher, the Dockerfile parts or the sidecar configuration.
+CI runs it too, on Linux, and builds the image for arm64 as well.

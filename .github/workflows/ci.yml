@@ -88,12 +88,35 @@ jobs:
       - run: uv run --locked --no-default-groups --group test pytest
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     # Base, tail and go build in a few minutes, from no cache
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # And for arm64, as Docker Desktop on Apple silicon builds it
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Base and tail plus one small feature, the full set takes too long
       - run: CLAUDE_AIRLOCK_FEATURES=go bin/claude-airlock --rebuild
+
+  # make smoke against the runner's Docker: real sessions in a throwaway
+  # project, checked from the inside and from the host. The unit tests it
+  # starts with are the test jobs'
+  smoke:
+    runs-on: ubuntu-latest
+    # The image is built first, from no cache
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: test/smoke/run.sh
+        env:
+          SMOKE_UNIT_TESTS: "0"
