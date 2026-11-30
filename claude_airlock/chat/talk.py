@@ -451,14 +451,24 @@ class Chat:
     def _send(self, text: str) -> None:
         """Give claude a prompt. While a turn runs claude takes it up
         when it can: within that turn between two of its steps, or as a
-        turn of its own after it, which it then says it starts."""
+        turn of its own after it, which it then says it starts. The turn
+        is started before it is given, claude may say it starts as soon
+        as it is: one that is not given is ended again, none comes of
+        it."""
         started = self._listener.begin()
+        if not self._agent.prompt(text):
+            if started:
+                self._listener.not_begun()
+            unread = "not sent, the session does not read what it is told"
+            # Where no turn runs, Ctrl-C is for the line, see _on_interrupt,
+            # and once the user leaves for the session, see _leave
+            running = self._parts.turns.running
+            stop = "Ctrl-C stops it" if running else "/exit, then Ctrl-C stops it"
+            self._parts.page.note("chat", f"{unread}: {stop}")
+            return
         if self._brake:
             self._brake.stopped = False
-        if self._agent.prompt(text) is False:
-            unread = "not sent, the session does not read what it is told"
-            self._parts.page.note("chat", f"{unread}: Ctrl-C stops it")
-        elif not started:
+        if not started:
             self._parts.page.note("chat", "sent, claude takes it up when it can")
 
     def _listen(self) -> None:

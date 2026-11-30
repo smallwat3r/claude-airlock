@@ -107,6 +107,14 @@ class Listener:
             self._parts.console.hold(True)
         return started
 
+    def not_begun(self) -> None:
+        """End the turn begin started for a prompt that could not be
+        given: none comes of it, and the prompt is no longer held back
+        for one, nor are lines that are all there (see Chat._converse)."""
+        self._parts.console.hold(False)
+        self._parts.turns.end()
+        self._parts.wake.set()
+
     def ask_settings(self) -> None:
         """Ask claude which settings it goes by, for the effort the
         status shows: no message of a turn says it. As the chat starts,

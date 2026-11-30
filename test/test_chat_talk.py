@@ -248,6 +248,25 @@ class TalkTest(LauncherTest):
         chat._on_interrupt(2, None)
         assert chat._interrupt
 
+    def test_a_prompt_that_was_not_given_starts_no_turn(self):
+        # A session that does not read what it is told: nothing comes of
+        # the prompt, no turn is to run, nor the prompt be held back
+        claude = RecordedClaude()
+        claude.prompt = lambda _text: False
+        chat = a_chat(self.host, claude)
+        with written() as lines:
+            chat._send("hello")
+        assert not chat._parts.turns.running
+        assert not chat._parts.console._held
+        unsent = "not sent, the session does not read what it is told"
+        assert lines == [f"# chat        {unsent}: /exit, then Ctrl-C stops it"]
+        # The turn that ran goes on, and Ctrl-C stops it
+        chat._parts.turns.begin()
+        with written() as lines:
+            chat._send("hello")
+        assert chat._parts.turns.running
+        assert lines[0].endswith("what it is told: Ctrl-C stops it")
+
     def test_ctrl_c_is_acted_on_however_fast_the_session_writes(self):
         claude, hosts = RecordedClaude(), WaitingHosts()
         chat = a_chat(self.host, claude, hosts=hosts)
