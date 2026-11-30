@@ -57,7 +57,6 @@ from typing import ClassVar
 from ..background import in_background, wait_for
 from ..docker import container_running, docker, mount_arg
 from ..files import private_dir, whole_lines, write_whole
-from ..notice import warn
 from ..settings import Host, Settings
 from .health import Ended, Sample, read_health
 from .procwatch import Note, Secrets, is_loopback, started_last
@@ -214,10 +213,9 @@ def _say_not_recorded(watcher: Watcher) -> None:
     runs the terminal is the session's."""
     if time.time() - watcher.start < SOON_OVER:
         return
-    warn(
+    watcher.say(
         "the processes of this session were not recorded,"
-        " CLAUDE_AIRLOCK_PROC_LOG=0 runs a session without the attempt:\n"
-        f"{watcher.last_said(5)}",
+        " CLAUDE_AIRLOCK_PROC_LOG=0 runs a session without the attempt"
     )
 
 

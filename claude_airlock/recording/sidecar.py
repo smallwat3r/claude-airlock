@@ -30,6 +30,9 @@ from .records import TracedSession, record_traced_session
 
 # The processes a sidecar can have at once, it runs one program
 SIDECAR_PIDS = 16
+# Of what a sidecar said, the last lines given with a word of what it did
+# not record, see say
+LAST_SAID = 5
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,14 @@ class Sidecar:
             "logs", *tail, self.name, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
         return said.stdout.strip()
+
+    def say(self, message: str) -> None:
+        """Say something of the sidecar, with the last lines it wrote to
+        its output and its errors, each on a line of its own: of one that
+        is gone, what docker said of that. Once its session is over, while
+        that runs the terminal is the session's."""
+        said = self.last_said(LAST_SAID).splitlines()
+        warn(f"{message}:" if said else message, *said)
 
     @classmethod
     def from_label(cls, name: str, label: str) -> Self | None:
