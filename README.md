@@ -230,6 +230,13 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
   session can write to. An `XDG_CONFIG_HOME` that is not an absolute path
   is ignored, as the XDG spec has it, and so is such an `XDG_STATE_HOME`
   for where the launcher keeps its records.
+- **Never where a session writes.** The file can be a link into a
+  dotfiles repository, but once a session is given that repository, or
+  was at an earlier launch, the launch ends, naming the file and where it
+  leads: the session could rewrite the settings of the next one. Keep it
+  outside every directory a session is given. The same goes for
+  `features.txt` and your features, see
+  [docs/sandbox.md](docs/sandbox.md#mounts).
 - `CLAUDE_AIRLOCK_EXTRA_DIRS` and `CLAUDE_AIRLOCK_EXTRA_DIRS_RO` are not
   accepted there, as extra directories belong to one project.
 - `CLAUDE_AIRLOCK_SHADOW` and `CLAUDE_AIRLOCK_PROTECT` add up: what the

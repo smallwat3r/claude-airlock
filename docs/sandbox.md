@@ -11,16 +11,37 @@ What a session is given and what it is kept from.
   (`~/.config/claude-airlock`, `~/.local/state/claude-airlock`). Nothing
   in them is mounted, nor a directory that holds them. A session that
   could write those would decide how the next one is sandboxed.
+- The launcher's settings are read only where no session writes: the
+  config file, `features.txt`, the directory of your features and each
+  file of it that is read (a fragment selected, or required by one, and
+  what is copied with it into the build). Each can be a link of yours,
+  into a dotfiles repository say, but not one that leads into, or
+  through a link in, a directory a session can write or could at an
+  earlier launch (that repository, once you run a session in it), nor
+  into the parts of `~/.claude` a session is given or the launcher's
+  records, nor a file with another name elsewhere (a hard link), which
+  could be in such a directory. The launch ends instead, `--dockerfile`
+  and `--rebuild` too, with the file and where it leads named: keep it
+  outside every directory a session is given. It is checked as it is
+  read, against the directories remembered from earlier launches, and
+  again against those of this launch before the session starts. A
+  feature that is not selected is not read, and not checked.
 - A path to an extra directory that is, or goes through, a link in the
   project (or in another directory a session can write) and leads out of
   it is refused, wherever the path is named from (`~/kit` as a link into
   the project too). A session could have left that link there, to be
   given what it points to next time. The same goes for a directory a
   session could write at an earlier launch but cannot now: the launcher
-  remembers the latest 1000 such directories, across all projects. And
-  for the project: a launch started in such a link (`cd ~/code/app/docs`,
-  where a session of `app` made `docs` a link to `~/.aws`) is refused.
-  Start from the directory it leads to.
+  remembers the latest 1000 such directories, across all projects, each
+  with where it led then. Where one leads now is never asked: a session
+  that wrote the directory above it could have made it a link since, to
+  `~/.aws`, for that to pass as written. Out of it is out of that
+  directory and of every directory given to write at this launch, so a
+  link in one project to another, written at an earlier launch but not
+  given now, is refused too. And for the project: a launch started in
+  such a link (`cd ~/code/app/docs`, where a session of `app` made
+  `docs` a link to `~/.aws`) is refused. Start from the directory it
+  leads to.
 - A path to mount whose way goes through a directory the launcher
   cannot look into is refused, with that directory named: the project,
   an extra directory, a path `CLAUDE_AIRLOCK_PROTECT` protects, and each
@@ -36,17 +57,20 @@ What a session is given and what it is kept from.
   held in place, protected path, hidden file and hidden directory below
   one, a part at a time, for a link or another directory in its place.
   So is each path of the host mounted on its own (the git config, the
-  files it includes, a statusline, the parts of your `~/.claude`): its
-  way has to go through no directory the launcher cannot look into, and
-  what is hidden or held in place below it has to be as it was. One that
-  leads into a directory a session can write, or could at an earlier
-  launch, has to lead where it did. A session that runs meanwhile and
-  can write there could otherwise swap a directory to be held in place
-  for a link to your home, for docker to mount that writable, or
-  `~/.gitconfig` or `~/.claude/CLAUDE.md` kept in a dotfiles repository
-  for a link to a key. Such a change ends the launch, with the path
-  named. Docker resolves the paths itself after that, so a moment
-  remains in which one can still be moved.
+  files it includes, a statusline, the parts of your `~/.claude`),
+  against what it was when the rules above were asked of it, as it was
+  planned: its way has to go through no directory the launcher cannot
+  look into, and through the same links to the same place, and what is
+  hidden or held in place below it has to be as it was when it was
+  found. One that leads into a directory a session can write, or could
+  at an earlier launch, has to be the same file or directory there as
+  well. A session that runs meanwhile and can write there could
+  otherwise swap a directory to be held in place for a link to your
+  home, for docker to mount that writable, or `~/.gitconfig` or
+  `~/.claude/CLAUDE.md` kept in a dotfiles repository for a link to a
+  key, at any time after the rules were asked. Such a change ends the
+  launch, with the path named. Docker resolves the paths itself after
+  that, so a moment remains in which one can still be moved.
 - Every mount of the session is checked as one at that moment against
   what makes it the session's to have: a directory it is given, at its
   own path and read-only when given so, a path in one of those or in a

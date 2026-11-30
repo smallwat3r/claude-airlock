@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import re
 import shutil
@@ -261,7 +262,7 @@ class ExtraDirsTest(LauncherTest):
         # And not remembered as a directory a session could write: every
         # later launch would hold back what leads into it, all of the home
         written = remembered.Remembered.load(self.host).written
-        assert str(self.home) not in written
+        assert str(self.home) not in [each.path for each in written]
 
     def test_a_link_to_the_home_directory_is_refused(self):
         link = self.work / "elsewhere"
@@ -844,6 +845,60 @@ class MovedMeanwhileTest(LauncherTest):
             (dotfiles / name).unlink()
             (dotfiles / f"old-{name}").rename(dotfiles / name)
 
+    def test_what_is_swapped_once_the_rules_are_asked_ends_it(self):
+        # The git config and the plugins kept in a repository of dotfiles,
+        # which a session that runs meanwhile writes: it swaps both while
+        # the rest is planned, after the rules were asked of them, for a
+        # link to a key and a link to the home
+        dotfiles = self.project / "dotfiles"
+        (dotfiles / "plugins").mkdir(parents=True)
+        (dotfiles / "gitconfig").write_text("[user]\n\tname = me\n")
+        gitconfig = self.home / ".gitconfig"
+        gitconfig.symlink_to(dotfiles / "gitconfig")
+        plugins = self.home / ".claude" / "plugins"
+        plugins.symlink_to(dotfiles / "plugins")
+        key = self.home / ".ssh" / "id_ed25519"
+        key.parent.mkdir(exist_ok=True)
+        key.write_text("secret\n")
+        launch = settings.load_settings({}, os.devnull)
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(launch, self.host, image, Action.RUN, [], [], [])
+        home.prepare_home(self.host)
+        history_args = cli.history_args
+
+        def then_swapped(*args: Any) -> list[RunArg]:
+            for name, leads_to in (("gitconfig", key), ("plugins", self.home)):
+                (dotfiles / name).rename(dotfiles / f"old-{name}")
+                (dotfiles / name).symlink_to(leads_to)
+            return history_args(*args)
+
+        with unittest.mock.patch.object(cli, "history_args", then_swapped):
+            planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
+        for path, name in ((gitconfig, "gitconfig"), (plugins, "plugins")):
+            with pytest.raises(
+                Fatal, match=f"{path}: it leads elsewhere than was planned"
+            ):
+                planned.placed.refuse_moved()
+            (dotfiles / name).unlink()
+            (dotfiles / f"old-{name}").rename(dotfiles / name)
+        planned.placed.refuse_moved()
+
+    def test_what_holds_a_hidden_file_swapped_before_the_plan_is_done_ends_it(self):
+        # Another directory in its place right after the walk found the
+        # file, with the same names: what was hidden was hidden in the
+        # one that was walked
+        data = self.home / ".claude" / "plugins" / "data"
+        (data / "mail").mkdir(parents=True)
+        (data / "mail" / ".env").write_text("API_KEY=x\n")
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        from_host.claude_part("plugins", "z", needed=True)
+        data.rename(data.parent / "moved")
+        (data / "mail").mkdir(parents=True)
+        (data / "mail" / ".env").touch()
+        placed = Placed.of([], self.host, [], from_host=from_host)
+        with pytest.raises(Fatal, match="it is another than was planned"):
+            placed.refuse_moved()
+
     @closed_to_its_owner
     def test_a_way_closed_to_the_launcher_between_plan_and_run_ends_it(self):
         # CLAUDE.md kept as a link into a repository of dotfiles, which a
@@ -936,7 +991,8 @@ class MovedMeanwhileTest(LauncherTest):
         }
         from_home = {source for source in sources if not source.startswith(own)}
         assert len(from_home) == len(trees) + len(settings.CONFIG_FILES) + 4
-        assert from_home == {led.path for led in planned.placed.led}
+        held = {seen.path for seen in planned.placed.seen if seen.below is not None}
+        assert from_home == held
 
     def test_what_moves_between_the_plan_and_docker_run_ends_the_launch(self):
         planned = cli.session_run_args
@@ -1272,7 +1328,8 @@ class AcrossLaunchesTest(LauncherTest):
         )
         assert "Start from the directory it leads to" in result.stderr
         # Nor remembered as a directory a session can write
-        assert str(docs) not in remembered.Remembered.load(self.host).written
+        written = remembered.Remembered.load(self.host).written
+        assert str(docs) not in [each.path for each in written]
         # Started from where it leads, it is a project like any other
         result = self.launch(cwd=self.outside)
         assert result.status == 0, result.stderr
@@ -1286,3 +1343,77 @@ class AcrossLaunchesTest(LauncherTest):
         self.assert_refused(result, f"it is, or goes through, a link out of {self.ref}")
         result = self.launch("--add-dir-ro", "~/ref/more")
         self.assert_refused(result, f"it is, or goes through, a link out of {self.ref}")
+
+    def test_a_link_into_another_project_is_a_link_out_of_its_own(self):
+        # Both written at earlier launches: a session of one leaves a link
+        # to the other, for a launch of a third to give it what the
+        # other's sessions wrote, or its user's secrets there
+        one, other = self.home / "one", self.home / "other"
+        (other / "sub").mkdir(parents=True)
+        one.mkdir()
+        for project in (one, other):
+            assert self.launch(cwd=project).status == 0
+        docs = one / "docs"
+        docs.symlink_to(other / "sub")
+        out = f"it is, or goes through, a link out of {one}"
+        self.assert_refused(self.launch("--add-dir", str(docs)), out)
+        self.assert_refused(self.launch(cwd=docs, PWD=str(docs)), out)
+        # Into a directory given to write at this launch, it gives the
+        # session nothing it does not have
+        result = self.launch("--add-dir", str(other), "--add-dir", str(docs))
+        assert result.status == 0, result.stderr
+
+    def remembered_made_a_link(self) -> tuple[Path, Path]:
+        """A monorepo and a directory in it, both written at earlier
+        launches, where a session of the monorepo made the directory a
+        link to ~/.aws, and left docs, a link there too. The monorepo and
+        ~/.aws."""
+        mono = self.home / "mono"
+        front = mono / "front"
+        front.mkdir(parents=True)
+        for project in (mono, front):
+            assert self.launch(cwd=project).status == 0
+        aws = self.home / ".aws"
+        aws.mkdir()
+        (aws / "credentials").write_text("[default]\nkey = 1\n")
+        front.rename(mono / "aside")
+        front.symlink_to(aws)
+        (mono / "docs").symlink_to(aws)
+        return mono, aws
+
+    def test_a_remembered_directory_made_a_link_vouches_for_nothing(self):
+        # Where it leads now is the session's choice, not what was written
+        mono, aws = self.remembered_made_a_link()
+        docs = mono / "docs"
+        out = f"it is, or goes through, a link out of {mono}"
+        self.assert_refused(self.launch("--add-dir", str(docs)), out)
+        self.assert_refused(self.launch(cwd=docs, PWD=str(docs)), out)
+        front = mono / "front"
+        self.assert_refused(self.launch(cwd=front, PWD=str(front)), out)
+        # Nor is the git config, the user's link into dotfiles a session
+        # pointed at the credentials
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        assert self.launch(cwd=dotfiles).status == 0
+        (dotfiles / "gitconfig").symlink_to(aws / "credentials")
+        (self.home / ".gitconfig").symlink_to(dotfiles / "gitconfig")
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        assert not [flag for flag in result.flags if ".gitconfig" in flag]
+        assert f"a link out of {dotfiles}" in result.stderr
+
+    def test_a_directory_kept_by_its_path_alone_is_taken_as_holds_back(self):
+        # As an earlier version kept them: where each led is not known,
+        # and where it leads now is not taken for it
+        mono, _ = self.remembered_made_a_link()
+        record = self.state / "remembered.json"
+        kept = json.loads(record.read_text())
+        kept["written"] = [each["path"] for each in kept["written"]]
+        record.write_text(json.dumps(kept))
+        docs = mono / "docs"
+        out = f"it is, or goes through, a link out of {mono}"
+        self.assert_refused(self.launch("--add-dir", str(docs)), out)
+        # A link the user keeps in one, into it, is still let by
+        (mono / "docs").unlink()
+        (mono / "docs").symlink_to("aside")
+        assert self.launch("--add-dir", str(docs)).status == 0

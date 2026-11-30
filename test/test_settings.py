@@ -11,9 +11,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
-from harness import LAUNCHER, ROOT, LauncherTest
+from harness import LAUNCHER, ROOT, LauncherTest, Result
 
 from claude_airlock import errors, settings
 
@@ -242,6 +243,100 @@ class BaseDirectoryTest(LauncherTest):
         assert result.returncode == 0, result.stderr
         assert list((self.state / "pycache").rglob("cli.*.pyc"))
         assert not (self.project / "state").exists()
+
+
+class ConfigWrittenTest(LauncherTest):
+    """The config file is read only where no session writes: kept as a
+    link of its own into a repository of dotfiles a session is given (stow
+    --no-folding, dotbot), a session would rewrite how the next one is
+    sandboxed, the filter off and the SSH agent on."""
+
+    @pytest.fixture(autouse=True)
+    def dotfiles_made(self, sandbox: None) -> None:
+        self.dotfiles = self.home / "dotfiles"
+        self.dotfiles.mkdir()
+        self.config = self.home / ".config" / "claude-airlock" / "config"
+        self.config.parent.mkdir(parents=True)
+
+    def launch(self, *args: str, **options: Any) -> Result:
+        """Launch with nothing noted of the launches before it: these
+        look at more than one."""
+        (self.work / "log").unlink(missing_ok=True)
+        return super().launch(*args, **options)
+
+    def kept_in(self, directory: Path) -> Path:
+        """The config, kept in a directory as a link to it. The file."""
+        kept = directory / "airlock-config"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text("CLAUDE_AIRLOCK_MEMORY=8g\n")
+        self.config.symlink_to(kept)
+        return kept
+
+    def refused(self, kept: Path, directory: Path, through: str = "") -> str:
+        """What is said of the config, kept where a session writes."""
+        how = f" through {through}, a link" if through else ","
+        return (
+            f"refusing to read {self.config}: it leads to {kept}{how} in"
+            f" {directory}, which a session can write, or could at an earlier"
+            " launch. It decides how a session is sandboxed: keep it, and what"
+            " it leads to, outside every directory a session is given"
+        )
+
+    def test_a_config_in_a_directory_a_session_was_given_is_refused(self):
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        kept = self.kept_in(self.dotfiles)
+        said = self.refused(kept, self.dotfiles)
+        self.assert_refused(self.launch(), said)
+        # With no session at all, as it is read for each
+        for action in ("--dockerfile", "--rebuild", "--net-log"):
+            result = self.launch(action)
+            assert result.status == 1
+            assert said in result.stderr
+            assert result.calls == []
+        # Nor through a link there that leads out, which a session points
+        self.config.unlink()
+        elsewhere = self.home / "elsewhere" / "config"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text("")
+        (self.dotfiles / "config").symlink_to(elsewhere)
+        self.config.symlink_to(self.dotfiles / "config")
+        said = self.refused(elsewhere, self.dotfiles, str(self.dotfiles / "config"))
+        self.assert_refused(self.launch(), said)
+        # Kept where no session writes, it is read
+        self.config.unlink()
+        self.config.symlink_to(elsewhere)
+        assert self.launch().status == 0
+
+    def test_a_config_in_a_directory_this_session_is_given_is_refused(self):
+        # Never given before: refused before the session starts, which
+        # would write it for the next launch to read
+        kept = self.kept_in(self.dotfiles)
+        said = self.refused(kept, self.dotfiles)
+        self.assert_refused(self.launch("--add-dir", str(self.dotfiles)), said)
+        self.assert_refused(self.launch(cwd=self.dotfiles), said)
+        # Nor remembered for it: no session was given it
+        assert self.launch().status == 0
+
+    def test_a_config_where_a_session_writes_of_claude_is_refused(self):
+        # The plugins, which every session writes, kept elsewhere
+        plugins = self.home / "kit" / "plugins"
+        plugins.mkdir(parents=True)
+        (self.home / ".claude" / "plugins").symlink_to(plugins)
+        kept = self.kept_in(plugins)
+        said = self.refused(kept, self.home / ".claude" / "plugins")
+        self.assert_refused(self.launch(), said)
+
+    def test_a_config_of_more_than_one_name_is_refused(self):
+        # Where the other name is cannot be told
+        kept = self.home / "kept-config"
+        kept.write_text("")
+        os.link(kept, self.config)
+        result = self.launch()
+        self.assert_refused(
+            result,
+            f"refusing to read {self.config}: it is a file of 2 names (a hard"
+            " link), and where the others are cannot be told",
+        )
 
 
 class WorkingDirectoryTest:

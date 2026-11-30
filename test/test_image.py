@@ -8,11 +8,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-from harness import LAUNCHER, LauncherTest
+import pytest
+from harness import LAUNCHER, LauncherTest, Result
 
 from claude_airlock import settings
 from claude_airlock.sandbox import image
+from claude_airlock.sandbox.withheld import OwnFiles
 
 
 class ImageTest(LauncherTest):
@@ -39,7 +42,10 @@ class ImageTest(LauncherTest):
     def test_feature_selection_is_sorted_and_unique(self):
         host = settings.detect_host({"HOME": str(self.home)})
         selection = settings.Settings(features="typst,go go")
-        assert image.selected_features(selection, host) == ["go", "typst"]
+        assert image.selected_features(selection, host, OwnFiles(host)) == [
+            "go",
+            "typst",
+        ]
 
     def test_claude_md_lists_what_was_built(self):
         self.launch(CLAUDE_AIRLOCK_FEATURES="go")
@@ -138,6 +144,87 @@ class ImageTest(LauncherTest):
             before, _, after = path.partition("${PATH}")
             assert "/.cache/" not in before
             assert "/.cache/" in after
+
+
+class FeaturesWrittenTest(LauncherTest):
+    """The features of the user's own are read only where no session
+    writes: kept as links into a repository of dotfiles a session was
+    given, a session would build a fragment of its own into the image of
+    every project, run as root, with its words in the image's CLAUDE.md."""
+
+    @pytest.fixture(autouse=True)
+    def dotfiles_given(self, sandbox: None) -> None:
+        self.dotfiles = self.home / "dotfiles"
+        self.dotfiles.mkdir()
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        self.features = self.home / ".config" / "claude-airlock" / "features"
+        self.features.mkdir(parents=True)
+
+    def launch(self, *args: str, **options: Any) -> Result:
+        """Launch with nothing noted of the launches before it: these
+        look at more than one."""
+        (self.work / "log").unlink(missing_ok=True)
+        return super().launch(*args, **options)
+
+    def kept(self, name: str, text: str, link: Path) -> Path:
+        """A file of the features kept in the repository, a link to it
+        where the launcher reads it. The file."""
+        kept = self.dotfiles / name
+        kept.write_text(text)
+        link.symlink_to(kept)
+        return kept
+
+    def refused(self, path: Path, kept: Path) -> str:
+        return (
+            f"refusing to read {path}: it leads to {kept}, in {self.dotfiles},"
+            " which a session can write"
+        )
+
+    def test_a_list_of_features_kept_where_a_session_writes_is_refused(self):
+        listing = self.features.parent / "features.txt"
+        kept = self.kept("features.txt", "go\n", listing)
+        self.assert_refused(self.launch(), self.refused(listing, kept))
+        self.assert_refused(self.launch("--rebuild"), self.refused(listing, kept))
+        # Not read where the environment selects
+        assert self.launch(CLAUDE_AIRLOCK_FEATURES="go").status == 0
+
+    def test_a_fragment_kept_where_a_session_writes_is_refused_when_read(self):
+        fragment = self.features / "mine.Dockerfile"
+        kept = self.kept("mine.Dockerfile", "RUN true\n", fragment)
+        said = self.refused(fragment, kept)
+        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+        # Every feature is read where none is selected
+        self.assert_refused(self.launch("--dockerfile"), said)
+        # One that is not selected is not read
+        assert self.launch(CLAUDE_AIRLOCK_FEATURES="go").status == 0
+        # Nor a file the build copies with the fragment
+        fragment.unlink()
+        fragment.write_text("COPY mine/ /opt/mine/\n")
+        (self.features / "mine" / "lib").mkdir(parents=True)
+        tool = self.features / "mine" / "lib" / "tool"
+        kept = self.kept("tool", "one\n", tool)
+        said = self.refused(tool, kept)
+        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+        # Nor what is copied through a link to a directory there
+        tool.unlink()
+        (self.dotfiles / "lib").mkdir()
+        (self.dotfiles / "lib" / "tool").write_text("one\n")
+        (self.features / "mine" / "lib").rmdir()
+        (self.features / "mine" / "lib").symlink_to(self.dotfiles / "lib")
+        lib = self.features / "mine" / "lib"
+        said = self.refused(lib, self.dotfiles / "lib")
+        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="mine"), said)
+
+    def test_a_directory_of_features_where_a_session_writes_is_refused(self):
+        # A fragment a session put there would stand in for one of the
+        # checkout of its name
+        self.features.rmdir()
+        (self.dotfiles / "features").mkdir()
+        self.features.symlink_to(self.dotfiles / "features")
+        said = self.refused(self.features, self.dotfiles / "features")
+        self.assert_refused(self.launch(CLAUDE_AIRLOCK_FEATURES="go"), said)
+        # None of it is read where no feature is selected
+        assert self.launch(CLAUDE_AIRLOCK_FEATURES="").status == 0
 
 
 class InstallTest(LauncherTest):

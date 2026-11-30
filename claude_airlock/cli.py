@@ -44,7 +44,12 @@ from .sandbox.ending import Ending, ending_passed_on, interrupts_held
 from .sandbox.folding import refuse_case_folding
 from .sandbox.hidden import Hidden, hidden_files
 from .sandbox.history import history_args
-from .sandbox.home import prepare_home, protect_config_args
+from .sandbox.home import (
+    MOUNTED_FILES,
+    MOUNTED_TREES,
+    prepare_home,
+    protect_config_args,
+)
 from .sandbox.image import PLUGIN_DIR, Image, build_image, prepare_image, prune_images
 from .sandbox.limits import limits_watched
 from .sandbox.login import login_shared
@@ -80,7 +85,12 @@ from .sandbox.session import (
 )
 from .sandbox.socket_proxy import say_without_socket, socket_proxy_args
 from .sandbox.tamper import PendingCheck
-from .sandbox.withheld import HostMounts, Written, refuse_unsafe_dir
+from .sandbox.withheld import (
+    HostMounts,
+    OwnFiles,
+    Written,
+    refuse_unsafe_dir,
+)
 from .settings import (
     CHECKOUT_DIR,
     NAME,
@@ -153,7 +163,16 @@ def _main(argv: list[str], usage: str = "") -> int:
         return 0
     env = os.environ
     host = detect_host(env)
-    settings = load_settings(env, os.path.join(host.user_conf, "config"))
+    remembered = Remembered.load(host)
+    # Nothing of the launcher's own that a session can write, or could at
+    # an earlier launch, is read: as early as that is known, by what is
+    # remembered, and again once the directories of this launch are, see
+    # OwnFiles. Ahead of whatever is done with what it says.
+    own = OwnFiles(
+        host, (*MOUNTED_TREES, *MOUNTED_FILES), Written.of((), remembered.written)
+    )
+    config = own.reading(os.path.join(host.user_conf, "config"))
+    settings = load_settings(env, config)
 
     # What needs neither the image nor the directories of a session
     if action is Action.NET_LOG:
@@ -169,7 +188,7 @@ def _main(argv: list[str], usage: str = "") -> int:
     if action is Action.RUN and settings.line_mode and has_a_conversation(claude_args):
         # Line mode, Claude Code without its native UI, see chat/
         action = Action.LINE_MODE
-    image = prepare_image(settings, host)
+    image = prepare_image(settings, host, own)
     if action is Action.DOCKERFILE:
         print(image.dockerfile)
         return 0
@@ -187,10 +206,14 @@ def _main(argv: list[str], usage: str = "") -> int:
     dirs = configured_extra_dirs(settings, host)
     for raw, read_only in added:
         add_extra_dir(dirs, raw, host, read_only)
-    refuse_withheld_dirs(dirs, host, Remembered.load(host).written)
+    refuse_withheld_dirs(dirs, host, remembered.written)
     dirs, protected = protected_dirs(dirs, settings, host)
+    written = writable_dirs(dirs, host)
+    # Before the session starts, which could write what the next launch
+    # reads
+    own.again(Written.of(written, remembered.written))
     # A link this session leaves in them is its doing at later launches
-    remember(host, written=writable_dirs(dirs, host))
+    remember(host, written=written)
     plan = Plan(settings, host, image, action, dirs, protected, claude_args)
     return _chats(plan) if plan.is_chat else session(plan)
 
@@ -325,7 +348,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     # HostMounts. Resolved once, for every path of the host asked about.
     from_host = HostMounts(
         host,
-        Written.of(remembered.written),
+        Written.of(writable_dirs(dirs, host), remembered.written),
         settings.shadow,
         roots=tuple(mounted),
         read_only=tuple(read_only_paths(dirs, settings, host, protected)),
@@ -354,7 +377,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     # too, which are searched for what to hide as the args are made.
     folding = refuse_case_folding(
         settings,
-        [*hidden.files, *(path for _, path in from_host.placed_under)],
+        [*hidden.files, *(below.path for below in from_host.placed_under)],
         protected,
     )
     placed = Placed.of(protected, host, dirs, hidden, remembered.written, from_host)

@@ -20,6 +20,7 @@ from ..notice import warn
 from ..paths import nearest, resolved_within
 from ..settings import SESSION_DIRS, Host, Settings, variable
 from .hidden import MOST_HELD, NO_SECRETS, Hidden
+from .remembered import WrittenDir
 from .withheld import Rule, Unresolved, Written, links_on_the_way, withheld
 
 
@@ -44,20 +45,21 @@ def writable_dirs(dirs: list[ExtraDir], host: Host) -> list[str]:
 
 
 def refuse_withheld_dirs(
-    dirs: list[ExtraDir], host: Host, written_before: Sequence[str] = ()
+    dirs: list[ExtraDir], host: Host, written_before: Sequence[WrittenDir] = ()
 ) -> None:
     """Refuse a directory to mount that withheld keeps back: one that is
     never to be mounted, see _unsafe_dir, and one that is, or goes
     through, a link in the project, or in another directory a session can
     write, or could at an earlier launch (written_before), and leads out
-    of there. A session could have left the link for this, to be given
-    the next time what it points to, named from there or from anywhere
-    else. One the user keeps such a link to is named by where it is. The
-    project too, started from such a link: a session of the project it is
-    in could have left it, for ~/.aws to be the next project mounted. Nor
-    one whose way goes through a directory closed to the launcher, where
-    such a link would be out of its sight, see links_on_the_way."""
-    written = Written.of([*writable_dirs(dirs, host), *written_before])
+    of there, see link_out. A session could have left the link for this,
+    to be given the next time what it points to, named from there or from
+    anywhere else. One the user keeps such a link to is named by where it
+    is. The project too, started from such a link: a session of the
+    project it is in could have left it, for ~/.aws to be the next
+    project mounted. Nor one whose way goes through a directory closed to
+    the launcher, where such a link would be out of its sight, see
+    links_on_the_way."""
+    written = Written.of(writable_dirs(dirs, host), written_before)
     for path in mounted_dirs(dirs, host):
         refused = withheld(path, host, written)
         if refused is None:

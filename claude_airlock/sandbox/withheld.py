@@ -1,25 +1,29 @@
 """What of the host is never a session's to have, the rules every path of
-the host is asked by before it is mounted (see withheld), and the one way
-a path of the host is mounted that is no directory a session is given
-(see HostMounts)."""
+the host is asked by before it is mounted (see withheld), the one way a
+path of the host is mounted that is no directory a session is given (see
+HostMounts), and what of the launcher's own it reads only where no session
+writes (see OwnFiles)."""
 
 from __future__ import annotations
 
 import enum
 import errno
 import os
+import stat
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from ..docker import NO_COLON, Mount, Origin, bind, refuse_past_most, volume_takes
 from ..errors import Fatal
 from ..events import flat
-from ..files import CLOSED, GONE
+from ..files import CLOSED, GONE, file_id
 from ..notice import warn
 from ..paths import (
     is_under,
     is_within,
     leads_under,
+    nearest,
     overlap,
     resolved_overlap,
     resolved_within,
@@ -34,6 +38,7 @@ from .hidden import (
     hidden_files_in,
     names_secrets,
 )
+from .remembered import WrittenDir
 
 
 def _kept_out(host: Host) -> list[str]:
@@ -170,38 +175,165 @@ def untold(path: str) -> str:
     return ""
 
 
-def _through_link_in(links: Sequence[str], root: str) -> bool:
-    """Whether a path goes through a link in a directory, by the links
-    it was resolved through (see links_on_the_way) and where the
-    directory leads (root): a session that can write the directory could
-    have made the link, or put another in its place."""
-    return any(is_under(link, root) for link in links)
+# What a file is to the system, whatever it is named and whatever leads to
+# it: the device it is on and its number there
+type Identity = tuple[int, int]
+
+
+def moved(path: str, said: str) -> Fatal:
+    """What is said of a path a mount goes from or to that is not as it
+    has to be to be mounted: gone, a link, or another than was planned."""
+    return Fatal(
+        f"cannot mount at {flat(path)}: {said}, a session that runs meanwhile"
+        " may have made it so. Launch again once it is as it was"
+    )
+
+
+def _about(path: str, *, links: bool = False) -> os.stat_result | None:
+    """What lstat says of a path, or stat through the links on the way
+    when told. None for one in a directory closed to the launcher. Fatal
+    for one that is not there, see moved."""
+    try:
+        return os.stat(path) if links else os.lstat(path)
+    except OSError as problem:
+        if problem.errno in CLOSED:
+            return None
+        raise moved(path, f"{problem.strerror}") from None
+
+
+def _identity(about: os.stat_result | None) -> Identity:
+    """What a path is by what lstat or stat says of it, and what no file
+    is for one in a directory closed to the launcher, see _about."""
+    return file_id(about) if about else (-1, -1)
+
+
+def identity_of(path: str) -> Identity:
+    """What a path leads to, through the links on the way, see _about."""
+    return _identity(_about(path, links=True))
+
+
+def _parts_below(root: str, path: str) -> tuple[tuple[Identity, ...], str]:
+    """What each part of a path below a directory is, from the one under
+    it down to the path, none for the directory itself. With the first
+    that is a link, empty when none is, after which no part is looked at:
+    a mount at the path would go where the link leads, which a session
+    that can write there could have pointed anywhere. Nor any after one
+    in a directory closed to the launcher, which cannot be told: a file
+    hidden there as it was, see _hidden_again of hidden.py. That
+    directory is held in place where a session can write, as every one
+    above a hidden file, see _held_in_place of mounts.py."""
+    if path == root:
+        return (), ""
+    parts: list[Identity] = []
+    here = root
+    for name in os.path.relpath(path, root).split(os.sep):
+        here = os.path.join(here, name)
+        about = _about(here)
+        if about and stat.S_ISLNK(about.st_mode):
+            return tuple(parts), here
+        parts.append(_identity(about))
+        if about is None:
+            break
+    return tuple(parts), ""
+
+
+class Below(NamedTuple):
+    """A path below a directory a mount goes from or to, by what each
+    part of it is from the one under the directory down, see
+    _parts_below."""
+
+    root: str
+    path: str
+    parts: tuple[Identity, ...]
+
+    @classmethod
+    def of(cls, root: str, path: str) -> Below:
+        """The path as it is now. Fatal for one that goes through a link:
+        the walk for files to hide follows none, a session can have made
+        one since, or the user named a directory to mount inside another
+        through one."""
+        parts, link = _parts_below(root, path)
+        if link:
+            raise Fatal(
+                f"cannot mount at {flat(path)}: it goes through {flat(link)},"
+                " a link, which a session that can write there could point"
+                " anywhere. Name the path it leads to"
+            )
+        return cls(root, path, parts)
+
+    def refuse_moved(self) -> None:
+        """Fatal when a part of the path is a link now, or another than
+        it was."""
+        parts, link = _parts_below(self.root, self.path)
+        if link:
+            raise moved(self.path, f"it goes through {flat(link)}, a link now")
+        if parts != self.parts:
+            raise moved(self.path, "it is another than was planned")
+
+
+class Place(NamedTuple):
+    """A directory a session can write, or could at an earlier launch, by
+    its path (path): where what a session wrote there is (reach), and
+    where the directory is known to lead (led), within which a link in it
+    gives a session nothing it did not have. Whether it is given to a
+    session to write at this launch (given)."""
+
+    path: str
+    reach: tuple[str, ...]
+    led: str
+    given: bool
 
 
 @dataclass(frozen=True)
 class Written:
     """The directories a session can write, or could at an earlier launch,
-    each with where it leads: resolved once for all that a launch asks of
-    them, the git config, each file it includes, the statusline, the
-    parts of ~/.claude and each directory mounted next to the project."""
+    each with where it leads, see Place: asked once for all that a launch
+    asks of them, the git config, each file it includes, the statusline,
+    the parts of ~/.claude and each directory mounted next to the
+    project. Of those of an earlier launch, where each led then, as
+    remembered.py keeps it, never where it leads now: a session that
+    could write the directory above one can have made it a link since,
+    to ~/.aws, for that to count as what it writes. One kept by an
+    earlier version of the launcher by its path alone, where it led
+    unknown, is taken the way that holds a path back: what is in it by
+    its path or by where it leads now is a session's, and it is known to
+    lead to its path alone."""
 
-    places: tuple[tuple[str, str], ...] = ()
+    places: tuple[Place, ...] = ()
 
     @classmethod
-    def of(cls, directories: Iterable[str]) -> Written:
-        """The directories, each once, with where each leads."""
-        unique = dict.fromkeys(directories)
-        return cls(tuple((each, os.path.realpath(each)) for each in unique))
+    def of(
+        cls, given: Iterable[str] = (), before: Iterable[WrittenDir] = ()
+    ) -> Written:
+        """The directories a session is given to write at this launch,
+        each with where it leads now, and those of an earlier launch
+        (before), each with where it led then. Each once."""
+        places = []
+        for path in dict.fromkeys(given):
+            real = os.path.realpath(path)
+            places.append(Place(path, (real,), real, True))
+        for each in dict.fromkeys(before):
+            if each.led is not None:
+                places.append(Place(each.path, (each.led,), each.led, False))
+                continue
+            reach = dict.fromkeys((each.path, os.path.realpath(each.path)))
+            places.append(Place(each.path, tuple(reach), each.path, False))
+        return cls(tuple(places))
+
+    @property
+    def roots(self) -> list[str]:
+        """Where what a session wrote is, of every one of them."""
+        return list(dict.fromkeys(root for each in self.places for root in each.reach))
 
     def holds(self, path: str) -> bool:
         """Whether a path is in one of them as it is written, or by where
-        it leads, as leads_under of paths.py has it with where each of
-        them leads resolved once: what is there is a session's to
+        it leads, as leads_under of paths.py has it with where what a
+        session wrote is (see Place): what is there is a session's to
         write."""
         real = os.path.realpath(path)
         return any(
-            is_under(path, directory) or is_under(real, root)
-            for directory, root in self.places
+            is_under(path, place.path) or _under_any(real, place.reach)
+            for place in self.places
         )
 
 
@@ -209,23 +341,33 @@ class Written:
 NOTHING_WRITTEN = Written()
 
 
+def _under_any(path: str, directories: Iterable[str]) -> bool:
+    """Whether a path is under one of some directories."""
+    return any(is_under(path, directory) for directory in directories)
+
+
 def link_out(path: str, written: Written) -> str:
     """The directory a session can write, or could at an earlier launch
     (written), that a link on the way to a path is in, when the path
-    leads out of all of them, empty when it does not: the session could
-    have left that link, to be given what it points to the next time.
-    Wherever the path is named from, ~/.gitconfig as a link into a
-    repository of dotfiles that has a link of its own to a key. Not by
-    the path itself, which is a directory a session writes once it is
-    mounted next to the project, and leads where it leads. Unresolved
-    for a path whose way cannot be told, see links_on_the_way."""
-    others = [(each, root) for each, root in written.places if each != path]
+    leads out of it, empty when it does not: the session could have left
+    that link, to be given what it points to the next time. Wherever the
+    path is named from, ~/.gitconfig as a link into a repository of
+    dotfiles that has a link of its own to a key. Out of it is out of
+    where it is known to lead (see Place), and out of every directory a
+    session is given to write at this launch: into another that a
+    session could write at an earlier launch is out all the same,
+    another project, which is not given now. Not by the path itself,
+    which is a directory a session writes once it is mounted next to the
+    project, and leads where it leads. Unresolved for a path whose way
+    cannot be told, see links_on_the_way."""
+    others = [place for place in written.places if place.path != path]
     links, real = links_on_the_way(os.path.abspath(path))
-    if any(is_within(real, root) for _, root in others):
+    if any(is_within(real, place.led) for place in others if place.given):
         return ""
-    for directory, root in others:
-        if _through_link_in(links, root):
-            return directory
+    for link in links:
+        holding = [place for place in others if _under_any(link, place.reach)]
+        if holding and not any(is_within(real, place.led) for place in holding):
+            return holding[0].path
     return ""
 
 
@@ -292,6 +434,175 @@ def withheld(
     )
 
 
+def _sessions_own(host: Host, parts: Iterable[str], written: Written) -> list[Place]:
+    """What a session can write of the home besides the directories it
+    is given (written): Claude's own directory and the launcher's
+    records, by their paths, where it writes the plugins, the
+    transcripts, the base of the sandboxed sessions' ~/.claude and the
+    history kept of its project. And each part of ~/.claude mounted into
+    a session (parts, by their names there) by where it leads now, as
+    docker mounts that: but one withheld keeps back, which is mounted
+    nowhere, and where it leads may be a session's own doing, a link to
+    the home in a repository of dotfiles it writes."""
+    places = [
+        Place(path, (path,), path, False) for path in (host.claude_dir, host.state_dir)
+    ]
+    for name in parts:
+        path = os.path.join(host.claude_dir, name)
+        if withheld(path, host, written, but=(host.claude_dir,)) is None:
+            places += Written.of([path]).places
+    return places
+
+
+def _session_written(path: str, places: Iterable[Place]) -> str:
+    """What is said of a file of the launcher's own that a session can
+    write, or could at an earlier launch, empty when it is none: one in a
+    directory of some (places), as it is named or by where it leads, or
+    one whose way goes through a link in one, which the session could
+    point elsewhere. Nor one whose way cannot be told, see
+    links_on_the_way, nor a file with more than one name: where the
+    others are cannot be told, in a directory a session writes for all
+    the launcher knows."""
+    try:
+        links, leads = links_on_the_way(os.path.abspath(path))
+    except Unresolved as unresolved:
+        return unresolved.said
+    writes = "which a session can write, or could at an earlier launch"
+    for place in places:
+        if is_within(path, place.path) or any(
+            is_within(leads, root) for root in place.reach
+        ):
+            return f"it leads to {flat(leads)}, in {flat(place.path)}, {writes}"
+        through = [link for link in links if _under_any(link, place.reach)]
+        if through:
+            return (
+                f"it leads to {flat(leads)} through {flat(through[0])}, a link in"
+                f" {flat(place.path)}, {writes}"
+            )
+    try:
+        about = os.stat(leads)
+    except OSError:
+        return ""
+    if stat.S_ISREG(about.st_mode) and about.st_nlink > 1:
+        return (
+            f"it is a file of {about.st_nlink} names (a hard link), and where"
+            " the others are cannot be told"
+        )
+    return ""
+
+
+@dataclass
+class OwnFiles:
+    """The launcher's own files that decide how a session is sandboxed,
+    as it reads them: its config file, and what it builds the image from
+    of the user's own, features.txt, the directory of features and each
+    file of it that is read (see image.py). None may be a file a session
+    can write, or could at an earlier launch (written, see
+    _session_written): it would decide how the next session is
+    sandboxed, with the filter off and the SSH agent and the Docker
+    socket on, and have a fragment of its own built into the image, run
+    as root, and its words in the image's CLAUDE.md. A link of dotfiles
+    to a repository a session is given is one. So each is refused as it
+    is read, see reading, by what is remembered of earlier launches,
+    and asked again once the directories of the session are known, see
+    again. What a session writes of ~/.claude (parts, the names of what
+    is mounted of it) and of the launcher's records counts at either,
+    see _sessions_own."""
+
+    host: Host
+    parts: tuple[str, ...] = ()
+    written: Written = NOTHING_WRITTEN
+    # Each path asked about, in the order it was
+    read: list[str] = field(default_factory=list)
+    _places: list[Place] = field(default_factory=list, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._places = self._writes(self.written)
+
+    def reading(self, path: str) -> str:
+        """A file about to be read, or a directory about to be looked
+        into, once it is found to be none a session can write: whether it
+        is there or not, a session could make it where it can write. The
+        path. Fatal for one it can, see _refuse."""
+        if path not in self.read:
+            self._refuse(path)
+            self.read.append(path)
+        return path
+
+    def again(self, written: Written) -> None:
+        """Ask again of each file read with what a session can write
+        now known, the directories of this session among it (written).
+        Before the session starts: a file it would write is one the next
+        launch reads."""
+        self.written = written
+        self._places = self._writes(written)
+        for path in self.read:
+            self._refuse(path)
+
+    def _writes(self, written: Written) -> list[Place]:
+        """Where a session writes, see _sessions_own."""
+        return [*written.places, *_sessions_own(self.host, self.parts, written)]
+
+    def _refuse(self, path: str) -> None:
+        """Fatal for a file a session can write, or could, see
+        _session_written."""
+        said = _session_written(path, self._places)
+        if said:
+            raise Fatal(
+                f"refusing to read {flat(path)}: {said}. It decides how a session"
+                " is sandboxed: keep it, and what it leads to, outside every"
+                " directory a session is given"
+            )
+
+
+class Seen(NamedTuple):
+    """What a path of the host mounted through HostMounts was as withheld
+    was asked of it, the evidence it decided on: the links on its way and
+    where it leads (see links_on_the_way), and, where that is below a
+    directory a session can write or could at an earlier launch, what
+    each part of it is from there down (below, see Below). For Placed of
+    placed.py to hold the path to right before docker run, see
+    refuse_moved: a session that runs meanwhile and writes that
+    directory can swap what is there for a link to a key, to the home,
+    or for another directory with what is not hidden in it, after the
+    rules were asked and before docker resolves the path."""
+
+    path: str
+    links: tuple[str, ...]
+    leads: str
+    below: Below | None
+
+    @classmethod
+    def of(cls, path: str, written: Written) -> Seen:
+        """The path as it is now. Unresolved for one whose way cannot be
+        told to its end, see links_on_the_way. Fatal for one whose way
+        goes through a link below the directory it leads into, which is
+        then another than links_on_the_way found, see Below.of."""
+        links, leads = links_on_the_way(os.path.abspath(path))
+        root = nearest(leads, written.roots)
+        below = Below.of(root, leads) if root is not None else None
+        return cls(path, tuple(links), leads, below)
+
+    def refuse_moved(self) -> None:
+        """Fatal when the path is not as withheld was asked of it: its way
+        cannot be told to its end now, through a directory closed to the
+        launcher for one (see untold), which a session can close for
+        docker to follow a link it left there, or it goes through other
+        links, or leads elsewhere, or where it leads below a directory a
+        session can write is another than it was, see Below.refuse_moved.
+        What the rules said of it was said of what it was."""
+        try:
+            links, leads = links_on_the_way(os.path.abspath(self.path))
+        except Unresolved as unresolved:
+            raise Fatal(
+                f"refusing to mount {flat(self.path)}: {unresolved.said}"
+            ) from None
+        if (tuple(links), leads) != (self.links, self.leads):
+            raise moved(self.path, "it leads elsewhere than was planned")
+        if self.below is not None:
+            self.below.refuse_moved()
+
+
 @dataclass
 class HostMounts:
     """The one way a path of the host is mounted into a session, but for
@@ -299,10 +610,10 @@ class HostMounts:
     includes, the statusline, and the parts of ~/.claude. Each is asked
     of withheld right before it is mounted, by what a session can write
     or could (written) and the globs of secrets (shadow), and kept with
-    those mounted before it, with its source in sources for Placed of
-    placed.py to look at again right before docker run: one that leads
-    into a directory a session can write is the session's to swap for a
-    link meanwhile.
+    those mounted before it, with what it was found to be as it was
+    asked (seen, see Seen) for Placed of placed.py to hold it to right
+    before docker run: one that leads into a directory a session can
+    write is the session's to swap for a link meanwhile.
 
     One that leads into a directory a session is given is that
     directory again, under another name. So what is read-only there
@@ -313,8 +624,8 @@ class HostMounts:
     leads into none is searched for files of secrets as those are, and
     what is found is hidden under where it is mounted, see _hidden_below,
     with the directories above it held in place where a session can
-    write, see _held. Each with where it is on the host in placed_under,
-    for Placed to look at again too.
+    write, see _held. Each in placed_under by where it is on the host, as
+    it was when it was found (see Below), for Placed to hold it to too.
 
     What is mounted of the launcher's own (the base, the history it keeps
     of a project, an empty directory) is no session's to point anywhere,
@@ -333,19 +644,16 @@ class HostMounts:
     linked: list[str] = field(default_factory=list)
     args: list[Mount] = field(default_factory=list)
     mounted: list[tuple[str, str]] = field(default_factory=list)
+    # Each path mounted as it was when withheld was asked of it
+    seen: list[Seen] = field(default_factory=list)
     # Of each path mounted, what is hidden or held in place below it,
-    # where it is on the host: a file of secrets, a directory covered, a
-    # directory above either
-    placed_under: list[tuple[str, str]] = field(default_factory=list)
+    # where it is on the host, as it was when it was found: a file of
+    # secrets, a directory covered, a directory above either
+    placed_under: list[Below] = field(default_factory=list)
     # How many mounts hide what is hidden under another name, see
     # _hidden_below, and how many hold the directories above it, see _held
     _hiding: int = field(default=0, init=False, repr=False)
     _holding: int = field(default=0, init=False, repr=False)
-
-    @property
-    def sources(self) -> list[str]:
-        """The paths of the host mounted through here."""
-        return [path for path, _ in self.mounted]
 
     def refused(self, path: str, but: Sequence[str] = ()) -> Refusal | None:
         """Why a path of the host would not be mounted, see withheld,
@@ -371,11 +679,17 @@ class HostMounts:
     ) -> Refusal | None:
         """Mount a path of the host at target, unless withheld keeps it
         back, asked here whatever was asked before: why it does, none
-        when it is mounted. Read-only where it leads to what is read-only
-        in the session, read-only wins as it does for a directory asked
-        for both ways, and said. With what is hidden in it, see
-        _hidden_below, but in the directories passed over, by their names
-        in it, which whoever asks covers itself."""
+        when it is mounted. What the path is found to be first, as it is
+        kept for Placed (see Seen): what the rules are asked of is what
+        docker is to be given, or the launch ends. Read-only where it
+        leads to what is read-only in the session, read-only wins as it
+        does for a directory asked for both ways, and said. With what is
+        hidden in it, see _hidden_below, but in the directories passed
+        over, by their names in it, which whoever asks covers itself."""
+        try:
+            seen = Seen.of(path, self.written)
+        except Unresolved as unresolved:
+            return Refusal(Rule.UNRESOLVED, unresolved.said)
         refused = self.refused(path, but)
         if refused is not None:
             return refused
@@ -388,6 +702,7 @@ class HostMounts:
         self.args.append(bind(path, target, Origin.HOST, options))
         self.args += self._hide(path, target, hidden, writable=writable)
         self.mounted.append((path, target))
+        self.seen.append(seen)
         return None
 
     def must_mount(
@@ -551,9 +866,10 @@ class HostMounts:
         """The mounts that hide what is hidden under target of a path of
         the host, see _hidden_below, and in one mounted writable those
         that hold the directories above it in place, see _held. Each kept
-        in placed_under by where it is on the host. Fatal past
-        MOST_HIDDEN of them with those hidden already, see
-        refuse_past_most: each is a mount."""
+        in placed_under by where it is on the host, as it is now, right
+        after it was found (see Below). Fatal past MOST_HIDDEN of them
+        with those hidden already, see refuse_past_most: each is a
+        mount."""
         below = [*hidden.files, *hidden.covered]
         if not below:
             return []
@@ -565,9 +881,12 @@ class HostMounts:
             f" {flat(path)}",
         )
         held = self._held(path, target, hidden) if writable else []
-        self.placed_under += [
-            (path, os.path.join(path, os.path.relpath(each, target)))
+        on_the_host = (
+            os.path.join(path, os.path.relpath(each, target))
             for each in (*held, *below)
+        )
+        self.placed_under += [
+            Below.of(path, each) for each in dict.fromkeys(on_the_host)
         ]
         holding = [
             bind(

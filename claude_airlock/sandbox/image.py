@@ -6,16 +6,21 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..docker import docker, docker_ok, docker_output
 from ..errors import Fatal
+from ..files import file_id
+from ..paths import is_within
 from ..settings import DOCKERFILE_DIR, Host, Settings
+from .withheld import Identity, OwnFiles
 
 IMAGE_NAME = "claude-airlock"
 # The lines of a part that the launcher reads. One of the first kind is a
@@ -73,47 +78,69 @@ def _marked(text: str, marker: str) -> list[str]:
     ]
 
 
-def _available_features(host: Host) -> list[str]:
+def _own(path: Path, host: Host, own: OwnFiles) -> Path:
+    """A path of the features about to be looked at, asked of own first
+    when it is the user's, in the config directory: none a session can
+    write is read, see OwnFiles. Not one of the checkout: a session that
+    can write the checkout is told so at launch, and what it changes
+    there is named when it ends, see reaches_launcher of build_files.py."""
+    if is_within(str(path), host.user_conf):
+        own.reading(str(path))
+    return path
+
+
+def _feature_dirs(host: Host, own: OwnFiles) -> list[Path]:
+    """Where the features are looked for, see Host.feature_dirs, each
+    asked of own first, see _own: a file a session put in the user's
+    would stand in for one of the checkout of the same name."""
+    return [_own(Path(directory), host, own) for directory in host.feature_dirs]
+
+
+def _available_features(host: Host, own: OwnFiles) -> list[str]:
     names = set()
-    for directory in host.feature_dirs:
-        for file in Path(directory).glob("*.Dockerfile"):
+    for directory in _feature_dirs(host, own):
+        for file in directory.glob("*.Dockerfile"):
             if file.is_file():
                 names.add(file.name[: -len(".Dockerfile")])
     return sorted(names)
 
 
-def selected_features(settings: Settings, host: Host) -> list[str]:
+def selected_features(settings: Settings, host: Host, own: OwnFiles) -> list[str]:
     """Names of the selected features. First match wins:
     CLAUDE_AIRLOCK_FEATURES (set but empty selects none), then
     ~/.config/claude-airlock/features.txt (one name per line, # comments),
     then everything available. Sorted, so the same set always generates the
     same Dockerfile whatever order it was written in. Toggling a feature
-    rebuilds the ones sorted after it, name a heavy one early if that hurts."""
-    features_txt = Path(host.user_conf, "features.txt")
+    rebuilds the ones sorted after it, name a heavy one early if that hurts.
+    Each file of the user's asked of own before it is read, see _own."""
     if settings.features is not None:
         listing = settings.features
-    elif features_txt.is_file():
+    elif (
+        features_txt := _own(Path(host.user_conf, "features.txt"), host, own)
+    ).is_file():
         lines = features_txt.read_text(encoding="utf-8").split("\n")
         listing = "\n".join(line.split("#", 1)[0] for line in lines)
     else:
-        return _available_features(host)
+        return _available_features(host, own)
     return sorted(set(re.split(r"[,\s]+", listing)) - {""})
 
 
-def _feature_file(name: str, host: Host) -> Path:
+def _feature_file(name: str, host: Host, own: OwnFiles) -> Path:
     """Path of the Dockerfile fragment for a feature. The name is validated,
-    it ends up in a path and comes from the environment or a config file."""
+    it ends up in a path and comes from the environment or a config file.
+    Each place it is looked for asked of own first, see _own: one there or
+    not, a session could make it where it can write."""
     if not re.fullmatch(r"[a-z0-9_-]+", name):
         raise Fatal(f"invalid feature name: {name}")
-    for directory in host.feature_dirs:
-        file = Path(directory, f"{name}.Dockerfile")
+    for directory in _feature_dirs(host, own):
+        file = _own(directory / f"{name}.Dockerfile", host, own)
         if file.is_file():
             return file
-    available = " ".join(_available_features(host))
+    available = " ".join(_available_features(host, own))
     raise Fatal(f"unknown feature: {name} (available: {available})")
 
 
-def _with_required(names: list[str], host: Host) -> list[str]:
+def _with_required(names: list[str], host: Host, own: OwnFiles) -> list[str]:
     """The features with those they require, and those these require in
     turn, sorted like the selection."""
     found: set[str] = set()
@@ -123,7 +150,7 @@ def _with_required(names: list[str], host: Host) -> list[str]:
         if name in found:
             continue
         found.add(name)
-        text = _feature_file(name, host).read_text(encoding="utf-8")
+        text = _feature_file(name, host, own).read_text(encoding="utf-8")
         for required in _marked(text, REQUIRES_MARKER):
             pending.extend(required.split())
     return sorted(found)
@@ -178,6 +205,39 @@ def _sandbox_claude_md(parts: list[Path], texts: list[str]) -> str:
     return "\n".join(lines).rstrip("\n")
 
 
+def _copied(directory: Path) -> Iterator[Path]:
+    """Each path in a feature's directory that the build copies, through
+    the links to directories in it as copytree goes through them, each
+    directory once by what it is: one that leads back up would have no
+    end."""
+    seen: set[Identity] = set()
+    for top, directories, files in os.walk(directory, followlinks=True):
+        try:
+            this = file_id(os.stat(top))
+        except OSError:
+            directories.clear()
+            continue
+        if this in seen:
+            directories.clear()
+            continue
+        seen.add(this)
+        for name in (*directories, *files):
+            yield Path(top, name)
+
+
+def _context_dir(file: Path, host: Host, own: OwnFiles) -> Path | None:
+    """The directory of a feature's files, next to its fragment, none
+    when it has none. Of the user's, it and each path in it the build
+    copies asked of own first, see _own."""
+    directory = _own(file.with_suffix(""), host, own)
+    if not directory.is_dir():
+        return None
+    if is_within(str(directory), host.user_conf):
+        for path in _copied(directory):
+            own.reading(str(path))
+    return directory
+
+
 def _feature_files(directory: Path) -> list[Path]:
     """The files of a feature's directory that go into the build, in the
     order of their names."""
@@ -208,7 +268,7 @@ def _image_tag(
     return f"{IMAGE_NAME}:{digest.hexdigest()[:12]}"
 
 
-def prepare_image(settings: Settings, host: Host) -> Image:
+def prepare_image(settings: Settings, host: Host, own: OwnFiles) -> Image:
     """Assemble the Dockerfile and the CLAUDE.md baked into the image from
     the base, the selected features and the tail. A feature can come with
     files for its fragment to COPY, in a directory of its name next to the
@@ -218,10 +278,12 @@ def prepare_image(settings: Settings, host: Host) -> Image:
     rebuilds, with the layer cache, and each feature set keeps its own
     image. The language servers the parts declare become a plugin in the
     image, which claude is started with (see cli.py), so that a session has
-    the servers of its image and no other, whatever the host has enabled."""
+    the servers of its image and no other, whatever the host has enabled.
+    Of the user's own, nothing a session can write is read, see own and
+    OwnFiles: what is read is kept there to be asked of again."""
     features = {
-        name: _feature_file(name, host)
-        for name in _with_required(selected_features(settings, host), host)
+        name: _feature_file(name, host, own)
+        for name in _with_required(selected_features(settings, host, own), host, own)
     }
     parts = [
         Path(DOCKERFILE_DIR, "base.Dockerfile"),
@@ -229,9 +291,9 @@ def prepare_image(settings: Settings, host: Host) -> Image:
         Path(DOCKERFILE_DIR, "tail.Dockerfile"),
     ]
     context_dirs = {
-        name: file.with_suffix("")
+        name: directory
         for name, file in features.items()
-        if file.with_suffix("").is_dir()
+        if (directory := _context_dir(file, host, own)) is not None
     }
     texts = [part.read_text(encoding="utf-8") for part in parts]
     dockerfile = "".join(text.rstrip("\n") + "\n\n" for text in texts)
