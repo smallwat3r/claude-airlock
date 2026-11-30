@@ -16,10 +16,10 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, NamedTuple, Self
+from typing import NamedTuple, Self
 
 from ..events import Event, Kind, Stage, Who, flat
-from ..files import LINE_LIMIT, file_id, line_entry, open_plain
+from ..files import LINE_LIMIT, LineTail, file_id, line_entry, replaced
 from ..recording.answers import OVER, Answer
 from ..recording.capture import (
     PARTS,
@@ -84,11 +84,6 @@ NEW = "NEW for this project"
 # Seconds without a word on how a session is doing after which what says
 # it is taken to have ended, or hung: it says so every SAID_EVERY
 SILENT_AFTER = SILENT_BEATS * SAID_EVERY
-READ_SIZE = 1 << 20
-# Of what was read of a transcript, how much of its end is kept to find it
-# there again: one emptied and written to past where it was read to has a
-# size that says nothing, what is before that place does
-KEPT_END = 64
 # How much of the transcripts one look takes in, all of them together,
 # once what they held when the following began is read: a session can
 # write to as many as are followed as fast as they are read, and whoever
@@ -115,13 +110,6 @@ LAST_OF_HISTORY = f"its last {MOST_HISTORY >> 20} MB"
 TITLE_BYTES = 1 << 20
 
 
-def _replaced(known: tuple[int, int] | None, found: tuple[int, int] | None) -> bool:
-    """Whether the file found at a path is another than the one known
-    there, by its device and inode (see file_id): none is known of one
-    that was not there, and whichever is found is then the one."""
-    return known not in (None, found)
-
-
 class Seen(NamedTuple):
     """How long a transcript that is not followed yet was when it was
     looked at, and which file it was: another put in its place since,
@@ -138,7 +126,7 @@ class Seen(NamedTuple):
     def changed(self, now: Seen) -> bool:
         """Whether the transcript is not as it was seen, by how it is
         now: of another length, or another file."""
-        return now.size != self.size or _replaced(self.file, now.file)
+        return now.size != self.size or replaced(self.file, now.file)
 
 
 # What is seen of a transcript that was not there: it is read from its
@@ -167,9 +155,10 @@ class Streak:
 
 
 class TranscriptTail:
-    """A transcript read as it grows, from a place in it onward. It is
-    the session's to write: a line longer than LINE_LIMIT is dropped, not
-    held in memory."""
+    """A transcript read as it grows, from a place in it onward, a line
+    at a time (see LineTail). It is the session's to write: a line longer
+    than LINE_LIMIT is dropped, not held in memory, and one written anew
+    is read again as a transcript of its own, see newly_rewritten."""
 
     def __init__(
         self,
@@ -190,40 +179,22 @@ class TranscriptTail:
         # those that found it no file that can be read, see newly_unread
         self._behind = Streak(LATE_AFTER)
         self._unread = Streak(UNREAD_AFTER)
-        # The file it is, by its device and inode: with file, the one it
-        # was when offset was taken, else the one first opened. And
-        # whether it was found written anew since that was said, see
-        # newly_rewritten
-        self._file = file
+        # Its lines from offset on, of the file it was when that was
+        # taken, with file, else of the one first opened. And whether it
+        # was found written anew since that was said, see newly_rewritten
+        self._lines = LineTail(path, LINE_LIMIT, self._anew, offset, file)
         self._rewritten = False
-        self._read_from(offset)
         # Whether it is read from within and not from its start, see
         # latest: what it holds before is not looked at
         self.cut = False
-        # How many bytes of it the last look took in
-        self.polled = 0
 
-    def _read_from(self, offset: int) -> None:
-        """Read it from a place on. From the byte before: what is read
-        first is let go of up to the end of its line, as the rest of one
-        too long to hold is, and a line that starts right there is whole.
-        A length taken while a line was being written ends within it."""
-        self._offset = max(offset - 1, 0)
-        # The start of a line whose end is not written yet
-        self._partial = b""
-        # Whether what is read is the rest of a line that is not taken
-        # in: one too long, or one it is read from within
-        self._dropping = offset > 0
-        # The last bytes read of it, up to where it was read to
-        self._read_end = b""
-
-    def _from_history(self, size: int) -> None:
-        """Read it, size bytes long, from where its last MOST_HISTORY
-        bytes begin: what it holds before that is not looked at, see
-        cut."""
+    def _history(self, size: int) -> int:
+        """Where its last MOST_HISTORY bytes begin, size bytes long, for
+        it to be read from there: what it holds before that is not looked
+        at, see cut."""
         start = max(size - MOST_HISTORY, 0)
-        self._read_from(start)
         self.cut = start > 0
+        return start
 
     @classmethod
     def latest(cls, path: Path, project_dir: str, options: WalkOptions) -> Self:
@@ -236,7 +207,7 @@ class TranscriptTail:
         except OSError:
             size = 0
         tail = cls(path, project_dir, options)
-        tail._from_history(size)
+        tail._lines.read_from(tail._history(size))
         return tail
 
     @property
@@ -247,16 +218,27 @@ class TranscriptTail:
             self._title = title(read_entries(self.path, TITLE_BYTES))
         return self._title
 
+    @property
+    def polled(self) -> int:
+        """How many bytes of it the last look took in."""
+        return self._lines.taken
+
     def poll(self, most: int | None = MOST_POLLED) -> list[Event]:
         """The events of what was written since the last time, of no
         more of it than most bytes: the rest is for the next time. With
         none, of all there was when the look began, for what a
-        transcript held before it was followed."""
+        transcript held before it was followed. A look that finds it no
+        plain file that can be read (see open_plain) is counted for
+        newly_unread, one that leaves some of it unread for
+        newly_behind."""
         events: list[Event] = []
-        for line in self._new_lines(most):
+        for line in self._lines.new_lines(most):
             entry = line_entry(line)
             if entry:
                 events += self._events(entry)
+        self._unread.look(not self._lines.readable)
+        if self._lines.readable:
+            self._behind.look(self._lines.behind)
         return events
 
     def newly_behind(self) -> bool:
@@ -286,66 +268,16 @@ class TranscriptTail:
         line, and is not to pass for nothing done."""
         return self._unread.newly()
 
-    def _new_lines(self, most: int | None) -> Iterator[bytes | None]:
-        """The lines completed since the last time, none while it is not
-        a plain file that can be read (see open_plain), which is counted
-        for newly_unread. From the start again of one written anew, see
-        newly_rewritten. None in the place of a line that was too long
-        to hold. No further than the file went when it was opened, and
-        than most bytes when there is a most: what is written meanwhile
-        does not keep the look going."""
-        self.polled = 0
-        file = open_plain(self.path)
-        self._unread.look(file is None)
-        if file is None:
-            return
-        with file:
-            about = os.fstat(file.fileno())
-            size, this = about.st_size, file_id(about)
-            if self._written_anew(file, size, this):
-                self._anew(size)
-            self._file = this
-            end = size if most is None else min(size, self._offset + most)
-            self._behind.look(end < size)
-            file.seek(self._offset)
-            while self._offset < end:
-                data = file.read(min(READ_SIZE, end - self._offset))
-                if not data:
-                    return
-                self._offset += len(data)
-                self.polled += len(data)
-                self._read_end = (self._read_end + data)[-KEPT_END:]
-                if self._dropping:
-                    # The rest of a line that is not taken in, to its end:
-                    # one too long is said once, and none of it is kept
-                    _, ended, data = data.partition(b"\n")
-                    self._dropping = not ended
-                *lines, self._partial = (self._partial + data).split(b"\n")
-                yield from lines
-                if len(self._partial) > LINE_LIMIT:
-                    self._partial, self._dropping = b"", True
-                    yield None
-
-    def _anew(self, size: int) -> None:
-        """Read it again as a transcript of its own, as one that begins
-        to be followed is (see latest), and say so, see newly_rewritten.
-        By a walk of its own: the calls read before are none of what it
-        holds now, nor is a call it has again under the same id another
-        one of theirs."""
-        self._from_history(size)
+    def _anew(self, size: int) -> int:
+        """Read it again, size bytes long, as a transcript of its own, as
+        one that begins to be followed is (see latest), and say so, see
+        newly_rewritten: where it is read from, for its LineTail. By a
+        walk of its own: the calls read before are none of what it holds
+        now, nor is a call it has again under the same id another one of
+        theirs."""
         self._walk = self._new_walk()
         self._rewritten = True
-
-    def _written_anew(self, file: BinaryIO, size: int, this: tuple[int, int]) -> bool:
-        """Whether the file at its path is not the one read so far: another
-        one, one shorter than what was read of it, or one that no longer
-        has what was read last where it was read."""
-        if size < self._offset or _replaced(self._file, this):
-            return True
-        if not self._read_end:
-            return False
-        file.seek(self._offset - len(self._read_end))
-        return file.read(len(self._read_end)) != self._read_end
+        return self._history(size)
 
     def _events(self, entry: dict) -> list[Event]:
         if entry.get("type") == "ai-title":

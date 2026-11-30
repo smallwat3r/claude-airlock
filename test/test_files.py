@@ -16,6 +16,7 @@ import threading
 import time
 import unittest.mock
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from harness import LauncherTest
@@ -424,3 +425,127 @@ class ReadOnTest:
         assert files.held_by(b"plain") == files.HELD_BY_BYTE
         assert files.held_by("café") == files.HELD_BY_WIDE_BYTE
         assert files.held_by("café".encode()) == files.HELD_BY_WIDE_BYTE
+
+
+class FromTheStart:
+    """What has a LineTail read a file it found written anew from its
+    start, and keeps how long the file was each time."""
+
+    def __init__(self) -> None:
+        self.sizes: list[int] = []
+
+    def __call__(self, size: int) -> int:
+        self.sizes.append(size)
+        return 0
+
+
+def append(path: Path, data: bytes) -> None:
+    with open(path, "ab") as file:
+        file.write(data)
+
+
+class LineTailTest:
+    def test_lines_are_read_as_they_grow_and_each_once_it_is_whole(self, tmp_path):
+        path = tmp_path / "grows.jsonl"
+        path.write_bytes(b"one\ntw")
+        anew = FromTheStart()
+        tail = files.LineTail(path, 100, anew)
+        assert list(tail.new_lines(None)) == [b"one"]
+        assert (tail.readable, tail.behind, tail.taken) == (True, False, 6)
+        append(path, b"o\nthree\n")
+        assert list(tail.new_lines(None)) == [b"two", b"three"]
+        # No more at a look than asked for, the rest is for the next
+        append(path, b"four\nfive\n")
+        assert list(tail.new_lines(6)) == [b"four"]
+        assert (tail.behind, tail.taken) == (True, 6)
+        assert list(tail.new_lines(6)) == [b"five"]
+        assert (tail.behind, tail.taken) == (False, 4)
+        assert list(tail.new_lines(None)) == []
+        assert tail.taken == 0
+        assert anew.sizes == []
+
+    def test_a_line_too_long_to_hold_is_none_and_let_go_of_to_its_end(self, tmp_path):
+        path = tmp_path / "long.jsonl"
+        path.write_bytes(b"x" * 50)
+        with unittest.mock.patch.object(files, "READ_SIZE", 16):
+            tail = files.LineTail(path, 20, FromTheStart())
+            assert list(tail.new_lines(None)) == [None]
+            # The rest of it, however long, is neither held nor said again
+            append(path, b"x" * 50)
+            assert list(tail.new_lines(None)) == []
+            append(path, b"x\nafter\n")
+            assert list(tail.new_lines(None)) == [b"after"]
+        # One read whole at once is taken as it is, no longer than a read
+        whole = tmp_path / "whole.jsonl"
+        whole.write_bytes(b"y" * 30 + b"\n")
+        assert list(files.LineTail(whole, 20, FromTheStart()).new_lines(None)) == [
+            b"y" * 30
+        ]
+
+    def test_a_file_read_from_within_a_line_lets_that_line_go(self, tmp_path):
+        path = tmp_path / "within.jsonl"
+        path.write_bytes(b"one\ntwo\n")
+        for offset, lines in ((0, [b"one", b"two"]), (2, [b"two"]), (4, [b"two"])):
+            tail = files.LineTail(path, 100, FromTheStart(), offset)
+            assert list(tail.new_lines(None)) == lines, offset
+
+    def test_a_file_written_anew_is_read_from_where_its_reader_says(self, tmp_path):
+        path = tmp_path / "anew.jsonl"
+        path.write_bytes(b"one\ntwo\n")
+        anew = FromTheStart()
+        tail = files.LineTail(path, 100, anew)
+        assert list(tail.new_lines(None)) == [b"one", b"two"]
+        # Cut short
+        path.write_bytes(b"new\n")
+        assert list(tail.new_lines(None)) == [b"new"]
+        # Written over where it was read, and longer than it was
+        path.write_bytes(b"other\nlines\n")
+        assert list(tail.new_lines(None)) == [b"other", b"lines"]
+        # Another put in its place, which starts as it does
+        other = tmp_path / "other"
+        other.write_bytes(b"other\nlines\nmore\n")
+        os.replace(other, path)
+        assert list(tail.new_lines(None)) == [b"other", b"lines", b"more"]
+        assert anew.sizes == [4, 12, 17]
+        # Added to, it is read on
+        append(path, b"last\n")
+        assert list(tail.new_lines(None)) == [b"last"]
+        assert anew.sizes == [4, 12, 17]
+
+    def test_a_file_is_known_by_which_it_was_when_its_place_was_taken(self, tmp_path):
+        path = tmp_path / "known.jsonl"
+        path.write_bytes(b"one\ntwo\n")
+        which = files.file_id(os.stat(path))
+        anew = FromTheStart()
+        tail = files.LineTail(path, 100, anew, offset=4, file=which)
+        assert list(tail.new_lines(None)) == [b"two"]
+        tail = files.LineTail(path, 100, anew, offset=4, file=(which[0], 0))
+        assert list(tail.new_lines(None)) == [b"one", b"two"]
+        assert anew.sizes == [8]
+
+    def test_a_file_read_on_from_where_it_ends_lets_a_half_line_go(self, tmp_path):
+        path = tmp_path / "ends.jsonl"
+        path.write_bytes(b"one\n")
+        tail = files.LineTail(path, 100, lambda size: size)
+        assert list(tail.new_lines(None)) == [b"one"]
+        # Written anew, and as it ends within a line: what is added to
+        # that line is no line of its own, what comes after is
+        path.write_bytes(b"other\nhalf")
+        assert list(tail.new_lines(None)) == []
+        append(path, b" of it\nnext\n")
+        assert list(tail.new_lines(None)) == [b"next"]
+
+    def test_only_a_plain_file_is_read(self, tmp_path):
+        plain = tmp_path / "plain.jsonl"
+        plain.write_bytes(b"one\n")
+        link = tmp_path / "link.jsonl"
+        link.symlink_to(plain)
+        for path in (link, tmp_path / "missing.jsonl", tmp_path):
+            tail = files.LineTail(path, 100, FromTheStart())
+            assert list(tail.new_lines(None)) == [], path
+            assert not tail.readable, path
+        link.unlink()
+        plain.rename(link)
+        tail = files.LineTail(link, 100, FromTheStart())
+        assert list(tail.new_lines(None)) == [b"one"]
+        assert tail.readable

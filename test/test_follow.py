@@ -1497,8 +1497,8 @@ class TranscriptTailTest:
         assert self.said(tail) == ["after"]
 
     def test_a_line_too_long_to_hold_is_dropped_and_said_to_be(self):
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
         with mock.patch.object(tails, "LINE_LIMIT", 100):
+            tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
             add(self.file, prompt("x" * 500))
             # Still without its end, which the next look finds
             with open(self.file, "a") as transcript:
@@ -1511,12 +1511,12 @@ class TranscriptTailTest:
             assert self.said(tail) == ["after"]
 
     def test_a_line_many_times_too_long_is_said_once(self):
-        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
         too_long = "UNREADABLE line of the transcript: (a line too long to read)"
         with (
             mock.patch.object(tails, "LINE_LIMIT", 100),
-            mock.patch.object(tails, "READ_SIZE", 64),
+            mock.patch.object(files, "READ_SIZE", 64),
         ):
+            tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
             # Read in pieces, and found again without its end every time
             with open(self.file, "a") as transcript:
                 transcript.write(json.dumps(prompt("x" * 2000))[:1000])

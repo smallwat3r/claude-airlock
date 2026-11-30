@@ -35,6 +35,12 @@ HOLE_TAKEN_AS = b"\0a hole of %d bytes\0"
 # What a session can write is read a line at a time, and no line longer
 # than this is held in memory
 LINE_LIMIT = 32 << 20
+# Of a file a session writes, read as it grows (see LineTail), what is read
+# at a time, and how much of the end of what was read is kept to find it
+# there again: one emptied and written to past where it was read to has a
+# size that says nothing, what is before that place does
+READ_SIZE = 1 << 20
+KEPT_END = 64
 # A file that changed less long ago than this may not be told by its stamp
 # from what is written next, see stat_stamp: a clock that ticks coarsely
 # gives two writes the same time
@@ -404,6 +410,13 @@ def file_id(about: os.stat_result) -> tuple[int, int]:
     return (about.st_dev, about.st_ino)
 
 
+def replaced(known: tuple[int, int] | None, found: tuple[int, int] | None) -> bool:
+    """Whether the file found at a path is another than the one known
+    there, by its device and inode (see file_id): none is known of one
+    that was not there, and whichever is found is then the one."""
+    return known not in (None, found)
+
+
 def stat_stamp(about: os.stat_result) -> tuple[int, ...]:
     """What tells a file from the same written since, without reading
     it: which file it is, how long, when it was written, and when what is
@@ -434,6 +447,110 @@ def whole_lines(read: bytes, most: int) -> tuple[list[bytes], int]:
     if not whole:
         return [], len(read) if len(read) >= most else 0
     return read[: whole - 1].split(b"\n"), whole
+
+
+class LineTail:
+    """A file a session writes, read as it grows, a line at a time, from
+    a place in it onward. Never through a link nor from what is no plain
+    file (see open_plain), and no more of it at a look than asked for,
+    READ_SIZE at a time. The start of a line is not held past longest
+    before its end comes: the line is let go of to its end, and None
+    stands in its place. A line read whole at once is taken as it is.
+
+    A session can empty its file, cut it short, put another in its place
+    or write it over where it was read, to have what it wrote taken out:
+    what comes next would be read on from where the one before was read
+    to. The file is then found written anew (see _written_anew), and
+    where it is read from then is for whatever reads it to say, by anew,
+    given how long it is now. So is what to make of a line too long, and
+    of how each look went: readable, behind, taken."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        longest: int,
+        anew: Callable[[int], int],
+        offset: int = 0,
+        file: tuple[int, int] | None = None,
+    ) -> None:
+        self._path = path
+        self._longest = longest
+        self._anew = anew
+        # The file it is, by its device and inode: with file, the one it
+        # was when offset was taken, else the one first opened
+        self._file = file
+        self.read_from(offset)
+        # Of the last look: whether it found a plain file to read there,
+        # whether it left some of it unread, and how many bytes it took in
+        self.readable = False
+        self.behind = False
+        self.taken = 0
+
+    def read_from(self, offset: int) -> None:
+        """Read it from a place on. From the byte before: what is read
+        first is let go of up to the end of its line, as the rest of one
+        too long to hold is, and a line that starts right there is whole.
+        A length taken while a line was being written ends within it."""
+        self._offset = max(offset - 1, 0)
+        # The start of a line whose end is not written yet
+        self._partial = b""
+        # Whether what is read is the rest of a line that is not taken
+        # in: one too long, or one it is read from within
+        self._dropping = offset > 0
+        # The last bytes read of it, up to where it was read to
+        self._read_end = b""
+
+    def new_lines(self, most: int | None) -> Iterator[bytes | None]:
+        """The lines completed since the last look, each without its end,
+        none while it is not a plain file that can be read. From where
+        anew says of one found written anew. None in the place of a line
+        that was too long to hold. No further than the file went when it
+        was opened, and than most bytes when there is a most: what is
+        written meanwhile does not keep the look going. Raises OSError
+        for one that cannot be read."""
+        self.taken = 0
+        self.behind = False
+        file = open_plain(self._path)
+        self.readable = file is not None
+        if file is None:
+            return
+        with file:
+            about = os.fstat(file.fileno())
+            size, this = about.st_size, file_id(about)
+            if self._written_anew(file, size, this):
+                self.read_from(self._anew(size))
+            self._file = this
+            end = size if most is None else min(size, self._offset + most)
+            self.behind = end < size
+            file.seek(self._offset)
+            while self._offset < end:
+                data = file.read(min(READ_SIZE, end - self._offset))
+                if not data:
+                    return
+                self._offset += len(data)
+                self.taken += len(data)
+                self._read_end = (self._read_end + data)[-KEPT_END:]
+                if self._dropping:
+                    # The rest of a line that is not taken in, to its end:
+                    # one too long is said once, and none of it is kept
+                    _, ended, data = data.partition(b"\n")
+                    self._dropping = not ended
+                *lines, self._partial = (self._partial + data).split(b"\n")
+                yield from lines
+                if len(self._partial) > self._longest:
+                    self._partial, self._dropping = b"", True
+                    yield None
+
+    def _written_anew(self, file: BinaryIO, size: int, this: tuple[int, int]) -> bool:
+        """Whether the file at its path is not the one read so far: another
+        one, one shorter than what was read of it, or one that no longer
+        has what was read last where it was read."""
+        if size < self._offset or replaced(self._file, this):
+            return True
+        if not self._read_end:
+            return False
+        file.seek(self._offset - len(self._read_end))
+        return file.read(len(self._read_end)) != self._read_end
 
 
 def bounded_lines(file: IO[bytes], longest: int = LINE_LIMIT) -> Iterator[bytes | None]:

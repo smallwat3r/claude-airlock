@@ -63,6 +63,7 @@ from ..background import in_background
 from ..docker import Origin, RunArg, bind, container_gone, env_arg
 from ..errors import Fatal
 from ..files import (
+    LineTail,
     held_object,
     json_object,
     open_plain,
@@ -300,48 +301,42 @@ def with_answer(call: Call, answer: Body) -> Call:
 
 
 class IndexTail:
-    """The index of a drop read as it grows, a line at a time. It is the
-    session's to write: no more of it is read at once than asked for, and
-    a line longer than INDEX_LINE is passed over, not held."""
+    """The index of a drop read as it grows, a line at a time (see
+    LineTail). It is the session's to write: no more of it is read at
+    once than asked for, a line longer than INDEX_LINE is passed over,
+    not held, and one found written anew is read on from where it ends
+    then, see _from_its_end."""
 
     def __init__(self, path: Path) -> None:
-        self._path = path
-        self._offset = 0
-        # The start of a line whose end is not written yet
-        self._partial = b""
-        # Whether what is read is the rest of a line that was too long
-        self._dropping = False
+        self._lines = LineTail(path, INDEX_LINE, self._from_its_end)
         # The lines passed over for being too long
         self.too_long = 0
+
+    @staticmethod
+    def _from_its_end(size: int) -> int:
+        """Where an index found written anew (emptied, cut short, another
+        put in its place or written over where it was read) is read on
+        from: where it ends now, size bytes in. What it holds then is the
+        session's doing, Claude Code only adds to it, and read again it
+        would have the requests already taken noted twice, from a copy
+        of the lines that told of them. One that a line passed over this
+        way told of is still in the drop, and taken at the last look as
+        a request that had no answer."""
+        return size
 
     def new_lines(self, most: int) -> list[bytes]:
         """The lines completed since the last time, of no more than most
         bytes of it: the rest is for the next time. None while it is not
-        a plain file that can be read."""
-        file = open_plain(self._path)
-        if file is None:
-            return []
-        try:
-            with file:
-                size = os.fstat(file.fileno()).st_size
-                if size < self._offset:
-                    # Written anew and shorter: from where it ends now
-                    self._offset, self._partial, self._dropping = size, b"", False
-                file.seek(self._offset)
-                data = file.read(min(most, size - self._offset))
-        except OSError:
-            return []
-        self._offset += len(data)
-        if self._dropping:
-            _, ended, data = data.partition(b"\n")
-            self._dropping = not ended
-        *lines, self._partial = (self._partial + data).split(b"\n")
-        if len(self._partial) > INDEX_LINE:
-            self._partial, self._dropping = b"", True
-            self.too_long += 1
-        whole = [line for line in lines if line.strip()]
-        self.too_long += sum(len(line) > INDEX_LINE for line in whole)
-        return [line for line in whole if len(line) <= INDEX_LINE]
+        a plain file that can be read, nor past what of it could not be
+        read. A blank one is passed over."""
+        found: list[bytes] = []
+        with contextlib.suppress(OSError):
+            for line in self._lines.new_lines(most):
+                if line is None or len(line) > INDEX_LINE:
+                    self.too_long += 1
+                elif line.strip():
+                    found.append(line)
+        return found
 
 
 def _open_up(top: str) -> None:

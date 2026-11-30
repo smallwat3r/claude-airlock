@@ -503,6 +503,21 @@ class ApiLogTest(LauncherTest):
         self.keeper.look()
         assert [note["message_id"] for note in self.notes()] == ["msg_1", "msg_2"]
 
+    def test_an_index_put_in_the_place_of_the_one_read_is_read_from_its_end(self):
+        self.call(1)
+        self.keeper.look()
+        index = self.drop / api_log.INDEX
+        read_to = index.stat().st_size
+        # Another in its place, longer: its line tells of no request, and
+        # ends, from where the one before was read to, as one that does
+        index.rename(self.drop / "index.before")
+        self.call(2)
+        index.write_bytes(b"x" * read_to + index.read_bytes())
+        self.keeper.look()
+        self.call(3)
+        self.keeper.look()
+        assert [note["message_id"] for note in self.notes()] == ["msg_1", "msg_3"]
+
     def test_a_link_in_the_place_of_the_index_is_not_followed(self):
         elsewhere = self.work / "elsewhere"
         elsewhere.write_bytes(written({"request_file": "a.request.json"}) + b"\n")
