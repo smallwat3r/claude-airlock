@@ -18,8 +18,16 @@ from packets import sample_capture
 from transcribed import call, prompt, result
 
 from claude_airlock.errors import Fatal
-from claude_airlock.events import Event, Kind, Who
-from claude_airlock.report import programs, stats, stats_shown, summary, trace_args
+from claude_airlock.events import Event, Kind, Who, labelled
+from claude_airlock.report import (
+    api_events,
+    programs,
+    stats,
+    stats_shown,
+    summary,
+    trace_args,
+)
+from claude_airlock.report.door_events import use_event
 from claude_airlock.report.entries import title
 from claude_airlock.report.session_trace import SessionTrace
 
@@ -169,6 +177,52 @@ class TallyTest:
             "bytes_out": 10,
             "bytes_in": 14,
         }
+
+    def test_uses_of_a_door_not_recorded_one_by_one_count_as_many(self):
+        network = stats.Network()
+        said = {"t": 1.0, "door": "ssh-agent"}
+        lines = [
+            {**said, "did": "sign", "key": "SHA256:abc"},
+            # That they began to be counted, then how many there were
+            {**said, "t": 2.0, "unrecorded": True},
+            {**said, "t": 3.0, "unrecorded": {"sign": 3, "refused sign": 2}},
+            {"t": 4.0, "door": "docker", "unrecorded": {"GET /containers": 4}},
+        ]
+        for line in lines:
+            event = use_event(line)
+            assert event is not None
+            network.add(event)
+        assert network.doors == {"ssh-agent": 6, "docker": 4}
+        assert labelled("doors", "used: docker 4, ssh-agent 6") in (
+            stats_shown._network_lines(network)
+        )
+
+    def test_a_request_to_the_model_is_counted_once_it_is_seen_on_the_wire(self):
+        said = {"t": 10.0, "session": "claude-proj", "answered": True, "sent": 900}
+
+        def noted(**more: object) -> Event:
+            event = api_events.call_event({**said, "asked": 7.0, **more})
+            assert event is not None
+            return event
+
+        # As the trace of a session whose capture was not read has it,
+        # then as those of two that were
+        unplaced, placed, again = noted(), noted(), noted()
+        for event in (placed, again):
+            event.fields["wire"] = {"bytes": 1000}
+        # Of a subagent, and one no upload was seen for
+        theirs = noted(t=11.0, source="agent:a1")
+        theirs.fields["wire"] = {"bytes": 2000}
+        unseen = noted(t=12.0)
+        unseen.fields["wire"] = None
+        # What was not noted one by one went in uploads no request was
+        # placed in, which are counted as those
+        more = api_events.call_event({"t": 13.0, "unrecorded": 5})
+        summed = stats.Stats("/p")
+        for event in (unplaced, placed, again, theirs, unseen, more):
+            assert event is not None
+            summed.add("0a", dataclasses.replace(traced([]), events=[event]))
+        assert summed.network.model_requests == 2
 
 
 class SinceTest:

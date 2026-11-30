@@ -246,6 +246,13 @@ def to_the_model(event: Event) -> bool:
     return event.kind is Kind.NET and event.fields.get("model_api") is True
 
 
+def seen_on_the_wire(event: Event) -> bool:
+    """Whether an event is of a request to the model that was placed in
+    an upload the capture of its session saw, see Wire.place. That
+    upload is then no event of its own, see on_the_wire."""
+    return event.kind is Kind.REQUEST and isinstance(event.fields.get("wire"), dict)
+
+
 def _upload_fields(upload: Upload) -> dict[str, object]:
     source_port, address, port = upload.key
     return {

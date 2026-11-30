@@ -526,6 +526,12 @@ their names: what a use of the SSH agent signed or asked for is
   of every session that ran at the time, as a transcript does not say
   which container wrote it. Each is counted once. A filtered session's
   destinations are what it asked the egress proxy for.
+- The requests to the model seen on the wire are, with
+  `CLAUDE_AIRLOCK_API_LOG=1`, each request placed in an upload the
+  capture saw (see [On the wire](#on-the-wire)) and each upload to the
+  model's API that no request accounts for. Without it, each upload
+  there. The uses of a door that were counted and not recorded one by
+  one are counted as many as they were.
 - Each list names the 10 counted most, then how many more there are,
   with the files written outside the project first. `--json` gives one
   object with every name and its counts, `reached` with the totals of

@@ -429,6 +429,28 @@ class WireTest(LauncherTest):
         assert first["wire"]["bytes"] == 80_000
         assert second["wire"] is None
 
+    def test_stats_count_what_went_to_the_model_whichever_record_says_it(self):
+        now = self.now
+        frames = [*sent(now - 20, 80_000, 1), *sent(now - 10, 12_000, 80_001)]
+        self.traced(opened(now - 30), frames)
+        # Two sessions of that time, whose traces both have what it sent
+        self.write_transcript("0a", prompts_at(now - 40, now + 40))
+        self.write_transcript("0b", prompts_at(now - 30, now + 30))
+
+        def model_requests() -> int:
+            stdout = self.launch("--trace", "stats", "--json").stdout
+            (line,) = stdout.splitlines()
+            return json.loads(line)["model_requests"]
+
+        # Without requests noted, each upload to the model's API
+        assert model_requests() == 2
+        # With them, the request placed in the first upload, and the
+        # second, which no request accounts for
+        self.note(now - 20.1, 79_000)
+        assert model_requests() == 2
+        shown = self.launch("--trace", "stats").stdout
+        assert "#   2 requests to the model seen on the wire\n" in shown
+
     def test_a_request_of_no_known_length_is_not_looked_for(self):
         # Any upload would have room for it, what keeps a connection going
         # too: one the session wrote out would pass for seen

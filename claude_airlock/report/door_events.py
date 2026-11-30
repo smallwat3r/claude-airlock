@@ -27,6 +27,19 @@ def unrecorded(said: dict) -> dict[str, int] | None:
     }
 
 
+def unnoted_uses(event: Event) -> int:
+    """How many uses of a door an event says were counted and not noted
+    one by one: none of an event of a use, nor yet of the one that says
+    this began."""
+    return sum(event.fields.get(UNRECORDED, {}).values())
+
+
+def uses_of(event: Event) -> int:
+    """How many uses of a door an event stands for: one of a use, those
+    it counts of one that says they were not noted one by one."""
+    return unnoted_uses(event) if UNRECORDED in event.fields else 1
+
+
 def _unrecorded_event(when: float, door: str, counted: dict[str, int]) -> Event:
     """That a session used a door more than is noted use by use, which
     is how one would be rid of the record of what it did before."""
@@ -129,7 +142,7 @@ def door_events(
     # What was counted and not noted, by the door
     more: Counter[str] = Counter()
     for event in events:
-        more[event.what] += sum(event.fields.get(UNRECORDED, {}).values())
+        more[event.what] += unnoted_uses(event)
     rows = []
     agent, docker = by_door[Door.SSH_AGENT.value], by_door[Door.DOCKER.value]
     if agent:
