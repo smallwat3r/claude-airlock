@@ -14,7 +14,7 @@ import pytest
 from chat_harness import written
 from harness import LauncherTest
 
-from claude_airlock.chat import console
+from claude_airlock.chat import console, libraries
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import screen as screens
 from claude_airlock.chat import tasks as tasking
@@ -168,7 +168,10 @@ class ConsoleTest(LauncherTest):
         def read(editline: bool) -> str:
             out = io.StringIO()
             screen = console.Console(str(self.project), out=out, columns=lambda: 80)
-            screen._redrawn, screen._hooked, screen._editline = True, False, editline
+            screen._redrawn, screen._hooked = True, False
+            screen._library = (
+                libraries.Editline() if editline else libraries.GnuReadline()
+            )
             screen.set_head([head])
             with (
                 unittest.mock.patch("builtins.input", typed),
@@ -298,8 +301,8 @@ class ConsoleTest(LauncherTest):
         # than Python calls a function within another
         keys = sys.getrecursionlimit() + 10
         screen = console.Console(str(self.project), out=io.StringIO())
-        screen._redrawn, screen._editline = True, True
-        buffers = iter([*[console.EDITLINE_NEW_LINE] * keys, ""])
+        screen._redrawn, screen._library = True, libraries.Editline()
+        buffers = iter([*[libraries.EDITLINE_NEW_LINE] * keys, ""])
         with (
             unittest.mock.patch.object(screen, "_typed", lambda _prompt: "x"),
             unittest.mock.patch.object(console, "readline") as readline,
@@ -331,7 +334,9 @@ class ConsoleTest(LauncherTest):
 
         with (
             written(),
-            unittest.mock.patch.object(console, "_done", done),
+            unittest.mock.patch.object(
+                screen, "_library", libraries.GnuReadline(done=done)
+            ),
             unittest.mock.patch.object(screen, "_above", above),
         ):
             screen._prompted()
@@ -355,7 +360,9 @@ class ConsoleTest(LauncherTest):
 
         with (
             written(),
-            unittest.mock.patch.object(console, "_done", done),
+            unittest.mock.patch.object(
+                screen, "_library", libraries.GnuReadline(done=done)
+            ),
             unittest.mock.patch.object(screen, "_above", above),
         ):
             screen._prompted()
@@ -451,7 +458,9 @@ class ConsoleTest(LauncherTest):
             return "half" if done.value else "entered"
 
         with (
-            unittest.mock.patch.object(console, "_done", done),
+            unittest.mock.patch.object(
+                screen, "_library", libraries.GnuReadline(done=done)
+            ),
             unittest.mock.patch.object(console, "readline") as readline,
             unittest.mock.patch("builtins.input", completing),
         ):
@@ -466,7 +475,9 @@ class ConsoleTest(LauncherTest):
         assert not screen._ended_for_interrupt
         # Where readline cannot be had to, nothing is ended
         screen._interrupted = True
-        with unittest.mock.patch.object(console, "_done", None):
+        with unittest.mock.patch.object(
+            screen, "_library", libraries.GnuReadline(done=None)
+        ):
             screen._end_for_interrupt()
         assert not screen._ended_for_interrupt
 
@@ -490,19 +501,18 @@ class ConsoleTest(LauncherTest):
         typed = "x" * 12
         with (
             unittest.mock.patch.object(console.readline, "get_line_buffer") as buffer,
-            unittest.mock.patch.object(console, "_point", lambda: 3),
         ):
             buffer.return_value = typed
             # The cursor is on the first of its two rows: nothing above
             # it is erased, and it is put back after the third character
-            screen._editline = False
+            screen._library = libraries.GnuReadline(point=lambda: 3)
             screen.write(["one"])
             assert out.getvalue() == "\r\x1b[Jone\n> " + typed + "\x1b[1A\r\x1b[5C"
             # Editline does not keep where the cursor is: taken to be at
             # the end, on the second row, and left there
             out.seek(0)
             out.truncate()
-            screen._editline = True
+            screen._library = libraries.Editline()
             screen.write(["one"])
             assert out.getvalue() == "\x1b[1A\r\x1b[Jone\n> " + typed
         back = screens.cursor_back
@@ -529,11 +539,8 @@ class ConsoleTest(LauncherTest):
         out = io.StringIO()
         screen = console.Console(str(self.project), out=out, columns=lambda: 10)
         screen._redrawn, screen._reading, screen._shown = True, "> ", "> "
-        screen._editline = False
-        with (
-            unittest.mock.patch.object(console.readline, "get_line_buffer") as buffer,
-            unittest.mock.patch.object(console, "_point", lambda: len(typed)),
-        ):
+        screen._library = libraries.GnuReadline(point=lambda: len(typed))
+        with unittest.mock.patch.object(console.readline, "get_line_buffer") as buffer:
             buffer.return_value = typed
             screen.write(["one"])
             screen.write(["two"])
@@ -550,7 +557,7 @@ class ConsoleTest(LauncherTest):
             str(self.project), sent="1;7", out=out, columns=lambda: 10
         )
         screen._redrawn, screen._reading = True, "> "
-        screen._editline = True
+        screen._library = libraries.Editline()
         screen._entered("hi")
         # A line as wide as the terminal took a row more
         screen._entered("x" * 8)

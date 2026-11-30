@@ -19,6 +19,7 @@ from claude_airlock.chat import hosts as asking_hosts
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import screen as screens
 from claude_airlock.chat.hosts import HostQuestions
+from claude_airlock.chat.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.report.calls import call_details
 from claude_airlock.report.layout import Layout
@@ -26,7 +27,7 @@ from claude_airlock.sandbox.asked_hosts import Destination
 
 
 def an_asker(
-    shown: console.Page | None = None,
+    shown: Page | None = None,
     screen: console.Console | None = None,
     gone: bool = False,
 ) -> asking.Asker:
@@ -87,7 +88,7 @@ class AskingTest:
         screen = console.Console("/nowhere", out=out, columns=lambda: 80)
         screen.interactive = screen._redrawn = True
         screen._usual = screen._reading = "> "
-        shown = console.Page(screen, Layout())
+        shown = Page(screen, Layout())
         asker = an_asker(shown, screen)
         return asker, screen, out
 
@@ -371,7 +372,7 @@ class AskingTest:
     def test_a_line_longer_than_the_terminal_is_wide_is_written_as_one_line(self):
         out = io.StringIO()
         screen = console.Console("/nowhere", out=out, columns=lambda: 40)
-        wide = console.Page(screen, Layout(compact=True))
+        wide = Page(screen, Layout(compact=True))
         # Left to the terminal to wrap, the session's word and the
         # chat's own alike
         long = "curl https://example.org/" + "x" * 60
@@ -411,7 +412,7 @@ class AskingTest:
     def test_the_head_takes_one_row_however_long_what_the_session_named(self):
         out = io.StringIO()
         screen = console.Console("/nowhere", out=out, columns=lambda: 40)
-        wide = console.Page(screen, Layout(compact=True))
+        wide = Page(screen, Layout(compact=True))
         wide.head(["m" * 500])
         assert [len(line) for line in screen._head] == [39]
         session = saying.Session()
@@ -580,7 +581,7 @@ class AskingTest:
         ]
         request = {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
         width = unittest.mock.PropertyMock(return_value=40)
-        narrow = unittest.mock.patch.object(console.Page, "width", width)
+        narrow = unittest.mock.patch.object(Page, "width", width)
         with narrow, written() as lines:
             self.asker(["1"]).decide(request)
         assert lines == [

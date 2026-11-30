@@ -15,15 +15,16 @@ from typing import Any
 import pytest
 from harness import LAUNCHER, LauncherTest, Terminal
 
-from claude_airlock.chat import asking, console, pipe, status, talk
+from claude_airlock.chat import asking, console, libraries, pipe, status, talk
 from claude_airlock.chat import guard as guarding
+from claude_airlock.chat.page import Page
 from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.asked_hosts import Destination
 from claude_airlock.settings import Host
 
 # Whether the readline of this Python is the editline of macOS, which
 # the console goes about in another way, see Console
-EDITLINE = console.EDITLINE
+EDITLINE = libraries.EDITLINE
 editline = pytest.mark.skipif(not EDITLINE, reason="what editline does instead")
 # How a line break within the line being typed comes out of the terminal:
 # GNU readline writes its own, editline has what the console wrote
@@ -246,10 +247,10 @@ class Paused(str):
     __slots__ = ()
 
 
-def page(layout: Layout | None = None) -> console.Page:
+def page(layout: Layout | None = None) -> Page:
     """Somewhere to write to, as a file is written to unless laid out
     otherwise."""
-    return console.Page(console.Console("/nowhere"), layout or Layout())
+    return Page(console.Console("/nowhere"), layout or Layout())
 
 
 def a_chat(

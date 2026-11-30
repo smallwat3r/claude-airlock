@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from ..report.shown import PORT_USES
 from .asking import ASKED_STYLE, Asked, Asker, said_yes
-from .console import Page
+from .page import Page
 
 if TYPE_CHECKING:
     from ..sandbox.asked_hosts import Destination

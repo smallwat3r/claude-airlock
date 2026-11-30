@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from ..projects import sandboxed_root
 from ..settings import Host
 from .asking import Asked, Asker
-from .console import Console, Page
+from .console import Console
 from .drift import Drift
 from .followed import Followed
+from .page import Page
 from .reply import ReplyStream
 from .said import Session
 from .status import Sandbox, StatusLine

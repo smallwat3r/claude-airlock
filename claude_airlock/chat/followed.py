@@ -13,7 +13,7 @@ from ..events import Event, Kind, Stage, Who
 from ..report.follow import Follower
 from ..report.layout import Shown
 from ..settings import Host
-from .console import Page
+from .page import Page
 from .reply import said_whole
 from .said import transcript_of
 from .turn import Turns

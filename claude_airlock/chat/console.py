@@ -41,17 +41,13 @@ At a terminal the Tab key completes the names of commands and of files
 (@src/main.py), and the lines typed are kept from one chat of a project to
 the next, where readline is there to do both.
 
-The Python of macOS is often made with editline in the place of GNU
-readline. It ends a line at any line break put at its end, and cannot be
-given the start of one. So the lines before a key of a new line, and a
-paste, are kept here and written after the prompt for what is typed to
-go on from: they can be typed on and dropped (Ctrl-C), not changed. A
-key of a new line pressed within a line shows as ^M until it is entered."""
+A line is read with GNU readline or with editline, whichever this Python
+is made with, and the two differ in what the console has to go by: what
+each does is libraries.py's, the console asks the one it reads with."""
 
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import enum
 import functools
 import io
@@ -67,19 +63,10 @@ from dataclasses import dataclass
 from types import CodeType, FrameType
 from typing import Concatenate, TextIO
 
-from ..events import Event, clean, labelled
-from ..report.layout import Layout, Shown, Styled, painted, prefixed
-from .screen import (
-    SGR,
-    Prompt,
-    as_written,
-    cursor_back,
-    erased,
-    erased_entered,
-    first_row,
-    shown_typed,
-    uncounted,
-)
+from ..events import clean
+from ..report.layout import Shown, painted
+from .libraries import Library, this_library
+from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
 
 try:
     import readline
@@ -87,56 +74,10 @@ except ImportError:  # pragma: no cover, a Python built without it
     readline = None  # type: ignore[assignment]
 
 
-def _readline_int(name: str) -> ctypes.c_int | None:
-    """A variable of the library readline is made with, which the module
-    of Python does not give. None where it cannot be had."""
-    try:
-        library = ctypes.CDLL(getattr(readline, "__file__", None))
-        return ctypes.c_int.in_dll(library, name)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
-
-
-def _readline_point() -> Callable[[], int] | None:
-    """What reads where the cursor is in the line being typed, in bytes
-    from its start (rl_point). None where that cannot be had. Editline
-    has it too, left where it was when the line was started: not asked
-    there, see _before_cursor."""
-    point = _readline_int("rl_point")
-    return (lambda: point.value) if point is not None else None
-
-
-_point = _readline_point() if readline else None
-# Whether readline is the editline of macOS, which does less: see the end
-# of what this module says of itself
-EDITLINE = bool(readline) and "libedit" in (readline.__doc__ or "")
-# What has GNU readline end the line being read once the key it is at is
-# done, as Enter does (rl_done), see Console._end_for_interrupt. None for
-# editline, which reads a line otherwise, and where it cannot be had
-_done = _readline_int("rl_done") if readline and not EDITLINE else None
-
 # Lines of history kept from one chat to the next
 HISTORY_LINES = 1000
 # How many names are offered to complete a word with
 NAMES_OFFERED = 200
-# What a terminal sends for Shift+Enter when set to tell it from Enter, as
-# a key of the kitty keyboard protocol (iTerm2's CSI u mode, or mapped in
-# kitty, WezTerm, Ghostty, foot) or of xterm's modifyOtherKeys, and Alt+Enter,
-# what Claude Code's /terminal-setup maps it to. Each starts a new line of
-# the prompt. Most terminals send Enter itself unless set, a line ending
-# with a backslash does the same there.
-NEW_LINE_KEYS = (r"\e[13;2u", r"\e[27;2;13~", r"\e\C-m")
-# The same keys as editline is told them. It reads Enter as the terminal
-# passes it on, a line feed for one that is set so
-EDITLINE_NEW_LINE_KEYS = ("^[[13;2u", "^[[27;2;13~", "^[^M", "^[^J")
-# What editline puts into the line for them, a carriage return as it is
-# (Ctrl-V, Enter), and how it shows it. It ends a line at any line break
-# put at its end, and keeps which one that was until the next line is
-# typed: this one says the line goes on, see _line. Of a key macro it
-# does the first key at once and the rest with the next key pressed, so
-# this is all one can do
-EDITLINE_NEW_LINE = "\r"
-CONTROL_SHOWN = "^M"
 # How long to wait for more of what was pasted after a line break, in
 # seconds: a paste arrives at once, or in chunks close together, a line
 # typed after the one entered never comes this soon
@@ -146,8 +87,6 @@ PASTE_WAIT = 0.05
 PASTE_GAP = 0.3
 # How much of a paste is read past the line entered, in bytes
 PASTE_LIMIT = 1 << 20
-# A terminal narrower than this is written to as if it were so wide
-NARROWEST = 20
 
 
 def _read_whatever_comes(stream: TextIO) -> None:
@@ -313,7 +252,7 @@ class Console:
         # What the next line read starts with, the start of a paste
         self._filled = ""
         # What the line being read starts with that readline does not
-        # have, see _line: editline cannot be given the start of a line
+        # have, see _prompt_set: editline cannot be given the start of one
         self._begun = ""
         # The lines above the prompt, and above those the ones that say
         # what runs now, see set_working. Whether the line being read
@@ -344,7 +283,8 @@ class Console:
             and self._out.isatty()
             and os.environ.get("TERM", "dumb") != "dumb"
         )
-        self._editline = EDITLINE
+        # What reads the lines at a terminal, see libraries.py
+        self._library: Library = this_library()
         self._root = root
         self._history = history if self._redrawn else None
         # The commands a line can start with, see completions
@@ -406,8 +346,9 @@ class Console:
     def _typed_on(self) -> bool:
         """Whether what was pasted can be the start of the next line
         read, for the user to type on: put into readline once it says it
-        has written the prompt, or kept here for editline, see _line."""
-        return self._hooked or (self._editline and self._redrawn)
+        has written the prompt, or kept here for one that cannot be given
+        it, see _prompt_set."""
+        return self._hooked or (self._redrawn and self._library.keeps_start)
 
     @property
     def _out(self) -> TextIO:
@@ -422,23 +363,13 @@ class Console:
     def _set_up(self) -> None:
         readline.set_completer(self._complete)
         readline.set_completer_delims(" \t\n")
-        # The editline of macOS is told its keys in another way
-        editline = self._editline
-        readline.parse_and_bind("bind ^I rl_complete" if editline else "tab: complete")
-        if not editline:
-            # Python turns bracketed paste off when readline is imported,
-            # each line break of a paste would then enter a line of its
-            # own: on, what is pasted is one prompt, line breaks and all
-            readline.parse_and_bind("set enable-bracketed-paste on")
-            # Inserted as it is, where Ctrl-J alone would enter the line
-            for keys in NEW_LINE_KEYS:
-                readline.parse_and_bind(f'"{keys}": "\\C-v\\C-j"')
-        else:
-            for keys in EDITLINE_NEW_LINE_KEYS:
-                readline.parse_and_bind(f'bind -s "{keys}" "^V^M"')
-        # Editline has the hook and never calls it: a prompt waited for
-        # there would never be the line that what is written goes above
-        if not editline and hasattr(readline, "set_pre_input_hook"):
+        for binding in self._library.bindings():
+            readline.parse_and_bind(binding)
+        # Not of a library that never calls it: a prompt waited for there
+        # would never be the line that what is written goes above
+        if self._library.calls_pre_input_hook and hasattr(
+            readline, "set_pre_input_hook"
+        ):
             readline.set_pre_input_hook(self._prompted)
             self._hooked = True
         if self._history:
@@ -458,15 +389,14 @@ class Console:
         return self._offered[state] if state < len(self._offered) else None
 
     def _end_for_interrupt(self) -> None:
-        """Have GNU readline end the line once the key it is at is done,
-        or the next one where it is at none (the prompt just written),
-        when Ctrl-C came while the chat's own code ran within the wait
-        for it (Tab completion, see interrupt): the key would else be
-        lost, readline does not see it. Raised once readline gives the
-        line, see _typed. Nothing for editline, where it comes with the
-        next line."""
-        if self._interrupted and _done is not None:
-            _done.value = 1
+        """Have readline end the line once the key it is at is done, or
+        the next one where it is at none (the prompt just written), when
+        Ctrl-C came while the chat's own code ran within the wait for it
+        (Tab completion, see interrupt): the key would else be lost,
+        readline does not see it. Raised once readline gives the line,
+        see _typed. Where it cannot be had to (see Library.end_line), it
+        comes with the next line."""
+        if self._interrupted and self._library.end_line():
             self._ended_for_interrupt = True
 
     def interrupt(self, frame: FrameType | None = None) -> None:
@@ -551,18 +481,24 @@ class Console:
     def _line(self, prompt: str, headed: bool) -> str:
         """Read a line, from when its prompt is on the screen being the
         line that what is written goes above. Not before: what is written
-        in the moment between would put the prompt there twice. For
-        editline, read again while a key of a new line ended it, see
-        _set_up: as many times as it is pressed."""
+        in the moment between would put the prompt there twice. Read
+        again while a key of a new line ended it (see Read of
+        libraries.py), as many times as it is pressed."""
         while True:
             above, shown, begun = self._prompt_set(prompt, headed)
-            given = self._given(above, shown, begun)
-            typed = self._typed(given if self._redrawn else "")
-            if not (self._editline and self._redrawn):
-                return typed
-            line = self._editline_line(begun, typed)
-            if line is not None:
-                return line
+            if not self._redrawn:
+                return self._typed("")
+            typed = self._typed(self._library.given(above, shown, begun))
+            read = self._library.read(begun, typed, readline.get_line_buffer())
+            if read.line != typed:
+                self._forget(typed)
+                readline.add_history(read.line)
+            if read.going_on is None:
+                return read.line
+            with self._lock:
+                self._say(self._erased(self._shown, read.going_on))
+                self._forget(read.line)
+                self._filled = read.line + "\n"
 
     def _prompt_set(self, prompt: str, headed: bool) -> tuple[str, str, str]:
         """Make ready for a line to be read with a prompt, and write that
@@ -585,71 +521,20 @@ class Console:
                 if self._redrawn:
                     self._shown = above + shown
                     # The start of the line, a paste or the lines
-                    # before a key of a new line, which editline cannot
+                    # before a key of a new line, which readline cannot
                     # be given to go on from: written after the prompt
-                    # as typed, and typed on, but not changed
+                    # as typed, and typed on, but not changed. With
+                    # what else is not its to write, see Library.given
                     self._begun, self._filled = self._filled, ""
-                    if self._editline:
-                        # The head is written here, and editline given
-                        # the prompt alone, see _given. So are the rows
-                        # of the start before its last, with the prompt
-                        self._say(above + self._begun_rows(shown))
+                    begun, columns = self._begun, self.columns()
+                    self._say(
+                        self._library.written_before(above, shown, begun, columns)
+                    )
                 elif not self._held or self._asked is not None:
                     self._shown = above
                     self._say(above + shown)
                     self._on_screen = True
             return above, shown, self._begun
-
-    def _editline_line(self, begun: str, typed: str) -> str | None:
-        """The line editline read after what it began with, none when a
-        key of a new line ended it (see _set_up): it then goes on, as
-        the start of the next line read."""
-        line = begun + typed.replace(EDITLINE_NEW_LINE, "\n")
-        if line != typed:
-            self._forget(typed)
-            readline.add_history(line)
-        if not readline.get_line_buffer().endswith(EDITLINE_NEW_LINE):
-            return line
-        # Editline did not move to the next row, as it does for Enter:
-        # the cursor is still after the key as it shows it, where the
-        # erase starts from
-        with self._lock:
-            shows = shown_typed(line) + CONTROL_SHOWN
-            self._say(self._erased(self._shown, shows))
-            self._forget(line)
-            self._filled = line + "\n"
-        return None
-
-    def _given(self, above: str, shown: str, begun: str) -> str:
-        """The prompt readline is given to write, with what the line
-        starts with that it does not have (see _line): it counts the
-        columns of one, and takes an escape of colour for none only when
-        told so, a question can be in colour. With the head above it,
-        which GNU readline writes once and leaves alone. Not for
-        editline, which has the head written for it, see _line: it
-        writes an escape with the character after it, and before a line
-        break it writes neither, so a head in colour would share a row
-        with the prompt. And it counts the rows of a prompt as one, and
-        breaks the last where all of them together are as wide as the
-        terminal: of a start of several rows it is given the last, the
-        others are written for it with the prompt, see _begun_rows."""
-        typed = shown_typed(begun)
-        if not self._editline:
-            return uncounted(above + shown) + typed
-        if "\n" in typed:
-            return typed.rpartition("\n")[2]
-        return uncounted(shown) + typed
-
-    def _begun_rows(self, shown: str) -> str:
-        """The prompt and the rows of what the line starts with before
-        its last, as they are written for editline, which is given the
-        last alone (see _given). None when it starts with one row: the
-        prompt is then editline's to write. Called with the lock held."""
-        typed = shown_typed(self._begun)
-        if "\n" not in typed:
-            return ""
-        rows = typed.rpartition("\n")[0] + "\n"
-        return shown + as_written(shown, rows, self.columns())
 
     def _typed(self, prompt: str) -> str:
         """Wait for a line, the one place Ctrl-C ends as
@@ -934,7 +819,8 @@ class Console:
             out = text
         elif self._redrawn:
             raw = self._buffer()
-            typed, before = shown_typed(raw), shown_typed(self._before_cursor(raw))
+            before_cursor = self._library.before_cursor(raw)
+            typed, before = shown_typed(raw), shown_typed(before_cursor)
             shown = above + (prompt or "")
             columns = self.columns()
             # Erased from where the cursor is, and the cursor put back
@@ -963,26 +849,9 @@ class Console:
 
     def _buffer(self) -> str:
         """What is typed of the line being read, as it is on the screen:
-        what it was begun with, see _line, and what readline has of it.
-        Editline keeps the line last entered, its line break at the end,
-        until a key of the next is typed: that one is not being typed."""
-        typed = readline.get_line_buffer()
-        if self._editline:
-            if typed.endswith(("\n", EDITLINE_NEW_LINE)):
-                typed = ""
-            # A new line put within the line, as editline shows it
-            typed = typed.replace(EDITLINE_NEW_LINE, CONTROL_SHOWN)
-        return self._begun + typed
-
-    def _before_cursor(self, typed: str) -> str:
-        """What is typed up to the cursor, all of it where readline does
-        not say where the cursor is. It counts in bytes. Editline has the
-        place and does not keep it while a line is typed."""
-        if _point is None or self._editline:
-            return typed
-        encoding = sys.stdin.encoding or "utf-8"
-        raw = typed.encode(encoding, "replace")
-        return raw[: max(0, _point())].decode(encoding, "ignore")
+        what it was begun with, see _prompt_set, and what readline has of
+        it, see Library.shown_buffer."""
+        return self._begun + self._library.shown_buffer(readline.get_line_buffer())
 
     def _erased(self, prompt: str, typed: str) -> str:
         """The escapes that erase a prompt and what is typed after it, at
@@ -990,127 +859,6 @@ class Console:
         return erased(prompt, typed, self.columns())
 
     def _erased_entered(self, prompt: str, typed: str) -> str:
-        """The same of a line that was entered, from where the readline
-        this is run with left the cursor, see erased_entered of
-        screen.py."""
-        return erased_entered(prompt, typed, self.columns(), editline=self._editline)
-
-
-class Page:
-    """What a chat writes, laid out as a trace is (see Layout), and when
-    it last wrote. The one place a chat writes through: it takes lines
-    that were laid out (see Shown of layout.py), which are the launcher's
-    own as a header line or an event, or the session's word, as said and
-    replied make them.
-
-    The session's word is cleaned, and in no style but those given it
-    here: a line of it is never dimmed as a header line is, nor in the
-    colour of an event. Nothing else tells it from a line of the chat's
-    own, without colour one written as a header line or as a question
-    reads as one."""
-
-    def __init__(self, console: Console, layout: Layout):
-        self._console = console
-        self.layout = layout
-        # When a line was last written, for a turn that then writes
-        # nothing to say that it still runs
-        self.wrote = time.monotonic()
-        # What is said above the head while it holds, each as it is
-        # written: that a turn still runs, and how far the subagents are
-        self._working: list[str] = []
-        self._progress: list[str] = []
-
-    @property
-    def width(self) -> int | None:
-        """What prose is wrapped to: the terminal, where a reader sits at
-        one. None in a file, where a line is as long as it is."""
-        if not self.layout.compact:
-            return None
-        return max(NARROWEST, self._console.columns() - 1)
-
-    def said(
-        self, texts: list[str], style: Callable[[str], str] | None = None
-    ) -> list[Shown]:
-        """Texts of the session's own word as the lines they are written
-        as: cleaned here, whatever was done to them before, and a line
-        for each line of one that holds a line break. With style, each
-        line in the style that gives for it, in colour."""
-        lines = prefixed("", [clean(text) for text in texts])
-        if style and self.layout.colour:
-            lines = [painted(style(line), line) for line in lines]
-        return [Shown(line) for line in lines]
-
-    def replied(self, lines: list[Styled]) -> list[Shown]:
-        """Lines of a reply of claude's as they are written: cleaned and
-        styled by what made them, see ReplyWriter."""
-        return [Shown(line) for line in prefixed("", list(lines))]
-
-    def _row(self, line: str) -> str:
-        """No more of a line than a row of the terminal, see first_row.
-        As it is in a file, where a line is as long as it is."""
-        width = self.width
-        return line if width is None else first_row(line, width)
-
-    def put(self, lines: list[Shown]) -> None:
-        """Write lines, each as long as it is: one longer than the
-        terminal is wide is the terminal's to wrap."""
-        if lines:
-            self._console.write(lines)
-            self.touched()
-
-    def put_said(self, texts: list[str]) -> None:
-        """Write texts of the session's own word, see said."""
-        self.put(self.said(texts))
-
-    def touched(self) -> None:
-        """Something was written, or read, that is no line of the page:
-        what the user typed, a question that was put."""
-        self.wrote = time.monotonic()
-
-    @property
-    def redrawn(self) -> bool:
-        """Whether what is above the prompt is written again in its place
-        when it changes, see Console.redrawn."""
-        return self._console.redrawn
-
-    def head(self, lines: list[str]) -> None:
-        """Have these lines above the prompt, see Console.set_head. No
-        more of each than a row of the terminal: what is erased with the
-        prompt is counted in rows, and a line of more, long by what the
-        session named, could have the rows above it erased."""
-        self._console.set_head([self._row(line) for line in lines])
-
-    @property
-    def height(self) -> int:
-        """How many rows the terminal has, see Console.height."""
-        return self._console.height()
-
-    def working(self, line: str) -> None:
-        """Say that a turn still runs above the head, as a header line,
-        or no longer when empty. See Console.set_working."""
-        self._working = self._above_head([line] if line else [])
-        self._console.set_working([*self._working, *self._progress])
-
-    def progress(self, rows: list[str]) -> None:
-        """Say how far the subagents of claude are above the head, under
-        the line that says a turn still runs, as header lines, or no
-        longer when there are none. See Console.set_working."""
-        self._progress = self._above_head(rows)
-        self._console.set_working([*self._working, *self._progress])
-
-    def _above_head(self, texts: list[str]) -> list[str]:
-        """Texts of the chat's own as the header lines that are written
-        above the head, no more of each than a row of the terminal, as
-        of the head itself, see head."""
-        return [self._row(line) for line in self.layout.header(texts)]
-
-    def say(self, notes: list[str]) -> None:
-        """Lines about the chat itself, as the header lines of a trace."""
-        self.put(self.layout.header(notes))
-
-    def note(self, label: str, text: str) -> None:
-        """A line about the chat itself under a label, see labelled."""
-        self.say([labelled(label, text)])
-
-    def events(self, events: list[Event]) -> list[Shown]:
-        return self.layout.events(events)
+        """The same of a line that was entered, from where readline left
+        the cursor, see Library.erased_entered."""
+        return self._library.erased_entered(prompt, typed, self.columns())

@@ -27,7 +27,7 @@ from collections.abc import Callable
 from ..events import Event, Kind, Who, clean
 from ..report.entries import content_blocks
 from ..report.layout import BLANK, BOLD, GREEN, Shown, Styled, painted
-from .console import Page
+from .page import Page
 
 CODE = GREEN
 # What stands for the start and the end of a span until its line is

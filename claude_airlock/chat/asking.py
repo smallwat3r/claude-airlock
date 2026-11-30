@@ -43,7 +43,8 @@ from ..report.layout import (
     prefixed,
     together,
 )
-from .console import Console, Page
+from .console import Console
+from .page import Page
 from .reply import reply_lines, wrapped
 from .said import is_number
 from .screen import as_prompt

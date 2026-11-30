@@ -22,6 +22,7 @@ from chat_harness import (
 from claude_airlock.chat import console, drift, notices
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
+from claude_airlock.chat.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.report.layout import Layout
 
@@ -519,12 +520,12 @@ class ProgressTest:
         assert len(said) == tasking.MOST_IN_FULL + 1
         assert said[-1] == "and 3 more"
 
-    def at_a_terminal(self, height: int) -> tuple[console.Console, console.Page]:
+    def at_a_terminal(self, height: int) -> tuple[console.Console, Page]:
         """A terminal of that many rows, and what is written to it."""
         terminal = console.Console("/nowhere")
         terminal._redrawn = True
         terminal.height = lambda: height
-        return terminal, console.Page(terminal, Layout())
+        return terminal, Page(terminal, Layout())
 
     def test_at_a_terminal_the_rows_are_above_the_status_in_their_place(self):
         terminal, shown = self.at_a_terminal(24)
@@ -583,7 +584,7 @@ class ProgressTest:
     def test_a_row_is_no_longer_than_the_terminal_is_wide(self):
         terminal = console.Console("/nowhere", columns=lambda: 40)
         terminal._redrawn = True
-        shown = console.Page(terminal, Layout(compact=True))
+        shown = Page(terminal, Layout(compact=True))
         started = tasking.Tasks()
         started.started(agent_started("a1", "Map the code of the whole project"))
         started.progressed(got_on("a1", 12, 34500, "Reading src/main.py"))

@@ -46,11 +46,12 @@ from ..report.layout import (
 )
 from ..settings import Host
 from .commands import LOCAL, Commands, Did, Handover, Resume, Taken
-from .console import Console, Page
+from .console import Console
 from .followed import ASK_SETTLE, POLL
 from .guard import Brake, Guard
 from .hosts import HostQuestions, Hosts
 from .listener import Listener
+from .page import Page
 from .parts import Parts
 from .pipe import Agent, Answer, Unread
 from .plain import PlainLines

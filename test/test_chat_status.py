@@ -17,6 +17,7 @@ from claude_airlock.chat import console, drift, status, turn
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import screen as screens
 from claude_airlock.chat import tasks as tasking
+from claude_airlock.chat.page import Page
 from claude_airlock.recording import started
 from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.mounts import ExtraDir
@@ -579,7 +580,7 @@ class StatusTest(LauncherTest):
     def test_the_status_is_made_for_the_page_as_wide_as_it_is_now(self):
         wide = [200]
         screen = console.Console("/nowhere", io.StringIO(), columns=lambda: wide[0])
-        shown = console.Page(screen, Layout(compact=True))
+        shown = Page(screen, Layout(compact=True))
         session, usage, limits = self.under_way(time.time())
         line = status.StatusLine(shown, status.Sandbox("claude-test"), session, usage)
         line.limits = limits
@@ -593,7 +594,7 @@ class StatusTest(LauncherTest):
         assert screen._head == [sandbox, said]
         assert max(map(len, screen._head)) < 80
         # In colour each part has its own, and takes no more room for it
-        coloured = console.Page(screen, Layout(colour=True, compact=True))
+        coloured = Page(screen, Layout(colour=True, compact=True))
         line = status.StatusLine(
             coloured, status.Sandbox("claude-test"), session, usage
         )

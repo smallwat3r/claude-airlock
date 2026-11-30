@@ -9,7 +9,8 @@ Claude Code's screen redraws itself and so needs a terminal that keeps up
 with it. Here lines are added at the end and never changed, in a terminal
 window, a shell buffer of Emacs or a file alike. The one exception is the
 line being typed at a terminal, which is written again under what comes
-meanwhile (console.py).
+meanwhile (console.py), whichever library reads it (libraries.py). All
+that is written goes through one place (page.py).
 
 Claude Code runs in its print mode, where it speaks JSON Lines over its
 standard input and output (pipe.py). That is how it is told a prompt, how

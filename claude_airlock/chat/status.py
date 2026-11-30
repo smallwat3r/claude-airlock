@@ -50,8 +50,8 @@ from ..report.layout import (
     painted,
     together,
 )
-from .console import Page
 from .drift import Drift
+from .page import Page
 from .said import Session
 from .screen import columns_at_most
 from .tasks import Running, rows_in_full

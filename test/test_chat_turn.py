@@ -12,6 +12,7 @@ from chat_harness import lines_now, page, written
 from claude_airlock.chat import console, turn
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
+from claude_airlock.chat.page import Page
 from claude_airlock.events import Event, Who
 from claude_airlock.report import entries
 from claude_airlock.report.layout import Layout, Styled
@@ -184,7 +185,7 @@ class TurnTest:
     def test_at_a_terminal_a_quiet_turn_is_said_to_run_in_one_line(self):
         terminal, turns = console.Console("/nowhere"), turn.Turns()
         terminal._redrawn = True
-        heart = turn.Heartbeat(console.Page(terminal, Layout()), turns, lambda: False)
+        heart = turn.Heartbeat(Page(terminal, Layout()), turns, lambda: False)
         with written() as lines:
             turns.begin()
             turns.current.since -= 2 * turn.QUIET + 1

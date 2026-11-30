@@ -529,7 +529,7 @@ class TerminalTest(LineModeTest):
 # once some of it is typed: the line and where the cursor is in it
 TYPING = r"""
 import threading, time
-from claude_airlock.chat import console
+from claude_airlock.chat import console, libraries
 
 def look():
     typed = ""
@@ -541,7 +541,7 @@ def look():
     # What is typed comes a key at a time
     time.sleep(0.3)
     typed = console.readline.get_line_buffer()
-    point = console._point() if console._point else None
+    point = libraries.POINT() if libraries.POINT else None
     print(f"\nhad {(typed, point)!r} in all", flush=True)
 
 input("first> ")

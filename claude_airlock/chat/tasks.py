@@ -22,8 +22,8 @@ from dataclasses import dataclass
 
 from ..events import flat, labelled
 from ..report.entries import measured, seconds
-from .console import Page
 from .drift import Drift
+from .page import Page
 from .said import kept_id
 from .turn import tokens
 

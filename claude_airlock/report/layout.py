@@ -8,7 +8,7 @@ the start of another event.
 
 A line that is ready to be written is of a kind of its own, Shown, which
 only what lays lines out makes: a header line, the lines of an event, and
-in a chat what the session said (see Page of chat/console.py). What
+in a chat what the session said (see Page of chat/page.py). What
 writes to a terminal takes no other, so a text of the session's cannot
 be written without having been through one of them, the type check says
 so. And each of those that makes one cleans the text it is given itself,

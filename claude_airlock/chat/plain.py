@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import time
 
-from .console import Page
+from .page import Page
 
 # No more lines than this are shown of those that come within WINDOW
 # seconds. More than is written at once by a command of claude's that

@@ -25,7 +25,7 @@ from ..report.told import (
     fell_back_event,
     memory_saved_event,
 )
-from .console import Page
+from .page import Page
 from .said import kept_name
 from .tasks import Tasks, ended_line, started_line
 

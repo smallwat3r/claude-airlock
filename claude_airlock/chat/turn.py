@@ -14,8 +14,8 @@ from ..events import flat, labelled
 from ..report import brief
 from ..report.entries import INPUT_TOKENS, content_blocks, measured
 from ..report.layout import BOLD, BRIGHT_GREEN, together
-from .console import Page
 from .drift import Drift
+from .page import Page
 from .said import NAME_KEPT, keep_open, kept_id, own
 
 # Said once a turn is over, and how in colour: bold bright green, see

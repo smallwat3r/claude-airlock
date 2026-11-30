@@ -54,7 +54,7 @@ jobs:
   # setup-uv's Pythons are built with editline, on Linux as on macOS.
   # actions/setup-python's links GNU readline, which line mode reads lines
   # with where the host's Python has it, and which it handles otherwise
-  # (see the end of what claude_airlock/chat/console.py says of itself).
+  # (see claude_airlock/chat/libraries.py).
   test-readline:
     runs-on: ubuntu-latest
     timeout-minutes: 20

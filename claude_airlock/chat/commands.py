@@ -22,7 +22,7 @@ from ..events import flat, labelled
 from ..report.entries import session_files, sessions_named
 from ..report.session_list import session_rows
 from ..settings import Host, variable
-from .console import Page
+from .page import Page
 from .said import Session, is_number, is_session_id
 from .screen import Prompt, as_prompt
 from .turn import Turns
