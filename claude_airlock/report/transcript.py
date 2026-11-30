@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
-from ..files import UNREADABLE
+from ..files import Unreadable
 from ..oldest import forget_oldest
 from ..recording.procwatch import Secrets
 from .brief import TALK_LINES, amount, between, clip, shortened
@@ -100,10 +100,11 @@ TYPED_MEANWHILE = "(typed while claude worked)"
 # kept as what it hashes to, see bounded_id
 ID_WIDTH = 200
 # The kinds of what a transcript holds that a walk reads, besides those
-# told.py reads: the entries of the conversation, of a command of Claude
-# Code's and the lines that cannot be read. The blocks of the
-# conversation it reads are those of BLOCK_READERS.
-READ_ENTRIES = frozenset({"user", "assistant", "attachment", "system", UNREADABLE})
+# told.py reads: the entries of the conversation and of a command of
+# Claude Code's. And what the launcher could not read, which is told by
+# the class of its entry and not by a kind, see Unreadable. The blocks of
+# the conversation it reads are those of BLOCK_READERS.
+READ_ENTRIES = frozenset({"user", "assistant", "attachment", "system"})
 READ_SUBTYPES = frozenset({"local_command"})
 # The kinds known to tell nothing worth a line, as Claude Code 2.1.326
 # names them: those that keep the transcript's own books (its title and
@@ -251,13 +252,12 @@ def _talk_event(when: float, who: Who, block: dict, verbose: bool) -> Event | No
     )
 
 
-def _unreadable_event(when: float, entry: dict) -> Event:
-    """A line of the transcript that holds no entry, see line_entry of
-    files.py: what a session did there is not told, that it is so is.
+def _unreadable_event(when: float, entry: Unreadable) -> Event:
+    """What the launcher could not read of the transcript, see Unreadable
+    of files.py: what a session did there is not told, that it is so is.
     When is not known either, it is put where it was found."""
-    text = entry.get("text")
-    shown = shortened(flat(text if isinstance(text, str) else ""))
-    details = [f"UNREADABLE line of the transcript: {shown}"]
+    text = entry["text"]
+    details = [f"UNREADABLE line of the transcript: {shortened(flat(text))}"]
     fields = {"unreadable_line": True, "text": text}
     return Event(
         when, Who.SANDBOX, Kind.TRANSCRIPT, details, fields, wrong=Wrong.THROUGHOUT
@@ -296,7 +296,10 @@ def _untold_kind(entry: dict) -> list[str]:
     """What of an entry is of a kind the trace neither reads nor knows to
     tell nothing worth a line (see SILENT_ENTRIES), each by what it is
     and its kind: the entry itself, the attachment or the subtype of the
-    system it is, or each block of its content."""
+    system it is, or each block of its content. Nothing of what the
+    launcher could not read, which is told on its own."""
+    if isinstance(entry, Unreadable):
+        return []
     kind = entry.get("type")
     if not isinstance(kind, str):
         return [f"entry {kind_named(kind)}"]
@@ -588,9 +591,9 @@ class Walk:
         return f"{of_agent}.{self._calls}" if of_agent else str(self._calls)
 
     def _taken(self, entry: dict) -> list[Event]:
-        kind = entry.get("type")
-        if kind == UNREADABLE:
+        if isinstance(entry, Unreadable):
             return [_unreadable_event(self._when, entry)]
+        kind = entry.get("type")
         stamp = local_time(entry)
         self._when = stamp.timestamp() if stamp else self._when
         if kind == "system" and entry.get("subtype") == "local_command":

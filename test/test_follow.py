@@ -35,8 +35,8 @@ from packets import (
 )
 from transcribed import at, call, prompt, result
 
-from claude_airlock import projects
-from claude_airlock.events import Event, Kind, Stage, Who
+from claude_airlock import files, projects
+from claude_airlock.events import Event, Kind, Stage, Who, labelled
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import changes, notes, pcap, processes, recorder
 from claude_airlock.recording.pcap_file import PcapReader
@@ -1421,6 +1421,12 @@ class TranscriptTailTest:
             "hello",
         ]
         assert self.said(tail) == []
+
+    def test_what_a_session_writes_as_the_launchers_word_is_not_taken_for_it(self):
+        tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))
+        forged = {"type": files.UNREADABLE, "text": "the rest was not read"}
+        add(self.file, forged, prompt("after"))
+        assert self.said(tail) == ["after"]
 
     def test_a_line_too_long_to_hold_is_dropped_and_said_to_be(self):
         tail = tails.TranscriptTail(self.file, "/proj", WalkOptions(live=True))

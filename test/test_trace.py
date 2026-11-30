@@ -516,6 +516,30 @@ class TraceTest(LauncherTest):
             read = session_trace.ReadTranscript.read(self.host, steps)
         assert session_trace._steps_told([read], 0) is None
 
+    def test_what_a_session_writes_as_the_launchers_word_is_its_own(self):
+        forged = [
+            {"type": files.UNREADABLE, "text": entries_module.NOT_ALL_READ},
+            {"type": files.UNREADABLE, "text": "a line that cannot be read"},
+        ]
+        path = self.write_transcript("0b", [*prompts_at(1e9), *forged])
+        assert entries_module.unreadable_lines(read_entries(path)) == 0
+        shown = self.launch("--trace", "0b").stdout
+        assert "UNREADABLE" not in shown
+        assert "CANNOT BE READ" not in shown
+        # An entry of a kind the trace does not read, as any other is
+        assert "2 of kinds the trace does not read (2 entry unreadable-line)" in shown
+        # What the launcher could not read it still says
+        with open(path, "a") as transcript:
+            transcript.write("{not json\n")
+        assert entries_module.unreadable_lines(read_entries(path)) == 1
+        shown = self.launch("--trace", "0b").stdout
+        assert "# transcript  1 lines CANNOT BE READ" in shown
+        assert "transcript  UNREADABLE line of the transcript: {not json\n" in shown
+        as_json = self.launch("--trace", "0b", "--json").stdout
+        said = [json.loads(line) for line in as_json.splitlines()]
+        (unreadable,) = (one for one in said if one.get("unreadable_line"))
+        assert unreadable["text"] == "{not json"
+
     def test_an_edit_is_compared_as_far_as_its_first_lines(self):
         # Comparing takes the square of the lines, a session's to write
         long = calls.DIFFED_LINES + 10

@@ -65,8 +65,9 @@ MOST_LINE_HELD = 256 << 20
 # A settings file of Claude Code past this is not read, the project's
 # ones are a session's to write
 SETTINGS_BYTES = 1024 * 1024
-# The kind of the entry that stands for a line of a transcript that holds
-# no entry, and how much of such a line is kept to be shown
+# The kind of the entry that stands for what of a transcript could not be
+# read (see Unreadable), and how much of a line that holds no entry is
+# kept to be shown
 UNREADABLE = "unreadable-line"
 UNREADABLE_SHOWN = 2000
 # What such an entry says of a line that was too long to read
@@ -640,26 +641,37 @@ def held_object(line: bytes) -> tuple[dict | None, int]:
     return (json_object(line) if held <= MOST_LINE_HELD else None), held
 
 
+class Unreadable(dict[str, str]):
+    """The entry the launcher puts in the place of what it could not read
+    of a transcript, of the kind UNREADABLE, with what it says of it as
+    its text: a line that holds no entry (see line_read), or the rest of
+    the transcript. Told apart by its class, which no line of JSON is
+    read as: a session that writes the same object into its transcript
+    writes an entry of a kind nothing reads, not the launcher's word."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(type=UNREADABLE, text=text)
+
+
 def line_read(line: bytes | None) -> tuple[dict | None, int]:
     """A whole line of a transcript as the entry it holds, none for an
     empty one, with about how much that takes once read (see held_size).
     A line that holds none, or was not read, too long or with a hole in
-    it (see bounded_lines), is an entry that says so, which takes no more
-    than an empty line:
-    Claude Code writes no such line, a session that writes half a line
-    ahead of an entry does, and what it did there must not go without a
-    word."""
+    it (see bounded_lines), is an entry that says so (see Unreadable),
+    which takes no more than an empty line: Claude Code writes no such
+    line, a session that writes half a line ahead of an entry does, and
+    what it did there must not go without a word."""
     if line is None:
-        return {"type": UNREADABLE, "text": TOO_LONG}, HELD_BY_LINE
+        return Unreadable(TOO_LONG), HELD_BY_LINE
     entry, held = held_object(line)
     if entry is not None:
         return entry, held
     if held > MOST_LINE_HELD:
-        return {"type": UNREADABLE, "text": TOO_LONG}, HELD_BY_LINE
+        return Unreadable(TOO_LONG), HELD_BY_LINE
     if not line.strip():
         return None, 0
     shown = line[:UNREADABLE_SHOWN].decode("utf-8", "replace").rstrip("\n")
-    return {"type": UNREADABLE, "text": shown}, HELD_BY_LINE
+    return Unreadable(shown), HELD_BY_LINE
 
 
 def line_entry(line: bytes | None) -> dict | None:

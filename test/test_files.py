@@ -8,6 +8,7 @@ import contextlib
 import errno
 import hashlib
 import io
+import json
 import os
 import resource
 import signal
@@ -364,6 +365,16 @@ class FilesTest(LauncherTest):
         assert files.json_object(b'{"a": "\xff"}') == {"a": "�"}
         for text in ("", "{", "[1]", "1", "null", "[" * 100_000):
             assert files.json_object(text) is None, text[:10]
+
+    def test_what_a_line_of_a_transcript_cannot_hold_is_the_launchers_word(self):
+        said = {"type": files.UNREADABLE, "text": files.TOO_LONG}
+        written = files.line_entry(json.dumps(said).encode() + b"\n")
+        assert written == said
+        assert not isinstance(written, files.Unreadable)
+        for line, text in ((None, files.TOO_LONG), (b"{half\n", "{half")):
+            entry = files.line_entry(line)
+            assert isinstance(entry, files.Unreadable)
+            assert entry == {"type": files.UNREADABLE, "text": text}
 
     def test_a_leading_tilde_is_the_home_directory(self):
         home = "/home/me"

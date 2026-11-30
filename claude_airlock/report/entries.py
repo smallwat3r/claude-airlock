@@ -16,7 +16,7 @@ from typing import NamedTuple
 from ..errors import Fatal
 from ..events import Who, clean, flat
 from ..files import (
-    UNREADABLE,
+    Unreadable,
     bounded_lines,
     held_object,
     line_read,
@@ -118,7 +118,7 @@ def read_transcript(path: Path, most: int | None = None) -> TranscriptRead:
     file = open_plain(path)
     if file is None:
         return TranscriptRead([], True)
-    entries = []
+    entries: list[dict] = []
     held = 0
     limit = MOST_READ if most is None else min(most, MOST_READ)
     with file:
@@ -132,7 +132,7 @@ def read_transcript(path: Path, most: int | None = None) -> TranscriptRead:
                 entry, takes = line_read(line)
             held += takes
             if held > MOST_HELD:
-                entries.append({"type": UNREADABLE, "text": NOT_ALL_HELD})
+                entries.append(Unreadable(NOT_ALL_HELD))
                 return TranscriptRead(entries, False)
             if entry:
                 entries.append(entry)
@@ -140,7 +140,7 @@ def read_transcript(path: Path, most: int | None = None) -> TranscriptRead:
                 if most is not None:
                     return TranscriptRead(entries, False)
                 if file.read(1):
-                    entries.append({"type": UNREADABLE, "text": NOT_ALL_READ})
+                    entries.append(Unreadable(NOT_ALL_READ))
                     return TranscriptRead(entries, False)
                 break
     return TranscriptRead(entries, True)
@@ -433,5 +433,5 @@ def step_tokens(usage: dict) -> dict[str, int]:
 
 def unreadable_lines(entries: list[dict]) -> int:
     """How many of the lines entries were read from cannot be read, see
-    line_entry of files.py."""
-    return sum(entry.get("type") == UNREADABLE for entry in entries)
+    Unreadable of files.py: not an entry a session wrote to say so."""
+    return sum(isinstance(entry, Unreadable) for entry in entries)

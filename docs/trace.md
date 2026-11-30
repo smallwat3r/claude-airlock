@@ -823,7 +823,9 @@ compares the two. The header says what came of it:
   comes after those, by that time.
 - A line that holds no entry is not Claude Code's doing: half a line
   written ahead of an entry makes that entry unreadable. It is shown as
-  `UNREADABLE`, with `--failed` too.
+  `UNREADABLE`, with `--failed` too. That is the launcher's word alone:
+  an entry a session writes to look like it is one of a kind the trace
+  does not read, counted as `untold`.
 - The copy is made half a second or so after a line is written. A line a
   session takes back within that moment is out of reach.
 - The transcripts of subagents are copied and compared the same way, the
