@@ -326,6 +326,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         roots=tuple(mounted),
         read_only=tuple(read_only_paths(dirs, settings, host, protected)),
         hidden=hidden,
+        linked_before=remembered.hidden_through_links,
     )
     mount_git_config(host, mounted, from_host)
     mount_own_statusline(host, mounted, from_host)
@@ -342,6 +343,8 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         *from_host.args,
         *hidden.args(host),
     ]
+    # Of the parts of ~/.claude too, as of the directories, see _hidden
+    remember(host, hidden_through_links=from_host.linked)
     placed = Placed.of(protected, host, dirs, hidden, remembered.written, from_host)
     return RunArgs(args, placed)
 

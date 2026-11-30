@@ -287,6 +287,25 @@ class _Found:
             self.refuse_past_most(root)
         self.refuse_past_most(root)
 
+    def hide_again(
+        self,
+        linked_before: Sequence[str],
+        roots: Sequence[str],
+        passed_over: Collection[str] = frozenset(),
+    ) -> None:
+        """Add the files hidden through a link at an earlier launch that
+        are in the roots and still there, see _hidden_again: a session can
+        remove the link, the file is no less one of secrets for it. Not
+        those in the directories passed over, by their paths. Each is a
+        mount too, with all found before it, see refuse_past_most."""
+        for before in linked_before:
+            if any(is_within(before, skipped) for skipped in passed_over):
+                continue
+            again = dict.fromkeys(_hidden_again(before, roots))
+            self.files.update(again)
+            self.linked.update(again)
+        self.refuse_past_most()
+
     def refuse_past_most(self, root: str = "") -> None:
         """Fatal past MOST_HIDDEN, see _refuse_past_most_hidden."""
         _refuse_past_most_hidden(self.files, self.closed, root, self.before)
@@ -346,12 +365,7 @@ def hidden_files(
     found = _Found()
     for root in roots:
         found.search(root, roots, patterns)
-    for before in linked_before:
-        again = dict.fromkeys(_hidden_again(before, roots))
-        found.files.update(again)
-        found.linked.update(again)
-    # Those hidden again are each a mount too, with all found before them
-    found.refuse_past_most()
+    found.hide_again(linked_before, roots)
     return found.hidden()
 
 
@@ -361,6 +375,7 @@ def hidden_files_in(
     shadow: Sequence[str] = (),
     passed_over: Collection[str] = frozenset(),
     before: int = 0,
+    linked_before: Sequence[str] = (),
 ) -> Hidden:
     """What hidden_files hides, by its rules, in a directory of the host
     mounted on its own that is none of the directories a session is
@@ -371,11 +386,14 @@ def hidden_files_in(
     session has too. The directories in it that cannot be looked into,
     those a session could open hidden whole, and said. But not in the
     directories passed over, by their paths, which whoever asks covers
-    itself. Each where it is on the host, for whoever asks to hide where
-    the directory is mounted. Fatal past MOST_HIDDEN, with those hidden
+    itself. With those hidden through a link at an earlier launch
+    (linked_before) that are in the directory, as hidden_files has them.
+    Each where it is on the host, for whoever asks to hide where the
+    directory is mounted. Fatal past MOST_HIDDEN, with those hidden
     before (before), and for what cannot be looked into otherwise, as
     hidden_files is."""
     found = _Found(before)
     patterns = (*SHADOWED_NAMES, *shadow)
     found.search(directory, (directory, *roots), patterns, passed_over)
+    found.hide_again(linked_before, (directory,), passed_over)
     return found.hidden()

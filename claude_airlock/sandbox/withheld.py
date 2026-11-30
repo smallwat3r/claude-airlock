@@ -326,6 +326,11 @@ class HostMounts:
     roots: tuple[str, ...] = ()
     read_only: tuple[str, ...] = ()
     hidden: Hidden = NO_SECRETS
+    # The files hidden through a link at earlier launches, see remembered.py,
+    # and those that are now, in what is searched here: a session can
+    # remove the link, they are hidden again at the next launch
+    linked_before: tuple[str, ...] = ()
+    linked: list[str] = field(default_factory=list)
     args: list[Mount] = field(default_factory=list)
     mounted: list[tuple[str, str]] = field(default_factory=list)
     # Of each path mounted, what is hidden or held in place below it,
@@ -489,7 +494,12 @@ class HostMounts:
         if not os.path.isdir(path) or self._in_roots(path):
             return NO_SECRETS
         return hidden_files_in(
-            path, self.roots, self.shadow, frozenset(passed_over), self._hidden_count()
+            path,
+            self.roots,
+            self.shadow,
+            frozenset(passed_over),
+            self._hidden_count(),
+            self.linked_before,
         )
 
     def _unhidden(self, path: str) -> bool:
@@ -521,6 +531,7 @@ class HostMounts:
             return Refusal(Rule.SECRETS, said)
         if path in found.covered:
             return Refusal(Rule.UNRESOLVED, CANNOT_BE_LOOKED_INTO)
+        self.linked += [each for each in found.linked if each not in self.linked]
         files = _moved_under(found.files, path, target)
         covered = _moved_under(found.covered, path, target)
         for inside, under in self._roots_through(path, target):

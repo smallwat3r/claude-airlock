@@ -942,6 +942,26 @@ class HomeTest(LauncherTest):
         ]
         assert f"--volume=/dev/null:{named}:ro" in result.flags
 
+    def test_a_file_of_a_part_hidden_through_a_link_stays_hidden_without_it(self):
+        # As in a directory a session is given: a session can remove the
+        # link, the file is no less one of secrets for it
+        skill = self.home / ".claude" / "skills" / "deploy"
+        skill.mkdir()
+        (skill / "creds.json").write_text('{"token": "x"}\n')
+        (skill / ".env").symlink_to("creds.json")
+        hidden = f"--volume=/dev/null:{self.CLAUDE}/skills/deploy/creds.json:ro"
+        assert hidden in self.launch().flags
+        (skill / ".env").unlink()
+        (self.work / "log").unlink()
+        assert hidden in self.launch().flags
+        # Gone, and made again by its name: it is no longer remembered
+        (skill / "creds.json").unlink()
+        (self.work / "log").unlink()
+        self.launch()
+        (skill / "creds.json").write_text("{}\n")
+        (self.work / "log").unlink()
+        assert hidden not in self.launch().flags
+
     def test_nothing_is_hidden_in_the_transcripts_the_history_covers(self):
         # A session of another project left a file of secrets among its
         # transcripts, which are covered: docker could not make a place

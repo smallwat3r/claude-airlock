@@ -168,7 +168,8 @@ What a session is given and what it is kept from.
     the same way, and so are the git `templates`: what is found is
     hidden at its place in the session, `~/.claude/skills/deploy/.env`
     reads as empty. For a link there with such a name, the file it leads
-    to is hidden, if it is in that directory. One that leads to a file
+    to is hidden, if it is in that directory, and stays hidden at later
+    launches as in a mounted directory. One that leads to a file
     in a mounted directory that is not hidden there keeps the part from
     being mounted: the file would be read there by its own name. The
     transcripts of other projects are covered, and not searched.
