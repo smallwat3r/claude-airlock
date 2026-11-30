@@ -504,6 +504,10 @@ Listed apart too, to read before the next session here:
   anything at the top of the checkout that Python would take for a module
   or a package, where the launcher finds its own. One with the name of a
   standard library module is not run, as the launcher looks there last.
+  Nor is one a directory of a project on `PYTHONPATH` holds, as an
+  `.envrc` can set it: Python runs the launcher isolated
+  (`python3 -I`), reading none of the `PYTHON` variables of the
+  environment.
 
 All of these name a file however it was changed, by a command or an
 edit, and only when its content is no longer what it was. Not looked
@@ -665,6 +669,10 @@ you use the sandbox. The narrower ones:
   session can leave such a file. The launcher does not run its own from
   there, but your tools still do: remove those directories before you run
   a project's Python on the host after a session you do not trust.
+- The launcher runs on the `python3` your `PATH` finds. With a project's
+  virtual environment activated, that is the project's, which runs what
+  a session left in it (a `.pth` file, the program itself) before the
+  launcher's first line. Start the launcher where none is activated.
 - Claude Code names the directory of a project's transcripts after its
   path, with every character that is not a letter or digit turned into a
   dash. Two projects whose paths differ only in such characters (`my-app`

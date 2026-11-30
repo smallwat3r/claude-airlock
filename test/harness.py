@@ -43,6 +43,9 @@ CHOSEN = [
 # check has a home of its own, where all of it would be compiled again
 COMPILED = tempfile.mkdtemp(prefix="claude-airlock-compiled-")
 atexit.register(shutil.rmtree, COMPILED, ignore_errors=True)
+# The launcher as its first line runs it, isolated, and told on the command
+# line where to compile to: it reads no PYTHONPYCACHEPREFIX
+LAUNCH = (sys.executable, "-I", "-X", f"pycache_prefix={COMPILED}", str(LAUNCHER))
 
 # Records its arguments, fails the "does it exist" queries so everything gets
 # created (but says the containers named in FAKE_RUNNING are up, and has the
@@ -450,7 +453,6 @@ class LauncherTest:
             "PATH": f"{self.work / 'bin'}{os.pathsep}{self._path}",
             "FAKE_LOG": str(self.work / "log"),
             "FAKE_OUT": str(self.work / "out"),
-            "PYTHONPYCACHEPREFIX": COMPILED,
         }
 
     def calls(self) -> list[list[str]]:
@@ -481,7 +483,7 @@ class LauncherTest:
         if session:
             environment["FAKE_SESSION"] = session
         process = subprocess.run(
-            [sys.executable, str(LAUNCHER), *args],
+            [*LAUNCH, *args],
             cwd=cwd or self.project,
             env=environment,
             stdin=subprocess.DEVNULL,

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """claude-airlock - Run Claude Code inside a sandboxed Docker container.
 
 Builds the sandbox image on first use, then runs claude inside a container
@@ -63,6 +63,12 @@ selected features/*.Dockerfile, then tail.Dockerfile.
 # first lines: cli.py is where a session starts and ends. Standard library
 # only, on Python 3.13 or later. This file alone keeps to what an older
 # Python reads, so that one says what is missing instead of a syntax error.
+#
+# Python runs it isolated (-I, on the line above and again in isolate):
+# it reads none of the PYTHON variables of the environment. A project's
+# .envrc can set PYTHONPATH to a directory of the project, and Python
+# would then run what a session left there under the name of a module
+# it imports, sitecustomize before the first line of this file.
 
 import os
 import sys
@@ -78,8 +84,10 @@ def compile_apart() -> None:
     could leave compiled code there for the next launch to run, with every
     module as it was and nothing for the check of what it changed to name.
     The directory is in the launcher's records, which no session is given
-    (see kept_out of sandbox/mounts.py), made for the user alone as they
-    are. Not when the user says where themselves (PYTHONPYCACHEPREFIX)."""
+    (see kept_out of sandbox/withheld.py), made for the user alone as they
+    are. Not when the command line says where (-X pycache_prefix=DIR).
+    PYTHONPYCACHEPREFIX is not read (see isolate): an .envrc of a project
+    could point it there, for a session to leave the compiled code in."""
     if sys.pycache_prefix is not None:
         return
     home = os.environ.get("HOME") or os.path.expanduser("~")
@@ -104,6 +112,31 @@ def compile_apart() -> None:
     sys.pycache_prefix = kept
 
 
+def isolate() -> None:
+    """Start again as Python isolated (-I), when it is not: for when this
+    file is given to python3 by name, which passes over the line it starts
+    with. What the environment had run before that, a sitecustomize of
+    PYTHONPATH, only that line keeps from running. Of the command line,
+    the -X options go with it, -X pycache_prefix among them (see
+    compile_apart)."""
+    if sys.flags.isolated:
+        return
+    if not sys.executable:
+        sys.stderr.write(
+            "claude-airlock: the Python that runs it cannot be told, run it"
+            " as python3 -I claude-airlock\n"
+        )
+        sys.exit(1)
+    options = [
+        f"-X{name}" if value is True else f"-X{name}={value}"
+        for name, value in sys._xoptions.items()
+    ]
+    script = os.path.abspath(__file__)
+    # The same Python in its place, with no shell between
+    arguments = [sys.executable, "-I", *options, script, *sys.argv[1:]]
+    os.execv(sys.executable, arguments)  # noqa: S606
+
+
 def main() -> int:
     if sys.version_info < OLDEST_PYTHON:
         wanted = ".".join(map(str, OLDEST_PYTHON))
@@ -112,6 +145,7 @@ def main() -> int:
             f"claude-airlock: python3 is Python {found}, it takes {wanted} or later\n"
         )
         return 1
+    isolate()
     compile_apart()
     # The package sits next to bin/ in the checkout, it is not installed.
     # realpath, so this script can be symlinked into a directory on PATH.

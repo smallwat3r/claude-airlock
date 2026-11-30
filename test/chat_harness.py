@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 import pytest
-from harness import LAUNCHER, LauncherTest, Terminal
+from harness import LAUNCH, LauncherTest, Terminal
 
 from claude_airlock.chat import asking, console, libraries, pipe, status, talk
 from claude_airlock.chat import guard as guarding
@@ -419,7 +419,7 @@ class LineModeTest(LauncherTest):
         """Run the launcher as a chat is, with what the user types all
         there, as from a file, and with the settings given besides."""
         return subprocess.run(
-            [sys.executable, str(LAUNCHER), *args],
+            [*LAUNCH, *args],
             cwd=self.project,
             env={**self.environment(session), **settings},
             input=typed,
@@ -452,7 +452,7 @@ class LineModeTest(LauncherTest):
         # Without colour, unless it is given as empty
         environment["NO_COLOR"] = "1"
         environment.update(settings)
-        command = [sys.executable, str(LAUNCHER), "--line-mode"]
+        command = [*LAUNCH, "--line-mode"]
         chat = Terminal(command, environment, PATIENCE, self.project)
         with contextlib.closing(chat) as terminal:
             place = 0

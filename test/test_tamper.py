@@ -1383,10 +1383,12 @@ class CompiledApartTest(LauncherTest):
     its checkout (see _launcher_files), so the launcher does not run what
     is there: it compiles to a directory of its own."""
 
-    def run_launcher(self, launcher_file: Path, **env: str):
+    def run_launcher(self, launcher_file: Path, *options: str, **env: str):
+        """The launcher given to Python by name, with those options of
+        Python, as make and CI run it."""
         home = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
         return subprocess.run(
-            [sys.executable, str(launcher_file), "--help"],
+            [sys.executable, *options, str(launcher_file), "--help"],
             cwd=self.project,
             env={**home, **env},
             capture_output=True,
@@ -1402,10 +1404,66 @@ class CompiledApartTest(LauncherTest):
         # For the user alone, as the records around it are
         for directory in (kept, self.state):
             assert directory.stat().st_mode & 0o777 == 0o700
-        # Where the user says, when they do
+        # Where the command line says, when it does
         elsewhere = self.work / "compiled"
-        self.run_launcher(LAUNCHER, PYTHONPYCACHEPREFIX=str(elsewhere))
+        self.run_launcher(LAUNCHER, f"-Xpycache_prefix={elsewhere}")
         assert list(elsewhere.rglob("cli.*.pyc"))
+
+    def test_the_environment_says_nothing_of_where_it_compiles_to(self):
+        # A project's .envrc could set it to a directory of the project,
+        # for a session to leave compiled code in. Given to Python by
+        # name, what Python loads as it starts is compiled there before
+        # the launcher starts again isolated, none of the launcher's own.
+        planted = self.project / "compiled"
+        result = self.run_launcher(LAUNCHER, PYTHONPYCACHEPREFIX=str(planted))
+        assert result.returncode == 0, result.stderr
+        assert not list(planted.rglob("claude_airlock"))
+        assert list((self.state / "pycache").rglob("cli.*.pyc"))
+
+    def plant_modules(self) -> tuple[Path, Path]:
+        """A directory of the project with a module that Python runs at
+        its start, and one the launcher imports, each noting that it ran
+        in a file. Gives the directory and that file."""
+        planted = self.project / "src"
+        planted.mkdir()
+        ran = self.work / "ran"
+        for name in ("sitecustomize", "textwrap"):
+            noted = f"open({str(ran)!r}, 'a').write({name!r} ' ')\n"
+            (planted / f"{name}.py").write_text(noted)
+        return planted, ran
+
+    def test_the_python_variables_of_the_project_steer_nothing(self):
+        # As an .envrc of the project can set them. Run by its first line,
+        # as the user does, through a python3 of the version it takes
+        planted, ran = self.plant_modules()
+        compiled = self.project / "compiled"
+        python = self.work / "bin" / "python3"
+        python.symlink_to(sys.executable)
+        result = subprocess.run(
+            [str(LAUNCHER), "--help"],
+            cwd=self.project,
+            env={
+                "HOME": str(self.home),
+                "PATH": f"{python.parent}{os.pathsep}{os.environ['PATH']}",
+                "PYTHONPATH": str(planted),
+                "PYTHONPYCACHEPREFIX": str(compiled),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert not ran.exists()
+        assert not compiled.exists()
+
+    def test_given_to_python_by_name_it_starts_again_isolated(self):
+        # Python has run sitecustomize by then, only the first line of the
+        # launcher keeps it from that. What the launcher imports is the
+        # standard library's.
+        planted, ran = self.plant_modules()
+        result = self.run_launcher(LAUNCHER, PYTHONPATH=str(planted))
+        assert result.returncode == 0, result.stderr
+        assert ran.read_text() == "sitecustomize "
 
     def test_what_was_left_compiled_next_to_a_module_is_not_run(self):
         # A copy of the checkout a session could write: the module as it

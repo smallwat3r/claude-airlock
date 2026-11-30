@@ -10,7 +10,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -21,7 +20,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from harness import LAUNCHER, LauncherTest
+from harness import LAUNCH, LauncherTest
 from packets import (
     UNNAMED,
     answer,
@@ -82,7 +81,7 @@ class Following:
             **env,
         }
         self.process: subprocess.Popen = subprocess.Popen(
-            [sys.executable, str(LAUNCHER), "--trace", "--follow", *args],
+            [*LAUNCH, "--trace", "--follow", *args],
             cwd=test.project,
             env=environment,
             stdin=subprocess.DEVNULL,
