@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+import itertools
 import os
 import re
+import shutil
 import stat
 import subprocess
 import time
@@ -1216,3 +1218,54 @@ class SocketProxyTest(LauncherTest):
         assert [
             arg for arg in sidecar if arg.startswith("--label=claude-airlock.config=")
         ]
+
+
+# The docker command of this host, found before a check puts the fake in
+# its place: asked for its help alone, which it says without a daemon
+DOCKER = shutil.which("docker")
+
+
+def _docker_run_options(docker: str) -> set[str]:
+    """The options a docker command says docker run takes, long and short,
+    as its help lists them."""
+    said = subprocess.run(
+        [docker, "run", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout
+    listed = re.findall(r"^\s+(?:(-\w), )?(--[\w-]+)", said, re.MULTILINE)
+    return {option for found in listed for option in found if option}
+
+
+@pytest.mark.skipif(DOCKER is None, reason="no docker command to ask")
+class DockerOptionsTest(LauncherTest):
+    def test_every_option_given_docker_run_is_one_docker_takes(self):
+        # The fake docker takes any: one the docker of a user does not
+        # know would end every session there, and nothing here would say
+        assert DOCKER is not None
+        known = _docker_run_options(DOCKER)
+        self.launch()
+        self.launch(
+            session="sleep 1",
+            CLAUDE_AIRLOCK_NET_LOG="1",
+            CLAUDE_AIRLOCK_PROC_LOG="1",
+            FAKE_RUNNING="claude-proj",
+        )
+        self.launch(
+            CLAUDE_AIRLOCK_NET_FILTER="1",
+            CLAUDE_AIRLOCK_NET_ASK="1",
+            CLAUDE_AIRLOCK_DOCKER_SOCKET="full",
+            FAKE_IP="172.20.0.7",
+        )
+        runs = [call[1:] for call in self.calls() if call[:1] == ["run"]]
+        given = {
+            arg.split("=", 1)[0]
+            for args in runs
+            for arg in itertools.takewhile(lambda arg: arg.startswith("-"), args)
+        }
+        # The session, its capture and its watcher, the egress proxy and
+        # the socket's
+        assert len(runs) >= 5
+        assert given - known == set()
