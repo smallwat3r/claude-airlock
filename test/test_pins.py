@@ -194,18 +194,21 @@ def test_every_python_package_of_a_feature_is_installed_by_hash():
         assert len(requirements) == len(re.findall(r"(?m)^\S+==", lock))
 
 
-def test_what_excalidraw_is_built_from_is_locked_and_run_without_scripts():
-    manifest = json.loads((FEATURES / "excalidraw" / "package.json").read_text())
-    lock = json.loads((FEATURES / "excalidraw" / "package-lock.json").read_text())
-    assert lock["packages"][""]["dependencies"] == manifest["dependencies"]
-    for place, package in lock["packages"].items():
-        if place:
-            assert package["integrity"].startswith("sha512-"), place
-            assert package["resolved"].startswith("https://registry.npmjs.org/")
-    # Exact versions, as update-pins.py writes them, never a range
-    for version in manifest["dependencies"].values():
-        assert pins.PLAIN.fullmatch(version)
-        assert version[0].isdigit()
+def test_the_npm_packages_of_the_features_are_locked_and_run_without_scripts():
+    manifests = sorted(FEATURES.glob("*/package.json"))
+    assert {path.parent.name for path in manifests} >= {"docx", "excalidraw"}
+    for path in manifests:
+        manifest = json.loads(path.read_text())
+        lock = json.loads(path.with_name("package-lock.json").read_text())
+        assert lock["packages"][""]["dependencies"] == manifest["dependencies"]
+        for place, package in lock["packages"].items():
+            if place:
+                assert package["integrity"].startswith("sha512-"), place
+                assert package["resolved"].startswith("https://registry.npmjs.org/")
+        # Exact versions, as update-pins.py writes them, never a range
+        for version in manifest["dependencies"].values():
+            assert pins.PLAIN.fullmatch(version)
+            assert version[0].isdigit()
     for path in DOCKERFILES:
         for instruction in instructions(path):
             # A package of its own, pinned by an ARG, or what a lock names

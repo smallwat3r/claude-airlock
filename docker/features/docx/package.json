@@ -1,0 +1,7 @@
+{
+  "name": "claude-airlock-docx",
+  "private": true,
+  "dependencies": {
+    "docx": "9.16.2"
+  }
+}

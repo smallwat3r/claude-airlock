@@ -17,6 +17,7 @@ directory of the same name, with files the fragment copies in.
 | `cpp` | cmake, clangd |
 | `docker` | Docker CLI, for `CLAUDE_AIRLOCK_DOCKER_SOCKET` |
 | `docs` | pandoc, poppler-utils, qpdf, gnuplot |
+| `docx` | Word documents: the `docx` npm package, which a script anywhere can `require`, LibreOffice Writer without its GUI (`soffice`, to render a document to PDF or convert a `.doc`) with stand-ins for the fonts Word uses, and the Python lxml and defusedxml. What the docx skill of Claude Code works with. Brings in `docs` for pandoc and pdftoppm |
 | `excalidraw` | `excalidraw-export`, which renders an [Excalidraw](https://excalidraw.com) scene to PNG or SVG offline, and takes the scene back out of one. Brings in `playwright` for its headless Chromium |
 | `font` | fontforge, fonttools, ttfautohint, woff2, fontconfig and the common monospace fonts (DejaVu Sans Mono, Liberation Mono, Noto Mono, JetBrains Mono, Fira Code, Hack, Inconsolata, Anonymous Pro, Courier Prime, Mononoki, Go Mono) |
 | `go` | Go, gopls |
@@ -70,7 +71,10 @@ A fragment can copy files from a `NAME` directory next to it, as
 `COPY NAME/file ...`. Name its Python packages in a `requirements.in`
 there, and `update-pins.py` locks them into a `requirements.txt` beside
 it. Install that with `--require-hashes`, as the bundled features do (see
-`docker/features/python.Dockerfile`).
+`docker/features/python.Dockerfile`). Its npm packages go in a
+`package.json` there, locked into a `package-lock.json` beside it, and
+installed with `npm ci --ignore-scripts` (see
+`docker/features/docx.Dockerfile`).
 
 ## Language servers
 
@@ -102,10 +106,10 @@ docker/update-pins.py
   hash. The lock is for the image's Python (Debian's), and installed with
   `--require-hashes`. `update-pins.py` only moves a package to a version
   that runs on that Python, and makes the lock anew with uv.
-- The npm packages Excalidraw is built from are locked the same way, in
-  `docker/features/excalidraw/package-lock.json`. They are installed with
-  `npm ci` without running their scripts, and the lock is made anew with
-  npm.
+- The npm packages of a feature are locked the same way, in the
+  `package-lock.json` of its directory (`excalidraw`, `docx`). They are
+  installed with `npm ci` without running their scripts, and the lock is
+  made anew with npm.
 - The npm packages installed on their own (Claude Code, pyright, the
   TypeScript language server, TypeScript) depend on nothing that is not
   pinned with them, and are pinned by version. TypeScript stays on 6,

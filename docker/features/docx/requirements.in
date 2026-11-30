@@ -1,0 +1,5 @@
+# The Python packages of the docx feature, what the scripts of the docx
+# skill unpack, validate and edit the XML of a document with, locked with
+# what they need into requirements.txt by docker/update-pins.py
+lxml==6.2.1
+defusedxml==0.7.1
