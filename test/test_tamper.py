@@ -6,6 +6,7 @@ without it."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib.util
 import json
 import marshal
@@ -1719,16 +1720,19 @@ class FailedLaunchTest:
     dropped for a session that never started, and kept for one that
     ran."""
 
-    def failed(self, ran: bool) -> unittest.mock.Mock:
-        """The check of a launch that failed, before or after its session
-        was run."""
+    def failed(
+        self, ran: bool, error: BaseException | None = None
+    ) -> unittest.mock.Mock:
+        """The check of a launch that failed with an error, Fatal unless
+        given, before or after its session was run."""
+        error = error or Fatal("docker is not there")
         ending = Ending("claude-proj")
 
         def fail(*_: object) -> None:
             if ran:
                 ending.started()
                 ending.session_over()
-            raise Fatal("docker is not there")
+            raise error
 
         check = unittest.mock.Mock()
         plan = unittest.mock.Mock(dirs=[])
@@ -1743,13 +1747,16 @@ class FailedLaunchTest:
             unittest.mock.patch.object(
                 tamper.PendingCheck, "begin", return_value=check
             ),
-            pytest.raises(Fatal),
+            pytest.raises(type(error)),
         ):
             cli.named_session(plan, "claude-proj", ending, unittest.mock.Mock())
         return check
 
     def test_the_check_of_a_session_that_never_started_is_dropped(self):
         self.failed(ran=False).drop.assert_called_once_with()
+        # Whatever ended the launch: a full disk is no session to check
+        full = OSError(errno.ENOSPC, "No space left on device")
+        self.failed(ran=False, error=full).drop.assert_called_once_with()
 
     def test_the_check_of_a_session_that_ran_is_left_for_the_next_launch(self):
         check = self.failed(ran=True)

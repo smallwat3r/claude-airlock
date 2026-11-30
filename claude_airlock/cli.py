@@ -501,10 +501,10 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
             status, limits, lengths = recorded_session(
                 plan, name, ending, runtime, capture
             )
-        except Fatal:
-            # Of a session that never started there is nothing to check.
-            # One that was run keeps its check, whatever failed around
-            # it: the next launch runs it.
+        except BaseException:
+            # Of a session that never started there is nothing to check,
+            # whatever ended the launch first. One that was run keeps its
+            # check, whatever failed around it: the next launch runs it.
             if not ending.session_was_run:
                 check.drop()
             raise
