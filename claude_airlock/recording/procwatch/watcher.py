@@ -26,7 +26,7 @@ from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
 from .proc import ProcessRead, kept_path, process
-from .record import LineFile, Note, Room, stamped
+from .record import LineFile, Made, Note, Room, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
 
@@ -106,7 +106,7 @@ class Watch:
         secrets: Secrets | None = None,
         proc: str = "/proc",
         *,
-        aloud: TextIO,
+        aloud: LineFile | TextIO,
     ) -> None:
         self._out = out
         # Where it says aloud what follows a session reads, see _speak
@@ -237,7 +237,8 @@ class Watch:
             self._aloud.write(line)
             self._aloud.flush()
         except (OSError, ValueError):
-            # Nobody listens, the record has it
+            # Not written, or the file is closed: nobody listens, the
+            # record has it. A line cut short is ended by the next
             pass
 
     def _say_who(self, held_by: list[int]) -> None:
@@ -521,12 +522,13 @@ class Watch:
             )
 
 
-def _aloud_to(path: str) -> TextIO:
+def _aloud_to(path: str) -> LineFile:
     """The file to say aloud to, which the launcher made and mounted:
     opened as the session's user, see _take_identity, and never made
-    here, a file that is not there is not to be written."""
-    made = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
-    return os.fdopen(made, "w", encoding="utf-8")
+    here, a file that is not there is not to be written (see Made). A
+    line of it cut short is ended by the next, as one of the record is,
+    see LineFile."""
+    return LineFile(path, made=Made.NEVER)
 
 
 # What the watcher is given, see _start_watcher of processes.py

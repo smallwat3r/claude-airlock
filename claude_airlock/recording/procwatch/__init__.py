@@ -56,7 +56,7 @@ from . import addresses, cgroup, proc, record, rules, tables
 from .addresses import RESOLVER, is_loopback, unmapped
 from .cgroup import HEALTH_EVERY, LIMITS_EVERY, NEAR_LIMIT, CgroupHealth, percent
 from .proc import CUT, MOST_ARGUMENT, ProcessRead, command_line, kept_path
-from .record import LineFile, Note, Room, lined, stamped
+from .record import LineFile, Made, Note, Room, lined, stamped
 from .rules import OpenedOnce, Secrets, Telling, normal
 from .tables import started_last
 
@@ -69,6 +69,7 @@ __all__ = [
     "RESOLVER",
     "CgroupHealth",
     "LineFile",
+    "Made",
     "Note",
     "OpenedOnce",
     "ProcessRead",

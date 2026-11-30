@@ -103,28 +103,47 @@ class Room:
         self._written += len(line)
 
 
-class LineFile:
-    """The record as it is written: each line straight to its file, none
-    held back to be written later, which would come out in the middle of
-    another once it could. A line that cannot be written whole raises
-    OSError, and what of it did go in is ended by the next line that is
-    written, which starts with an end of line of its own: the part reads
-    as a line that does not hold up, which the reader passes over, and
-    the one after it is whole. Made with the given mode, and when new is
-    set, only where there is no file yet: raises OSError otherwise."""
+class Made(enum.Enum):
+    """How a LineFile comes by its file, as what it is opened with: made
+    when it is not there, made and only where there is none yet, or never
+    made, the one another made and gave it, and then never through a
+    link: a file that is not there, or a link in its place, is not to be
+    written."""
 
-    def __init__(self, path: str, mode: int = 0o644, new: bool = False) -> None:
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
-        self._file = os.open(path, flags | (os.O_EXCL if new else 0), mode)
+    AS_NEEDED = os.O_CREAT
+    NEW = os.O_CREAT | os.O_EXCL
+    NEVER = os.O_NOFOLLOW
+
+
+class LineFile:
+    """A file of lines as it is written, a record or what is said aloud:
+    each line straight to its file, none held back to be written later,
+    which would come out in the middle of another once it could. A line
+    that cannot be written whole raises OSError, and what of it did go in
+    is ended by the next line that is written, which starts with an end
+    of line of its own: the part reads as a line that does not hold up,
+    which the reader passes over, and the one after it is whole. Made
+    with the given mode as made says: raises OSError when it cannot be,
+    or is not to be. Once closed, a line raises ValueError, as it does of
+    a closed file, and goes to no other that was given its descriptor
+    since."""
+
+    def __init__(
+        self, path: str, mode: int = 0o644, made: Made = Made.AS_NEEDED
+    ) -> None:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CLOEXEC | made.value
+        self._file: int | None = os.open(path, flags, mode)
         # Whether a line was cut short in the file, see write
         self._cut = False
 
     def write(self, line: str) -> None:
+        if self._file is None:
+            raise ValueError("a line written to a file that is closed")
         data = ("\n" if self._cut else "").encode() + line.encode()
         while data:
             written = os.write(self._file, data)
             if not written:
-                raise OSError("nothing could be written to the record")
+                raise OSError("nothing could be written to the file")
             data = data[written:]
             self._cut = True
         self._cut = False
@@ -133,4 +152,7 @@ class LineFile:
         """Nothing to do, every line is written as it comes."""
 
     def close(self) -> None:
-        os.close(self._file)
+        """Close it, once: what is closed again is closed already."""
+        file, self._file = self._file, None
+        if file is not None:
+            os.close(file)

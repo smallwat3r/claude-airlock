@@ -5,6 +5,7 @@ what --trace shows of it."""
 from __future__ import annotations
 
 import ast
+import contextlib
 import dataclasses
 import io
 import json
@@ -17,7 +18,7 @@ import sys
 import tempfile
 import time
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -48,6 +49,26 @@ def noted(*lines: dict) -> processes.ProcessRecord:
     for line in lines:
         record.take(json.dumps(line))
     return record
+
+
+@contextlib.contextmanager
+def a_disk_that_fills() -> Iterator[None]:
+    """A write to a file as it goes on a disk that fills, for as long as
+    the block lasts: ten bytes more go in, then none, with the error of a
+    full disk."""
+    written = os.write
+    room = 10
+
+    def cut(file: int, data: bytes) -> int:
+        nonlocal room
+        if not room:
+            raise OSError(28, "No space left on device")
+        went = written(file, data[:room])
+        room -= went
+        return went
+
+    with mock.patch.object(os, "write", cut):
+        yield
 
 
 def ran(when: float, pid: int, parent: int, *argv: str) -> dict:
@@ -182,17 +203,7 @@ class WatcherTest:
         out = procwatch.LineFile(str(path))
         first = procwatch.stamped(**ran(1.0, 2, 1, "sh"))
         out.write(first)
-        written = os.write
-
-        def cut(file: int, data: bytes) -> int:
-            if len(data) > 10:
-                return written(file, data[:10])
-            raise OSError(28, "No space left on device")
-
-        with (
-            mock.patch.object(os, "write", cut),
-            pytest.raises(OSError, match="No space left"),
-        ):
+        with a_disk_that_fills(), pytest.raises(OSError, match="No space left"):
             out.write(procwatch.stamped(**ran(2.0, 3, 1, "curl")))
         last = procwatch.stamped(**ran(3.0, 4, 1, "ls"))
         out.write(last)
@@ -205,6 +216,55 @@ class WatcherTest:
         for line in lines:
             record.take(line)
         assert [process.pid for process in record.processes] == [2, 4]
+
+    def test_a_file_of_lines_is_made_as_it_is_told_and_closed_once(
+        self, tmp_path: Path
+    ):
+        path = tmp_path / "lines.jsonl"
+        made = procwatch.Made
+        # Never made: one that is not there, or a link in its place, is
+        # not written
+        with pytest.raises(FileNotFoundError):
+            procwatch.LineFile(str(path), made=made.NEVER)
+        procwatch.LineFile(str(path)).close()
+        with pytest.raises(FileExistsError):
+            procwatch.LineFile(str(path), made=made.NEW)
+        link = tmp_path / "link.jsonl"
+        link.symlink_to(path)
+        with pytest.raises(OSError, match="Too many levels of symbolic links"):
+            procwatch.LineFile(str(link), made=made.NEVER)
+        # The one there is added to
+        path.write_text("before\n")
+        given = procwatch.LineFile(str(path), made=made.NEVER)
+        given.write("after\n")
+        given.close()
+        given.close()
+        # Closed, a line goes nowhere, nor to what has its descriptor now
+        with pytest.raises(ValueError, match="closed"):
+            given.write("closed\n")
+        assert path.read_text() == "before\nafter\n"
+
+    def test_a_line_said_aloud_and_cut_short_is_ended_by_the_next(self, tmp_path: Path):
+        given = tmp_path / "aloud.jsonl"
+        given.touch(mode=0o600)
+        aloud = watcher._aloud_to(str(given))
+        out = io.StringIO()
+        watch = watcher.Watch(out, aloud=aloud)
+        watch.say(health={"cpu": 1.0})
+        # The disk the file is on fills as a line is said: the watcher
+        # goes on, and the next line said ends the one cut short
+        with a_disk_that_fills():
+            watch.say(health={"cpu": 2.0})
+        watch.say(health={"cpu": 3.0})
+        # Closed, nothing more is said aloud, and the watcher goes on
+        aloud.close()
+        watch.say(health={"cpu": 4.0})
+        lines = given.read_text().splitlines()
+        assert [len(lines), len(lines[1])] == [3, 10]
+        said = [json.loads(line)["health"]["cpu"] for line in (lines[0], lines[2])]
+        assert said == [1.0, 3.0]
+        record = [json.loads(line)["health"] for line in out.getvalue().splitlines()]
+        assert [health["cpu"] for health in record] == [1.0, 2.0, 3.0, 4.0]
 
     def test_the_watcher_does_not_start_without_a_file_to_say_aloud_to(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

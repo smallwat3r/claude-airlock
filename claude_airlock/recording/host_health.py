@@ -53,7 +53,16 @@ from ..notice import warn
 from ..paths import is_under
 from ..settings import Host
 from .processes import KEPT_RECORDS, SOON_OVER, Watcher
-from .procwatch import LIMITS_EVERY, CgroupHealth, LineFile, Note, Room, lined, stamped
+from .procwatch import (
+    LIMITS_EVERY,
+    CgroupHealth,
+    LineFile,
+    Made,
+    Note,
+    Room,
+    lined,
+    stamped,
+)
 from .records import TracedSession, record_traced_session
 from .sidecar import keep_latest
 
@@ -146,7 +155,7 @@ class HealthRecord:
         start = time.time()
         name = f"{Watcher.name_for(session)}-{int(start)}.{EXTENSION}{PART}"
         path = Path(private_dir(host.process_records_dir), name)
-        made = LineFile(str(path), 0o600, new=True)
+        made = LineFile(str(path), 0o600, Made.NEW)
         record = cls(path, session, host.project_dir, start, Launcher.current())
         record._file = made
         about = {"session": session, "project": record.project, "start": start}
