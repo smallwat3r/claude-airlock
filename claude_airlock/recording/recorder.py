@@ -20,7 +20,9 @@ still copied, and what could not be kept is counted (see Beyond).
 
 Which transcripts a session writes to is not taken from when they say
 they were written, that is the session's to set: one whose length has
-changed is copied too, and one whose copy is not as long as it is.
+changed is copied too, and one whose copy is not as long as it is. Nor is
+a time ahead of the launcher's clock taken for a write at all, see
+MOST_AHEAD.
 
 A session can make any number of transcripts, each as long as it likes.
 So a launcher adds no more to its copies in one session than
@@ -78,6 +80,12 @@ from .records import moment
 
 # Seconds between two looks at the transcripts
 LOOK_EVERY = 0.5
+# A transcript whose file says it was written further ahead of the
+# launcher's clock than this is not taken to have been written then, nor
+# at all, see written_to: the sandbox has the host's clock, a time ahead
+# is one the session set, and one set years ahead would have it pass for
+# written to in every session after
+MOST_AHEAD = 10.0
 # Read and written at a time
 CHUNK = 1 << 20
 # A copy stops at this size, and a transcript is put aside at most this
@@ -412,7 +420,9 @@ class Copier:
         """Whether a transcript was written to since the session started:
         it is new or of another length than it was, it says so, or the
         launcher's copy of it is not as long as it is. Of one an earlier
-        launcher left with a copy that stopped short, the first alone."""
+        launcher left with a copy that stopped short, the first alone. It
+        says so by the time of its file, not where that is ahead of the
+        launcher's clock, see MOST_AHEAD."""
         try:
             about = transcript.stat()
         except OSError:
@@ -421,7 +431,7 @@ class Copier:
             return True
         if transcript in self._left:
             return False
-        if about.st_mtime >= self._since:
+        if self._since <= about.st_mtime <= time.time() + MOST_AHEAD:
             return True
         copied = length(copy_path(self._host, transcript))
         return copied is not None and copied != about.st_size

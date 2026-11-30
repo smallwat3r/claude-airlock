@@ -612,6 +612,21 @@ class RecorderTest(LauncherTest):
         assert self.host_copy(older[3]).read_bytes() == older[3].read_bytes()
         assert 1 < looks <= 3
 
+    def test_a_time_ahead_of_the_launcher_s_clock_is_not_taken_for_a_write(self):
+        # Set by a session, as far ahead as it likes: taken for a write,
+        # its transcripts would be followed by every session after it
+        ahead = time.time() + 365 * 86400
+        os.utime(self.transcript, (ahead, ahead))
+        copier = recorder.Copier(self.host, time.time() - 60)
+        copier.look()
+        assert not self.copy.exists()
+        # Written to, it is copied as any other
+        with open(self.transcript, "a") as transcript:
+            transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
+        os.utime(self.transcript, (ahead, ahead))
+        copier.look()
+        assert self.copy.read_bytes() == self.transcript.read_bytes()
+
     def test_a_launcher_that_followed_all_it_can_says_so(
         self, capsys: pytest.CaptureFixture[str]
     ):
