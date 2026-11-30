@@ -648,16 +648,20 @@ alone.
   which leads there) or its link (169.254.0.0/16, where a cloud keeps a
   machine's credentials), on the list or not.
 - With `CLAUDE_AIRLOCK_NET_ASK=1` as well, you can allow a host that is
-  not on the list, in [line mode](line-mode.md). The proxy holds the
-  request, you are asked, and a yes lets it through. Nothing is looked up
-  or sent for the host before that.
-  - The question names the port (`example.com on port 443 (https)`). A
-    yes is for that host at that port alone, not another port of it nor
-    the names under it: a yes to its HTTPS lets no SSH through to it.
-  - A yes holds until the session ends, the list is not changed.
+  not on the list, in [line mode](line-mode.md#what-you-type). The proxy
+  holds the request, you are asked, and `a` lets it through. A `y`
+  refuses it, as anything else does: it answers a tool, and what claude
+  asks in words, and the session chooses when a host is asked about.
+  Nothing is looked up or sent for the host before that.
+  - The question names the port (`example.com on port 443 (https)`). What
+    lets it through is for that host at that port alone, not another port
+    of it nor the names under it: what lets its HTTPS through lets no SSH
+    through to it.
+  - An answer holds until the session ends, the list is not changed.
   - Only a public DNS name is asked about, never an address or the bare
-    name of a container. A yes does not reach a private address the name
-    leads to: put a host of your own network on the list.
+    name of a container. Letting it through does not reach a private
+    address the name leads to: put a host of your own network on the
+    list.
   - A session not in line mode has nowhere to ask: its filter refuses as
     without this, and says so when it starts. A request made in the first
     moment of a session, before the launcher knows its address, is

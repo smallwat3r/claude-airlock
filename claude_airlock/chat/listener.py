@@ -191,14 +191,16 @@ class Listener:
     def _turn_started(self) -> None:
         """Claude said that a turn starts, and which session it is of:
         that one is followed, /clear goes on as another. The turn is one
-        claude starts on its own unless a prompt started it."""
+        claude starts on its own unless a prompt started it, which the
+        brake stops while claude is stopped, see Brake.own_turn."""
         parts = self._parts
         parts.console.commands = sorted({*LOCAL, *parts.session.commands})
         # The prompt has the status from the first turn on
         parts.status.refresh()
         self._notices.servers(parts.session.servers)
         parts.followed.follow(parts.session.id)
-        self.begin()
+        if self.begin() and self._brake:
+            self._brake.own_turn()
 
     def _piece(self, message: dict) -> None:
         """Take in a piece of what claude itself is making: its reply,
@@ -227,7 +229,7 @@ class Listener:
         parts.page.working("")
         # A command of Claude Code's that went well took nothing worth a
         # line: the model was not asked and no call was made
-        if more or turn.said or turn.interrupted or ended_badly(result):
+        if more or turn.said or turn.stopped or ended_badly(result):
             parts.page.say([turn_line(turn, result, more)])
         # And what it did on the network, as its capture saw it: since
         # the turn before, what the session does between two is in the
@@ -241,10 +243,14 @@ class Listener:
             # Not of a turn that was stopped for what claude read: it has
             # not finished, and what comes next is said where it stopped
             parts.page.put([ready_line(parts.page.layout, parts.tasks.running)])
-        if not turn.interrupted and time.monotonic() - turn.started >= LONG_TURN:
+        if not turn.stopped and time.monotonic() - turn.started >= LONG_TURN:
             parts.console.bell()
         parts.console.hold(False)
         parts.turns.end()
+        if self._brake:
+            # Between turns now, where claude stops what runs in the
+            # background when it is asked to
+            self._brake.turn_over(turn)
         parts.wake.set()
 
     def _answer(self, message: dict) -> None:

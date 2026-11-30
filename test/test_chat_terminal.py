@@ -25,7 +25,7 @@ from chat_harness import (
 )
 from harness import ROOT, Terminal
 
-from claude_airlock.chat import console, pipe, plain
+from claude_airlock.chat import asking, console, hosts, pipe, plain
 from claude_airlock.chat import screen as screens
 
 
@@ -40,11 +40,12 @@ class TerminalTest(LineModeTest):
         )
         # The reply line by line as it was made, once
         assert said.count("claude   reply") == 2
-        assert "claude   reply\none\n" in said
+        # Each line under the gutter
+        assert "claude   reply\n| one\n" in said
         # The line being typed was erased with the status above it, and
         # both written again under what came
         head = "[claude-proj] net:open\n"
-        assert f"> typ\x1b[1A\r\x1b[Jthree\n{head}> typ" in said
+        assert f"> typ\x1b[1A\r\x1b[J| three\n{head}> typ" in said
         assert re.search(r"# turn [^\n]*\n" + re.escape(head) + "> typ", said)
         assert re.search(r"user     prompt      typed\n", said)
         again = (
@@ -55,9 +56,11 @@ class TerminalTest(LineModeTest):
     def test_at_a_terminal_a_line_being_typed_is_not_the_answer_to_a_question(self):
         said = self.at_a_terminal(
             ("> ", "later\r"),
-            # Typed before claude asks, entered after
-            ("prompt      later", "y"),
-            ("allow bash", "\r"),
+            # Typed before claude asks, entered after. Not an answer as it
+            # is: a line that is one could be the answer typed in its place,
+            # which is neither (see the next check)
+            ("prompt      later", "yes, and also"),
+            ("allow this call of bash", "\r"),
             ("sent, claude takes it up", Paused("y\r")),
             ("first line", "\x04"),
         )
@@ -66,7 +69,21 @@ class TerminalTest(LineModeTest):
         assert "\x07" in said
         assert "was told: allow" in said
         assert turns(said) == 2
-        assert re.search(r"user     prompt      y\n", said)
+        assert re.search(r"user     prompt      yes, and also\n", said)
+
+    def test_at_a_terminal_a_line_being_typed_that_is_an_answer_is_neither(self):
+        said = self.at_a_terminal(
+            ("> ", "later\r"),
+            # A y typed before claude asks and entered after, or dropped
+            # (Ctrl-U) and typed again for the question: nothing tells
+            ("prompt      later", "y"),
+            ("allow this call of bash", "\r"),
+            ("enter the answer again", Paused("y\r")),
+            ("was told: allow", "\x04"),
+        )
+        assert "was told: allow" in said
+        assert turns(said) == 1
+        assert not re.search(r"user     prompt      y\n", said)
 
     def test_at_a_terminal_enter_pressed_twice_answers_one_question(self):
         said = self.at_a_terminal(
@@ -171,7 +188,7 @@ class TerminalTest(LineModeTest):
         said = self.at_a_terminal(
             ("> ", "slow\r"),
             # The reply's own row, not the "two" of a line about the network
-            ("\x1b[Jtwo", f"{row}\rab"),
+            ("\x1b[J| two", f"{row}\rab"),
             ("three", "\r"),
             ("first line", "\x04"),
         )
@@ -179,8 +196,11 @@ class TerminalTest(LineModeTest):
         reply = next(
             at for at, r in enumerate(typed_on) if r.endswith("claude   reply")
         )
-        assert typed_on[reply + 1 : reply + 4] == ["one", "two", "three"]
-        assert said.count(f"user     prompt      {row}\n") == 1
+        assert typed_on[reply + 1 : reply + 4] == ["| one", "| two", "| three"]
+        # Sent once, its line as long as the terminal is wide, less a column,
+        # and the rest under the column of the details
+        sent = f"user     prompt      {row[:68]}\n{' ' * 31}{row[68:]}\n"
+        assert said.count(sent) == 1
 
     def test_at_a_terminal_a_paste_typed_on_is_written_as_it_is(self):
         # Its rows together reach the edge: editline, given them with the
@@ -219,11 +239,12 @@ class TerminalTest(LineModeTest):
             ("> ", "slow\n"), ("# ready", "run it\n"), ("[y/a/N]", "\x04"), term="dumb"
         )
         # The reply as it is made, no prompt among its lines
-        assert "claude   reply\none\ntwo\nthree\n" in said
+        assert "claude   reply\n| one\n| two\n| three\n" in said
         # One when the turn is over, under the status, and the question
         assert "waiting for your input\n[claude-proj] net:open\n> run it\n" in said
         assert said.count("> ") == 2, said
-        assert "\nallow bash $ make test? [y/a/N] " in said
+        assert "\n| $ make test\n" in said
+        assert "\nallow this call of bash? [y/a/N] " in said
 
     def test_the_first_prompt_has_the_sandbox_above_it(self):
         said = self.at_a_terminal(("> ", "\x04"), term="dumb")
@@ -358,7 +379,7 @@ class TerminalTest(LineModeTest):
             ("> ", "both\r"),
             # Typed for the call claude asks about, and entered as the
             # turn is stopped for what a subagent read: the question went
-            ("allow bash", "y"),
+            ("allow this call of bash", "y"),
             (go_on, "\r"),
             ("it is dropped", ""),
             ("[y/N] ", Paused("y\r")),
@@ -374,19 +395,17 @@ class TerminalTest(LineModeTest):
         assert "sent, claude takes it up" not in said
         assert turns(said) == 1
 
-    def test_a_host_the_filter_does_not_allow_goes_through_with_a_yes(self):
+    def test_a_host_the_filter_does_not_allow_goes_through_with_a_alone(self):
         said = self.at_a_terminal(
             ("> ", "reach\r"),
-            (
-                "let the session reach example.com on port 443 (https)? [y/N] ",
-                Paused("y\r"),
-            ),
+            (hosts.QUESTION, Paused("a\r")),
             ("was let through", "\x04"),
             **self.asking(),
         )
         assert "network: filtered to the allowed domains, the user is" in said
+        # What is asked about is above the question, which names none of it
         assert (
-            "# net         a request for example.com on port 443 (https) waits" in said
+            f"# net         {hosts.WAITS}\n| example.com on port 443 (https)\n" in said
         )
         assert (
             "# net         allowed example.com on port 443 (https) until the session ends"
@@ -396,18 +415,33 @@ class TerminalTest(LineModeTest):
         # What was allowed goes with the session
         assert list((self.state / "asked-hosts").iterdir()) == []
 
-    def test_a_host_the_filter_does_not_allow_is_refused_without_a_yes(self):
+    def test_a_host_the_filter_does_not_allow_is_refused_by_a_yes(self):
         said = self.at_a_terminal(
             ("> ", "reach\r"),
-            (
-                "let the session reach example.com on port 443 (https)? [y/N] ",
-                Paused("\r"),
-            ),
+            (hosts.QUESTION, Paused("yes\r")),
             ("was refused", "\x04"),
             **self.asking(),
         )
         assert (
-            "# net         REFUSED example.com on port 443 (https) until the session ends"
+            "# net         REFUSED example.com on port 443 (https) until the session"
+            f" ends{hosts.NOT_BY_YES}" in said
+        )
+
+    def test_in_a_shell_buffer_a_host_is_answered_by_a_line_after_one_entered(self):
+        # Nothing tells a line typed before the question from one typed
+        # for it, where what is typed is not seen until it is entered
+        said = self.at_a_terminal(
+            ("> ", "reach\n"),
+            (asking.ENTER_FIRST, Paused("a\n")),
+            (hosts.QUESTION, Paused("a\n")),
+            ("was let through", "\x04"),
+            term="dumb",
+            **self.asking(),
+        )
+        assert asking.UNSEEN in said
+        assert said.index(asking.NOT_SINCE) < said.index(hosts.QUESTION)
+        assert (
+            "# net         allowed example.com on port 443 (https) until the session ends"
             in said
         )
 
@@ -449,10 +483,7 @@ class TerminalTest(LineModeTest):
         self.reaching()
         said = self.at_a_terminal(
             ("> ", "!sh reach.sh\r"),
-            (
-                "let the session reach example.com on port 443 (https)? [y/N] ",
-                Paused("y\r"),
-            ),
+            (hosts.QUESTION, Paused("a\r")),
             ("was let through", "\x04"),
             **self.asking(),
         )
@@ -461,11 +492,11 @@ class TerminalTest(LineModeTest):
             "# net         allowed example.com on port 443 (https) until the session ends"
             in said
         )
-        assert "\nwas let through\n" in said
+        assert "\n| was let through\n" in said
 
     def test_ctrl_c_at_a_host_that_is_asked_about_refuses_the_request(self):
         self.reaching()
-        question = "let the session reach example.com on port 443 (https)? [y/N] "
+        question = hosts.QUESTION
         said = self.at_a_terminal(
             # Asked for by what the command left running: no turn runs,
             # and no command of the user's
@@ -502,14 +533,14 @@ class TerminalTest(LineModeTest):
     def test_ctrl_c_interrupts_a_turn_whose_session_floods_its_errors(self):
         said = self.at_a_terminal(
             ("> ", "flood\r"),
-            ("\x1b[Jy\r\n", "\x03"),
+            ("\x1b[J| y\r\n", "\x03"),
             ("was stopped", "/exit\r"),
         )
         assert "# chat        interrupting, Ctrl-C again stops" in said
         # No more of it is on the screen than can be read, the rest is
         # counted. However it got there: what the session left on its
         # errors as it ended is written past what counts, a few lines
-        shown = re.findall(r"(?:^|\x1b\[J)y$", said, re.MULTILINE)
+        shown = re.findall(r"(?:^|\x1b\[J)\| y$", said, re.MULTILINE)
         assert 0 < len(shown) <= plain.MOST + plain.FEW + pipe.LAST_WORDS
         assert re.search(r"# chat        left out \d+ more lines of the session", said)
 

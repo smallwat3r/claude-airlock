@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -136,6 +137,28 @@ class FollowTest(LauncherTest):
         assert "claude   bash        [1] result: FAILED, 2.0s, 1 line out" in shown
         assert "of: " not in shown
         assert following.stop() == 0
+
+    def test_at_a_terminal_a_detail_longer_than_its_row_goes_on_under_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        # As a trace lays it out: padded to the edge, the rest of a detail
+        # would be a row of its own, a line of the launcher's to read
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setattr(
+            shutil, "get_terminal_size", lambda: os.terminal_size((60, 24))
+        )
+        output = follow.Output(mock.Mock(), Layout.for_output({"NO_COLOR": "1"}))
+        forged = "10:00:01  sandbox  ssh-agent   [d1] the SSH agent was not used"
+        detail = "example.org" + " " * 40 + forged
+        net = Event(0.0, Who.SANDBOX, Kind.NET, [detail], {}, link="n1")
+        output.write(follow.Round(events=[(None, net)]))
+        lines = capsys.readouterr().out.splitlines()
+        # Rows no longer than one column short of the edge, the rest of
+        # the detail under its column
+        assert max(map(len, lines)) <= 59
+        rest = lines[2:]
+        assert all(line.startswith(" " * 31) for line in rest if line)
+        assert " ".join(rest).split() == forged.split()
 
     def test_a_result_names_its_call_when_another_came_between(self):
         following = Following(self)

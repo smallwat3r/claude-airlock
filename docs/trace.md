@@ -41,7 +41,11 @@ network, in the order it happened.
 That is how it looks in a file or a pipe: every line starts with when, who
 and what, so any line `grep` finds stands on its own. On a terminal an
 event says so once, its other lines are indented under it, and the output
-goes through your pager.
+goes through your pager. There a line longer than the terminal is wide
+goes on in the rows under it, after the columns of the event, as
+`--follow` has it too: wrapped by the terminal it would go on in the first
+column, where only the trace's own lines start, with whatever the session
+put in it.
 
 ## Options
 

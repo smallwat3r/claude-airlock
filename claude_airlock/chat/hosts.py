@@ -2,18 +2,27 @@
 (CLAUDE_AIRLOCK_NET_ASK): the question a chat puts for it.
 
 The proxy holds the request and the launcher is told the host and port
-(see sandbox/asked_hosts.py). The user is asked like for a tool claude
+(see sandbox/asked_hosts.py). The user is asked as for a tool claude
 wants to use, one question at a time on the same thread (see Asked), and
 the request goes through or is refused by what they say.
 
-A yes or a no holds for that host at that port until the session ends, so
+What opens the sandbox is not answered as the rest is: a y answers a
+tool, and the session chooses when a host is asked about and what stands
+above the question, claude asking in words as a turn ends whether it
+should go on. A host is let through by the letter a alone (LET_THROUGH),
+and a y refuses it as anything else does. The host and port are on the
+rows above the question, whose prompt names nothing the session chose,
+and a line that could have been typed before the question came is not
+its answer, where typing is not seen too (see Asker.ask).
+
+An answer holds for that host at that port until the session ends, so
 what is tried again is not asked about again, and another port of the
-host is asked about apart: a yes to its HTTPS is none to its SSH. No answer, the user interrupted
-the turn, pressed Ctrl-C at the question or is leaving, refuses the
-request that waits and nothing more. A request of a command of the
-user's is asked about while the command runs, see shell.py.
-Where nobody is there to answer, lines that are not typed, the host is
-refused."""
+host is asked about apart: what lets its HTTPS through lets no SSH
+through. No answer, the user interrupted the turn, pressed Ctrl-C at the
+question or is leaving, refuses the request that waits and nothing more.
+A request of a command of the user's is asked about while the command
+runs, see shell.py. Where nobody is there to answer, lines that are not
+typed, the host is refused."""
 
 from __future__ import annotations
 
@@ -25,7 +34,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 from ..report.shown import PORT_USES
-from .asking import ASKED_STYLE, Asked, Asker, said_yes
+from .asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_yes
 from .page import Page
 
 if TYPE_CHECKING:
@@ -33,6 +42,17 @@ if TYPE_CHECKING:
 
 # The label of what a chat says about a host that is asked about
 LABEL = "net"
+# What the rows above the question say: that a request waits, over the
+# host and port it is for, then what answers it
+WAITS = "a request waits for a host the egress filter does not allow:"
+ANSWERED_BY = (
+    f"{LET_THROUGH} lets it through until the session ends, anything else"
+    " refuses it, y too"
+)
+# The question, a fixed text: the host is on the rows above it
+QUESTION = f"let the session reach that host? [{LET_THROUGH}/N] "
+# What is said with a host refused by a yes, which was the answer once
+NOT_BY_YES = f", {LET_THROUGH} lets a host through and y does not"
 # Seconds between two looks at the hosts that wait: each lists a directory,
 # and a look is had after each thing claude says, thousands a second
 LOOKS_APART = 0.1
@@ -109,16 +129,15 @@ class HostQuestions:
             self._asked.then(functools.partial(self._ask, host))
 
     def _ask(self, host: Destination) -> None:
-        """Ask whether the session may reach a host at a port. Anything
-        but a yes refuses it."""
+        """Ask whether the session may reach a host at a port, see the
+        module. Anything but LET_THROUGH refuses it."""
         shown = reached(host)
+        page = self._page
         try:
-            waits = f"a request for {shown} waits, the filter does not allow it."
-            self._page.note(LABEL, f"{waits} Your answer holds for this session")
-            typed = self._asker.ask(
-                f"let the session reach {shown}? [y/N] ", ASKED_STYLE
-            )
-            allowed = said_yes(typed)
+            page.put_about(LABEL, WAITS, page.said([shown]))
+            page.note(LABEL, ANSWERED_BY)
+            typed = self._asker.ask(QUESTION, ASKED_STYLE, typed_since=True)
+            allowed = let_through(typed)
             self._hosts.answer(host, allowed)
             if allowed is None:
                 said = f"not answered: the request for {shown} is refused"
@@ -126,7 +145,8 @@ class HostQuestions:
                 said = f"allowed {shown} until the session ends"
             else:
                 said = f"REFUSED {shown} until the session ends"
-            self._page.note(LABEL, said)
+                said += NOT_BY_YES if said_yes(typed) else ""
+            page.note(LABEL, said)
         finally:
             # Asked about again when a request waits for it again
             with self._putting:

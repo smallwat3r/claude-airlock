@@ -28,6 +28,7 @@ from ..docker import docker_popen, unstartable
 from ..events import clean
 from ..files import MOST_LINE_HELD, bounded_lines, held_object
 from ..notice import warn
+from ..report.layout import GUTTER
 
 # What claude is run with: print mode, JSON Lines both ways, its questions
 # about permissions asked over the same pipe, and a reply told as it is made
@@ -83,11 +84,14 @@ class Errors(Protocol):
 
 class LauncherErrors:
     """The launcher's own errors, where what the session writes there is
-    written when no chat is to write it."""
+    written when no chat is to write it: each line of it behind the
+    gutter, as a chat writes it (see Page.said), not where a line of the
+    launcher's starts."""
 
     def put_said(self, texts: list[str]) -> None:
         for text in texts:
-            print(clean(text), file=sys.stderr)
+            for line in clean(text).splitlines() or [""]:
+                print(GUTTER + line, file=sys.stderr)
 
     def note(self, _label: str, text: str) -> None:
         warn(text)

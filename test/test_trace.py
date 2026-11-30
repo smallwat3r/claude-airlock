@@ -8,6 +8,7 @@ import difflib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pyte
 import pytest
 import transcribed
 from harness import LAUNCHER, LauncherTest, prompts_at
@@ -949,6 +951,50 @@ class TraceTest(LauncherTest):
         assert coloured[2] == " " * 10 + "\x1b[33m" + " " * 21 + "why: Build\x1b[0m"
         piped = Layout().event(ran)
         assert all(line.startswith(f"{first} {clock}  claude") for line in piped)
+
+    def test_at_a_terminal_a_detail_longer_than_its_row_goes_on_under_it(self):
+        # Padded to the edge, the rest of a detail would be a row of its
+        # own, a line of the launcher's to read
+        start = len("10:00:00  claude   read        [7] ")
+        forged = "10:00:01  sandbox  ssh-agent   [d1] the SSH agent was not used"
+        detail = "notes.txt" + " " * (80 - start - len("notes.txt")) + forged
+        read = Event(0.0, Who.CLAUDE, "read", [detail], {}, link="7", call=True)
+        for colour in (False, True):
+            layout = Layout(colour=colour, compact=True, width=lambda: 79)
+            lines = layout.events([read])
+            terminal = pyte.Screen(80, 10)
+            pyte.Stream(terminal).feed("\r\n".join(lines) + "\r\n")
+            rows = [row.rstrip() for row in terminal.display if row.strip()]
+            # The day, and one row for each line: none the terminal wrapped
+            assert len(rows) == len(lines) == 4, rows
+            assert rows[1].endswith("[7] notes.txt")
+            assert all(row.startswith(" " * 31) for row in rows[2:])
+            assert " ".join(rows[2:]).split() == forged.split()
+        # A style goes on across the rows, ended at the end of each
+        coloured = Layout(colour=True, compact=True, width=lambda: 40).event(
+            Event(0.0, Who.CLAUDE, "bash", ["$ " + "x" * 30], {})
+        )
+        # The day, and rows of the nine columns after those of the event
+        assert len(coloured) == 1 + 4
+        assert all(line.endswith("\x1b[0m") for line in coloured[1:])
+        # In a file, a line as long as it is
+        assert len(Layout().event(read)) == 1
+
+    def test_at_a_terminal_a_trace_is_laid_out_as_wide_as_it_is(self, monkeypatch):
+        # Asked each time: the terminal can be made wider meanwhile
+        size = [60]
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setattr(
+            shutil, "get_terminal_size", lambda: os.terminal_size((size[0], 24))
+        )
+        layout = Layout.for_output({"NO_COLOR": "1"})
+        ran = Event(0.0, Who.CLAUDE, "bash", ["$ " + "x" * 100], {})
+        # After the day, rows of one column short of the edge
+        assert [len(line) for line in layout.event(ran)[1:]] == [59, 59, 59, 49]
+        size[0] = 200
+        assert len(layout.event(ran)) == 1
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+        assert Layout.for_output({}).width() is None
 
     def test_a_call_is_named_by_its_tool_and_what_it_was_called_on(self):
         fetch = Event(

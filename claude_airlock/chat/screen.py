@@ -9,10 +9,8 @@ import unicodedata
 from typing import NewType
 
 from ..events import clean, flat
-from ..report.layout import painted
+from ..report.layout import MAYBE_WIDE, SGR, TAB_COLUMNS, painted, rows
 
-# The escapes of colour, the only ones a head keeps
-SGR = re.compile(r"\x1b\[[0-9;]{0,32}m")
 # The control characters readline shows as a caret and a letter, ^[ for
 # an escape, and that a terminal would act on as they are
 _CARETED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -34,10 +32,17 @@ NO_COLUMN = ("Mn", "Me", "Cf")
 JOINED = ((0x1160, 0x11FF), (0xD7B0, 0xD7FF))
 
 
-# The categories of what one terminal shows wide and another does not,
-# whatever Unicode says of its width: the symbols emoji are among, and
-# what this Python does not know yet and a terminal may
-MAYBE_WIDE = ("So", "Cn", "Co")
+# What one terminal gives no column and another one or two, by category:
+# the marks that take room of their own (U+093E), which wcwidth and kitty
+# put on the character before them as they do the others, what this
+# Python does not know yet, which a newer table may know as such a mark,
+# and the separators of lines and of paragraphs. And by character: the
+# fillers of Hangul, which show nothing, and the modifiers of the colour
+# of a skin, which a terminal that joins them shows within the emoji
+# before them
+DISPUTED = ("Mc", "Cn", "Zl", "Zp")
+FILLERS = frozenset("\u115f\u3164\uffa0")
+SKIN_TONES = (0x1F3FB, 0x1F3FF)
 
 
 def columns_of(text: str, *, fewest: bool = True) -> int:
@@ -45,12 +50,15 @@ def columns_of(text: str, *, fewest: bool = True) -> int:
     them for readline and a terminal for itself: two for the wide
     characters of East Asia, none for what is put on the one before or
     shows nothing. Counted too wide, a text would have more rows erased
-    than it takes, those above it: what is counted is in part the
-    session's choice. Where terminals differ, the fewer are counted: one
-    for an emoji, which a terminal with the widths of before Unicode 9
-    shows in one. Not fewest, two for an emoji too, as wcwidth has it
-    now: where readline has the cursor in a row, which says nothing of
-    what is erased (see cursor_back)."""
+    than it takes, those above it: what the user types or pastes is
+    theirs to choose, and what they paste may be the session's. Where
+    terminals differ, the fewer are counted: one for an emoji, which a
+    terminal with the widths of before Unicode 9 shows in one, none for
+    what one of them gives none (see DISPUTED). Counted too few, rows
+    of the line are left on the screen above it when it is written
+    again, which erases nothing that is not its own. Not fewest, two for
+    an emoji too, as wcwidth has it now: where readline has the cursor
+    in a row, which says nothing of what is erased (see cursor_back)."""
     return sum(_char_columns(c, fewest=fewest) for c in text)
 
 
@@ -63,64 +71,29 @@ def _char_columns(char: str, *, fewest: bool) -> int:
         or any(first <= ord(char) <= last for first, last in JOINED)
     ):
         return 0
+    if fewest and _disputed(char, category):
+        return 0
     wide = unicodedata.east_asian_width(char) in "WF"
     if wide and not (fewest and category in MAYBE_WIDE):
         return 2
     return 1
 
 
-# What a tab can take, to the next stop
-TAB_COLUMNS = 8
-# The selector that has the character before it shown as an emoji, wide
-EMOJI_SELECTOR = "\ufe0f"
-# An escape of colour that ends every style
-SGR_RESET = re.compile(r"\x1b\[0*m")
-
-
-def columns_at_most(char: str) -> int:
-    """How many columns a character takes in the terminal that gives it
-    the most: for what must not be longer than a row, see first_row. Not
-    how many it takes, which columns_of counts for what is erased, the
-    fewest: the two err to opposite sides, each to the one that is safe
-    for what it is used for."""
-    if char == "\t":
-        return TAB_COLUMNS
-    if char == EMOJI_SELECTOR:
-        return 1
-    category = unicodedata.category(char)
-    if unicodedata.combining(char) or category in ("Mn", "Me"):
-        return 0
-    if category in MAYBE_WIDE or unicodedata.east_asian_width(char) in "WFA":
-        return 2
-    return 1
+def _disputed(char: str, category: str) -> bool:
+    """Whether a terminal gives a character no column where another
+    gives it one or two, see DISPUTED."""
+    first, last = SKIN_TONES
+    return category in DISPUTED or char in FILLERS or first <= ord(char) <= last
 
 
 def first_row(line: str, columns: int) -> str:
     """No more of a line than a row of a terminal of that many columns
-    holds, whatever terminal it is: for a line of the head, which is
-    erased with the prompt by the rows it takes. One the terminal
-    wrapped would take more rows than are counted for it, see erased.
-    A style of colour that is open where the line is cut is ended
-    there."""
-    room = max(1, columns)
-    if len(line) <= room and line.isascii() and "\t" not in line and "\x1b" not in line:
-        return line
-    left = room
-    styled = False
-    at = 0
-    while at < len(line):
-        escape = SGR.match(line, at)
-        if escape:
-            styled = not SGR_RESET.fullmatch(escape.group())
-            at = escape.end()
-            continue
-        taken = columns_at_most(line[at])
-        # Never cut before its first character, however wide that is
-        if taken > left and left < room:
-            return line[:at] + ("\x1b[0m" if styled else "")
-        left -= taken
-        at += 1
-    return line
+    holds, whatever terminal it is (see rows of layout.py), as much of
+    it as does: for a line of the head, which is erased with the prompt
+    by the rows it takes. One the terminal wrapped would take more rows
+    than are counted for it, see erased. A style of colour that is open
+    where the line is cut is ended there."""
+    return rows(line, columns, at_spaces=False)[0]
 
 
 # A prompt as the console takes it, made by as_prompt alone
@@ -131,13 +104,15 @@ def as_prompt(text: str, style: str = "") -> Prompt:
     """A text as the prompt of a line: cleaned, on one line, each tab
     written as a space, in a style when given one. The rows it takes are
     counted from it (see erased), and what the count does not know of,
-    a line break or a tab, would have rows above it erased each time it
-    is written again: a question names what the session gave, a command
-    whose tabs a terminal moves to the next stop, and at its edge by
-    none. A space takes the column it is counted for, and readline
-    counts it too. One, not the spaces to the stop: the tabs of a
-    question are the session's, and as many stops would make its rows
-    push the call it shows whole out of sight."""
+    a line break, a tab or a character whose width terminals disagree
+    on, would have rows above it erased each time it is written again.
+    So a prompt holds nothing the session chose but the name of a tool,
+    in the letters a question gives it (see asked_name of asking.py):
+    what a question asks about is written on the rows above it, which
+    are never erased (see Page.put_about). What is made safe here is
+    made safe all the same: a tab is one space, the column it is counted
+    for, which readline counts too, and not the spaces to the stop,
+    which a terminal moves it to and at its edge by none."""
     flattened = flat(text).replace("\t", " ")
     return Prompt(painted(style, flattened) if style else flattened)
 

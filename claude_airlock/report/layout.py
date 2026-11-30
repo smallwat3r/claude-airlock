@@ -13,20 +13,29 @@ writes to a terminal takes no other, so a text of the session's cannot
 be written without having been through one of them, the type check says
 so. And each of those that makes one cleans the text it is given itself,
 a header line kept to the one line it is: that a line is Shown says it
-was cleaned, not that whoever built its text remembered to."""
+was cleaned, not that whoever built its text remembered to.
+
+At a terminal a row the terminal wraps itself goes on in its first
+column, where a line of the launcher's starts, with whatever the session
+put there: a detail of an event that is longer than its row is cut into
+rows under its column instead (see rows)."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
 import math
+import re
+import shutil
 import sys
-from collections.abc import Iterable, Mapping
+import unicodedata
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NewType
 
 from ..events import Event, Kind, Wrong, clean, connection_number, flat, labelled
+from .planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
 WHAT_WIDTH = 10
@@ -55,6 +64,113 @@ BLANK = Shown("")
 # choosing, not laid out yet: what a reply of claude's is once its
 # Markdown is taken for what it means (see chat/reply.py)
 Styled = NewType("Styled", str)
+# What starts each row of the session's own words that has nothing of
+# the launcher's ahead of them: a reply of claude's, a line the session
+# wrote, the call or the question claude asks about (see Page of
+# chat/page.py). The mark a trace puts ahead of each line of what was
+# read: a row that starts with it is the session's, and no row of the
+# launcher's does, whatever the session wrote
+GUTTER = QUOTED
+# A terminal narrower than this is written to as if it were so wide
+NARROWEST = 20
+# The escapes of colour, the only ones a line laid out holds
+SGR = re.compile(r"\x1b\[[0-9;]{0,32}m")
+# An escape of colour that ends every style, and the one painted ends
+# a text with
+SGR_RESET = re.compile(r"\x1b\[0*m")
+_RESET = "\x1b[0m"
+# What a tab can take, to the next stop
+TAB_COLUMNS = 8
+# The selector that has the character before it shown as an emoji, wide
+EMOJI_SELECTOR = "\ufe0f"
+# The categories of what one terminal shows wide and another does not,
+# whatever Unicode says of its width: the symbols emoji are among, and
+# what this Python does not know yet and a terminal may
+MAYBE_WIDE = ("So", "Cn", "Co")
+# What a later Unicode than this Python's (15.1) made wide and is no
+# symbol, which a terminal of its tables shows in two columns: the
+# counting rods
+WIDE_SINCE = ((0x1D360, 0x1D378),)
+
+
+def columns_at_most(char: str) -> int:
+    """How many columns a character takes in the terminal that gives it
+    the most: for what must not be longer than a row, see rows. Not how
+    many it takes, which columns_of of chat/screen.py counts for what is
+    erased, the fewest: the two err to opposite sides, each to the one
+    that is safe for what it is used for."""
+    if char == "\t":
+        return TAB_COLUMNS
+    if char == EMOJI_SELECTOR:
+        return 1
+    category = unicodedata.category(char)
+    if unicodedata.combining(char) or category in ("Mn", "Me"):
+        return 0
+    if category in MAYBE_WIDE or unicodedata.east_asian_width(char) in "WFA":
+        return 2
+    if any(first <= ord(char) <= last for first, last in WIDE_SINCE):
+        return 2
+    return 1
+
+
+def rows(line: str, columns: int, *, at_spaces: bool = True) -> list[str]:
+    """A line as the rows of a terminal of that many columns that hold
+    it, whatever terminal it is: cut where the next character would not
+    fit in the one that shows it widest, and never before the first
+    character of a row, however wide that is. A row the terminal wrapped
+    itself would go on in its first column, where a line of the
+    launcher's starts, with what the line has there. At spaces, after
+    the last space of a row instead, unless what would go on to the next
+    row with it takes more than half of one: no character is left out
+    either way, a space at the end of a row shows as none. A style of
+    colour that is open where a row is cut is ended there, and goes on in
+    the next."""
+    room = max(1, columns)
+    if len(line) <= room and line.isascii() and "\t" not in line and "\x1b" not in line:
+        return [line]
+    cut: list[str] = []
+    start, at, left = 0, 0, room
+    # The style that is open where the row starts, and the one open now
+    opened = style = ""
+    # Where the row can be cut after a space, with the room left there
+    # and the style open there: none before the row starts
+    spaced, left_spaced, style_spaced = 0, 0, ""
+    while at < len(line):
+        escape = SGR.match(line, at) if line[at] == "\x1b" else None
+        if escape:
+            style = "" if SGR_RESET.fullmatch(escape.group()) else escape.group()
+            at = escape.end()
+            continue
+        taken = columns_at_most(line[at])
+        if taken > left and left < room:
+            moved = left_spaced - left
+            if at_spaces and spaced > start and moved <= room // 2:
+                end, ended, left = spaced, style_spaced, room - moved
+            else:
+                end, ended, left = at, style, room
+            cut.append(opened + line[start:end] + (_RESET if ended else ""))
+            # What went on to the next row with it may leave no room for
+            # this character there either: it is looked at again
+            start, opened, spaced = end, ended, 0
+            continue
+        left -= taken
+        at += 1
+        if line[at - 1] == " ":
+            spaced, left_spaced, style_spaced = at, left, style
+    return [*cut, opened + line[start:]]
+
+
+def _no_width() -> int | None:
+    """How many columns a row may take where the output goes when that
+    is not known: in a file or a pipe a line is as long as it is."""
+    return None
+
+
+def terminal_width() -> int | None:
+    """How many columns a row may take at the terminal the output goes
+    to: one short of its edge, as a chat wraps its prose (see Page.width
+    of chat/page.py)."""
+    return max(NARROWEST, shutil.get_terminal_size().columns - 1)
 
 
 def together(*styles: str) -> str:
@@ -234,7 +350,13 @@ class Layout:
     In colour the time is dimmed and the rest of a line has the style of
     what the event is, or of an alert. Who and what can have a style of
     their own (heads), for the start of what a reader looks for to stand
-    out from what is around it, and so can a detail under a label."""
+    out from what is around it, and so can a detail under a label.
+
+    At a terminal, where how many columns a row may take is known
+    (width), a detail longer than its row goes on in the rows under it,
+    after the columns of the event: a detail is the session's to write,
+    and one padded to the edge would else have the terminal start a row
+    of its own with the rest of it."""
 
     colour: bool = False
     compact: bool = False
@@ -246,13 +368,18 @@ class Layout:
     # The style of the details under each of these labels (why: Build),
     # when in colour, over that of the event, with the label bold
     labels: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    # How many columns a row may take where the output goes, asked each
+    # time: a terminal can be made wider or narrower meanwhile
+    width: Callable[[], int | None] = _no_width
     # The day of the event shown last, when compact
     _day: str = ""
 
     @classmethod
     def for_output(cls, env: Mapping[str, str]) -> Layout:
         """The layout for where the output goes."""
-        return cls(_use_colour(env), sys.stdout.isatty())
+        at_terminal = sys.stdout.isatty()
+        width = terminal_width if at_terminal else _no_width
+        return cls(_use_colour(env), at_terminal, width=width)
 
     @property
     def columns(self) -> str:
@@ -283,17 +410,23 @@ class Layout:
         styled = _styled_as(event)
         style = self.styles.get(styled, "")
         head = self.heads.get(styled, "")
-        # Each line with the detail it is of, a detail can hold several
-        shown = [
+        # Each line with the detail it is of, a detail can hold several,
+        # the first after what the event is tied to others by
+        texts = [
             (index, line)
             for index, detail in enumerate(event.lines)
             # Cleaned here too, whatever made the event: no line is laid
             # out with what could drive the terminal
             for line in prefixed("", [clean(detail)])
         ]
-        for at, (index, line) in enumerate(shown):
+        if texts and event.link:
+            texts[0] = (texts[0][0], f"[{event.link}] {texts[0][1]}")
+        indent = len(clock) + len("  ") + len(about)
+        shown = [
+            (index, row) for index, text in texts for row in self._rows(text, indent)
+        ]
+        for at, (index, text) in enumerate(shown):
             first = at == 0
-            text = f"[{event.link}] {line}" if first and event.link else line
             if self.compact and not first:
                 # Under the first line, which said when, who and what
                 clock, about = " " * len(clock), " " * len(about)
@@ -308,6 +441,14 @@ class Layout:
             when = painted(DIM, clock) if clock.strip() else clock
             lines.append(Shown(f"{when}  {rest}"))
         return lines
+
+    def _rows(self, text: str, indent: int) -> list[str]:
+        """A line of a detail as the rows it is written in, each after
+        the columns of the event, which take so many: those that hold it
+        where the width is known, at a terminal (see rows), else the
+        line as long as it is."""
+        width = self.width() if self.compact else None
+        return [text] if width is None else rows(text, width - indent)
 
     def _painted(self, style: str, head: str, rest: str, about: str) -> str:
         """A line that is not an alert in colour: who and what in the

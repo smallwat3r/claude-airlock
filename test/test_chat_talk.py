@@ -339,7 +339,7 @@ class TalkTest(LauncherTest):
         assert "# chat        interrupting, Ctrl-C again stops the session" in lines
         # And no more of what it wrote is on the screen than can be read,
         # in the window it started in and in the one after if it got there
-        assert 0 < lines.count("y") <= plain.MOST + plain.FEW
+        assert 0 < lines.count("| y") <= plain.MOST + plain.FEW
         assert 1 <= sum("left out" in line for line in lines) <= 2
 
     def test_a_line_of_the_session_that_could_not_be_read_is_said(self):
@@ -417,13 +417,20 @@ class TalkTest(LauncherTest):
         chat._parts.asker.ask = ask
         # The project is under the home of the container for the session,
         # whose paths these are, wherever it is on the host
+        shown: list[str] = []
         for path in ("/home/sandbox/proj/a.py", "/etc/hosts"):
             edit = {"file_path": path, "old_string": "a", "new_string": "b"}
-            with written():
+            with written() as lines:
                 chat._parts.asker.decide({"tool_name": "Edit", "input": edit})
+            shown += [line for line in lines if line.startswith("| file: ")]
+        # Said by the question, which names no path: that is above it
         assert asked == [
-            "allow edit file: /home/sandbox/proj/a.py? [y/a/N] ",
-            "allow edit file: /etc/hosts  OUTSIDE PROJECT? [y/a/N] ",
+            "allow this call of edit? [y/a/N] ",
+            "allow this call of edit  OUTSIDE PROJECT? [y/a/N] ",
+        ]
+        assert shown == [
+            "| file: /home/sandbox/proj/a.py",
+            "| file: /etc/hosts  OUTSIDE PROJECT",
         ]
 
     def said_by(self, *messages: dict) -> list[str]:

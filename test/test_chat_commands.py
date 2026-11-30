@@ -99,7 +99,8 @@ class CommandsTest(LauncherTest):
             written() as lines,
         ):
             assert ours.do("!make test") is commands.Did.DONE
-        assert lines[1:3] == ["one[2J", "two"]
+        # The session's word, under the gutter
+        assert lines[1:3] == ["| one[2J", "| two"]
         assert "ended with 3" in lines[3]
         # Ctrl-C is for the command while it runs, and only then
         assert seen == [True]
@@ -160,7 +161,7 @@ class CommandsTest(LauncherTest):
             assert ours.do("!echo up; sleep 60") is commands.Did.DONE
         assert time.monotonic() - started < 30
         # Its group is not shown, what it wrote is
-        assert lines[1] == "up"
+        assert lines[1] == "| up"
         assert "interrupted" in lines[-1]
         assert "may still be running" not in lines[-1]
         (kill,) = killed
@@ -211,7 +212,7 @@ class CommandsTest(LauncherTest):
             ours.wait()
             assert not ours.running
         still = "# shell       not run: a command of yours still runs, Ctrl-C ends it"
-        assert lines[1:] == ["asking", still, "went on"]
+        assert lines[1:] == ["| asking", still, "| went on"]
 
     def test_ctrl_c_is_for_a_command_of_the_users_while_it_runs(self):
         chat = a_chat(self.host)
@@ -580,15 +581,29 @@ class CommandsTest(LauncherTest):
             chat._hosts.look()
             self.asked(chat)
             # As the question came, typed before it could be read
-            before_the_user(chat._parts.asker)
-            assert chat._parts.asker.take("y")
-            assert (hosts.answers, chat._parts.asker.asking) == ([], True)
+            asker = chat._parts.asker
+            with asker._putting:
+                before_the_user(asker)
+            assert asker.take(asking.LET_THROUGH)
+            assert (hosts.answers, asker.asking) == ([], True)
             with unittest.mock.patch.object(asking, "TOO_SOON", 0.0):
-                assert chat._parts.asker.take("y")
+                # Where typing is not seen, a line typed before it came
+                # cannot be told from its answer: one is entered first
+                first = asker._question
+                assert asker.take(asking.LET_THROUGH)
+                deadline = time.monotonic() + PATIENCE
+                while asker._question in (None, first):
+                    assert time.monotonic() < deadline
+                    time.sleep(0.01)
+                # Put whole, its prompt given to the console too
+                with asker._putting:
+                    before_the_user(asker)
+                assert asker.take(asking.LET_THROUGH)
             assert chat._parts.asked.answered_within(PATIENCE)
             chat._parts.asked.close()
         assert hosts.answers == [(Destination("example.com", 443), True)]
         assert f"# {labelled('chat', asking.EARLY)}" in lines
+        assert f"# {labelled('chat', asking.NOT_SINCE)}" in lines
 
     def test_a_line_that_is_not_the_chats_is_for_claude(self):
         ours = self.commands()

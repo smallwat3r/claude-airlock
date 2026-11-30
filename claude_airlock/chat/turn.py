@@ -40,9 +40,12 @@ class Turn:
     # The calls claude said it made, and those of them that were shown
     said: int = 0
     shown: int = 0
+    # Whether the user pressed Ctrl-C for it: the next one stops the
+    # session, see Chat._stop
     interrupted: bool = False
     # Whether it was stopped for what claude was given to read, see
-    # guard.py
+    # guard.py: apart from interrupted, a Ctrl-C at the question that
+    # comes of it is the user's first
     guarded: bool = False
     # Whether claude is thinking, as far as it says
     thinking: bool = False
@@ -55,6 +58,12 @@ class Turn:
 
     def __post_init__(self) -> None:
         self.since = self.started
+
+    @property
+    def stopped(self) -> bool:
+        """Whether claude was asked to end it before it was over: by the
+        user, or for what it was given to read."""
+        return self.interrupted or self.guarded
 
     def stepped(self) -> None:
         """Claude took a step, see since."""
@@ -302,7 +311,7 @@ def turn_line(turn: Turn, result: dict, more: Sequence[str] = ()) -> str:
     took = time.monotonic() - turn.started
     calls = f"{turn.said} call{'' if turn.said == 1 else 's'}"
     line = ", ".join([labelled("turn", f"{took:.1f}s"), calls, *more])
-    if turn.interrupted:
+    if turn.stopped:
         line += "  interrupted"
     elif ended_badly(result):
         # An error of the API ends a turn that is said to have gone well

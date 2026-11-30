@@ -473,7 +473,7 @@ class Chat:
             self._parts.page.note("chat", f"{unread}: {stop}")
             return
         if self._brake:
-            self._brake.stopped = False
+            self._brake.sent()
         if not started:
             self._parts.page.note("chat", "sent, claude takes it up when it can")
 
@@ -569,8 +569,10 @@ class Chat:
         self._plain.say_left_out()
 
     def _interrupt_turn(self) -> bool:
-        """Ask claude to end the turn that runs. Whether it was asked:
-        not without a turn, and not twice for one."""
+        """Ask claude to end the turn that runs, for the user's Ctrl-C.
+        Whether it was asked: not without a turn, and not twice for one,
+        the next Ctrl-C stops the session. A turn the brake stopped is
+        asked once more, see _stop_claude."""
         turns = self._parts.turns
         turn = turns.current
         if not turns.running or turn.interrupted:
@@ -587,10 +589,11 @@ class Chat:
         to as well (/proc/1/fd/1): a turn said to be over may not be.
         And a subagent in the background reads on after the turn is
         over: asked between turns, claude stops what runs in the
-        background."""
+        background. Not the user's interrupt of the turn (see
+        _interrupt_turn): a Ctrl-C at the question of the stop is their
+        first, which stops no session."""
         in_turn = self._parts.turns.running
-        if not self._interrupt_turn():
-            self._agent.request("interrupt")
+        self._agent.request("interrupt")
         return in_turn
 
     def _stop(self) -> None:

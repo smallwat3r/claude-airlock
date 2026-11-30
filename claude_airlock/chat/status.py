@@ -47,13 +47,13 @@ from ..report.layout import (
     GREEN,
     RED,
     YELLOW,
+    columns_at_most,
     painted,
     together,
 )
 from .drift import Drift
 from .page import Page
 from .said import Session
-from .screen import columns_at_most
 from .tasks import Running, rows_in_full
 from .turn import Usage, tokens
 

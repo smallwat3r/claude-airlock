@@ -5,12 +5,23 @@ from __future__ import annotations
 
 import unittest.mock
 
-from chat_harness import RecordedClaude, a_chat, written
+from chat_harness import (
+    SESSION,
+    RecordedClaude,
+    a_chat,
+    agent_started,
+    before_the_user,
+    lines_now,
+    system,
+    task_over,
+    written,
+)
 from harness import LauncherTest
 
+from claude_airlock.chat import asking, talk, tasks
 from claude_airlock.chat import guard as guarding
 from claude_airlock.chat import said as saying
-from claude_airlock.chat import talk
+from claude_airlock.report.layout import Layout
 from claude_airlock.report.planted import planted
 from claude_airlock.settings import Settings
 
@@ -200,7 +211,9 @@ class GuardTest(LauncherTest):
         chat, claude = self.chat(guarding.Guard())
         lines = self.heard(chat, self.called("c1"), self.given("c1", self.FORGED))
         assert claude.asked == ["interrupt"]
-        assert chat._parts.turns.current.interrupted
+        # Stopped, and not as the user's Ctrl-C would have it
+        turn = chat._parts.turns.current
+        assert (turn.guarded, turn.interrupted) == (True, False)
         stopped, how = lines
         assert (
             stopped == "# chat        STOPPED the turn: what claude was given to read"
@@ -260,3 +273,119 @@ class GuardTest(LauncherTest):
 
     def test_a_turn_is_stopped_only_when_that_is_switched_on(self):
         assert not Settings().injection_stop
+
+    def test_a_stop_lets_the_question_go_at_once_and_says_why_before_it_waits(self):
+        # Claude asked for a call, and a subagent read what stops the turn
+        chat, _ = self.chat(guarding.Guard())
+        chat._parts.console.interactive = True
+        asker = chat._parts.asker
+        asker._question = question = asking.Question()
+        before_the_user(asker)
+        waited: list[tuple[bool, bool]] = []
+
+        def settle(_patience: float) -> None:
+            """What the user sees when the stop waits for the rest of
+            the turn to be shown: whether they are still asked, and
+            whether they were told why not."""
+            waited.append((asker.asking, "STOPPED the turn" in lines_now(lines)))
+
+        with (
+            unittest.mock.patch.object(chat._parts.followed, "settle", settle),
+            written() as lines,
+        ):
+            chat._listener.heard(self.given("c1", self.FORGED, parent_tool_use_id="t"))
+            # Until the question of the stop is put, a line typed for the
+            # one that went is dropped, however late: a y is no prompt for
+            # claude, which has just read what it was stopped for
+            assert asker.take("y")
+            assert asker.take("yes")
+        assert waited == [(False, True)]
+        assert question.said is None
+        assert lines.count(f"# chat        {asking.LATE}") == 2
+
+    def test_ctrl_c_at_the_question_of_a_stop_is_the_users_first(self):
+        # The turn that was stopped has not ended yet: Ctrl-C refuses what
+        # is asked and interrupts the turn, as at any question in a turn,
+        # and stops the session the second time only
+        chat, claude = self.chat(guarding.Guard())
+        self.heard(chat, self.called("c1"), self.given("c1", self.FORGED))
+        with (
+            unittest.mock.patch.object(talk, "docker_ok") as docker,
+            written() as lines,
+        ):
+            for _ in range(2):
+                # What the thread that listens does with it, see _listen
+                chat._parts.asker.give_up()
+                chat._stop()
+        docker.assert_called_once_with("stop", chat._name)
+        assert claude.asked == ["interrupt"] * 2
+        assert lines == [
+            "# chat        interrupting, Ctrl-C again stops the session",
+            "# chat        stopping the session",
+        ]
+
+    def test_claude_goes_on_with_nothing_after_a_stop_until_the_user_sends(self):
+        chat, claude = self.chat(guarding.Guard())
+        command = {"task_type": "local_bash", "description": "npm run watch"}
+        over = {"type": "result", "subtype": "error_during_execution"}
+        lines = self.heard(
+            chat,
+            agent_started("a1", "Map the code"),
+            system("task_started", task_id="b1", **command),
+            self.called("c1"),
+            self.given("c1", self.FORGED),
+            over,
+        )
+        # What claude left running in the background reads on after the
+        # stopped turn: asked again once it is over, between turns, claude
+        # stops it, and that is said
+        assert claude.asked.count("interrupt") == 2
+        left = "1 agent and 1 task still run"
+        assert lines[-1] == f"# chat        stopping what claude left running, {left}"
+        # And what still runs when the user answers
+        with (
+            unittest.mock.patch.object(chat._parts.asker, "ask", return_value="y"),
+            written() as said,
+        ):
+            chat._brake._ask_to_go_on()
+        waits = guarding.WAITING_THOUGH.format(left=left)
+        assert said == [
+            "# chat        kept: not asked again for what it read",
+            f"# chat        {waits}",
+        ]
+        # A turn claude starts by itself meanwhile, as it does when one of
+        # them ends, is stopped too
+        began = system(
+            "init",
+            session_id=SESSION,
+            model="m",
+            permissionMode="default",
+            claude_code_version="1",
+            slash_commands=[],
+            mcp_servers=[],
+        )
+        lines = self.heard(chat, task_over("b1"), began)
+        assert claude.asked.count("interrupt") == 3
+        assert f"# chat        {guarding.OWN_TURN}" in lines
+        assert chat._parts.turns.current.guarded
+        # Over, and the agent still runs: asked again
+        lines = self.heard(chat, over)
+        assert claude.asked.count("interrupt") == 4
+        assert lines[-1] == (
+            "# chat        stopping what claude left running, 1 agent still runs"
+        )
+        # Until the user sends a prompt: what comes of it is theirs
+        chat._send("go on")
+        lines = self.heard(chat, began, over, began)
+        assert claude.asked.count("interrupt") == 4
+        assert not chat._parts.turns.current.guarded
+        assert not any(guarding.OWN_TURN in line for line in lines)
+        # Nor is what still runs at the end of a turn that was not stopped
+        self.heard(chat, over)
+        assert claude.asked.count("interrupt") == 4
+
+    def test_once_nothing_runs_claude_is_said_to_wait(self):
+        layout = Layout()
+        nothing = tasks.Running()
+        assert guarding.waiting_line(layout, nothing) == guarding.waiting_line(layout)
+        assert guarding.WAITING in guarding.waiting_line(layout, nothing)

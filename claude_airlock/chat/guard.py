@@ -34,7 +34,8 @@ from .asking import ASKED_STYLE, said_yes
 from .followed import ASK_SETTLE
 from .parts import Parts
 from .said import NAME_KEPT, keep_open, kept_id
-from .turn import READY_STYLE
+from .tasks import Running, still_running
+from .turn import READY_STYLE, Turn
 
 # The blocks of what the model replied that are calls: of a tool of
 # Claude Code's, and of one that ran on Anthropic's side, whose result
@@ -56,8 +57,21 @@ CLEAR = "clear the conversation, and what claude read with it? [y/N] "
 STILL_READ = "what it read stays in the conversation, only /clear takes it out"
 # Said once the user answered for a turn that was stopped and the
 # conversation is kept, in the colour of a turn that is over: nothing
-# goes on until they type
+# goes on until they type. And how it is said while what claude left
+# running in the background still runs, which it was asked to stop
 WAITING = "nothing runs, claude waits for you: type how to go on, or continue"
+WAITING_THOUGH = (
+    "claude waits for you though {left}: a turn it starts by itself is"
+    " stopped, type how to go on, or continue"
+)
+# Said of what claude left running once a turn that was stopped is over,
+# which it is asked to stop, and of a turn claude starts with nothing sent
+# since a stop, which is stopped too
+LEFT_RUNNING = "stopping what claude left running, {left}"
+OWN_TURN = (
+    "STOPPED a turn claude started after the stop, with nothing sent since:"
+    " it waits for you"
+)
 # Seconds a turn that was stopped is given to end, before the
 # conversation is cleared
 STOP_QUIET = 10.0
@@ -222,7 +236,14 @@ class Brake:
     parts of the chat it writes to and asks through, and what it steers
     of the chat: interrupt asks claude to stop, whether a turn is known
     to run or not, and says whether one was, send gives claude a prompt,
-    and gone says whether there is nobody left to ask, or to ask for."""
+    and gone says whether there is nobody left to ask, or to ask for.
+
+    Claude goes on with nothing until the user sends a prompt: what it
+    left running in the background is stopped once the turn is over, and
+    a turn it starts meanwhile is stopped too (see turn_over, own_turn).
+    Asked between turns, claude stops what runs in the background, and
+    takes up what one gives when it ends: a turn of its own, with what it
+    read in it."""
 
     def __init__(
         self,
@@ -237,8 +258,19 @@ class Brake:
         self._interrupt = interrupt
         self._send = send
         self._gone = gone
-        # Whether a turn was stopped and the user sent nothing since
-        self.stopped = False
+        # Set when a turn was stopped and cleared when the user sends a
+        # prompt, see stopped: by the thread that listens to claude, the
+        # one that reads the user and the one that asks them
+        self._stopped = threading.Event()
+
+    @property
+    def stopped(self) -> bool:
+        """Whether a turn was stopped and the user sent nothing since."""
+        return self._stopped.is_set()
+
+    def sent(self) -> None:
+        """The user sent claude a prompt: what comes of it is theirs."""
+        self._stopped.clear()
 
     def heard(self, message: dict) -> None:
         """Take in what claude or a subagent of its said, or was given,
@@ -249,27 +281,59 @@ class Brake:
 
     def _stop(self, found: tuple[Planted, ...]) -> None:
         """Stop the turn for what claude was just given to read: first of
-        all, its next call may be a moment away. Then say why, under the
-        call it is of. Claude has read the text, so whether it goes on
-        with it is the user's to say, and what it asked meanwhile is
-        refused. The user is asked where there is one to answer, once for
-        all that is found until they did."""
+        all, its next call may be a moment away. Claude has read the
+        text, so whether it goes on with it is the user's to say, and
+        what it asked meanwhile is refused: the question before the user
+        goes at once. Then why is said, under the call it is of as far as
+        it is shown by then, waiting for no more of it. The user is asked
+        where there is one to answer, once for all that is found until
+        they did, under the rest of what the turn did, and what they type
+        until that question comes was typed for the one that went (see
+        Asker.give_up): a y among it is no prompt."""
         parts = self._parts
         in_turn = self._interrupt()
-        self.stopped = True
+        self._stopped.set()
         if parts.turns.running:
             parts.turns.current.guarded = True
         asks = parts.console.interactive
         first = self._guard.question() if asks else True
         if first:
             # Not the question of an earlier stop, which is for this too
-            parts.asker.give_up()
-        parts.followed.settle(ASK_SETTLE)
+            parts.asker.give_up(replaced=asks)
+        parts.followed.show(now=True)
         said = stop_said(found, in_turn, asks)
         parts.page.put(parts.page.layout.header(said, ALERT))
         parts.console.bell()
         if asks and first:
+            parts.followed.settle(ASK_SETTLE)
             parts.asked.then(self._ask_to_go_on)
+
+    def turn_over(self, turn: Turn) -> None:
+        """A turn is over. Once one that was stopped is, what claude left
+        running in the background still reads, and claude would take up
+        what it gives when it ends: claude is asked again to stop, now
+        between turns, and that is said. Not once the user has sent a
+        prompt since, which goes on as they say."""
+        left = still_running(self._parts.tasks.running)
+        if not (turn.guarded and self.stopped and left):
+            return
+        self._interrupt()
+        self._parts.page.note("chat", LEFT_RUNNING.format(left=left))
+
+    def own_turn(self) -> None:
+        """Claude starts a turn that no prompt sent just then started: as
+        it does when what it left running ends, with what it read in it,
+        or for a prompt that was sent before a turn was stopped and
+        waited for it to end, written before anyone knew. Not while it is
+        stopped: what it goes on with is the user's to say. Stopped too,
+        and said."""
+        if not self.stopped:
+            return
+        parts = self._parts
+        self._interrupt()
+        parts.turns.current.guarded = True
+        said = [labelled("chat", OWN_TURN)]
+        parts.page.put(parts.page.layout.header(said, ALERT))
 
     def _ask_to_go_on(self) -> None:
         """Ask whether claude goes on with what a turn was stopped for in
@@ -279,7 +343,8 @@ class Brake:
         whatever claude is told, and what is cleared is not brought back.
         No answer, the user interrupted or left, leaves it as it is. The
         turn was stopped either way, so a conversation that is kept says
-        that the next line is the user's to type."""
+        that the next line is the user's to type, and what still runs
+        that claude left running."""
         went_on, clears = None, None
         try:
             went_on = self._said_yes(GO_ON)
@@ -303,7 +368,7 @@ class Brake:
         page = self._parts.page
         # Written together: the prompt that comes back is under both
         said = page.layout.header([labelled("chat", kept)])
-        page.put([*said, waiting_line(page.layout)])
+        page.put([*said, waiting_line(page.layout, self._parts.tasks.running)])
 
     def _said_yes(self, question: str) -> bool | None:
         """Put a question of a turn that was stopped, where it is not
@@ -325,7 +390,11 @@ class Brake:
         self._send("/clear")
 
 
-def waiting_line(layout: Layout) -> Shown:
+def waiting_line(layout: Layout, running: Running | None = None) -> Shown:
     """The line that says a turn that was stopped is not gone on with
-    until the user types, as a turn that is over is said."""
-    return layout.header([labelled("chat", WAITING)], READY_STYLE)[0]
+    until the user types, as a turn that is over is said. With what
+    claude left running that still runs, that too: it was asked to stop,
+    and what it gives when it ends is not gone on with either."""
+    left = still_running(running) if running else ""
+    said = WAITING_THOUGH.format(left=left) if left else WAITING
+    return layout.header([labelled("chat", said)], READY_STYLE)[0]

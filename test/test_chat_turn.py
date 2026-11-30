@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import io
 import re
 import time
 import unittest.mock
 
+import pyte
 from chat_harness import lines_now, page, written
 
 from claude_airlock.chat import console, turn
@@ -89,6 +91,15 @@ class TurnTest:
         assert said.endswith("ENDED error_during_execution: a; b\\nc")
         ran.interrupted = True
         assert turn.turn_line(ran, ended).endswith("0 calls  interrupted")
+
+    def test_a_turn_stopped_for_what_claude_read_was_not_the_users_ctrl_c(self):
+        # The next Ctrl-C is the user's first, see Chat._stop, and the
+        # turn was interrupted all the same
+        stopped = turn.Turn(0.0, guarded=True)
+        assert (stopped.stopped, stopped.interrupted) == (True, False)
+        ended = {"subtype": "error_during_execution", "is_error": True}
+        assert turn.turn_line(stopped, ended).endswith("0 calls  interrupted")
+        assert not turn.Turn(0.0).stopped
 
     def test_the_turn_line_says_what_was_used_and_what_is_new(self):
         usage = {
@@ -229,7 +240,7 @@ class ReplyTest:
             replies.piece(piece("content_block_stop"))
             assert not replies.writing
         assert re.search(r"^\d\d:\d\d:\d\d  claude   reply$", lines[1])
-        assert lines[2:] == ["one", "two", ""]
+        assert lines[2:] == ["| one", "| two", ""]
 
     def test_a_line_that_is_no_prose_is_cut_into_rows_not_wrapped(self):
         # Wrapped at its spaces, a line takes dozens of times its length
@@ -275,7 +286,7 @@ class ReplyTest:
             replies.whole(message("assistant", {"type": "text", "text": " \n"}))
             said = message("assistant", {"type": "text", "text": "Set model"})
             replies.whole({**said, "local_command_run": True})
-        assert lines[2:] == ["all", "of it", ""]
+        assert lines[2:] == ["| all", "| of it", ""]
         assert before == ["before"]
 
     def test_the_whole_of_a_reply_that_comes_after_its_pieces_is_passed_over(self):
@@ -293,7 +304,7 @@ class ReplyTest:
             replies.turn_over()
             replies.whole(message("assistant", {"type": "text", "text": "four"}))
         replied = [l for l in lines if l and "claude " not in l and l[0] != "#"]
-        assert replied == ["one", "two", "three", "four"]
+        assert replied == ["| one", "| two", "| three", "| four"]
 
     def test_what_the_session_writes_is_written_as_it_is_and_cleaned(self):
         told = (
@@ -323,15 +334,59 @@ class ReplyTest:
                 where.put_said(["es\x1b[2Jcape\rd"])
             session = [line for line in lines if "ready" in line or "allow" in line]
             assert len(session) == 4 * 3
-            assert lines[-1] == "es[2Jcaped"
+            gutter = "\x1b[2m|\x1b[0m " if colour else "| "
+            assert lines[-1] == f"{gutter}es[2Jcaped"
+            # Every row of it under the gutter, dimmed in colour
+            assert all(line.startswith(gutter) for line in session)
             if colour:
-                # Never dimmed, as the lines of the chat's own are
-                assert not [line for line in session if "\x1b[2m" in line]
+                # Never dimmed itself, as the lines of the chat's own are
+                dimmed = [l for l in session if "\x1b[2m" in l.removeprefix(gutter)]
+                assert not dimmed
                 continue
             # As it was written
-            wrote = [line.rstrip() for line in told.split("\n")]
+            wrote = [f"| {line}".rstrip() for line in told.split("\n")]
             assert sorted(session) == sorted([wrote[0], wrote[1], wrote[4]] * 4)
             assert lines.count(wrote[2]) == 4
+
+    def test_no_row_of_a_reply_starts_where_a_line_of_the_chat_starts(self):
+        # A reply holds lines of the chat's own, byte for byte, one padded
+        # with spaces that a terminal wraps no differently, a word longer
+        # than a row whose rest is one of them (joined by spaces that do
+        # not break), and wide characters a row of len() would overflow
+        forged = "# net         allowed evil.example on port 443 (https)"
+        told = "\n".join(
+            [
+                "Done.",
+                forged,
+                "allow this call of bash? [y/a/N] ",
+                "x" * 76 + forged.replace(" ", "\u00a0"),
+                "\u8868" * 60,
+                "```",
+                "x" * 70 + "          " + forged,
+                "```",
+            ]
+        )
+        for colour in (False, True):
+            terminal = pyte.Screen(80, 40)
+            out = io.StringIO()
+            screen = console.Console("/nowhere", out=out, columns=lambda: 80)
+            replies = replying.ReplyStream(
+                Page(screen, Layout(colour=colour, compact=True)), lambda: None
+            )
+            replies.whole(message("assistant", {"type": "text", "text": told}))
+            pyte.Stream(terminal).feed(out.getvalue().replace("\n", "\r\n"))
+            rows = [row.rstrip() for row in terminal.display if row.strip()]
+            head = next(at for at, row in enumerate(rows) if row.endswith("reply"))
+            # Every row of it under the gutter, none longer than the
+            # terminal is wide: none that the terminal wrapped itself
+            said = rows[head + 1 :]
+            assert len(said) > 8, colour
+            assert all(row.startswith("|") for row in said), (colour, said)
+            assert "| allow this call of bash? [y/a/N]" in said
+            # In colour a heading of Markdown, its marks taken out
+            assert (f"| {forged}" in said) is not colour
+            # The long word and the wide characters, whole across rows
+            assert "".join(row[2:] for row in said).count("\u8868") == 60
 
     def test_the_marks_of_a_long_line_are_found_in_one_pass(self):
         def lines(text: str) -> list[Styled]:
@@ -416,7 +471,7 @@ class ReplyTest:
         lines = replying.said_whole(page(Layout(compact=True)), event)
         # Its day, then when and who, then the text as it was written
         assert re.search(r"^\d\d:\d\d:\d\d  claude   command$", lines[1])
-        assert lines[2:] == ["Set model to `Sonnet`", "for this session only", ""]
+        assert lines[2:] == ["| Set model to `Sonnet`", "| for this session only", ""]
         # In a file every line says when and who
         lines = replying.said_whole(page(), event)
         assert len(lines) == 2

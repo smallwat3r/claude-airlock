@@ -131,7 +131,10 @@ class ChatTest(LineModeTest):
 
     def test_a_tool_is_refused_unless_the_user_says_yes(self):
         done = self.chat("run the tests\n\n")
-        assert "allow bash $ make test? [y/a/N]" in done.stdout
+        # The call above the question, under the gutter, and the question
+        # naming none of it
+        assert "# bash        the call whole:\n| $ make test\n" in done.stdout
+        assert "allow this call of bash? [y/a/N]" in done.stdout
         assert "was told: deny" in done.stdout
         assert re.search(r"# turn        \d+\.\ds, 1 call, 10 in, 5 out\n", done.stdout)
 
@@ -141,14 +144,14 @@ class ChatTest(LineModeTest):
 
     def test_a_tool_allowed_for_the_session_is_not_asked_about_again(self):
         done = self.chat("run the tests\na\nrun them again\nrun once more\n")
-        assert done.stdout.count("allow bash $ make test?") == 1
+        assert done.stdout.count("allow this call of bash?") == 1
         assert done.stdout.count("was told: allow") == 3
         said = "# chat        a: not asked again in this session for every call of bash"
         assert said in done.stdout
 
     def test_a_yes_allows_one_call_only(self):
         done = self.chat("run the tests\ny\nrun them again\n\n")
-        assert done.stdout.count("allow bash $ make test?") == 2
+        assert done.stdout.count("allow this call of bash?") == 2
         assert "was told: deny" in done.stdout
 
     def test_a_tool_is_refused_when_the_input_ends(self):
@@ -158,7 +161,7 @@ class ChatTest(LineModeTest):
     def test_the_call_is_shown_before_it_is_asked_about(self):
         done = self.chat("run the tests\ny\n")
         shown = done.stdout.index("claude   bash        [1] $ make test")
-        assert shown < done.stdout.index("allow bash")
+        assert shown < done.stdout.index("allow this call of bash")
 
     def test_the_mode_is_changed_by_asking_claude(self):
         done = self.chat("/mode plan\n/mode\n/mode nonsense\nhello\n")

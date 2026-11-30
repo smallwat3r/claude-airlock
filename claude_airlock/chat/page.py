@@ -4,16 +4,24 @@ and what it says above the prompt of the line being read."""
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Callable
 
 from ..events import Event, clean, labelled
-from ..report.layout import Layout, Shown, Styled, painted, prefixed
+from ..report.layout import (
+    DIM,
+    GUTTER,
+    NARROWEST,
+    Layout,
+    Shown,
+    Styled,
+    painted,
+    prefixed,
+    rows,
+)
 from .console import Console
 from .screen import first_row
-
-# A terminal narrower than this is written to as if it were so wide
-NARROWEST = 20
 
 
 class Page:
@@ -25,13 +33,22 @@ class Page:
 
     The session's word is cleaned, and in no style but those given it
     here: a line of it is never dimmed as a header line is, nor in the
-    colour of an event. Nothing else tells it from a line of the chat's
-    own, without colour one written as a header line or as a question
-    reads as one."""
+    colour of an event. Each row of it starts with the gutter (GUTTER of
+    layout.py), dimmed in colour, at a terminal, in a shell buffer of
+    Emacs and in a file alike: a reply of claude's or a line the session
+    wrote is the session's to fill, and one that started where a line of
+    the chat's own starts could be that line byte for byte, a header
+    line or a question. At a terminal a line of it that is longer than
+    a row is cut into rows that each have the gutter, a row the terminal
+    wrapped would start in its first column. So a row that starts
+    otherwise is the launcher's.
+
+    The layout it is given lays its events out at the width of the
+    console (see Layout.width), as it wraps the session's word."""
 
     def __init__(self, console: Console, layout: Layout):
         self._console = console
-        self.layout = layout
+        self.layout = dataclasses.replace(layout, width=lambda: self.width)
         # When a line was last written, for a turn that then writes
         # nothing to say that it still runs
         self.wrote = time.monotonic()
@@ -48,22 +65,51 @@ class Page:
             return None
         return max(NARROWEST, self._console.columns() - 1)
 
+    @property
+    def said_width(self) -> int | None:
+        """What the session's word is wrapped to: the width less the
+        gutter ahead of each of its rows, see said. None in a file."""
+        width = self.width
+        return None if width is None else width - len(GUTTER)
+
     def said(
         self, texts: list[str], style: Callable[[str], str] | None = None
     ) -> list[Shown]:
-        """Texts of the session's own word as the lines they are written
-        as: cleaned here, whatever was done to them before, and a line
-        for each line of one that holds a line break. With style, each
-        line in the style that gives for it, in colour."""
+        """Texts of the session's own word as the rows they are written
+        as, each under the gutter (see the class): cleaned here, whatever
+        was done to them before, a line for each line of one that holds a
+        line break, and at a terminal a row for each part of a line that
+        a row holds. With style, each line in the style that gives for
+        it, in colour."""
         lines = prefixed("", [clean(text) for text in texts])
         if style and self.layout.colour:
             lines = [painted(style(line), line) for line in lines]
-        return [Shown(line) for line in lines]
+        return self._guttered(lines)
 
     def replied(self, lines: list[Styled]) -> list[Shown]:
-        """Lines of a reply of claude's as they are written: cleaned and
-        styled by what made them, see ReplyWriter."""
-        return [Shown(line) for line in prefixed("", list(lines))]
+        """Lines of a reply of claude's as the rows they are written as,
+        each under the gutter, as said has them: cleaned and styled by
+        what made them, see ReplyWriter, which wraps them to said_width."""
+        return self._guttered(prefixed("", list(lines)))
+
+    def _guttered(self, lines: list[str]) -> list[Shown]:
+        """Lines of the session's word as rows, each under the gutter, see
+        said. Those of a line longer than said_width hold it at a
+        terminal, cut at its edge as the terminal would have, not at a
+        space: prose is wrapped before it comes here, the code of a reply
+        is not (see rows and ReplyWriter)."""
+        width = self.said_width
+        gutter = GUTTER
+        if self.layout.colour:
+            # The mark dimmed, not the space after it, which a row with
+            # nothing on it is left without
+            mark = GUTTER.rstrip()
+            gutter = painted(DIM, mark) + GUTTER.removeprefix(mark)
+        return [
+            Shown((gutter + row).rstrip())
+            for line in lines
+            for row in ([line] if width is None else rows(line, width, at_spaces=False))
+        ]
 
     def _row(self, line: str) -> str:
         """No more of a line than a row of the terminal, see first_row.
@@ -81,6 +127,20 @@ class Page:
     def put_said(self, texts: list[str]) -> None:
         """Write texts of the session's own word, see said."""
         self.put(self.said(texts))
+
+    def put_about(self, label: str, heading: str, said: list[Shown]) -> None:
+        """Write what a question is about, on the rows above it, at once:
+        a header line of the chat's own under a label, which says what
+        follows, and under it what the session gave, laid out by said or
+        replied, with what the chat says of that in header lines of its
+        own. These rows are written once and stay where they are.
+        The prompt of the question is erased and written again by the
+        rows it is counted to take, and a character whose width
+        terminals disagree on would have it counted wrong, rows above it
+        erased with each line written while it waits: so a question says
+        here what it asks about, and its prompt names nothing the session
+        chose, see as_prompt."""
+        self.put([*self.layout.header([labelled(label, heading)]), *said])
 
     def touched(self) -> None:
         """Something was written, or read, that is no line of the page:

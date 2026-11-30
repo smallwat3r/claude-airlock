@@ -8,7 +8,12 @@ as a prompt, and is not taken for the answer.
 
 A line that was typed for a question and is not its answer is dropped,
 and said to be: entered before the question could be read, or once it
-was no longer asked. It was no prompt for claude, a yes least of all.
+was no longer asked, begun before anyone could see that it went. It was
+no prompt for claude, a yes least of all. Nor is a yes that may be the
+line that was being typed or the answer typed in its place: it is
+neither. Where what is typed is not seen until it is entered, nothing
+tells a line typed before a question from one typed for it, and what
+opens the sandbox takes no line that could be the first (see ask).
 
 What is allowed is what was read. The call is shown whole before it is
 asked about, its input is given back as it was shown, and a rule to allow
@@ -21,6 +26,7 @@ its own (see Asked), and whoever listens to claude goes on listening."""
 from __future__ import annotations
 
 import contextlib
+import math
 import queue
 import threading
 import time
@@ -28,21 +34,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..events import clean, flat, labelled
+from ..events import clean, flat, holds_unseen, labelled
 from ..files import HELD_BY_LINE, HELD_BY_VALUE, held_by
-from ..report.calls import call_parts, call_whole
+from ..report.calls import UNSEEN_FLAG, call_parts, call_whole, file_path
 from ..report.layout import (
+    ALERT,
     BLANK,
     BOLD,
     CYAN,
     GREEN,
-    HEADER_START,
     RED,
     WHAT_WIDTH,
     YELLOW,
-    prefixed,
+    Shown,
     together,
 )
+from ..report.outcomes import FILE_TOOLS, outside_flag
 from .console import Console
 from .page import Page
 from .reply import reply_lines, wrapped
@@ -63,10 +70,26 @@ def said_yes(typed: str | None) -> bool | None:
 
 
 ALWAYS = ("a", "always")
+# The answers that allow what a question asks, each of them also what a
+# prompt can be: a line that is one of them is not taken for a prompt it
+# may not be, see Asker.take
+ANSWERS = (*YES, *ALWAYS)
+# What lets a host through that the egress filter does not allow: the
+# letter a alone. Not a yes, which is what answers a tool, and what claude
+# asks in words as a turn ends: the session chooses when a host is asked
+# about, and what stands above the question
+LET_THROUGH = "a"
+
+
+def let_through(typed: str | None) -> bool | None:
+    """Whether what was typed to the question of a host lets it through,
+    none for no answer. Anything but LET_THROUGH refuses it, a yes too."""
+    return None if typed is None else typed.strip().lower() == LET_THROUGH
+
+
 REFUSED = {"behavior": "deny", "message": "The user refused this call."}
-# Of what a tool is asked to do, in the question whether it may
-ABOUT_WIDTH = 200
-# Of the name of a tool in a question
+# Of the name of a tool in a question, in its prompt and in the line that
+# says what always allows
 NAME_WIDTH = 80
 # A rule longer than this is not offered: it could not be read whole
 RULE_WIDTH = 500
@@ -95,6 +118,32 @@ LATE = (
     "that line was typed for a question that is no longer asked, it is"
     " dropped: enter it again if it is a prompt"
 )
+# What is said of a line that starts as the one that was being typed when
+# the question came and is an answer (see ANSWERS): it is that line, or the
+# answer typed where it was dropped (Ctrl-U), and nothing tells which
+EITHER = (
+    "that line is what you were typing as the question came, or the answer"
+    " typed in its place: it is dropped, enter the answer again"
+)
+# What is said of what was being typed as a question came, as the line
+# that it stands after looks like its answer: a prompt, or begun for the
+# question before this one, that went before it was seen to (see
+# Question.watched)
+NOT_IT = "what you were typing is not taken for the answer"
+FOR_EARLIER = "what you were typing was for the question before, not this one"
+# Where what is typed is not seen until it is entered (see sees_typing of
+# Console), what is said before a question that takes no line typed before
+# it (see Asker.ask), what is asked first, and what is said of a line
+# entered for that with something on it
+UNSEEN = (
+    "what you type here is not seen until you enter it: a line typed before"
+    " the question is not its answer, so press Enter first, then answer"
+)
+ENTER_FIRST = "press Enter for the question: "
+NOT_SINCE = (
+    "that line may have been typed before the question came, it is not the"
+    " answer: answer now"
+)
 # What is said of a question claude withdrew while it was before the user
 WITHDRAWN = "claude no longer asks that, it is not answered"
 # What is said of an answer to what claude asked that could not be said
@@ -109,7 +158,12 @@ NOT_ANSWERED = (
 NARROWEST_TEXT = 20
 # In colour, of the diff of an edit shown whole, the lines it takes out
 # and those it puts in, by how they start
-DIFF_STYLES = {"  diff: -": RED, "  diff: +": GREEN, "  diff: @": CYAN}
+DIFF_STYLES = {"diff: -": RED, "diff: +": GREEN, "diff: @": CYAN}
+DIFF_START = len("diff: -")
+# The prompt of each question the chat puts for claude, which names
+# nothing claude chose but the tool, see asked_name
+CALL_PROMPT = "allow this call of {name}{flag}? [y/a/N] "
+ANSWER_PROMPT = "answer (a number, several with commas, or in words): "
 # No more of what claude asked than this waits for its turn to be put,
 # the one being put too, nor more bytes of it than MOST_WAITING_BYTES as
 # it is held (see waiting_size): what comes past either is refused at
@@ -135,6 +189,14 @@ class Question:
         # typed for it of a line by then, see gone
         self.went: float | None = None
         self.left = ""
+        # Seconds after it went within which a line that is begun was
+        # typed for it all the same: none where the user ended it, they
+        # know it went. Where it went without them, claude withdrew it, a
+        # moment, and where the chat puts a question of its own in its
+        # place (see Asker.give_up) until that one is put, inf. Every line
+        # entered meanwhile is for it, and what is typed at the end of it
+        # too, see typed_for
+        self.watched = 0.0
 
     def meant_before(self, line: str) -> bool:
         """Whether a line that was entered is the one that was being
@@ -161,20 +223,40 @@ class Question:
         it is the line that was being typed when the question was put,
         and still is."""
         self.went = time.monotonic()
-        before = self.stale
-        self.left = "" if before.strip() and typed.startswith(before) else typed
+        self.left = "" if self._prompt(typed) else typed
+
+    def _prompt(self, typed: str) -> bool:
+        """Whether what is typed is the line that was being typed when
+        the question was put, as it was or typed on."""
+        return bool(self.stale.strip()) and typed.startswith(self.stale)
+
+    def typed_for(self, typed: str) -> bool:
+        """It is no longer watched (see watched): what is typed of a line
+        by now was begun while it was, and is for it, unless it is the
+        line that was being typed when it was put. Whether it is. Nothing
+        typed leaves what was before: a line that was just entered reads
+        as nothing until it is taken, see Console.typed."""
+        self.watched = 0.0
+        if not typed.strip() or self._prompt(typed):
+            return False
+        self.left = typed
+        return True
 
     def meant_after(self, line: str, moment: float) -> bool:
         """Whether a line that was entered once the question was no
-        longer asked was typed for it all the same: the one that was
-        being typed when it went, as it was or typed on, or one entered
-        within a moment of that, sooner than anyone sees that it went.
-        Not the line that was being typed when the question was put."""
+        longer asked was typed for it all the same: one entered while it
+        is watched, the one that was being typed when it went or by the
+        end of that, as it was or typed on, or one entered within a
+        moment of it going, sooner than anyone sees that it went. Not the
+        line that was being typed when the question was put."""
         if self.went is None or self.meant_before(line):
             return False
-        if self.left.strip() and line.startswith(self.left):
-            return True
-        return time.monotonic() - self.went < moment
+        typed_for_it = bool(self.left.strip()) and line.startswith(self.left)
+        if typed_for_it:
+            # Entered: the line typed after it is another
+            self.left = ""
+        watched = bool(self.watched)
+        return typed_for_it or watched or time.monotonic() - self.went < moment
 
 
 def chosen(typed: str, options: list[dict]) -> str:
@@ -189,12 +271,36 @@ def chosen(typed: str, options: list[dict]) -> str:
 def _laid_out(start: str, text: str, width: int | None) -> list[str]:
     """A text after what it starts with, as the lines that fit a width,
     those that follow as far in as the first. A line as long as it is
-    without a width, see Page.width. The lines are said as header lines,
-    whose prefix takes room too."""
+    without a width. The lines are the session's word, said under the
+    gutter, and the width is what that leaves, see Page.said_width."""
     if width is None or not text:
         return [(start + text).rstrip()]
-    room = max(len(start) + NARROWEST_TEXT, width - len(HEADER_START))
+    room = max(len(start) + NARROWEST_TEXT, width)
     return wrapped(start + text, room, " " * len(start))
+
+
+def asked_name(tool: str) -> str:
+    """The name of a tool as the prompt of a question names it: in small
+    letters, no longer than NAME_WIDTH, and of nothing but the letters,
+    digits and marks of ASCII, which every terminal shows in a column
+    each. Any other character is a question mark. A prompt is erased and
+    written again by the rows it is counted to take (see as_prompt), and
+    the name is claude's to give: the call above the question is under
+    it as claude gave it."""
+    name = flat(tool).lower()[:NAME_WIDTH]
+    return "".join(char if " " < char < "\x7f" else "?" for char in name)
+
+
+def _apart(lines: list[str], tool_input: dict) -> tuple[list[str], list[str]]:
+    """The lines of a call, those call_parts ends with, as the session's
+    word and what the launcher says of it: that some of what it is made
+    with does not show, its last line when that is so, which is not to
+    be read as a line the session wrote. Known by where it is and not
+    by how it starts: an argument can be named as it starts."""
+    flagged = any(holds_unseen(value) for value in tool_input.values())
+    if flagged and lines and lines[-1].startswith(UNSEEN_FLAG):
+        return lines[:-1], lines[-1:]
+    return lines, []
 
 
 def _suggested_rule(request: dict) -> tuple[str, dict] | None:
@@ -314,12 +420,25 @@ class Asker:
         typed for a question and is no answer, which is said and dropped
         (see the module). Not a line that was being typed when the
         question was put, nor one without a question to be for: those
-        are for claude."""
+        are for claude. Unless it is an answer that allows (see ANSWERS):
+        what was being typed may have been dropped (Ctrl-U) and the
+        answer typed in its place, the line is then neither."""
         with self._putting:
             question = self._question
-            went, self._went = self._went, None
-        if question is None or question.meant_before(line):
+            went = self._went
+            if went is None or not went.watched:
+                # Every line entered while it is watched is for it, the
+                # one after this one is not otherwise
+                self._went = None
+        if question is None:
             return self._for_one_gone(went, line)
+        if question.meant_before(line):
+            if self._for_one_gone(went, line):
+                return True
+            if line.strip().lower() not in ANSWERS:
+                return False
+            self._page.note("chat", EITHER)
+            return True
         # Counted from when the question came before the user, not from
         # when it was put: a command of theirs can run in between, and
         # nothing is read then. A line entered before it came is none
@@ -391,15 +510,41 @@ class Asker:
         if question:
             question.answer(None)
 
-    def give_up(self) -> None:
+    def give_up(self, replaced: bool = False) -> None:
         """Leave the question that waits without an answer, and what
         claude asked that waits to be put (see attend): the user left or
-        interrupted the turn. Not for the handler of a signal: a question
-        is answered under a lock the thread it interrupts may hold."""
+        interrupted the turn. Let go of here, for what is written next to
+        come under the usual prompt. Replaced, the chat puts a question of
+        its own in its place, which the user has not seen yet: what they
+        type until it is put was typed for this one, see
+        Question.watched. Not for the handler of a signal: a question is
+        answered under a lock the thread it interrupts may hold."""
         self._given_up += 1
         question = self._question
         if question:
+            if replaced:
+                question.watched = math.inf
             question.answer(None)
+            self._let_go(question)
+
+    def look_back(self) -> float | None:
+        """Look at what is typed for the question that went, once it is
+        watched no longer (see Question.watched): a line begun by then
+        was typed for it. The seconds until then, none when there is
+        nothing to look at, or nothing until the next question is put,
+        which looks at it then (see ask). For the thread that puts the
+        questions, between two of them."""
+        with self._putting:
+            went = self._went
+            if went is None or went.went is None or self._question is not None:
+                return None
+            left = went.went + went.watched - time.monotonic()
+            if not went.watched or math.isinf(left):
+                return None
+            if left > 0:
+                return left
+            went.typed_for(self._console.typed())
+            return None
 
     @property
     def given_up(self) -> int:
@@ -428,22 +573,48 @@ class Asker:
         attended = self._attended in (None, self._given_up)
         return not self._gone() and not self._withdrawn() and attended
 
-    def ask(self, prompt: str, style: str = "") -> str | None:
+    def ask(
+        self, prompt: str, style: str = "", typed_since: bool = False
+    ) -> str | None:
         """Put a question to the user and wait for what they say, none
         for no answer. In a style where there is colour, for a question
         that must not be missed. None without a word when it is no longer
-        wanted, see attend."""
+        wanted, see attend. Typed since, its answer is a line typed once
+        the question came: where what is typed is not seen until it is
+        entered (see sees_typing of Console), the first line entered then
+        may have been typed before, so a line is asked for first, any,
+        and the answer is the one after it."""
+        console = self._console
+        if typed_since and console.interactive and not console.sees_typing:
+            self._page.note("chat", UNSEEN)
+            first = self._put(ENTER_FIRST, style)
+            if first is None:
+                return None
+            if first.strip():
+                self._page.note("chat", NOT_SINCE)
+        return self._put(prompt, style)
+
+    def _put(self, prompt: str, style: str) -> str | None:
+        """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
             return None
         shown = as_prompt(prompt, style if self._page.layout.colour else "")
         question = Question(stale=self._console.typed())
+        earlier = False
+        with self._putting:
+            went = self._went
+            if went is not None and went.watched:
+                # What is typed as this one is put was begun while the one
+                # that went was watched, unless it was being typed before
+                earlier = went.typed_for(question.stale)
         if question.stale.strip():
             # It is written again after the question, where it looks like
             # the answer
-            not_it = "what you were typing is not taken for the answer"
-            self._page.say(
-                [labelled("chat", f"{not_it}, enter it or drop it (Ctrl-U) first")]
-            )
+            dropped = "drop it (Ctrl-U) first"
+            said = f"{NOT_IT}, enter it or {dropped}"
+            if earlier:
+                said = f"{FOR_EARLIER}, {dropped}"
+            self._page.say([labelled("chat", said)])
         with self._putting:
             self._question = question
             self._console.ask(shown)
@@ -453,8 +624,11 @@ class Asker:
             if self._gone():
                 break
             if self._withdrawn() and question.answer(None):
+                # Gone without the user: what they begin in the moment
+                # after it may be for it, see look_back
+                question.watched = self._too_soon()
                 self._page.note("chat", WITHDRAWN)
-        # Unless answered by a line, which has let go of it
+        # Unless answered by a line, or given up on, which have let go of it
         self._let_go(question)
         self._page.touched()
         return question.said
@@ -468,59 +642,57 @@ class Asker:
             return self._questions(tool_input)
         return self._permission(tool, tool_input, _suggested_rule(request))
 
-    def _acted(self, tool: str, tool_input: dict, whole: list[str]) -> list[str]:
-        """The lines of a call as it would be made, given those it is
-        shown whole with. Not the reason claude gives for a command,
-        which is no part of what runs."""
-        if tool != "Bash":
-            return whole
-        acted = {key: said for key, said in tool_input.items() if key != "description"}
-        return call_whole(tool, acted, self._project_dir)
-
-    def _reviewed(self, tool: str, tool_input: dict) -> str:
-        """Show the call that is asked about, and give what the question
-        names it by: its first line. Shown whole, from what claude asks
-        here, unless that line is all of it: a command of several lines,
-        the diff of an edit, the arguments of a tool, the plan claude
-        wants to act on. A command or a plan is claude's to write, and
-        is written as its word is (see Page.said): the lines of a call
-        under the line that says they are, a plan as a reply. What the
-        transcript told of the call is not relied on for it, a line of a
-        subagent's can come after the question. A plan comes with every
-        other argument of its call, which a yes allows as well: those that
-        grant what the plan needs (allowedPrompts) among them."""
-        details, rest = call_parts(tool, tool_input, self._project_dir)
-        acted = self._acted(tool, tool_input, details + rest)
-        named = flat(acted[0]) if acted else ""
+    def _reviewed(self, tool: str, tool_input: dict) -> None:
+        """Show the call that is asked about, whole, on the rows above the
+        question (see Page.put_about), which names none of it: all it
+        would be made with, the diff of an edit, the arguments of a tool,
+        the plan claude wants to act on. What claude asks for is its to
+        write, and is written as its word is, under the gutter (see
+        Page.said): the lines of a call under the line that says they
+        are, a plan as a reply. What the transcript told of the call is
+        not relied on for it, a line of a subagent's can come after the
+        question."""
         plan = tool_input.get("plan")
         if tool == "ExitPlanMode" and isinstance(plan, str):
-            width, colour = self._page.width, self._page.layout.colour
-            self._page.note("plan", "what claude asks to go ahead with:")
-            self._page.put(
-                [*self._page.replied(reply_lines(plan, width, colour)), BLANK]
-            )
-            # Every other argument, and what does not show in any, the plan
-            # too: its reply leaves that out
-            besides = call_whole(tool, tool_input, self._project_dir, ("plan",))
-            if besides:
-                self._page.note("plan", "what else a yes allows with it:")
-                self._page.put_said(prefixed("  ", besides))
-        elif len(acted) > 1 or len(named) > ABOUT_WIDTH:
-            # On one line: a name is claude's to give, and what followed
-            # a line break in it would read as a line of the chat's own
-            name = flat(tool).lower()[:WHAT_WIDTH]
-            self._page.say([f"{name:<{WHAT_WIDTH}}  the call whole:"])
-            # Of an Edit, what call_details tells of it has its diff, in
-            # colour. Not the arguments it has besides, nor those of any
-            # other tool, whatever they are named: one named diff would
-            # pass for the diff, a line that is taken out for one that is
-            # put in
-            diffed, plain = (details, rest) if tool == "Edit" else ([], details + rest)
-            diff = self._page.said(
-                prefixed("  ", diffed), lambda line: DIFF_STYLES.get(line[:9], "")
-            )
-            self._page.put(diff + self._page.said(prefixed("  ", plain)))
-        return named[:ABOUT_WIDTH]
+            self._planned(tool, tool_input, plan)
+            return
+        details, rest = call_parts(tool, tool_input, self._project_dir)
+        rest, unseen = _apart(rest, tool_input)
+        # On one line: a name is claude's to give, and what followed a
+        # line break in it would read as a line of the chat's own
+        label = flat(tool).lower()[:WHAT_WIDTH]
+        # Of an Edit, what call_details tells of it has its diff, in
+        # colour. Not the arguments it has besides, nor those of any other
+        # tool, whatever they are named: one named diff would pass for the
+        # diff, a line that is taken out for one that is put in
+        diffed, plain = (details, rest) if tool == "Edit" else ([], details + rest)
+        diff = self._page.said(
+            diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], "")
+        )
+        said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
+        self._page.put_about(label, "the call whole:", said)
+
+    def _planned(self, tool: str, tool_input: dict, plan: str) -> None:
+        """Show the plan claude asks to go ahead with as a reply, and the
+        other arguments of its call, which a yes allows as well: those
+        that grant what the plan needs (allowedPrompts) among them, and
+        what does not show in any, the plan too, which its reply leaves
+        out. See _reviewed."""
+        width, colour = self._page.said_width, self._page.layout.colour
+        shown = [*self._page.replied(reply_lines(plan, width, colour)), BLANK]
+        whole = call_whole(tool, tool_input, self._project_dir, ("plan",))
+        besides, unseen = _apart(whole, tool_input)
+        if besides:
+            heading = labelled("plan", "what else a yes allows with it:")
+            shown += [*self._page.layout.header([heading]), *self._page.said(besides)]
+        shown += self._flagged("plan", unseen)
+        self._page.put_about("plan", "what claude asks to go ahead with:", shown)
+
+    def _flagged(self, label: str, said: list[str]) -> list[Shown]:
+        """What the launcher says of a call as header lines under a
+        label, in the style of what is wrong: that some of it does not
+        show, see _apart."""
+        return self._page.layout.header([labelled(label, line) for line in said], ALERT)
 
     def _permission(
         self, tool: str, tool_input: dict, rule: tuple[str, dict] | None
@@ -528,16 +700,22 @@ class Asker:
         """Ask whether a tool may be used as claude wants to. Anything
         but a yes or an always refuses, no answer too. Always takes the
         rule claude suggests, for this session, or without one the whole
-        tool, which the chat then remembers itself."""
+        tool, which the chat then remembers itself. The question names
+        the tool alone (see asked_name), and that a file it writes is
+        outside the project, which the launcher says: the call is above
+        it, see _reviewed."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
         if tool in self._allowed:
             return allowed
-        call = self._reviewed(tool, tool_input)
+        self._reviewed(tool, tool_input)
         # On one line and no longer than a name: it is claude's to give
-        name = flat(tool).lower()[:NAME_WIDTH]
-        scope = rule[0] if rule else f"every call of {name}"
+        scope = rule[0] if rule else f"every call of {flat(tool).lower()[:NAME_WIDTH]}"
         self._page.note("chat", f"a: not asked again in this session for {scope}")
-        typed = self.ask(f"allow {name} {call}? [y/a/N] ")
+        path = file_path(tool_input)
+        flag = ""
+        if tool in FILE_TOOLS and path is not None:
+            flag = outside_flag(path, self._project_dir, None)
+        typed = self.ask(CALL_PROMPT.format(name=asked_name(tool), flag=flag))
         answer = typed.strip().lower() if typed is not None else ""
         if answer in ALWAYS and rule:
             return {**allowed, "updatedPermissions": [rule[1]]}
@@ -548,7 +726,9 @@ class Asker:
 
     def _questions(self, tool_input: dict) -> dict:
         """Put the questions claude has for the user, each with its
-        options, and give it the answers."""
+        options, and give it the answers. A question and its options are
+        claude's to write, and are written above the prompt as its word
+        is, see _reviewed."""
         asked = tool_input.get("questions")
         answers = {}
         for question in asked if isinstance(asked, list) else []:
@@ -558,16 +738,16 @@ class Asker:
             listed = given if isinstance(given, list) else []
             options = [option for option in listed if isinstance(option, dict)]
             text = str(question.get("question", ""))
-            width = self._page.width
-            lines = _laid_out(labelled("question", ""), flat(text), width)
+            width = self._page.said_width
+            lines = _laid_out("", flat(text), width)
             for number, option in enumerate(options, 1):
                 start = f"  {number}. "
                 lines += _laid_out(start, flat(option.get("label", "")), width)
                 more = flat(option.get("description", ""))
                 if more:
                     lines += _laid_out(" " * len(start), more, width)
-            self._page.say(lines)
-            typed = self.ask("answer (a number, several with commas, or in words): ")
+            self._page.put_about("question", "claude asks:", self._page.said(lines))
+            typed = self.ask(ANSWER_PROMPT)
             if typed is None:
                 return REFUSED
             answers[text] = chosen(typed, options)
@@ -665,7 +845,7 @@ class Asked:
         becomes of one, the next is put: a thread that ended here would
         put no question again, of claude's or of the chat's own."""
         while True:
-            waiting = self._waiting.get()
+            waiting = self._next()
             if waiting is None:
                 return
             try:
@@ -679,6 +859,16 @@ class Asked:
             finally:
                 with self._counting:
                     self._count -= 1
+
+    def _next(self) -> Unanswered | Callable[[], None] | None:
+        """What is to be put next, once it comes. Meanwhile what is typed
+        for a question that went is looked at when it is time to, see
+        Asker.look_back."""
+        while True:
+            try:
+                return self._waiting.get(timeout=self._asker.look_back())
+            except queue.Empty:
+                continue
 
     def _answered(self, claude: Answered, unanswered: Unanswered) -> None:
         """Put what claude asked and give it the answer. What it asked

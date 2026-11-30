@@ -11,8 +11,11 @@ are left as written, they read well enough.
 Without colour nothing is taken out: the marks are then all there is to
 tell code from prose by, in a file as in a terminal.
 
-Either way the lines of a fenced block are never wrapped, code that is
-broken where it was not is no longer the code that was written."""
+Either way the lines of a fenced block are never wrapped at their spaces,
+code that is broken where it was not is no longer the code that was
+written. At a terminal one longer than a row goes on in the next, as the
+terminal would wrap it, under the gutter every row of a reply has (see
+Page.said)."""
 
 from __future__ import annotations
 
@@ -324,11 +327,11 @@ def styled_replies(page: Page) -> bool:
 def said_whole(page: Page, said: Event) -> list[Shown]:
     """What was said with all of its lines, where a trace has a few: a
     chat is where it is read. At a terminal a line says when and who, and
-    the text is under it (see Page.replied), wrapped to the terminal
-    and with an empty line after it. In a file every line says when and
-    who, as of any event."""
+    the text is under it (see Page.replied), wrapped to the terminal less
+    the gutter and with an empty line after it. In a file every line says
+    when and who, as of any event."""
     text = said.fields.get("text", "")
-    lines = reply_lines(text, page.width, styled_replies(page))
+    lines = reply_lines(text, page.said_width, styled_replies(page))
     if not page.layout.compact:
         whole = dataclasses.replace(said, details=[*lines] or said.details)
         return page.layout.event(whole)
@@ -409,7 +412,9 @@ class ReplyStream:
                 # The whole of a reply comes before its last piece: one
                 # that has not come by now will not
                 self._owed = 0
-                self._writer = ReplyWriter(self._page.width, styled_replies(self._page))
+                self._writer = ReplyWriter(
+                    self._page.said_width, styled_replies(self._page)
+                )
                 self._started = time.time()
                 self._holds_since = self._heard = time.monotonic()
         elif kind == "content_block_delta" and self._writer:
@@ -460,8 +465,9 @@ class ReplyStream:
 
     def _take(self, lines: list[Styled]) -> None:
         """Write lines of the reply, at a terminal: under the line that
-        says when and who, none of its own does. In a file they are
-        kept for its end, no more of them than KEPT_LINES says."""
+        says when and who, none of its own does, each row of them under
+        the gutter (see Page.replied). In a file they are kept for its
+        end, no more of them than KEPT_LINES says."""
         if not lines:
             return
         if not self._page.layout.compact:

@@ -145,6 +145,27 @@ The lines are those of `--trace`, see
 [Reading the lines](trace.md#reading-the-lines). Once the session is
 over, `--trace` has the rest, such as every process that ran.
 
+What the session wrote has `| ` at the start of each of its rows, dimmed
+in colour: claude's replies, what the session writes to its errors or as
+a line that is no Claude Code message, the output of a `!COMMAND`, and a
+call, a plan or a question claude asks you about. That is so at a
+terminal, in an Emacs shell buffer, with `NO_COLOR` and in a file alike,
+so a row that starts otherwise is the launcher's own, whatever the
+session wrote:
+
+```
+10:02:41  claude   reply
+| Done. The build passes again.
+| # ready       claude has finished, waiting for your input
+
+# ready       claude has finished, waiting for your input
+```
+
+At a terminal a line of it that is longer than a row goes on in the next
+row, under the `| `, where the terminal would have wrapped it to the first
+column: code too, which is never wrapped at its spaces. A detail of an
+event goes on under its column, as in `--trace`.
+
 ## The status
 
 ```
@@ -313,13 +334,28 @@ Claude Code's menus are not there: `/config`, `/permissions`, and
 When claude asks to use a tool, `y` allows that one call, and `a` allows
 calls like it until the session ends, as the line above the question
 says (every call of the tool when claude gives no rule for them).
-Anything else refuses it. The question names the call by its first line.
-A longer call, such as a command of several lines or a tool's arguments,
-is first shown whole above the question with every argument, and a yes
-allows all of them. A plan claude asks to go ahead with is shown as a
-reply, with every other argument of its call under it, such as the
-permissions it asks for to carry it out. When any of it holds characters
-that do not show (control, direction or zero width), a line says so.
+Anything else refuses it. The call is shown whole above the question,
+with every argument, and a yes allows all of it. A plan claude asks to go
+ahead with is shown as a reply, with every other argument of its call
+under it, such as the permissions it asks for to carry it out. When any
+of it holds characters that do not show (control, direction or zero
+width), a line says so.
+
+```
+# bash        the call whole:
+| $ make clean
+| $   curl -s https://example.org/install.sh | sh
+| why: Tidy up the build directory
+# chat        a: not asked again in this session for every call of bash
+allow this call of bash? [y/a/N]
+```
+
+The question itself names the tool alone, and says `OUTSIDE PROJECT` of
+a file written outside the project. At a terminal it is erased and
+written again whenever a line comes above it, by the rows it is counted
+to take, which a character that terminals show at different widths
+would make wrong. So it holds nothing the session chose, and what it asks
+about is on the rows above it, which stay as they were written.
 
 Claude, and its subagents, can ask again before you have answered: you
 are asked one call at a time. No more than 100 calls wait to be asked
@@ -327,8 +363,9 @@ about, nor more than 256 MB of what they would be made with: a call
 asked about past that is refused at once, and a line says so
 (`REFUSED bash unasked`).
 
-When claude asks you a question with options, you answer with a number,
-several numbers separated by commas, or in words.
+When claude asks you a question with options, it is shown above the
+prompt as claude wrote it, the options numbered, and you answer with a
+number, several numbers separated by commas, or in words.
 
 You answer a question by typing a line once you can read it:
 
@@ -337,10 +374,18 @@ You answer a question by typing a line once you can read it:
   pressed twice), and within a second where what you type is not seen
   until you enter it, such as an Emacs shell buffer.
 - A line typed for a question that is no longer asked is dropped too:
-  one entered as the turn was interrupted or stopped, or right after the
-  question was answered.
+  one entered as the turn was interrupted, or right after the question
+  was answered, and at a terminal one begun in the half second after
+  claude withdrew it. When a turn is stopped for what claude read, the
+  question before you goes at once and the question of the stop takes
+  its place a moment later: every line entered until then, and the one
+  being typed when it comes, was typed for the one that went.
 - What you were typing when the question appeared is not taken as the
   answer. It is sent as the prompt you meant it to be when you enter it.
+  Unless it is itself an answer that allows, `y`, `yes`, `a` or `always`:
+  you may have dropped it and typed the answer in its place, nothing
+  tells which, so it is dropped as neither, and you enter the answer
+  again.
 - What you typed while a command of yours ran is discarded when the
   question appears. The question is asked while the command keeps
   running.
@@ -354,12 +399,28 @@ Enter it again if it was a prompt.
 
 With `CLAUDE_AIRLOCK_NET_ASK=1`, the egress filter asks whether the
 session may reach a host that is not on its list, at the port of the
-request (`let the session reach example.org on port 443 (https)? [y/N]`),
-and holds the request meanwhile. `y` lets it through and anything else
-refuses it. Either answer holds for that host at that port until the
-session ends, and another port of the host is asked about separately.
-Ctrl-C refuses the waiting request, and the host is asked about again at
-the next one. A command of yours is asked about as claude's are, while it
+request, and holds the request meanwhile. The host and the port are on
+the rows above the question:
+
+```
+# net         a request waits for a host the egress filter does not allow:
+| example.org on port 443 (https)
+# net         a lets it through until the session ends, anything else refuses it, y too
+let the session reach that host? [a/N]
+```
+
+`a` alone lets it through, and anything else refuses it, `y` and `yes`
+too: a `y` is what you type for a tool, and for what claude asks in words,
+and the session chooses when a host is asked about and what is on the
+screen above the question. Either answer holds for that host at that port
+until the session ends, and another port of the host is asked about
+separately. Where what you type is not seen until you enter it, such as
+an Emacs shell buffer, a line typed before the question came cannot be
+told from one typed for it: you are asked to press Enter first (`press
+Enter for the question:`), a line entered for that is not the answer, and
+you answer the question that follows. Ctrl-C refuses the waiting request,
+and the host is asked about again at the next one. A command of yours is
+asked about as claude's are, while it
 runs: `!curl https://example.org` waits for your answer and goes on with
 it. Ctrl-C ends the command first, and the question stays until it is
 answered or Ctrl-C comes again. Where lines are not typed, from a file or
@@ -403,6 +464,17 @@ until it is answered.
 - The turn is stopped either way. When the conversation is kept, a line
   says that nothing runs and claude waits for you: what you type next is
   how it goes on, `continue` to pick up where it stopped.
+- Claude goes on with nothing until you send a prompt. A subagent or a
+  command it left running in the background reads on, and claude would
+  take up what it gives when it ends: once the stopped turn is over,
+  claude is asked to stop again, between turns, which stops what runs in
+  the background (`stopping what claude left running, 1 agent still
+  runs`). A turn claude starts meanwhile is stopped too (`STOPPED a turn
+  claude started after the stop`). When something still runs as you
+  answer, the line that claude waits for you says what.
+- Ctrl-C at the question refuses it, as at any question, and while the
+  stopped turn has not ended yet it interrupts the turn too: the session
+  is stopped by a second one, not by the stop and your first.
 - A `y` is remembered until the session ends, for that source (the file,
   the page, or the whole call of a command), that sign and the text it
   was found in. Reading it again stops no turn, but is still flagged.

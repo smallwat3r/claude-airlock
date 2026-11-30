@@ -218,11 +218,11 @@ class PipeTest:
             # As many as may wait were passed on, for whoever listens to
             # count. Of the rest the first are shown, and a line says
             # that there was more. On the launcher's own errors where no
-            # chat is to write them
+            # chat is to write them, the session's behind the gutter
             assert agent.ended.is_set()
             assert len(agent.messages._held) <= pipe.BACKLOG
             written = capsys.readouterr().err.splitlines()
-            assert written.count("y") == pipe.LAST_WORDS
+            assert written.count("| y") == pipe.LAST_WORDS
             assert written[pipe.LAST_WORDS :] == [f"claude-airlock: {pipe.NO_MORE}"]
 
     def test_what_a_session_leaves_on_its_errors_is_written_where_the_chat_writes(
@@ -236,7 +236,7 @@ class PipeTest:
             assert agent.status() == 0
             agent._errors.join(PATIENCE)
         assert capsys.readouterr().err == ""
-        assert lines.count("y") == pipe.LAST_WORDS
+        assert lines.count("| y") == pipe.LAST_WORDS
         assert lines[-1] == f"# {labelled('chat', pipe.NO_MORE)}"
 
     def test_a_thread_that_cannot_be_started_leaves_no_session_running(self):
@@ -347,6 +347,18 @@ class PipeTest:
         assert answers[-1] == answer
         assert agent._unwaited == set()
 
+    def test_what_the_session_wrote_with_no_chat_is_behind_the_gutter(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # Where no chat writes it, a line of the session's does not start
+        # where one of the launcher's does
+        pipe.LauncherErrors().put_said(["# ready  claude has finished\nes\x1b[2Jc", ""])
+        assert capsys.readouterr().err.splitlines() == [
+            "| # ready  claude has finished",
+            "| es[2Jc",
+            "| ",
+        ]
+
 
 class PlainTest:
     LEFT_OUT = "of the session, it writes them faster than they can be read"
@@ -380,13 +392,13 @@ class PlainTest:
             said.say_left_out(now=True)
         squeezed = plain.MOST + 1 - plain.FEW
         assert lines == [
-            *(f"line {number}" for number in range(plain.MOST)),
+            *(f"| line {number}" for number in range(plain.MOST)),
             f"# chat        left out 7 more lines {self.LEFT_OUT}",
-            *["more"] * plain.FEW,
+            *["| more"] * plain.FEW,
             f"# chat        left out {squeezed} more lines {self.LEFT_OUT}",
-            *["fewer"] * plain.FEW,
+            *["| fewer"] * plain.FEW,
             f"# chat        left out 3 more lines {self.LEFT_OUT}",
-            *["again"] * plain.MOST,
+            *["| again"] * plain.MOST,
             f"# chat        left out 1 more line {self.LEFT_OUT}",
         ]
 
