@@ -41,6 +41,7 @@ from .sandbox.build_files import reaches_launcher
 from .sandbox.claude_args import has_a_conversation, resumed_args
 from .sandbox.egress_proxy import start_egress_proxy
 from .sandbox.ending import Ending, ending_passed_on, interrupts_held
+from .sandbox.folding import refuse_case_folding
 from .sandbox.hidden import Hidden, hidden_files
 from .sandbox.history import history_args
 from .sandbox.home import prepare_home, protect_config_args
@@ -301,6 +302,9 @@ class RunArgs(NamedTuple):
 
     args: list[RunArg]
     placed: Placed
+    # The directories that fold case, with files hidden or protected in
+    # them, which CLAUDE_AIRLOCK_CASE_FOLDING let the session start with
+    folding: list[str]
 
 
 def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> RunArgs:
@@ -345,8 +349,16 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     ]
     # Of the parts of ~/.claude too, as of the directories, see _hidden
     remember(host, hidden_through_links=from_host.linked)
+    # A file hidden or protected is no longer so under another case of
+    # its name, where its directory folds case. Of the parts of ~/.claude
+    # too, which are searched for what to hide as the args are made.
+    folding = refuse_case_folding(
+        settings,
+        [*hidden.files, *(path for _, path in from_host.placed_under)],
+        protected,
+    )
     placed = Placed.of(protected, host, dirs, hidden, remembered.written, from_host)
-    return RunArgs(args, placed)
+    return RunArgs(args, placed, folding)
 
 
 def _command_args(plan: Plan) -> list[str]:
@@ -438,7 +450,7 @@ def recorded_session(
             plugins=enabled_plugins(host.claude_dir, host.project_dir),
             # A --shell session runs bash, which is given no plugin
             servers=image.language_servers if plan.runs_claude else (),
-        )
+        ).with_case_folding(planned.folding)
         said = note_start(host, name, start)
         # Noted to be over once the recorders are done: what they note
         # of the session as they end, its last requests to the model and

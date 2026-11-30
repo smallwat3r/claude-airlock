@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 import pytest
-from harness import LAUNCH, LauncherTest, Terminal
+from harness import FOLDS_CASE, LAUNCH, LauncherTest, Terminal
 
 from claude_airlock.chat import asking, console, libraries, pipe, status, talk
 from claude_airlock.chat import guard as guarding
@@ -408,6 +408,7 @@ class LineModeTest(LauncherTest):
             "HOME": str(self.home),
             "CLAUDE_AIRLOCK_NET_LOG": "0",
             "CLAUDE_AIRLOCK_PROC_LOG": "0",
+            **FOLDS_CASE,
             "FAKE_SESSION": f"{sys.executable} {script}",
             "FAKE_ID": session,
             "FAKE_TRANSCRIPT": str(transcripts / f"{SESSION}.jsonl"),

@@ -104,6 +104,10 @@ class Settings:
     shadow: tuple[str, ...] = ()
     # Paths that are read-only in every session that has them mounted
     protect: tuple[str, ...] = ()
+    # Whether a session starts where a file to hide or protect is in a
+    # directory that folds case, which a mount over the file does not
+    # hold, see sandbox/folding.py
+    case_folding: bool = False
     memory: str = "16g"
     pids: str = "512"
     # How many of the machine's CPUs a session can use at most, as docker
@@ -453,6 +457,12 @@ SETTINGS = (
         "PROTECT",
         Kind.MERGED,
         "paths that are read-only wherever they are mounted, colon separated",
+    ),
+    Setting(
+        "CASE_FOLDING",
+        Kind.SWITCH,
+        "1 starts a session where a file to hide or protect is in a directory"
+        " that folds case, as macOS has them by default",
     ),
     Setting("MEMORY", Kind.TEXT, "memory limit"),
     Setting("PIDS", Kind.TEXT, "process limit"),

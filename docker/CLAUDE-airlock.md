@@ -123,13 +123,15 @@ their shell, or in ~/.config/claude-airlock/config for every session).
 - MCP servers the user set up on the host for every project are not here.
   Ask the user before adding one with `claude mcp add`.
 - CLAUDE_AIRLOCK_SHADOW (not listed in the environment). Files named .env,
-  .env.*, .envrc, .netrc and .pypirc, and those this setting adds, read as
-  empty: the secrets stay on the host. Not a bug, do not recreate or fill
-  them, ask the user for a value you need. Templates such as .env.example
-  are readable, and so are such files under node_modules and .git, which
-  are not looked into. A directory with such a file in it, and those
-  above it, cannot be renamed or removed ("Device or resource busy"):
-  they are held where they are, say so and do not work around it. A
+  .env.*, .envrc, .netrc and .pypirc, in any case, and those this setting
+  adds, read as empty: the secrets stay on the host. Not a bug, do not
+  recreate or fill them, ask the user for a value you need. Where the
+  filesystem folds case (CLAUDE_AIRLOCK_CASE_FOLDING, not listed either),
+  never open one under another case of its name. Templates such as
+  .env.example are readable, and so are such files under node_modules and
+  .git, which are not looked into. A directory with such a file in it, and
+  those above it, cannot be renamed or removed ("Device or resource
+  busy"): they are held where they are, say so and do not work around it. A
   directory the launcher could not look into for such files is empty and
   read-only here, the user makes it readable on the host.
 - CLAUDE_AIRLOCK_FEATURES (not listed in the environment), the tools built

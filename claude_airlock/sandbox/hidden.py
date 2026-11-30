@@ -8,7 +8,6 @@ same rules, see hidden_files_in."""
 from __future__ import annotations
 
 import errno
-import fnmatch
 import os
 import stat
 from collections.abc import Collection, Iterator, Sequence
@@ -20,11 +19,14 @@ from ..events import flat
 from ..files import CLOSED, GONE, private_dir
 from ..notice import warn
 from ..paths import is_within, resolved_within
+from ..recording.procwatch.rules import folded, matched
 from ..settings import Host, Settings
 
 SHADOWED_NAMES = (".env", ".env.*", ".envrc", ".netrc", ".pypirc")
 
 SHADOW_EXEMPT = (".env.example", ".env.sample", ".env.template")
+# As a name is held against them, see names_secrets
+_EXEMPT_FOLDED = frozenset(folded(name) for name in SHADOW_EXEMPT)
 
 SHADOW_PRUNED_DIRS = ("node_modules", ".git")
 # No more files are hidden than this, with the directories covered,
@@ -105,10 +107,13 @@ def openable(directory: str) -> bool:
 
 def names_secrets(name: str, patterns: Sequence[str]) -> bool:
     """Whether a file of that name is taken to hold secrets, by the name
-    globs that are hidden. Not a template (see SHADOW_EXEMPT)."""
-    if name in SHADOW_EXEMPT:
+    globs that are hidden, in any case and Unicode form (see matched):
+    where the file system folds them, as macOS does, .ENV is the file
+    dotenv reads as .env, and where it does not, a .ENV is hidden all the
+    same. Not a template (see SHADOW_EXEMPT), in any case either."""
+    if folded(name) in _EXEMPT_FOLDED:
         return False
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
+    return matched(name, patterns) is not None
 
 
 def _led_to(link: str, roots: Sequence[str]) -> list[str]:
@@ -337,7 +342,8 @@ def hidden_files(
     """What to shadow in the directories a session is given (roots, see
     mounted_dirs of mounts.py): .env files (and direnv's .envrc, which
     commonly exports secrets, plus .netrc and .pypirc, which hold nothing
-    but credentials), so they are never visible inside the container. Template
+    but credentials), so they are never visible inside the container, by
+    their names in any case, see names_secrets. Template
     files (.env.example and friends) stay readable, they exist to be read
     and hold no secrets. Regular files only: a .env directory (some
     virtualenvs) cannot take a /dev/null bind mount and would abort the

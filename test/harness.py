@@ -46,6 +46,10 @@ atexit.register(shutil.rmtree, COMPILED, ignore_errors=True)
 # The launcher as its first line runs it, isolated, and told on the command
 # line where to compile to: it reads no PYTHONPYCACHEPREFIX
 LAUNCH = (sys.executable, "-I", "-X", f"pycache_prefix={COMPILED}", str(LAUNCHER))
+# Where the temporary directories fold case, as on macOS, every check's
+# project has files to hide in one, which refuses its launch: the launches
+# go ahead there, as the user can have them (see folding.py)
+FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" else {}
 
 # Records its arguments, fails the "does it exist" queries so everything gets
 # created (but says the containers named in FAKE_RUNNING are up, and has the
@@ -478,6 +482,7 @@ class LauncherTest:
             "CLAUDE_AIRLOCK_NET_LOG": "0",
             "CLAUDE_AIRLOCK_PROC_LOG": "0",
             "CLAUDE_AIRLOCK_LINE_MODE": "0",
+            **FOLDS_CASE,
             **env,
         }
         if session:

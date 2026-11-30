@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +40,10 @@ RW_CONFIG = "config:rw"
 ALL_HISTORY = "history:all"
 CONNECTORS = "connectors"
 TELEMETRY = "telemetry"
+# Files hidden or protected in a directory that folds case, which a
+# session reads or writes under another case of their names, see
+# folding.py
+CASE_FOLDING = "case-folding"
 SOCKET_SHOWN = {SocketAccess.LIMITED: DOCKER_PS, SocketAccess.FULL: DOCKER_FULL}
 # The lists of a note that are said when they hold anything, each with
 # what it is said as
@@ -148,6 +152,15 @@ class Start:
         to a start is read too."""
         read = {name.name: _READ[str(name.type)] for name in dataclasses.fields(cls)}
         return cls(**{name: reader(said, name) for name, reader in read.items()})
+
+    def with_case_folding(self, folding: Collection[str]) -> Start:
+        """This start, of a session that CLAUDE_AIRLOCK_CASE_FOLDING let
+        start with files hidden or protected in directories that fold
+        case (folding, see folding.py), saying so among what is open.
+        Itself where none did."""
+        if not folding:
+            return self
+        return dataclasses.replace(self, open=(*self.open, CASE_FOLDING))
 
     def fields(self) -> dict[str, object]:
         """The start as the values of its event."""

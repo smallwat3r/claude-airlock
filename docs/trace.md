@@ -1217,7 +1217,7 @@ sandbox  started  language servers: gopls, pyright
 | `limits` | `CLAUDE_AIRLOCK_MEMORY`, `CLAUDE_AIRLOCK_PIDS` and `CLAUDE_AIRLOCK_CPUS` as they were set |
 | `network` | Whether `CLAUDE_AIRLOCK_NET_FILTER` was on, and with `CLAUDE_AIRLOCK_NET_ASK` that the user is asked about other hosts (`the user is asked about others`) |
 | `recorded` | What the launcher kept of the session from outside it: its connections, its processes, or under gVisor its memory and CPU use. And `requests to the model` with `CLAUDE_AIRLOCK_API_LOG=1`, which the session writes itself, see [The requests to the model](#the-requests-to-the-model) |
-| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` config, the history of other projects, the connectors, telemetry. Not there when nothing was |
+| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` config, the history of other projects, the connectors, telemetry, and a file hidden or protected in a directory that folds case (`case-folding`, see [Known limits](sandbox.md#known-limits)). Not there when nothing was |
 | `mounted` | The directories mounted next to the project. Not there without any |
 | `plugins` | The plugins switched on in `~/.claude/settings.json` and the project's settings, each as `name@marketplace` with the installed version. Not there without any |
 | `language servers` | The language servers of the [image](image.md), which the launcher gives Claude Code as a plugin of its own, whatever the settings switch on. Not there without any |

@@ -1,15 +1,19 @@
 """Which files are taken to hold secrets, by the rules the launcher gives
 the watcher (see secrets.py), and the files of them noted of each process,
 once each. gVisor tells what is opened by the same rules, see gvisor.py,
-and a trace holds the paths of Claude Code's own file tools against them."""
+and a trace holds the paths of Claude Code's own file tools against them.
+The launcher hides files by the same names, see matched and hidden.py."""
 
 from __future__ import annotations
 
 import enum
 import fnmatch
+import functools
 import json
 import os
-from collections.abc import Hashable, Mapping, Sequence
+import re
+import unicodedata
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 
 # The files of secrets seen open that are noted, one for each process and
 # file: a session can open them in as many processes as it likes, and
@@ -18,6 +22,59 @@ MOST_OPENED = 1000
 # What the kernel puts after the path of a file that was removed while
 # it was open
 DELETED = " (deleted)"
+# The characters that are not ASCII and fold to ASCII, see folded: ß and
+# ẞ to ss, ſ to s, İ to i with a dot above, ŉ to ʼn, ẚ to aʾ, the kelvin
+# sign to k, the Latin ligatures (ﬀ to ﬆ), and the Greek question mark
+# and varia, which Unicode's normal forms make ; and `. All there are,
+# as Unicode 14 to 15.1 has them (Python 3.11 to 3.13), see
+# test_secrets.py
+FOLDED_TO_ASCII = (
+    "\u00df\u0130\u0149\u017f\u037e\u1e9a\u1e9e\u1fef\u212a"
+    "\ufb00\ufb01\ufb02\ufb03\ufb04\ufb05\ufb06"
+)
+# A run of ASCII
+_ASCII = re.compile(r"[\x00-\x7f]+")
+
+
+def folded(name: str) -> str:
+    """A name in the one form every spelling of it has where a file
+    system folds case and Unicode forms, as macOS's APFS does: .ENV and
+    .env, an é composed and one decomposed. Unicode's own, the canonical
+    caseless match, composed (NFC)."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
+@functools.lru_cache(maxsize=1024)
+def _folded_glob(pattern: str) -> str:
+    """A glob folded, see folded: its special characters are ASCII, which
+    stay as they are. Kept, the globs are few and asked of every name."""
+    return folded(pattern)
+
+
+def matched(name: str, patterns: Iterable[str]) -> str | None:
+    """The first of some globs of fnmatch a name matches, none when it
+    matches none. In any case and Unicode form, see folded: where a file
+    system folds them, .ENV is the file dotenv reads as .env, and where it
+    does not, holding .ENV for one errs on the safe side. Or as both are
+    written: a letter can fold to two (ß to ss), which a ? or a class of
+    the glob as written matches. A pattern of fnmatch takes no more than a
+    pass over a name, which can be the session's to choose."""
+    folded_name = folded(name)
+    for pattern in patterns:
+        folded_pattern = _folded_glob(pattern)
+        if fnmatch.fnmatchcase(folded_name, folded_pattern):
+            return pattern
+        as_written = (name, pattern) != (folded_name, folded_pattern)
+        if as_written and fnmatch.fnmatchcase(name, pattern):
+            return pattern
+    return None
+
+
+def _longest_ascii(texts: Iterable[str]) -> str:
+    """The longest run of ASCII in what some texts fold to, see folded,
+    empty when there is none."""
+    runs = (run for text in texts for run in _ASCII.findall(folded(text)))
+    return max(runs, key=len, default="")
 
 
 def _kinds(said: object) -> dict[str, str]:
@@ -59,12 +116,12 @@ class Secrets:
     one under, each with the kind of secrets it holds: a file by its
     path, a file in a directory but for the names passed over there (a
     public key, the hosts ssh knows), and a file of a name in one of the
-    roots, but for the templates of those names. The roots are where
-    files of those names are hidden from a session (the project and the
-    directories mounted next to it, see hidden_files of hidden.py): one
-    made elsewhere, in /tmp say, is no secret kept from it. The launcher
-    says which they are (see secrets.py), the watcher is given them as
-    JSON."""
+    roots, but for the templates of those names, both in any case (see
+    matched). The roots are where files of those names are hidden from a
+    session (the project and the directories mounted next to it, see
+    hidden_files of hidden.py): one made elsewhere, in /tmp say, is no
+    secret kept from it. The launcher says which they are (see
+    secrets.py), the watcher is given them as JSON."""
 
     def __init__(
         self,
@@ -82,6 +139,8 @@ class Secrets:
         self._passed = tuple(passed)
         self._names = dict(names or {})
         self._exempt = frozenset(exempt)
+        # As a name is held against them, see folded
+        self._exempt_folded = frozenset(folded(name) for name in self._exempt)
         self._roots = _under(roots)
 
     @classmethod
@@ -126,28 +185,59 @@ class Secrets:
 
     def markers(self) -> tuple[bytes, ...] | None:
         """Bytes of which a path taken to hold secrets has one at least,
-        for what tells of paths to be passed over unread when it has none
-        of them (see gvisor.py): the name of each file and directory, and
-        the longest run of letters of each pattern. None when a pattern
-        has no run that has to be there, or a class of letters ([ab]),
-        whose letters need not be."""
-        found = [os.path.basename(path) for path in self._files]
-        found += [os.path.basename(directory.rstrip("/")) for directory in self._dirs]
+        in some case, see passes_over: of the name of each file and
+        directory, and of each pattern, the longest run of ASCII in what
+        it folds to (see folded), which is in lower case. None when one
+        has no run that has to be there, or a pattern has a class of
+        letters ([ab]), whose letters need not be."""
+        found = [[os.path.basename(path)] for path in self._files]
+        found += [[os.path.basename(d.rstrip("/"))] for d in self._dirs]
         for pattern in self._names:
             if "[" in pattern:
                 return None
-            longest = max(pattern.replace("?", "*").split("*"), key=len)
-            if not longest:
-                return None
-            found.append(longest)
-        return tuple(dict.fromkeys(marker.encode() for marker in found if marker))
+            found.append(pattern.replace("?", "*").split("*"))
+        markers = [_longest_ascii(texts) for texts in found]
+        if not all(markers):
+            return None
+        return tuple(dict.fromkeys(marker.encode() for marker in markers))
+
+    @functools.cached_property
+    def _marks(self) -> re.Pattern[bytes] | None:
+        """What passes_over looks for, any one of: the markers, and the
+        characters of FOLDED_TO_ASCII that fold to one of their letters,
+        each as UTF-8, which a name can have in place of that letter. One
+        search, which is many times quicker than one for each. None
+        without markers, see markers."""
+        markers = self.markers()
+        if markers is None:
+            return None
+        letters = set(b"".join(markers).decode())
+        odd = [
+            character.encode()
+            for character in FOLDED_TO_ASCII
+            if letters & set(folded(character))
+        ]
+        return re.compile(b"|".join(re.escape(each) for each in (*markers, *odd)))
+
+    def passes_over(self, payload: bytes) -> bool:
+        """Whether bytes that tell of a path, a message of gVisor (see
+        gvisor.py), may be passed over unread, as most of what is opened
+        is: they hold none of the markers in any case of their ASCII
+        letters, nor a character that folds to one of those, which a path
+        taken to hold secrets would. Lowered, which leaves what is not
+        ASCII as it is. Never without markers to look for."""
+        marks = self._marks
+        return marks is not None and marks.search(payload.lower()) is None
 
     def of(self, path: str) -> str | None:
         """The kind of secrets a file holds, none for one that is not
         taken to hold any. Of an absolute path only: what a descriptor
-        links to otherwise (a socket, a pipe) is no file. The names are
-        the session's to choose, each pattern is the launcher's, and a
-        pattern of fnmatch takes no more than a pass over a name."""
+        links to otherwise (a socket, a pipe) is no file. A name in a
+        root in any case, see matched. A name passed over in a directory
+        only as it is written: in another case it is another file where
+        case tells names apart, and held for one, a key named CONFIG in
+        ~/.ssh would go unsaid. The names are the session's to choose,
+        each pattern is the launcher's."""
         if not path.startswith("/"):
             return None
         path = normal(path.removesuffix(DELETED))
@@ -159,12 +249,10 @@ class Secrets:
             if path.startswith(directory):
                 passed = any(fnmatch.fnmatchcase(name, one) for one in self._passed)
                 return None if passed else kind
-        if name in self._exempt or not path.startswith(self._roots):
+        if not path.startswith(self._roots) or folded(name) in self._exempt_folded:
             return None
-        for pattern, kind in self._names.items():
-            if fnmatch.fnmatchcase(name, pattern):
-                return kind
-        return None
+        pattern = matched(name, self._names)
+        return None if pattern is None else self._names[pattern]
 
 
 class Telling(enum.Enum):

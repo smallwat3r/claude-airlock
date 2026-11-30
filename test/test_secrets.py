@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -120,6 +121,44 @@ class SecretsTest:
         assert rules.of("/home/me/proj/certs/server.pem") == "hidden"
         assert b".pem" in (rules.markers() or ())
 
+    def test_a_hidden_name_is_one_in_any_case_and_unicode_form(self):
+        # Where the file system folds them, as macOS does, .ENV is the
+        # file dotenv reads as .env, and where it does not it is held for
+        # one all the same
+        rules = session_secrets(shadow=("*.PEM", "clé.txt"))
+        for path in (
+            "/home/me/proj/.ENV",
+            "/home/me/proj/sub/.Env.Local",
+            "/mnt/lib/.NETRC",
+            "/home/me/proj/certs/server.pem",
+            # The é decomposed, as macOS writes it
+            "/home/me/proj/CLÉ.TXT",
+        ):
+            assert rules.of(path) == "hidden", path
+        # A template in any case is one
+        assert rules.of("/home/me/proj/.ENV.Example") is None
+        # As the watcher is given them
+        again = procwatch.Secrets.read(rules.as_json())
+        assert again.of("/home/me/proj/.Env") == "hidden"
+        assert again.of("/home/me/proj/.ENV.SAMPLE") is None
+        assert again.of("/tmp/.ENV") is None
+
+    def test_a_name_passed_over_is_so_only_as_it_is_written(self):
+        # In another case it is another file where case tells names apart,
+        # a key could be named so
+        rules = session_secrets()
+        assert rules.of(f"{HOME}/.ssh/config") is None
+        assert rules.of(f"{HOME}/.ssh/CONFIG") == "ssh"
+        assert rules.of(f"{HOME}/.ssh/ID_RSA.PUB") == "ssh"
+
+    def test_a_glob_matches_a_name_folded_and_as_it_is_written(self):
+        matched = procwatch.rules.matched
+        assert matched("STRASSE", ["straße"]) == "straße"
+        # ß folds to ss, which a ? of the glob as written is one letter of
+        assert matched("straße", ["stra?e"]) == "stra?e"
+        assert matched("main.py", [".env", "*.pem"]) is None
+        assert matched(".ENV.local", [".netrc", ".env.*"]) == ".env.*"
+
     def test_the_watcher_is_given_the_same_as_the_launcher_has(self):
         rules = session_secrets(shadow=("*.pem",))
         again = procwatch.Secrets.read(rules.as_json())
@@ -145,6 +184,41 @@ class SecretsTest:
         # A pattern any name can match, or with a class, has none
         assert session_secrets(shadow=("*",)).markers() is None
         assert session_secrets(shadow=("key[0-9]",)).markers() is None
+        assert session_secrets(shadow=("é",)).markers() is None
+
+    def test_what_names_a_file_of_secrets_in_any_case_is_read(self):
+        # As a message of gVisor holds the path a process opened
+        def message(path: str) -> bytes:
+            return b"\x08\x96\x01\x32" + path.encode() + b"\x38\x03"
+
+        rules = session_secrets(shadow=("secrets.*", "*.KEY"))
+        for path in (
+            "/home/me/proj/.env",
+            "/home/me/proj/.ENV",
+            "/home/me/proj/.eNv.LOCAL",
+            f"{HOME}/.SSH/../.ssh/id_rsa",
+            "/home/me/proj/SECRETS.yml",
+            # Letters that are not ASCII and fold to some: a long s, and
+            # the kelvin sign
+            "/home/me/proj/ſecrets.yml",
+            "/home/me/proj/server.Key",
+        ):
+            assert rules.of(path), path
+            assert not rules.passes_over(message(path)), path
+        assert rules.passes_over(message("/usr/lib/libc.so.6"))
+        # Without markers to look for, nothing is passed over
+        assert not session_secrets(shadow=("*",)).passes_over(message("/usr/x"))
+
+    def test_every_character_that_folds_to_ascii_is_known(self):
+        # As the Unicode of this Python has them: a name with one may
+        # match what it holds no marker of, see passes_over
+        found = "".join(
+            chr(point)
+            for point in range(0x80, sys.maxunicode + 1)
+            if not 0xD800 <= point <= 0xDFFF
+            and any(c.isascii() for c in procwatch.rules.folded(chr(point)))
+        )
+        assert found == procwatch.rules.FOLDED_TO_ASCII
 
     def test_claude_code_opening_its_own_login_is_no_sign(self):
         assert secrets.own_login("claude", secrets.CLAUDE_PROGRAM)
@@ -152,6 +226,24 @@ class SecretsTest:
         assert not secrets.own_login("gh", secrets.CLAUDE_PROGRAM)
         assert secrets.said("gh") == "the login of gh"
         assert secrets.said("other") == "secrets (other)"
+
+
+class HiddenTest(LauncherTest):
+    def test_a_file_named_as_one_of_secrets_in_another_case_reads_as_empty(self):
+        # In a directory of their own: where the file system folds case,
+        # a .ENV next to the project's .env would be that file, and a
+        # session is let start there by the setting alone
+        sub = self.project / "sub"
+        sub.mkdir()
+        for name in (".ENV", ".Env.local", "SERVER.PEM", ".ENV.EXAMPLE"):
+            (sub / name).touch()
+        flags = self.launch(
+            CLAUDE_AIRLOCK_SHADOW="*.pem", CLAUDE_AIRLOCK_CASE_FOLDING="1"
+        ).flags
+        for name in (".ENV", ".Env.local", "SERVER.PEM"):
+            assert f"--volume=/dev/null:{sub / name}:ro" in flags
+        # A template in any case stays one
+        assert not [flag for flag in flags if ".ENV.EXAMPLE" in flag]
 
 
 class OpenedOnceTest:

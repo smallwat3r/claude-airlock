@@ -95,6 +95,27 @@ class StartTest:
         assert watched.recorded == ("connections", "processes")
         assert watched.runtime == "docker's own runtime"
 
+    def test_a_start_let_be_where_case_folds_says_so_among_what_is_open(self):
+        # Files hidden or protected there are read or written under another
+        # case of their names, see folding.py
+        start = started.Start.of(
+            settings.Settings(telemetry=True, case_folding=True),
+            runtime.DOCKERS_OWN,
+            "",
+            [],
+            ssh_agent=False,
+        )
+        assert start.open == ("telemetry",)
+        folded = start.with_case_folding(["/Users/me/proj"])
+        assert folded.open == ("telemetry", "case-folding")
+        event = started.start_event(
+            {**note(5.0, "claude-proj"), **dataclasses.asdict(folded)}
+        )
+        assert event is not None
+        assert "open: telemetry, case-folding" in event.details
+        # Where no directory folded, nothing was open for it
+        assert start.with_case_folding([]) is start
+
     def test_a_start_is_shown_with_its_limits_and_what_is_open(self):
         said = {
             **note(5.0, "claude-proj"),

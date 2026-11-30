@@ -157,6 +157,10 @@ What a session is given and what it is kept from.
 - **Secrets.** `.env`, `.env.*`, `.envrc`, `.netrc` and `.pypirc` files
   read as empty. Templates such as `.env.example` stay readable.
   `CLAUDE_AIRLOCK_SHADOW` hides more, by file name globs (`*.pem:.npmrc`).
+  Names match in any case, and an accented letter composed or not, as
+  macOS takes them for one: `.ENV` and `.Env.local` read as empty too,
+  `.ENV.EXAMPLE` stays readable. A file to hide in a directory that
+  folds case ends the launch, see [Known limits](#known-limits).
   Not hidden: files under `node_modules` or `.git`, which are not
   searched, and files made after the session started. For a link with
   such a name, the file it leads to is hidden, if it is in a mounted
@@ -633,6 +637,20 @@ alone.
 The [README](../README.md#known-limits) has the limits that change how
 you use the sandbox. The narrower ones:
 
+- A mount over a file covers one name. Where a directory folds case, as
+  the volumes macOS makes do by default and Docker Desktop shares them,
+  `.ENV` is the file `.env` under a name with nothing over it. So a
+  launch that would hide a file there, or protect one with
+  `CLAUDE_AIRLOCK_PROTECT`, ends with the file named: a session would
+  read the one, or write the other, under another case of its name. A
+  directory hidden or protected holds in any case. Keep what a session
+  is given on a case-sensitive volume (an "APFS (Case-sensitive)"
+  volume, made with Disk Utility), keep files of secrets out of it, or
+  set `CLAUDE_AIRLOCK_CASE_FOLDING=1` to launch all the same, which the
+  start of the session then names among what is open (`case-folding`).
+  Each directory is asked whether it folds by another case of a name in
+  it, not by the system it is on, and is taken to fold when that cannot
+  be told.
 - `~/.claude/plugins` stays writable, as Claude updates plugins itself,
   so a plugin's hook scripts are not protected the way `settings.json`
   is. A change to them is reported when the session ends, not prevented.

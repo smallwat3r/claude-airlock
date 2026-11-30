@@ -320,10 +320,6 @@ class Told:
 
     def __init__(self, secrets: Secrets) -> None:
         self._secrets = secrets
-        # The bytes any message of a file of secrets has in it, none for
-        # rules that cannot be put so: what has none of them is passed
-        # over without being read, as most of what is opened is
-        self._markers = secrets.markers()
         # Each process: its program and its command line, and the one
         # that made it
         self._known: dict[int, tuple[str, list[str], int]] = {}
@@ -362,11 +358,10 @@ class Told:
         return taken(self, message, context)
 
     def _unread(self, payload: bytes) -> bool:
-        """Whether a message of a file is passed over unread: it has none
-        of the bytes a path of secrets has, see Secrets.markers."""
-        if self._markers is None:
-            return False
-        return not any(marker in payload for marker in self._markers)
+        """Whether a message of a file is passed over unread, as most of
+        what is opened is: it has none of the bytes a path of secrets
+        has, in any case, see Secrets.passes_over."""
+        return self._secrets.passes_over(payload)
 
     def _started(self, message: Message, context: Context) -> list[Line]:
         """The container started: its first process, which docker names

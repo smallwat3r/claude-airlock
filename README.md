@@ -153,6 +153,7 @@ What a session gets:
 | `CLAUDE_AIRLOCK_SHARED_DIR=~/scratch` | `~/claude-shared` if it exists | Scratch directory shared between sessions, empty for none |
 | `CLAUDE_AIRLOCK_SHADOW="*.pem:.npmrc"` | none | More file names to hide, on top of the `.env` family |
 | `CLAUDE_AIRLOCK_PROTECT="~/kit:docs"` | none | Paths that are read-only wherever they are mounted |
+| `CLAUDE_AIRLOCK_CASE_FOLDING` | `0` | `1` starts a session where a file to hide or protect is in a directory that folds case, as macOS has them by default, though the session reads or writes it under another case of its name. `0` refuses the launch, see [docs/sandbox.md](docs/sandbox.md#known-limits) |
 | `CLAUDE_AIRLOCK_RW_CONFIG` | `0` | `1` makes the protected parts of `~/.claude` (`settings.json`, `CLAUDE.md`, `hooks`...) writable |
 | `CLAUDE_AIRLOCK_SHARED_HISTORY` | `0` | `1` lets a session see Claude Code's history of every project, not only its own |
 | `CLAUDE_AIRLOCK_CACHE` | `1` | `~/.cache` persists per project. `0` makes it a tmpfs of at most 2g |

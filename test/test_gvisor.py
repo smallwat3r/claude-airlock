@@ -414,8 +414,17 @@ class ToldTest:
         sandbox = self.told()
         # Not a message at all, it is not read
         assert sandbox.take(told.SYSCALL_OPEN, b"\xff/usr/lib/libc.so.6") == []
-        with pytest.raises(told.NotThis):
-            sandbox.take(told.SYSCALL_OPEN, b"\xff/home/me/.env")
+        # What has them, in any case, is read
+        for named in (b"/home/me/.env", b"/home/me/.ENV", b"/home/me/.Netrc"):
+            with pytest.raises(told.NotThis):
+                sandbox.take(told.SYSCALL_OPEN, b"\xff" + named)
+
+    def test_a_file_of_secrets_named_in_another_case_is_told(self):
+        # As a filesystem that folds case opens it, the file of that name
+        sandbox = self.told()
+        assert said(
+            sandbox.take(told.SYSCALL_OPEN, opened(40, "/home/me/proj/.ENV"))
+        ) == [{"opened": "/home/me/proj/.ENV", "secret": "hidden", "pids": [40]}]
 
     def test_no_more_files_are_told_than_are_kept(self):
         sandbox = self.told()
