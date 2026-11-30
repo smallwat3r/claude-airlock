@@ -350,8 +350,8 @@ Point your editor's Claude Code integration at `claude-airlock` instead of
 ## Tests
 
 ```
-make check          # ruff, shellcheck, mypy and the tests, as CI runs them
-make test K=trace   # the tests with trace in their name
+make check          # ruff, shellcheck, mypy, the tests and the bare launcher, as CI runs them
+make test K=trace   # the tests with trace in their name, K="trace and not follow" too
 make smoke          # the end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image
 ```

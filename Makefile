@@ -23,7 +23,7 @@ help: ## List the targets
 		{ printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: check
-check: lint types test ## Everything CI checks but the image build
+check: lint types test bare ## Everything CI checks but the image build
 
 .PHONY: lint
 lint: ## ruff, its formatter and shellcheck
@@ -37,7 +37,11 @@ types: ## mypy
 
 .PHONY: test
 test: ## The unit tests, the Dockerfile of every feature among them, without Docker. One topic: make test K=trace
-	$(PYTEST) $(if $(K),-k $(K))
+	$(PYTEST) $(if $(K),-k '$(subst ','\'',$(K))')
+
+.PHONY: bare
+bare: ## The launcher on the standard library alone, as it runs for its users
+	$(UV_RUN) --no-default-groups python $(LAUNCHER) --dockerfile | grep -q '^ENTRYPOINT'
 
 .PHONY: smoke
 smoke: ## The end-to-end test, on the host against a real Docker daemon
