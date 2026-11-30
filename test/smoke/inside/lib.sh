@@ -10,6 +10,12 @@ check() { # description, command...
   shift
   if "$@" >/dev/null 2>&1; then ok "${description}"; else fail "${description}"; fi
 }
+login_checksum() { # the store on stdin, as run.sh's host_login_checksum
+  python3 -c 'import hashlib, json, sys
+login = json.load(sys.stdin).get("claudeAiOauth")
+said = json.dumps(login, sort_keys=True, separators=(",", ":"))
+print(hashlib.sha256(said.encode()).hexdigest())' 2>/dev/null || true
+}
 check_fails() { # description, command...
   local description="$1"
   shift

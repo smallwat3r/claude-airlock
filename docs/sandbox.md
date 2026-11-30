@@ -95,16 +95,22 @@ What a session is given and what it is kept from.
   what the session wrote to a stand-in would be lost.
 - The login is shared all the same. The launcher carries it between the
   host and the sandbox while a session runs, so a session starts logged
-  in. On macOS, where Claude Code keeps the login in the Keychain, the
-  launcher reads it there and writes back what a session renews, with
-  `security` as Claude Code does. A locked Keychain is left alone, and
-  the session keeps the login it was last given. If a session leaves
-  something in place of its login that does not read as one, a link, a
-  pipe, a directory or a file too large to be one among them, it is never
+  in. The login to the account alone is carried. All else Claude Code
+  keeps in the same place stays on its own side whatever it is, logins to
+  MCP servers and the secrets of their clients, plugin secrets and the
+  device's token among them: the host's on the host, a session's in the
+  sandbox, and a logout takes the login alone. On macOS, where Claude
+  Code keeps the login in the Keychain, the launcher reads it there and
+  writes back what a session renews, with `security` as Claude Code does.
+  A locked Keychain is left alone, and the session keeps the login it was
+  last given. If a session leaves something in place of its login that
+  does not read as one, a link, a pipe, a directory, a file too large to
+  be one or a login of more than 1536 bytes among them, it is never
   carried to the host, not as a logout either. The host's login is put
   back instead, but over a directory, which the session has to remove
-  first. Logins to MCP servers, kept in the same place, are not carried
-  either way: the host's stay on the host, a session's in the sandbox.
+  first. A login refused for its length is said when the session ends.
+  While the host's own store is no JSON object, which Claude Code cannot
+  read either, nothing is carried either way.
 - With `CLAUDE_AIRLOCK_API_LOG=1`, a directory for this session alone at
   `~/.local/state/api-log`, where Claude Code writes what it sends to
   the model. The copy the launcher keeps is in no session.

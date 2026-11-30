@@ -172,15 +172,25 @@ prepare() {
 }
 
 # The checksum of the login of the host's claude, nothing without one: a
-# file, on macOS an item of the Keychain
+# file, on macOS an item of the Keychain. Of the account's login alone,
+# the one part of the store the launcher carries (see login.py), each
+# side keeps the rest of its own. As login_checksum of inside/lib.sh has it.
 host_login_checksum() {
   local kept
   if kept="$(security find-generic-password -a "${USER:-$(id -un)}" \
     -s "Claude Code-credentials" -w 2>/dev/null)" && [ -n "${kept}" ]; then
-    printf '%s' "${kept}" | sha256sum 2>/dev/null || true
+    printf '%s' "${kept}" | login_of_store
   else
-    { sha256sum <"${HOME}/.claude/.credentials.json"; } 2>/dev/null || true
+    { login_of_store <"${HOME}/.claude/.credentials.json"; } 2>/dev/null || true
   fi
+}
+
+# The checksum of the account's login of the store on stdin
+login_of_store() {
+  python3 -c 'import hashlib, json, sys
+login = json.load(sys.stdin).get("claudeAiOauth")
+said = json.dumps(login, sort_keys=True, separators=(",", ":"))
+print(hashlib.sha256(said.encode()).hexdigest())' 2>/dev/null || true
 }
 
 defaults() {

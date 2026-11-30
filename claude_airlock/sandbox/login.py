@@ -30,16 +30,23 @@ does. security prints an item that is more than one line of text as hex
 digits, so a login goes into the Keychain as one line of JSON, and two
 logins are the same when they say the same, however they are written.
 
-Not all of the file is one for the two. Claude Code keeps the logins
-to the MCP servers in it too (KEPT_APART): those of the host stay on the
-host, a session is given none of the host's servers and is not to read
-what logs into them, and those of the sessions stay in the base, see
-_taken_from.
+Not all of the file is one for the two. Claude Code keeps more in it than
+the login to the account (ACCOUNT_LOGIN): the logins to the MCP servers
+and the secrets of their clients, the secrets of plugins, a token of the
+device, and whatever a later version adds. The login alone is carried,
+all else is each side's own whatever it is called: a session is given
+nothing of the host's, what it writes of that stays in the base, and a
+logout leaves both sides the rest of their own, see _taken_from. What the
+base still holds of the host's from launchers that carried all of it is
+dropped from it, see LoginPair.clear. A store of the host's that is no JSON
+object, which Claude Code could not read either, has no login to tell
+from the rest: nothing is carried while it is so, see Login.told.
 
 Not a boundary: a session can read and replace the login, as it could
 before, with that of another account too, which then is the host's.
 Hence the care with what is read from the base, which is a session's
-to write: what does not read as a login is never carried to the host."""
+to write: what does not read as a login, or is far longer than one, is
+never carried to the host."""
 
 from __future__ import annotations
 
@@ -70,6 +77,7 @@ from ..files import (
     stat_stamp,
     write_whole,
 )
+from ..notice import warn
 from ..settings import Host
 
 LOGIN = ".credentials.json"
@@ -77,15 +85,24 @@ LOGIN = ".credentials.json"
 LOOK_EVERY = 0.2
 # No login is this large, and the one in the base could be made so
 MOST_READ = 1024 * 1024
-# What a login holds of the account at claude.ai, and what of that is
-# always text
+# The login to the account at claude.ai, the one part of the store that
+# is carried between the host and the sandbox, and what of it is always
+# text
 ACCOUNT_LOGIN = "claudeAiOauth"
 TOKENS = ("accessToken", "refreshToken")
-# What a login file holds that is not carried between the host and the
-# sandbox, each side keeps its own: the logins to the MCP servers
-KEPT_APART = ("mcpOAuth",)
+# The most a login carried from the base to the host is, as one line of
+# JSON (see Login.account). Claude Code writes one of some 560 bytes, 800
+# with all it can hold. Its length is a session's to choose, and on macOS
+# a store whose hex digits do not fit on the line security reads is given
+# among its arguments, for every process of the host to read (see
+# MOST_TYPED): a login this long still fits, with room for the rest of the
+# host's store.
+MOST_LOGIN = 1536
 # What is noted when the two last agreed that there is no login
 ABSENT = "absent"
+# Noted in the state directory once a look found the base holding nothing
+# of the host's store but the login, see LoginPair.clear
+CLEARED = "login-cleared"
 # What reads and writes the Keychain of macOS, and the item Claude Code
 # keeps its login in there
 SECURITY = "security"
@@ -126,59 +143,32 @@ def _as_one_line(content: bytes) -> bytes:
         return content
 
 
-def _kept_apart(content: bytes | None) -> dict:
-    """What a store holds that is its own and not the other's, see
-    KEPT_APART: nothing when it holds no login, or one that is no JSON
-    object."""
-    held = json_object(content) if content is not None else None
-    return {key: held[key] for key in KEPT_APART if key in held} if held else {}
-
-
-def _shared_of(content: bytes | None) -> bytes | None:
-    """What of a login is the host's and the sandbox's alike: all of it
-    but what is kept apart, as one line of JSON that is the same however
-    the login is written. None when nothing is left, one that is no JSON
-    object as it is."""
-    held = json_object(content) if content is not None else None
-    if held is None:
-        return content
-    shared = {key: value for key, value in held.items() if key not in KEPT_APART}
+def _one_line(value: object) -> bytes | None:
+    """What was read of JSON as one line of it, the same however it was
+    written. None for what is nested too deep to write again, a session's
+    doing."""
     try:
-        said = json.dumps(shared, separators=(",", ":"), sort_keys=True)
+        said = json.dumps(value, separators=(",", ":"), sort_keys=True)
     except (ValueError, RecursionError):
-        # Nested too deep to write again, a session's doing: as it is
-        return content
-    return said.encode("ascii") if shared else None
+        return None
+    return said.encode("ascii")
 
 
-def _taken_from(own: bytes | None, other: bytes | None) -> bytes | None:
-    """What a store is to hold once it takes the login of another: the
-    other's, but for what is kept apart, of which it keeps its own and
-    takes none. Where neither holds any of that, the other's as it is
-    written. None when nothing is left to hold."""
-    mine = _kept_apart(own)
-    if not mine and not _kept_apart(other):
-        return other
-    held = json_object(other) if other is not None else {}
-    if held is None:
-        # No JSON object, there is nothing to put its own into
-        return other
-    theirs = {key: value for key, value in held.items() if key not in KEPT_APART}
+def _written(store: dict) -> bytes | None:
+    """A store as one line of JSON, None when it holds nothing. ValueError
+    when it is nested too deep to write, a session's doing."""
+    if not store:
+        return None
     try:
-        kept = json.dumps({**theirs, **mine}, separators=(",", ":"))
-    except (ValueError, RecursionError):
-        kept = json.dumps(theirs, separators=(",", ":"))
-    return kept.encode("ascii") if theirs or mine else None
+        return json.dumps(store, separators=(",", ":")).encode("ascii")
+    except (ValueError, RecursionError) as error:
+        raise ValueError("a store nested too deep to write") from error
 
 
-def _reads_as_login(content: bytes) -> bool:
-    """Whether what a file holds is a login as Claude Code writes one: a
-    JSON object, its account at claude.ai, when it has one, an object
-    with its tokens as text. Not whose login it is, which nothing in it
-    says."""
-    held = json_object(content)
-    if held is None:
-        return False
+def _reads_as_login(held: dict) -> bool:
+    """Whether a store holds its login as Claude Code writes one, when it
+    holds one: an object with its tokens as text. Not whose login it is,
+    which nothing in it says."""
     if ACCOUNT_LOGIN not in held:
         return True
     account = held[ACCOUNT_LOGIN]
@@ -189,7 +179,7 @@ def _reads_as_login(content: bytes) -> bool:
 
 @dataclass(frozen=True)
 class Login:
-    """A login as it was found."""
+    """A store of a login as it was found."""
 
     # None when there is none
     content: bytes | None = None
@@ -210,18 +200,67 @@ class Login:
         return None if self.content is None else _as_one_line(self.content)
 
     @cached_property
+    def held(self) -> dict | None:
+        """The JSON object it is, None when there is no store or it is no
+        such object."""
+        return None if self.content is None else json_object(self.content)
+
+    @cached_property
+    def account(self) -> bytes | None:
+        """Its login alone, as one line of JSON that is the same however
+        the store is written. None when it holds none, or one that cannot
+        be told (see told)."""
+        held = self.held
+        if held is None or ACCOUNT_LOGIN not in held:
+            return None
+        return _one_line({ACCOUNT_LOGIN: held[ACCOUNT_LOGIN]})
+
+    @cached_property
+    def told(self) -> bool:
+        """Whether its login can be told from the rest of the store: there
+        is no store, or it is a JSON object whose login can be written
+        again. Not one Claude Code could not read either, nor one nested
+        too deep, a session's doing: carried whole, it would carry all
+        else it holds."""
+        held = self.held
+        if held is None:
+            return self.content is None
+        return ACCOUNT_LOGIN not in held or self.account is not None
+
+    @cached_property
+    def own(self) -> dict:
+        """What the store holds that is its own and never carried: all of
+        it but the login, nothing when it cannot be told (see told)."""
+        held = self.held or {}
+        return {key: value for key, value in held.items() if key != ACCOUNT_LOGIN}
+
+    @cached_property
+    def too_long(self) -> bool:
+        """Whether its login is far longer than a login is, see
+        MOST_LOGIN."""
+        return self.account is not None and len(self.account) > MOST_LOGIN
+
+    @cached_property
     def fit(self) -> bool:
-        """Whether it can be another store's: no login, or what reads
-        as one, in a plain file (see plain)."""
-        if not self.plain:
+        """Whether it can be another store's: no login, or what reads as
+        one (see _reads_as_login) and is not too long for one, in a store
+        whose login can be told (see told), in a plain file (see
+        plain)."""
+        if not self.plain or not self.told:
             return False
-        return self.content is None or _reads_as_login(self.content)
+        held = self.held
+        if held is None:
+            # No store, a logout
+            return True
+        return _reads_as_login(held) and not self.too_long
 
     @cached_property
     def shared(self) -> bytes | None:
-        """What of it is carried between the host and the sandbox, see
-        _shared_of: two logins are the same when this is."""
-        return _shared_of(self.content)
+        """What of it is carried between the host and the sandbox, its
+        login alone (see account): two stores are the same when this is.
+        One that cannot be told (see told) as it is, which tells it from
+        another all the same, and is never carried."""
+        return self.account if self.told else self.content
 
     @cached_property
     def noted(self) -> str:
@@ -229,6 +268,60 @@ class Login:
         of what the two have in common."""
         shared = self.shared
         return ABSENT if shared is None else hashlib.sha256(shared).hexdigest()
+
+
+def _taken_from(own: Login, other: Login) -> bytes | None:
+    """What a store is to hold once it takes the login of another: the
+    other's login and all else of its own, nothing else of the other's.
+    Where neither holds anything but a login, the other's as it is
+    written. None when nothing is left to hold. ValueError when the
+    other's login cannot be told from the rest (see Login.told), or what
+    is left is nested too deep to write."""
+    if not other.told:
+        raise ValueError("a store whose login cannot be told from the rest")
+    theirs = other.held or {}
+    if not own.own and set(theirs) <= {ACCOUNT_LOGIN}:
+        return other.content
+    login = {ACCOUNT_LOGIN: theirs[ACCOUNT_LOGIN]} if ACCOUNT_LOGIN in theirs else {}
+    return _written({**login, **own.own})
+
+
+def _cleared(base: Login, host: Login) -> dict | None:
+    """What the base is to hold without what it still holds of the host's
+    store, from launchers that carried all of it but the logins to the
+    MCP servers: each key but the login whose value is the host's for it,
+    and of an object under a key, each entry the host's holds the same.
+    Only the host's could have put the same there. None when it holds
+    nothing of the host's.
+
+    What the host changed since it was last carried is not told from a
+    session's own, and stays: a token renewed, a secret given another
+    value. Nor is a value of a session's own that the host has too, one
+    typed in on both sides: that goes."""
+    if base.held is None or host.held is None:
+        return None
+    hosts = host.own
+    kept = {}
+    for key, value in base.own.items():
+        if key in hosts and hosts[key] == value:
+            continue
+        theirs = hosts.get(key)
+        if isinstance(value, dict) and isinstance(theirs, dict):
+            left = {
+                name: entry
+                for name, entry in value.items()
+                if name not in theirs or theirs[name] != entry
+            }
+            if value and not left:
+                # All of it the host's
+                continue
+            value = left
+        kept[key] = value
+    if kept == base.own:
+        return None
+    if ACCOUNT_LOGIN in base.held:
+        return {ACCOUNT_LOGIN: base.held[ACCOUNT_LOGIN], **kept}
+    return kept
 
 
 class LoginStore(Protocol):
@@ -256,11 +349,20 @@ class Held:
     login: Login
 
     def take(self, other: Login) -> bool:
-        """Make the store hold another login in the place of this one,
-        but for what is kept apart, see _taken_from. Not when it was
-        written since this one was read, the next look settles that."""
-        kept = _taken_from(self.login.content, other.content)
-        return self.store.unchanged(self.login) and self.store.write(kept)
+        """Make the store hold the login of another in the place of its
+        own, and keep all else it holds, see _taken_from. Not when what
+        it would hold cannot be written, nor see put."""
+        try:
+            kept = _taken_from(self.login, other)
+        except ValueError:
+            return False
+        return self.put(kept)
+
+    def put(self, content: bytes | None) -> bool:
+        """Make the store hold what it is given, None removes it. Not when
+        it was written since this one was read, the next look settles
+        that."""
+        return self.store.unchanged(self.login) and self.store.write(content)
 
 
 def _version_of(found: os.stat_result) -> tuple[int, ...]:
@@ -572,25 +674,37 @@ class LoginPair:
         self.theirs = LoginFile(os.path.join(host.sandbox_claude_dir, LOGIN))
         # What this launcher knows to be noted, to note it once
         self.noted: str | None = None
+        # Whether this launch looked for what the base holds of the host's
+        # store, see clear
+        self.cleared = False
+        # The length of the longest login of the base that was not carried
+        # for it, see MOST_LOGIN, to be said
+        self.refused = 0
 
     def settle(self) -> None:
         """Make the two the same, from the one that changed. Never from
-        the base when what is there does not read as a login, nor is a
-        plain file (see Login.plain): the base is a session's to write,
-        and the host's own claude would be logged in with whatever was
-        carried over, or logged out. The host's is then put back in its
-        place. Nothing either way while the host's is no plain file, a
-        link of the user's: it is theirs to put right."""
+        the base when what is there does not read as a login, is far
+        longer than one, nor is a plain file (see Login.fit): the base is
+        a session's to write, and the host's own claude would be logged
+        in with whatever was carried over, or logged out. The host's is
+        then put back in its place. Nothing either way while the host's
+        is no plain file, a link of the user's, or a store whose login
+        cannot be told from the rest (see Login.told): it is theirs to
+        put right."""
         ours = Held(self.ours, self.ours.read())
-        if not ours.login.plain:
+        if not ours.login.plain or not ours.login.told:
             return
         theirs = Held(self.theirs, self.theirs.read())
         if ours.login.shared == theirs.login.shared and theirs.login.plain:
             self.note(ours.login)
+            self.clear(ours.login, theirs)
             return
         shared = _last_shared(self.host)
         if shared == theirs.login.noted or not theirs.login.fit:
             source = ours
+            if shared != theirs.login.noted and theirs.login.too_long:
+                length = len(theirs.login.account or b"")
+                self.refused = max(self.refused, length)
         elif shared == ours.login.noted:
             source = theirs
         else:
@@ -603,6 +717,46 @@ class LoginPair:
         if self.noted != login.noted:
             _note_shared(self.host, login)
             self.noted = login.noted
+
+    def clear(self, host: Login, theirs: Held) -> None:
+        """Drop from the base what it still holds of the host's store, see
+        _cleared, once a launch, at the first look that finds the two
+        settled. Until a look finds nothing of the host's there, which is
+        noted in the state directory for no later launch to look again: a
+        launcher that carried all of the store and still runs carries it
+        again meanwhile. Not done while the base cannot be written, nor
+        when it was written since it was read: the next look that finds
+        the two settled tries again. Nor when it is nested too deep to
+        compare or write, a session's doing: the next launch does."""
+        if self.cleared:
+            return
+        done = os.path.join(self.host.state_dir, CLEARED)
+        if host.held is None or os.path.exists(done):
+            # No store of the host's to tell its own by, or nothing to tell
+            self.cleared = True
+            return
+        try:
+            kept = _cleared(theirs.login, host)
+            if kept is not None and not theirs.put(_written(kept)):
+                return
+        except (ValueError, RecursionError):
+            self.cleared = True
+            return
+        if kept is None:
+            private_dir(self.host.state_dir)
+            write_whole(done, "")
+        self.cleared = True
+
+    def say_refused(self) -> None:
+        """Say that a login of the base was not carried to the host for
+        its length, see MOST_LOGIN."""
+        if self.refused:
+            warn(
+                f"a login of {self.refused} bytes a session left in the sandbox"
+                " was NOT carried to the host, far longer than a login is (the"
+                f" most carried is {MOST_LOGIN}): the host's login was put back"
+                " in its place"
+            )
 
     def settle_quietly(self) -> None:
         """A look that failed (a full disk, a directory that is gone, a
@@ -625,8 +779,13 @@ def _keep_settled(pair: LoginPair, stop: threading.Event) -> None:
 def login_shared(host: Host) -> Iterator[None]:
     """Keep the login of the host and of the sandboxed sessions the same
     for as long as the block lasts, from before the session starts: it
-    starts logged in when the host is."""
+    starts logged in when the host is. A login of a session's that was
+    not carried for its length is said once the block is left, not while
+    the session has the terminal."""
     pair = LoginPair(host)
     pair.settle_quietly()
-    with in_background(_keep_settled, pair):
-        yield
+    try:
+        with in_background(_keep_settled, pair):
+            yield
+    finally:
+        pair.say_refused()

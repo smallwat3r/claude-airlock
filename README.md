@@ -264,7 +264,9 @@ What no setting closes:
 - **The login is in the sandbox.** A session can read it and use it
   elsewhere. It can also replace it, since renewals are carried to the
   host: a session can log the host's `claude` out, or into another
-  account. Only what does not look like a login is kept from the host.
+  account. The login alone is carried, not the rest of Claude Code's
+  credentials (plugin secrets, logins to MCP servers), and what does not
+  look like a login is kept from the host.
 - **Anthropic's API is always on the allowlist**, and the filter limits
   where a session can send, not what.
 - **The check when a session ends is not complete.** The launcher warns

@@ -29,7 +29,7 @@ check_fails "the sessions of the host are out of sight" \
 check "~/.claude is writable" touch /home/sandbox/.claude/smoke-probe
 check "the plugins of the host are there" [ -e /home/sandbox/.claude/plugins/smoke-host-plugin ]
 check "the login is that of the host" \
-  [ "$(sha256sum </home/sandbox/.claude/.credentials.json)" = "$(cat .smoke-login)" ]
+  [ "$(login_checksum </home/sandbox/.claude/.credentials.json)" = "$(cat .smoke-login)" ]
 check "claude starts" claude --version
 check "egress is open" curl -fsS -m 15 -o /dev/null https://example.com
 # run.sh checks that the launcher reports this hook when the session ends
