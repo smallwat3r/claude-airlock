@@ -63,14 +63,14 @@ WAITING = "nothing runs, claude waits for you: type how to go on, or continue"
 STOP_QUIET = 10.0
 
 
-def stop_said(found: tuple[Planted, ...], stopped: bool, asked: bool) -> list[str]:
-    """What a chat says of a turn it stopped for these signs, or found
-    no turn left to stop for them: why, and what is the user's to do
-    unless they are asked."""
+def stop_said(found: tuple[Planted, ...], in_turn: bool, asked: bool) -> list[str]:
+    """What a chat says of claude stopped for these signs, in a turn or
+    between two: why, and what is the user's to do unless they are
+    asked."""
     why = ", ".join(dict.fromkeys(sign.sign for sign in found))
     sources = ", ".join(dict.fromkeys(sign.where for sign in found if sign.source))
     where = f" in {sources}" if sources else ""
-    what = "STOPPED the turn" if stopped else "no turn left to stop"
+    what = "STOPPED the turn" if in_turn else "STOPPED claude between turns"
     said = [f"{what}: what claude was given to read{where} {why}"]
     if not asked:
         said.append(STILL_READ)
@@ -220,9 +220,9 @@ class Brake:
     """Stops a turn for what claude was just given to read, as Guard
     finds it, and asks the user whether claude goes on with it. Given the
     parts of the chat it writes to and asks through, and what it steers
-    of the chat: interrupt asks claude to end the turn that runs, and
-    says whether it was asked, send gives claude a prompt, and gone says
-    whether there is nobody left to ask, or to ask for."""
+    of the chat: interrupt asks claude to stop, whether a turn is known
+    to run or not, and says whether one was, send gives claude a prompt,
+    and gone says whether there is nobody left to ask, or to ask for."""
 
     def __init__(
         self,
@@ -255,7 +255,7 @@ class Brake:
         refused. The user is asked where there is one to answer, once for
         all that is found until they did."""
         parts = self._parts
-        stopped = self._interrupt()
+        in_turn = self._interrupt()
         self.stopped = True
         if parts.turns.running:
             parts.turns.current.guarded = True
@@ -265,7 +265,7 @@ class Brake:
             # Not the question of an earlier stop, which is for this too
             parts.asker.give_up()
         parts.followed.settle(ASK_SETTLE)
-        said = stop_said(found, stopped, asks)
+        said = stop_said(found, in_turn, asks)
         parts.page.put(parts.page.layout.header(said, ALERT))
         parts.console.bell()
         if asks and first:

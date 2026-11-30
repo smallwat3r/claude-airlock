@@ -171,7 +171,7 @@ class Chat:
         # What a turn is stopped by for what claude was given to read,
         # none when the user switched that off
         self._brake = (
-            Brake(guard, parts, self._interrupt_turn, self._send, self._gone)
+            Brake(guard, parts, self._stop_claude, self._send, self._gone)
             if guard
             else None
         )
@@ -572,6 +572,20 @@ class Chat:
         turn.interrupted = True
         self._agent.request("interrupt")
         return True
+
+    def _stop_claude(self) -> bool:
+        """Ask claude to stop for what it was given to read (see Brake),
+        whether a turn is known to run or not, and again in one it was
+        asked to end. Whether a turn was known to run. The end of a turn
+        comes over the pipe, which a process of the session can write
+        to as well (/proc/1/fd/1): a turn said to be over may not be.
+        And a subagent in the background reads on after the turn is
+        over: asked between turns, claude stops what runs in the
+        background."""
+        in_turn = self._parts.turns.running
+        if not self._interrupt_turn():
+            self._agent.request("interrupt")
+        return in_turn
 
     def _stop(self) -> None:
         """Ctrl-C: claude is asked to end the turn that runs, and the

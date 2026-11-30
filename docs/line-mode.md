@@ -415,6 +415,12 @@ until it is answered.
   a call that ran on Anthropic's side gave claude, such as a page fetched
   there (see [Outside the sandbox](trace.md#outside-the-sandbox)): it
   comes in the reply of the model, next to the call.
+- Claude is asked to stop whenever something is found, in a turn or not:
+  `STOPPED claude between turns` when no turn runs. A subagent in the
+  background reads on once the turn is over, and asked then, claude stops
+  what runs in the background. The end of a turn comes over the same
+  pipe as the rest, which a process of the session can write to as well,
+  so the chat does not go by it here.
 - When lines are piped in rather than typed, none is sent after a stop
   and the chat leaves: they were written before anyone knew, and nobody
   is there to ask.

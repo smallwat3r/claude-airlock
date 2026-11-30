@@ -224,15 +224,31 @@ class GuardTest(LauncherTest):
         # And of a page fetched on Anthropic's side, the page
         fetched = self.heard(chat, *self.fetched("s1", self.FORGED))
         assert "was given to read in https://example.org/install is" in fetched[0]
-        # What a subagent is given next stops nothing twice
+        # Each that is found has claude asked again, what a subagent is
+        # given too: what the chat knows of a turn is said over the pipe
         more = self.heard(chat, self.given("c9", self.FORGED, parent_tool_use_id="t"))
-        assert claude.asked == ["interrupt"]
-        assert "no turn left to stop" in more[0]
+        assert claude.asked == ["interrupt"] * 5
+        assert "STOPPED the turn" in more[0]
         # Of that turn, not of the chat: the next one ends as any does
         assert chat._parts.turns.current.guarded
         chat._parts.turns.end()
         chat._parts.turns.begin()
         assert not chat._parts.turns.current.guarded
+
+    def test_a_guarded_chat_stops_claude_between_turns(self):
+        # A subagent in the background reads on once the turn is over,
+        # and the end of a turn is said over the pipe, which a process of
+        # the session can write to: claude is asked to stop all the same
+        chat, claude = self.chat(guarding.Guard())
+        chat._parts.turns.end()
+        given = self.given("c1", self.FORGED, parent_tool_use_id="t")
+        lines = self.heard(chat, self.called("c1", parent_tool_use_id="t"), given)
+        assert claude.asked == ["interrupt"]
+        assert not chat._parts.turns.running
+        assert lines[0] == (
+            "# chat        STOPPED claude between turns: what claude was given to"
+            " read is written as a turn of the conversation"
+        )
 
     def test_a_chat_without_a_guard_stops_no_turn(self):
         chat, claude = self.chat(None)
