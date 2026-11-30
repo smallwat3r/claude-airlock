@@ -117,23 +117,21 @@ def _every_trace(
         yield ("\n" if at else "") + render(path, host, verbose, layout, chosen)
 
 
-def _show(text: str, colour: bool = False) -> None:
-    """Through the pager on a terminal, as it is when piped."""
+def _show(text: str) -> None:
+    """Through the pager on a terminal, as it is when piped. pydoc gives
+    the pager a LESS of its own, which has less show colours."""
     if sys.stdout.isatty():
-        if colour and "R" not in os.environ.get("LESS", ""):
-            # less shows colours only when told to
-            os.environ["LESS"] = (os.environ.get("LESS", "") + " -R").strip()
         pydoc.pager(text)
     else:
         sys.stdout.write(text)
 
 
-def _show_each(parts: Iterable[str], colour: bool = False) -> None:
+def _show_each(parts: Iterable[str]) -> None:
     """Through the pager on a terminal, all at once. Piped, each part as
     it is made: the traces of every session together can be more than is
     worth holding."""
     if sys.stdout.isatty():
-        _show("".join(parts), colour)
+        _show("".join(parts))
         return
     for part in parts:
         sys.stdout.write(part)
@@ -146,8 +144,7 @@ def _show_list(files: list[Path], host: Host, given: TraceArgs) -> None:
 
 def _show_all(files: list[Path], host: Host, given: TraceArgs) -> None:
     """The trace of every session, see _every_trace."""
-    colour = "--json" not in given.options and Layout.for_output(os.environ).colour
-    _show_each(_every_trace(files, host, given.options, given.chosen), colour)
+    _show_each(_every_trace(files, host, given.options, given.chosen))
 
 
 def _show_stats(files: list[Path], host: Host, given: TraceArgs) -> None:
@@ -195,5 +192,5 @@ def trace(host: Host, args: list[str]) -> int:
     else:
         layout = Layout.for_output(os.environ)
         verbose = "--verbose" in given.options
-        _show(render(path, host, verbose, layout, given.chosen), layout.colour)
+        _show(render(path, host, verbose, layout, given.chosen))
     return 0

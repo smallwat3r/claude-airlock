@@ -516,6 +516,19 @@ class TraceTest(LauncherTest):
             read = session_trace.ReadTranscript.read(self.host, steps)
         assert session_trace._steps_told([read], 0) is None
 
+    def test_a_trace_on_a_terminal_leaves_less_to_the_pager(self, monkeypatch):
+        # Since Python 3.13 the pager sets LESS itself, -R among it,
+        # whatever the environment says
+        monkeypatch.setenv("LESS", "-X")
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        paged: list[str] = []
+        monkeypatch.setattr(trace.pydoc, "pager", paged.append)
+        for args in ([], ["all"]):
+            assert trace.trace(self.host, args) == 0
+        assert os.environ["LESS"] == "-X"
+        assert len(paged) == 2
+        assert all("\x1b[" in text for text in paged)
+
     def test_what_a_session_writes_as_the_launchers_word_is_its_own(self):
         forged = [
             {"type": files.UNREADABLE, "text": entries_module.NOT_ALL_READ},
