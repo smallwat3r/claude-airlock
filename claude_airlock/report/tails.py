@@ -241,6 +241,14 @@ class TranscriptTail:
             self._behind.look(self._lines.behind)
         return events
 
+    def moved(self, path: Path) -> None:
+        """Go on reading it where it was moved to, from where it was read
+        to: Claude Code moves a session's transcript to the directory of a
+        worktree of the project and back. Another file found there is read
+        as one written anew, as ever, see newly_rewritten."""
+        self.path = path
+        self._lines.moved(path)
+
     def newly_behind(self) -> bool:
         """Whether LATE_AFTER looks in a row left some of it unread,
         said once until one reads it to its end again: it is written

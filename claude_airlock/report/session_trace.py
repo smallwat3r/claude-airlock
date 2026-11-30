@@ -20,7 +20,8 @@ from pathlib import Path
 from ..errors import Fatal
 from ..events import Event, Kind, Wrong, flat, labelled
 from ..projects import (
-    MOST_SUBAGENTS,
+    ALL_READ,
+    Unread,
     project_root,
     subagent_files,
     subagents_unread,
@@ -121,16 +122,13 @@ def _subagents_header(compared: list[Compared]) -> list[str]:
     return functools.reduce(Compared.with_, compared).header(len(compared))
 
 
-def _unread_header(unread: int) -> list[str]:
-    """The line that says a session has more transcripts of subagents
-    than are read, by how many (see subagents_unread), none when it has
+def _unread_header(unread: Unread) -> list[str]:
+    """The line that says a session has transcripts of subagents that are
+    not read, and what of them (see subagents_unread), none when it has
     not: what those subagents ran is in no line below."""
     if not unread:
         return []
-    said = (
-        f"NOT ALL READ: {unread} transcripts past the first {MOST_SUBAGENTS},"
-        " what those subagents did is not told"
-    )
+    said = f"NOT ALL READ: {unread.said()}, what those subagents did is not told"
     return [labelled("subagents", said)]
 
 
@@ -153,13 +151,13 @@ def _session_header(
     own: ReadTranscript,
     subagents: list[ReadTranscript],
     named: str,
-    unread: int = 0,
+    unread: Unread = ALL_READ,
     taken: Sequence[Event] = (),
 ) -> list[str]:
     """The lines of the header that say which session it is, by its id
     and as it is named, and how far the transcripts of it and of its
-    subagents are to be believed: unread is how many transcripts of
-    subagents there are past those given, and taken the events of what
+    subagents are to be believed: unread is what of the transcripts of
+    its subagents is not read, and taken the events of what
     was taken out of those that are still there. What to know of it
     before reading on comes next, see summary."""
     unreadable = sum(one.unreadable for one in (own, *subagents))
@@ -196,7 +194,7 @@ def _transcript_side(
     return known + removed, known if read.entries else removed
 
 
-def _steps_told(read: Sequence[ReadTranscript], unread: int) -> set[str] | None:
+def _steps_told(read: Sequence[ReadTranscript], unread: Unread) -> set[str] | None:
     """The ids of the steps of the model that the transcripts of a
     session and of its subagents tell of, with what was taken out of
     them: what a request to the model is looked for among, see

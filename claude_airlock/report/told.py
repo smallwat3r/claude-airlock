@@ -18,6 +18,7 @@ a transcript is followed is bounded."""
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -27,12 +28,14 @@ from ..events import Event, Kind, Who, Wrong, clean, flat
 from ..oldest import forget_oldest
 from .brief import PREVIEW_WIDTH, TALK_LINES, amount, between, clip, shortened
 from .entries import (
+    INTERRUPTED_BY_USER,
     MOST_LISTED,
     Origin,
     block_text,
     claude_of,
     counted,
     every,
+    is_compact_summary,
     kept,
     listed,
     message_content,
@@ -72,6 +75,29 @@ TASK_NOTIFICATION = "task-notification"
 TASK_TAG = f"<{TASK_NOTIFICATION}>"
 # What starts the line of a prompt that came from outside the session
 NOT_FROM_YOU = "NOT FROM YOU"
+# What the event that tells of the summary of a compaction is marked by,
+# and the kind of the one that tells of a turn that was stopped, see
+# compact_summary_events and interrupted_event
+COMPACT_SUMMARY = "compact_summary"
+INTERRUPTED = "interrupted"
+# How Claude Code 2.1.326 starts the summary of a conversation it
+# compacted, after a line of its own about artifacts when it has one: its
+# opening, then the names of the tools used before, in tags that read as
+# a turn of the conversation (see planted.py) in every summary. The model
+# wrote what follows.
+SUMMARY_OPENING = (
+    "This session is being continued from a previous conversation that ran"
+    " out of context. The summary below covers the earlier portion of the"
+    " conversation."
+)
+_ARTIFACTS_LINE = r"(?:<artifact-content-authored-by-others/>\n[^\n]*\n)?"
+_SUMMARY_HEAD = re.compile(
+    f"({_ARTIFACTS_LINE}){re.escape(SUMMARY_OPENING)}\n\n({_ARTIFACTS_LINE})"
+    r"(?:<system-reminder>\n<tools-used-before-summary>([^<]*)"
+    r"</tools-used-before-summary>\n</system-reminder>\n?)?"
+)
+# What the names of those tools are shown after
+TOOLS_BEFORE = "tools used before it: "
 
 
 class Read(Protocol):
@@ -216,10 +242,70 @@ def _prompt_given(entry: dict) -> tuple[Origin, object] | None:
 
 
 def entry_told_planted(entry: dict) -> tuple[Planted, ...]:
-    """The signs in what an entry gave the model as a prompt from outside
-    the session, see _prompt_given."""
+    """The signs in what an entry gave the model as a prompt that is not
+    the user's own: from outside the session (see _prompt_given), or the
+    summary of a compaction that came from no one else, see
+    compact_summary_events."""
     prompt = _prompt_given(entry)
-    return () if prompt is None else told_planted(*prompt)
+    if prompt is None:
+        return ()
+    origin, said = prompt
+    if is_compact_summary(entry) and not origin.outside:
+        return planted(compact_summary_read(block_text(said)))
+    return told_planted(origin, said)
+
+
+def compact_summary_read(text: str) -> str:
+    """The summary of a compaction as it is shown and looked at for
+    signs: without the opening Claude Code starts it with, and with the
+    names of the tools used before taken out of the tags it puts them in
+    (see SUMMARY_OPENING), only where it puts them, and put last: what
+    the model wrote comes first, and is left whole. A text that does not
+    start as Claude Code's is left as it is."""
+    head = _SUMMARY_HEAD.match(text)
+    if head is None:
+        return text
+    tools = "" if head[3] is None else f"\n{TOOLS_BEFORE}{head[3]}"
+    return head[1] + head[2] + text[head.end() :] + tools
+
+
+def compact_summary_events(
+    said: object, when: float, who: Who, verbose: bool, live: bool = False
+) -> list[Event]:
+    """The summary of a compaction (see is_compact_summary) as a prompt
+    of claude's side, which it is to the model, not of the user's: how
+    long it is, its first lines as compact_summary_read has them, all of
+    them with verbose and live the first alone, as of a prompt, and the
+    signs it shows. The model wrote it of all it had read, which it can
+    restate, and from then on it is what claude knows of what came
+    before. None for one without text."""
+    text = block_text(said)
+    read = compact_summary_read(text)
+    lines = clean(read).strip().splitlines()
+    whole = verbose and not live
+    lines = lines if whole else [line for line in lines if line.strip()]
+    if not lines:
+        return []
+    shown = [shortened(lines[0])] if live else clip(lines, whole, TALK_LINES)
+    first = f"summary of what came before ({amount(len(text))} chars): {shown[0]}"
+    event = Event(when, who, Kind.PROMPT, [first, *shown[1:]], {})
+    signs = planted(read)
+    for sign in signs:
+        event.say(sign.shown, alert=True)
+    if signs:
+        event.went_wrong()
+    about = {COMPACT_SUMMARY: True, "chars": len(text), "text": said}
+    event.fields = {**about, **flagged(signs)}
+    return [event]
+
+
+def interrupted_event(said: str, when: float, who: Who) -> Event:
+    """A turn that was stopped, as Claude Code tells the model of it in
+    the user's name (see INTERRUPTS): of the user when they stopped it,
+    and else of the side it was told to. It asks for nothing."""
+    by = Who.USER if said in INTERRUPTED_BY_USER else who
+    fields = {"kind": INTERRUPTED, "text": said}
+    return Event(when, by, Kind.CONTEXT, [flat(said)], fields)
 
 
 def told_from_outside(entries: list[dict]) -> Counter[str]:

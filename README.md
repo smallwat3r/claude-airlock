@@ -27,8 +27,9 @@ What you get:
 - **A record of what it did.** Every connection, DNS lookup and process is
   recorded from outside the session, so the session cannot tamper with
   it. Its tool calls come from its transcript, which the launcher copies
-  as it is written, and it flags any line changed or removed later.
-  `--trace` shows it all.
+  as it is written, in a git worktree too, and it flags any line changed
+  or removed later, and any time the session kept the transcript out of
+  its sight. `--trace` shows it all.
 - **A check when it ends.** The launcher warns when a session changed a
   file that runs commands on the host, such as a git hook or a Makefile.
 - **Line mode.** Claude Code with a simpler UI that shows more than the

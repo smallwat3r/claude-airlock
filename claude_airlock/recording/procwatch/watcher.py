@@ -15,6 +15,7 @@ capability."""
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import sys
@@ -51,6 +52,16 @@ SETTLED_EVERY = 0.5
 MOST_TRIES = 3
 # Seconds between two notes that the watcher is still there
 HEARTBEAT_EVERY = 30.0
+# A look touches the record, once in so many seconds at most: the time of
+# its file then says when the watcher last looked, which a line every
+# HEARTBEAT_EVERY cannot. Docker cp keeps that time, to the second, for the
+# launcher to tell a watcher that hung or ended before its session did from
+# one that had nothing to note, see processes.py
+TOUCH_EVERY = 1.0
+# The mode of the record once it is given the session's group: its owner's,
+# root's, to read and write, the group's to write alone, which a change of
+# its time to now takes of whoever is not its owner, see _take_identity
+TOUCHED_MODE = 0o620
 # The processes that hold a socket that are named, the ones started last
 MOST_HOLDERS = 8
 # Of the process that holds a socket, how many of those it comes from are
@@ -67,12 +78,23 @@ NAME_LENGTH = 64
 _CAPABILITY_VERSION_3 = 0x20080522
 
 
-def _take_identity(uid: int, gid: int) -> None:
+def _take_identity(uid: int, gid: int, record: int) -> None:
     """Read files as the session's user from here on, and hold no
     capability. The process stays root's, so not the session's to signal
-    or to look into."""
+    or to look into.
+
+    The record, root's descriptor, is first given the session's group to
+    write, while the watcher is still its owner and in that group: it is
+    then the watcher's to touch as that user (see Watch.start), a change
+    of a file's time being its owner's or for whoever can write it. That
+    opens it to no session: it is in the sidecar's own file system, which
+    only a process that can look into the watcher reaches. Where it cannot
+    be done the record is not touched, and says so."""
     libc = ctypes.CDLL(None, use_errno=True)
     libc.setfsgid(gid)
+    with contextlib.suppress(OSError):
+        os.fchown(record, -1, gid)
+        os.fchmod(record, TOUCHED_MODE)
     libc.setfsuid(uid)
     # setfsuid does not say whether it worked, asking again does
     if libc.setfsuid(uid) != uid:
@@ -146,6 +168,9 @@ class Watch:
         self._limit_hits = 0
         self._limits_seen = 0.0
         self._beat = time.monotonic()
+        # When a look last touched the record, none while it does not,
+        # see start
+        self._touched: float | None = None
         self._health = Health(self.say, self.name_of)
         # When the look before began, and of the looks that came late
         # since that was last said, and when: how many, the seconds each
@@ -283,8 +308,43 @@ class Watch:
         line does not use the reserved part of the record."""
         self.note(reserved=False, aloud=True, counted=False, **said)
 
+    def start(self) -> None:
+        """Note that the watcher got as far as to watch, and how it tells
+        that it is still there: by a line every HEARTBEAT_EVERY seconds, and
+        by the time of the record, which its looks touch from now on where
+        that can be done, see TOUCH_EVERY. Where it cannot, the record does
+        not say they do, and its time is when it was last written."""
+        if self._touch():
+            self._touched = time.monotonic()
+            self.note(
+                reserved=True,
+                note=Note.STARTED,
+                beat=HEARTBEAT_EVERY,
+                touched=TOUCH_EVERY,
+            )
+        else:
+            self.note(reserved=True, note=Note.STARTED, beat=HEARTBEAT_EVERY)
+
+    def _keep_touching(self, now: float) -> None:
+        """Touch the record as a look begins, of one that is touched, no
+        more often than every TOUCH_EVERY seconds."""
+        if self._touched is not None and now - self._touched >= TOUCH_EVERY:
+            self._touched = now
+            self._touch()
+
+    def _touch(self) -> bool:
+        """Give the record the time of now without writing to it, whether
+        that could be done: the record has to be a file, and the watcher's
+        to touch, see _take_identity."""
+        try:
+            os.utime(self._out.fileno())
+        except (OSError, ValueError):
+            return False
+        return True
+
     def look(self) -> None:
         now = time.monotonic()
+        self._keep_touching(now)
         self._keep_pace(now)
         pids = [
             int(name)
@@ -542,11 +602,11 @@ def main(args: list[str]) -> int:
     path, uid, gid, rules, aloud_path = args
     out = LineFile(path)
     try:
-        _take_identity(int(uid), int(gid))
+        _take_identity(int(uid), int(gid), out.fileno())
         secrets = Secrets.read(rules)
         aloud = _aloud_to(aloud_path)
         watch = Watch(out, secrets=secrets, aloud=aloud)
-        watch.note(reserved=True, note=Note.STARTED, beat=HEARTBEAT_EVERY)
+        watch.start()
         while True:
             watch.look()
             time.sleep(INTERVAL)

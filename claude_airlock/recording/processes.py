@@ -26,7 +26,10 @@ moment of one is not covered either. A command of the transcript in whose
 time it saw no process is said to be one in a trace, see unseen.py of
 report. How long a look takes is the session's to set, by what it has the
 sidecar read: looks that came much later than they are meant to are noted
-by the sidecar, see Slowed.
+by the sidecar, see Slowed. Its looks touch the record too, whose time
+docker cp keeps, and docker is asked how the sidecar ended before it is
+removed: a watcher that ended or stopped looking before its session did
+is told from one that had nothing to note, see ProcessRecord.silent_from.
 
 It runs as root, the session can neither stop it nor reach the record,
 which stays in the sidecar until the launcher copies it out. The session
@@ -86,6 +89,18 @@ SOON_OVER = 5.0
 HELD_WITHIN = 5.0
 # A watcher that said nothing for so many of its beats has ended, or hung
 SILENT_BEATS = 2.5
+# How much earlier than the time of its record a watcher may have last
+# looked, see ProcessRecord.looked: docker cp keeps the time to the second
+COPIED_TO_THE_SECOND = 1.0
+# How long before the end of its session a watcher may have last looked,
+# by the time of its record, and still have looked to the end. It looks
+# 25 times a second and touches the record once a second at most (see
+# TOUCH_EVERY of procwatch), which the copy keeps to the second: one that
+# looked to the end was last heard of within two seconds of it. The rest
+# leaves room for a last look that came late, which the session can bring
+# about, see Slowed. A look that takes longer, or one that never ends, is
+# a watcher that stopped looking.
+LOOKED_WITHIN = 5.0
 # Where in the sidecar the file its watcher says aloud to is mounted, and
 # the directory of those files among the records
 ALOUD_FILE = "/aloud.jsonl"
@@ -97,8 +112,10 @@ ALOUD_READ = 4 * 1024 * 1024
 
 class Watcher(Sidecar):
     """The sidecar that notes the processes of one session. It ends with
-    the session, whose process namespace it is in."""
+    the session, whose process namespace it is in, and that before it is
+    collected: the session's container is removed first."""
 
+    ENDS_WITH_SESSION: ClassVar[bool] = True
     SUFFIX: ClassVar[str] = PROCESSES_SUFFIX
     LABEL: ClassVar[str] = PROCESSES_LABEL
     RECORD: ClassVar[str] = "process record"
@@ -418,6 +435,18 @@ class ProcessRecord:
     # that did not say it would, and the time of the last line it wrote
     beat: float | None = None
     last_line: float = 0.0
+    # Whether the watcher said it touches the record as it looks (see
+    # TOUCH_EVERY of procwatch), and the time of the file the record was
+    # read from: when it last looked, then, to the second. None for a
+    # record not read from a file
+    touches: bool = False
+    looked: float | None = None
+    # Of its sidecar, as its line in the record says (see TracedSession):
+    # when it ended by itself before its session did, and how, or that
+    # docker could not say, and when the end of its session ended it
+    ended_early: float | None = None
+    how_ended: str = ""
+    ended_with_session: float | None = None
     # The runtime's name when the launcher wrote the record from outside
     # the session, with memory and CPU use (see host_health.py). Empty
     # for a watcher's record.
@@ -498,6 +527,12 @@ class ProcessRecord:
             beat = said.get("beat")
             if isinstance(beat, (int, float)) and not isinstance(beat, bool):
                 self.beat = float(beat) if beat > 0 else None
+            touched = said.get("touched")
+            self.touches = (
+                isinstance(touched, (int, float))
+                and not isinstance(touched, bool)
+                and touched > 0
+            )
             self.outside = str(said.get("outside", ""))
             if self.watched_from is None:
                 self.watched_from = when
@@ -635,18 +670,59 @@ class ProcessRecord:
                 return held[first:last]
         return []
 
+    def sidecar_ended(self, session: TracedSession) -> None:
+        """Take what the line of the record says of how the sidecar that
+        wrote the record ended, see TracedSession."""
+        self.ended_early = session.ended_early
+        self.how_ended = session.how_ended
+        self.ended_with_session = session.ended_with_session
+
+    @property
+    def heard(self) -> float:
+        """When its watcher was last heard of: its last line, or the last
+        look the time of its record tells of, of one that touches it."""
+        if self.touches and self.looked is not None:
+            return max(self.last_line, self.looked - COPIED_TO_THE_SECOND)
+        return self.last_line
+
+    @property
+    def covered_until(self) -> float:
+        """Until when the record can tell what ran, as far as is known:
+        when its watcher was last heard of, of one whose looks touch it,
+        and of one whose sidecar docker could not say had run to the end
+        (see how_ended), and not past when that ended before its session
+        did. Of a record that tells none of these, see silent_from."""
+        not_known = bool(self.how_ended) and self.ended_early is None
+        touched = self.touches and self.looked is not None
+        until = self.heard if touched or not_known else math.inf
+        return min(until, math.inf if self.ended_early is None else self.ended_early)
+
     def silent_from(self, until: float) -> float | None:
-        """When its watcher last said anything, if that was longer
-        before a time than it ever goes without a word: the watcher had
-        ended by then, or hung, and what ran after it is not in the
-        record. None for one that said something to the last, and for
-        one that never said how often it would. Asked of the time its
-        session ended, a record with nothing in it past a point reads
-        as a session that ran nothing."""
-        if not self.beat or self.watched_from is None or not math.isfinite(until):
+        """When its watcher was last heard of, if what ran from then to a
+        time is missing from the record: its sidecar ended before its
+        session did, as docker said, or its watcher stopped looking before
+        the end of its session ended it, by the time of the record each
+        look touches (see LOOKED_WITHIN). Of a record that can tell
+        neither, when it said nothing for longer than it ever goes without
+        a word. None for one heard of to the last, or that never said how
+        often it would be. Asked of the time its session ended, a record
+        with nothing in it past a point reads as a session that ran
+        nothing."""
+        if self.watched_from is None:
             return None
-        silent = until > self.last_line + self.beat * SILENT_BEATS
-        return self.last_line if silent else None
+        if self.ended_early is not None:
+            return min(self.heard, self.ended_early)
+        ended = self.ended_with_session
+        if self.touches and self.looked is not None and ended is not None:
+            return self.heard if ended - self.heard > LOOKED_WITHIN else None
+        return self.heard if self._beats_missed(until) else None
+
+    def _beats_missed(self, until: float) -> bool:
+        """Whether its watcher was not heard of for longer before a time
+        than it ever goes without a word, see SILENT_BEATS."""
+        if not self.beat or not math.isfinite(until):
+            return False
+        return until > self.heard + self.beat * SILENT_BEATS
 
     def noted_processes(
         self, start: float, end: float, within: float = 0.0
@@ -655,31 +731,35 @@ class ProcessRecord:
         many seconds of them. None when the record cannot tell: the
         launcher wrote it from outside the session, or its watcher was
         not up yet at the first of them, had stopped noting processes by
-        the second, or could not write some of them in between."""
+        the second, or could not write some of them in between. And past
+        what the record covers (see covered_until), or after its watcher
+        went silent."""
         if not self.processes_known or self.watched_from is None:
             return None
         if start < max(self.watched_from, self.monitored_from or 0.0):
             return None
         if self.full_at is not None and end > self.full_at:
             return None
+        if end + within > self.covered_until or self._beats_missed(end):
+            return None
         # The gaps come in the order of their times: the first that ends
         # from the start on is the one that may be in between
         at = bisect.bisect_left(self.unwritten, start - within, key=_until)
         if at < len(self.unwritten) and self.unwritten[at].since <= end + within:
-            return None
-        if self.silent_from(end) is not None:
             return None
         first = bisect.bisect_left(self._noted_at, start - within)
         return first < len(self._noted_at) and self._noted_at[first] <= end + within
 
 
 def read_record(path: Path) -> ProcessRecord:
-    """What a record file says ran. Raises OSError when it cannot be
+    """What a record file says ran, with the time of the file: docker cp
+    keeps it, see ProcessRecord.looked. Raises OSError when it cannot be
     read."""
     record = ProcessRecord()
     with open(path, encoding="utf-8", errors="replace") as file:
         for line in file:
             record.take(line)
+        record.looked = os.fstat(file.fileno()).st_mtime
     return record
 
 
@@ -695,11 +775,13 @@ def shown_lineage(lineage: list[Process]) -> str:
 
 
 def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:
-    """The record of a session's processes, none when it has none or it
-    is no longer kept."""
+    """The record of a session's processes, with how the sidecar that
+    wrote it ended, none when it has none or it is no longer kept."""
     if not session.processes:
         return None
     try:
-        return read_record(Path(host.process_records_dir, session.processes))
+        record = read_record(Path(host.process_records_dir, session.processes))
     except OSError:
         return None
+    record.sidecar_ended(session)
+    return record

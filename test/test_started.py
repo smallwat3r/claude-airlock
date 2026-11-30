@@ -343,3 +343,48 @@ class LaunchTest(LauncherTest):
         rows, events = noted_events(self.host, 0, time.time() + 0.001)
         assert rows == []
         assert [found.details for found in events] == [said.details]
+
+    def test_the_end_of_a_session_names_the_transcripts_written_first_first(self):
+        mine = self.transcripts / "3fa9c0de-0000-4000-8000-000000000000.jsonl"
+        line = json.dumps(prompts_at(time.time())[0])
+        result = self.launch(
+            session=f"mkdir -p '{self.transcripts}'; echo '{line}' >> '{mine}'"
+        )
+        assert result.status == 0, result.stderr
+        _, end = self.noted()
+        top = self.home / ".claude" / "projects"
+        assert end["transcripts"] == [str(mine.relative_to(top))]
+        assert end["written"] == 1
+        [stay] = started.noted_stays(self.host)
+        assert stay.container == "claude-proj"
+        assert stay.over is not None
+        assert (stay.written, stay.many) == ((str(mine.relative_to(top)),), 1)
+
+    def test_what_an_end_names_is_none_of_a_session_not_over_or_noted_before(self):
+        start = started.Start.of(
+            settings.Settings(), runtime.DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        record = started.start_record(self.host)
+        # Over by a launcher of before ends were noted with what was written
+        started.note_start(self.host, "claude-old", start)
+        record.add(str(self.project), "claude-old", did=started.ENDED)
+        started.note_start(self.host, "claude-proj", start)
+        old, running = started.noted_stays(self.host)
+        assert (old.over is not None, old.written) == (True, None)
+        assert (running.over, running.written) == (None, None)
+        started.note_end(self.host, "claude-proj", ["a/x.jsonl", "a/\x1by.jsonl"], 7)
+        _, ended = started.noted_stays(self.host)
+        assert (ended.written, ended.many) == (("a/x.jsonl", "a/y.jsonl"), 7)
+
+    def test_an_end_that_cannot_be_noted_is_said_and_holds_up_nothing(self, capsys):
+        start = started.Start.of(
+            settings.Settings(), runtime.DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        started.note_start(self.host, "claude-proj", start)
+        record = self.state / "session-starts.jsonl"
+        record.chmod(0o400)
+        self.cleanup.callback(record.chmod, 0o600)
+        started.note_end(self.host, "claude-proj", ["a/x.jsonl"], 1)
+        said = capsys.readouterr().err
+        assert "the end of the session in claude-proj could not be noted" in said
+        assert "a plain --trace may show another session than this one" in said

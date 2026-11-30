@@ -16,7 +16,7 @@ from ..events import Event, Who, Wrong, clean, flat, holds_unseen
 from ..recording.procwatch import Secrets
 from ..recording.secrets import said
 from ..sandbox.plugins import plugin_server, skill_plugin
-from .brief import clip, lines_out, output_shown, shortened
+from .brief import PREVIEW_WIDTH, clip, lines_out, output_shown, shortened
 from .entries import (
     MOST_LISTED,
     block_text,
@@ -75,6 +75,19 @@ SERVER_CALLS = frozenset({"server_tool_use", "mcp_tool_use"})
 SERVER_SIDE = "ran on Anthropic's side"
 # What a call without arguments is told by: it is a call all the same
 NO_ARGUMENTS = "(no arguments)"
+# What a call of each of Claude Code's tools that write a file whole puts
+# there, by the argument it is given in, and what its lines are shown as
+PUT_IN = {"Write": ("content", "content"), "NotebookEdit": ("new_source", "source")}
+# The tools of Claude Code's whose call is described by the file it is
+# on, each with the arguments told with it, as Claude Code 2.1.326 names
+# them: the two sides of an Edit, what is put in a file. A call of any
+# other tool is described by every argument it has, one that names a file
+# too: described by that, the others would go untold.
+DESCRIBED_BY_FILE = {
+    "Read": (),
+    "Edit": ("old_string", "new_string"),
+    **{tool: (key,) for tool, (key, _) in PUT_IN.items()},
+}
 # Of those, the tools that run code there, in a container that is not the
 # sandbox: what the code reaches is out of the launcher's sight
 CODE_RUNNERS = frozenset(
@@ -382,17 +395,19 @@ def _file_details(
 ) -> list[str]:
     """A call on a file: which one, flagged when it is written outside the
     project (from the directory the session was in, cwd, see outside),
-    and what an Edit changes or a Write puts there. Not what an Edit
-    changes unless diffed, see call_details."""
+    and what an Edit changes or a Write or a NotebookEdit puts there
+    (see PUT_IN). Not what an Edit changes unless diffed, see
+    call_details."""
     about = "file: " + flat(path)
     changes: list[str] = []
     if name == "Edit" and diffed:
         diff = edit_diff(tool_input, verbose)
         changes = ["diff: " + line for line in clip(diff, verbose)]
-    elif name == "Write":
-        content = clean(tool_input.get("content", "")).splitlines()
+    elif name in PUT_IN and PUT_IN[name][0] in tool_input:
+        key, shown = PUT_IN[name]
+        content = clean(tool_input[key]).splitlines()
         about += f" ({len(content)} lines)"
-        changes = ["content: " + line for line in clip(content, verbose)]
+        changes = [f"{shown}: {line}" for line in clip(content, verbose)]
     if name in FILE_TOOLS:
         about += outside_flag(path, project_dir, cwd)
     return [about, *changes]
@@ -439,13 +454,46 @@ def call_details(
     cwd as the entry of the call names it, none when that is not known.
     Without diffed, not those of what an Edit changes: comparing its
     sides is what takes time here, and is not done for lines that no one
-    is shown."""
+    is shown.
+
+    A call described in a way of its own (a command, a file) is so by
+    some of its arguments, see _described. Every other one it has comes
+    after, as it is with verbose, and else how many there are and their
+    names: a tool takes more than it is described by (a command left to
+    run in the background, a machine to run on), and a call is the
+    model's to make with any argument."""
+    details = _described(name, tool_input, cwd, project_dir, verbose, diffed)
+    untold = _untold(name, tool_input)
+    if not untold:
+        return details
+    if verbose:
+        return details + [
+            line
+            for key in untold
+            for line in _argument_lines(flat(key), clean(tool_input[key]))
+        ]
+    return [*details, _untold_said(untold)]
+
+
+def _described(
+    name: str,
+    tool_input: dict,
+    cwd: object,
+    project_dir: str,
+    verbose: bool,
+    diffed: bool,
+) -> list[str]:
+    """The lines that describe a tool call in a way of its own where the
+    tool has one, see call_details: a command, the list of what claude
+    set out to do, a call on a file of one of the tools that work on one
+    (see DESCRIBED_BY_FILE), the questions claude asks. Any other by its
+    arguments as they are."""
     path = file_path(tool_input)
     if name == "Bash":
         return _bash_details(tool_input, cwd, project_dir, verbose)
     if name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
         return _todo_details(tool_input["todos"], verbose)
-    if path is not None:
+    if name in DESCRIBED_BY_FILE and path is not None:
         within = working_dir(cwd)
         return _file_details(
             name, path, tool_input, within, project_dir, verbose, diffed
@@ -457,20 +505,37 @@ def call_details(
 
 
 def _told_keys(name: str, tool_input: dict) -> set[str] | None:
-    """The arguments of a call that call_details tells of with all they
+    """The arguments of a call that _described tells of with all they
     hold, none when it tells of every one: a call it has a way of its
     own to describe is described by some of them."""
     if name == "Bash":
         return {"command", "description"}
     if name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
         return {"todos"}
-    if file_path(tool_input) is not None:
+    if name in DESCRIBED_BY_FILE and file_path(tool_input) is not None:
         named = "file_path" if tool_input.get("file_path") else "notebook_path"
-        held = {"Edit": {"old_string", "new_string"}, "Write": {"content"}}
-        return {named, *held.get(name, ())}
+        return {named, *DESCRIBED_BY_FILE[name]}
     if name == "AskUserQuestion" and isinstance(tool_input.get("questions"), list):
         return {"questions"}
     return None
+
+
+def _untold(name: str, tool_input: dict) -> list[str]:
+    """The arguments of a call that _described does not tell of, in their
+    order, see _told_keys."""
+    told = _told_keys(name, tool_input)
+    return [] if told is None else [key for key in tool_input if key not in told]
+
+
+def _untold_said(keys: list[str]) -> str:
+    """The line that says how many arguments a call has besides those it
+    is described by, and their names: the first of them, each on one
+    line and the whole no longer than a preview, as the model named
+    them."""
+    count = f"{len(keys)} more argument{'' if len(keys) == 1 else 's'}"
+    named = [flat(key)[:PREVIEW_WIDTH] for key in keys[:MOST_LISTED]]
+    names = ", ".join(named) + (", ..." if len(keys) > len(named) else "")
+    return f"... {count} ({shortened(names)}), see --verbose"
 
 
 def call_whole(
@@ -486,22 +551,19 @@ def call_parts(
     name: str, tool_input: dict, project_dir: str, apart: Collection[str] = ()
 ) -> tuple[list[str], list[str]]:
     """The lines of a call with all it would be made with, for what is
-    asked before it is, in two parts: as call_details describes it in
-    full, and every argument that does not tell of, as it is. The call
-    of a tool with a file among its arguments is otherwise described by
-    the file alone, and what is allowed is all of it. Said too when an
-    argument holds characters that are not shown, which would be written
-    or run with the rest. Without the arguments shown apart, a plan as a
-    reply, which are still looked at for those characters."""
+    asked before it is, in two parts: as _described tells of it in full,
+    and every argument that does not tell of, as it is: what is allowed
+    is all of it. Said too when an argument holds characters that are
+    not shown, which would be written or run with the rest. Without the
+    arguments shown apart, a plan as a reply, which are still looked at
+    for those characters."""
     shown = {key: value for key, value in tool_input.items() if key not in apart}
-    told = _told_keys(name, shown)
     # Asked before it runs, of no entry that says where the session is:
     # a path that is not absolute is taken from the project
-    details = call_details(name, shown, None, project_dir, True)
+    details = _described(name, shown, None, project_dir, True, True)
     rest: list[str] = []
-    for key, value in shown.items():
-        if told is not None and key not in told:
-            rest += _argument_lines(flat(key), clean(value))
+    for key in _untold(name, shown):
+        rest += _argument_lines(flat(key), clean(shown[key]))
     unseen = [flat(key) for key, value in tool_input.items() if holds_unseen(value)]
     if unseen:
         rest.append(f"{UNSEEN_FLAG} in {', '.join(unseen)}")

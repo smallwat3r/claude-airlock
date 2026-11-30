@@ -7,13 +7,18 @@ import hashlib
 import os
 import re
 import subprocess
-from collections.abc import Iterable, Sequence
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 from enum import Enum
 from typing import IO, Any
 
 from .errors import Fatal
 from .events import flat
+from .files import json_object
 from .notice import warn
 
 NOT_FOUND = "docker was not found on PATH"
@@ -124,6 +129,216 @@ def docker_popen(*args: str, **options: Any) -> subprocess.Popen:
     return subprocess.Popen(["docker", *args], **options)
 
 
+# How long a follow that ended before it was closed is waited after before
+# it is started again, see Follow: what came meanwhile is read then, from
+# the time of its last line. Twice as long after each one that did not come
+# up, no longer than FOLLOW_AGAIN_MOST
+FOLLOW_AGAIN_AFTER = 5.0
+FOLLOW_AGAIN_MOST = 60.0
+# A follow that ran for so long came up, as did one that gave a line or
+# ended well: what it read is not to be read again
+FOLLOW_UP_FOR = 5.0
+# How long a follow is given to end once it is told to, and once killed
+FOLLOW_ENDS_IN = 2.0
+
+
+def end_process(process: subprocess.Popen) -> None:
+    """End a process, killed when it does not end when it is told to."""
+    with suppress(OSError):
+        process.terminate()
+    try:
+        process.wait(FOLLOW_ENDS_IN)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(FOLLOW_ENDS_IN)
+
+
+class Follow:
+    """A docker command that follows what docker says for as long as a
+    session runs (docker events, docker logs --follow), each line given to
+    take as it comes, in the thread that runs it, see run.
+
+    In a session of its own: Ctrl-C at the terminal is a SIGINT to the
+    launcher's whole process group, which is how a chat interrupts a turn
+    (see chat/pipe.py), and must not end what listens to the session as
+    well. One that ends before it is closed all the same (killed, its
+    daemon restarted, the container it follows replaced by another of the
+    name) is started again a while later, from just after the time of the
+    last line it gave: docker gives what it still holds from then on.
+    Once it is closed, what the last follow may not have read is read
+    once more, up to then: lost says from when nothing was read when that
+    fails, and why."""
+
+    def __init__(
+        self,
+        command: Callable[[str, str], list[str]],
+        take: Callable[[str], int | None],
+        since: int | None = None,
+        stderr: int = subprocess.DEVNULL,
+    ) -> None:
+        """command gives the arguments of docker for the time to read
+        from and the time to read up to, as --since and --until take them:
+        none to read from now, none to follow. take is given each line,
+        and gives its time, in nanoseconds since the epoch, none when it
+        has none. since is when to read from first, now when none."""
+        self._command = command
+        self._take = take
+        self._stderr = stderr
+        # From just after the time of the last line, else from when the
+        # first follow began, as docker's clock has it
+        self._since = since
+        self._process: subprocess.Popen | None = None
+        # How many follows were started, and of the last: when it began,
+        # and whether it gave a line
+        self._follows = 0
+        self._began = 0.0
+        self._came = False
+        # Held to start a follow and to close: none is started once it is
+        # closed, nobody would end it
+        self._starting = threading.Lock()
+        self._closed = threading.Event()
+        # Set while no follow's lines are being read
+        self._idle = threading.Event()
+        self._idle.set()
+        # Until when what docker said was read, by the launcher's clock:
+        # the end of the last follow that came up
+        self._read_until = time.time()
+        # Why the first follow could not be started, empty when it was
+        self.unstarted = ""
+        # From when what docker said could not be read, and why, once it
+        # is closed. None when all of it was
+        self.lost: tuple[float, str] | None = None
+
+    @property
+    def _up(self) -> bool:
+        """Whether the follow that runs or ran last came up: it gave a
+        line, or ran for FOLLOW_UP_FOR."""
+        return self._came or time.monotonic() - self._began >= FOLLOW_UP_FOR
+
+    def begin(self) -> bool:
+        """Start the first follow, for run to read: before a session
+        starts, so as to miss nothing of it. Whether it could be."""
+        return self._start() is not None
+
+    def run(self) -> None:
+        """Follow until closed, from the follow begin started or a first
+        of its own, starting again one that ends before: after
+        FOLLOW_AGAIN_AFTER, twice that after each one that did not come
+        up. Returns once it is closed, or docker cannot be started."""
+        wait = FOLLOW_AGAIN_AFTER
+        process = self._process or self._start()
+        while process is not None:
+            try:
+                self._read(process)
+            finally:
+                self._idle.set()
+            if self._closed.is_set():
+                return
+            if self._up or process.returncode == 0:
+                self._read_until = time.time()
+                wait = FOLLOW_AGAIN_AFTER
+            else:
+                wait = min(wait * 2, FOLLOW_AGAIN_MOST)
+            if self._closed.wait(wait):
+                return
+            process = self._start()
+
+    def close(self, grace: float = 0.0) -> None:
+        """Stop following. A follow that is running is given grace seconds
+        to read what docker said last, then ended: the first, or one that
+        came up, read all there was. Otherwise what docker said from just
+        after the last line up to now is read once more: of a follow that
+        ended before, whatever came since, of one started again that may
+        not have read it yet, what came before. lost says what could not
+        be."""
+        process = self._process
+        if grace and process is not None and process.poll() is None:
+            time.sleep(grace)
+        with self._starting:
+            self._closed.set()
+            process = self._process
+        if process is None:
+            return
+        # Judged before it is ended, which can take a while
+        read_all = process.poll() is None and (self._up or self._follows == 1)
+        if process.poll() is None:
+            end_process(process)
+        # What the follow left to read is read first
+        self._idle.wait(FOLLOW_AGAIN_MOST)
+        if not read_all:
+            self._read_up_to_now()
+
+    def _start(self) -> subprocess.Popen | None:
+        """Start a follow, none once closed or when docker cannot be."""
+        with self._starting:
+            if self._closed.is_set():
+                return None
+            began = time.time_ns()
+            since = "" if self._since is None else nanoseconds_arg(self._since)
+            try:
+                process = self._popen(self._command(since, ""))
+            except OSError as problem:
+                if self._since is None:
+                    self.unstarted = problem.strerror or str(problem)
+                return None
+            if self._since is None:
+                self._since = began
+            self._process = process
+            self._follows += 1
+            self._began, self._came = time.monotonic(), False
+            self._idle.clear()
+            return process
+
+    def _popen(self, args: list[str]) -> subprocess.Popen:
+        """Start docker as a follow is, see Follow."""
+        return docker_popen(
+            *args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+
+    def _read(self, process: subprocess.Popen) -> None:
+        """Take the lines of a follow until it ends."""
+        with process:
+            for line in process.stdout or ():
+                self._came = True
+                when = self._take(line)
+                if when is not None:
+                    self._since = when + 1
+
+    def _read_up_to_now(self) -> None:
+        """Read what docker said from just after the last line up to now,
+        once, see close. lost says from when nothing was read when that
+        cannot be done, and why."""
+        if self._since is None:
+            return
+        until = nanoseconds_arg(time.time_ns())
+        try:
+            process = self._popen(self._command(nanoseconds_arg(self._since), until))
+        except OSError as problem:
+            self.lost = (self._read_until, problem.strerror or str(problem))
+            return
+        try:
+            said, _ = process.communicate(timeout=DOCKER_SECONDS)
+        except subprocess.TimeoutExpired:
+            end_process(process)
+            why = f"docker did not answer within {DOCKER_SECONDS:.0f} seconds"
+            self.lost = (self._read_until, why)
+            return
+        if process.returncode != 0:
+            why = f"docker ended with status {process.returncode}"
+            self.lost = (self._read_until, why)
+            return
+        for line in (said or "").splitlines(keepends=True):
+            self._take(line)
+
+
 def exec_args(container: str, command: str, *, stdin: bool = False) -> list[str]:
     """The arguments of docker that run a bash command in a container,
     given the launcher's stdin when told."""
@@ -157,6 +372,112 @@ def container_running(name: str) -> bool:
     """Whether a container of that name is there and running."""
     state = docker_output("container", "inspect", "--format={{.State.Running}}", name)
     return state.strip() == "true"
+
+
+# A time as docker writes it (RFC 3339, to the nanosecond, in UTC as a rule)
+_DOCKER_TIME = re.compile(
+    r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)"
+)
+_NANOSECONDS = 10**9
+
+
+def docker_nanoseconds(said: object) -> int | None:
+    """A time as docker writes it, as nanoseconds since the epoch, all of
+    them: a float has not the room. None for anything else, and for one at
+    or before the epoch, which is how docker says that something has not
+    happened (0001-01-01T00:00:00Z, of a container that never ended)."""
+    found = _DOCKER_TIME.fullmatch(said.strip()) if isinstance(said, str) else None
+    if found is None:
+        return None
+    year, month, day, hour, minute, second = (int(part) for part in found.groups()[:6])
+    zone = found[8]
+    if zone == "Z":
+        offset = UTC
+    else:
+        sign = -1 if zone[0] == "-" else 1
+        hours, minutes = int(zone[1:3]), int(zone[4:6])
+        offset = timezone(sign * timedelta(hours=hours, minutes=minutes))
+    try:
+        when = datetime(year, month, day, hour, minute, second, tzinfo=offset)
+        seconds = int(when.timestamp())
+    except (ValueError, OverflowError):
+        return None
+    nanoseconds = seconds * _NANOSECONDS + int((found[7] or "").ljust(9, "0"))
+    return nanoseconds if nanoseconds > 0 else None
+
+
+def docker_time(said: object) -> float | None:
+    """A time as docker writes it, as seconds since the epoch, see
+    docker_nanoseconds."""
+    nanoseconds = docker_nanoseconds(said)
+    return None if nanoseconds is None else nanoseconds / _NANOSECONDS
+
+
+# The signals a status past 128 tells of, by their numbers on Linux, where
+# containers run: those of the launcher's own system can differ (macOS)
+_LINUX_SIGNALS = {
+    1: "SIGHUP",
+    2: "SIGINT",
+    6: "SIGABRT",
+    7: "SIGBUS",
+    9: "SIGKILL",
+    11: "SIGSEGV",
+    13: "SIGPIPE",
+    15: "SIGTERM",
+}
+
+
+def nanoseconds_arg(nanoseconds: int) -> str:
+    """A time as --since and --until take it, to the nanosecond."""
+    return f"{nanoseconds // _NANOSECONDS}.{nanoseconds % _NANOSECONDS:09d}"
+
+
+@dataclass(frozen=True)
+class ContainerState:
+    """How a container is, as docker says: whether it runs, and of one that
+    ended, its status, whether it was ended for want of memory, what
+    docker says went wrong, and when it ended. That is None where docker
+    gave no time that holds up, as of one that never ran."""
+
+    running: bool
+    status: int
+    out_of_memory: bool
+    error: str
+    finished: float | None
+
+    @property
+    def how(self) -> str:
+        """How it ended, in a few words: its status, with the signal that
+        ended it, or that it ran out of memory, and what docker said."""
+        if self.out_of_memory:
+            how = "out of memory"
+        else:
+            how = f"status {self.status}"
+            ended_by = _LINUX_SIGNALS.get(self.status - 128)
+            how += f" ({ended_by})" if ended_by else ""
+        return f"{how}: {flat(self.error)[:100]}" if self.error else how
+
+
+def container_state(name: str) -> ContainerState | None:
+    """How a container is, see ContainerState. None when docker did not
+    answer (a daemon that is down, a container that is not there) or said
+    what does not hold up: not the same as one that runs."""
+    said = docker_answer("container", "inspect", "--format={{json .State}}", name)
+    state = json_object(said or "")
+    if state is None:
+        return None
+    running, status = state.get("Running"), state.get("ExitCode")
+    out_of_memory, error = state.get("OOMKilled"), state.get("Error", "")
+    if not (
+        isinstance(running, bool)
+        and isinstance(status, int)
+        and not isinstance(status, bool)
+        and isinstance(out_of_memory, bool)
+        and isinstance(error, str)
+    ):
+        return None
+    finished = docker_time(state.get("FinishedAt"))
+    return ContainerState(running, status, out_of_memory, error, finished)
 
 
 def remove_container(name: str) -> None:

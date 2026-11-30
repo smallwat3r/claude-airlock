@@ -301,7 +301,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/help` | Lists what can be typed |
 | `/model`, `/context`, `/usage`, `/compact`, `/clear`, your own commands and skills | Claude Code's commands that answer in text, as typed |
 | `/mode`, `/mode plan` | Shows the permission mode, or changes it (`default`, `acceptEdits`, `plan`) |
-| `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)) |
+| `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)). An ID that is the whole id of one and the start of another resumes none, and says which |
 | `/mcp` | The MCP servers of the session |
 | `/status`, `/statusline` | The status in full, see [The status](#the-status) |
 | `!make test` | Runs a command in the sandbox, claude is not told |

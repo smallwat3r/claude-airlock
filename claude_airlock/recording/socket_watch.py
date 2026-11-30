@@ -14,9 +14,10 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
 from ..background import wait_for
-from ..docker import docker_popen
+from ..docker import Follow, docker_nanoseconds
 from ..notice import warn
 from ..sandbox.networks import session_addresses
 from ..sandbox.socket_proxy import has_socket_proxy, socket_proxy_name
@@ -32,6 +33,9 @@ _PROXY_LINE = re.compile(
 )
 # The status of a call the proxy did not let through to the socket
 DENIED = 403
+# How long the log is given, once the session is over, to read its last
+# calls
+LAST_CALLS = 1.0
 
 
 def parse_proxy_call(line: str) -> tuple[str, str, str, int] | None:
@@ -56,23 +60,22 @@ def parse_proxy_call(line: str) -> tuple[str, str, str, int] | None:
 
 class SocketWatch:
     """Reads the socket proxy's log while a session runs and notes the
-    calls that came from one of the session's addresses."""
+    calls that came from one of the session's addresses. The log is
+    followed again from its last line when it ends before the watch is
+    closed (the proxy replaced by another launch, say), see Follow."""
 
     def __init__(self, host: Host, session: str, owner: str, proxy: str) -> None:
         self._uses = SessionUses(host, session, Door.DOCKER)
         self._owner = owner
         self._proxy = proxy
         self._stop = threading.Event()
+        # The session's addresses, once it has them
+        self._addresses: tuple[str, ...] = ()
         # From when the calls are read: the log is only followed once the
         # session has an address, a moment after it started
-        self._since = int(time.time())
-        self._log: subprocess.Popen | None = None
-        # Held to start following the log and to close the watch: the log
-        # is not followed once the watch is closed, nobody would end it
-        self._starting = threading.Lock()
-        self._closed = False
-        # Why the calls stopped being noted before the watch was closed,
-        # empty when they did not
+        since = int(time.time()) * 1_000_000_000
+        self._follow = Follow(self._logs, self._take, since, stderr=subprocess.STDOUT)
+        # Why the log could not be followed at all, empty when it could
         self._stopped = ""
         # Why a call could not be noted, the last of them, empty when
         # they all were
@@ -82,12 +85,8 @@ class SocketWatch:
 
     def close(self) -> None:
         self._stop.set()
-        # Give the last calls of the session the moment it takes to read them
-        self._thread.join(timeout=1.0)
-        with self._starting:
-            self._closed = True
-            if self._log and self._log.poll() is None:
-                self._log.terminate()
+        # Given the moment it takes to read the last calls of the session
+        self._follow.close(LAST_CALLS)
         self._thread.join()
         self._uses.close()
         if self._stopped:
@@ -95,77 +94,68 @@ class SocketWatch:
                 "the calls to the Docker socket were not all noted, the watch"
                 f" on its proxy ended before the session did: {self._stopped}"
             )
+        if self._follow.lost:
+            since, why = self._follow.lost
+            warn(
+                "the calls to the Docker socket were NOT ALL NOTED after"
+                f" {datetime.fromtimestamp(since):%H:%M:%S}: the log of its proxy"
+                f" ended before the session did and could not be read again ({why})"
+            )
         if self._unnoted:
             warn(
                 "the calls to the Docker socket were not all noted, the record"
                 f" of them could not be written: {self._unnoted}"
             )
 
-    def _follow(self) -> subprocess.Popen | None:
-        """Start following the proxy's log, none when that cannot be
-        done or the watch is closed. The proxy outlives the session, so
-        does a log that is followed and not ended."""
-        with self._starting:
-            if self._closed:
-                return None
-            try:
-                self._log = docker_popen(
-                    *("logs", "--follow", f"--since={self._since}", self._proxy),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    errors="replace",
-                )
-            except OSError:
-                return None
-            return self._log
+    def _logs(self, since: str, until: str) -> list[str]:
+        """The arguments of docker that read the proxy's log from a time,
+        each line with docker's time of it: up to another, or as it is
+        written."""
+        to = [f"--until={until}"] if until else ["--follow"]
+        return ["logs", *to, "--timestamps", f"--since={since}", self._proxy]
 
     def _watched(self) -> None:
-        """Watch, and keep why it ended when that was not for the watch
-        being closed: said then, see close."""
+        """Watch, and keep why the log could not be followed at all: said
+        when the watch is closed."""
         try:
-            self._stopped = self._watch()
+            # Its addresses are only known once the container is up. Any
+            # of them: it has one of IPv6 too where the daemon gives its
+            # networks those, and calls from whichever it likes
+            addresses = wait_for(lambda: session_addresses(self._owner), self._stop)
+            if not addresses:
+                return
+            self._addresses = addresses
+            self._follow.run()
+            if self._follow.unstarted:
+                why = self._follow.unstarted
+                self._stopped = f"the log of the proxy could not be followed: {why}"
         except Exception as error:  # noqa: BLE001
             self._stopped = repr(error)
 
-    def _watch(self) -> str:
-        """Note the calls of the session until the watch is closed.
-        Returns why it ended when that was for something else, nothing
-        when it was closed."""
-        # Its addresses are only known once the container is up. Any of
-        # them: it has one of IPv6 too where the daemon gives its networks
-        # those, and calls from whichever it likes
-        addresses = wait_for(lambda: session_addresses(self._owner), self._stop)
-        if not addresses:
-            return ""
-        log = self._follow()
-        if log is None:
-            return self._ended_by("the log of the proxy could not be followed")
-        with log:
-            for line in log.stdout or ():
-                call = parse_proxy_call(line)
-                if call is None or call[0] not in addresses:
-                    continue
-                _, method, path, status = call
-                try:
-                    # A call that was denied costs a session nothing, and
-                    # is kept apart from those it was let make
-                    self._uses.note(
-                        method,
-                        refused=status == DENIED,
-                        method=method,
-                        path=path,
-                        status=status,
-                    )
-                except OSError as problem:
-                    # A full disk or the like. The call was already
-                    # answered, all that is left is to say so, see close
-                    self._unnoted = str(problem)
-        return self._ended_by("the log of the proxy ended")
-
-    def _ended_by(self, reason: str) -> str:
-        """The reason the watch ended, nothing when it was closed."""
-        return "" if self._stop.is_set() else reason
+    def _take(self, line: str) -> int | None:
+        """Note a line of the log that is a call of the session's, and
+        give its time as docker wrote it, see Follow."""
+        stamp, _, said = line.partition(" ")
+        when = docker_nanoseconds(stamp)
+        call = parse_proxy_call(line if when is None else said)
+        if call is None or call[0] not in self._addresses:
+            return when
+        _, method, path, status = call
+        try:
+            # A call that was denied costs a session nothing, and is kept
+            # apart from those it was let make
+            self._uses.note(
+                method,
+                refused=status == DENIED,
+                method=method,
+                path=path,
+                status=status,
+            )
+        except OSError as problem:
+            # A full disk or the like. The call was already answered, all
+            # that is left is to say so, see close
+            self._unnoted = str(problem)
+        return when
 
 
 @contextmanager

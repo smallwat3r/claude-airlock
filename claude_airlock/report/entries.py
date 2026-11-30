@@ -9,6 +9,7 @@ a count is one a session could reach, a list and a text are bounded."""
 from __future__ import annotations
 
 import functools
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -22,7 +23,7 @@ from ..files import (
     line_read,
     open_plain,
 )
-from ..projects import transcript_dirs, transcript_files
+from ..projects import listed_transcripts, transcript_dirs
 from ..recording.recorder import copy_rank
 from ..settings import Host
 
@@ -55,6 +56,16 @@ MOST_HELD = 2 << 30
 NOT_ALL_HELD = "(the rest of the transcript was not read, it holds too much to keep)"
 # Of a session id, as much as names it in a line
 SHORT_ID = 8
+# A session id as Claude Code makes them, which names its session alone
+_WHOLE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# Of the directories of transcripts that could not be listed, as many as
+# are said when none of them could be
+MOST_UNLISTED_SAID = 5
+# Of the session ids a name clashes with, as many as are said, and as much
+# of an id as is shown where it is to be told apart from others, see
+# name_clash and ids_apart: a session can name its files as it likes
+MOST_CLASHING = 3
+ID_SHOWN = 40
 # Where a prompt came from, as Claude Code names it in its origin: the
 # user's own typing, and what Claude Code made itself, a task that ended
 # or fired on its schedule, what the agent that started a subagent tells
@@ -76,21 +87,87 @@ FROM_CLAUDE_CODE = frozenset(
 
 def session_files(host: Host) -> list[Path]:
     """The project's transcripts, the latest session first, see
-    copy_rank."""
+    copy_rank. Fatal for none, saying so of a directory of them that
+    could not be listed: a session can close one to the launcher, or put
+    a link in its place, and what is in it is not none."""
     ranked = functools.partial(copy_rank, host)
-    files = sorted(transcript_files(host), key=ranked, reverse=True)
+    listed = listed_transcripts(host)
+    files = sorted(listed.transcripts, key=ranked, reverse=True)
     if not files:
         looked = ", ".join(map(str, transcript_dirs(host)))
+        unlisted = [
+            f"{flat(str(path))}, {why.value}"
+            for path, why in list(listed.unlisted.items())[:MOST_UNLISTED_SAID]
+        ]
+        if unlisted:
+            raise Fatal(
+                "no session of this project could be listed, its transcripts"
+                f" CANNOT BE READ: {'; '.join(unlisted)}"
+            )
         raise Fatal(f"no session recorded for this project (looked in {looked})")
     return files
 
 
 def sessions_named(files: list[Path], name: str) -> list[Path]:
-    """The transcripts whose session id starts with name, or the one
-    whose id it is: a session can leave a transcript whose name starts
-    with its own, and could then no longer be named."""
-    whole = [path for path in files if path.stem == name]
-    return whole or [path for path in files if path.stem.startswith(name)]
+    """The transcripts whose session id starts with name. A whole id as
+    Claude Code makes them names its session alone: a session can leave
+    a transcript whose name starts with its own, which could then no
+    longer be named. Any other name names every one it is the start of,
+    also where it is the whole name of one, for the caller to refuse: a
+    session can leave a transcript named as the start of another's id,
+    which is what the list and the digest name a session by, to be taken
+    for that one."""
+    if _WHOLE_ID.fullmatch(name):
+        whole = [path for path in files if path.stem == name]
+        if whole:
+            return whole
+    return [path for path in files if path.stem.startswith(name)]
+
+
+def name_clash(found: list[Path], name: str) -> str:
+    """What is said of a name that is the whole id of one session and the
+    start of another's, of the transcripts it names (found, see
+    sessions_named), empty for one that is not: which they are, the first
+    so many, and how to name one. A session can leave a transcript named
+    as the start of another's id, as the list and the digest name a
+    session, to be taken for that one."""
+    ids = list(dict.fromkeys(path.stem for path in found))
+    if name not in ids or len(ids) < 2:
+        return ""
+    shown = ", ".join(flat(one)[:ID_SHOWN] for one in ids[:MOST_CLASHING])
+    more = f", and {len(ids) - MOST_CLASHING} more" if len(ids) > MOST_CLASHING else ""
+    return (
+        f"{flat(name)[:ID_SHOWN]} is the id of one session and the start of"
+        f" another ({shown}{more}): name the one meant by more of its id, see"
+        " claude-airlock --trace list"
+    )
+
+
+def ids_apart(files: list[Path]) -> dict[Path, str]:
+    """As much of the session id of each transcript as tells it apart
+    from those of the others, for a list of them: the first SHORT_ID
+    characters, or more where another starts the same, up to ID_SHOWN. A
+    session can name a transcript as the start of another's id, the two
+    are then shown as far as they differ, the shorter whole. By their ids
+    in order, each next to those it is most like."""
+    ids = sorted({path.stem for path in files})
+    needed: dict[str, int] = {}
+    for at, one in enumerate(ids):
+        alike = [
+            _common(one, other) for other in (ids[at - 1 : at] + ids[at + 1 : at + 2])
+        ]
+        needed[one] = min(max([SHORT_ID - 1, *alike]) + 1, len(one), ID_SHOWN)
+    return {path: flat(path.stem[: needed[path.stem]]) for path in files}
+
+
+def _common(one: str, other: str) -> int:
+    """How long the start the two have in common is."""
+    length = 0
+    for mine, theirs in zip(one, other, strict=False):
+        if mine != theirs:
+            break
+        length += 1
+    return length
 
 
 def short_id(path: Path) -> str:
@@ -307,17 +384,56 @@ def origin_of(given: dict) -> Origin:
     return Origin(kept(kind), kept(sender))
 
 
+# What Claude Code writes in the user's name when a turn was stopped, each
+# as a text of its own, as Claude Code 2.1.326 has them: the user stopped
+# it (Esc), while a tool ran or not, or the session or what ran it ended,
+# which no one asked for. None of them is something the user asked.
+INTERRUPTED_BY_USER = frozenset(
+    {"[Request interrupted by user]", "[Request interrupted by user for tool use]"}
+)
+INTERRUPTS = INTERRUPTED_BY_USER | {
+    (
+        "[Request interrupted: the session ended before this agent finished."
+        " Nobody asked it to stop.]"
+    ),
+    (
+        "[Request interrupted: the system running this conversation stopped"
+        " before this turn finished. Nobody asked to stop this turn.]"
+    ),
+}
+
+
+def is_compact_summary(entry: dict) -> bool:
+    """Whether an entry is the summary Claude Code puts before the model
+    of a conversation it compacted: in the user's name and without
+    isMeta, though the model wrote it, of all it had read."""
+    return entry.get("type") == "user" and bool(entry.get("isCompactSummary"))
+
+
 def is_prompt(entry: dict) -> bool:
     """Whether an entry is something the user asked. Not what Claude Code
-    puts in their name or made itself, not what came from outside the
-    session (see origin_of), and not what a subagent is asked, which is
-    in the call that started it."""
+    puts in their name or made itself, the summary of a compaction among
+    it, not what came from outside the session (see origin_of), and not
+    what a subagent is asked, which is in the call that started it. Of
+    its text blocks, not one that says a turn was stopped, see
+    interrupt_of."""
     return (
         entry.get("type") == "user"
         and not entry.get("isMeta")
         and not entry.get("isSidechain")
+        and not is_compact_summary(entry)
         and origin_of(entry).users
     )
+
+
+def interrupt_of(block: dict) -> str | None:
+    """What a text block of the user's side says of a turn that was
+    stopped, when it is one of INTERRUPTS, none for any other: one that
+    only starts as those do is a prompt like any."""
+    text = block.get("text")
+    if block.get("type") != "text" or not isinstance(text, str):
+        return None
+    return text if text in INTERRUPTS else None
 
 
 def is_told(entry: dict) -> bool:
@@ -371,12 +487,13 @@ def tool_results(entries: list[dict]) -> dict[str, tuple[dict, dict]]:
 
 
 def prompts(entries: list[dict]) -> list[str]:
+    """The text of each prompt the user gave, see is_prompt."""
     return [
         block.get("text", "")
         for entry in entries
         if is_prompt(entry)
         for block in content_blocks(entry)
-        if block.get("type") == "text"
+        if block.get("type") == "text" and interrupt_of(block) is None
     ]
 
 

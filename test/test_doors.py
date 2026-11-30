@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 from harness import LauncherTest, mounts_host_sockets, prompts_at
 
-from claude_airlock import errors, settings
+from claude_airlock import docker, errors, settings
 from claude_airlock.recording import doors, socket_watch, ssh_agent, started
 from claude_airlock.report import door_events, follow
 from claude_airlock.sandbox import networks, socket_proxy
@@ -477,6 +477,19 @@ class AgentDoorTest(LauncherTest):
         assert followed() == []
 
 
+# A docker that writes down the process group and the session it is in
+# when it follows the proxy's log, then waits to be ended. Asked anything
+# else, it says the address of a session
+GROUP_TELLING = f"""#!{sys.executable}
+import os, sys, time
+if sys.argv[1] == "logs":
+    with open(os.environ["FAKE_GROUP"], "a") as told:
+        told.write(f"{{os.getpgrp()}} {{os.getsid(0)}}\\n")
+    time.sleep(30)
+print("172.20.0.5")
+"""
+
+
 class SocketWatchTest(LauncherTest):
     @pytest.fixture(autouse=True)
     def docker_socket(self, sandbox: None, unix_socket: str) -> None:
@@ -512,14 +525,16 @@ class SocketWatchTest(LauncherTest):
             == "fd00::5"
         )
 
-    def watched(self, addresses: str = "172.20.0.5") -> list[dict]:
-        """The uses noted of a session whose proxy logged PROXY_LOG. Called
-        directly, the socket path is a constant of the socket_proxy module."""
+    def watched(self, addresses: str = "172.20.0.5", **env: str) -> list[dict]:
+        """The uses noted of a session whose proxy logged PROXY_LOG, with
+        the fake's environment. Called directly, the socket path is a
+        constant of the socket_proxy module."""
         host = self.host
         environment = {
             **self.fake_docker_env(),
             "FAKE_IP": addresses,
             "FAKE_PROXY_LOG": str(self.proxy_log),
+            **env,
         }
         with mock.patch.object(socket_proxy, "DOCKER_SOCK", self.docker_sock):  # noqa: SIM117
             with mock.patch.dict(os.environ, environment):
@@ -530,13 +545,70 @@ class SocketWatchTest(LauncherTest):
                     time.sleep(0.5)
         return doors.read_uses(host, 0, time.time() + 5)
 
-    def test_a_watch_that_ends_before_the_session_is_said(self, capsys):
-        # The fake's log ends at once, as that of a proxy that is gone:
-        # the calls made from then on are not noted
-        self.watched()
-        assert "ended before the session did: the log of the proxy ended" in (
-            capsys.readouterr().err
+    def later_calls(self) -> Path:
+        """What the proxy logged once the first follow of it ended: a call
+        of the session's, made after."""
+        later = self.work / "later.log"
+        first = PROXY_LOG.splitlines()[0]
+        later.write_text(first.replace("/json", "/later") + "\n")
+        return later
+
+    def test_a_log_that_ends_before_the_session_is_read_again(self, capsys):
+        # The fake's log ends at once, as that of a proxy that was replaced
+        # by another launch: what it logged since is read once the watch
+        # is closed, from just after the time of its last line
+        uses = self.watched(FAKE_PROXY_LOG_AGAIN=str(self.later_calls()))
+        paths = [use["path"].rpartition("/")[2] for use in uses]
+        assert paths == ["json", "create", "later"]
+        follow, again = (call for call in self.calls() if call[0] == "logs")
+        assert follow[1:3] == ["--follow", "--timestamps"]
+        assert again[1].startswith("--until=")
+        # The fake's lines are a second apart from 1800000000, the last of
+        # the four at 1800000003.000000001
+        assert again[3] == "--since=1800000003.000000002"
+        assert capsys.readouterr().err == ""
+
+    def test_a_log_that_ends_is_followed_again(self, monkeypatch, capsys):
+        monkeypatch.setattr(docker, "FOLLOW_AGAIN_AFTER", 0.1)
+        uses = self.watched(FAKE_PROXY_LOG_AGAIN=str(self.later_calls()))
+        # Once by the follow again, and not again after
+        assert [use["path"].rpartition("/")[2] for use in uses][-1:] == ["later"]
+        assert len(uses) == 3
+        follows = [call for call in self.calls() if call[:2] == ["logs", "--follow"]]
+        assert len(follows) >= 2
+        assert capsys.readouterr().err == ""
+
+    def test_a_log_that_cannot_be_read_again_is_said(self, capsys):
+        # The proxy is gone, and the daemon with it
+        uses = self.watched(
+            FAKE_PROXY_LOG_AGAIN=str(self.later_calls()), FAKE_FOLLOW_FAILS="1"
         )
+        assert len(uses) == 2
+        said = capsys.readouterr().err
+        assert "the calls to the Docker socket were NOT ALL NOTED after" in said
+        assert (
+            "the log of its proxy ended before the session did and could not be"
+            " read again (docker ended with status 1)"
+        ) in said
+
+    def test_the_log_is_out_of_reach_of_a_ctrl_c(self, monkeypatch):
+        # A Ctrl-C at the terminal is a SIGINT to the launcher's process
+        # group, how a chat interrupts a turn: what follows the log is in
+        # a session of its own, which it does not reach
+        told = self.work / "group"
+        monkeypatch.setenv("FAKE_GROUP", str(told))
+        (self.work / "bin" / "docker").write_text(GROUP_TELLING)
+        host = settings.Host(str(self.home), str(self.project), "", "")
+        watch = socket_watch.SocketWatch(host, "claude-proj", "claude-proj", "p")
+        try:
+            deadline = time.monotonic() + 10
+            while not told.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            group, session = map(int, told.read_text().split()[:2])
+            assert group != os.getpgrp()
+            assert session != os.getsid(0)
+        finally:
+            watch.close()
 
     def test_calls_that_cannot_be_noted_are_said(self, capsys):
         full = OSError(errno.ENOSPC, "No space left on device")
@@ -554,7 +626,7 @@ class SocketWatchTest(LauncherTest):
         ]
         # The one the proxy denied as refused, which is counted apart
         assert [use.get("refused") for use in uses] == [None, True]
-        (followed,) = (call for call in self.calls() if call[0] == "logs")
+        followed = next(call for call in self.calls() if call[0] == "logs")
         assert (followed[1], followed[-1]) == ("--follow", "claude-airlock-ps-proxy")
 
     def test_calls_from_any_address_of_the_session_are_noted(self):
@@ -593,7 +665,7 @@ class SocketWatchTest(LauncherTest):
         host = settings.Host(str(self.home), str(self.project), "", "")
         with (
             mock.patch.object(socket_watch, "session_addresses", slow_address),
-            mock.patch.object(socket_watch, "docker_popen") as followed,
+            mock.patch.object(docker, "docker_popen") as followed,
         ):
             watch = socket_watch.SocketWatch(host, "claude-proj", "claude-proj", "p")
             closing.set()

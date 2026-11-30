@@ -36,6 +36,8 @@ from .entries import (
     claude_of,
     content_blocks,
     entry_times,
+    interrupt_of,
+    is_compact_summary,
     is_prompt,
     is_told,
     kept,
@@ -63,6 +65,8 @@ from .told import (
     OF_THE_SYSTEM,
     Asides,
     attachment,
+    compact_summary_events,
+    interrupted_event,
     told_events,
     typed_while_working,
 )
@@ -616,10 +620,13 @@ class Walk:
     def _prompted(self, who: Who, entry: dict) -> list[Event]:
         """What an entry of the user's side says besides its blocks: the
         permission mode it was given in, and a prompt the user did not
-        give. Nothing for an entry of the model's."""
+        give, the summary of a compaction among them. Nothing for an
+        entry of the model's."""
         if entry.get("type") != "user":
             return []
         events = self._beside(self._asides.prompted(entry, self._when))
+        if is_compact_summary(entry) and not origin_of(entry).outside:
+            return events + self._summed(who, entry)
         return events + self._told(who, entry) if is_told(entry) else events
 
     def _told(self, who: Who, entry: dict) -> list[Event]:
@@ -631,14 +638,30 @@ class Walk:
         )
         return self._beside(told)
 
+    def _summed(self, who: Who, entry: dict) -> list[Event]:
+        """The summary of a compaction, see compact_summary_events: its
+        text blocks as one, the model's though it is in the user's
+        name."""
+        content = text_blocks(message_content(entry))
+        summed = compact_summary_events(
+            content, self._when, who, self._verbose, self._live
+        )
+        return self._beside(summed)
+
     def _reply(self, who: Who, _entry: dict, block: dict) -> list[Event]:
         """A text the model wrote."""
         return self._talk(who, block)
 
-    def _prompt(self, _who: Who, entry: dict, block: dict) -> list[Event]:
+    def _prompt(self, who: Who, entry: dict, block: dict) -> list[Event]:
         """A text of the user's side, when it is something the user
-        asked, see is_prompt."""
-        return self._talk(Who.USER, block) if is_prompt(entry) else []
+        asked, see is_prompt, or that a turn was stopped, which is told
+        as that."""
+        if not is_prompt(entry):
+            return []
+        stopped = interrupt_of(block)
+        if stopped is not None:
+            return self._said(interrupted_event(stopped, self._when, who))
+        return self._talk(Who.USER, block)
 
     def _uploaded(self, who: Who, entry: dict, block: dict) -> list[Event]:
         """A file handed to a container of Anthropic's with a prompt: a

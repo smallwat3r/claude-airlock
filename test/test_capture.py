@@ -52,12 +52,25 @@ from claude_airlock.recording import (
     processes,
     records,
     sidecar,
+    started,
 )
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import lookups as lookups_module
-from claude_airlock.recording.pcap_file import PcapReader
+from claude_airlock.recording.pcap_file import Ended, PcapReader, ring_joined
 from claude_airlock.report import layout, net_events
 from claude_airlock.sandbox import egress_proxy
+
+
+def within(source: str, sent: tuple[int, int, int, bytes, int]) -> bytes:
+    """A packet the session sends from an address of its own to that same
+    address: by its protocol, port, flags of TCP, what it carries and its
+    sequence number."""
+    protocol, port, flags, payload, sequence = sent
+    if protocol == 17:
+        carried = udp(port)
+    else:
+        carried = segment((40000 + port, port), flags, sequence) + payload
+    return (ipv6 if ":" in source else ipv4)(protocol, source, source, carried)
 
 
 class CaptureFileTest:
@@ -139,6 +152,8 @@ class CaptureFileTest:
         there, window = "198.51.100.7", 3 << 30
         direct = ipv4(17, "172.20.0.5", "9.9.9.9", udp(53))
         hello = client_hello("sni.test")
+        # Outside the packet of every gigabyte
+        unsampled = 1 << 16
         packets = {
             "tcp": [
                 tcp(there, 443),
@@ -146,13 +161,18 @@ class CaptureFileTest:
                 tcp("9.9.9.9", 53),
                 tcp("9.9.9.9", 53, 0x11),
                 tcp(there, 443, 0x10, b"x" * 100, sequence=window + 65535),
-                tcp(there, 443, 0x18, hello),
-                tcp(there, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n"),
+                tcp(there, 443, 0x18, hello, unsampled),
+                tcp(there, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n", unsampled),
                 # A hello whose header is sent on its own, and the rest
-                tcp(there, 443, 0x18, hello[:5]),
-                tcp(there, 443, 0x18, hello[5:]),
+                tcp(there, 443, 0x18, hello[:5], unsampled),
+                tcp(there, 443, 0x18, hello[5:], unsampled),
                 *(
-                    ipv6(6, "2001:db8::5", "2001:db8::9", tcp_header(443, 0x18) + sent)
+                    ipv6(
+                        6,
+                        "2001:db8::5",
+                        "2001:db8::9",
+                        segment((40443, 443), 0x18, unsampled) + sent,
+                    )
                     for sent in (hello, hello[:5], hello[5:])
                 ),
             ],
@@ -172,14 +192,31 @@ class CaptureFileTest:
                 tcp("160.79.104.10", 443, 0x10, b"x" * 100, sequence=window + 65536)
             ],
             "elsewhere": [tcp(there, 443, 0x10, b"x" * 100, sequence=window + 65536)],
-            # A packet with nothing in it, and the session's own within
-            # itself
-            "": [
-                tcp(there, 443, 0x10, b"", sequence=window),
-                tcp("127.0.0.1", 8000, 0x10, b"x", sequence=window),
-                tcp("127.0.0.1", 8000),
-            ],
+            # A packet with nothing in it
+            "": [tcp(there, 443, 0x10, b"", sequence=window)],
         }
+        # What the session sends within itself, each term of each filter:
+        # over loopback and from its own address to that, IPv4 and IPv6,
+        # as it comes in on loopback and as it would be sent
+        own = [
+            within(source, packet)
+            for source in ("127.0.0.1", "172.20.0.5", "::1", "2001:db8::5")
+            for packet in (
+                (6, 443, 0x02, b"", 0),
+                (6, 443, 0x11, b"", 0),
+                (6, UNNAMED, 0x14, b"", 0),
+                (6, 443, 0x10, b"x" * 100, window + 65535),
+                (6, 443, 0x18, hello, 0),
+                (6, 443, 0x18, hello[:5], 0),
+                (6, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n", 0),
+                (6, 53, 0x18, b"\x00\x01x", 0),
+                (6, 53, 0x02, b"", 0),
+                (6, 443, 0x18, b"y" * 100, 0x12005678),
+                (17, 53, 0, b"", 0),
+                (17, 4433, 0, b"", 0),
+            )
+        ]
+        own.append(ipv4(6, "127.0.0.1", "127.0.0.53", tcp_header(443, 0x02)))
         # And of what comes in: all the model's API sends back, and from
         # anywhere else what is in the first 64 kB of every 16 MB
         model, sampled = "160.79.104.10", 0x12005678
@@ -204,6 +241,7 @@ class CaptureFileTest:
         carrying = packets["tcp"][4:] + packets["elsewhere"]
         every = [(packet, True) for some in packets.values() for packet in some]
         every += [(packet, False) for some in came_in.values() for packet in some]
+        every += [(packet, sent) for packet in own for sent in (False, True)]
         frames = [(1.0 + at, *packet) for at, packet in enumerate(every)]
         packets.update({part: some for part, some in came_in.items() if part})
         with tempfile.TemporaryDirectory() as directory:
@@ -220,8 +258,11 @@ class CaptureFileTest:
                 taken[part.name] = [
                     frame[16:] for _, _, frame in PcapReader().feed(kept.read_bytes())
                 ]
-        # Each packet in the part that is to have it, and in no other
+        # Each packet in the part that is to have it, and in no other. The
+        # latest has of the TCP part what starts and ends a connection and
+        # the packet of every gigabyte, not the hellos and requests
         assert taken.pop("elsewhere") == carrying
+        assert taken.pop("latest") == packets["tcp"][:5]
         del packets["elsewhere"]
         assert taken == {part: some for part, some in packets.items() if part}
 
@@ -421,8 +462,67 @@ class CaptureFileTest:
 
     def test_a_damaged_file_is_read_as_far_as_it_goes(self):
         whole = sample_capture(1000.0)
-        assert len(self.read(whole[:-30]).connections) == 3
+        cut = self.read(whole[:-30])
+        assert len(cut.connections) == 3
+        # Said, with how far it was read: not a capture with less in it
+        (ended,) = cut.unread.values()
+        assert ended == pcap.PartEnded(Ended.CUT, 10, 1006.0)
         assert self.read(b"not a capture at all, really").packets == 0
+        assert self.read(b"not a capture at all, really").unread == {
+            "tcp": pcap.PartEnded(Ended.NOT_PCAP, 0, None)
+        }
+        assert self.read(b"").unread["tcp"].ended == Ended.EMPTY
+        assert self.read(whole).unread == {}
+
+    def test_a_capture_with_a_hole_in_it_is_said_damaged_where_it_is(self):
+        # As tcpdump leaves a file whose writes failed for a while, on a
+        # full disk: a packet cut, those after it written on
+        frames = [(1.0 + n, tcp("198.51.100.7", 1000 + n), True) for n in range(1000)]
+        whole = pcap_file(frames)
+        middle = len(whole) // 2
+        for lost in (9, 4096):
+            found = self.read(whole[:middle] + whole[middle + lost :])
+            ended, packets, last = found.unread["tcp"]
+            assert (ended, packets, last) == (Ended.DAMAGED, 500, 500.0)
+            assert len(found.connections) == 499
+            said = "\n".join(net_events.capture_summary(found, False))
+            assert "its capture is DAMAGED, its part tcp after 500 packets" in said
+            assert "what came later of it is missing" in said
+
+    def test_a_reader_stops_at_what_tcpdump_does_not_write(self):
+        good = pcap_file([(1.0, tcp("198.51.100.7", 443), True)])
+        record = struct.Struct("<IIII")
+        frame = good[24 + 16 :]
+        for seconds, fraction, kept, length in (
+            # Longer than the file keeps of a packet, longer than the
+            # packet was, of no length, at a fraction of a second past one
+            (2, 0, 262145, 262145),
+            (2, 0, len(frame), len(frame) - 1),
+            (2, 0, 0, 0),
+            (2, 1_000_000, len(frame), len(frame)),
+        ):
+            reader = PcapReader()
+            damaged = good + record.pack(seconds, fraction, kept, length) + frame
+            assert len(list(reader.feed(damaged + good[24:]))) == 1
+            assert (reader.ended, reader.frames, reader.last) == (
+                Ended.DAMAGED,
+                1,
+                1.0,
+            )
+            # Nothing more is read once it is
+            assert list(reader.feed(good[24:])) == []
+        # Of a file that says it keeps less, a packet longer than that
+        short = bytearray(good)
+        short[16:20] = (len(frame) - 1).to_bytes(4, "little")
+        reader = PcapReader()
+        assert list(reader.feed(bytes(short))) == []
+        assert reader.ended == Ended.DAMAGED
+        # And a file read as it grows is cut until its packet is whole
+        reader = PcapReader()
+        assert list(reader.feed(good[:-3])) == []
+        assert reader.ended == Ended.CUT
+        assert len(list(reader.feed(good[-3:]))) == 1
+        assert reader.ended == Ended.WHOLE
 
     def test_a_dns_name_that_points_at_itself_ends(self):
         loop = struct.pack("!HHHHHH", 7, 0x8180, 1, 0, 0, 0) + b"\xc0\x0c"
@@ -1138,6 +1238,152 @@ class ToldOfConnectionsTest:
         assert (taken.speaks, capture.noticed) == ("", [])
 
 
+def run_tcpdump(source: Path, target: Path, part_filter: str, *options: str) -> None:
+    """Have tcpdump write what a filter takes of a capture file, as the
+    sidecar does of what it sees, with those options."""
+    subprocess.run(
+        ["tcpdump", "-r", str(source), "-w", str(target), *options, part_filter],
+        check=True,
+        capture_output=True,
+    )
+
+
+class LatestPartTest:
+    """What starts and ends connections, kept as the first of it up to a
+    limit and as the latest of it in a ring."""
+
+    @staticmethod
+    def connected(capture: pcap.Capture) -> list[str]:
+        return [found.address for found in capture.connections]
+
+    def test_the_latest_is_taken_past_what_the_first_has(self):
+        made = [(float(n), tcp(f"192.0.2.{n}", 443), True) for n in range(1, 10)]
+        # The first stopped after five, the latest went round its ring
+        # once: what both have is taken once, not as a SYN sent again
+        found = read_parts(made[:5], latest=made[3:])
+        assert self.connected(found) == [f"192.0.2.{n}" for n in range(1, 10)]
+        assert not any(connection.retried for connection in found.connections)
+        assert found.gap is None
+        assert found.part_packets == {"tcp": 5, "latest": 4}
+        # Of one whose first part did not stop, the latest has nothing more
+        whole = read_parts(made, latest=made[6:])
+        assert self.connected(whole) == self.connected(found)
+        assert "latest" not in whole.part_packets
+
+    def test_what_neither_part_kept_is_a_gap_said_with_its_span(self):
+        made = [(float(n), tcp(f"192.0.2.{n}", 443), True) for n in range(1, 10)]
+        found = read_parts(made[:5], latest=made[7:])
+        assert self.connected(found) == [
+            *(f"192.0.2.{n}" for n in (1, 2, 3, 4, 5, 8, 9))
+        ]
+        assert found.gap == (5.0, 8.0)
+        said = "\n".join(net_events.capture_summary(found, False))
+        since, until = (datetime.fromtimestamp(at) for at in (5.0, 8.0))
+        assert (
+            f"its capture has a GAP from {since:%H:%M:%S} to {until:%H:%M:%S}" in said
+        )
+
+    def test_packets_of_the_moment_the_first_stopped_are_told_apart(self):
+        # Two connections made in the same instant, the first part
+        # stopped after the first of them
+        made = [(1.0, tcp("192.0.2.1", 443), True), (5.0, tcp("192.0.2.5", 443), True)]
+        same = [(5.0, tcp("192.0.2.6", 443), True), (6.0, tcp("192.0.2.7", 443), True)]
+        found = read_parts(made, latest=[made[1], *same])
+        assert self.connected(found) == [
+            "192.0.2.1",
+            *(f"192.0.2.{n}" for n in (5, 6, 7)),
+        ]
+        assert found.gap is None
+
+    def test_the_files_of_a_ring_are_one_capture_in_the_order_written(self):
+        files = [
+            pcap_file([(float(n), tcp(f"192.0.2.{n}", 443), True)]) for n in (1, 2, 3)
+        ]
+        # The one written last was made a moment ago, with nothing in it yet
+        newest = files[0][:24]
+        joined = ring_joined([newest, files[2], files[1], b""])
+        reader = PcapReader()
+        assert [when for when, _, _ in reader.feed(joined)] == [2.0, 3.0]
+        assert reader.ended == Ended.WHOLE
+        assert ring_joined([]) == b""
+        # One that is not of the same kind is kept as it is, and read as
+        # damaged where it begins
+        other = bytearray(pcap_file([(2.5, tcp("192.0.2.9", 443), True)]))
+        other[20:24] = (113).to_bytes(4, "little")
+        reader = PcapReader()
+        assert (
+            len(list(reader.feed(ring_joined([files[2], bytes(other), files[1]])))) == 1
+        )
+        assert (reader.ended, reader.last) == (Ended.DAMAGED, 2.0)
+
+    def test_a_flood_early_or_late_leaves_the_other_connections_recorded(
+        self, tmp_path: Path
+    ):
+        if not shutil.which("tcpdump"):
+            pytest.skip("no tcpdump here")
+        early, late = tcp("192.0.2.1", 443), tcp("192.0.2.2", 443)
+        # Connects to a closed port somewhere, one after the other, some
+        # three files of the ring and more
+        flood = [
+            (
+                2.0 + n / 1e5,
+                ipv4(
+                    6, "172.20.0.5", "203.0.113.9", segment((n % 60000 + 1024, 9), 0x02)
+                ),
+                True,
+            )
+            for n in range(45_000)
+        ]
+        for name, made in (
+            ("early", [*flood, (3.0, late, True)]),
+            ("late", [(1.0, early, True), *flood]),
+        ):
+            source = tmp_path / f"{name}.pcap"
+            source.write_bytes(pcap_file(made, asked=False))
+            main = tmp_path / f"{name}.c.pcap"
+            # The first part with a limit of its own, the latest as the
+            # sidecar keeps it, of files of 1 MB
+            run_tcpdump(source, main, capture_module.TCP_FILTER, "-c", "1000")
+            ring = tmp_path / f"{name}.ring.pcap"
+            run_tcpdump(
+                source, ring, capture_module.LATEST_FILTER, "-C", "1", "-W", "3"
+            )
+            files = sorted(tmp_path.glob(f"{name}.ring.pcap[0-9]"))
+            assert len(files) == 3
+            latest = main.with_name(main.name + ".latest")
+            latest.write_bytes(ring_joined(file.read_bytes() for file in files))
+            found = capture_module.read_parts(main)
+            addresses = set(self.connected(found))
+            assert addresses == {
+                "192.0.2.2" if name == "early" else "192.0.2.1",
+                "203.0.113.9",
+            }
+            # Said where the flood was, what came between the first and the
+            # latest is not known
+            assert found.gap is not None
+            assert 2.0 < found.gap[0] < found.gap[1] < 2.45
+
+    def test_what_the_session_sends_within_itself_uses_up_nothing(self, tmp_path: Path):
+        if not shutil.which("tcpdump"):
+            pytest.skip("no tcpdump here")
+        # Connects to a closed port of its own address and of loopback,
+        # answered by the kernel's reset, as many as a part takes
+        flood = []
+        for n in range(2000):
+            for own in ("172.20.0.5", "127.0.0.1"):
+                ports = (n + 1024, 9)
+                flood.append((1.0, ipv4(6, own, own, segment(ports, 0x02)), False))
+                flood.append(
+                    (1.0, ipv4(6, own, own, segment(ports[::-1], 0x14)), False)
+                )
+        source = tmp_path / "all.pcap"
+        made = [*flood, (2.0, tcp("192.0.2.2", 443), True)]
+        source.write_bytes(pcap_file(made, asked=False))
+        main = tmp_path / "c.pcap"
+        run_tcpdump(source, main, capture_module.TCP_FILTER, "-c", "1000")
+        assert self.connected(capture_module.read_parts(main)) == ["192.0.2.2"]
+
+
 class DnsTrustTest:
     """What is taken for a name of an address: only what the resolver said
     of what the session asked it."""
@@ -1561,12 +1807,16 @@ class DnsTrustTest:
             assert "(udp and net 127.0.0.0/8)" not in filters[name]
         # No packet is in two parts, the reader would take it for two
         assert "outbound" not in filters["tcp"]
-        assert filters["flows"].startswith("not port 53 and not host 127.0.0.11 and (")
+        assert filters["flows"].startswith(
+            "not port 53 and not host 127.0.0.11 and not ((ip and (net 127"
+        )
         # Of port 53 the TCP part has what starts and ends a connection,
         # the rest is the part's of what is asked there directly
         assert filters["tcp"].startswith("not host 127.0.0.11 and not (port 53")
         assert " or (not port 53 and (" in filters["tcp"]
-        assert filters["direct"].startswith("port 53 and not host 127.0.0.11 and (")
+        assert filters["direct"].startswith(
+            "port 53 and not host 127.0.0.11 and not ((ip and (net 127"
+        )
         assert "tcp-syn|tcp-fin|tcp-rst" in filters["direct"]
         for name in ("tcp", "flows"):
             assert filters[name].endswith(")")
@@ -1812,24 +2062,33 @@ class CaptureSessionTest(LauncherTest):
         # It runs tcpdump and outlives it: the session's way out is the
         # sidecar's, and would go with one that ended at its packet limit
         script = sidecar[sidecar.index("-c") + 1]
-        assert script.count("tcpdump $common") == len(capture_module.PARTS) == 8
+        assert script.count("tcpdump $common") == len(capture_module.PARTS) == 9
         # Of what is sent somewhere the headers alone, and of what comes
         # in no more than says where a packet is in its stream. What the
         # model sends back comes in many packets, its part takes more. Of
-        # what starts a connection, a hello whole as a link carries it
+        # what starts a connection, a hello whole as a link carries it,
+        # and the latest of that as a ring of three files of 4 MB
         own = {
-            "tcp": " -s 2048",
-            "uploads": " -s 160",
-            "elsewhere": " -s 160",
+            "tcp": " -s 2048 -c 100000",
+            "latest": " -s 2048 -C 4 -W 3",
+            "uploads": " -s 160 -c 100000",
+            "elsewhere": " -s 160 -c 100000",
             "answers": " -s 96 -c 200000",
-            "downloads": " -s 96",
+            "downloads": " -s 96 -c 100000",
         }
+        assert script.startswith('common="-i any -p -n -U -Z root --immediate-mode')
+        assert "mkdir -p /latest\n" in script
         for number, part in enumerate(capture_module.PARTS, 1):
-            started = f"tcpdump $common{own.get(part.name, '')} -w {part.file}"
-            assert f'{started} "${number}" &' in script
-            assert f'check {part.name} {part.file} "${part.name}"' in script
-        stopped = '"$tcp" "$dns" "$direct" "$flows" "$uploads" "$elsewhere"'
-        stopped += ' "$answers" "$downloads"'
+            flags = own.get(part.name, " -c 100000")
+            started = f"tcpdump $common{flags} -w {part.file}"
+            assert f'{started} "${{{number}}}" &' in script
+            # Its status next to its file, and whether it started by the
+            # first file it writes
+            first = part.file + ("0" if part.ring else "")
+            checked = f'check {part.name} {part.file}.status {first} "${part.name}"'
+            assert checked in script
+        stopped = '"$tcp" "$latest" "$dns" "$direct" "$flows" "$uploads"'
+        stopped += ' "$elsewhere" "$answers" "$downloads"'
         assert f"trap 'kill {stopped} 2>" in script
         assert "while :" in script
         # A tcpdump for each part, and the filter of each after the script
@@ -1882,9 +2141,13 @@ class CaptureSessionTest(LauncherTest):
         self.captured(FAKE_CAPTURE_DNS=str(dns))
         (main,) = (self.state / "captures").glob("*.pcap")
         beside = sorted(p.name for p in (self.state / "captures").iterdir())
-        # No file of the flows part: it wrote none
-        assert beside == [main.name, main.name + ".dns"]
+        # Each part writes its file as it starts, the flows part too
+        assert beside == sorted(
+            main.name + part.suffix for part in capture_module.PARTS
+        )
         assert (main.parent / (main.name + ".dns")).read_bytes() == dns.read_bytes()
+        flows = main.parent / (main.name + ".flows")
+        assert len(flows.read_bytes()) == 24
         self.write_transcript("0a", prompts_at(self.now, self.now + 10))
         assert "lookup a.test" in self.launch("--trace", "--verbose").stdout
 
@@ -1989,6 +2252,146 @@ class CaptureSessionTest(LauncherTest):
         )
         assert "stopped" not in session
 
+    def test_a_part_that_could_not_be_copied_out_is_said(self):
+        self.captured(FAKE_CAPTURE_UNCOPIED="dns latest")
+        (main,) = (self.state / "captures").glob("*.pcap")
+        for suffix in (".dns", ".latest"):
+            assert (main.parent / (main.name + suffix)).read_bytes() == b""
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        stdout = self.launch("--trace").stdout
+        for part in ("dns", "latest"):
+            assert (
+                f"#   its capture is INCOMPLETE, its part {part} is EMPTY: it could"
+                " not be copied out of its sidecar, or was never written\n"
+            ) in stdout
+        # What the others have is said all the same
+        assert "tcp/https good.test (198.51.100.7):443 x1" in stdout
+
+    def test_a_tcpdump_whose_status_was_not_written_ended_all_the_same(self):
+        self.captured(FAKE_CAPTURE_DIED="dns:empty")
+        (session,) = records.read_traced_sessions(self.host)
+        assert session.stopped == "dns (its status not written)"
+
+    def test_the_latest_part_has_no_limit_and_ends_only_when_it_dies(self):
+        self.captured(FAKE_CAPTURE_DIED="latest:0")
+        (session,) = records.read_traced_sessions(self.host)
+        assert session.stopped == "latest (status 0)"
+
+    def test_the_ring_of_the_latest_part_is_copied_out_as_one(self):
+        ring = self.work / "ring"
+        ring.mkdir()
+        # Gone round once: the newest was begun a moment ago, the oldest
+        # holds what came long after the first part stopped
+        (ring / "ring.pcap1").write_bytes(
+            pcap_file([(self.now + 20, tcp("192.0.2.20", 443), True)])
+        )
+        (ring / "ring.pcap2").write_bytes(
+            pcap_file([(self.now + 21, tcp("192.0.2.21", 443), True)])
+        )
+        (ring / "ring.pcap0").write_bytes(pcap_file([])[:24])
+        (ring / "ring.pcap.status").write_text("0\n")
+        self.captured(FAKE_CAPTURE_LATEST=str(ring))
+        (main,) = (self.state / "captures").glob("*.pcap")
+        latest = main.with_name(main.name + ".latest")
+        reader = PcapReader()
+        times = [when for when, _, _ in reader.feed(latest.read_bytes())]
+        assert times == pytest.approx([self.now + 20, self.now + 21], abs=1e-5)
+        self.write_transcript("0a", prompts_at(self.now, self.now + 30))
+        stdout = self.launch("--trace").stdout
+        assert "tcp/https 192.0.2.20:443 x1" in stdout
+        assert "tcp/https 192.0.2.21:443 x1" in stdout
+        # Between the last the first part has and the first of the ring
+        assert "#   its capture has a GAP from " in stdout
+
+    def start_noted(self, recorded: tuple[str, ...]) -> None:
+        start = started.Start("runc", "", "16g", "512", "", False, recorded=recorded)
+        started.note_start(self.host, "claude-proj", start)
+
+    def test_a_session_whose_record_is_not_there_says_why(self):
+        self.start_noted(("connections", "processes"))
+        now = time.time()
+        self.write_transcript("0a", prompts_at(now, now + 10))
+        stdout = self.launch("--trace").stdout
+        for what in ("its capture", "the record of its processes"):
+            assert (
+                f"#   claude-proj: {what} is NOT IN THE TRACE until the session is"
+                " over: see --trace --follow while it runs\n"
+            ) in stdout
+        assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
+        # Over, its line went with older ones or was not written
+        started.note_end(self.host, "claude-proj")
+        stdout = self.launch("--trace").stdout
+        assert (
+            "#   claude-proj: its capture is NO LONGER KEPT, its line of the record"
+            f" went with older ones (the latest {records.KEPT_SESSIONS} are kept),"
+            " or could not be written as the session ended\n"
+        ) in stdout
+        assert "NOT IN THE TRACE" not in stdout
+
+    def test_a_session_whose_capture_is_in_the_record_says_no_more(self):
+        self.captured()
+        self.write_transcript("0a", prompts_at(self.now, time.time() + 10))
+        stdout = self.launch("--trace").stdout
+        assert "#   captured in claude-proj from " in stdout
+        assert "its capture is NO LONGER KEPT" not in stdout
+        assert "its capture is NOT IN THE TRACE" not in stdout
+
+    def test_a_session_that_recorded_nothing_is_said_not_recorded(self):
+        self.start_noted(())
+        now = time.time()
+        self.write_transcript("0a", prompts_at(now, now + 10))
+        stdout = self.launch("--trace").stdout
+        assert "# network     not recorded (CLAUDE_AIRLOCK_NET_LOG=0" in stdout
+
+    def test_a_sidecar_that_ended_before_its_session_is_said(self):
+        self.captured()
+        record = self.state / "net-sessions.jsonl"
+        (line,) = map(json.loads, record.read_text().splitlines())
+        line.update(ended_early=self.now + 5, how_ended="exited 137, out of memory")
+        record.write_text(json.dumps(line) + "\n")
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        stdout = self.launch("--trace").stdout
+        at = datetime.fromtimestamp(self.now + 5)
+        assert (
+            f"#   its capture is INCOMPLETE from {at:%H:%M:%S}, its sidecar ended"
+            " before the session did: exited 137, out of memory\n"
+        ) in stdout
+        # And of one docker could not be asked about
+        line.update(ended_early=None, how_ended="docker did not answer")
+        record.write_text(json.dumps(line) + "\n")
+        stdout = self.launch("--trace").stdout
+        assert (
+            "#   its capture may be INCOMPLETE, whether its sidecar ran until the"
+            " session ended is NOT KNOWN: docker did not answer\n"
+        ) in stdout
+        # Nor are the lookups held to be whole
+        found = capture_module.session_capture(
+            self.host, records.TracedSession.from_line(json.dumps(line))
+        )
+        assert found is not None
+        assert not found.lookups_whole
+
+    def test_the_record_of_processes_says_its_sidecar_ended(self):
+        record = processes.ProcessRecord()
+        ran = {"t": 1.0, "pid": 5, "ppid": 1, "exe": "/bin/x", "argv": ["x"]}
+        record.take(json.dumps(ran))
+        session = records.TracedSession(
+            "claude-proj",
+            "/p",
+            0.0,
+            processes="p",
+            end=200.0,
+            ended_early=100.0,
+            how_ended="exited 137",
+        )
+        said = net_events.watched_summary(record, False, 200.0, session=session)
+        at = datetime.fromtimestamp(100.0)
+        assert said[1] == (
+            f"  the record of its processes is INCOMPLETE from {at:%H:%M:%S}, its"
+            " sidecar ended before the session did: exited 137"
+        )
+        assert net_events.watched_summary(record, False, 200.0)[1:2] != said[1:2]
+
     def test_what_is_kept_is_for_the_user_alone(self):
         self.captured()
         for directory in (self.state, self.state / "captures"):
@@ -2041,11 +2444,14 @@ class CaptureSessionTest(LauncherTest):
 
         def copied_as_docker_does(*args: str) -> bool:
             # With the time the file has in the sidecar, which docker cp
-            # keeps and the fake docker does not
+            # keeps and the fake docker does not: of each file of the ring
+            # of the latest part in its directory
             done = docker_ok(*args)
             if done and args[0] == "cp":
                 source = dns if args[1].endswith("/dns.pcap") else self.capture_file
-                shutil.copystat(source, args[-1])
+                copied = Path(args[-1])
+                for file in copied.iterdir() if copied.is_dir() else [copied]:
+                    shutil.copystat(source, file)
             return done
 
         about = {"project": str(self.project), "start": ended - 200, "pid": 2**22 - 7}
@@ -2457,3 +2863,73 @@ class EgressLogTest(LauncherTest):
             "six.test",
             "six-written-long.test",
         ]
+
+
+class CaptureSidecarEndedTest(LauncherTest):
+    """How the capture's sidecar ended, as docker says before it is
+    stopped, on the line its capture is noted with: one that ended by
+    itself does not read as a capture of the whole session."""
+
+    @pytest.fixture(autouse=True)
+    def capture_file_made(self, sandbox: None) -> None:
+        self.now = time.time()
+        self.capture_file = self.work / "capture.pcap"
+        self.capture_file.write_bytes(sample_capture(self.now))
+
+    def captured(self, ended: dict | None) -> records.TracedSession:
+        """The line of a captured session whose sidecar docker says is
+        so, none for one docker does not answer of."""
+        self.launch(
+            session="sleep 0.5",
+            CLAUDE_AIRLOCK_NET_LOG="1",
+            FAKE_CAPTURE=str(self.capture_file),
+            FAKE_SIDECAR_ENDED=json.dumps({"capture": ended}),
+        )
+        (line,) = records.read_traced_sessions(self.host)
+        assert line.capture
+        return line
+
+    def test_a_sidecar_that_ended_by_itself_is_noted_so(self):
+        finished = datetime.fromtimestamp(int(self.now), UTC).isoformat()
+        ended = {
+            "Status": "exited",
+            "Running": False,
+            "ExitCode": 137,
+            "OOMKilled": True,
+            "FinishedAt": finished.replace("+00:00", ".5Z"),
+        }
+        line = self.captured(ended)
+        assert line.how_ended == "out of memory"
+        assert line.ended_early is not None
+        assert line.ended_with_session is None
+
+    def test_a_sidecar_that_ran_until_it_was_stopped_is_not(self):
+        line = self.captured({})
+        assert (line.ended_early, line.how_ended) == (None, "")
+
+    def test_a_sidecar_docker_could_not_be_asked_of_is_not_known_to_have_run(self):
+        line = self.captured(None)
+        assert line.ended_early is None
+        assert line.how_ended == sidecar.NOT_ASKED
+
+    def test_a_lost_capture_says_how_its_sidecar_ended(self):
+        # What ended the sidecar may be what lost the capture
+        self.capture_file.unlink()
+        finished = datetime.fromtimestamp(int(self.now), UTC).isoformat()
+        ended = {
+            "Status": "exited",
+            "Running": False,
+            "ExitCode": 1,
+            "OOMKilled": False,
+            "FinishedAt": finished.replace("+00:00", "Z"),
+        }
+        self.launch(
+            session="sleep 0.5",
+            CLAUDE_AIRLOCK_NET_LOG="1",
+            FAKE_CAPTURE=str(self.capture_file),
+            FAKE_SIDECAR_ENDED=json.dumps({"capture": ended}),
+        )
+        (line,) = records.read_traced_sessions(self.host)
+        assert (line.capture, line.capture_lost) == ("", True)
+        assert line.ended_early is not None
+        assert line.how_ended

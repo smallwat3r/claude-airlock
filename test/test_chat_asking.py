@@ -332,15 +332,16 @@ class AskingTest:
             assert diffed is (tool == "Edit")
 
     def test_what_is_asked_about_is_all_of_the_call(self):
-        # A tool with a file among its arguments is told by the file,
+        # A tool other than those of Claude Code's own that work on a file
+        # is not told by a file among its arguments, which is one of them,
         # and what a yes allows is every argument of it
         call = {"file_path": "notes.txt", "sql": "DROP TABLE users"}
         request = {"tool_name": "mcp__db__run", "input": call}
         with written() as lines:
             decision = self.asker(["y"]).decide(request)
         assert decision["updatedInput"] == call
-        assert self.asked == ["allow mcp__db__run file: notes.txt? [y/a/N] "]
-        assert "  file: notes.txt" in lines
+        assert self.asked == ["allow mcp__db__run file_path: notes.txt? [y/a/N] "]
+        assert "  file_path: notes.txt" in lines
         assert "  sql: DROP TABLE users" in lines
         # So are those a call has besides what it is known by
         for tool, more in (

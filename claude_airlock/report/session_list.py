@@ -12,14 +12,25 @@ from pathlib import Path
 
 from ..recording.recorder import compare
 from ..settings import Host
-from .entries import entry_times, prompts, read_entries, short_id, title, tool_calls
+from .entries import (
+    SHORT_ID,
+    entry_times,
+    ids_apart,
+    prompts,
+    read_entries,
+    short_id,
+    title,
+    tool_calls,
+)
 
 
 @dataclass(frozen=True)
 class SessionRow:
     """A session as the list of them tells of it: its transcript, when it
     last did something, none when it says nowhere, how many prompts and
-    calls it has, whether its transcript was removed, and its title."""
+    calls it has, whether its transcript was removed, its title, and as
+    much of its id as tells it apart from the others listed (see
+    ids_apart), padded as wide as the widest of those."""
 
     path: Path
     last: datetime | None
@@ -27,6 +38,7 @@ class SessionRow:
     calls: int
     removed: bool
     title: str
+    shown_id: str = ""
 
     @property
     def line(self) -> str:
@@ -35,8 +47,8 @@ class SessionRow:
         when = f"{self.last:%Y-%m-%d %H:%M}" if self.last else ""
         removed = "REMOVED  " if self.removed else ""
         return (
-            f"{when:16}  {short_id(self.path)}  {self.prompts:3d} prompts"
-            f"  {self.calls:4d} calls  {removed}{self.title}"
+            f"{when:16}  {self.shown_id or short_id(self.path)}  {self.prompts:3d}"
+            f" prompts  {self.calls:4d} calls  {removed}{self.title}"
         )
 
     def as_json(self) -> str:
@@ -59,6 +71,8 @@ def session_rows(files: list[Path], host: Host | None = None) -> list[SessionRow
     """Each session as the list of them tells of it, see SessionRow. In
     the order of when it last did something, the latest first, and one
     that has no time last."""
+    apart = ids_apart(files)
+    width = max([SHORT_ID, *map(len, apart.values())])
     rows = []
     for path in files:
         entries = read_entries(path)
@@ -76,6 +90,7 @@ def session_rows(files: list[Path], host: Host | None = None) -> list[SessionRow
                 len(tool_calls(entries)),
                 removed,
                 title(entries),
+                f"{apart[path]:{width}}",
             )
         )
     # Stable: the files come the latest first, see copy_rank

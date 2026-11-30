@@ -6,8 +6,10 @@ processes.py."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
+import signal
 import subprocess
 import time
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ from ..docker import (
     DROP_CAPABILITIES,
     NO_NEW_PRIVILEGES,
     SIDECAR_SEPARATOR,
+    container_state,
     docker,
     docker_answer,
     docker_ok,
@@ -33,6 +36,35 @@ SIDECAR_PIDS = 16
 # Of what a sidecar said, the last lines given with a word of what it did
 # not record, see say
 LAST_SAID = 5
+# The status docker gives of a container whose program was ended by
+# SIGKILL, 128 and its number: how the end of a session ends a sidecar in
+# its process namespace, see ENDS_WITH_SESSION
+KILLED = 128 + signal.SIGKILL
+# What is said of a sidecar docker could not be asked about before it was
+# stopped: whether it ran until then is not known
+NOT_ASKED = "docker could not be asked how it ended"
+
+
+@dataclass(frozen=True)
+class Ending:
+    """How a sidecar ended, as docker said before it was stopped, as the
+    line of the record keeps it (see TracedSession): when it ended by
+    itself before its session did and how, or that that is not known, and
+    of one that ends with its session, when it did so. All empty for one
+    that ran until it was stopped."""
+
+    early: float | None = None
+    how: str = ""
+    with_session: float | None = None
+
+    def told(self, line: TracedSession) -> TracedSession:
+        """The line of the record, with how its sidecar ended."""
+        return dataclasses.replace(
+            line,
+            ended_early=self.early,
+            how_ended=self.how,
+            ended_with_session=self.with_session,
+        )
 
 
 @dataclass(frozen=True)
@@ -61,6 +93,11 @@ class Sidecar:
     CAPABILITIES: ClassVar[tuple[str, ...]]
     # The processes it can have at once
     PIDS: ClassVar[int] = SIDECAR_PIDS
+    # Whether it ends with its session, as one in the session's process
+    # namespace does: killed with the rest of it when its first process
+    # ends. One that does not (the capture's, which owns the network
+    # namespace) runs until it is stopped, any end before that is its own
+    ENDS_WITH_SESSION: ClassVar[bool] = False
 
     name: str
     project: str
@@ -215,12 +252,37 @@ class Sidecar:
         """Called when what was copied out of the sidecar holds no record,
         see recorded, while the sidecar is still there to say why."""
 
-    def not_copied(self, host: Host, left_behind: bool) -> None:
+    def not_copied(self, host: Host, left_behind: bool) -> TracedSession | None:
         """Called when nothing could be copied out of the sidecar, while
         it is still there to say why: as when what was copied holds no
-        record, but for a kind that tells the two apart. left_behind as
-        for collect."""
+        record, but for a kind that tells the two apart. Gives the line to
+        note of that, with how the sidecar ended added to it, none for
+        none. left_behind as for collect."""
         self.nothing_recorded()
+        return None
+
+    def ending(self) -> Ending:
+        """How the sidecar ended, as docker says, asked before it is
+        stopped: docker stop has it end, and docker rm takes how along.
+        One that runs ran until then. One that ends with its session (see
+        ENDS_WITH_SESSION) and was killed as its end kills it ended so,
+        when docker says. Any other end is its own, before its session's:
+        its status, or that it ran out of memory, and when, not before it
+        started nor later than now, whatever docker says. When docker
+        cannot be asked, or gives no time it ended, that is said, and
+        whether it ran to the end is not known."""
+        state = container_state(self.name)
+        if state is None:
+            return Ending(how=NOT_ASKED)
+        if state.running:
+            return Ending()
+        if state.finished is None:
+            return Ending(how=f"{state.how}, docker did not say when it ended")
+        killed = state.status == KILLED and not state.out_of_memory
+        if self.ENDS_WITH_SESSION and killed:
+            return Ending(with_session=state.finished)
+        early = min(max(state.finished, self.start), time.time())
+        return Ending(early=early, how=state.how)
 
     def copy_out(self, directory: str) -> Path | None:
         """Copy the sidecar's file into a directory of the launcher's
@@ -249,17 +311,23 @@ class Sidecar:
         now, with the session. Not that of a sidecar that was left
         behind, which is collected when a launcher next runs, hours or a
         reboot later: its time ends when it last wrote, there is nothing
-        of its session after that."""
+        of its session after that. Each line noted says how the sidecar
+        ended, see ending: a sidecar that ended before its session reads
+        as one that recorded all there was otherwise."""
+        ending = self.ending()
         patience = [] if self.STOP_SECONDS is None else [f"--time={self.STOP_SECONDS}"]
         docker_ok("stop", *patience, self.name)
         try:
             directory = self.directory(host)
             copied = self.copy_out(directory)
             if copied is None:
-                self.not_copied(host, left_behind)
+                lost = self.not_copied(host, left_behind)
+                if lost is not None:
+                    record_traced_session(host, ending.told(lost))
             elif self.recorded(copied):
                 end = self.last_wrote(copied) if left_behind else time.time()
-                record_traced_session(host, self.noted(copied.name, end))
+                line = self.noted(copied.name, end)
+                record_traced_session(host, ending.told(line))
             else:
                 copied.unlink(missing_ok=True)
                 self.nothing_recorded()

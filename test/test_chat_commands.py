@@ -688,6 +688,27 @@ class CommandsTest(LauncherTest):
             assert self.commands().do("/resume") is commands.Did.DONE
         assert lines == ["# chat        nothing here to resume a session with"]
 
+    def test_a_name_that_is_one_id_and_the_start_of_another_resumes_none(self):
+        said = [{"type": "user", "message": {"content": "hi"}}]
+        self.write_transcript(SESSION, said)
+        # A session leaves one named as the start of another's id
+        self.write_transcript(SESSION[:8], said)
+        handover = commands.Handover()
+        ours = self.commands(handover)
+        with written() as lines:
+            assert ours.do(f"/resume {SESSION[:8]}") is commands.Did.DONE
+        assert handover.session == ""
+        [line] = lines
+        assert line.startswith(
+            f"# chat        {SESSION[:8]} is the id of one session and the start"
+            " of another ("
+        )
+        assert SESSION in line
+        assert line.endswith(", none resumed")
+        # More of it names the one meant
+        assert ours.do(f"/resume {SESSION[:9]}") is commands.Did.LEFT
+        assert handover.session == SESSION
+
     def test_a_question_put_while_a_session_is_picked_is_answered_first(self):
         # A subagent of claude's asks while no turn runs: its question has
         # the place of the one for a number until it is answered

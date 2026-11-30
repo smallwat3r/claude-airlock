@@ -28,7 +28,9 @@ from fakes import GIB, FakeSession
 from harness import LauncherTest, prompts_at, reads_proc
 from packets import pcap_file, tcp
 
+from claude_airlock import docker as docker_module
 from claude_airlock.events import Event, Who
+from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import (
     health,
     processes,
@@ -40,6 +42,7 @@ from claude_airlock.recording import (
 from claude_airlock.recording.procwatch import watcher
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.report import follow, net_events, tails, unseen
+from claude_airlock.settings import Host
 
 SIDECAR = "claude-proj.procs"
 
@@ -243,6 +246,72 @@ class WatcherTest:
         with pytest.raises(ValueError, match="closed"):
             given.write("closed\n")
         assert path.read_text() == "before\nafter\n"
+        with pytest.raises(ValueError, match="closed"):
+            given.fileno()
+
+    @reads_proc
+    def test_the_looks_touch_the_record_once_a_second_at_most(self, tmp_path: Path):
+        path = tmp_path / "record.jsonl"
+        out = procwatch.LineFile(str(path))
+        watch = watcher.Watch(out, aloud=io.StringIO())
+        os.utime(path, (1.0, 1.0))
+        watch.start()
+        (started,) = map(json.loads, path.read_text().splitlines())
+        assert started["touched"] == watcher.TOUCH_EVERY
+        # A look right after leaves the time as it is, one a second later
+        # gives it the time of the look: what tells that the watcher
+        # looked, without a word written
+        os.utime(path, (1.0, 1.0))
+        now = time.monotonic()
+        watch._keep_touching(now)
+        assert path.stat().st_mtime == 1.0
+        before = time.time()
+        watch._keep_touching(now + watcher.TOUCH_EVERY)
+        assert path.stat().st_mtime >= before - 1
+        assert len(path.read_text().splitlines()) == 1
+        # Each look begins so
+        with mock.patch.object(watch, "_keep_touching") as touching:
+            watch.look()
+        touching.assert_called_once()
+        out.close()
+
+    def test_a_record_that_cannot_be_touched_does_not_say_it_is(self):
+        out = io.StringIO()
+        watcher.Watch(out, aloud=io.StringIO()).start()
+        (started,) = map(json.loads, out.getvalue().splitlines())
+        assert started["note"] == "started"
+        assert "touched" not in started
+
+    def test_the_record_is_given_the_sessions_group_to_touch(self, tmp_path: Path):
+        # As root, before it reads as the session's user: once that, a
+        # change of the time of root's file is for whoever can write it
+        path = tmp_path / "record.jsonl"
+        out = procwatch.LineFile(str(path))
+        done: list[str] = []
+        libc = mock.Mock()
+
+        def setfsuid(uid: int) -> int:
+            done.append("setfsuid")
+            return uid
+
+        libc.setfsgid.side_effect = lambda gid: done.append("setfsgid")
+        libc.setfsuid.side_effect = setfsuid
+        libc.capset.return_value = 0
+        fchown = os.fchown
+
+        def given(fd: int, uid: int, gid: int) -> None:
+            done.append("fchown")
+            fchown(fd, uid, gid)
+
+        with (
+            mock.patch.object(watcher.ctypes, "CDLL", return_value=libc),
+            mock.patch.object(watcher.os, "fchown", given),
+        ):
+            watcher._take_identity(os.getuid(), os.getgid(), out.fileno())
+        assert done[:3] == ["setfsgid", "fchown", "setfsuid"]
+        made = path.stat()
+        assert (made.st_gid, made.st_mode & 0o777) == (os.getgid(), 0o620)
+        out.close()
 
     def test_a_line_said_aloud_and_cut_short_is_ended_by_the_next(self, tmp_path: Path):
         given = tmp_path / "aloud.jsonl"
@@ -982,6 +1051,170 @@ class UnseenTest:
         assert "3 commands ran with no process" in unseen.unseen_summary(3)[0]
 
 
+# A session whose watcher said it was there every 30 seconds, until 600
+# seconds in, as try_b.py of the review has it
+T = 1_700_000_000.0
+BEATING = [
+    {"t": T, "note": "started", "beat": 30.0},
+    ran(T + 1, 7, 1, "bash"),
+    *({"t": T + 30 * n, "note": "alive"} for n in range(1, 21)),
+]
+
+
+class HowItEndedTest:
+    """What a record of processes tells of how its watcher ended, with
+    what docker said of its sidecar and the time of its file."""
+
+    def ended(
+        self,
+        record: processes.ProcessRecord,
+        ended_early: float | None = None,
+        how_ended: str = "",
+        ended_with_session: float | None = None,
+    ) -> processes.ProcessRecord:
+        """A record, with what its line says of how its sidecar ended."""
+        line = TracedSession(
+            "claude-proj",
+            "/proj",
+            T,
+            processes="p",
+            end=T + 670,
+            ended_early=ended_early,
+            how_ended=how_ended,
+            ended_with_session=ended_with_session,
+        )
+        record.sidecar_ended(line)
+        return record
+
+    def copied(self, tmp_path: Path, looked: float, touched: bool = True):
+        """The record as docker cp leaves it, with the time of the file."""
+        path = tmp_path / "record.jsonl"
+        lines = [dict(BEATING[0], touched=1.0) if touched else BEATING[0]]
+        lines += BEATING[1:]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        os.utime(path, (looked, looked))
+        return processes.read_record(path)
+
+    def test_a_watcher_whose_sidecar_ended_before_its_session_is_said(self):
+        # It crashed at 605, within the 75 seconds the beats leave unsaid
+        record = noted(*BEATING)
+        assert record.silent_from(T + 670) is None
+        assert record.noted_processes(T + 610, T + 660, 0.25) is False
+        self.ended(record, ended_early=T + 605, how_ended="status 1")
+        assert record.silent_from(T + 670) == T + 600
+        summary = net_events.watched_summary(record, False, T + 670)
+        assert "the record of its processes is INCOMPLETE" in summary[1]
+        # What ran after is not known, what ran before is
+        assert record.noted_processes(T + 610, T + 660, 0.25) is None
+        assert record.noted_processes(T + 100, T + 200, 0.25) is False
+        assert record.noted_processes(T + 0.5, T + 1.5, 0.25) is True
+
+    def test_a_watcher_heard_until_its_sidecar_ended_is_said_so_once(
+        self, tmp_path: Path
+    ):
+        def summary(ended: float) -> list[str]:
+            # Its last look touched the record at 606
+            record = self.ended(
+                self.copied(tmp_path, T + 606), ended_early=ended, how_ended="status 1"
+            )
+            line = TracedSession(
+                "claude-proj",
+                "/proj",
+                T,
+                processes="p",
+                end=T + 670,
+                ended_early=ended,
+                how_ended="status 1",
+            )
+            return net_events.watched_summary(record, False, T + 670, session=line)
+
+        # Its sidecar ended as it looked: that it ended is all there is
+        # to say
+        incomplete = [said for said in summary(T + 607) if "INCOMPLETE" in said]
+        assert len(incomplete) == 1
+        assert "its sidecar ended before the session did: status 1" in incomplete[0]
+        # One that ended long after its last look stopped looking first,
+        # and that is said too
+        said = summary(T + 650)
+        assert sum("INCOMPLETE" in line for line in said) == 2
+        assert any("said nothing after" in line for line in said)
+
+    def test_a_watcher_that_stopped_looking_before_its_session_is_said(
+        self, tmp_path: Path
+    ):
+        # Its last look began at 600 and never ended, the end of its
+        # session ended it at 670: the time of its record says so
+        record = self.ended(
+            self.copied(tmp_path, T + 600), ended_with_session=T + 670.5
+        )
+        assert record.touches
+        assert record.looked == T + 600
+        assert record.silent_from(T + 670) == T + 600
+        assert record.noted_processes(T + 610, T + 660, 0.25) is None
+        assert record.noted_processes(T + 100, T + 200, 0.25) is False
+        # One that looked to the end of it is not
+        record = self.ended(
+            self.copied(tmp_path, T + 670), ended_with_session=T + 670.5
+        )
+        assert record.silent_from(T + 670) is None
+        assert record.noted_processes(T + 610, T + 660, 0.25) is False
+        # Nor is one whose last look was within a few seconds of the end
+        within = T + 670 - processes.LOOKED_WITHIN + 2
+        record = self.ended(self.copied(tmp_path, within), ended_with_session=T + 670)
+        assert record.silent_from(T + 670) is None
+
+    def test_the_time_of_a_record_that_is_not_touched_tells_nothing(
+        self, tmp_path: Path
+    ):
+        # An older watcher's, whose time is when it was last written
+        record = self.ended(
+            self.copied(tmp_path, T + 600, touched=False), ended_with_session=T + 670
+        )
+        assert not record.touches
+        assert record.silent_from(T + 670) is None
+        assert record.noted_processes(T + 610, T + 660, 0.25) is False
+
+    def test_a_watcher_docker_could_not_be_asked_of_tells_nothing_past_it(
+        self, tmp_path: Path
+    ):
+        # Whether it ran to the end is not known: what ran after it was
+        # last heard of is not taken for nothing having run
+        record = self.ended(noted(*BEATING), how_ended=sidecar.NOT_ASKED)
+        assert record.noted_processes(T + 610, T + 660, 0.25) is None
+        assert record.noted_processes(T + 100, T + 200, 0.25) is False
+        # Of one whose looks touch its record, by its last look
+        record = self.ended(self.copied(tmp_path, T + 670), how_ended=sidecar.NOT_ASKED)
+        assert record.noted_processes(T + 610, T + 660, 0.25) is False
+        assert record.noted_processes(T + 665, T + 671, 0.25) is None
+
+    def test_a_record_is_read_with_how_its_sidecar_ended(self, tmp_path: Path):
+        host = Host(str(tmp_path), str(tmp_path / "proj"), "", str(tmp_path / "state"))
+        kept = Path(host.process_records_dir)
+        kept.mkdir(parents=True)
+        (kept / "p").write_text("".join(json.dumps(line) + "\n" for line in BEATING))
+        line = TracedSession(
+            "claude-proj",
+            "/proj",
+            T,
+            processes="p",
+            end=T + 670,
+            ended_early=T + 605,
+            how_ended="out of memory",
+        )
+        # Through the record's line as it is written and read
+        (read,) = [TracedSession.from_line(line.as_line())]
+        assert read == line
+        record = processes.session_record(host, read)
+        assert record is not None
+        assert (record.ended_early, record.how_ended) == (T + 605, "out of memory")
+        assert record.looked == (kept / "p").stat().st_mtime
+        with_session = dataclasses.replace(line, ended_early=None, how_ended="")
+        with_session = dataclasses.replace(with_session, ended_with_session=T + 670)
+        (read,) = [TracedSession.from_line(with_session.as_line())]
+        assert read is not None
+        assert read.ended_with_session == T + 670
+
+
 class HealthWatchTest:
     @pytest.fixture(autouse=True)
     def watch_of_a_session(
@@ -1394,6 +1627,114 @@ class SidecarTest(LauncherTest):
         ends = [session.end or 0 for session in records.read_traced_sessions(self.host)]
         assert ends[0] == ended
         assert ends[1] >= self.now
+
+    @staticmethod
+    def ended_at(when: float, **state: object) -> dict:
+        """How docker says a container that ended at a time is, with the
+        nanoseconds docker gives: .123456789 past its second."""
+        finished = datetime.fromtimestamp(int(when), UTC).isoformat()
+        return {
+            "Status": "exited",
+            "Running": False,
+            "OOMKilled": False,
+            "Error": "",
+            "FinishedAt": finished.replace("+00:00", ".123456789Z"),
+            **state,
+        }
+
+    def test_how_its_sidecar_ended_is_asked_before_it_is_stopped(self):
+        # It ended by itself as the session ran: docker says so until it is
+        # removed, and nothing else does
+        ended = {"procs": self.ended_at(self.now + 1, ExitCode=1)}
+        result = self.watched(FAKE_SIDECAR_ENDED=json.dumps(ended))
+        asked = ["container", "inspect", "--format={{json .State}}", SIDECAR]
+        assert result.calls.index(asked) < result.calls.index(
+            ["stop", "--time=1", SIDECAR]
+        )
+        (line,) = records.read_traced_sessions(self.host)
+        assert line.how_ended == "status 1"
+        assert line.ended_early is not None
+        assert line.ended_with_session is None
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        assert "the record of its processes is INCOMPLETE" in (
+            self.launch("--trace").stdout
+        )
+
+    def test_a_watcher_its_session_ended_says_when(self):
+        ended = {"procs": self.ended_at(self.now + 1, ExitCode=137)}
+        self.watched(FAKE_SIDECAR_ENDED=json.dumps(ended))
+        (line,) = records.read_traced_sessions(self.host)
+        assert (line.ended_early, line.how_ended) == (None, "")
+        assert line.ended_with_session == int(self.now + 1) + 0.123456789
+
+    def test_a_watcher_docker_could_not_be_asked_of_says_so(self):
+        self.watched(FAKE_SIDECAR_ENDED=json.dumps({"procs": None}))
+        (line,) = records.read_traced_sessions(self.host)
+        assert (line.ended_early, line.how_ended) == (None, sidecar.NOT_ASKED)
+
+    def test_how_a_sidecar_ended_is_taken_from_what_docker_said(self):
+        # Started a while ago, and ended a moment after
+        started = time.time() - 100
+        watcher = processes.Watcher.for_session("claude-proj", str(self.project))
+        watcher = dataclasses.replace(watcher, start=started)
+        capture = capture_module.CaptureSidecar.for_session(
+            "claude-proj", str(self.project)
+        )
+        capture = dataclasses.replace(capture, start=started)
+        at = started + 5
+
+        def ending(kind: sidecar.Sidecar, said: str | None) -> sidecar.Ending:
+            with mock.patch.object(docker_module, "docker_answer", return_value=said):
+                return kind.ending()
+
+        def ended(**state: object) -> str:
+            return json.dumps(self.ended_at(at, **{"ExitCode": 137, **state}))
+
+        running = json.dumps({**json.loads(ended()), "Running": True})
+        assert ending(watcher, running) == sidecar.Ending()
+        assert ending(watcher, None) == sidecar.Ending(how=sidecar.NOT_ASKED)
+        assert ending(watcher, "not json") == sidecar.Ending(how=sidecar.NOT_ASKED)
+        when = int(at) + 0.123456789
+        # Killed as the end of its session kills it, of one that ends so
+        assert ending(watcher, ended()) == sidecar.Ending(with_session=when)
+        # Any other end is its own
+        assert ending(capture, ended()) == sidecar.Ending(
+            early=when, how="status 137 (SIGKILL)"
+        )
+        assert ending(watcher, ended(OOMKilled=True)) == sidecar.Ending(
+            early=when, how="out of memory"
+        )
+        said = ending(watcher, ended(ExitCode=1, Error="oci runtime error\nx"))
+        # Docker's word on one line, as flat writes it
+        how = "status 1: oci runtime error\\nx"
+        assert said == sidecar.Ending(early=when, how=how)
+        # When docker says, not before the sidecar started nor after now
+        before = json.dumps(self.ended_at(watcher.start - 60, ExitCode=1))
+        assert ending(watcher, before).early == watcher.start
+        later = json.dumps(self.ended_at(time.time() + 3600, ExitCode=1))
+        assert (ending(watcher, later).early or 0) <= time.time()
+        # Without a time that holds up it is not known
+        never = json.dumps(
+            {**json.loads(ended()), "FinishedAt": "0001-01-01T00:00:00Z"}
+        )
+        assert ending(capture, never) == sidecar.Ending(
+            how="status 137 (SIGKILL), docker did not say when it ended"
+        )
+
+    def test_docker_times_are_read_to_the_nanosecond(self):
+        nanoseconds = docker_module.docker_nanoseconds
+        assert nanoseconds("2026-11-30T10:00:00.123456789Z") == (
+            1_796_032_800_123_456_789
+        )
+        assert nanoseconds("2026-11-30T11:00:00.5+01:00") == 1_796_032_800_500_000_000
+        assert nanoseconds("2026-11-30T10:00:00Z") == 1_796_032_800 * 10**9
+        # Docker's word for what has not happened, and what is no time
+        for said in ("0001-01-01T00:00:00Z", "2026-02-30T10:00:00Z", "now", 5, None):
+            assert nanoseconds(said) is None
+        assert docker_module.docker_time("2026-11-30T10:00:00.25Z") == 1_796_032_800.25
+        assert docker_module.nanoseconds_arg(1_764_496_800_000_000_042) == (
+            "1764496800.000000042"
+        )
 
     def trace(self, *args: str) -> str:
         self.watched(CLAUDE_AIRLOCK_NET_LOG="1", FAKE_CAPTURE=str(self.capture_file))

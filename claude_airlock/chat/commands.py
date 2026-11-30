@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from ..errors import Fatal
 from ..events import flat, labelled
-from ..report.entries import session_files, sessions_named
+from ..report.entries import name_clash, session_files, sessions_named
 from ..report.session_list import session_rows
 from ..settings import Host, variable
 from .page import Page
@@ -109,11 +109,12 @@ class Resume:
             return False
         if names:
             found = sessions_named(files, names[0])
-            if len(found) != 1:
-                line = labelled(
-                    "chat", f"{flat(names[0])} is not one session, none resumed"
-                )
-                self._page.say([line])
+            # One session's in two of the project's directories at once is
+            # one session, a name that clashes is said as --trace says it
+            if len({path.stem for path in found}) != 1:
+                clash = name_clash(found, names[0])
+                said = clash or f"{flat(names[0])} is not one session"
+                self._page.say([labelled("chat", f"{said}, none resumed")])
                 return False
             session = found[0].stem
         else:

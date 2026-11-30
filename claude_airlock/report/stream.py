@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import itertools
 import time
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from ..events import Event, Kind, Stage, Who, labelled
-from ..oldest import forget_oldest
 from .calls import call_label
 from .layout import shown_what, went_wrong
 
@@ -66,11 +66,13 @@ EVERYTHING = Filter()
 @dataclass
 class RunningCall:
     """A tool call as the timeline knows it: from when to when it ran,
-    and what it is shown by."""
+    what it is shown by, and whether a result is still to say when it
+    ended, see Timeline."""
 
     started: float
     ended: float
     label: str
+    waits: bool = False
 
 
 class Timeline:
@@ -86,10 +88,20 @@ class Timeline:
     the network from then on be said to be made during it. What follows
     the sessions says what it knows of that: a call the model went on
     without (see Walk), and when the container of each session was
-    started (see began), which no call from before runs in."""
+    started (see began), which no call from before runs in.
+
+    Every call is kept, also one under the id of a call noted before: a
+    transcript is the session's to add to, and a line written later
+    under the id of the call that made a connection is not to take that
+    call's place. A result ends the calls under its id that wait for
+    one, and no other: one that ended already keeps its end."""
 
     def __init__(self) -> None:
-        self._calls: dict[str, RunningCall] = {}
+        # By their ids, the id noted under last at the end, each with the
+        # calls noted under it in their order
+        self._calls: dict[str, deque[RunningCall]] = {}
+        # How many calls are kept, of all ids
+        self._kept = 0
         # The latest time seen, the events of the network can come late
         self._now = 0.0
         # From when the calls are next looked through for those to let
@@ -110,6 +122,7 @@ class Timeline:
         """Let go of every call, for what goes on in another transcript:
         when the containers were started is still known."""
         self._calls.clear()
+        self._kept = 0
 
     def take(self, event: Event) -> None:
         """Note a tool call or its result, or mark an event of the
@@ -135,36 +148,55 @@ class Timeline:
         fields = event.fields
         stage = fields.get("stage")
         if stage == Stage.RESULT:
-            if call in self._calls:
-                self._calls[call].ended = event.when
+            for ran in self._calls.get(call, ()):
+                if ran.waits:
+                    ran.ended, ran.waits = event.when, False
             return
         # Live a call runs until its result comes. In a transcript that
         # is all there it ran for as long as its result says, and one
-        # without a result is not known to have run at all.
+        # whose result does not say is not known to have run at all,
+        # unless a result told apart from it comes (of the other part of
+        # a transcript lines were taken out of).
         seconds = fields.get("seconds")
-        length = seconds if isinstance(seconds, (int, float)) else 0.0
-        ended = float("inf") if stage == Stage.CALL else event.when + length
+        length = seconds if isinstance(seconds, (int, float)) else None
+        ended = float("inf") if stage == Stage.CALL else event.when + (length or 0.0)
+        waits = stage == Stage.CALL or length is None
         # As its line has it: one taken out of the transcript says so
         # here too
         named = "  ".join([call_label(event) or fields["tool"], *event.notes])
-        # Among the latest noted, as a call of its own, also under the id
-        # of one noted before
-        self._calls.pop(call, None)
-        self._calls[call] = RunningCall(event.when, ended, named[:DURING_WIDTH])
+        ran = RunningCall(event.when, ended, named[:DURING_WIDTH], waits)
+        # Among the latest noted, as a call of its own, next to those
+        # noted under its id before
+        noted = self._calls.pop(call, None) or deque()
+        noted.append(ran)
+        self._calls[call] = noted
+        self._kept += 1
         self._forget()
 
     def _forget(self) -> None:
         """Let go of the calls that ended too long ago to be the one
         anything read from now on was made during, and of the oldest
-        past MOST_CALLS. As calls are noted, not as the network is
-        marked: what follows a session without a capture marks nothing,
-        and still runs for as long as the session does."""
+        past MOST_CALLS: of the id noted under longest ago, the first
+        noted. As calls are noted, not as the network is marked: what
+        follows a session without a capture marks nothing, and still runs
+        for as long as the session does."""
         if self._now >= self._next_look:
             self._next_look = self._now + TIMELINE_SLACK
             forgotten = self._now - TIMELINE_SLACK
-            for call in [c for c, ran in self._calls.items() if ran.ended < forgotten]:
-                del self._calls[call]
-        forget_oldest(self._calls, MOST_CALLS)
+            for call, noted in list(self._calls.items()):
+                left = deque(ran for ran in noted if ran.ended >= forgotten)
+                self._kept -= len(noted) - len(left)
+                if left:
+                    self._calls[call] = left
+                else:
+                    del self._calls[call]
+        while self._kept > MOST_CALLS:
+            oldest = next(iter(self._calls))
+            noted = self._calls[oldest]
+            noted.popleft()
+            self._kept -= 1
+            if not noted:
+                del self._calls[oldest]
 
     def _mark(self, event: Event) -> None:
         if event.when < self._now - TIMELINE_SLACK:
@@ -172,7 +204,14 @@ class Timeline:
             return
         container = event.fields.get("container")
         since = self._began.get(container, 0.0) if isinstance(container, str) else 0.0
-        latest_noted = itertools.islice(reversed(self._calls.items()), MOST_LOOKED_AT)
+        latest_noted = itertools.islice(
+            (
+                (call, ran)
+                for call, noted in reversed(self._calls.items())
+                for ran in reversed(noted)
+            ),
+            MOST_LOOKED_AT,
+        )
         running = [
             (call, ran)
             for call, ran in latest_noted
@@ -184,7 +223,8 @@ class Timeline:
         if len(running) > MOST_DURING:
             named = sorted(running, key=lambda found: found[1].started)[-MOST_DURING:]
             event.fields["during_more"] = len(running) - MOST_DURING
-        event.fields["during"] = [call for call, _ in named]
+        # Each id once, those of two calls under it are one in --json
+        event.fields["during"] = list(dict.fromkeys(call for call, _ in named))
         if not running:
             event.notes.append("(no call running)")
             return

@@ -48,7 +48,10 @@ Secrets of rules.py), with the kind of secrets it holds, once for each
 process and file, and said aloud with the process as a connection is: by
 its name, or by what the kernel knows it by, held under another name (see
 linked.py). A file a process opened and closed again between two looks is
-not seen."""
+not seen. The last, a note of the watcher's own: among them that it
+started, with how often it says it is still there, and how often at most
+its looks touch the record, whose time then tells when it last looked
+(see TOUCH_EVERY of watcher.py)."""
 
 from __future__ import annotations
 

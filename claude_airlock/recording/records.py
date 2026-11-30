@@ -73,6 +73,21 @@ class TracedSession:
     # Of a session that was captured and has no capture file: it could not
     # be copied out of its sidecar as the session ended, see CaptureSidecar
     capture_lost: bool = False
+    # Of the sidecar that recorded what the line has, when it ended by
+    # itself before its session did, as docker said of it before it was
+    # stopped: what it records is missing from then on. None when it ran
+    # until it was stopped, or docker could not say, see how_ended
+    ended_early: float | None = None
+    # And how it ended, as docker said: its status, that it ran out of
+    # memory. Or, with ended_early None, that docker could not be asked:
+    # whether it ran to the end is not known then. Empty when it did.
+    how_ended: str = ""
+    # Of a sidecar that ends with its session, the process watcher in its
+    # process namespace: when the end of the session ended it, as docker
+    # said. By the clock of what it recorded, which tells by that when it
+    # stopped looking before its session ended, see ProcessRecord. None
+    # when docker did not say, or it ended otherwise
+    ended_with_session: float | None = None
 
     def as_line(self) -> str:
         """The session as its line of the record."""
@@ -91,6 +106,12 @@ class TracedSession:
             kept["dropped"] = self.dropped
         if self.capture_lost:
             kept["capture_lost"] = True
+        if self.ended_early is not None:
+            kept["ended_early"] = self.ended_early
+        if self.how_ended:
+            kept["how_ended"] = self.how_ended
+        if self.ended_with_session is not None:
+            kept["ended_with_session"] = self.ended_with_session
         return json.dumps(kept)
 
     @classmethod
@@ -124,6 +145,8 @@ class TracedSession:
         stopped = stopped[:200] if isinstance(stopped, str) else ""
         dropped = said.get("dropped", 0)
         dropped = dropped if type(dropped) is int and dropped > 0 else 0
+        how_ended = said.get("how_ended", "")
+        how_ended = how_ended[:200] if isinstance(how_ended, str) else ""
         return cls(
             name,
             project,
@@ -135,6 +158,9 @@ class TracedSession:
             stopped=stopped,
             dropped=dropped,
             capture_lost=lost,
+            ended_early=moment(said.get("ended_early")),
+            how_ended=how_ended,
+            ended_with_session=moment(said.get("ended_with_session")),
         )
 
 

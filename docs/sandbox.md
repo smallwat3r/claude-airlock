@@ -237,7 +237,8 @@ What a session is given and what it is kept from.
     `~/.claude`, end the launch, with one of them named.
     Each is a mount of its own, and docker takes only so many.
 - **The history of other projects.** Their transcripts are covered by
-  empty directories. The prompt history, the paste cache and the file
+  empty directories, not those of the project's git worktrees, which are
+  its own. The prompt history, the paste cache and the file
   history are kept per project, so `claude` on the host cannot rewind the
   files of a session run in the sandbox. A project's prompt history
   starts from the host's latest lines of it, those in its last 64 MB.

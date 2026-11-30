@@ -28,31 +28,42 @@ from pathlib import Path
 
 from ..errors import Fatal
 from ..events import flat
-from ..files import json_object, open_locked, private_dir, write_whole
+from ..files import Unopened, json_object, open_locked, private_dir, write_whole
 from ..notice import warn
 from ..projects import (
-    MOST_SUBAGENTS,
     project_root,
     session_transcripts,
     subagent_session,
     subagents_unread,
 )
-from ..recording.capture import parts_cut_short
 from ..recording.model_api import is_model_api, is_model_host
 from ..recording.pcap import Capture
 from ..recording.processes import ProcessRecord
 from ..recording.procwatch import Secrets
-from ..recording.recorder import Compared, copied_at, last_written, removed_transcripts
-from ..recording.records import recorded_sessions
+from ..recording.recorder import (
+    Compared,
+    copied_at,
+    copy_path,
+    last_written,
+    removed_transcripts,
+    unread_why,
+)
+from ..recording.records import TracedSession, recorded_sessions
 from ..settings import EGRESS_PORT, Host
 from .calls import outside_sandbox_calls, secrets_called, secrets_said, written_paths
 from .entries import read_entries, short_id, unreadable_lines
-from .net_events import opened_files, reached_from, slowed
+from .net_events import (
+    capture_incomplete,
+    capture_recorders,
+    opened_files,
+    reached_from,
+    slowed,
+)
 from .noted import noted_events
 from .outcomes import outside
 from .planted import FLAG, read_said
 from .recorded import ReadTranscript, Recorded, Traced
-from .shown import DROPPED, LOG_SHORT, SILENT, STOPPED, reached, size
+from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
 from .summary import planted_reads
 
 # To one destination in one session, from this many bytes on it is said.
@@ -64,6 +75,9 @@ LARGE_UPLOAD = 10_000_000
 MOST_SAID = 8
 # The destinations kept per project, the ones reached longest ago go first
 KEPT_DESTINATIONS = 2000
+# What is said of a record of the session that is named and could not be
+# read: what it would tell is not said either way
+UNREAD_RECORD = "{} could NOT BE READ, what it holds of this session is not told"
 
 
 def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
@@ -172,15 +186,17 @@ def _headed(heading: str, items: list[str]) -> list[str]:
     ]
 
 
-def _record_lines(record: ProcessRecord, until: float) -> list[str]:
+def _record_lines(record: ProcessRecord, session: TracedSession) -> list[str]:
     """What the record of the processes of a session's container gives,
-    of a session that was over by until."""
-    lines: list[str] = []
+    by the line of the record of it: of a session that was over by the
+    end of that, and whose sidecar may have ended before it did."""
+    lines = sidecar_ended("the record of its processes", session)
+    end_said = bool(lines)
     if record.full:
         lines.append("the record of its processes stopped at its size limit")
-    silent = record.silent_from(until)
+    silent = silence(record, session.until, end_said)
     if silent is not None:
-        lines.append(SILENT.format(datetime.fromtimestamp(silent)))
+        lines.append(silent)
     if slowed(record):
         lines.append(slowed(record))
     # Each place once, however often a server was started there
@@ -233,36 +249,39 @@ def _capture_lines(kept: Traced, capture: Capture, filtered: bool) -> list[str]:
             " was too long for its capture to read: a lookup may be"
             " missing each time"
         )
-    cut = ", ".join(parts_cut_short(capture))
-    if cut:
-        lines.append(f"its capture stopped at its packet limit ({cut})")
-    if kept.session.stopped:
-        lines.append(STOPPED.format(flat(kept.session.stopped)))
-    if kept.session.dropped:
-        lines.append(DROPPED.format(kept.session.dropped))
-    return lines
+    return lines + capture_incomplete(capture) + capture_recorders(kept.session)
 
 
 def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     """What the captures and the process records of a session's
     containers give, ahead of them where it went that no session of the
-    project had gone before."""
+    project had gone before. Of one whose line of the record names a
+    capture or a record of processes that cannot be read, that: what
+    the session did there is not told. A capture that was lost is said
+    as it is copied out, see CaptureSidecar.not_copied."""
     lines: list[str] = []
     found: dict[str, str] = {}
     filtered = bool(recorded.filtered)
     for kept in recorded.traced:
+        session = kept.session
         if kept.processes:
-            lines += _record_lines(kept.processes, kept.session.until)
+            lines += _record_lines(kept.processes, session)
+        elif session.processes:
+            lines.append(UNREAD_RECORD.format("the record of its processes"))
         if kept.capture is not None:
             found.update(_destinations(kept.capture))
             lines += _capture_lines(kept, kept.capture, filtered)
+        elif session.capture:
+            lines.append(UNREAD_RECORD.format("its capture"))
     new = newly_reached(host, found) if recorded.captured else []
     return [*_headed("reached for the first time from this project:", new), *lines]
 
 
 def _denied_lines(recorded: Recorded) -> list[str]:
     """What the egress filter's log says of the session: where it sent
-    a lot, and what it was refused."""
+    a lot, and what it was refused. Or that it could not be read."""
+    if recorded.requests is None:
+        return [UNREAD_RECORD.format("the egress proxy's log")]
     begins = recorded.log_begins
     short = [] if begins is None else [LOG_SHORT.format(datetime.fromtimestamp(begins))]
     if not recorded.requests:
@@ -303,13 +322,21 @@ def _added_since(read: ReadTranscript, length: int) -> list[dict]:
     return read.entries[len(read_entries(read.path, most=length)) :]
 
 
-def _compared_lines(named: str, compared: Compared) -> list[str]:
+def _compared_lines(named: str, compared: Compared, since: float = 0.0) -> list[str]:
     """What a transcript compared with the launcher's copy of it says, see
-    Compared: that lines the launcher copied are gone or altered, that it
-    has lines where it was copied that no copy has, that it was not all
-    copied, or is too long to compare, and that it was rewritten more
-    often than the launcher keeps all it had copied."""
+    Compared: that it is there and cannot be read, that the launcher
+    could not see it at times from since on, that lines the launcher
+    copied are gone or altered, that it has lines where it was copied
+    that no copy has, that it was not all copied, or is too long to
+    compare, and that it was rewritten more often than the launcher
+    keeps all it had copied. As the header of a trace says them."""
     lines = []
+    if compared.unread:
+        lines.append(
+            f"{named} CANNOT BE READ, {compared.unread}: --trace shows the"
+            " launcher's copy of it"
+        )
+    lines += _unseen_lines(named, compared, since)
     if compared.missing or compared.rewritten:
         lines.append(
             f"{named} was changed:"
@@ -332,29 +359,53 @@ def _compared_lines(named: str, compared: Compared) -> list[str]:
     return lines
 
 
-def _read_lines(path: Path, read: ReadTranscript, added: list[dict]) -> list[str]:
+def _unseen_lines(named: str, compared: Compared, since: float) -> list[str]:
+    """The line that says the launcher could not see a transcript at
+    times while the session that started at since ran, none when it
+    could: the first of those times, and how many more. Those of the
+    copies of earlier sessions are not this one's to say."""
+    noted = [
+        unseen
+        for unseen in compared.unseen
+        if unseen.until is None or unseen.until >= since
+    ]
+    if not noted:
+        return []
+    more = len(noted) - 1 + compared.more_unseen
+    times = f", and {more} more times" if more else ""
+    said = (
+        f"{named} was NOT SEEN {noted[0].said()}{times}: what the session"
+        " wrote and took out of it then is in no copy"
+    )
+    return [said]
+
+
+def _read_lines(
+    path: Path, read: ReadTranscript, added: list[dict], since: float = 0.0
+) -> list[str]:
     """What a transcript of a session says of itself, of the entries it
-    gained since it began (added): how many of the session's subagents
-    have theirs go unread, how much of what was read shows signs of
-    being written to instruct the session, how it compares with the
-    launcher's copy of it, and the lines of it that cannot be read."""
+    gained since it began (added), of the session that started at since:
+    what of the transcripts of the session's subagents is not read, how
+    much of what was read shows signs of being written to instruct the
+    session, how it compares with the launcher's copy of it, and the
+    lines of it that cannot be read."""
     lines = []
     # A subagent's is named by its session
     session = subagent_session(path)
     whose = "a subagent of " if session else ""
     named = f"the transcript of {whose}{short_id(session or path)}"
-    unread = 0 if session else subagents_unread(path)
+    unread = None if session else subagents_unread(path)
     if unread:
         lines.append(
-            f"{unread} transcripts of subagents of {short_id(path)} were"
-            f" neither copied nor read, past the first {MOST_SUBAGENTS}:"
-            " what those subagents did is not told"
+            f"the subagents of {short_id(path)} were NOT ALL READ:"
+            f" {unread.said()}, neither copied nor read, what those subagents"
+            " did is not told"
         )
     signs = planted_reads(added)
     if signs:
         said = f"{FLAG} in {named}: {read_said(signs)}"
         lines.append(f"{said}, see --trace --failed")
-    lines += _compared_lines(named, read.compared)
+    lines += _compared_lines(named, read.compared, since)
     unreadable = unreadable_lines(added)
     if unreadable:
         lines.append(f"{named} has {unreadable} lines that cannot be read")
@@ -377,13 +428,16 @@ def _transcript_lines(
     written: list[str] = []
     away: list[str] = []
     taken: list[str] = []
+    # By the launcher's copy of each: one moved to the directory of a
+    # worktree of the project since is the same transcript, see copy_path
+    before = {copy_path(host, path): size for path, size in (lengths or {}).items()}
     # Those of the subagents too, what one wrote is in its own
     for path in session_transcripts(host):
         if last_written(host, path) < start:
             continue
         project_dir = project_root(path, host)
         read = ReadTranscript.read(host, path)
-        added = _added_since(read, (lengths or {}).get(path, 0))
+        added = _added_since(read, before.get(copy_path(host, path), 0))
         written.extend(
             flat(file)
             for file, cwd in written_paths(added)
@@ -394,13 +448,21 @@ def _transcript_lines(
         )
         found = secrets_called(added, project_dir, secrets)
         taken.extend(secrets_said(*one) for one in found)
-        lines += _read_lines(path, read, added)
+        lines += _read_lines(path, read, added, start)
+    # Not listed now: removed, or a session closed it or its directory to
+    # the launcher, which is not one that is gone
+    shown = "--trace shows the launcher's copy of it"
     for path in removed_transcripts(host):
-        if copied_at(host, path) >= start:
-            lines.append(
-                f"the transcript of {short_id(path)} was removed, --trace"
-                " shows the launcher's copy of it"
-            )
+        if copied_at(host, path) < start:
+            continue
+        named = f"the transcript of {short_id(path)}"
+        why = unread_why(host, path)
+        if why is Unopened.GONE:
+            lines.append(f"{named} was removed, {shown}")
+        elif why is not None:
+            lines.append(f"{named} CANNOT BE READ, {why.value}: {shown}")
+        else:
+            lines.append(f"{named} is in a directory that CANNOT BE LISTED")
     return [
         *_headed("written outside the project:", list(dict.fromkeys(written))),
         *_headed(

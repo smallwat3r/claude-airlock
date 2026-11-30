@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, OrderedDict
+from collections.abc import Callable
 from datetime import datetime
 
 from ..events import Event, Kind, Stage, Who, Wrong, clean, flat, labelled
@@ -19,6 +20,7 @@ from ..recording.egress_log import ProxyRequest
 from ..recording.health import health_summary
 from ..recording.payloads import Lookup
 from ..recording.pcap import (
+    FIRST_PART,
     SPOKEN_NAMES,
     SPOKEN_ON,
     Capture,
@@ -36,21 +38,25 @@ from ..recording.processes import (
     ProcessRecord,
     shown_lineage,
 )
-from ..recording.records import TracedSession
+from ..recording.records import KEPT_SESSIONS, TracedSession, read_traced_sessions
 from ..recording.secrets import CLAUDE_PROGRAM, own_login, said
+from ..recording.started import stays_between
 from ..recording.uploads import LEAST
 from .links import Links, links_of
 from .recorded import Recorded, Traced
 from .shown import (
     DROPPED,
+    GAP,
     LOG_SHORT,
-    SILENT,
     SLOWED,
     SLOWED_FROM,
     STOPPED,
     over,
     reached,
+    sidecar_ended,
+    silence,
     size,
+    unread_parts,
     verdict,
 )
 
@@ -430,7 +436,7 @@ def capture_summary(capture: Capture, verbose: bool) -> list[str]:
         f"  {_sent_by(flow)}"
         for flow in sorted(capture.flows, key=lambda flow: -flow.sent)
     ]
-    if not count and not capture.flows:
+    if not count and not capture.flows and FIRST_PART not in capture.unread:
         lines.append("  no connection")
     failed = sum(connection.failed for connection in capture.connections)
     if failed:
@@ -461,12 +467,39 @@ def capture_summary(capture: Capture, verbose: bool) -> list[str]:
             " was NOT READ to its end, too long for the capture: a lookup may"
             " be missing each time"
         )
-    cut = ", ".join(parts_cut_short(capture))
-    if cut:
+    return lines + [f"  {line}" for line in capture_incomplete(capture)]
+
+
+def capture_incomplete(capture: Capture) -> list[str]:
+    """What is said of a capture that does not hold all there was, as far
+    as it tells itself: the parts that stopped at their packet limit, and
+    when, the span neither part of what starts and ends connections kept
+    (see Capture.gap), and the parts that were not read to their end. Of
+    the TCP part what came later of the hellos and requests of plain HTTP
+    alone is missing, the latest of the rest is kept as a ring."""
+    lines = []
+    cut = parts_cut_short(capture)
+    stopped = [
+        f"{part} at {datetime.fromtimestamp(capture.part_last[part]):%H:%M:%S}"
+        for part in cut
+        if part != FIRST_PART
+    ]
+    if stopped:
         lines.append(
-            f"  STOPPED at its packet limit ({cut}), what came later is missing"
+            f"STOPPED at its packet limit: {', '.join(stopped)}, what came later"
+            " of those is missing"
         )
-    return lines
+    if FIRST_PART in cut:
+        at = datetime.fromtimestamp(capture.part_last[FIRST_PART])
+        lines.append(
+            f"STOPPED at its packet limit: {FIRST_PART} at {at:%H:%M:%S}, the hellos"
+            " and requests of plain HTTP after that are missing, of what started"
+            " and ended connections the latest are kept"
+        )
+    if capture.gap:
+        since, until = map(datetime.fromtimestamp, capture.gap)
+        lines.append(GAP.format("its capture", since, until))
+    return lines + unread_parts(capture)
 
 
 def capture_events(
@@ -776,22 +809,31 @@ def slowed(record: ProcessRecord) -> str:
 
 
 def watched_summary(
-    record: ProcessRecord, verbose: bool, until: float = math.inf
+    record: ProcessRecord,
+    verbose: bool,
+    until: float = math.inf,
+    *,
+    session: TracedSession | None = None,
 ) -> list[str]:
     """The lines of the header on what a session's watcher noted: its
     processes, and how it was doing. With until, when the session ended,
-    a watcher that had stopped noting before then is said."""
+    a watcher that had stopped noting before then is said, and with the
+    line of the record of it, a sidecar that ended before its session
+    did (see sidecar_ended)."""
     under = clean(record.outside)
+    ended = sidecar_ended("the record of its processes", session) if session else []
     if not record.processes_known:
         unrecorded = f"  processes not recorded under {under}, only memory and CPU use"
         return [
             unrecorded,
+            *(f"  {line}" for line in ended),
             *_limit_lines(record),
             *health_summary(record.samples, record.ended),
         ]
     hint = "" if verbose else ", each one shown with --verbose"
     told = f", as {under} told" if record.outside else ""
     lines = [f"  processes {len(record.processes)} seen to run{told}{hint}"]
+    lines += [f"  {line}" for line in ended]
     if record.dropped:
         lines.append(
             f"  {record.dropped} of what {under} would have told COULD NOT BE"
@@ -817,9 +859,9 @@ def watched_summary(
             f" BE WRITTEN, {len(gaps)} times from {first:%H:%M:%S} to"
             f" {last:%H:%M:%S}: a full disk or the like"
         )
-    silent = record.silent_from(until)
+    silent = silence(record, until, end_said=bool(ended))
     if silent is not None:
-        lines.append(f"  {SILENT.format(datetime.fromtimestamp(silent))}")
+        lines.append(f"  {silent}")
     if slowed(record):
         lines.append(f"  {slowed(record)}")
     if record.unreadable:
@@ -844,18 +886,27 @@ def _captured_connections(
     ended = datetime.fromtimestamp(session.until)
     name = clean(session.name)
     heading = f"  captured in {name} from {began:%H:%M:%S} to {ended:%H:%M:%S}"
+    recorders = [f"  {line}" for line in capture_recorders(session)]
     if capture is None:
-        gone = CAPTURE_LOST if session.capture_lost else "is no longer kept"
-        return [heading, f"  its capture {gone}"], []
+        gone = CAPTURE_LOST if session.capture_lost else "is NO LONGER KEPT"
+        return [heading, f"  its capture {gone}", *recorders], []
     events = capture_events(capture, verbose, links=found.links)
     record = recorded.processes_of(session)
     if record:
         name_processes(events, record)
     name_container(events, session.name, recorded.several)
-    stopped = [f"  {STOPPED.format(flat(session.stopped))}"] if session.stopped else []
+    return [heading, *capture_summary(capture, verbose), *recorders], events
+
+
+def capture_recorders(session: TracedSession) -> list[str]:
+    """What is said of a capture by the line of the record of it: a
+    tcpdump of it that ended before it was told to, the packets that came
+    faster than they were taken, and its sidecar that ended before the
+    session did, or of which that is not known."""
+    lines = [STOPPED.format(flat(session.stopped))] if session.stopped else []
     if session.dropped:
-        stopped.append(f"  {DROPPED.format(session.dropped)}")
-    return [heading, *capture_summary(capture, verbose), *stopped], events
+        lines.append(DROPPED.format(session.dropped))
+    return lines + sidecar_ended("its capture", session)
 
 
 def _watched_events(record: ProcessRecord, verbose: bool) -> list[Event]:
@@ -874,15 +925,18 @@ def network(recorded: Recorded, verbose: bool) -> tuple[list[str], list[Event]]:
     what the launcher kept of their time: the egress proxy's log for a
     filtered session, a capture for one run without
     CLAUDE_AIRLOCK_NET_LOG=0, and the record of its processes for one run
-    without CLAUDE_AIRLOCK_PROC_LOG=0."""
+    without CLAUDE_AIRLOCK_PROC_LOG=0. Of a session whose start says it
+    was recorded and whose record is not there, why, see not_in_record."""
     found = [_proxy_requests(recorded)] if recorded.filtered else []
     found += [
         _captured_connections(recorded, captured, verbose)
         for captured in recorded.captures_told
     ]
+    missing = not_in_record(recorded)
+    told = [line for some, _ in found for line in some]
     lines = (
-        ["network", *(line for some, _ in found for line in some)]
-        if found
+        ["network", *told, *(f"  {line}" for line in missing)]
+        if told or missing
         else [
             labelled(
                 "network", "not recorded (CLAUDE_AIRLOCK_NET_LOG=0, or not sandboxed)"
@@ -891,8 +945,68 @@ def network(recorded: Recorded, verbose: bool) -> tuple[list[str], list[Event]]:
     )
     events = [event for _, events in found for event in events]
     for session, record in recorded.watched:
-        lines += watched_summary(record, verbose, session.until)
+        lines += watched_summary(record, verbose, session.until, session=session)
         ran = _watched_events(record, verbose)
         name_container(ran, session.name, recorded.several)
         events += ran
     return lines, events
+
+
+# What the start of a session says was recorded of it, with what that is
+# said as, and whether a line of the record is of it
+RECORDED_BY: tuple[tuple[str, str, Callable[[TracedSession], bool]], ...] = (
+    (
+        "connections",
+        "its capture",
+        lambda session: bool(session.capture or session.capture_lost),
+    ),
+    (
+        "processes",
+        "the record of its processes",
+        lambda session: bool(session.processes),
+    ),
+    (
+        "memory and CPU use",
+        "the record of its memory and CPU use",
+        lambda session: bool(session.processes),
+    ),
+)
+
+
+def not_in_record(recorded: Recorded) -> list[str]:
+    """What is said of the sessions whose start says their network or
+    their processes were recorded, and whose record of it has no line:
+    of one that is not noted to be over, the line is written as it ends,
+    what was recorded is in its sidecar or being written meanwhile, and
+    --trace --follow reads it as it runs. One whose launcher is gone has
+    its sidecar collected by a later launch. Of one that is over the
+    line went with older ones, past the most the record keeps, or could
+    not be written as it ended."""
+    lines = []
+    host = recorded.host
+    noted = [
+        session
+        for session in read_traced_sessions(host)
+        if session.project == host.project_dir
+    ]
+    for stay in stays_between(host, recorded.start, recorded.end):
+        until = math.inf if stay.over is None else stay.over
+        for recorded_as, what, of_it in RECORDED_BY:
+            if recorded_as not in stay.recorded or any(
+                session.name == stay.container
+                and session.start <= until
+                and (session.end is None or session.end >= stay.start)
+                and of_it(session)
+                for session in noted
+            ):
+                continue
+            name = clean(stay.container)
+            lines.append(
+                f"{name}: {what} is NOT IN THE TRACE until the session is over:"
+                " see --trace --follow while it runs"
+                if stay.over is None
+                else f"{name}: {what} is NO LONGER KEPT, its line of the record"
+                f" went with older ones (the latest {KEPT_SESSIONS} are kept), or"
+                " could not be written as the session ended"
+            )
+    return lines

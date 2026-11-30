@@ -24,6 +24,7 @@ import bisect
 import ipaddress
 import math
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -50,9 +51,16 @@ from .payloads import (
     http_request,
     tls_hello,
 )
-from .pcap_file import pcap_frames
+from .pcap_file import PCAP_READ_SIZE, Ended, PcapReader
 from .procwatch import is_loopback
 from .uploads import ELSEWHERE_PART, UPLOADS_PART, Uploads
+
+# The part of a capture with what starts, answers and ends each connection,
+# up to its packet limit, and the part that keeps the latest of that as a
+# ring, whatever came before (see capture.py): of those, only what is past
+# the last packet of the first is new
+FIRST_PART = "tcp"
+LATEST_PART = "latest"
 
 # A connection that one side has ended is followed until the other has
 # too, for what went over it meanwhile: no more of them than this, a
@@ -127,6 +135,16 @@ class _Waiting(NamedTuple):
     looks: int
 
 
+class PartEnded(NamedTuple):
+    """How a part of a capture ended that was not read to its end, see
+    Ended: after how many packets, and when the last of them was
+    captured, none when it had none."""
+
+    ended: Ended
+    packets: int
+    last: float | None
+
+
 class Marks(NamedTuple):
     """How much of each kind a capture has, for a reader that follows it
     to tell what came since, and to say how far it shows."""
@@ -181,8 +199,17 @@ class Capture:
     # then held against no name, see _reached_otherwise.
     lookups_whole: bool = True
     # How many each part of the capture had, by its name: each has a
-    # packet limit of its own
+    # packet limit of its own. And when the last of each was captured.
     part_packets: dict[str, int] = field(default_factory=dict)
+    part_last: dict[str, float] = field(default_factory=dict)
+    # The parts that were not read to their end, by their names: what came
+    # after where each stopped is missing, see read_capture
+    unread: dict[str, PartEnded] = field(default_factory=dict)
+    # From when to when neither FIRST_PART nor LATEST_PART kept what
+    # started and ended connections, none when one or the other has all
+    # of it: the first stopped at its limit, and the latest had gone round
+    # its ring since, see new_to_it
+    gap: tuple[float, float] | None = None
     # Whether it has the parts with all the session sends over TCP, see
     # uploads.py: how far the session got on a connection is then told by
     # its own packets alone, see Connection.count. Not of a capture made
@@ -212,6 +239,38 @@ class Capture:
     # What the session sent on a connection whose start was not read
     # yet, each with how often it was looked for again, see sent_too
     _unplaced: list[tuple[Packet, int]] = field(default_factory=list, repr=False)
+    # When the last packet of FIRST_PART was captured, and those of its
+    # packets captured then, see new_to_it. And whether any of
+    # LATEST_PART was looked at.
+    _first_end: float = field(default=-math.inf, repr=False)
+    _at_first_end: set[bytes] = field(default_factory=set, repr=False)
+    _latest_looked: bool = field(default=False, repr=False)
+
+    def new_to_it(self, part: str, when: float, frame: bytes) -> bool:
+        """Whether a packet of a part is one the capture does not have
+        yet. LATEST_PART takes the packets FIRST_PART takes of what
+        starts and ends a connection, and goes on where the first stops
+        at its packet limit: of its packets those up to the last of the
+        first are there already, those captured in the same moment as
+        that last one told apart by what they hold. When the first packet
+        the latest has is past it, the latest had gone round its ring
+        since the first stopped, and what came between the two is in
+        neither: that is the gap."""
+        if part == FIRST_PART:
+            if when > self._first_end:
+                self._first_end, self._at_first_end = when, set()
+            if when == self._first_end:
+                self._at_first_end.add(frame)
+            return True
+        if part != LATEST_PART:
+            return True
+        looked, self._latest_looked = self._latest_looked, True
+        end = self._first_end
+        if when < end or (when == end and frame in self._at_first_end):
+            return False
+        if not looked and end > -math.inf:
+            self.gap = (end, when)
+        return True
 
     def marks(self) -> Marks:
         """How much of each kind there is, for a reader that follows to
@@ -731,38 +790,71 @@ def _taken_by(capture: Capture, part: str) -> Callable[[Packet], None]:
 def take_frames(
     capture: Capture,
     frames: Iterable[tuple[float, int, bytes]],
-    part: str = "tcp",
+    part: str = FIRST_PART,
 ) -> None:
     """Add what captured frames tell to a capture, those of the part of it
     that is named. A packet that cannot be made sense of is counted and
-    passed over."""
+    passed over, one the capture has already (see Capture.new_to_it) is
+    not taken again."""
     take = _taken_by(capture, part)
     for when, link_type, frame in frames:
+        if not capture.new_to_it(part, when, frame):
+            continue
         capture.packets += 1
         capture.part_packets[part] = capture.part_packets.get(part, 0) + 1
+        capture.part_last[part] = when
         try:
             take(parse_packet(when, link_type, frame))
         except NotThis:
             continue
 
 
+def _read_part(capture: Capture, path: Path, part: str) -> None:
+    """Add what the file of a part of a capture tells to it, and note
+    how the file ended when it was not read to its end (see
+    Capture.unread). Raises FileNotFoundError when there is no such
+    file."""
+    reader = PcapReader()
+    try:
+        with open(path, "rb") as file:
+            while data := file.read(PCAP_READ_SIZE):
+                take_frames(capture, reader.feed(data), part)
+        ended = reader.ended
+    except FileNotFoundError:
+        raise
+    except OSError:
+        ended = Ended.UNREADABLE
+    if ended != Ended.WHOLE:
+        capture.unread[part] = PartEnded(ended, reader.frames, reader.last)
+
+
 def read_capture(path: Path, others: Iterable[Path] = ()) -> Capture:
     """What a capture file says a session reached, with the files of the
-    other parts of the capture that are there. Raises OSError when the
-    first cannot be read, and passes over one of the others that cannot.
-    The hellos are not held against the lookups here, see
-    Capture.look_at_hellos: whoever reads a capture knows whether its
-    lookups are all there, see read_parts of capture.py."""
+    other parts of the capture that are there. Raises FileNotFoundError
+    when the first is not there, and passes over one of the others that
+    is not: a capture made before there was such a part. A file that
+    cannot be read to its end is noted, see Capture.unread. The hellos
+    are not held against the lookups here, see Capture.look_at_hellos:
+    whoever reads a capture knows whether its lookups are all there, see
+    read_parts of capture.py."""
     others = list(others)
     sending = (f".{UPLOADS_PART}", f".{ELSEWHERE_PART}")
     capture = Capture(
-        sends_known=any(other.suffix in sending and other.exists() for other in others)
+        sends_known=any(other.suffix in sending and _written(other) for other in others)
     )
-    take_frames(capture, pcap_frames(path))
+    _read_part(capture, path, FIRST_PART)
     for other in others:
-        try:
-            take_frames(capture, pcap_frames(other), other.suffix.lstrip("."))
-        except OSError:
-            continue
+        with suppress(FileNotFoundError):
+            _read_part(capture, other, other.suffix.lstrip("."))
     capture.dns.finish()
     return capture
+
+
+def _written(path: Path) -> bool:
+    """Whether the file of a part of a capture is there and has anything
+    in it: one that could not be copied out of its sidecar is there with
+    nothing in it, see CaptureSidecar.copy_out."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False

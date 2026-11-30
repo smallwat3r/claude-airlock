@@ -38,14 +38,11 @@ from pathlib import Path
 from ..docker import Origin, RunArg, bind, env_arg, project_slug, refuse_past_most
 from ..errors import Fatal
 from ..files import json_object, last_lines, open_plain, private_dir, write_whole
-from ..projects import project_roots, transcript_dirs
+from ..projects import own_transcript_dirs, project_roots, worktree_of
 from ..settings import CONTAINER_CLAUDE, Host, Settings, variable
 from .hidden import empty_dir
 from .withheld import HostMounts, untold
 
-# What Claude Code names the transcripts of a worktree after: the project's
-# own name, then its path below the project (.claude/worktrees/NAME) dashed
-WORKTREE_MARK = "--claude-worktrees-"
 # Where Claude Code keeps the transcripts, a directory for each project
 TRANSCRIPTS = "projects"
 # Kept per project, as directories
@@ -69,14 +66,16 @@ MOST_COVERED = 2000
 
 
 def own_names(host: Host) -> set[str]:
-    """The names of the project's transcript directories."""
-    return {directory.name for directory in transcript_dirs(host)}
+    """The names of the project's own transcript directories, but for
+    those of its worktrees, see is_own."""
+    return {directory.name for directory in own_transcript_dirs(host)}
 
 
 def is_own(name: str, own: set[str]) -> bool:
     """Whether a directory of projects is the project's, or a worktree's
-    of it."""
-    return any(name == mine or name.startswith(mine + WORKTREE_MARK) for mine in own)
+    of it (see WORKTREE_MARK of projects.py): one Claude Code makes while
+    a session runs."""
+    return any(name == mine or worktree_of(name, mine) for mine in own)
 
 
 def _other_projects(host: Host) -> list[str]:

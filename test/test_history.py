@@ -11,7 +11,9 @@ from unittest import mock
 import pytest
 from harness import LauncherTest
 
+from claude_airlock import projects
 from claude_airlock.errors import Fatal
+from claude_airlock.files import Unopened
 from claude_airlock.sandbox import history
 
 CLAUDE = "/home/sandbox/.claude"
@@ -178,3 +180,28 @@ class HistoryTest(LauncherTest):
         shared.unlink()
         os.mkfifo(shared)
         assert history._own_prompts(self.host) == []
+
+    def test_the_directories_of_worktrees_are_the_projects_own(self):
+        worktree = self.projects / f"{self.own}--claude-worktrees-fix"
+        # Covered as none of another project's, and taken as the project's
+        # own where its transcripts are looked for, as they are made
+        assert history.own_names(self.host) >= {self.own}
+        assert worktree.name not in history.own_names(self.host)
+        assert history.is_own(worktree.name, {self.own})
+        assert worktree in projects.transcript_dirs(self.host)
+        later = self.projects / f"{self.own}--claude-worktrees-later"
+        later.mkdir()
+        assert later in projects.transcript_dirs(self.host)
+        # Not what Claude Code remembers the project by, it keeps that by
+        # the repository's main checkout
+        assert not [
+            memory
+            for memory in projects.memory_dirs(self.host)
+            if projects.WORKTREE_MARK in memory
+        ]
+        # Not through a link in the place of one
+        later.rmdir()
+        later.symlink_to(self.projects / "-somewhere-else")
+        listed = projects.listed_transcripts(self.host)
+        assert later not in projects.transcript_dirs(self.host)
+        assert listed.unlisted == {later: Unopened.LINK}

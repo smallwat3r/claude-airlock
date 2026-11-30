@@ -14,17 +14,20 @@ host_health.py."""
 
 from __future__ import annotations
 
-import subprocess
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 
-from ..docker import docker_popen
+from ..docker import FOLLOW_ENDS_IN, Follow
 from ..settings import Settings
 
 # The event of a container that ran out of memory, as docker names it
 OUT_OF_MEMORY = "oom"
+# How long what listens to docker is given, once the session is over, to
+# read what docker said as it ended
+LAST_WORD = 0.3
 
 
 @dataclass
@@ -34,70 +37,65 @@ class LimitsHit:
     memory: str = ""
     # How often docker said a process of it was ended for want of memory
     out_of_memory: int = 0
+    # From when what docker said of it could not be heard, and why: its
+    # events ended before it did and could not be read again, see Follow
+    unheard: tuple[float, str] | None = None
+
+    def take(self, line: str) -> int | None:
+        """Take a line of what docker said, its time and what happened,
+        and give its time, in nanoseconds since the epoch."""
+        when, _, action = line.strip().rpartition(" ")
+        if action == OUT_OF_MEMORY:
+            self.out_of_memory += 1
+        return int(when) if when.isascii() and when.isdigit() else None
 
     def lines(self) -> list[str]:
-        if not self.out_of_memory:
-            return []
-        times = "" if self.out_of_memory == 1 else f" {self.out_of_memory} times"
-        said = (
-            f"ran into its memory limit of {self.memory}{times}, what it ran was"
-            " ended for it: CLAUDE_AIRLOCK_MEMORY sets the limit"
-        )
-        return [said]
-
-
-def listen(events: subprocess.Popen, hit: LimitsHit) -> None:
-    for line in events.stdout or ():
-        if line.strip() == OUT_OF_MEMORY:
-            hit.out_of_memory += 1
+        said = []
+        if self.out_of_memory:
+            times = "" if self.out_of_memory == 1 else f" {self.out_of_memory} times"
+            said.append(
+                f"ran into its memory limit of {self.memory}{times}, what it ran was"
+                " ended for it: CLAUDE_AIRLOCK_MEMORY sets the limit"
+            )
+        if self.unheard:
+            since, why = self.unheard
+            said.append(
+                "whether it ran into its memory limit was NOT HEARD after"
+                f" {datetime.fromtimestamp(since):%H:%M:%S}: docker's events of it"
+                f" ended and could not be read again ({why})"
+            )
+        return said
 
 
 @contextmanager
 def limits_watched(settings: Settings, name: str) -> Iterator[LimitsHit]:
     """While a session runs, listen for what docker says of its container
-    by that name. Gives what was heard, which is whole once the block is
-    left. A docker that cannot be listened to is passed over: the session
-    does not depend on it."""
+    by that name, followed again from where it left off when it ends
+    before (see Follow). Gives what was heard, which is whole once the
+    block is left. A docker that cannot be listened to at all is passed
+    over: the session does not depend on it."""
     hit = LimitsHit(memory=settings.memory)
-    try:
-        events = docker_popen(
+
+    def events(since: str, until: str) -> list[str]:
+        return [
             "events",
             f"--filter=container={name}",
             f"--filter=event={OUT_OF_MEMORY}",
-            "--format={{.Action}}",
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-        )
-    except OSError:
+            "--format={{.TimeNano}} {{.Action}}",
+            *([f"--since={since}"] if since else []),
+            *([f"--until={until}"] if until else []),
+        ]
+
+    follow = Follow(events, hit.take)
+    if not follow.begin():
         yield hit
         return
-    listener = threading.Thread(target=listen, args=(events, hit), daemon=True)
+    listener = threading.Thread(target=follow.run, daemon=True)
     listener.start()
     try:
         yield hit
     finally:
         # What docker said as the session ended is read first
-        listener.join(0.3)
-        _ended(events)
-        listener.join(2.0)
-        # Once the listener is done with it, which the end of docker sees
-        # to: closed under a read, the close would wait for the read
-        if events.stdout and not listener.is_alive():
-            events.stdout.close()
-
-
-def _ended(events: subprocess.Popen) -> None:
-    """End what listens to docker, killed when it does not end when it
-    is told to."""
-    with suppress(OSError):
-        events.terminate()
-    try:
-        events.wait(2.0)
-    except subprocess.TimeoutExpired:
-        with suppress(OSError):
-            events.kill()
-        with suppress(subprocess.TimeoutExpired):
-            events.wait(2.0)
+        follow.close(LAST_WORD)
+        listener.join(FOLLOW_ENDS_IN)
+        hit.unheard = follow.lost

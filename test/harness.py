@@ -58,10 +58,13 @@ FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" el
 # is the docker of FAKE_VERSION, answers docker info with FAKE_INFO, and runs
 # FAKE_SESSION (a shell snippet) in place of the container
 FAKE_DOCKER = f"""#!{sys.executable}
-import fcntl, json, os, shutil, subprocess, sys
+import fcntl, json, os, shutil, subprocess, sys, time
 args = sys.argv[1:]
 # The parts of a capture that are not the main one have a file of their
-# own, given by these, or none
+# own, given by these: one not given has the header alone, as tcpdump
+# writes it as it starts. The latest part is the directory of a ring of
+# files, given by FAKE_CAPTURE_LATEST, its file never there as such. Those
+# FAKE_CAPTURE_UNCOPIED names cannot be copied out.
 OTHER_PARTS = {{
     "/dns.pcap": "FAKE_CAPTURE_DNS",
     "/direct.pcap": "FAKE_CAPTURE_DIRECT",
@@ -71,6 +74,17 @@ OTHER_PARTS = {{
     "/answers.pcap": "FAKE_CAPTURE_ANSWERS",
     "/downloads.pcap": "FAKE_CAPTURE_DOWNLOADS",
 }}
+PART_FILES = {{
+    "tcp": "/capture.pcap",
+    "latest": "/latest/ring.pcap",
+    **{{file[1:].removesuffix(".pcap"): file for file in OTHER_PARTS}},
+}}
+PCAP_HEADER = bytes.fromhex("d4c3b2a102000400000000000000000000000400" "14010000")
+uncopied = os.environ.get("FAKE_CAPTURE_UNCOPIED", "").split()
+# A tcpdump that ended, as part:status, the status "empty" for a file of
+# its status with nothing in it
+capture_died, _, died_status = os.environ.get("FAKE_CAPTURE_DIED", "").partition(":")
+died_status = "" if died_status == "empty" else died_status
 # The launcher runs several at once: a line is written and the log read
 # under its lock, never half of one
 with open(os.environ["FAKE_LOG"], "a") as log:
@@ -125,6 +139,19 @@ if left:
         left = left if ["rm", "--force", left] in map(json.loads, log) else ""
 if args[:2] == ["container", "inspect"] and args[2:] == [left]:
     sys.exit(0)
+# How a container is: running, but for a sidecar of a kind (capture, procs)
+# that FAKE_SIDECAR_ENDED says ended, as what docker says of it, or that
+# docker does not answer of, null
+if args[:3] == ["container", "inspect", "--format={{{{json .State}}}}"]:
+    ended = json.loads(os.environ.get("FAKE_SIDECAR_ENDED", "{{}}"))
+    kind = args[3].rpartition(".")[2]
+    if kind in ended and ended[kind] is None:
+        sys.exit(1)
+    state = {{"Status": "running", "Running": True, "OOMKilled": False}}
+    state.update({{"ExitCode": 0, "Error": "", "FinishedAt": "0001-01-01T00:00:00Z"}})
+    state.update(ended.get(kind) or {{}})
+    print(json.dumps(state))
+    sys.exit(0)
 if args[1:2] == ["inspect"]:
     sys.exit(1)
 if args[:2] == ["ps", "--all"] and args[2].startswith("--filter=name="):
@@ -140,7 +167,12 @@ if args[0] == "images":
     print(os.environ.get("FAKE_IMAGES", ""))
 if args[0] == "rmi" and args[1] in os.environ.get("FAKE_RUNNING_IMAGES", ""):
     sys.exit(1)
-if args[0] == "events":
+# What is followed (docker events, docker logs --follow) and read again
+# from a time, which fails with FAKE_FOLLOW_FAILS, a daemon that is gone
+again = any(arg.startswith(("--since=", "--until=")) for arg in args)
+if args[0] == "events" and again and "FAKE_FOLLOW_FAILS" in os.environ:
+    sys.exit(1)
+if args[0] == "events" and not again:
     print(os.environ.get("FAKE_EVENTS", ""))
 if args[0] == "info":
     print(os.environ.get("FAKE_INFO", ""))
@@ -151,19 +183,53 @@ if args[0] == "cp" and ".procs:" in args[1]:
         sys.exit(1)
     shutil.copy(os.environ["FAKE_PROCESSES"], args[-1])
 elif args[0] == "cp" and args[1].endswith(".status"):
-    part, _, code = os.environ.get("FAKE_CAPTURE_DIED", "").partition(":")
-    if not code or "/" + part + ".pcap.status" not in args[1]:
+    status_of = ":" + PART_FILES.get(capture_died, "-") + ".status"
+    if not args[1].endswith(status_of):
         sys.exit(1)
-    open(args[-1], "w").write(code + "\\n")
+    open(args[-1], "w").write(died_status + "\\n" if died_status else "")
 elif args[0] == "cp" and "FAKE_CAPTURE" in os.environ:
-    where = [env for path, env in OTHER_PARTS.items() if args[1].endswith(path)]
-    source = os.environ.get(where[0]) if where else os.environ["FAKE_CAPTURE"]
-    if source is None:
+    where = [part for part, file in PART_FILES.items() if args[1].endswith(file)]
+    if args[1].endswith(":/latest"):
+        where = ["latest"]
+    if not where or where[0] in uncopied:
         sys.exit(1)
-    shutil.copy(source, args[-1])
+    if where == ["latest"]:
+        ring = os.environ.get("FAKE_CAPTURE_LATEST")
+        if ring:
+            shutil.copytree(ring, args[-1])
+        else:
+            os.mkdir(args[-1])
+            open(os.path.join(args[-1], "ring.pcap0"), "wb").write(PCAP_HEADER)
+    elif where == ["tcp"]:
+        shutil.copy(os.environ["FAKE_CAPTURE"], args[-1])
+    elif os.environ.get(OTHER_PARTS[PART_FILES[where[0]]]):
+        shutil.copy(os.environ[OTHER_PARTS[PART_FILES[where[0]]]], args[-1])
+    else:
+        open(args[-1], "wb").write(PCAP_HEADER)
 if args[0] == "logs" and "FAKE_PROXY_LOG" in os.environ:
-    with open(os.environ["FAKE_PROXY_LOG"]) as proxy_log:
-        sys.stdout.write(proxy_log.read())
+    # The proxy's log: FAKE_PROXY_LOG, then FAKE_PROXY_LOG_AGAIN, logged
+    # once the first follow of it ended. Each line has docker's time of it,
+    # a second after the one before, and is given from --since on
+    with open(os.environ["FAKE_LOG"]) as log:
+        fcntl.flock(log, fcntl.LOCK_SH)
+        calls = [json.loads(line) for line in log]
+    follows = [c for c in calls if c[:2] == ["logs", "--follow"] and c[-1] == args[-1]]
+    again = "--until" in " ".join(args) or len(follows) > 1
+    if again and "FAKE_FOLLOW_FAILS" in os.environ:
+        sys.exit(1)
+    logged = [(0, os.environ["FAKE_PROXY_LOG"])]
+    if again and "FAKE_PROXY_LOG_AGAIN" in os.environ:
+        logged.append((100, os.environ["FAKE_PROXY_LOG_AGAIN"]))
+    since = [arg[8:].partition(".") for arg in args if arg.startswith("--since=")]
+    since = [int(whole) * 10**9 + int(part or 0) for whole, _, part in since]
+    for first, source in logged:
+        for at, line in enumerate(open(source).read().splitlines(True), first):
+            if since and (1_800_000_000 + at) * 10**9 + 1 < since[0]:
+                continue
+            if "--timestamps" in args:
+                stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(1.8e9 + at))
+                line = stamp + ".000000001Z " + line
+            sys.stdout.write(line)
 if args[0] == "exec" and "cat " in args[-1] and "FAKE_ACCESS_LOG" in os.environ:
     with open(os.environ["FAKE_ACCESS_LOG"]) as access_log:
         sys.stdout.write(access_log.read())
@@ -177,16 +243,16 @@ if reading:
     for wanted in args[7:]:
         file, _, start = wanted.rpartition(":")
         source = os.environ.get(OTHER_PARTS.get(file, "FAKE_CAPTURE"))
+        # The ring of the latest part has no file of that name
+        source = None if file == PART_FILES["latest"] else source
         held = b""
         if source is not None:
             with open(source, "rb") as captured:
                 held = captured.read()[int(start) :]
         sys.stdout.buffer.write(str(len(held)).encode() + b"\\n" + held)
         sys.stdout.buffer.flush()
-if args[0] == "exec" and "grep -Hs" in " ".join(args[2:5]):
-    part, _, code = os.environ.get("FAKE_CAPTURE_DIED", "").partition(":")
-    if code:
-        print("/" + part + ".pcap.status:" + code)
+if args[0] == "exec" and "head -c 16" in " ".join(args[2:5]) and capture_died:
+    print(PART_FILES[capture_died] + ".status:" + died_status)
 if args[0] == "exec" and "wc -c" in args[4] and "FAKE_ACCESS_LOG" in os.environ:
     with open(os.environ["FAKE_ACCESS_LOG"], "rb") as access_log:
         logged = access_log.read()

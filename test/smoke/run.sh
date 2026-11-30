@@ -245,31 +245,33 @@ egress_filter() {
 }
 
 # The capture and the record of processes. Under a runtime where a watcher
-# sidecar cannot see into the session, such as gVisor, no watcher is started
-# and the launcher records memory and CPU use from outside instead (see
-# claude_airlock/sandbox/runtime.py).
+# sidecar cannot see into the session, such as gVisor, no watcher is started:
+# the runtime tells the launcher what runs, where it is registered to (see
+# claude_airlock/recording/gvisor.py), and otherwise the launcher records
+# memory and CPU use alone, from outside (see claude_airlock/sandbox/runtime.py).
 capture_and_processes() {
   local captured="${STATE}/captures/${CONTAINER}.capture-"
   local watched="${STATE}/processes/${CONTAINER}.procs-"
-  local watcher=watcher
+  local recorder inside=watcher
   section "Session with the network capture and the record of processes"
-  if [ "$(python_check watched_inside)" = 0 ]; then watcher=no-watcher; fi
+  recorder="$(python_check processes_recorded_by)"
+  if [ "${recorder}" != watcher ]; then inside=no-watcher; fi
   rm -f "${captured}"* "${watched}"*
-  session "${watcher} capture" CLAUDE_AIRLOCK_NET_LOG=1 CLAUDE_AIRLOCK_PROC_LOG=1
+  session "${inside} capture" CLAUDE_AIRLOCK_NET_LOG=1 CLAUDE_AIRLOCK_PROC_LOG=1
   # Without a capture, which the launcher reports, there is nothing to read
   if ! grep -q "network capture" "${SESSION_ERR}"; then
     check "the capture names what the session reached, by UDP too" \
       python_check capture "${captured}"
     check "the capture sidecar is gone" \
       bash -c "! docker inspect '${CONTAINER}.capture'"
-    if [ "${watcher}" = watcher ]; then
-      check "the connection of curl is tied to curl" \
-        python_check processes "${watched}" "${captured}"
-    else
+    if [ "${recorder}" = none ]; then
       check "memory and CPU use were recorded from outside the session" \
         python_check health "${watched}"
       check "the launcher said what the runtime does not provide" \
         grep -q "processes are not recorded" "${SESSION_ERR}"
+    else
+      check "the connection of curl is tied to curl, as the ${recorder} told" \
+        python_check processes "${watched}" "${captured}"
     fi
     check "the watcher sidecar is gone" \
       bash -c "! docker inspect '${CONTAINER}.procs'"

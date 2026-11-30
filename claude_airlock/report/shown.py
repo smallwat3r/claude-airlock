@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import functools
 import socket
+from datetime import datetime
 
 from ..events import flat
 from ..recording.pcap import Capture
+from ..recording.pcap_file import Ended
+from ..recording.processes import LOOKED_WITHIN, ProcessRecord
+from ..recording.records import TracedSession
 
 PORT_USES = {
     22: "ssh",
@@ -80,6 +84,90 @@ SILENT = (
     "the record of its processes is INCOMPLETE, its watcher said nothing"
     " after {:%H:%M:%S}: what ran later is missing"
 )
+# What is said of a capture whose first part stopped at its packet limit
+# and whose latest part had gone round its ring since, see Capture.gap
+GAP = (
+    "{} has a GAP from {:%H:%M:%S} to {:%H:%M:%S}: connections made or ended"
+    " then are missing, the first and the latest are kept"
+)
+# What is said of a part of a capture that was not read to its end, by how
+# it ended (see Capture.unread): what it is, and what that leaves out. The
+# first is given the name of the part, and, where it was read some way,
+# after how many packets and when it stopped where it did
+UNREAD = {
+    Ended.CUT: (
+        "INCOMPLETE, its part {} ends in the middle of a packet{}",
+        "that packet is missing",
+    ),
+    Ended.EMPTY: (
+        "INCOMPLETE, its part {} is EMPTY",
+        "it could not be copied out of its sidecar, or was never written",
+    ),
+    Ended.NOT_PCAP: ("INCOMPLETE, its part {} is no capture", "none of it is read"),
+    Ended.DAMAGED: (
+        "DAMAGED, its part {}{}",
+        "what came later of it is missing",
+    ),
+    Ended.UNREADABLE: (
+        "INCOMPLETE, its part {} could NOT BE READ{}",
+        "what came later of it is missing",
+    ),
+}
+# What is said of what a sidecar recorded when it ended by itself before
+# its session did, and when docker could not be asked whether it had, see
+# TracedSession.ended_early: of what, from when, and how it ended
+ENDED_EARLY = (
+    "{} is INCOMPLETE from {:%H:%M:%S}, its sidecar ended before the session did: {}"
+)
+ENDING_NOT_KNOWN = (
+    "{} may be INCOMPLETE, whether its sidecar ran until the session ended is"
+    " NOT KNOWN: {}"
+)
+
+
+def unread_parts(capture: Capture) -> list[str]:
+    """What is said of the parts of a capture that were not read to their
+    end: how each ended, after how many packets and when the last of them
+    was captured, and what is missing for it."""
+    lines = []
+    for part, (ended, packets, last) in capture.unread.items():
+        what, missing = UNREAD[ended]
+        after = f" after {packets} packets" if packets else " at its start"
+        if last is not None:
+            after += f", at {datetime.fromtimestamp(last):%H:%M:%S}"
+        lines.append(f"its capture is {what.format(part, after)}: {missing}")
+    return lines
+
+
+def sidecar_ended(what: str, session: TracedSession) -> list[str]:
+    """What is said of what a sidecar recorded (what, as said: its
+    capture, the record of its processes) by the line of the record of
+    it, when the sidecar ended before its session did or docker could not
+    tell. Nothing when it ran until it was stopped."""
+    how = flat(session.how_ended)
+    if session.ended_early is not None:
+        when = datetime.fromtimestamp(session.ended_early)
+        return [ENDED_EARLY.format(what, when, how or "how is not known")]
+    if how:
+        return [ENDING_NOT_KNOWN.format(what, how)]
+    return []
+
+
+def silence(record: ProcessRecord, until: float, end_said: bool) -> str | None:
+    """What is said of a record of processes whose watcher was last heard
+    of before its session ended, see ProcessRecord.silent_from. None for
+    one heard of to the last, and, where what sidecar_ended says of its
+    sidecar is said too (end_said), for one heard of until that ended
+    before the session did, within the moments its looks are apart (see
+    LOOKED_WITHIN): one that went quiet before that is said, it stopped
+    looking first."""
+    silent = record.silent_from(until)
+    if silent is None:
+        return None
+    ended = record.ended_early
+    if end_said and ended is not None and silent >= ended - LOOKED_WITHIN:
+        return None
+    return SILENT.format(datetime.fromtimestamp(silent))
 
 
 def verdict(denied: bool) -> str:

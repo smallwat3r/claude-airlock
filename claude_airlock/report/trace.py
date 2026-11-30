@@ -19,7 +19,14 @@ its own. The launcher copies it as it is written (see recorder.py), and
 what the copy has that the transcript no longer does is shown as removed.
 Nothing in a transcript is trusted here: control characters are dropped
 before anything is printed. The network record, the record of processes
-and that of the SSH agent and Docker socket are the launcher's own."""
+and that of the SSH agent and Docker socket are the launcher's own.
+
+Which session is the latest is the launcher's word too: the first
+transcript its copier saw written while the latest session ran, as noted
+when it was over (see note_end of started.py), not the one written to
+last, which a command left running in the session can choose. Of a
+session that is not noted over, or by a launcher that noted none, it is
+the one copied last, and the header says so, see _latest."""
 
 from __future__ import annotations
 
@@ -32,9 +39,17 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from ..errors import Fatal
-from ..recording.recorder import copy_rank, last_written, removed_transcripts
+from ..events import flat, labelled
+from ..projects import projects_dir
+from ..recording.recorder import (
+    copy_path,
+    copy_rank,
+    last_written,
+    removed_transcripts,
+)
+from ..recording.started import NotedStay, noted_stays
 from ..settings import Host
-from .entries import session_files
+from .entries import SHORT_ID, name_clash, session_files, sessions_named
 from .layout import Layout, event_json
 from .session_list import session_rows
 from .session_trace import session_events, traced_session
@@ -71,23 +86,34 @@ def _traced_files(host: Host) -> list[Path]:
 
 
 def render(
-    path: Path, host: Host, verbose: bool, layout: Layout, chosen: Filter = EVERYTHING
+    path: Path,
+    host: Host,
+    verbose: bool,
+    layout: Layout,
+    chosen: Filter = EVERYTHING,
+    picked: list[str] | None = None,
 ) -> str:
-    """The trace as text: the header, then every event that is chosen."""
+    """The trace as text: the header, then every event that is chosen.
+    With picked, the lines that say how the session was picked, after
+    that which names it, see _latest."""
     header, events = session_events(path, host, verbose, chosen)
+    header = [*header[:1], *(picked or []), *header[1:]]
     lines = layout.header([*header, "", layout.columns])
     lines += layout.events(events)
     return "\n".join(lines) + "\n"
 
 
-def render_json(path: Path, host: Host, chosen: Filter = EVERYTHING) -> str:
+def render_json(
+    path: Path, host: Host, chosen: Filter = EVERYTHING, picked: list[str] | None = None
+) -> str:
     """The trace as JSON Lines, an object per event, nothing shortened.
     Every line names its session, so the traces of several can go into one
     file or table. First what the text has above its events, see
-    record_event."""
+    record_event, with how it was picked as render has it."""
     header, events = session_events(
         path, host, verbose=True, chosen=chosen, lines=False
     )
+    header = [*header[:1], *(picked or []), *header[1:]]
     when = events[0].when if events else time.time()
     told = [record_event(when, header), *events] if wants_record(chosen) else events
     return "".join(event_json(path.stem, event) + "\n" for event in told)
@@ -163,6 +189,8 @@ def _show_stats(files: list[Path], host: Host, given: TraceArgs) -> None:
     _show("\n".join(layout.header(stats_lines(stats))) + "\n")
 
 
+# Of the other sessions a header names by their ids, as many
+MOST_NAMED = 3
 # What is shown of the sessions for each name --trace takes in the place
 # of one, see trace_args.py
 OF_EVERY_SESSION: dict[str, Callable[[list[Path], Host, TraceArgs], None]] = {
@@ -186,11 +214,134 @@ def trace(host: Host, args: list[str]) -> int:
     if of_every is not None:
         of_every(files, host, given)
         return 0
-    path = picked_session(files, given.name) if given.name else files[0]
+    if given.name:
+        path, picked = _named(files, given.name)
+    else:
+        path, picked = _latest(host, files)
     if "--json" in given.options:
-        _show(render_json(path, host, given.chosen))
+        _show(render_json(path, host, given.chosen, picked))
     else:
         layout = Layout.for_output(os.environ)
         verbose = "--verbose" in given.options
-        _show(render(path, host, verbose, layout, given.chosen))
+        _show(render(path, host, verbose, layout, given.chosen, picked))
     return 0
+
+
+def _named(files: list[Path], name: str) -> tuple[Path, list[str] | None]:
+    """The one transcript whose session id starts with name, see
+    sessions_named, and the line of the header that says it is in more
+    than one place where it is, none where it is not. A name that is the
+    whole id of one and the start of another names neither, and they are
+    said: a session can leave a transcript named as the start of
+    another's id, which is what the list and the digest name a session
+    by. Of one in two of the project's directories at once, its own and
+    a worktree's, the one copied last."""
+    found = sessions_named(files, name)
+    if len(found) > 1 and all(path.stem == name for path in found):
+        said = (
+            f"the one copied last of {len(found)} transcripts of this session"
+            " in the project's directories at once, see --trace list"
+        )
+        return found[0], [labelled("picked", said)]
+    clash = name_clash(found, name)
+    if clash:
+        raise Fatal(clash)
+    return picked_session(files, name), None
+
+
+def _latest(host: Host, files: list[Path]) -> tuple[Path, list[str]]:
+    """The transcript of the latest session, the latest first of files
+    (see _traced_files), and the lines of the header that say how it was
+    picked, none where there is nothing to say. By the record of starts:
+    the first transcript the launcher saw written while the latest
+    session that wrote one ran (see note_end), but for the first of an
+    earlier session that ran then too, which is that one's own. Of a
+    session that is not noted over (it still runs, or its launcher was
+    killed), and of one whose launcher noted none, the one copied last
+    (see copy_rank), which a command left running in the session can
+    choose, and the header says so. The same without a note, of a
+    project whose sessions ran before the launcher noted them, or
+    without it."""
+    top = projects_dir(host)
+    # The latest of the same copy, a transcript in two of the project's
+    # directories at once
+    copied = {copy_path(host, path): path for path in reversed(files)}
+    stays = noted_stays(host)
+    for at in range(len(stays) - 1, -1, -1):
+        stay = stays[at]
+        if stay.over is None or stay.written is None:
+            return files[0], [labelled("picked", _copied_last(stay))]
+        theirs = _first_of_others(host, stays[:at], stay)
+        for named in stay.written:
+            copy = copy_path(host, top / named)
+            if copy in copied and copy not in theirs:
+                return copied[copy], _picked_lines(host, stay, copy)
+    if not copy_rank(host, files[0])[0]:
+        # Of sessions run without the launcher, which copied none
+        return files[0], []
+    # The record of starts keeps the latest lines of every project
+    said = (
+        "the transcript the launcher copied last: no session noted in the"
+        " record of starts names one that is here, and a command it ran"
+        " could choose which that is, see --trace list"
+    )
+    return files[0], [labelled("picked", said)]
+
+
+def _copied_last(stay: NotedStay) -> str:
+    """What the header says of a pick by the copy added to last, for a
+    session that is not noted over or whose launcher noted not what it
+    wrote."""
+    container = flat(stay.container)
+    why = (
+        f"the session in {container} is not noted over, it runs or its"
+        " launcher was killed"
+        if stay.over is None
+        else f"the launcher of the session in {container} noted not what it wrote"
+    )
+    return (
+        f"the transcript the launcher copied last: {why}, and a command it"
+        " runs can choose which that is, see --trace list"
+    )
+
+
+def _first_of_others(
+    host: Host, earlier: list[NotedStay], stay: NotedStay
+) -> set[Path]:
+    """The copies of the transcripts the sessions that began before one
+    and ran while it did saw written first: their own, which the
+    launcher of the later one saw written too. One over in the moment
+    the other began ran with it, as far as the record tells, its times
+    are of a thousandth of a second."""
+    top = projects_dir(host)
+    return {
+        copy_path(host, top / other.written[0])
+        for other in earlier
+        if other.written and (other.over is None or other.over >= stay.start)
+    }
+
+
+def _picked_lines(host: Host, stay: NotedStay, picked: Path) -> list[str]:
+    """The line of the header that says which other transcripts were
+    written while the session picked ran, none for one that is the only
+    one: by their ids, a few of them, and how many in all."""
+    top = projects_dir(host)
+    others = [
+        flat(Path(named).stem)[:SHORT_ID]
+        for named in stay.written or ()
+        if copy_path(host, top / named) != picked
+    ]
+    many = max(stay.many - 1, len(others))
+    if not many:
+        return []
+    shown = ", ".join(others[:MOST_NAMED])
+    more = f", and {many - len(others[:MOST_NAMED])} more" if many > MOST_NAMED else ""
+    which = "the other" if many == 1 else "the others"
+    return [
+        labelled(
+            "picked",
+            f"the first of {many + 1} transcripts the launcher saw written while"
+            f" the session in {flat(stay.container)} ran, {which}: {shown}"
+            f"{more}, see --trace list",
+        )
+    ]

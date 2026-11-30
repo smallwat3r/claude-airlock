@@ -312,14 +312,92 @@ class FollowTest(LauncherTest):
         with (
             mock.patch.object(tails.CaptureSidecar, "running", return_value=[]),
             mock.patch.object(projects, "MOST_SUBAGENTS", 2),
-            mock.patch.object(follow, "MOST_SUBAGENTS", 2),
         ):
             looks = [follower.poll() for _ in range(2 * follow.LOOK_EVERY + 1)]
         (said,) = (note for look in looks for note in look.notes if "past" in note)
         assert said == (
-            f"subagents   NOT ALL FOLLOWED: 1 transcripts of {self.SESSION} past"
-            " the first 2, what those subagents do is not shown"
+            f"subagents   NOT ALL FOLLOWED: of {self.SESSION}, 1 transcripts past"
+            " the first 2: what those subagents do is not shown"
         )
+
+    def test_a_directory_of_subagents_not_looked_into_is_said(self):
+        theirs = self.file.with_suffix("") / "subagents"
+        (theirs / "subagents").mkdir(parents=True)
+        follower = follow.Follower(self.host, verbose=False)
+        with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
+            looks = [follower.poll() for _ in range(follow.LOOK_EVERY + 1)]
+        (said,) = (note for look in looks for note in look.notes if "looked" in note)
+        assert said == (
+            f"subagents   NOT ALL FOLLOWED: of {self.SESSION}, 1 directories of"
+            " them not looked into: what those subagents do is not shown"
+        )
+
+    def test_a_transcript_moved_to_a_worktree_is_followed_on_from_where_it_was(
+        self,
+    ):
+        theirs = self.file.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        add(
+            theirs,
+            {**call("s1", "Bash", command="echo sub before"), "isSidechain": True},
+        )
+        follower = follow.Follower(self.host, verbose=False)
+        shown: list[str] = []
+        notes: list[str] = []
+
+        def looks(times: int) -> None:
+            for _ in range(times):
+                found = follower.poll()
+                shown.extend(event.details[0] for _, event in found.events)
+                notes.extend(found.notes)
+
+        with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
+            looks(1)
+            add(self.file, call("t1", "Bash", command="make"))
+            add(theirs, {**call("s2", "Bash", command="echo sub"), "isSidechain": True})
+            looks(follow.LOOK_EVERY + 1)
+            # EnterWorktree: the transcript, then the directory of the
+            # session, then a line that says so, as Claude Code does
+            worktree = self.transcripts.with_name(
+                self.transcripts.name + projects.WORKTREE_MARK + "fix"
+            )
+            worktree.mkdir()
+            moved = worktree / self.file.name
+            self.file.rename(moved)
+            self.file.with_suffix("").rename(worktree / self.SESSION)
+            add(moved, {"type": "relocated", "sessionId": self.SESSION})
+            add(moved, call("t2", "Bash", command="make test"))
+            add(
+                worktree / self.SESSION / "subagents" / theirs.name,
+                {**call("s3", "Bash", command="echo sub after"), "isSidechain": True},
+            )
+            looks(2 * follow.LOOK_EVERY + 1)
+        assert shown.count("$ make") == 1
+        assert shown.count("$ echo sub") == 1
+        assert "$ make test" in shown
+        assert "$ echo sub after" in shown
+        assert "$ echo sub before" not in shown
+        assert not [note for note in notes if "no longer a file" in note]
+        assert not [note for note in notes if "WRITTEN ANEW" in note]
+
+    def test_the_one_session_followed_is_followed_where_it_was_moved(self):
+        # As a chat follows its session: by where its transcript is now
+        follower = follow.Follower(self.host, verbose=False, only=self.file)
+        shown: list[str] = []
+        with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
+            follower.poll()
+            add(self.file, call("t1", "Bash", command="make"))
+            shown += [event.details[0] for _, event in follower.poll().events]
+            worktree = self.transcripts.with_name(
+                self.transcripts.name + projects.WORKTREE_MARK + "fix"
+            )
+            worktree.mkdir()
+            moved = worktree / self.file.name
+            self.file.rename(moved)
+            assert not follower.transcripts.follow_only(moved)
+            add(moved, call("t2", "Bash", command="make test"))
+            shown += [event.details[0] for _, event in follower.poll().events]
+        assert shown == ["$ make", "$ make test"]
 
     def test_the_calls_remembered_are_bounded_without_a_capture(self):
         timeline = stream.Timeline()
@@ -675,7 +753,13 @@ class FollowNetworkTest(LauncherTest):
         reads = [c for c in self.calls() if c[:1] == ["exec"] and script in c]
         assert reads[0][:6] == ["exec", self.SIDECAR, "sh", "-c", script, "sh"]
         assert reads[0][6] == str(capture_module.READ_MOST)
-        assert reads[0][7:9] == ["/capture.pcap:0", "/dns.pcap:0"]
+        # The ring of the latest part too, whose file of that name is never
+        # there: what it has is read from its copy once the session ended
+        assert reads[0][7:10] == [
+            "/capture.pcap:0",
+            "/latest/ring.pcap:0",
+            "/dns.pcap:0",
+        ]
         assert len(reads[0][7:]) == len(tails.PARTS)
         assert f"/capture.pcap:{len(sample_capture(self.now))}" in reads[1]
 
@@ -1383,6 +1467,73 @@ class CaptureTailTest:
         assert said == ["the capture of claude-proj ended"]
         assert [event.kind for _, event in ended.events] == [Kind.NET]
 
+    def test_the_last_look_says_what_the_copy_is_missing(self, tmp_path: Path):
+        host = mock.Mock(project_dir="/proj", captures_dir=str(tmp_path))
+        follower = follow.Follower(host, verbose=False)
+        sidecar = [("claude-proj.capture", 5.0)]
+        now = time.time()
+        copy = tmp_path / "claude-proj.capture-5.pcap"
+        copy.write_bytes(pcap_file([(now, tcp("198.51.100.7", 443), True)]))
+        # The latest of what starts and ends connections, kept as a ring
+        # that went round since the first part stopped
+        latest = copy.with_name(copy.name + ".latest")
+        latest.write_bytes(pcap_file([(now + 60, tcp("192.0.2.9", 443), True)]))
+        noted = records.TracedSession(
+            "claude-proj",
+            "/proj",
+            5.0,
+            capture=copy.name,
+            end=now + 90,
+            ended_early=now + 80,
+            how_ended="exited 137, out of memory",
+        )
+        with (
+            mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
+            mock.patch.object(
+                follow.NetworkFollower, "_health_sources", return_value={}
+            ),
+            mock.patch.object(
+                follow.NetworkFollower, "_filtered_addresses", return_value={}
+            ),
+            mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "read_traced_sessions", return_value=[noted]),
+        ):
+            follower.network.look(follow.Round(), first=True)
+            sidecar.clear()
+            ended = follow.Round()
+            follower.network.look(ended, first=False)
+        said = [note.split(maxsplit=1)[1] for note in ended.notes]
+        since, until, gone = map(datetime.fromtimestamp, (now, now + 60, now + 80))
+        assert said == [
+            "the capture of claude-proj ended",
+            (
+                f"the capture of claude-proj is INCOMPLETE from {gone:%H:%M:%S}, its"
+                " sidecar ended before the session did: exited 137, out of memory"
+            ),
+            (
+                f"the capture of claude-proj has a GAP from {since:%H:%M:%S} to"
+                f" {until:%H:%M:%S}: connections made or ended then are missing,"
+                " the first and the latest are kept"
+            ),
+        ]
+        # Both connections are shown, that of the ring too
+        shown = [event.fields["address"] for _, event in ended.events]
+        assert shown == ["198.51.100.7", "192.0.2.9"]
+
+    def test_a_part_at_its_limit_is_said_with_what_is_kept_of_it(self):
+        tail = tails.CaptureTail("claude-proj.capture", verbose=False)
+        tail.capture.part_packets = {"dns": capture_module.PACKET_LIMIT}
+        assert follow._cut_short(tail) == (
+            "the capture of claude-proj STOPPED at its packet limit (dns), what"
+            " comes later of that is missing"
+        )
+        tail.capture.part_packets["tcp"] = capture_module.PACKET_LIMIT
+        assert follow._cut_short(tail) == (
+            "the capture of claude-proj STOPPED at its packet limit (tcp, dns),"
+            " what comes later of that is missing: of what starts and ends a"
+            " connection the latest is kept, and shown once the session ended"
+        )
+
     def test_what_goes_on_holds_back_none_of_what_is_over_after_it(self):
         over = [False, True, True]
         told = tails.NewlyOver[int]()
@@ -1648,6 +1799,8 @@ class TranscriptTailTest:
             mock.patch.object(follow, "project_root", return_value="/proj"),
             mock.patch.object(follow, "subagent_files", return_value=[]),
             mock.patch.object(follow.NewlyNoted, "poll", return_value=[]),
+            # Of a host that is none, nowhere it was moved to
+            mock.patch.object(follow, "session_transcripts", return_value=[]),
         ):
             follower.poll()
             add(self.file, call("t1", "Bash", command="make"))

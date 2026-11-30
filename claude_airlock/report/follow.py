@@ -53,34 +53,39 @@ import itertools
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from ..docker import running_containers
 from ..errors import Fatal
 from ..events import Event, Kind, clean, flat, labelled
 from ..projects import (
-    MOST_SUBAGENTS,
+    Unread,
     project_root,
+    session_transcripts,
     subagent_files,
     subagents_unread,
     transcript_files,
 )
-from ..recording.capture import (
-    CaptureSidecar,
-)
+from ..recording.capture import CaptureSidecar, parts_cut_short
 from ..recording.host_health import running_health
+from ..recording.pcap import FIRST_PART
 from ..recording.processes import (
     ProcessRecord,
     Watcher,
     aloud_path,
 )
-from ..recording.recorder import copy_rank
-from ..recording.records import read_traced_sessions, recorded_sessions
+from ..recording.recorder import copy_path, copy_rank
+from ..recording.records import (
+    TracedSession,
+    read_traced_sessions,
+    recorded_sessions,
+)
 from ..settings import Host
 from .digest import known_destinations
-from .entries import session_files
+from .entries import name_clash, session_files, sessions_named
 from .layout import Layout, event_json
 from .net_events import (
     CAPTURE_LOST,
@@ -90,6 +95,7 @@ from .net_events import (
 )
 from .noted import NewlyNoted
 from .session_trace import traced_secrets
+from .shown import GAP, sidecar_ended
 from .stream import (
     EVERYTHING,
     Filter,
@@ -197,8 +203,18 @@ class TranscriptFollower:
     def follow_only(self, path: Path) -> bool:
         """Follow the session of another transcript from here on, and no
         longer the one before: a session that is cleared goes on in a new
-        transcript. Whether it is another."""
+        transcript. Whether it is another: not the same one where Claude
+        Code moved it, which is read on from where it was read to, see
+        _follow_moved."""
         if path == self._only:
+            return False
+        if self._only in self.tails and copy_path(self._host, path) == copy_path(
+            self._host, self._only
+        ):
+            tail = self.tails.pop(self._only)
+            tail.moved(path)
+            self.tails[path] = tail
+            self._only = path
             return False
         self._only = path
         self.tails.clear()
@@ -219,7 +235,10 @@ class TranscriptFollower:
         events before now (see TranscriptTail.latest). Later no more of
         all of them together than a look is to take, in turn (see
         _in_turn): a session can write to as many as are followed, and
-        one that is left some of is said to be late."""
+        one that is left some of is said to be late. One that is no
+        longer where it was is first looked for where it was moved to,
+        see _follow_moved."""
+        self._follow_moved()
         most = None if first else MOST_POLLED
         ahead, others, turn = self._in_turn()
         for session, tail in ahead:
@@ -315,6 +334,7 @@ class TranscriptFollower:
         if first:
             self._begin_with(there, found)
             return
+        self._seen = self._carried(self._seen, there)
         for path, about in there.items():
             seen = self._seen.get(path, UNSEEN)
             if path in self.tails or not seen.changed(Seen.of(about)):
@@ -371,11 +391,14 @@ class TranscriptFollower:
         from its start. A session with more of them than are followed is
         said to have them, once, and so is that the sessions have more
         than MOST_FOLLOWED_SUBAGENTS."""
-        for session in list(self.tails):
-            theirs = subagent_files(session)
-            # Only one that has as many as are given can have more
-            if len(theirs) >= MOST_SUBAGENTS and session not in self._said_unfollowed:
-                self._note_unfollowed(session, found)
+        found_of = {session: subagent_files(session) for session in self.tails}
+        every = {path for theirs in found_of.values() for path in theirs}
+        self._subagents_seen = self._carried(self._subagents_seen, every)
+        for session, theirs in found_of.items():
+            if session not in self._said_unfollowed:
+                unread = subagents_unread(session)
+                if unread:
+                    self._note_unfollowed(session, unread, found)
             for path in theirs:
                 if path in self._subagents:
                     continue
@@ -405,17 +428,70 @@ class TranscriptFollower:
                 )
                 self._subagents[path] = (session, tail)
 
-    def _note_unfollowed(self, session: Path, found: Round) -> None:
-        """Say that a session has more transcripts of subagents than are
-        followed, when it has: what those subagents do is in no line."""
-        unread = subagents_unread(session)
-        if not unread:
-            return
+    def _note_unfollowed(self, session: Path, unread: Unread, found: Round) -> None:
+        """Say that a session has transcripts of subagents that are not
+        followed, and what of them (see Unread): what those subagents do
+        is in no line."""
         said = (
-            f"{unread} transcripts of {flat(session.stem)} past the first"
-            f" {MOST_SUBAGENTS}, what those subagents do is not shown"
+            f"of {flat(session.stem)}, {unread.said()}: what those subagents"
+            " do is not shown"
         )
         self._note_once(found, session, "subagents", said)
+
+    def _follow_moved(self) -> None:
+        """Go on with the transcripts followed that are no longer where
+        they were, where Claude Code moved them: a session that enters a
+        worktree of the project has its transcript and those of its
+        subagents moved to a directory of the worktree's, and back as it
+        leaves (see transcript_dirs). Each is found by the launcher's copy
+        of it, which is the same one (see copy_path), and read on from
+        where it was read to (see TranscriptTail.moved): what it held is
+        not shown again. Looked for only when one is not there."""
+        gone = [path for path in [*self.tails, *self._subagents] if not path.exists()]
+        if not gone:
+            return
+        there = {
+            copy_path(self._host, path): path
+            for path in session_transcripts(self._host)
+        }
+        if not there:
+            return
+        moved: dict[Path, Path] = {}
+        for path in gone:
+            now = there.get(copy_path(self._host, path))
+            if now is not None and now not in self.tails and now not in self._subagents:
+                moved[path] = now
+        if not moved:
+            return
+        tails: dict[Path, TranscriptTail] = {}
+        for path, tail in self.tails.items():
+            if path in moved:
+                tail.moved(moved[path])
+            tails[moved.get(path, path)] = tail
+        subagents: dict[Path, Followed] = {}
+        for path, (session, tail) in self._subagents.items():
+            if path in moved:
+                tail.moved(moved[path])
+            subagents[moved.get(path, path)] = (moved.get(session, session), tail)
+        self.tails, self._subagents = tails, subagents
+        if self._only is not None:
+            self._only = moved.get(self._only, self._only)
+
+    def _carried(
+        self, seen: dict[Path, Seen], there: Collection[Path]
+    ) -> dict[Path, Seen]:
+        """How long the transcripts noted in seen were, each where it is
+        now: one Claude Code moved (see _follow_moved) is no new one, and
+        is read on from where it was when it is written to."""
+        gone = {copy_path(self._host, path): path for path in seen if path not in there}
+        if not gone:
+            return seen
+        carried = dict(seen)
+        for path in there:
+            was = None if path in seen else gone.get(copy_path(self._host, path))
+            if was is not None:
+                carried[path] = carried.pop(was)
+        return carried
 
     def _note_subagents(self, session: Path) -> None:
         """Note how long the transcripts of the subagents of a session
@@ -592,7 +668,7 @@ class NetworkFollower:
         if not self._ending:
             return
         noted = read_traced_sessions(self._host)
-        copies = {session.capture for session in noted}
+        copies = {session.capture: session for session in noted if session.capture}
         lost = {
             (session.name, int(session.start))
             for session in noted
@@ -613,6 +689,22 @@ class NetworkFollower:
             name = clean(tail.session)
             said = CAPTURE_LOST if gone else "ended"
             found.notes.append(labelled("network", f"the capture of {name} {said}"))
+            if copy in copies:
+                self._note_incomplete(tail, copies[copy], found)
+
+    @staticmethod
+    def _note_incomplete(tail: CaptureTail, noted: TracedSession, found: Round) -> None:
+        """Say what the copy of a capture whose session ended has found
+        missing, at the last look at it: the span its parts of what
+        starts and ends a connection did not keep (see Capture.gap), and
+        that its sidecar ended before the session did, as its line of
+        the record says."""
+        name = f"the capture of {clean(tail.session)}"
+        said = sidecar_ended(name, noted)
+        if tail.capture.gap:
+            since, until = map(datetime.fromtimestamp, tail.capture.gap)
+            said.append(GAP.format(name, since, until))
+        found.notes += [labelled("network", line) for line in said]
 
     def _health_sources(self) -> dict[Started, tuple[str, SaidSince]]:
         """The source of health readings for each running session of the
@@ -747,14 +839,7 @@ class NetworkFollower:
                     )
                 )
             if capture.newly_cut_short():
-                name = clean(capture.session)
-                found.notes.append(
-                    labelled(
-                        "network",
-                        f"the capture of {name} STOPPED at its packet limit,"
-                        " what comes later is missing",
-                    )
-                )
+                found.notes.append(labelled("network", _cut_short(capture)))
 
     def _poll_health(self, several: bool, found: Round) -> None:
         """How the sessions are doing, as far as was said since the last
@@ -796,6 +881,24 @@ class NetworkFollower:
         for capture in self._captures.values():
             summed += capture.traffic()
         return summed
+
+
+def _cut_short(tail: CaptureTail) -> str:
+    """What is said of the capture of a running session once a part of it
+    stopped at its packet limit. What comes later of that part is missing,
+    but of what starts and ends a connection: its latest is kept in the
+    sidecar, and read once the session ended."""
+    cut = parts_cut_short(tail.capture)
+    said = (
+        f"the capture of {clean(tail.session)} STOPPED at its packet limit"
+        f" ({', '.join(cut)}), what comes later of that is missing"
+    )
+    if FIRST_PART in cut:
+        said += (
+            ": of what starts and ends a connection the latest is kept, and"
+            " shown once the session ended"
+        )
+    return said
 
 
 class Follower:
@@ -914,7 +1017,8 @@ class Output:
         # The events since the last line about their session
         together: list[Event] = []
         for path, event in found.events:
-            if path and path != self._session:
+            # By its id: a transcript Claude Code moved is the session's
+            if path and (self._session is None or path.stem != self._session.stem):
                 # Those of the session before, while it is still the one
                 lines += self._shown(together)
                 together = []
@@ -960,7 +1064,7 @@ def follow(host: Host, args: list[str]) -> int:
     if name in (LIST, ALL, STATS):
         raise Fatal(USAGE)
     as_json = "--json" in options
-    only = picked_session(session_files(host), name) if name else None
+    only = _named(session_files(host), name) if name else None
     verbose = as_json or "--verbose" in options
     follower = Follower(host, verbose, only, chosen, lines=not as_json)
     output = Output(follower, None if as_json else Layout.for_output(os.environ))
@@ -972,3 +1076,18 @@ def follow(host: Host, args: list[str]) -> int:
     except KeyboardInterrupt:
         # How following ends, or with the reader leaving, see cli.py
         return 0
+
+
+def _named(files: list[Path], name: str) -> Path:
+    """The one transcript whose session id starts with name, see
+    picked_session, the latest of those of one session in two of the
+    project's directories at once. A name that is the whole id of one
+    and the start of another is refused saying which, as --trace says,
+    see name_clash."""
+    found = sessions_named(files, name)
+    if found and all(path.stem == found[0].stem for path in found):
+        return found[0]
+    clash = name_clash(found, name)
+    if clash:
+        raise Fatal(clash)
+    return picked_session(files, name)

@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import time
+from datetime import datetime
 from unittest import mock
 
 import pytest
@@ -25,9 +26,11 @@ from packets import (
 )
 
 from claude_airlock import files, projects
-from claude_airlock.recording.recorder import Compared
+from claude_airlock.recording import processes, records
+from claude_airlock.recording.recorder import Compared, Unseen
 from claude_airlock.recording.secrets import session_secrets
 from claude_airlock.report import digest
+from claude_airlock.report.recorded import Recorded
 from claude_airlock.settings import CONTAINER_HOME, Settings
 
 HEADING = "claude-airlock: of this session"
@@ -324,8 +327,9 @@ class DigestTest(LauncherTest):
         entry = json.dumps(prompts_at(time.time())[0])
         said = self.session(session=f"echo '{entry}' >> '{transcript}'")
         assert (
-            "  2 transcripts of subagents of 0a were neither copied nor read,"
-            " past the first 1000: what those subagents did is not told\n" in said
+            "  the subagents of 0a were NOT ALL READ: 2 transcripts past the"
+            " first 1000, neither copied nor read, what those subagents did is"
+            " not told\n" in said
         )
 
     def test_a_transcript_changed_during_the_session_is_said(self):
@@ -347,6 +351,50 @@ class DigestTest(LauncherTest):
             in said
         )
 
+    def test_a_transcript_out_of_the_launcher_s_sight_is_said(self):
+        transcript = self.write_transcript("0a", [])
+        entry = json.dumps(prompts_at(time.time())[0])
+        away = self.work / "away"
+        # Written to, followed, then moved where the launcher cannot follow
+        # with a link left, written to there, and put back
+        hidden = (
+            f"echo '{entry}' >> '{transcript}'; sleep 1.2;"
+            f" mv '{self.transcripts}' '{away}';"
+            f" ln -s /nowhere/on/the/host '{self.transcripts}';"
+            f" echo '{entry}' >> '{away}/{transcript.name}'; sleep 1.2;"
+            f" rm '{self.transcripts}'; mv '{away}' '{self.transcripts}'"
+        )
+        said = self.session(session=hidden)
+        assert "  the transcript of 0a was NOT SEEN from " in said
+        assert (
+            ", a link in its place: what the session wrote and took out of it"
+            " then is in no copy\n" in said
+        )
+
+    def test_what_could_not_be_read_or_seen_is_said_as_a_trace_says_it(self):
+        long_ago = Unseen(1_000_000.0, 1_000_001.0, "gone")
+        this = Unseen(time.time() - 5, time.time(), "a link in its place")
+        still = Unseen(time.time() - 3, None, "closed to the launcher")
+        compared = Compared(
+            copied=True,
+            lines=3,
+            unread="closed to the launcher",
+            unseen=(long_ago, this, still),
+            more_unseen=2,
+        )
+        said = digest._compared_lines("x", compared, since=time.time() - 60)
+        assert said[0] == (
+            "x CANNOT BE READ, closed to the launcher: --trace shows the"
+            " launcher's copy of it"
+        )
+        # Not what was noted of an earlier session, and the rest counted
+        assert said[1].startswith(f"x was NOT SEEN {this.said()}, and 3 more times")
+        assert len(said) == 2
+        assert (
+            digest._compared_lines("x", Compared(copied=True, unseen=(long_ago,)), 9e9)
+            == []
+        )
+
     def test_lines_put_in_where_the_launcher_copied_are_said(self):
         put_in = Compared(
             copied=True, lines=3, put_in=[{"type": "user"}], more_put_in=1
@@ -362,6 +410,67 @@ class DigestTest(LauncherTest):
 
     def test_nothing_is_said_without_a_record(self):
         assert HEADING not in self.launch().stderr
+
+    def test_a_capture_damaged_on_its_way_is_said(self):
+        frames = [(1.0 + n, tcp("198.51.100.7", 1000 + n), True) for n in range(100)]
+        whole = pcap_file(frames)
+        # As tcpdump leaves a file it could not write all of, a full disk
+        self.capture_file.write_bytes(whole[:1000] + whole[1009:])
+        said = self.launch(
+            CLAUDE_AIRLOCK_NET_LOG="1", FAKE_CAPTURE=str(self.capture_file)
+        ).stderr
+        assert HEADING in said
+        assert "  its capture is DAMAGED, its part tcp after 13 packets, at " in said
+
+    def recorded(self, session: records.TracedSession) -> Recorded:
+        now = time.time()
+        return Recorded(self.host, [session], now - 60, now)
+
+    def test_a_record_that_cannot_be_read_is_said(self):
+        now = time.time()
+        gone = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, capture="gone.pcap", end=now
+        )
+        assert digest._network_lines(self.host, self.recorded(gone)) == [
+            "its capture could NOT BE READ, what it holds of this session is not told"
+        ]
+        # The egress proxy's log, of a filtered session, as when docker
+        # could not give it
+        filtered = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, ip="172.20.0.5"
+        )
+        recorded = self.recorded(filtered)
+        recorded.__dict__["proxy_log"] = None
+        assert digest._denied_lines(recorded) == [
+            (
+                "the egress proxy's log could NOT BE READ, what it holds of this"
+                " session is not told"
+            )
+        ]
+
+    def test_a_sidecar_that_ended_before_its_session_is_said(self):
+        self.session(*self.known())
+        lines = (self.state / "net-sessions.jsonl").read_text().splitlines()
+        line = json.loads(lines[-1])
+        line.update(ended_early=line["start"] + 1, how_ended="exited 137")
+        session = records.TracedSession.from_line(json.dumps(line))
+        assert session is not None
+        said = digest._network_lines(self.host, self.recorded(session))
+        at = datetime.fromtimestamp(line["start"] + 1)
+        assert (
+            f"its capture is INCOMPLETE from {at:%H:%M:%S}, its sidecar ended"
+            " before the session did: exited 137"
+        ) in said
+        # And of the record of its processes, which docker could not tell of
+        record = processes.ProcessRecord()
+        record.take(json.dumps({"t": 1.0, "pid": 5, "ppid": 1, "exe": "/bin/x"}))
+        unknown = records.TracedSession(
+            "claude-proj", "/p", 0.0, processes="p", end=9.0, how_ended="no answer"
+        )
+        assert digest._record_lines(record, unknown)[0] == (
+            "the record of its processes may be INCOMPLETE, whether its sidecar"
+            " ran until the session ended is NOT KNOWN: no answer"
+        )
 
     def test_who_connected_to_the_session_from_outside_is_said(self):
         said = self.session(

@@ -151,6 +151,13 @@ class LineFile:
     def flush(self) -> None:
         """Nothing to do, every line is written as it comes."""
 
+    def fileno(self) -> int:
+        """Its descriptor, as a file gives it. Once closed, ValueError, as
+        of a closed file."""
+        if self._file is None:
+            raise ValueError("the descriptor of a file that is closed")
+        return self._file
+
     def close(self) -> None:
         """Close it, once: what is closed again is closed already."""
         file, self._file = self._file, None

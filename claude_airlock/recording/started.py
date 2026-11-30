@@ -15,11 +15,12 @@ from __future__ import annotations
 import dataclasses
 import math
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from ..events import Event, Kind, Who, flat
+from ..notice import warn
 from ..sandbox.mounts import ExtraDir
 from ..sandbox.runtime import Runtime
 from ..sandbox.socket_proxy import has_socket_proxy
@@ -28,6 +29,9 @@ from .notes import Notes
 
 # The notes kept, two per session
 KEPT_STARTS = 2000
+# Of the transcripts a note of an end names, as many as are read, see
+# note_end
+MOST_WRITTEN_READ = 10
 # What a note says a session did
 STARTED = "started"
 ENDED = "ended"
@@ -207,11 +211,93 @@ def note_start(host: Host, session: str, start: Start) -> Event:
     return _shown({**said, "t": time.time(), "session": session})
 
 
-def note_end(host: Host, session: str) -> None:
+def note_end(
+    host: Host, session: str, written: Sequence[str] = (), many: int = 0
+) -> None:
     """Add to the record that the session of a container is over: its
     name is the next session's to take, which a trace must not take for
-    this one."""
-    start_record(host).add(host.project_dir, session, did=ENDED)
+    this one. With the transcripts of sessions its launcher saw written
+    while it ran, the first so many, each by where it was below the
+    directory of projects, in the order it first saw each written, and
+    how many they were in all (see first_written of recorder.py): the
+    first is the session's own, by the launcher's word, and which one
+    is the latest session is not left to which transcript was written to
+    last, a command left running in the session can choose that (see
+    the trace). Said and passed over when it cannot be noted, a session
+    can fill the disk: what is said of the session comes next, and the
+    check of what it left."""
+    try:
+        start_record(host).add(
+            host.project_dir,
+            session,
+            did=ENDED,
+            transcripts=list(written),
+            written=many,
+        )
+    except OSError as problem:
+        warn(
+            f"the end of the session in {session} could not be noted"
+            f" ({problem.strerror}): a plain --trace may show another"
+            " session than this one, name it to be sure"
+        )
+
+
+@dataclass(frozen=True)
+class NotedStay:
+    """A session of the record of starts, with what its launcher noted
+    when it was over: the container it ran in, when it started, when it
+    was over (none for one not noted to be, see _stays: it still runs,
+    or its launcher was killed), and the transcripts its launcher saw
+    written while it ran, the first first, and how many they were (see
+    note_end). None of those for one whose launcher noted none, one not
+    over or of before a launcher did."""
+
+    container: str
+    start: float
+    over: float | None
+    written: tuple[str, ...] | None = None
+    many: int = 0
+
+
+def noted_stays(host: Host) -> list[NotedStay]:
+    """This project's sessions as the record of starts has them, in the
+    order they began, each with what was noted when it was over, see
+    NotedStay."""
+    notes = start_record(host).read(host.project_dir, 0.0, math.inf)
+    found: list[NotedStay] = []
+    # Where in found the session of each name that is not over is
+    there: dict[object, int] = {}
+    for note in notes:
+        session = note.get("session")
+        if session in there:
+            at = there.pop(session)
+            over = float(note["t"])
+            ended = note.get("did") == ENDED
+            written = _written(note) if ended else None
+            many = note.get("written") if ended else 0
+            found[at] = dataclasses.replace(
+                found[at],
+                over=over,
+                written=written,
+                many=many if type(many) is int and many > 0 else len(written or ()),
+            )
+        if note.get("did") == STARTED:
+            there[session] = len(found)
+            found.append(NotedStay(_text(note, "session"), float(note["t"]), None))
+    return found
+
+
+def _written(note: dict) -> tuple[str, ...] | None:
+    """The transcripts a note of an end names, see note_end, none for one
+    that names none, of before a launcher did. The record is the
+    launcher's own, the names in it are what a session called its
+    files, cleaned as the rest."""
+    named = note.get("transcripts")
+    if not isinstance(named, list):
+        return None
+    return tuple(
+        flat(name) for name in named[:MOST_WRITTEN_READ] if isinstance(name, str)
+    )
 
 
 def _text(said: dict, key: str) -> str:
@@ -350,3 +436,33 @@ def start_events(
     events = map(start_event, running_between(notes, start))
     found = [event for event in events if event]
     return [], sorted(found, key=lambda event: event.when)
+
+
+@dataclass(frozen=True)
+class Stay:
+    """A session of the record of starts: the container it ran in, what
+    was recorded of it, when it started, and when it was over, none for
+    one that is not noted to be (see _stays)."""
+
+    container: str
+    recorded: tuple[str, ...]
+    start: float
+    over: float | None
+
+
+def stays_between(host: Host, start: float, end: float) -> list[Stay]:
+    """This project's sessions that ran at some point between two times,
+    as the record of starts has them, in the order they began: for a
+    trace to tell a session whose record is not written yet, or no longer
+    kept, from one that was not recorded."""
+    notes = start_record(host).read(host.project_dir, 0.0, end)
+    return [
+        Stay(
+            _text(note, "session"),
+            Start.from_note(note).recorded,
+            float(note["t"]),
+            over,
+        )
+        for note, over in _stays(notes)
+        if float(note["t"]) > start or over is None or over > start
+    ]

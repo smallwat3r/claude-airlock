@@ -8,8 +8,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -21,7 +23,7 @@ import pytest
 from fakes import GIB, HOSTNET, INFO, FakeSession, docker_info, gvisor
 from harness import LauncherTest, prompts_at
 
-from claude_airlock import settings
+from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording import host_health, processes
 from claude_airlock.report import tails
@@ -200,6 +202,27 @@ class LaunchTest(LauncherTest):
         )
 
 
+# A docker that writes down the process group and the session it is in
+# when it follows docker's events, then waits to be ended
+GROUP_TELLING = f"""#!{sys.executable}
+import os, sys, time
+if sys.argv[1] == "events":
+    with open(os.environ["FAKE_GROUP"], "a") as told:
+        told.write(f"{{os.getpgrp()}} {{os.getsid(0)}}\\n")
+    time.sleep(30)
+"""
+
+
+def in_a_session_of_its_own(told: Path) -> bool:
+    """Whether what GROUP_TELLING wrote down is a session and a process
+    group other than this one's, once it has."""
+    deadline = time.monotonic() + 10
+    while not told.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    group, session = map(int, told.read_text().split()[:2])
+    return group != os.getpgrp() and session != os.getsid(0)
+
+
 class LimitsTest(LauncherTest):
     """What docker says of a session's limits while it runs, listened to
     from outside it."""
@@ -208,14 +231,14 @@ class LimitsTest(LauncherTest):
     def watched(self) -> Iterator[tuple[limits.LimitsHit, list[subprocess.Popen]]]:
         """limits_watched, with the docker events it started."""
         started: list[subprocess.Popen] = []
-        popen = limits.docker_popen
+        popen = docker.docker_popen
 
         def kept(*args: str, **options: object) -> subprocess.Popen:
             started.append(popen(*args, **options))
             return started[-1]
 
         with (
-            mock.patch.object(limits, "docker_popen", kept),
+            mock.patch.object(docker, "docker_popen", kept),
             limits.limits_watched(settings.Settings(memory="2g"), "claude-proj") as hit,
         ):
             yield hit, started
@@ -238,6 +261,53 @@ class LimitsTest(LauncherTest):
         assert started[0].stdout is not None
         assert started[0].stdout.closed
         assert hit.lines() == []
+
+    def test_what_listens_to_docker_is_out_of_reach_of_a_ctrl_c(self, monkeypatch):
+        # A Ctrl-C at the terminal is a SIGINT to the launcher's process
+        # group, how a chat interrupts a turn: docker events is in a
+        # session of its own, which it does not reach
+        told = self.work / "group"
+        monkeypatch.setenv("FAKE_GROUP", str(told))
+        (self.work / "bin" / "docker").write_text(GROUP_TELLING)
+        with self.watched():
+            assert in_a_session_of_its_own(told)
+
+    def test_events_that_end_before_the_session_are_followed_again(self, monkeypatch):
+        # Docker gave an event, then ended (killed, its daemon restarted):
+        # followed again from just after the time of that event, and read
+        # up to the end once more, nothing is said to be missing
+        monkeypatch.setenv("FAKE_EVENTS", "1700000000000000005 oom")
+        monkeypatch.setattr(docker, "FOLLOW_AGAIN_AFTER", 0.1)
+
+        def followed() -> list[list[str]]:
+            return [call for call in self.calls() if call[0] == "events"]
+
+        with self.watched() as (hit, _):
+            deadline = time.monotonic() + 10
+            while len(followed()) < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+        assert hit.out_of_memory == 1
+        first, again, *_, last = followed()
+        assert not [arg for arg in first if arg.startswith("--since=")]
+        assert again[-1] == "--since=1700000000.000000006"
+        assert last[-1].startswith("--until=")
+        assert hit.lines() == [
+            (
+                "ran into its memory limit of 2g, what it ran was ended for it:"
+                " CLAUDE_AIRLOCK_MEMORY sets the limit"
+            )
+        ]
+
+    def test_events_that_could_not_be_read_again_are_said(self, monkeypatch):
+        monkeypatch.setenv("FAKE_FOLLOW_FAILS", "1")
+        with self.watched() as (hit, started):
+            started[0].wait(10.0)
+        (said,) = hit.lines()
+        assert said.startswith("whether it ran into its memory limit was NOT HEARD")
+        assert said.endswith(
+            "docker's events of it ended and could not be read again (docker"
+            " ended with status 1)"
+        )
 
 
 class HostHealthTest(LauncherTest):

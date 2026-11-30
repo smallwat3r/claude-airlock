@@ -478,8 +478,10 @@ def recorded_session(
         # Noted to be over once the recorders are done: what they note
         # of the session as they end, its last requests to the model and
         # the uses of a door that were only counted, is within its stay.
-        # Its name is not another session's to take before that.
-        at_last.callback(note_end, host, name)
+        # Its name is not another session's to take before that. With
+        # the transcripts the copier saw written, which it is done with
+        # by then: a plain --trace picks the session's own by them.
+        at_last.callback(lambda: note_end(host, name, *copier.first_written()))
         through: Through | None = None
         if plan.is_chat:
             sandbox = Sandbox.started(name, start, host.home)

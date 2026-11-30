@@ -231,8 +231,11 @@ class WireTest(LauncherTest):
             capture_module.ELSEWHERE_FILTER,
         ]
         for started in (
-            'tcpdump $common -s 160 -w /uploads.pcap "$5" &\nuploads=$!\n',
-            'tcpdump $common -s 160 -w /elsewhere.pcap "$6" &\nelsewhere=$!\n',
+            'tcpdump $common -s 160 -c 100000 -w /uploads.pcap "${6}" &\nuploads=$!\n',
+            (
+                'tcpdump $common -s 160 -c 100000 -w /elsewhere.pcap "${7}" &'
+                "\nelsewhere=$!\n"
+            ),
         ):
             assert started in capture_module.CAPTURE_SCRIPT
         (kept,) = Path(self.host.captures_dir).glob(f"*.pcap.{uploads.UPLOADS_PART}")

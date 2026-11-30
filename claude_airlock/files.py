@@ -330,30 +330,222 @@ def _opened_up(name: str, parent: int | None) -> int | None:
 def _made_own(name: str, parent: int | None) -> None:
     """Give a directory the mode of the user's alone, by its name in an
     open parent (none for a path of the launcher's own). Never what a
-    link leads to. Where the system cannot be told not to follow one
-    (Linux), the name is opened as it is, a link too, and the mode of
-    what was opened changed when it is a directory: through the place
-    the system gives each open file (/proc/self/fd), which is that file
-    and no other, as the C library itself does it. Nothing where neither
-    can be had."""
+    link leads to, see _moded."""
+    _moded(name, parent, lambda mode: 0o700 if stat.S_ISDIR(mode) else None)
+
+
+def _moded(
+    name: str, parent: int | None, mode_for: Callable[[int], int | None]
+) -> bool:
+    """Give what a name in an open parent is (none for a path of the
+    launcher's own) the mode mode_for has for its present one, left as
+    it is where that is none. Never what a link leads to: where the
+    system cannot be told not to follow one (Linux), the name is opened
+    as it is, a link too, and the mode of what was opened changed
+    through the place the system gives each open file (/proc/self/fd),
+    which is that file and no other, as the C library itself does it.
+    Nothing where neither can be had. Whether a mode was given."""
     if os.chmod in os.supports_follow_symlinks:
-        with contextlib.suppress(OSError):
-            os.chmod(name, 0o700, dir_fd=parent, follow_symlinks=False)
-        return
+        try:
+            about = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            mode = mode_for(about.st_mode)
+            if mode is None:
+                return False
+            os.chmod(name, mode, dir_fd=parent, follow_symlinks=False)
+        except OSError:
+            return False
+        return True
     as_it_is = getattr(os, "O_PATH", 0)
     if not as_it_is:
-        return
+        return False
     try:
         opened = os.open(name, as_it_is | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
     except OSError:
-        return
+        return False
     try:
-        if stat.S_ISDIR(os.fstat(opened).st_mode):
-            os.chmod(f"/proc/self/fd/{opened}", 0o700)
+        mode = mode_for(os.fstat(opened).st_mode)
+        if mode is None:
+            return False
+        os.chmod(f"/proc/self/fd/{opened}", mode)
     except OSError:
-        pass
+        return False
     finally:
         os.close(opened)
+    return True
+
+
+# What a directory and a file a session can write are to let the user do
+# for the launcher to read them, see given_back
+READ_DIRECTORY = stat.S_IRUSR | stat.S_IXUSR
+READ_FILE = stat.S_IRUSR
+
+
+class Unopened(enum.Enum):
+    """Why a file or a directory a session can write was not opened, in
+    the words a trace says it in, see opened_below. Only the first is
+    nothing there: a session owns what it writes as the launcher does,
+    and can close it to the launcher, or move it and leave a link, and
+    then go on writing where the launcher does not see."""
+
+    GONE = "gone"
+    # Its mode keeps the launcher out, or that of a directory on the way
+    CLOSED = "closed to the launcher"
+    # A link in its place, or in that of a directory on the way
+    LINK = "a link in its place"
+    # A directory, a pipe or a device where a file is to be, or a file
+    # where a directory is
+    OTHER = "something else in its place"
+    # Any other error: of the disk, of a name too long, of too many open
+    FAILED = "could not be opened"
+
+
+def unopened(problem: OSError, name: str | Path, parent: int | None = None) -> Unopened:
+    """Why a name in an open parent (none for a path) could not be opened,
+    by the error. A link opened not to be followed is an error of its own
+    (ELOOP) as a file, and of a file where a directory is to be (ENOTDIR)
+    as a directory, under some systems: told apart by a look at it."""
+    if problem.errno in CLOSED:
+        return Unopened.CLOSED
+    if problem.errno == errno.ELOOP:
+        return Unopened.LINK
+    if problem.errno == errno.ENOENT:
+        return Unopened.GONE
+    if problem.errno != errno.ENOTDIR:
+        return Unopened.FAILED
+    try:
+        about = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except OSError as again:
+        return Unopened.GONE if again.errno in GONE else Unopened.FAILED
+    return Unopened.LINK if stat.S_ISLNK(about.st_mode) else Unopened.OTHER
+
+
+def given_back(name: str, parent: int | None, bits: int) -> bool:
+    """Give a directory or a plain file a session can write, by its name
+    in an open parent (none for a path of the launcher's own), the rights
+    of the user's of bits on top of those it has: READ_DIRECTORY or
+    READ_FILE, for the launcher to read it again. A session runs as the
+    launcher's user and can take them away. Never what a link leads to,
+    see _moded. Whether it has them now."""
+
+    def with_bits(mode: int) -> int | None:
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+            return None
+        return stat.S_IMODE(mode) | bits
+
+    return _moded(name, parent, with_bits)
+
+
+# A file a session can write, as it is opened to be read: never through a
+# link, nor held up by a pipe that has no writer
+_READ_PLAIN = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW
+
+
+def opened_below(
+    top: str | Path, path: str | Path, *, give_back: bool = False
+) -> int | Unopened:
+    """A directory a session can write, below one of the user's own
+    (top), opened to be listed or gone into, a descriptor for the caller
+    to close. Or why it was not. Each directory from top on by its name
+    in the one above it, as it is gone into, never through a link: a
+    session can put one in the place of any of them, also after it was
+    listed. top itself as it is, links too, it is the user's. With
+    give_back, a directory below top the session closed to the launcher
+    is given back the rights to read it and go into it (see given_back),
+    not top: what the launcher does of one closed to it is its own to
+    say, see _other_projects of history.py."""
+    try:
+        current = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError as problem:
+        return unopened(problem, top)
+    for name in Path(path).relative_to(top).parts:
+        child = _opened_in(name, current, _GONE_INTO, give_back, READ_DIRECTORY)
+        os.close(current)
+        if isinstance(child, Unopened):
+            return child
+        current = child
+        if give_back:
+            _searchable(current)
+    return current
+
+
+def plain_below(
+    top: str | Path, path: str | Path, *, give_back: bool = False
+) -> BinaryIO | Unopened:
+    """A file a session can write, below one of the user's own
+    directories (top), opened to be read as open_plain has it, each
+    directory on the way as opened_below has them. Or why it was not.
+    With give_back, the file and each directory on the way that the
+    session closed to the launcher are given back the rights to read
+    them, see given_back."""
+    where = Path(path)
+    parent = opened_below(top, where.parent, give_back=give_back)
+    if isinstance(parent, Unopened):
+        return parent
+    try:
+        opened = _opened_in(where.name, parent, _READ_PLAIN, give_back, READ_FILE)
+    finally:
+        os.close(parent)
+    if isinstance(opened, Unopened):
+        return opened
+    return _plain(opened)
+
+
+def plain_or_why(path: str | Path, *, links: bool = False) -> BinaryIO | Unopened:
+    """A file a session can write, opened to be read as open_plain has
+    it, or why it was not."""
+    flags = _READ_PLAIN if not links else _READ_PLAIN & ~os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as problem:
+        return unopened(problem, path)
+    return _plain(descriptor)
+
+
+def _plain(descriptor: int) -> BinaryIO | Unopened:
+    """An open file to be read when it is a plain file, closed and why
+    not when it is not."""
+    try:
+        plain = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except OSError:
+        os.close(descriptor)
+        return Unopened.FAILED
+    if not plain:
+        os.close(descriptor)
+        return Unopened.OTHER
+    return os.fdopen(descriptor, "rb")
+
+
+def _opened_in(
+    name: str, parent: int, flags: int, give_back: bool, bits: int
+) -> int | Unopened:
+    """A name opened in an open parent, or why it was not. With
+    give_back, once more after the rights of bits are given back to one
+    that is closed to the launcher, see given_back."""
+    try:
+        return os.open(name, flags, dir_fd=parent)
+    except OSError as problem:
+        why = unopened(problem, name, parent)
+    if (
+        why is not Unopened.CLOSED
+        or not give_back
+        or not given_back(name, parent, bits)
+    ):
+        return why
+    try:
+        return os.open(name, flags, dir_fd=parent)
+    except OSError as problem:
+        return unopened(problem, name, parent)
+
+
+def _searchable(directory: int) -> None:
+    """Give an open directory the user's rights to read it and go into
+    it, where a session took them away: one that could be opened can be
+    read, what is in it cannot be opened without the other. By the open
+    directory, which is that one and no link."""
+    with contextlib.suppress(OSError):
+        mode = stat.S_IMODE(os.fstat(directory).st_mode)
+        if mode & READ_DIRECTORY != READ_DIRECTORY:
+            os.fchmod(directory, mode | READ_DIRECTORY)
 
 
 def open_plain(path: str | Path, *, links: bool = False) -> BinaryIO | None:
@@ -362,22 +554,11 @@ def open_plain(path: str | Path, *, links: bool = False) -> BinaryIO | None:
     place, also after it was listed: never a link to something else on the
     host, nor a pipe that never ends, nor a directory. With links a link
     is followed, for what the user may keep as one, and what it leads to
-    is still a plain file or none."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
-    if not links:
-        flags |= os.O_NOFOLLOW
-    try:
-        descriptor = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        plain = stat.S_ISREG(os.fstat(descriptor).st_mode)
-    except OSError:
-        plain = False
-    if not plain:
-        os.close(descriptor)
-        return None
-    return os.fdopen(descriptor, "rb")
+    is still a plain file or none. Where it matters why it was not
+    opened, see plain_or_why: none is also a file closed to the
+    launcher."""
+    opened = plain_or_why(path, links=links)
+    return None if isinstance(opened, Unopened) else opened
 
 
 class NotRead(enum.Enum):
@@ -499,6 +680,13 @@ class LineTail:
         self._dropping = offset > 0
         # The last bytes read of it, up to where it was read to
         self._read_end = b""
+
+    def moved(self, path: str | Path) -> None:
+        """Read it on at another path, from where it was read to: the same
+        file moved there. Whether it is the same one is told as ever, by
+        which file it is and what it holds where it was read last, see
+        _written_anew."""
+        self._path = path
 
     def new_lines(self, most: int | None) -> Iterator[bytes | None]:
         """The lines completed since the last look, each without its end,

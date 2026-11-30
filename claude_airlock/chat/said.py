@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..events import flat
 from ..oldest import forget_oldest
-from ..projects import transcript_dirs
+from ..projects import own_transcript_dirs, transcript_dirs
 from ..report.entries import content_blocks
 from ..report.transcript import ID_WIDTH
 from ..settings import Host
@@ -67,16 +67,19 @@ def is_session_id(value: object) -> bool:
 
 
 def transcript_of(host: Host, session: object) -> Path | None:
-    """The transcript of the session that has an id, there or not yet.
-    None for what is not an id: it comes from the session."""
+    """The transcript of the session that has an id, there or not yet:
+    in the project's directories or those of its worktrees, a session in
+    one has Claude Code move it there. None for what is not an id: it
+    comes from the session."""
     if not is_session_id(session):
         return None
-    places = [directory / f"{session}.jsonl" for directory in transcript_dirs(host)]
-    for path in places:
+    name = f"{session}.jsonl"
+    for directory in transcript_dirs(host):
+        path = directory / name
         if path.is_file() and not path.is_symlink():
             return path
     # Where a sandboxed session writes it, see project_roots
-    return places[-1]
+    return own_transcript_dirs(host)[-1] / name
 
 
 def _command_names(given: object) -> list[str]:

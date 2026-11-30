@@ -304,6 +304,83 @@ class FilesTest(LauncherTest):
         for name in ("link", "pipe", "missing", "bin"):
             assert files.open_plain(self.work / name) is None, name
 
+    def test_what_cannot_be_opened_is_told_from_what_is_not_there(self):
+        top = self.work / "top"
+        directory = top / "a" / "b"
+        directory.mkdir(parents=True)
+        plain = directory / "plain"
+        plain.write_text("x")
+        os.mkfifo(directory / "pipe")
+        (directory / "link").symlink_to(plain)
+        unopened = files.Unopened
+        found = {
+            name: files.plain_below(top, directory / name)
+            for name in ("missing", "pipe", "link")
+        }
+        assert found == {
+            "missing": unopened.GONE,
+            "pipe": unopened.OTHER,
+            "link": unopened.LINK,
+        }
+        assert files.plain_below(top, directory) is unopened.OTHER
+        assert files.opened_below(top, plain) is unopened.OTHER
+        # Closed, the file or a directory on its way
+        self.cleanup.callback(directory.chmod, 0o700)
+        for closed, mode in ((plain, 0o200), (directory, 0o300), (directory, 0o600)):
+            closed.chmod(mode)
+            assert files.plain_below(top, plain) is unopened.CLOSED
+            closed.chmod(0o700 if closed is directory else 0o600)
+        # A link in the place of a directory on the way, which leads to
+        # what is there on the host too
+        (top / "a").rename(top / "moved")
+        (top / "a").symlink_to(top / "moved")
+        assert files.plain_below(top, plain) is unopened.LINK
+        assert files.opened_below(top, directory) is unopened.LINK
+        assert files.plain_or_why(top / "a" / "b" / "plain").read() == b"x"
+
+    def test_the_read_right_is_given_back_never_through_a_link(self):
+        top = self.work / "top"
+        directory = top / "a"
+        directory.mkdir(parents=True)
+        plain = directory / "plain"
+        plain.write_text("x")
+        self.cleanup.callback(directory.chmod, 0o700)
+        for closed, mode in ((plain, 0o200), (directory, 0o300), (directory, 0o600)):
+            closed.chmod(mode)
+            with files.plain_below(top, plain, give_back=True) as file:
+                assert file.read() == b"x"
+            assert closed.stat().st_mode & 0o777 == (
+                mode | 0o500 if closed is directory else 0o600
+            )
+        directory.chmod(0o000)
+        opened = files.opened_below(top, directory, give_back=True)
+        assert isinstance(opened, int)
+        os.close(opened)
+        assert directory.stat().st_mode & 0o777 == 0o500
+        directory.chmod(0o700)
+        # Not what a link leads to, in the place of the file or of a
+        # directory on its way
+        elsewhere = self.work / "elsewhere"
+        elsewhere.mkdir()
+        kept = elsewhere / "kept"
+        kept.write_text("y")
+        kept.chmod(0o200)
+        self.cleanup.callback(kept.chmod, 0o600)
+        (directory / "link").symlink_to(kept)
+        found = files.plain_below(top, directory / "link", give_back=True)
+        assert found is files.Unopened.LINK
+        (top / "b").symlink_to(elsewhere)
+        found = files.plain_below(top, top / "b" / "kept", give_back=True)
+        assert found is files.Unopened.LINK
+        assert kept.stat().st_mode & 0o777 == 0o200
+        # Nor the directory gone from, the user's own
+        top.chmod(0o300)
+        self.cleanup.callback(top.chmod, 0o700)
+        assert (
+            files.opened_below(top, directory, give_back=True) is files.Unopened.CLOSED
+        )
+        assert top.stat().st_mode & 0o777 == 0o300
+
     def test_a_line_too_long_to_hold_still_has_what_stands_for_it(self):
         lines = [
             b"short\n",

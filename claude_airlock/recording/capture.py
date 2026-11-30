@@ -17,7 +17,15 @@ and says, what goes to port 53 anywhere else and what is not TCP, is
 captured by a tcpdump of its own, with its own file and its own packet
 limit: a session that floods one cannot use up what the others have,
 whatever it sends to port 53 leaves the lookups it has the resolver make
-recorded. Two parts more have the headers of what the session sends over
+recorded. A limit is where a part stops, so what starts and ends each
+connection, and the packet of every gigabyte, is also taken by a tcpdump
+that keeps the latest of it as a ring of files: a flood early leaves the
+connections made later recorded, and one late those made before it. What
+is lost, between the first the TCP part has and the latest, is said with
+when it was (see Capture.gap of pcap.py). What the session sends within
+itself, over its loopback or from its own address to that, is in no part:
+it leaves nothing, and is the session's to make as much of as it likes.
+Two parts more have the headers of what the session sends over
 TCP, and nothing of what that carries: one of what goes to the model's
 API, one of what goes anywhere else. When each thing was sent, how long it
 was and over which connection is told by them, a request to the model as
@@ -33,14 +41,16 @@ launcher copies it out."""
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import ClassVar
 
 from ..docker import container_running, docker, docker_bytes, docker_ok
@@ -50,9 +60,10 @@ from ..settings import Host, Settings
 from .answers import ANSWERS_PART, DOWNLOADS_PART
 from .model_api import MODEL_API
 from .payloads import HTTP_METHODS, TLS_CLIENT_HELLO, TLS_HANDSHAKE, TLS_MAJOR
-from .pcap import Capture, read_capture
+from .pcap import FIRST_PART, LATEST_PART, Capture, read_capture
+from .pcap_file import ring_joined
 from .procwatch import RESOLVER
-from .records import TracedSession, record_traced_session
+from .records import TracedSession
 from .sidecar import Sidecar
 from .uploads import ELSEWHERE_PART, UPLOADS_PART
 
@@ -64,6 +75,15 @@ CAPTURE_FILE = "/capture.pcap"
 # when a capture ran into it. The limit is each part's own.
 PACKET_LIMIT = 100_000
 SNAP_LENGTH = 1024
+# The part kept as a ring has no limit of packets: its tcpdump writes a
+# file of so many million bytes, then the next, and the first again once
+# there are so many, which bounds it. Of what it took the latest two
+# files at least are kept: some 20,000 connections made and ended as a
+# rule, a few thousand packets where each is as long as it keeps. Its
+# files are in a directory of their own, copied out as one.
+RING_MEGABYTES = 4
+RING_FILES = 3
+LATEST_DIRECTORY = "/latest"
 # Of the packets that start a connection, and with them its hello of TLS,
 # the whole of one as a link of 1500 bytes carries it. A browser shuffles
 # the parts of its hello and sends keys of more than a kilobyte, the name
@@ -102,8 +122,7 @@ _ENDS6 = f"({_TCP6} and ip6[53:1] & 0x07 != 0)"
 # 64 kB of a gigabyte, the two top bits aside: at least one each time a
 # connection gets there, a packet holds no more than that, and of most
 # connections none. By the two bytes of the number that say so, then by
-# what is left of the packet's length once its headers are taken off. Not
-# of the session's own within itself, as of what starts a connection.
+# what is left of the packet's length once its headers are taken off.
 SAMPLED_BITS = 0x3FFF
 # A packet of TCP that carries something: what is left of its length
 # once its headers are taken off
@@ -111,13 +130,21 @@ _CARRIED = f"ip[2:2] - ((ip[0:1] & 0x0f) << 2) - {_PAYLOAD}"
 _CARRIED6 = "ip6[4:2] - ((ip6[52:1] & 0xf0) >> 2)"
 _CARRIES = f"{_CARRIED} != 0"
 _CARRIES6 = f"{_CARRIED6} != 0"
-_SAMPLED = (
-    f"(tcp[4:2] & {SAMPLED_BITS:#x} = 0 and {_CARRIES} and not dst net 127.0.0.0/8)"
+_SAMPLED = f"(tcp[4:2] & {SAMPLED_BITS:#x} = 0 and {_CARRIES})"
+_SAMPLED6 = f"({_TCP6} and ip6[44:2] & {SAMPLED_BITS:#x} = 0 and {_CARRIES6})"
+# What the session sends within itself: over its loopback, and from its
+# own address to that, a packet whose two addresses are the same. It
+# leaves nothing, and a session can send as much of it as it likes, to
+# fill a part with: no part takes it, every term of each filter is of
+# what is not. Docker's resolver is on loopback too, and has a part of
+# its own.
+_WITHIN = (
+    "(ip and (net 127.0.0.0/8 or ip[12:4] = ip[16:4]))"
+    " or (ip6 and (host ::1 or ("
+    + " and ".join(f"ip6[{8 + at}:4] = ip6[{24 + at}:4]" for at in range(0, 16, 4))
+    + ")))"
 )
-_SAMPLED6 = (
-    f"({_TCP6} and ip6[44:2] & {SAMPLED_BITS:#x} = 0"
-    f" and {_CARRIES6} and not dst host ::1)"
-)
+_NOT_WITHIN = f"not ({_WITHIN})"
 
 
 @dataclass(frozen=True)
@@ -134,22 +161,40 @@ class Part:
     snap: int = 0
     # How many packets it stops after, as many as the others when 0
     limit: int = 0
+    # Whether it is kept as a ring of files with no limit of packets, see
+    # RING_FILES: its tcpdump writes file followed by a number, file itself
+    # is never there
+    ring: bool = False
 
     @property
     def most(self) -> int:
-        """The packets it takes before it stops."""
+        """The packets it takes before it stops, of one that is not a
+        ring."""
         return self.limit or PACKET_LIMIT
+
+    @property
+    def first(self) -> str:
+        """The file its tcpdump writes first, as it starts."""
+        return f"{self.file}0" if self.ring else self.file
+
+    @property
+    def status(self) -> str:
+        """The file its exit status is left in, see CAPTURE_SCRIPT."""
+        return self.file + STATUS_SUFFIX
 
     @property
     def started(self) -> str:
         """What starts its tcpdump in the script of the sidecar, given
-        its filter as the argument of that number. A length or a limit
-        of its own comes after that of the others, and is the one that
-        counts."""
+        its filter as the argument of that number, in braces: past 9 the
+        shell takes $10 for $1 and a 0. A length of its own comes after
+        that of the others, and is the one that counts."""
         number = PARTS.index(self) + 1
         own = f" -s {self.snap}" if self.snap else ""
-        own += f" -c {self.limit}" if self.limit else ""
-        return f'tcpdump $common{own} -w {self.file} "${number}" &\n{self.name}=$!'
+        own += (
+            f" -C {RING_MEGABYTES} -W {RING_FILES}" if self.ring else f" -c {self.most}"
+        )
+        started = f'tcpdump $common{own} -w {self.file} "${{{number}}}" &'
+        return f"{started}\n{self.name}=$!"
 
 
 def _http_methods(load: str) -> str:
@@ -197,22 +242,30 @@ def _hello_starts(header: str, payload: str, carried: str) -> str:
     )
 
 
+# What starts, answers or ends a connection, and a packet of every gigabyte
+# of what it carries (see SAMPLED_BITS): what the TCP part takes up to its
+# limit, and the latest part as a ring
+_ENDS_AND_SAMPLES = (
+    f"{_ENDS} or {_ENDS6} or (not port 53 and ({_SAMPLED} or {_SAMPLED6}))"
+)
 TCP_FILTER = (
-    f"{_NOT_RESOLVER} and not ({_DNS_CARRIED}) and ("
-    # What starts, answers or ends a connection, but for the session's
-    # own within itself
-    f"({_ENDS} and not dst net 127.0.0.0/8)"
-    f" or ({_ENDS6} and not dst host ::1)"
+    f"{_NOT_RESOLVER} and not ({_DNS_CARRIED}) and {_NOT_WITHIN} and ("
+    f"{_ENDS_AND_SAMPLES}"
     " or (not port 53 and ("
-    # A packet of every gigabyte, see SAMPLED_BITS
-    f"{_SAMPLED} or {_SAMPLED6}"
     # The start of a client hello
-    f" or {_hello_starts('tcp', _PAYLOAD, _CARRIED)}"
+    f"{_hello_starts('tcp', _PAYLOAD, _CARRIED)}"
     # Last, a packet without that much payload ends the filter there
     + _http_methods(f"tcp[{_PAYLOAD}:4]")
     + f" or ({_TCP6} and ({_hello_starts('ip6', _PAYLOAD6, _CARRIED6)}))"
     + f" or ({_TCP6} and ({_http_methods(f'ip6[{_PAYLOAD6}:4]')[4:]}))"
     + ")))"
+)
+# Of the same the latest, whatever came before: not the hellos and the
+# requests of plain HTTP, of which a session can send any number over one
+# connection, and so make it go round its ring at no cost
+LATEST_FILTER = (
+    f"{_NOT_RESOLVER} and not ({_DNS_CARRIED}) and {_NOT_WITHIN}"
+    f" and ({_ENDS_AND_SAMPLES})"
 )
 # The resolver at 127.0.0.11 is reached through a port rewrite inside the
 # namespace, so its packets do not show port 53: all there is to and from
@@ -228,15 +281,15 @@ DNS_FILTER = f"host {RESOLVER}"
 # nothing, which the TCP part has: when this one is at its limit, the
 # connections to port 53 are still recorded.
 DIRECT_FILTER = (
-    f"port 53 and {_NOT_RESOLVER} and"
+    f"port 53 and {_NOT_RESOLVER} and {_NOT_WITHIN} and"
     f" ((not ({_ENDS}) and not {_ENDS6}) or ({_DNS_CARRIED}))"
 )
 # Whatever the session sends that is not TCP: UDP, a ping, anything else
 # over IP. There a connection has no start to pick out.
 FLOWS_FILTER = (
-    f"{_NOT_DNS} and ("
-    "(outbound and ip and not tcp and not dst net 127.0.0.0/8)"
-    f" or (outbound and ip6 and not {_TCP6} and not dst host ::1)"
+    f"{_NOT_DNS} and {_NOT_WITHIN} and ("
+    "(outbound and ip and not tcp)"
+    f" or (outbound and ip6 and not {_TCP6})"
     ")"
 )
 # What the session sends to the model's API that carries something, by
@@ -252,7 +305,7 @@ _TO_THE_MODEL = {
     for version in (4, 6)
 }
 UPLOADS_FILTER = (
-    "outbound and ("
+    f"outbound and {_NOT_WITHIN} and ("
     f"(ip and tcp and ({_TO_THE_MODEL[4]}) and {_CARRIES})"
     f" or ({_TCP6} and ({_TO_THE_MODEL[6]}) and {_CARRIES6})"
     ")"
@@ -260,14 +313,12 @@ UPLOADS_FILTER = (
 # And what it sends over TCP to anywhere else, the same of it: a push, a
 # file sent somewhere, whatever goes to the egress proxy. In a part of its
 # own, a session can send any amount of it and what tells of its requests
-# to the model is not to be used up by that. Not within itself, nor to
-# port 53, which has its part.
+# to the model is not to be used up by that. Not to port 53, which has
+# its part.
 ELSEWHERE_FILTER = (
-    f"outbound and {_NOT_DNS} and ("
-    f"(ip and tcp and not ({_TO_THE_MODEL[4]}) and not dst net 127.0.0.0/8"
-    f" and {_CARRIES})"
-    f" or ({_TCP6} and not ({_TO_THE_MODEL[6]}) and not dst host ::1"
-    f" and {_CARRIES6})"
+    f"outbound and {_NOT_DNS} and {_NOT_WITHIN} and ("
+    f"(ip and tcp and not ({_TO_THE_MODEL[4]}) and {_CARRIES})"
+    f" or ({_TCP6} and not ({_TO_THE_MODEL[6]}) and {_CARRIES6})"
     ")"
 )
 # What the model's API sends back that carries something, by the same
@@ -282,7 +333,7 @@ _FROM_THE_MODEL = {
     for version in (4, 6)
 }
 ANSWERS_FILTER = (
-    "inbound and ("
+    f"inbound and {_NOT_WITHIN} and ("
     f"(ip and tcp and ({_FROM_THE_MODEL[4]}) and {_CARRIES})"
     f" or ({_TCP6} and ({_FROM_THE_MODEL[6]}) and {_CARRIES6})"
     ")"
@@ -293,27 +344,27 @@ ANSWERS_FILTER = (
 # says so. A packet holds no more than 64 kB, so one at least each time,
 # and about one in 256 of them all. From those how far a download has
 # got is known while it runs, a gigabyte is some thousand packets at
-# most. Not the session's own within itself, over its loopback or from
-# its own address to that, which it could fill the part with: a packet
-# whose two addresses are the same. Nor port 53.
+# most. Nor port 53.
 _SAMPLED_IN = "tcp[5:1] = 0"
 _SAMPLED_IN6 = "ip6[45:1] = 0"
-_FROM_ELSEWHERE = "ip[12:4] != ip[16:4]"
-_FROM_ELSEWHERE6 = (
-    "("
-    + " or ".join(f"ip6[{8 + at}:4] != ip6[{24 + at}:4]" for at in range(0, 16, 4))
-    + ")"
-)
 DOWNLOADS_FILTER = (
-    f"inbound and {_NOT_DNS} and ("
-    f"(ip and tcp and {_SAMPLED_IN} and not ({_FROM_THE_MODEL[4]})"
-    f" and not src net 127.0.0.0/8 and {_FROM_ELSEWHERE} and {_CARRIES})"
+    f"inbound and {_NOT_DNS} and {_NOT_WITHIN} and ("
+    f"(ip and tcp and {_SAMPLED_IN} and not ({_FROM_THE_MODEL[4]}) and {_CARRIES})"
     f" or ({_TCP6} and {_SAMPLED_IN6} and not ({_FROM_THE_MODEL[6]})"
-    f" and not src host ::1 and {_FROM_ELSEWHERE6} and {_CARRIES6})"
+    f" and {_CARRIES6})"
     ")"
 )
 PARTS = (
-    Part("tcp", CAPTURE_FILE, "", TCP_FILTER, snap=HELLO_SNAP_LENGTH),
+    Part(FIRST_PART, CAPTURE_FILE, "", TCP_FILTER, snap=HELLO_SNAP_LENGTH),
+    # After the first of it: what it has is new once that one stopped
+    Part(
+        LATEST_PART,
+        f"{LATEST_DIRECTORY}/ring.pcap",
+        f".{LATEST_PART}",
+        LATEST_FILTER,
+        snap=HELLO_SNAP_LENGTH,
+        ring=True,
+    ),
     Part("dns", "/dns.pcap", ".dns", DNS_FILTER),
     Part("direct", "/direct.pcap", ".direct", DIRECT_FILTER),
     Part("flows", "/flows.pcap", ".flows", FLOWS_FILTER),
@@ -366,35 +417,44 @@ SAID_LINES = 100
 # network namespace, and docker takes the session's way out with it when
 # it ends, so it must not end with a tcpdump that stopped at its packet
 # limit or died. A tcpdump that ends is noted by its status, in a file
-# next to its own: 0 is its packet limit, any other that it died, which
-# the record of the session says (see CaptureSidecar.noted). One that
-# never got to write its file failed to start, which is said by ending
-# with its status (see _start_capture).
-_COMMON = f"-i any -p -n -U -Z root --immediate-mode -s {SNAP_LENGTH} -c {PACKET_LIMIT}"
+# next to its own (see Part.status): 0 is the packet limit of a part that
+# has one, any other that it died, which the record of the session says
+# (see CaptureSidecar.noted). One that never got to write its first file
+# failed to start, which is said by ending with its status (see
+# _start_capture).
+_COMMON = f"-i any -p -n -U -Z root --immediate-mode -s {SNAP_LENGTH}"
 _STARTED = "\n".join(part.started for part in PARTS)
 _STOPPED = " ".join(f'"${part.name}"' for part in PARTS)
 _CHECKED = "\n".join(
-    f'  check {part.name} {part.file} "${part.name}"' for part in PARTS
+    f'  check {part.name} {part.status} {part.first} "${part.name}"' for part in PARTS
 )
 CAPTURE_SCRIPT = f"""common="{_COMMON}"
+mkdir -p {LATEST_DIRECTORY}
 {_STARTED}
 trap 'kill {_STOPPED} 2>/dev/null; wait; exit 0' TERM INT
 check() {{
-  [ -e "$2{STATUS_SUFFIX}" ] && return
+  [ -e "$2" ] && return
   # A process that ended stays in the table, as a zombie, until waited for
   state=
-  read -r _ _ state _ 2>/dev/null <"/proc/$3/stat"
+  read -r _ _ state _ 2>/dev/null <"/proc/$4/stat"
   case "$state" in Z|"") ;; *) return ;; esac
-  wait "$3"
+  wait "$4"
   status=$?
-  echo "$status" >"$2{STATUS_SUFFIX}"
-  [ -e "$2" ] || exit "$status"
+  echo "$status" >"$2"
+  [ -e "$3" ] || exit "$status"
 }}
 while :; do
 {_CHECKED}
   sleep 1 &
   wait $!
 done"""
+# What gives the status each part that ended left, in the sidecar of a
+# running session: given the files, each that is there as file:status, on
+# a line, the status empty where none was written
+STATUS_SCRIPT = """for file; do
+  [ -e "$file" ] && echo "$file:$(head -c 16 "$file")"
+done
+true"""
 
 
 class CaptureSidecar(Sidecar):
@@ -429,10 +489,11 @@ class CaptureSidecar(Sidecar):
             dropped=dropped_packets(self.last_said(SAID_LINES)),
         )
 
-    def not_copied(self, host: Host, left_behind: bool) -> None:
+    def not_copied(self, host: Host, left_behind: bool) -> TracedSession | None:
         """Say that the capture is lost, with what the sidecar said last,
-        and note it for --trace, where the session would read as one that
-        was not captured. Of a sidecar left behind, said alone: when its
+        and give the line that notes it for --trace, where the session
+        would read as one that was not captured: collect adds how the
+        sidecar ended. Of a sidecar left behind, said alone: when its
         session ended is not known, collected hours later, and an end
         made up would have its lost capture taken for that of the later
         sessions of its project."""
@@ -440,15 +501,15 @@ class CaptureSidecar(Sidecar):
             f"the capture of {self.session} was LOST, it could not be copied out"
             " of its sidecar"
         )
-        if not left_behind:
-            lost = TracedSession(
-                self.session,
-                self.project,
-                self.start,
-                end=time.time(),
-                capture_lost=True,
-            )
-            record_traced_session(host, lost)
+        if left_behind:
+            return None
+        return TracedSession(
+            self.session,
+            self.project,
+            self.start,
+            end=time.time(),
+            capture_lost=True,
+        )
 
     def stopped_early(self) -> str:
         """What the sidecar says of a tcpdump that ended before it was
@@ -458,35 +519,73 @@ class CaptureSidecar(Sidecar):
         with tempfile.TemporaryDirectory() as directory:
             for part in PARTS:
                 target = Path(directory, part.name)
-                source = f"{self.name}:{part.file}{STATUS_SUFFIX}"
-                if not docker_ok("cp", source, str(target)):
+                if not docker_ok("cp", f"{self.name}:{part.status}", str(target)):
                     continue
                 try:
-                    statuses[part.name] = target.read_text()
+                    statuses[part.name] = target.read_text(errors="replace")
                 except OSError:
                     continue
         return _died(statuses)
 
     def copy_out(self, directory: str) -> Path | None:
         """The main capture, and the others next to it under the same
-        name, each with its suffix. What a part did not write is left out."""
+        name, each with its suffix, the ring of one kept as a ring put
+        together as one (see ring_joined). Each part writes its file as
+        it starts: one that could not be copied out is there with nothing
+        in it, for the trace to say."""
         main = super().copy_out(directory)
         if main is None:
             return None
         for part in PARTS[1:]:
-            target = main.with_suffix(main.suffix + part.suffix)
-            if not docker_ok("cp", f"{self.name}:{part.file}", str(target)):
-                target.unlink(missing_ok=True)
+            target = main.with_name(main.name + part.suffix)
+            if part.ring:
+                copied = self._ring_copied(part, target)
+            else:
+                copied = docker_ok("cp", f"{self.name}:{part.file}", str(target))
+            if not copied:
+                target.write_bytes(b"")
         return main
+
+    def _ring_copied(self, part: Part, target: Path) -> bool:
+        """Copy out the files of a part kept as a ring, as one capture
+        written to target, with the time the last of them was written.
+        Whether they could be: what is in the directory of the ring is
+        copied out at once, whichever of its files tcpdump got to. Files
+        that cannot be read once copied are as a part not copied, which
+        leaves the other parts as they are."""
+        named = re.compile(re.escape(PurePosixPath(part.file).name) + r"\d+")
+        where = str(PurePosixPath(part.file).parent)
+        with tempfile.TemporaryDirectory(
+            dir=target.parent, ignore_cleanup_errors=True
+        ) as held:
+            ring = Path(held, "ring")
+            if not docker_ok("cp", f"{self.name}:{where}", str(ring)):
+                return False
+            try:
+                files = [
+                    file
+                    for file in ring.iterdir()
+                    if named.fullmatch(file.name) and stat.S_ISREG(file.lstat().st_mode)
+                ]
+                joined = ring_joined(file.read_bytes() for file in files)
+                written = max((file.lstat().st_mtime for file in files), default=None)
+            except OSError:
+                return False
+        target.write_bytes(joined)
+        if written is not None:
+            os.utime(target, (written, written))
+        return True
 
     def last_wrote(self, copied: Path) -> float:
         """By the part that was written to last: each has the packets of
-        its kind as they came, the last of the session in any of them."""
+        its kind as they came, the last of the session in any of them.
+        Not one that could not be copied out, whose empty file is of now."""
         latest = super().last_wrote(copied)
         for part in PARTS[1:]:
             with suppress(OSError):
                 other = copied.with_name(copied.name + part.suffix)
-                latest = max(latest, super().last_wrote(other))
+                if other.stat().st_size:
+                    latest = max(latest, super().last_wrote(other))
         return latest
 
     def pruned(self, directory: Path) -> None:
@@ -507,24 +606,29 @@ def dropped_packets(said: str) -> int:
 
 def _died(statuses: dict[str, str]) -> str:
     """The parts whose tcpdump died, by the status each part that ended
-    left, as it is said: empty when none did. 0 is a packet limit, which
-    is not a death."""
-    return ", ".join(
-        f"{part.name} (status {statuses[part.name].strip()[:8]})"
-        for part in PARTS
-        if statuses.get(part.name, "0").strip() not in ("0", "")
-    )
+    left, as it is said: empty when none did. 0 is the packet limit of a
+    part that has one, which is not a death: one kept as a ring has none,
+    and ends only when it dies. A file with no status in it is of a
+    tcpdump that ended all the same, the script writes it once one has,
+    and the disk can be full or the sidecar stopped as it does."""
+    died = []
+    for part in PARTS:
+        if part.name not in statuses:
+            continue
+        status = statuses[part.name].strip()[:8]
+        if status == "0" and not part.ring:
+            continue
+        said = f"status {status}" if status else "its status not written"
+        died.append(f"{part.name} ({said})")
+    return ", ".join(died)
 
 
 def died_so_far(sidecar: str) -> str:
     """The parts of the capture of a running session whose tcpdump has
     died, as _died says them. Empty when none has, and when the sidecar
     cannot be asked."""
-    files = {part.file + STATUS_SUFFIX: part.name for part in PARTS}
-    # Each file that is there with what it holds, as file:status
-    said = docker_bytes(
-        "exec", sidecar, "sh", "-c", 'grep -Hs . "$@"; true', "sh", *files
-    )
+    files = {part.status: part.name for part in PARTS}
+    said = docker_bytes("exec", sidecar, "sh", "-c", STATUS_SCRIPT, "sh", *files)
     statuses = {}
     for line in (said or b"").decode("ascii", "replace").splitlines():
         file, _, status = line.partition(":")
@@ -596,11 +700,13 @@ def session_captured(
 
 def parts_cut_short(capture: Capture) -> list[str]:
     """The parts of a capture that ran into their packet limit, by their
-    names: what came later of that kind is missing, of the others not."""
+    names: what came later of that kind is missing, of the others not.
+    Of what starts and ends a connection, the latest is kept all the
+    same, see Capture.gap."""
     return [
         part.name
         for part in PARTS
-        if capture.part_packets.get(part.name, 0) >= part.most
+        if not part.ring and capture.part_packets.get(part.name, 0) >= part.most
     ]
 
 
@@ -612,15 +718,22 @@ def cut_short(capture: Capture) -> bool:
 
 def session_capture(host: Host, session: TracedSession) -> Capture | None:
     """The capture of a session, none when it has none or it is no
-    longer kept."""
+    longer kept. What of it could not be read is said by the capture,
+    see Capture.unread."""
     if not session.capture:
         return None
     try:
         # A recorder that ended early or lost packets may have lost
-        # lookups, any of them
-        whole = not session.stopped and not session.dropped
+        # lookups, any of them, and so may a sidecar that ended, or that
+        # docker could not tell had not
+        whole = not (
+            session.stopped
+            or session.dropped
+            or session.ended_early is not None
+            or session.how_ended
+        )
         return read_parts(Path(host.captures_dir, session.capture), whole)
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
@@ -630,16 +743,18 @@ LOOKUP_PARTS = frozenset({"dns", "direct"})
 
 def lookups_whole(capture: Capture) -> bool:
     """Whether the lookups of a capture are all there, as far as its
-    packets tell: not once a part that has them ran into its limit."""
-    return not LOOKUP_PARTS.intersection(parts_cut_short(capture))
+    packets tell: not once a part that has them ran into its limit, or
+    could not be read to its end."""
+    stopped = {*parts_cut_short(capture), *capture.unread}
+    return not LOOKUP_PARTS.intersection(stopped)
 
 
 def read_parts(main: Path, whole: bool = True) -> Capture:
     """What a capture says, by its main file and the files of its other
-    parts next to it. Raises OSError when the main one cannot be read.
-    With whole, whether nothing of it is known to be missing: the hellos
-    are held against what was looked up, which takes all the lookups
-    (see Capture.look_at_hellos)."""
+    parts next to it. Raises FileNotFoundError when the main one is not
+    there. With whole, whether nothing of it is known to be missing: the
+    hellos are held against what was looked up, which takes all the
+    lookups (see Capture.look_at_hellos)."""
     others = [main.with_name(main.name + part.suffix) for part in PARTS[1:]]
     capture = read_capture(main, others)
     capture.lookups_whole = whole and lookups_whole(capture)
@@ -682,9 +797,13 @@ def captured_since(
     read, the session ended or its sidecar is not there. And whether
     that is all there was: not when it came to READ_MOST, the rest is
     for the next time, the parts in their order. tcpdump writes every
-    packet out as it comes (-U), so this is the capture up to now. Read
-    by one command each time, for all the files: one left to follow them
-    would stay behind in the sidecar."""
+    packet out as it comes (-U), so this is the capture up to now. Of
+    the part kept as a ring, whose file is never there as such, nothing:
+    its files are written again as it goes round, and what it has past
+    the first part is read from the copy made as the session ends (see
+    CaptureTail.last_look of tails.py). Read by one command each time,
+    for all the files: one left to follow them would stay behind in the
+    sidecar."""
     wanted = [f"{file}:{offset}" for file, offset in offsets.items()]
     said = docker_bytes(
         "exec", sidecar, "sh", "-c", READ_SCRIPT, "sh", str(READ_MOST), *wanted
