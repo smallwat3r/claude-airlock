@@ -21,6 +21,7 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -296,6 +297,23 @@ gvisor_socket = pytest.mark.skipif(
 )
 
 
+def _run_in_place(
+    command: list[str], environment: dict[str, str], cwd: Path | None
+) -> NoReturn:
+    """Become the command, in the child of a fork. What fails is said and
+    the child ends: it is a copy of the worker that forked it, which would
+    otherwise go on running the checks there, at the terminal of one."""
+    try:
+        if cwd:
+            os.chdir(cwd)
+        os.execve(command[0], command, environment)
+    except OSError as problem:
+        with contextlib.suppress(OSError):
+            os.write(2, f"cannot run {command[0]}: {problem}\n".encode())
+    finally:
+        os._exit(127)
+
+
 class Terminal:
     """A command run at a terminal of its own, typed to and read from
     until it is closed, as contextlib.closing does. All it reads has to
@@ -312,9 +330,7 @@ class Terminal:
         self._deadline = time.monotonic() + patience
         self._child, self._terminal = pty.fork()
         if self._child == 0:
-            if cwd:
-                os.chdir(cwd)
-            os.execve(command[0], command, environment)
+            _run_in_place(command, environment, cwd)
 
     def close(self) -> None:
         """End the command and give up its terminal."""

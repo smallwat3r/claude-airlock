@@ -585,3 +585,14 @@ def _screen(written: str) -> list[str]:
     screen.set_mode(pyte.modes.LNM)
     pyte.Stream(screen).feed(written)
     return [row.rstrip() for row in screen.display if row.strip()]
+
+
+class HarnessTest:
+    def test_a_command_that_cannot_be_run_at_a_terminal_ends_its_child(self):
+        # The child is a copy of the worker: else it would go on with the
+        # checks at the terminal it was given
+        missing = str(ROOT / "no-such-command")
+        with contextlib.closing(Terminal([missing], {}, PATIENCE)) as terminal:
+            terminal.read_until(f"cannot run {missing}")
+            terminal.read_to_the_end()
+        assert "passed" not in terminal.text
