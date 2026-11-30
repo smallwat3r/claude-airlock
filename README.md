@@ -244,35 +244,37 @@ egress filter, the SSH agent, the Docker socket) are all in
 ## Known limits
 
 The sandbox limits what a session can reach. It does not make a
-read-write project safe to trust blindly afterwards. Unless
-`CLAUDE_AIRLOCK_ASK=1`, a session does not ask before it uses a tool, so
-it can do all of this on its own, including when something it read told
-it to:
+read-write project safe to trust blindly afterwards. With the defaults,
+a session uses tools without asking, including when something it read
+told it to. Most of what that leaves open, a setting closes or narrows:
 
-- **Prompt injection is only flagged.** What a session reads is checked
-  for signs of it (see [What it read](docs/trace.md#what-it-read)), but
-  the check knows only a few ways of writing it, and the session has read
-  the text either way. With `CLAUDE_AIRLOCK_INJECTION_STOP=1` line mode
-  stops the turn for two of the signs. The native UI never stops.
-- **Anything in the project can be changed**, including files that later
-  run code on the host. The launcher warns about the ones it knows by
-  name (see [the check](docs/sandbox.md#the-check-when-a-session-ends)),
-  but it does not read them for you and its list is not complete: a
-  script a Makefile calls, `node_modules`, or a build file it does not
-  know are yours to review in the diff.
-- **With the network open, a session reaches whatever the host listens
-  on**, and the rest of your network. Only the egress filter stops that.
+| By default | Setting |
+| --- | --- |
+| A session uses a tool without asking you | `CLAUDE_AIRLOCK_ASK=1` asks first |
+| Prompt injection is only flagged (see [What it read](docs/trace.md#what-it-read)) | `CLAUDE_AIRLOCK_INJECTION_STOP=1` stops the turn in line mode, for two of the signs |
+| The network is open, so a session reaches what the host listens on and the rest of your network | `CLAUDE_AIRLOCK_NET_FILTER=1` |
+| GitHub and npm are on the allowlist, and accept uploads from a token that what a session read can bring | Take what you do not need out of `docker/allowed-domains.txt`, or allow hosts one at a time with `CLAUDE_AIRLOCK_NET_ASK=1` |
+| With your SSH agent or a `GH_TOKEN`, it can push or publish as you | Leave `CLAUDE_AIRLOCK_SSH_AGENT` off and `GH_TOKEN` unset |
+| Any file of the project can change, including those that later run code on the host | `CLAUDE_AIRLOCK_PROTECT` makes the paths you name read-only |
+| Secrets in files outside the `.env` family are readable | `CLAUDE_AIRLOCK_SHADOW` hides more, by file name (`*.pem:.npmrc`) |
+
+What no setting closes:
+
 - **The login is in the sandbox.** A session can read it and use it
   elsewhere. It can also replace it, since renewals are carried to the
   host: a session can log the host's `claude` out, or into another
   account. Only what does not look like a login is kept from the host.
-- **The egress allowlist limits where a session can send, not what.**
-  GitHub, npm and Anthropic's API are on the list and accept uploads from
-  anyone with a token. A session does not need yours: what it read can
-  bring its own, to push to a repository or publish a package. With a
-  forwarded SSH agent or a `GH_TOKEN` it can do so as you.
-- **Secrets outside a shadowed file** (hard-coded, or in git history) are
-  readable.
+- **Anthropic's API is always on the allowlist**, and the filter limits
+  where a session can send, not what.
+- **The check when a session ends is not complete.** The launcher warns
+  about the files it knows by name that run code on the host (see
+  [the check](docs/sandbox.md#the-check-when-a-session-ends)), but does
+  not read them for you. A script a Makefile calls, `node_modules`, or a
+  build file it does not know are yours to review in the diff.
+- **The injection check knows only a few ways of writing it**, and the
+  session has read the text either way. The native UI never stops a
+  turn.
+- **Secrets hard-coded or in git history** are readable.
 
 The narrower limits, on plugins, MCP servers and the rest of what the
 sandboxed sessions share, the history of other projects and what the
@@ -354,20 +356,7 @@ make smoke          # the end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image
 ```
 
-- **The unit tests** (`test/test_*.py`) run the launcher against a fake
-  `docker` that records every call. They check the mounts, the shadowed
-  files, the defaults, the tamper check, the records, `--trace` and line
-  mode. pytest runs them in parallel, with fewer workers inside a sandbox
-  to stay under its process limit.
-- **The tools** (pytest, ruff, mypy) are the only dependencies, and only
-  for the checks. `make` runs them through [uv](https://docs.astral.sh/uv/)
-  at the versions and hashes in `uv.lock`. `uv run pytest test/test_trace.py`
-  runs one file.
-- **CI** runs the tests on Python 3.13 and the latest on Linux, the
-  latest on macOS, and 3.13 with GNU readline, plus ruff, mypy,
-  shellcheck and a small image build.
-- **The smoke test** (`test/smoke/run.sh`) runs by hand on the host. It
-  starts open, filtered and socket-proxy sessions in a throwaway project
-  and checks the sandbox from the inside (`test/smoke/inside`) and what
-  it left on the host (`test/smoke/checks`). Run it after changing the
-  launcher, the Dockerfile parts or the sidecar configuration.
+The unit tests run the launcher against a fake `docker` that records
+every call. `make` runs the tools through [uv](https://docs.astral.sh/uv/)
+at the versions pinned in `uv.lock`. Run `make smoke` on the host after
+changing the launcher, the Dockerfile parts or the sidecar configuration.
