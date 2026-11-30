@@ -38,7 +38,14 @@ from transcribed import at, call, prompt, result
 from claude_airlock import files, projects
 from claude_airlock.events import Event, Kind, Stage, Who, labelled
 from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording import changes, notes, pcap, processes, recorder
+from claude_airlock.recording import (
+    changes,
+    notes,
+    pcap,
+    processes,
+    recorder,
+    records,
+)
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.report import follow, net_events, noted, stream, tails, transcript
 from claude_airlock.report.layout import Layout
@@ -1347,7 +1354,11 @@ class CaptureTailTest:
                     ]
                 )
             )
-            noted.return_value = [mock.Mock(capture=copy.name)]
+            noted.return_value = [
+                records.TracedSession(
+                    "claude-proj", "/proj", 5.0, capture=copy.name, end=now
+                )
+            ]
             ended = follow.Round()
             follower.network.look(ended, first=False)
         assert follower.network._captures == {}
@@ -1392,6 +1403,45 @@ class CaptureTailTest:
         assert ended.events == []
         said = [note.split(maxsplit=1)[1] for note in ended.notes]
         assert "the capture of claude-proj ended" in said
+
+    def test_a_capture_noted_lost_is_said_to_be_without_waiting_for_its_copy(self):
+        host = mock.Mock(project_dir="/proj")
+        follower = follow.Follower(host, verbose=False)
+        sidecar = [("claude-proj.capture", 5.0)]
+
+        def lost(start: float) -> records.TracedSession:
+            return records.TracedSession(
+                "claude-proj", "/proj", start, end=start + 1, capture_lost=True
+            )
+
+        with (
+            mock.patch.object(tails.CaptureSidecar, "running", return_value=sidecar),
+            mock.patch.object(
+                follow.NetworkFollower, "_health_sources", return_value={}
+            ),
+            mock.patch.object(
+                follow.NetworkFollower, "_filtered_addresses", return_value={}
+            ),
+            mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "read_traced_sessions") as noted,
+        ):
+            # That of a session of the same name before it says nothing of it
+            noted.return_value = [lost(1.0)]
+            follower.network.look(follow.Round(), first=True)
+            sidecar.clear()
+            waited = follow.Round()
+            follower.network.look(waited, first=False)
+            assert (waited.notes, len(follower.network._captures)) == ([], 1)
+            noted.return_value = [lost(1.0), lost(5.0)]
+            ended = follow.Round()
+            follower.network.look(ended, first=False)
+        assert follower.network._captures == {}
+        assert ended.events == []
+        (said,) = (note.split(maxsplit=1)[1] for note in ended.notes)
+        assert said == (
+            "the capture of claude-proj was LOST as the session ended, it could"
+            " not be copied out of its sidecar"
+        )
 
 
 @pytest.mark.usefixtures("no_secrets")

@@ -1,8 +1,9 @@
 """The launcher's record of the sessions that left something to trace
 besides their transcript: a line per session in its state directory, with
 the address a filtered one had on the internal network (see networks.py),
-the file of its capture (see capture.py) or the file of its processes
-(see processes.py). Written as a session runs and ends, read by --trace.
+the file of its capture (see capture.py) or that it was lost, or the file
+of its processes (see processes.py). Written as a session runs and ends,
+read by --trace.
 
 The file is the launcher's own, never mounted into a session. It is still
 read with care, a line that does not hold up is passed over: it is written
@@ -45,8 +46,9 @@ def moment(value: object) -> float | None:
 class TracedSession:
     """A session and one thing recorded of it: its container's name, its
     project and when it started, with its address for a filtered one, for
-    a captured one the file of its capture and when it ended, or, on a
-    line of its own, the file of its processes."""
+    a captured one the file of its capture and when it ended, or that its
+    capture was lost, or, on a line of its own, the file of its
+    processes."""
 
     name: str
     project: str
@@ -68,6 +70,9 @@ class TracedSession:
     # took them, as far as each said when it ended: what they told of is
     # missing from it
     dropped: int = 0
+    # Of a session that was captured and has no capture file: it could not
+    # be copied out of its sidecar as the session ended, see CaptureSidecar
+    capture_lost: bool = False
 
     def as_line(self) -> str:
         """The session as its line of the record."""
@@ -84,6 +89,8 @@ class TracedSession:
             kept["stopped"] = self.stopped
         if self.dropped:
             kept["dropped"] = self.dropped
+        if self.capture_lost:
+            kept["capture_lost"] = True
         return json.dumps(kept)
 
     @classmethod
@@ -97,6 +104,7 @@ class TracedSession:
         name, project = said.get("name"), said.get("project")
         ip, capture = said.get("ip", ""), said.get("capture", "")
         processes = said.get("processes", "")
+        lost = said.get("capture_lost") is True
         start, end = moment(said.get("start")), moment(said.get("end"))
         if start is None or not (
             isinstance(name, str)
@@ -108,9 +116,9 @@ class TracedSession:
             return None
         # Only ever a file of its directory, whatever the line says
         capture, processes = os.path.basename(capture), os.path.basename(processes)
-        if (capture or processes) and end is None:
+        if (capture or processes or lost) and end is None:
             return None
-        if not ip and not capture and not processes:
+        if not ip and not capture and not processes and not lost:
             return None
         stopped = said.get("stopped", "")
         stopped = stopped[:200] if isinstance(stopped, str) else ""
@@ -126,6 +134,7 @@ class TracedSession:
             end,
             stopped=stopped,
             dropped=dropped,
+            capture_lost=lost,
         )
 
 

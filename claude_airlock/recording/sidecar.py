@@ -212,19 +212,27 @@ class Sidecar:
         more than one file of each."""
 
     def nothing_recorded(self) -> None:
-        """Called when there was nothing to keep, while the sidecar is
-        still there to say why."""
+        """Called when what was copied out of the sidecar holds no record,
+        see recorded, while the sidecar is still there to say why."""
+
+    def not_copied(self, host: Host, left_behind: bool) -> None:
+        """Called when nothing could be copied out of the sidecar, while
+        it is still there to say why: as when what was copied holds no
+        record, but for a kind that tells the two apart. left_behind as
+        for collect."""
+        self.nothing_recorded()
 
     def copy_out(self, directory: str) -> Path | None:
         """Copy the sidecar's file into a directory of the launcher's
         records, named after the sidecar and its start. None when there
-        was nothing to copy. Raises OSError when the directory cannot be
-        made."""
+        was nothing to copy, with nothing left of a copy that failed part
+        way. Raises OSError when the directory cannot be made."""
         target = Path(
             private_dir(directory), f"{self.name}-{int(self.start)}.{self.EXTENSION}"
         )
         if docker_ok("cp", f"{self.name}:{self.FILE}", str(target)):
             return target
+        target.unlink(missing_ok=True)
         return None
 
     def last_wrote(self, copied: Path) -> float:
@@ -247,12 +255,13 @@ class Sidecar:
         try:
             directory = self.directory(host)
             copied = self.copy_out(directory)
-            if copied and self.recorded(copied):
+            if copied is None:
+                self.not_copied(host, left_behind)
+            elif self.recorded(copied):
                 end = self.last_wrote(copied) if left_behind else time.time()
                 record_traced_session(host, self.noted(copied.name, end))
             else:
-                if copied:
-                    copied.unlink(missing_ok=True)
+                copied.unlink(missing_ok=True)
                 self.nothing_recorded()
             keep_latest(Path(directory), f"*.{self.EXTENSION}", self.KEPT)
             self.pruned(Path(directory))

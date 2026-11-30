@@ -134,6 +134,16 @@ class Recorded:
         return [found for found in self.traced if found.session.capture]
 
     @property
+    def captures_told(self) -> list[Traced]:
+        """The sessions a trace tells of the capture of: those that were
+        captured, and those whose capture was lost as they ended."""
+        return [
+            found
+            for found in self.traced
+            if found.session.capture or found.session.capture_lost
+        ]
+
+    @property
     def watched(self) -> list[tuple[TracedSession, ProcessRecord]]:
         """The sessions with a record of their processes that is still
         kept, each with that record."""

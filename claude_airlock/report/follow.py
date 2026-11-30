@@ -83,6 +83,7 @@ from .digest import known_destinations
 from .entries import session_files
 from .layout import Layout, event_json
 from .net_events import (
+    CAPTURE_LOST,
     RepeatedHolders,
     name_container,
     name_processes,
@@ -583,24 +584,35 @@ class NetworkFollower:
     def _last_looks(self, found: Round, now: float) -> None:
         """Let go of the captures whose session ended, each once the copy
         its launcher made of it is noted, with a last look at that copy
-        for what the sidecar no longer gave (see CaptureTail.last_look),
-        or once that was waited for LAST_LOOK_WAIT."""
+        for what the sidecar no longer gave (see CaptureTail.last_look).
+        Or once it is noted LOST, the copy could not be made and none is
+        to come, or once the copy was waited for LAST_LOOK_WAIT. A lost
+        one is known by its session and the second it started, which its
+        copy would be named by."""
         if not self._ending:
             return
-        noted = {session.capture for session in read_traced_sessions(self._host)}
+        noted = read_traced_sessions(self._host)
+        copies = {session.capture for session in noted}
+        lost = {
+            (session.name, int(session.start))
+            for session in noted
+            if session.capture_lost
+        }
         for key, until in list(self._ending.items()):
             sidecar, started = key
             copy = f"{sidecar}-{int(started)}.{CaptureSidecar.EXTENSION}"
-            if copy not in noted and now < until:
+            gone = (CaptureSidecar.session_of(sidecar), int(started)) in lost
+            if copy not in copies and not gone and now < until:
                 continue
             del self._ending[key]
             tail = self._captures.pop(key)
-            if copy in noted:
+            if copy in copies:
                 events = tail.last_look(Path(self._host.captures_dir, copy))
                 name_container(events, tail.session, self._several())
                 found.events += [(None, event) for event in events]
             name = clean(tail.session)
-            found.notes.append(labelled("network", f"the capture of {name} ended"))
+            said = CAPTURE_LOST if gone else "ended"
+            found.notes.append(labelled("network", f"the capture of {name} {said}"))
 
     def _health_sources(self) -> dict[Started, tuple[str, SaidSince]]:
         """The source of health readings for each running session of the

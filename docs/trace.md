@@ -615,6 +615,12 @@ when, the header says they were `NOT LOOKED AT`.
   told of, a connection made in that burst say, is in no part. Each
   tcpdump says how many when it ends, and a capture that dropped any is
   `INCOMPLETE` too, with their number.
+- A capture that cannot be copied out of its sidecar as the session ends
+  (a daemon that went away, a full disk) is said then, with what the
+  sidecar said last, and a trace of the session says it was `LOST`. That
+  of a session whose launcher was killed is said when a launcher next
+  runs, its trace cannot tell when it ended and reads as one that was
+  not captured.
 - Not told: a name for QUIC that no lookup gave (its hello is encrypted),
   and the process that sent UDP or a ping, which is known for TCP
   connections alone.
@@ -1552,7 +1558,9 @@ it, so it can be started and stopped at any time.
 - A line says when the capture of a session starts to be followed and
   when it ended, with the session: a session that starts later is picked
   up. What the session did last comes before that line, read from the
-  launcher's copy of the capture within half a minute of it.
+  launcher's copy of the capture within half a minute of it. A capture
+  that could not be copied out of its sidecar is said to be `LOST` as
+  soon as its launcher notes it.
 - At the start, a project with no transcript yet says it waits for one,
   and one with no session whose network is recorded says so (none runs,
   `CLAUDE_AIRLOCK_NET_LOG=0`, or not sandboxed). Without docker the

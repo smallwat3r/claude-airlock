@@ -52,7 +52,7 @@ from .model_api import MODEL_API
 from .payloads import HTTP_METHODS, TLS_CLIENT_HELLO, TLS_HANDSHAKE, TLS_MAJOR
 from .pcap import Capture, read_capture
 from .procwatch import RESOLVER
-from .records import TracedSession
+from .records import TracedSession, record_traced_session
 from .sidecar import Sidecar
 from .uploads import ELSEWHERE_PART, UPLOADS_PART
 
@@ -428,6 +428,27 @@ class CaptureSidecar(Sidecar):
             stopped=self.stopped_early(),
             dropped=dropped_packets(self.last_said(SAID_LINES)),
         )
+
+    def not_copied(self, host: Host, left_behind: bool) -> None:
+        """Say that the capture is lost, with what the sidecar said last,
+        and note it for --trace, where the session would read as one that
+        was not captured. Of a sidecar left behind, said alone: when its
+        session ended is not known, collected hours later, and an end
+        made up would have its lost capture taken for that of the later
+        sessions of its project."""
+        self.say(
+            f"the capture of {self.session} was LOST, it could not be copied out"
+            " of its sidecar"
+        )
+        if not left_behind:
+            lost = TracedSession(
+                self.session,
+                self.project,
+                self.start,
+                end=time.time(),
+                capture_lost=True,
+            )
+            record_traced_session(host, lost)
 
     def stopped_early(self) -> str:
         """What the sidecar says of a tcpdump that ended before it was

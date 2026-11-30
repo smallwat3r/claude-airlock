@@ -63,6 +63,10 @@ HIDDEN_HOLDER = "a process that cannot be looked into"
 INIT_PID = 1
 # How the session's own Claude Code is named next to its connections
 SESSIONS_CLAUDE = "Claude Code"
+# What is said of a capture that could not be copied out of its sidecar
+CAPTURE_LOST = (
+    "was LOST as the session ended, it could not be copied out of its sidecar"
+)
 
 
 def _proxy_summary(
@@ -841,7 +845,8 @@ def _captured_connections(
     name = clean(session.name)
     heading = f"  captured in {name} from {began:%H:%M:%S} to {ended:%H:%M:%S}"
     if capture is None:
-        return [heading, "  its capture is no longer kept"], []
+        gone = CAPTURE_LOST if session.capture_lost else "is no longer kept"
+        return [heading, f"  its capture {gone}"], []
     events = capture_events(capture, verbose, links=found.links)
     record = recorded.processes_of(session)
     if record:
@@ -873,7 +878,7 @@ def network(recorded: Recorded, verbose: bool) -> tuple[list[str], list[Event]]:
     found = [_proxy_requests(recorded)] if recorded.filtered else []
     found += [
         _captured_connections(recorded, captured, verbose)
-        for captured in recorded.captured
+        for captured in recorded.captures_told
     ]
     lines = (
         ["network", *(line for some, _ in found for line in some)]

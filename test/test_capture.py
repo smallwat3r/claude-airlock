@@ -1952,6 +1952,36 @@ class CaptureSessionTest(LauncherTest):
             assert kept is not None
             assert kept.dropped == 0
 
+    def test_a_capture_that_could_not_be_copied_out_is_said_lost(self):
+        # What the sidecar said last, and no capture to copy out of it
+        said = self.work / "said"
+        said.write_text("tcpdump: listening on any\n0 packets dropped by kernel\n")
+        self.capture_file.unlink()
+        result = self.captured(FAKE_PROXY_LOG=str(said))
+        assert "the capture of claude-proj was LOST" in result.stderr
+        assert "\n0 packets dropped by kernel\n" in result.stderr
+        assert list((self.state / "captures").glob("*")) == []
+        (session,) = records.read_traced_sessions(self.host)
+        assert (session.capture, session.capture_lost) == ("", True)
+        # A trace tells it from a session that was not captured
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        stdout = self.launch("--trace").stdout
+        assert "its capture was LOST as the session ended" in stdout
+        assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
+        # Not from a line that does not say so
+        line = json.dumps({"name": "c", "project": "/p", "start": 5.0, "end": 9.0})
+        assert records.TracedSession.from_line(line) is None
+        lost = line[:-1] + ', "capture_lost": "yes"}'
+        assert records.TracedSession.from_line(lost) is None
+
+    def test_a_capture_left_behind_that_could_not_be_copied_out_is_said(self):
+        self.capture_file.unlink()
+        result = self.left_behind(pid=2**22 - 7)
+        assert "the capture of claude-old was LOST" in result.stderr
+        assert ["rm", "--force", "claude-old.capture"] in result.calls
+        # When its session ended is not known, nothing is noted of it
+        assert records.read_traced_sessions(self.host) == []
+
     def test_a_tcpdump_that_ended_at_its_limit_is_not_a_death(self):
         self.captured(FAKE_CAPTURE_DIED="dns:0")
         (session,) = map(
