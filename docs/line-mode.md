@@ -294,7 +294,7 @@ You can type a line at any time, and claude takes it up when it can.
 | --- | --- |
 | Enter | Sends the line |
 | `\` at the end of a line, Alt+Enter | Goes on to a new line of the same prompt. Shift+Enter too, in a terminal set to tell it from Enter |
-| Ctrl-C | Interrupts the turn, and a second one stops the session. At the prompt it drops the line, and a second one within 3 seconds leaves. At a question it refuses what is asked. While a `!COMMAND` runs, it ends that command |
+| Ctrl-C | Interrupts the turn, and a second one stops the session. Should docker not stop it, a third ends the docker command that runs it. At the prompt it drops the line, and a second one within 3 seconds leaves. At a question it refuses what is asked. While a `!COMMAND` runs, it ends that command |
 | Ctrl-D, `/exit`, `/quit` | Leaves |
 | Tab | Completes command names and files (`@src/main.py`) |
 | Up, Down | The lines typed before, kept from one chat of the project to the next |

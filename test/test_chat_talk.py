@@ -267,6 +267,41 @@ class TalkTest(LauncherTest):
         assert chat._parts.turns.running
         assert lines[0].endswith("what it is told: Ctrl-C stops it")
 
+    def test_a_session_docker_does_not_stop_has_its_command_ended(self):
+        # A daemon that does not answer: Ctrl-C stops the session as
+        # docker does, and again ends the docker command that runs it
+        agent = unittest.mock.Mock()
+        agent.over_within.return_value = False
+        chat = a_chat(self.host, agent)
+        chat._becomes(talk.Life.leave)
+        with (
+            unittest.mock.patch.object(talk, "docker_ok") as docker,
+            written() as lines,
+        ):
+            chat._stop()
+            assert docker.call_args_list == [unittest.mock.call("stop", chat._name)]
+            agent.end_command.assert_not_called()
+            chat._stop()
+            agent.end_command.assert_called_once_with()
+            assert docker.call_count == 1
+            # Not for a session that is over by then
+            agent.over_within.return_value = True
+            chat._stop()
+            agent.end_command.assert_called_once_with()
+        assert lines == [
+            "# chat        stopping the session",
+            "# chat        docker did not stop the session, ending its command",
+        ]
+        # And when the chat ends any other way
+        agent = unittest.mock.Mock()
+        agent.over_within.return_value = False
+        chat = a_chat(self.host, agent)
+        with unittest.mock.patch.object(talk, "docker_ok") as docker:
+            chat._abandon()
+        agent.close.assert_called_once_with()
+        docker.assert_called_once_with("stop", chat._name)
+        agent.end_command.assert_called_once_with()
+
     def test_ctrl_c_is_acted_on_however_fast_the_session_writes(self):
         claude, hosts = RecordedClaude(), WaitingHosts()
         chat = a_chat(self.host, claude, hosts=hosts)

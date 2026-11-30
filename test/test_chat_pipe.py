@@ -271,6 +271,25 @@ class PipeTest:
             if piped:
                 piped.close()
 
+    def test_a_docker_command_that_outlives_its_end_is_killed(self):
+        # As docker run whose daemon does not answer: terminated, which it
+        # passes on and nothing comes of, then killed
+        stubborn = (
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+            " print('ready', flush=True); time.sleep(60)"
+        )
+        with (
+            unittest.mock.patch.object(pipe, "STOP_STEP", 0.3),
+            played(sys.executable, "-c", stubborn) as agent,
+        ):
+            assert agent.messages.get(timeout=PATIENCE) == "ready\n"
+            started = time.monotonic()
+            assert agent.end_command()
+            assert agent.over_within(0)
+            # Given its step to end once terminated, not more
+            assert time.monotonic() - started < PATIENCE
+            assert agent.status() == -9
+
     def test_an_answer_that_cannot_be_written_is_a_refusal(self, agent: pipe.Agent):
         # An input given back as claude gave it that cannot be written as
         # JSON: claude is not left waiting for an answer. One that holds

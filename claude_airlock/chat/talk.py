@@ -211,6 +211,8 @@ class Chat:
         # Whether a line is waited for, and whether Ctrl-C came for a turn
         self._reading = False
         self._interrupt = False
+        # Whether the session was stopped as docker does, see _stop_session
+        self._stopped = False
         # Whether claude has ended, whether the user is leaving, and
         # which of the two came first, see Life. Read as it is, from the
         # handler of Ctrl-C too, and changed by _becomes alone.
@@ -257,11 +259,14 @@ class Chat:
 
     def _abandon(self) -> None:
         """End a session the chat can no longer talk to: no more prompts
-        come, and one that does not take that for its end is stopped."""
+        come, one that does not take that for its end is stopped, and
+        the docker command of one that docker did not stop is ended."""
         self._agent.close()
-        if not self._agent.over_within(LEAVE_QUIET):
-            docker_ok("stop", self._name)
-            self._agent.over_within(STOP_WAIT)
+        if self._agent.over_within(LEAVE_QUIET):
+            return
+        docker_ok("stop", self._name)
+        if not self._agent.over_within(STOP_WAIT):
+            self._agent.end_command()
 
     def _becomes(self, step: Callable[[Life], Life]) -> None:
         """Take a step of the chat's life: one at a time, the thread that
@@ -595,8 +600,22 @@ class Chat:
         if not self._life.leaving and self._interrupt_turn():
             page.note("chat", "interrupting, Ctrl-C again stops the session")
         elif self._life.leaving or self._parts.turns.running:
+            self._stop_session()
+
+    def _stop_session(self) -> None:
+        """Stop the session, as docker does: Ctrl-C after an interrupt,
+        or while the user leaves. Again, once that was done and the
+        session is still not over, its docker command is ended: docker
+        that cannot reach its daemon, or a container that does not end,
+        would leave the user nothing else to stop it with."""
+        page = self._parts.page
+        if not self._stopped:
+            self._stopped = True
             page.note("chat", "stopping the session")
             docker_ok("stop", self._name)
+        elif not self._agent.over_within(0):
+            page.note("chat", "docker did not stop the session, ending its command")
+            self._agent.end_command()
 
     def _leave(self, listening: threading.Thread) -> int:
         """End the session, which leaves when it is told no more prompts
@@ -617,7 +636,7 @@ class Chat:
             elif self._interrupt:
                 # Nobody listens any more, see _listen
                 self._interrupt = False
-                docker_ok("stop", self._name)
+                self._stop_session()
             if not told and time.monotonic() - started > LEAVE_QUIET:
                 told = True
                 waiting = labelled(

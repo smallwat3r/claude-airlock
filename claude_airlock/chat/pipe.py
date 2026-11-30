@@ -222,17 +222,27 @@ class Agent:
 
     def _stop(self) -> None:
         """End a session the chat has no way to talk to: told that no
-        more prompts come, by its input closed, then stopped as docker
-        passes a signal on to it, and at last the docker command killed."""
+        more prompts come, by its input closed, then its docker command
+        ended, see end_command."""
         with contextlib.suppress(OSError, ValueError):
             if self._process.stdin:
                 self._process.stdin.close()
-        for end in (None, self._process.terminate, self._process.kill):
-            if end is not None:
-                with contextlib.suppress(OSError):
-                    end()
+        if not self.over_within(STOP_STEP):
+            self.end_command()
+
+    def end_command(self) -> bool:
+        """End the docker command that runs the session, for one docker
+        did not stop: terminated, which docker passes on to claude as a
+        signal, then killed. Whether it has ended. What becomes of its
+        container is the launcher's, which removes it once the session
+        is over, and leaves the check of what it left for a launch that
+        sees it gone (see recorded_session)."""
+        for end in (self._process.terminate, self._process.kill):
+            with contextlib.suppress(OSError):
+                end()
             if self.over_within(STOP_STEP):
-                return
+                return True
+        return False
 
     def _write(self) -> None:
         """Say to claude what waits to be said, in the order it was
