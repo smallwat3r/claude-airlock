@@ -6,6 +6,7 @@ writes from outside the session."""
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import signal
 import subprocess
@@ -290,7 +291,7 @@ class HostHealthTest(LauncherTest):
             self.session.use(memory=2.0 + step, cpu_seconds=3.0 * (step + 1))
             return False
 
-        records: list[host_health.HealthRecord] = []
+        watched = host_health.Watched()
         with (
             mock.patch.object(
                 host_health, "container_process", lambda name: (7, CONTAINER)
@@ -301,10 +302,62 @@ class HostHealthTest(LauncherTest):
             mock.patch.object(stop, "wait", wait),
         ):
             host_health.watch(
-                self.host, "claude-proj", "gVisor (gv)", records, None, stop
+                self.host, "claude-proj", "gVisor (gv)", watched, None, stop
             )
-        (record,) = records
-        return record
+        assert watched.record is not None
+        assert watched.measured
+        return watched.record
+
+    def recorded_without_cgroup(self, told: bool) -> str:
+        """A session whose cgroup is not found (cgroup version 1, a daemon
+        elsewhere), with a monitor that is told of curl when it is, as
+        gVisor tells of it. What the launcher says when it is over."""
+
+        class Monitor:
+            def __init__(self) -> None:
+                self.told = False
+                self.made = False
+
+            def sandbox_made(self) -> None:
+                self.made = True
+
+            def attach(self, record: host_health.HealthRecord, container: str) -> None:
+                assert self.made
+                assert container == CONTAINER
+                if told:
+                    self.told = True
+                    curl = {"pid": 812, "ppid": 1, "exe": "/usr/bin/curl", "argv": []}
+                    record.note_at(None, False, curl)
+
+        with (
+            mock.patch.object(
+                host_health, "container_process", lambda name: (7, CONTAINER)
+            ),
+            mock.patch.object(host_health, "cgroup_of", lambda *found: ""),
+            mock.patch.object(host_health, "SOON_OVER", 0.0),
+            contextlib.redirect_stderr(io.StringIO()) as said,
+            host_health.health_recorded(
+                self.host, "claude-proj", "gVisor (gv)", Monitor()
+            ),
+        ):
+            pass
+        return said.getvalue()
+
+    def test_what_runs_is_recorded_when_the_cgroup_is_not_found(self):
+        said = self.recorded_without_cgroup(told=True)
+        (noted,) = self.sessions_noted()
+        kept = Path(self.host.process_records_dir, noted["processes"])
+        read = processes.read_record(kept)
+        assert [process.pid for process in read.processes] == [812]
+        assert read.samples == []
+        # Memory and CPU use alone were not recorded, and that is said
+        assert "memory and CPU use of this session was not recorded" in said
+
+    def test_a_record_without_cgroup_nor_what_ran_is_not_kept(self):
+        said = self.recorded_without_cgroup(told=False)
+        assert not Path(self.host.net_sessions_file).exists()
+        assert list(Path(self.host.process_records_dir).glob("*")) == []
+        assert "memory and CPU use of this session was not recorded" in said
 
     def test_health_is_written_in_the_format_of_the_watcher(self):
         record = self.watched(looks=2)

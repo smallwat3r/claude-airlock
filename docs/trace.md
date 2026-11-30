@@ -1147,6 +1147,10 @@ told`). What differs:
   file opened by `openat2` and not closed is not told.
 - A session whose sandbox did not connect is said when it is over, and
   its record has memory and CPU use alone.
+- Where the cgroup of the container is not found (cgroup version 1, a
+  daemon on another host), the record has what gVisor told alone, and
+  that memory and CPU use were not recorded is said when the session is
+  over.
 
 ## How the sandbox was started
 

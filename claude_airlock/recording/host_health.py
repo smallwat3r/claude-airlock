@@ -30,8 +30,8 @@ ends in .part. This is how --trace --follow finds it, and how the next
 launcher recognises a record whose launcher was killed.
 
 This only works when the Docker daemon runs on this host and uses cgroup
-version 2. Otherwise nothing is recorded, and the launcher says so when the
-session ends."""
+version 2. Otherwise memory and CPU use are not recorded, and the launcher
+says so when the session ends: what gVisor tells of what runs still is."""
 
 from __future__ import annotations
 
@@ -102,7 +102,11 @@ def cgroup_of(pid: int, container: str, proc: str = "/proc") -> str:
 class SessionMonitor(Protocol):
     """What tells what runs in a session, which its cgroup does not, to
     its record: told when the session's container is found, then when
-    its record has begun, see gvisor.py."""
+    its record has begun, see gvisor.py. And whether it was told
+    anything by the session's sandbox."""
+
+    @property
+    def told(self) -> bool: ...
 
     def sandbox_made(self) -> None: ...
 
@@ -200,11 +204,7 @@ class HealthRecord:
         finished this record. What comes later is not written: a thread
         still reading what gVisor told, which may be behind, would add it
         to a record that is over."""
-        with self._writing:
-            if self._file is not None:
-                with suppress(OSError):
-                    self._file.close()
-                self._file = None
+        self._close()
         kept = self.path.with_name(self.path.name.removesuffix(PART))
         try:
             os.rename(self.path, kept)
@@ -218,6 +218,22 @@ class HealthRecord:
                 ),
             )
             keep_latest(kept.parent, f"*.{EXTENSION}", KEPT_RECORDS)
+
+    def drop(self) -> None:
+        """Let go of a record that holds nothing of the session: one begun
+        without its cgroup, whose monitor was told nothing. Kept, it would
+        read as a session whose memory and CPU use alone were recorded."""
+        self._close()
+        with suppress(OSError):
+            os.unlink(self.path)
+
+    def _close(self) -> None:
+        """Close the file, no line is written after that."""
+        with self._writing:
+            if self._file is not None:
+                with suppress(OSError):
+                    self._file.close()
+                self._file = None
 
 
 def being_written(host: Host) -> list[HealthRecord]:
@@ -297,32 +313,64 @@ def watch_process_limit(
         os.close(events)
 
 
+@dataclass
+class Watched:
+    """What watch began of a session: its record, none until that is
+    begun, and whether the memory and CPU use of the session go to it,
+    which takes the cgroup of its container."""
+
+    record: HealthRecord | None = None
+    measured: bool = False
+
+    def finish(self, host: Host, told: bool) -> None:
+        """Keep the record once the session is over, see keep, unless it
+        holds nothing of the session: neither its memory and CPU use nor
+        anything a monitor was told (told), see drop."""
+        if self.record is None:
+            return
+        if self.measured or told:
+            self.record.keep(host, time.time())
+        else:
+            self.record.drop()
+
+
 def watch(
     host: Host,
     session: str,
     runtime: str,
-    records: list[HealthRecord],
+    watched: Watched,
     monitor: SessionMonitor | None,
     stop: threading.Event,
 ) -> None:
-    """Wait for the session's container, then record its memory and CPU
-    use for as long as its cgroup exists, and each time it runs into its
-    process limit. The record is appended to records, which stays empty
-    when the cgroup was not found. What a monitor is told of what runs
-    in the container goes to the record as well, see gvisor.py."""
+    """Wait for the session's container, then begin its record, given to
+    watched. What a monitor is told of what runs in the container goes
+    there (see gvisor.py), and the container's memory and CPU use, from
+    its cgroup, see _measure. Without the cgroup (cgroup version 1, a
+    daemon on another host), the record has what the monitor is told
+    alone, and none is begun without a monitor either."""
     found = wait_for(lambda: container_process(session), stop)
-    if monitor and found:
+    if not found:
+        return
+    if monitor:
         monitor.sandbox_made()
-    cgroup = cgroup_of(*found) if found else ""
-    if not found or not cgroup:
+    cgroup = cgroup_of(*found)
+    if not cgroup and not monitor:
         return
     try:
         record = HealthRecord.begin(host, session, runtime)
     except OSError:
         return
-    records.append(record)
+    watched.record, watched.measured = record, bool(cgroup)
     if monitor:
         monitor.attach(record, found[1])
+    if cgroup:
+        _measure(cgroup, record, stop)
+
+
+def _measure(cgroup: str, record: HealthRecord, stop: threading.Event) -> None:
+    """Record the memory and CPU use of a cgroup for as long as it
+    exists, and each time it runs into its process limit, until stop is
+    set."""
     health = CgroupHealth(record.note)
     with in_background(watch_process_limit, cgroup, record.note):
         while os.path.isdir(cgroup):
@@ -339,17 +387,16 @@ def health_recorded(
     whether it ran into its process limit, from the cgroup of its
     container, with what a monitor is told of what runs in it. runtime
     is the runtime's name as shown to the user. When the cgroup was not
-    found, this is reported once the session is over, unless the session
-    ended within a few seconds."""
-    records: list[HealthRecord] = []
+    found, that memory and CPU use were not recorded is said once the
+    session is over, unless the session ended within a few seconds."""
+    watched = Watched()
     started = time.time()
     try:
-        with in_background(watch, host, session, runtime, records, monitor):
+        with in_background(watch, host, session, runtime, watched, monitor):
             yield
     finally:
-        for record in records:
-            record.keep(host, time.time())
-        if not records and time.time() - started >= SOON_OVER:
+        watched.finish(host, told=bool(monitor and monitor.told))
+        if not watched.measured and time.time() - started >= SOON_OVER:
             warn(
                 "the memory and CPU use of this session was"
                 " not recorded, because the cgroup of its container was not"
