@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -23,6 +24,7 @@ from harness import (
 
 from claude_airlock import settings
 from claude_airlock.launcher import Launcher, process_started
+from claude_airlock.recording import started
 from claude_airlock.sandbox import egress_proxy, networks, session
 
 # What has docker keep the host off a network, see GATEWAY_MODES
@@ -154,6 +156,36 @@ class OptionsTest(LauncherTest):
             copy = mounted_copy(proxy, target)
             assert copy.is_relative_to(kept)
             assert copy.read_bytes() == (ROOT / "docker" / name).read_bytes()
+
+    def test_a_daemon_that_cannot_keep_the_host_off_is_said_and_noted(self):
+        result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_VERSION="27.5.1")
+        assert result.status == 0, result.stderr
+        # Docker 27 refuses the mode, an older one makes it and ignores it
+        (made,) = made_networks(result.calls, "claude-proj.net")
+        assert made[-2:] == ["--internal", "claude-proj.net"]
+        assert "the session reaches what the host listens on" in result.stderr
+        notes = Path(self.host.state.starts.path).read_text().splitlines()
+        [start] = [json.loads(note) for note in notes if '"started"' in note]
+        assert started.HOST_REACHED in start["open"]
+
+    def test_a_network_without_the_host_is_never_made_with_it_instead(self):
+        said = "Error response from daemon: invalid option"
+        for version in ("28.1.1", ""):
+            (self.work / "log").unlink(missing_ok=True)
+            result = self.launch(
+                CLAUDE_AIRLOCK_NET_FILTER="1",
+                FAKE_VERSION=version,
+                FAKE_NETWORK_REFUSED=said,
+            )
+            self.assert_refused(result, "It is made with the host kept off it")
+            made = made_networks(result.calls, "claude-proj.net")
+            assert made
+            assert all(call[-1 - len(ISOLATED) : -1] == ISOLATED for call in made)
+
+    def test_an_open_session_is_not_said_to_reach_the_host(self):
+        result = self.launch(FAKE_VERSION="27.5.1")
+        assert result.status == 0, result.stderr
+        assert "reaches what the host listens on" not in result.stderr
 
     def test_the_filter_network_is_never_made_with_a_route_out(self):
         result = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1")

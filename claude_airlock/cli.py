@@ -68,6 +68,7 @@ from .sandbox.mounts import (
     writable_dirs,
 )
 from .sandbox.network import network_args, session_network
+from .sandbox.networks import Reach
 from .sandbox.placed import Placed
 from .sandbox.plugins import enabled_plugins
 from .sandbox.proxy_use import sidecars_locked
@@ -286,8 +287,8 @@ def session(plan: Plan) -> int:
     # The name, then the network and the proxies a session leans on, before
     # the arguments that name them
     with container_name(host, os.environ) as name, ending_passed_on(name) as ending:
-        with session_network(settings, host, name):
-            status = named_session(plan, name, ending, runtime)
+        with session_network(settings, host, name) as reach:
+            status = named_session(plan, name, ending, runtime, reach)
         return ending.status(status)
 
 
@@ -455,11 +456,17 @@ class Ran(NamedTuple):
 
 
 def recorded_session(
-    plan: Plan, name: str, ending: Ending, runtime: Runtime, capture: str
+    plan: Plan,
+    name: str,
+    ending: Ending,
+    runtime: Runtime,
+    capture: str,
+    reach: Reach,
 ) -> Ran:
     """Run the session of a plan with its recorders around it, and its
     doors open. capture names the sidecar whose network namespace the
-    session is in, if any. Returns how it went, see Ran."""
+    session is in, if any, reach what its network reaches. Returns how it
+    went, see Ran."""
     settings, host, image = plan.settings, plan.host, plan.image
     # The container whose network namespace the session is in
     owner = capture or name
@@ -509,6 +516,7 @@ def recorded_session(
             # A --shell session runs bash, which is given no plugin
             servers=image.language_servers if plan.runs_claude else (),
         ).with_case_folding(planned.folding)
+        start = start.with_host_reached(reach is Reach.INTERNAL)
         said = note_start(host, name, start)
         # Noted to be over once the recorders are done: what they note
         # of the session as they end, its last requests to the model and
@@ -546,10 +554,12 @@ def recorded_session(
     return Ran(status, hit.lines(), copier.lengths)
 
 
-def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> int:
+def named_session(
+    plan: Plan, name: str, ending: Ending, runtime: Runtime, reach: Reach
+) -> int:
     """The session of a plan in the container of a name, with its network
-    there, under the given runtime. It is ended when the launcher is told
-    to end, see ending_passed_on."""
+    there, which reaches so far, under the given runtime. It is ended when
+    the launcher is told to end, see ending_passed_on."""
     settings, host = plan.settings, plan.host
     # With a capture, the session's network namespace is its sidecar's
     capture = CaptureSidecar.name_for(name) if settings.net_log else ""
@@ -572,7 +582,7 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
     with interrupts_held(ending):
         try:
             status, limits, lengths = recorded_session(
-                plan, name, ending, runtime, capture
+                plan, name, ending, runtime, capture, reach
             )
             # Of the session's own files of secrets, as the recorder has
             # them, see session_secrets

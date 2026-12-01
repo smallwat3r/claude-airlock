@@ -23,10 +23,13 @@ from ..docker import (
 from ..errors import Fatal
 from ..files import lock_file
 from ..launcher import Launcher
+from ..notice import warn
 from ..settings import EGRESS_PORT, Host, Settings, SocketAccess, variable
 from .egress_proxy import egress_proxy_current, rotate_access_log, start_egress_proxy
 from .networks import (
     EGRESS_PROXY,
+    ISOLATING_DOCKER,
+    Reach,
     SessionNetwork,
     make_session_network,
     network_name,
@@ -97,25 +100,34 @@ def _session_over(host: Host, network: str) -> None:
 
 
 @contextmanager
-def session_network(settings: Settings, host: Host, name: str) -> Iterator[None]:
+def session_network(settings: Settings, host: Host, name: str) -> Iterator[Reach]:
     """For as long as the session of a name lasts: its network, made for
     it, and the proxies it goes through, started as needed, on it and said
-    to be in use. The networks that launchers which were killed left are
-    removed first, once nothing but proxies is on them, and so is the
-    session's once it is over, see _session_over. Meant to be left once
-    the session's containers are gone: its capture, whose network
-    namespace the session is in, is on its network in its place."""
+    to be in use. Yields what the network reaches, said at once where a
+    filtered session reaches the host. The networks that launchers which
+    were killed left are removed first, once nothing but proxies is on
+    them, and so is the session's once it is over, see _session_over.
+    Meant to be left once the session's containers are gone: its capture,
+    whose network namespace the session is in, is on its network in its
+    place."""
     network = _session_network(settings, name)
     with contextlib.ExitStack() as held:
         with sidecars_locked(host):
             remove_left_networks()
-            make_session_network(network)
+            reach = make_session_network(network)
             held.callback(_session_over, host, network.name)
             _prepare_proxies(settings, host, network.name)
             for proxy in session_proxies(settings):
                 use = lock_file(proxy_use_file(host, proxy), shared=True)
                 held.callback(os.close, use)
-        yield
+        if reach is Reach.INTERNAL:
+            warn(
+                "the session reaches what the host listens on, around the"
+                " filter: the network docker made it has the host on it as its"
+                f" gateway, docker keeps the host off one from Docker"
+                f" {ISOLATING_DOCKER} on"
+            )
+        yield reach
 
 
 def network_args(

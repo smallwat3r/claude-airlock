@@ -23,6 +23,7 @@ from claude_airlock.errors import Fatal
 from claude_airlock.sandbox import home, mounts, remembered, withheld
 from claude_airlock.sandbox.ending import Ending
 from claude_airlock.sandbox.hidden import Hidden, hidden_files, to_cover
+from claude_airlock.sandbox.networks import Reach
 from claude_airlock.sandbox.placed import Placed, _agent_socket
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
@@ -1177,7 +1178,7 @@ class MovedMeanwhileTest(LauncherTest):
             pytest.raises(Fatal, match="it goes through"),
         ):
             cli.recorded_session(
-                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, ""
+                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
             )
         assert [call for call in self.calls() if call[0] == "run"] == []
 
@@ -1388,7 +1389,7 @@ class CheckedMountsTest(LauncherTest):
             pytest.raises(Fatal, match="HostMounts did not mount it there"),
         ):
             cli.recorded_session(
-                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, ""
+                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
             )
         assert [call for call in self.calls() if call[0] == "run"] == []
 

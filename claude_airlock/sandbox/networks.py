@@ -13,8 +13,10 @@ still have sessions of an earlier launcher on them, see SHARED_NETWORKS."""
 
 from __future__ import annotations
 
+import enum
 import ipaddress
 import json
+import re
 import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
@@ -86,12 +88,36 @@ SHARED_NETWORKS = {
 # An internal network has no route out, but docker still gives its bridge
 # an address on it, the gateway, which is the host: whatever the host
 # listens on everywhere is reached through it, around the filter. In this
-# mode (Docker 28 and later) the bridge is given none.
+# mode the bridge is given none. Docker 28 is the first to know it: 27
+# refuses the mode, and before that the option is made with and ignored.
 GATEWAY_MODES = (
     "com.docker.network.bridge.gateway_mode_ipv4",
     "com.docker.network.bridge.gateway_mode_ipv6",
 )
 ISOLATED = "isolated"
+ISOLATING_DOCKER = 28
+# The major version a daemon gives of itself
+_MAJOR = re.compile(r"\s*(\d+)\.")
+
+
+class Reach(enum.Enum):
+    """What a network of the launcher's reaches, as docker makes it."""
+
+    # A plain bridge network, with a route out
+    OPEN = enum.auto()
+    # No route out, but the host through the gateway, on a daemon before
+    # ISOLATING_DOCKER
+    INTERNAL = enum.auto()
+    # No route out, and the host kept off it, see GATEWAY_MODES
+    ISOLATED = enum.auto()
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        """What docker network create is given for it."""
+        if self is Reach.OPEN:
+            return ()
+        isolated = (f"--opt={mode}={ISOLATED}" for mode in GATEWAY_MODES)
+        return ("--internal", *(isolated if self is Reach.ISOLATED else ()))
 
 
 def network_name(session: str) -> str:
@@ -208,25 +234,37 @@ def _docker_refused(*args: str) -> str | None:
     return " ".join(ran.stderr.split()) or "docker did not say why"
 
 
-def _create_network(name: str, internal: bool, *options: str) -> str | None:
-    """Create a network, an internal one with the host kept off it where
-    docker can (see GATEWAY_MODES), as it is without where it cannot.
-    None once made, what docker said of why not otherwise."""
-    create = ("network", "create", *options)
-    if not internal:
-        return _docker_refused(*create, name)
-    isolated = [f"--opt={mode}={ISOLATED}" for mode in GATEWAY_MODES]
-    if _docker_refused(*create, "--internal", *isolated, name) is None:
-        return None
-    return _docker_refused(*create, "--internal", name)
+def internal_reach() -> Reach:
+    """How internal a network the daemon makes: with the host kept off
+    it where it can, without where it says it is a Docker before
+    ISOLATING_DOCKER. With it too where it does not say: one that cannot
+    be made so is refused (see make_session_network), never made with
+    the host on it because of an answer that did not come."""
+    said = _MAJOR.match(docker_answer("version", "--format={{.Server.Version}}") or "")
+    if said is not None and int(said[1]) < ISOLATING_DOCKER:
+        return Reach.INTERNAL
+    return Reach.ISOLATED
 
 
-def _not_made(name: str, said: str) -> Fatal:
+def _create_network(name: str, reach: Reach, *options: str) -> str | None:
+    """Create a network that reaches so far. None once made, what docker
+    said of why not otherwise."""
+    return _docker_refused("network", "create", *options, *reach.options, name)
+
+
+def _not_made(name: str, said: str, reach: Reach) -> Fatal:
     """What is said of a network docker did not make: its own word, and
-    what is the likely cause with a network for each session."""
+    what are the likely causes, with a network for each session and the
+    host kept off a filtered one."""
+    isolated = (
+        f" It is made with the host kept off it, which takes Docker"
+        f" {ISOLATING_DOCKER} or later, and is not made without."
+        if reach is Reach.ISOLATED
+        else ""
+    )
     return Fatal(
-        f"the docker network {name} was not made: {said}. Each session has a"
-        " network of its own, and docker gives each the addresses of one of"
+        f"the docker network {name} was not made: {said}.{isolated} Each session"
+        " has a network of its own, and docker gives each the addresses of one of"
         " its pools (default-address-pools in its daemon.json): once all are"
         " taken, a network is made only when another is removed, or docker is"
         " given more pools there"
@@ -239,21 +277,24 @@ def _take_off(name: str, containers: frozenset[str]) -> None:
         docker_ok("network", "disconnect", "--force", name, container)
 
 
-def make_session_network(network: SessionNetwork) -> None:
+def make_session_network(network: SessionNetwork) -> Reach:
     """Make the network of a session, labelled, internal when the session
-    is filtered. One of its name that is there was left by a launcher that
-    was killed, with the name: the name is this session's now (see
-    container_name), and what is on it is that other session's capture or
-    its proxies, so it is made anew. Fatal when docker does not make it."""
+    is filtered, and say what it reaches. One of its name that is there was
+    left by a launcher that was killed, with the name: the name is this
+    session's now (see container_name), and what is on it is that other
+    session's capture or its proxies, so it is made anew. Fatal when docker
+    does not make it."""
     label = f"--label={NETWORK_LABEL}={network.label}"
-    said = _create_network(network.name, network.filtered, label)
+    reach = internal_reach() if network.filtered else Reach.OPEN
+    said = _create_network(network.name, reach, label)
     left = network_containers(network.name) if said is not None else None
     if left is not None:
         _take_off(network.name, left)
         docker_ok("network", "rm", network.name)
-        said = _create_network(network.name, network.filtered, label)
+        said = _create_network(network.name, reach, label)
     if said is not None:
-        raise _not_made(network.name, said)
+        raise _not_made(network.name, said, reach)
+    return reach
 
 
 def make_egress_network() -> None:
@@ -262,9 +303,10 @@ def make_egress_network() -> None:
     is the default bridge. Fatal when docker does not make it."""
     if network_containers(EGRESS_NET) is not None:
         return
-    said = _create_network(EGRESS_NET, True)
+    reach = internal_reach()
+    said = _create_network(EGRESS_NET, reach)
     if said is not None and network_containers(EGRESS_NET) is None:
-        raise _not_made(EGRESS_NET, said)
+        raise _not_made(EGRESS_NET, said, reach)
 
 
 def join_served(proxy: str) -> None:

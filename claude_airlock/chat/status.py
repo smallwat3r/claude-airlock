@@ -36,6 +36,7 @@ from ..recording.started import (
     ALL_HISTORY,
     DOCKER_FULL,
     DOCKER_PS,
+    HOST_REACHED,
     RW_CONFIG,
     SSH_AGENT,
     Start,
@@ -144,6 +145,7 @@ OPEN_STYLES = {
     DOCKER_FULL: RED,
     RW_CONFIG: YELLOW,
     ALL_HISTORY: YELLOW,
+    HOST_REACHED: RED,
 }
 
 

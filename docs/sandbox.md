@@ -799,7 +799,12 @@ alone.
 - The session's network is internal, with no route out. Egress goes
   through a squid sidecar that only allows the domains in
   `docker/allowed-domains.txt`, and external DNS is blackholed. What the
-  host listens on is out of reach too (Docker 28 and later).
+  host listens on is out of reach too. That takes Docker 28 or later:
+  with an older daemon the session reaches the host through its network's
+  gateway, the launch says so and the start of the session names it
+  among what is open (`host:reachable`). A daemon that does not give its
+  version is asked for a network without the host, and the launch is
+  refused when it does not make one.
 - The proxy is on the network of each filtered session, and on the
   default bridge for its way out. It runs with all capabilities dropped
   but `SETUID` and `SETGID`, which squid gives up root with,

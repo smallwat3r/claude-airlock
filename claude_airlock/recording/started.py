@@ -46,6 +46,9 @@ TELEMETRY = "telemetry"
 # session reads or writes under another case of their names, see
 # folding.py
 CASE_FOLDING = "case-folding"
+# What the host listens on, which a filtered session's network has on it
+# on a daemon that cannot keep it off, see Reach of networks.py
+HOST_REACHED = "host:reachable"
 SOCKET_SHOWN = {SocketAccess.LIMITED: DOCKER_PS, SocketAccess.FULL: DOCKER_FULL}
 # The lists of a note that are said when they hold anything, each with
 # what it is said as
@@ -163,6 +166,14 @@ class Start:
         if not folding:
             return self
         return dataclasses.replace(self, open=(*self.open, CASE_FOLDING))
+
+    def with_host_reached(self, reached: bool) -> Start:
+        """This start, of a session that reaches what the host listens
+        on through its network when reached, saying so among what is
+        open. Itself where it does not."""
+        if not reached:
+            return self
+        return dataclasses.replace(self, open=(*self.open, HOST_REACHED))
 
     def fields(self) -> dict[str, object]:
         """The start as the values of its event."""

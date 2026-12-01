@@ -40,6 +40,7 @@ from claude_airlock.sandbox import (
 )
 from claude_airlock.sandbox import fingerprint as watched
 from claude_airlock.sandbox.ending import Ending, interrupts_held
+from claude_airlock.sandbox.networks import Reach
 
 
 def a_look() -> bounded.Look:
@@ -2402,7 +2403,9 @@ class FailedLaunchTest:
             ),
             pytest.raises(type(error)),
         ):
-            cli.named_session(plan, "claude-proj", ending, unittest.mock.Mock())
+            cli.named_session(
+                plan, "claude-proj", ending, unittest.mock.Mock(), Reach.OPEN
+            )
         return check
 
     def test_the_check_of_a_session_that_never_started_is_dropped(self):
@@ -2521,7 +2524,7 @@ class CtrlCAtTheEndTest:
         ):
             plan = unittest.mock.Mock(dirs=[])
             status = cli.named_session(
-                plan, "claude-proj", ending, unittest.mock.Mock()
+                plan, "claude-proj", ending, unittest.mock.Mock(), Reach.OPEN
             )
         assert status == 0
         (budget,) = given
