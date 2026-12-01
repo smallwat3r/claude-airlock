@@ -517,14 +517,22 @@ class TraceTest(LauncherTest):
         forged = self.write_transcript("0b", [*prompts_at(1e9), said])
         assert entries_module.read_transcript(forged).whole
         step = {"type": "assistant", "message": {"id": "msg_1"}}
-        read = session_trace.ReadTranscript.read(self.host, forged)
-        assert session_trace._steps_told([read], 0, 0) == set()
+
+        def read_as_traced(path):
+            # A reading of its own each time: one reads a file once
+            reading = entries_module.Reading(trace_budget())
+            read = session_trace._read_within(self.host, path, reading)
+            assert read is not None
+            return read
+
+        read = read_as_traced(forged)
+        assert session_trace._steps_told([read], projects.ALL_READ, 0) == set()
         steps = self.write_transcript("0c", [step, said])
-        read = session_trace.ReadTranscript.read(self.host, steps)
-        assert session_trace._steps_told([read], 0, 0) == {"msg_1"}
+        read = read_as_traced(steps)
+        assert session_trace._steps_told([read], projects.ALL_READ, 0) == {"msg_1"}
         with unittest.mock.patch.object(entries_module, "MOST_HELD", 1):
-            read = session_trace.ReadTranscript.read(self.host, steps)
-        assert session_trace._steps_told([read], 0, 0) is None
+            read = read_as_traced(steps)
+        assert session_trace._steps_told([read], projects.ALL_READ, 0) is None
 
     def test_a_trace_on_a_terminal_leaves_less_to_the_pager(self, monkeypatch):
         # Since Python 3.13 the pager sets LESS itself, -R among it,
