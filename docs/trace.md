@@ -69,7 +69,7 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
 | Column | Values |
 | --- | --- |
 | `who` | `user`, `claude`, `agent` (a subagent), or `sandbox`: what the launcher recorded of the container from outside, not what the transcript says |
-| `what` | `prompt`, `reply`, `command`, `step`, the tool (`bash`, `edit`, `write`, `read`, ...), `hook` (see [The hooks](#the-hooks)), `context`, `mode`, `model`, `api`, `compact`, `task`, `memory`, `published`, `remote` (see [Besides the calls](#besides-the-calls)), `request` (see [The requests to the model](#the-requests-to-the-model)), `started` (see [How the sandbox was started](#how-the-sandbox-was-started)), `net`, `dns`, `exec`, `listen`, `secret`, `health` (see [What ran](#what-ran)), `ssh-agent`, `docker`, `changed` (Claude Code no longer says something as [line mode](line-mode.md#how-it-works) reads it) or `transcript` (a line of it that cannot be read, or lines taken out of it that are no event, see [The transcript](#the-transcript)) |
+| `what` | `prompt`, `reply`, `command`, `step`, the tool (`bash`, `edit`, `write`, `read`, ...), `hook` (see [The hooks](#the-hooks)), `context`, `mode`, `model`, `api`, `compact`, `task`, `memory`, `published`, `remote` (see [Besides the calls](#besides-the-calls)), `request` (see [The requests to the model](#the-requests-to-the-model)), `started` (see [How the sandbox was started](#how-the-sandbox-was-started)), `net`, `dns`, `exec`, `listen`, `secret`, `health` (see [What ran](#what-ran)), `ssh-agent`, `docker`, `changed` (Claude Code no longer says something as [line mode](line-mode.md#how-it-works) reads it) or `transcript` (a line of it that cannot be read, or lines taken out of it that are no event, see [The transcript](#the-transcript), and while it is followed that calls were let go of, `NOT ALL REMEMBERED`) |
 
 - A command comes with the reason Claude gave for it (`why:`), how it
   ended and how many lines it put out.
@@ -2064,6 +2064,16 @@ it, so it can be started and stopped at any time.
   more than its share of each second however the session writes its
   Edits, and a session can have no more than the Edits of one second go
   uncompared, `--trace` compares them.
+- What is kept of the calls and steps of all the transcripts followed, to
+  tie a result to its call and to say a call the session went on without,
+  is no more than 64 MB together: a session can write any number of calls,
+  sides of a conversation and transcripts. Past that, what was kept
+  earliest is let go of first, and a line says so once (`NOT ALL
+  REMEMBERED`). From then on a result whose call is not known is shown as
+  of a call not known, let go of or of before the following began, which
+  cannot be told apart, and a call let go of is not said to have gone
+  without its result. Thirteen days of a busy project, followed from
+  their start, keep 31 MB.
 - A line says when the capture of a session starts to be followed and
   when it ended, with the session: a session that starts later is picked
   up. What the session did last comes before that line, read from the
@@ -2081,7 +2091,8 @@ it, so it can be started and stopped at any time.
   shows while a session runs (see [The transcript](#the-transcript)): a
   transcript dated ahead does not pass for it. A line says so when that
   is not all of the transcript, and the result of a call from before them
-  is not shown when it comes.
+  is not shown when it comes, unless calls were let go of (`NOT ALL
+  REMEMBERED`, above).
 - A session with transcripts of subagents that are not read, past the
   first 1000 or in directories not looked into (see
   [The transcript](#the-transcript)), has the others followed, and a line

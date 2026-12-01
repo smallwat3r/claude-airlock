@@ -12,16 +12,16 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 import time
-from collections import Counter
-from collections.abc import Callable, Iterator
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..budget import Budget
 from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
 from ..files import Unreadable
-from ..oldest import forget_oldest
 from ..recording.procwatch import Secrets
 from .brief import TALK_LINES, amount, between, clip, shortened
 from .calls import (
@@ -63,6 +63,7 @@ from .outcomes import (
     outcome,
     said_source,
 )
+from .shown import size
 from .told import (
     ATTACHED,
     OF_THE_SESSION,
@@ -75,9 +76,25 @@ from .told import (
     typed_while_working,
 )
 
-# A live walk of a transcript lets go of the oldest calls once this many
-# wait for a result, and of the oldest steps it has shown
-MOST_REMEMBERED = 10_000
+# What the live walks of what is followed keep of the calls and steps of
+# their transcripts, all of them together, in bytes as Python holds it
+# (see Kept): the calls that wait for a result and those that had one,
+# the steps whose use was shown, and the step each side of a conversation
+# is at with the calls it issued in it. The busiest project here, 13 days
+# of work in 348 transcripts walked live as one follow from their start,
+# keeps 31 MB, its busiest session 5 MB with its subagents: so much is
+# twice the first, and a follow lets go of nothing a session did not
+# make it. Past it, what was kept earliest is let go of first.
+MOST_KEPT = 64_000_000
+# What a thing kept costs besides its texts: its place in the mapping it
+# is in and in Kept, and the object it is, as Python holds a call kept
+# with short texts, measured
+KEPT_COST = 500
+# What a call in the list of those of a step costs besides its id
+CALL_IN_STEP_COST = 8
+# What is said once the live walks of what is followed let go of what
+# they kept, see Kept
+NOT_ALL_REMEMBERED = "NOT ALL REMEMBERED"
 # The live walks of what is followed compare the sides of Edits in no more
 # steps than this (see Sides) in each while of so many seconds, all
 # together, see Renewed: about a fifth of a second of comparing in each
@@ -91,6 +108,13 @@ CALL_LABEL_WIDTH = 100
 # the tool it is then of, as a call without a name has it
 NO_CALL = "a call the transcript does not have"
 NO_TOOL = "?"
+# What a live result is named after once its call may have been let go
+# of, see Kept: which it was, or one of before the following began, is
+# not known
+NOT_KNOWN = (
+    f"a call not known: let go of ({NOT_ALL_REMEMBERED}),"
+    " or of before the following began"
+)
 # What is said, live, of a call the model went on without a result of
 WENT_ON = "result: none recorded, the session went on without one"
 # What is said of a call under the id of one that waits for its result
@@ -362,6 +386,22 @@ def _unreadable_event(when: float, entry: Unreadable) -> Event:
     )
 
 
+def _let_go_event(when: float, most: int) -> Event:
+    """That the live walks of what is followed let go of some of what
+    they kept, past most bytes of it, see Kept: what that changes of what
+    they tell from then on."""
+    said = (
+        f"{NOT_ALL_REMEMBERED}: the calls and steps of the transcripts"
+        f" followed hold more than {size(most)}, the earliest are let go of:"
+        " a later result of one is shown as of a call not known, and one"
+        " the session went on without is not said to be"
+    )
+    fields = {"not_all_remembered": True, "most_kept": most}
+    return Event(
+        when, Who.SANDBOX, Kind.TRANSCRIPT, [said], fields, wrong=Wrong.THROUGHOUT
+    )
+
+
 def kind_named(kind: object) -> str:
     """A kind of what a transcript holds as it is named in a count: on
     one line and no longer than KIND_WIDTH, the session's to choose, as
@@ -569,6 +609,89 @@ class Renewed:
         return self._budget
 
 
+class Kept:
+    """What the live walks of what is followed keep of what their
+    transcripts say, by one count over all of it: a session writes as
+    many calls, steps and sides of a conversation as it likes, in as many
+    transcripts, and a bound on each of those is none on all of them. In
+    bytes, as Python holds them (see KEPT_COST): the texts of a call are
+    as long as the session makes them. Past most, what was kept earliest
+    is let go of first, whichever walk it is of, until there is room, and
+    that is said once, see newly_let_go. What a walk no longer used kept
+    stays until then, kept earliest.
+
+    Each thing is kept under a key of a mapping of a walk, and every
+    change of that mapping goes through put and drop: the mapping is held
+    here with what it keeps, so that what is known by its id is not that
+    of another made later."""
+
+    def __init__(self, most: int = MOST_KEPT) -> None:
+        self.most = most
+        # What all that is kept costs together
+        self.size = 0
+        # Each thing kept, by its mapping and its key there, in the order
+        # it was kept in, with the mapping and what it costs
+        self._kept: OrderedDict[tuple[int, Hashable], tuple[dict, int]] = OrderedDict()
+        # How many things were let go of, and whether that was said
+        self.let_go = 0
+        self._said = False
+
+    def put(self, mapping: dict, key: Hashable, value: object, cost: int) -> None:
+        """Keep a value under a key of a mapping, as the latest kept and
+        at so many bytes, in the place of what it held there. What was
+        kept earliest is let go of past most, this too when it costs more
+        on its own."""
+        self.drop(mapping, key)
+        mapping[key] = value
+        self._kept[(id(mapping), key)] = (mapping, cost)
+        self.size += cost
+        while self.size > self.most:
+            (_, gone), (held, cost) = self._kept.popitem(last=False)
+            self.size -= cost
+            held.pop(gone, None)
+            self.let_go += 1
+
+    def drop(self, mapping: dict, key: Hashable) -> object:
+        """No longer keep what a mapping holds under a key, which is
+        given, none when it holds nothing there."""
+        found = self._kept.pop((id(mapping), key), None)
+        if found is not None:
+            self.size -= found[1]
+        return mapping.pop(key, None)
+
+    def newly_let_go(self) -> bool:
+        """Whether anything was let go of, said once: from then on the
+        count is full, and what a walk knows of a call is not all it
+        made."""
+        if self._said or not self.let_go:
+            return False
+        self._said = True
+        return True
+
+
+def _cost(*texts: str) -> int:
+    """What a thing a live walk keeps costs, see Kept: its texts as
+    Python holds them, and the rest of it."""
+    return KEPT_COST + sum(map(sys.getsizeof, texts))
+
+
+def _call_cost(key: str, call: OpenCall) -> int:
+    """What a call a live walk keeps costs, by the key it is kept under,
+    see Kept."""
+    return _cost(key, call.name, call.label, call.link, call.source)
+
+
+@dataclass
+class AtStep:
+    """Of one side of a conversation, live, the step it is at, by its id,
+    with the calls it issued in it, by theirs, and what that costs to
+    keep, see Kept."""
+
+    step: str
+    calls: list[str]
+    cost: int
+
+
 @dataclass(frozen=True)
 class WalkOptions:
     """How a transcript is walked, see Walk."""
@@ -594,6 +717,9 @@ class WalkOptions:
     # budget of a trace, or live that of the while it is, see Renewed.
     # Made once by what walks, for all it walks.
     budget: Budget | Renewed = field(kw_only=True)
+    # What live walks keep, all of them made with these options together,
+    # see Kept
+    kept: Kept = field(default_factory=Kept, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -629,7 +755,11 @@ class Walk:
     id of the call and its number. Of what is said only the first line is
     shown. What a live walk remembers is bounded, the transcript is the
     session's to write, and so is what comparing the sides of its Edits
-    takes, by the budget of the whole it is part of, see WalkOptions.
+    takes, by the budget of the whole it is part of, see WalkOptions. So
+    is what it keeps of calls and steps, by one count with the other live
+    walks of the whole (see Kept): once that let go of anything, a result
+    whose call is not known is told as one of a call not known, which may
+    be of before the following began, where before it is not told.
 
     Live, the walk of a subagent's transcript is given agents, where it
     takes the number of its subagent from when it has its first event:
@@ -687,6 +817,9 @@ class Walk:
         self._usage = usage or {}
         # An entry without a time of its own happened with the one before
         self._when = 0.0
+        # Live, what the calls, the steps and the sides below are kept
+        # within, by every change of them, see Kept
+        self._kept = options.kept
         self._open: dict[str, OpenCall] = {}
         # Live, the calls that had a result, by their ids: what else comes
         # as the result of one is told as a result of its own
@@ -699,7 +832,7 @@ class Walk:
         self._steps: dict[str, None] = {}
         # Live, the step each side of the conversation is at, claude and
         # each subagent, with the calls it issued in that step
-        self._at: dict[tuple[Who, str], tuple[str, list[str]]] = {}
+        self._at: dict[tuple[Who, str], AtStep] = {}
         # How much the last step of each read, which the next one of
         # theirs finds in the cache or has missed
         self._read: dict[Who, int] = {}
@@ -711,12 +844,16 @@ class Walk:
 
     def take(self, entry: dict) -> list[Event]:
         """The events an entry adds, each of a subagent's transcript
-        that is followed said to be of that subagent, see Walk."""
+        that is followed said to be of that subagent, see Walk. Live,
+        and once, after them that what is kept of the calls of all that
+        is followed was let go of, of whichever transcript, see Kept."""
         events = self._taken(entry)
         if self._agents is not None and events:
             of_agent = self._of_agent()
             for event in events:
                 event.link = event.link or of_agent
+        if self._live and self._kept.newly_let_go():
+            events.append(_let_go_event(self._when, self._kept.most))
         return events
 
     def _of_agent(self) -> str:
@@ -853,10 +990,14 @@ class Walk:
             self._ended(issued.event, ended)
         self._open.clear()
 
-    def _remember(self, kept: dict) -> None:
-        """Let go of the oldest of what a live walk keeps."""
+    def _keep(self, mapping: dict, key: str, value: object, cost: int) -> None:
+        """Keep a value under a key of a mapping: live as the latest of
+        what the live walks of the whole keep, at so much, see Kept. Else
+        as it is, the transcript being held whole anyway."""
         if self._live:
-            forget_oldest(kept, MOST_REMEMBERED)
+            self._kept.put(mapping, key, value, cost)
+        else:
+            mapping[key] = value
 
     def _went_on(self, who: Who, entry: dict) -> list[Event]:
         """Live, the calls the model went on without: those it issued in
@@ -869,12 +1010,13 @@ class Walk:
             return []
         step = bounded_id(said)
         side = _side_of(who, entry)
-        before, issued = self._at.get(side, ("", []))
-        if before == step:
+        before = self._at.get(side)
+        if before is not None and before.step == step:
             return []
-        self._at[side] = (step, [])
-        self._remember(self._at)
+        at = AtStep(step, [], _cost(side[1], step))
+        self._kept.put(self._at, side, at, at.cost)
         # Those still without a result, each by its id
+        issued = before.calls if before is not None else []
         left = ((name, self._open.get(name)) for name in issued)
         return [
             Event(
@@ -894,10 +1036,10 @@ class Walk:
         """What the step an entry starts used, nothing for a later entry
         of the same step."""
         step = step_usage(entry) if self._tell_steps else None
-        if not step or bounded_id(step[0]) in self._steps:
+        said = bounded_id(step[0]) if step else ""
+        if not step or said in self._steps:
             return []
-        self._steps[bounded_id(step[0])] = None
-        self._remember(self._steps)
+        self._keep(self._steps, said, None, _cost(said))
         used = _step_event(self._when, who, self._usage.get(*step))
         # Said with the step it is about, or not at all
         why = self._asides.dropped()
@@ -1009,15 +1151,22 @@ class Walk:
             self._calls += 1
             event.link = issued.link = self._link()
             event.fields = {"stage": Stage.CALL, **event.fields}
-            # Of the step its side is at, when the entry names it
-            _, in_step = self._at.get(_side_of(who, entry), ("", []))
-            if step_of(entry) and len(in_step) < MOST_REMEMBERED:
-                in_step.append(key)
-        self._open[key] = issued
-        self._remember(self._open)
+            self._in_step(who, entry, key)
+        self._keep(self._open, key, issued, _call_cost(key, issued))
         # A result that comes is not this call's, and is named
         self._last_call = call if key == call else None
         return event
+
+    def _in_step(self, who: Who, entry: dict, key: str) -> None:
+        """Live, a call among those of the step its side is at, when its
+        entry names a step and the side is still kept, see Kept."""
+        side = _side_of(who, entry)
+        at = self._at.get(side)
+        if at is None or not step_of(entry):
+            return
+        at.calls.append(key)
+        at.cost += sys.getsizeof(key) + CALL_IN_STEP_COST
+        self._kept.put(self._at, side, at, at.cost)
 
     def _waits(self, call: str) -> bool:
         """Whether a call of that id waits for its result."""
@@ -1030,15 +1179,21 @@ class Walk:
         those answered, for what else comes as its result: a session can
         write one ahead of the real one, which says the call failed.
         There is none for a result whose call was not seen: that is of
-        before the following began. Else it is kept, for what else comes
-        as its result, and a call that was not seen is known all the
-        same, see _elsewhere."""
+        before the following began, until what is kept was let go of
+        (see Kept), and from then on it is one not known, which is said.
+        Else it is kept, for what else comes as its result, and a call
+        that was not seen is known all the same, see _elsewhere."""
         if self._live:
-            issued = self._open.pop(call, None) or self._answered.get(call)
-            if issued is not None:
-                self._answered[call] = issued
-                self._remember(self._answered)
-            return issued
+            found = self._kept.drop(self._open, call) or self._answered.get(call)
+            if isinstance(found, OpenCall):
+                self._kept.put(self._answered, call, found, _call_cost(call, found))
+                return found
+            if not self._kept.let_go:
+                return None
+            # Named as such, whatever came between: the call shown last,
+            # of the same id, may be the one let go of
+            self._last_call = None
+            return OpenCall(claude_of(entry), NO_TOOL, None, NOT_KNOWN, None)
         issued = self._open.get(call)
         if issued is None:
             # Kept as the others are: found once, however many results

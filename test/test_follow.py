@@ -5,6 +5,7 @@ transcript, its capture and the egress proxy's log as they grow."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import re
@@ -2320,6 +2321,115 @@ class TranscriptTailTest:
         self.file.unlink()
         os.mkfifo(self.file)
         assert self.said(tail) == []
+
+    def test_what_a_follow_lets_go_of_is_said_once_where_it_happens(self):
+        options = WalkOptions(live=True, budget=Renewed(), kept=transcript.Kept(50_000))
+        tail = followed_alone(self.file, options)
+        add(self.file, *(call(f"c{n}", command="make") for n in range(200)))
+        said = [line for line in self.said(tail) if NOT_ALL_REMEMBERED in line]
+        assert said == [
+            (
+                f"{NOT_ALL_REMEMBERED}: the calls and steps of the transcripts"
+                " followed hold more than 50 kB, the earliest are let go of: a"
+                " later result of one is shown as of a call not known, and one"
+                " the session went on without is not said to be"
+            )
+        ]
+        add(self.file, *(call(f"d{n}", command="make") for n in range(200)))
+        assert not any(NOT_ALL_REMEMBERED in line for line in self.said(tail))
+
+
+# What is said once the live walks of a follow let go of what they kept
+NOT_ALL_REMEMBERED = transcript.NOT_ALL_REMEMBERED
+
+
+def kept_within(most: int) -> WalkOptions:
+    """The options of the live walks of a follow, which keep no more than
+    most bytes of calls and steps all together."""
+    return WalkOptions(live=True, budget=Renewed(), kept=transcript.Kept(most))
+
+
+def sides(count: int, calls: int) -> Iterator[dict]:
+    """A step of each of so many sides of a conversation, each with so many
+    calls, a line apiece: what a session writes to have a live walk keep
+    as much as it can of what it is given."""
+    for side in range(count):
+        blocks = [{"type": "tool_use", "id": f"{side}.{n}"} for n in range(calls)]
+        content = {"id": "one step", "content": blocks}
+        yield {"type": "assistant", "agentId": f"a{side}", "message": content}
+
+
+class LiveWalkKeptTest:
+    def test_the_sides_of_a_conversation_and_their_calls_are_kept_within_one_count(
+        self,
+    ):
+        options = kept_within(200_000)
+        walk = transcript.Walk("/p", options)
+        for entry in sides(40, 1000):
+            walk.take(entry)
+        kept = options.kept
+        assert kept.size <= kept.most
+        # What the walk holds of the ids of its calls is within that count,
+        # not one bound for each side
+        ids = [*walk._open, *(call for at in walk._at.values() for call in at.calls)]
+        assert sum(map(sys.getsizeof, ids)) < kept.most
+        # The latest are what is kept
+        assert "39.999" in walk._open
+
+    def test_a_late_result_of_a_call_let_go_of_is_shown_as_of_a_call_not_known(self):
+        options = kept_within(50_000)
+        walk = transcript.Walk("/p", options)
+        # Before anything is let go of, a result whose call was not seen is
+        # of before the following began
+        assert walk.take(result("before", "done")) == []
+        for n in range(200):
+            walk.take(call(f"c{n}", command="make"))
+        assert options.kept.let_go
+        (late,) = walk.take(result("c0", "done"))
+        assert late.details[0] == f"of: {transcript.NOT_KNOWN}"
+        assert late.fields["stage"] == Stage.RESULT
+        assert late.fields["id"] == "c0"
+        assert late.what == transcript.NO_TOOL
+        # So is one of before, now that which it is cannot be told
+        (before,) = walk.take(result("before", "done"))
+        assert before.details[0] == f"of: {transcript.NOT_KNOWN}"
+        # The latest is still known, and its result tied to it
+        (latest,) = walk.take(result("c199", "done"))
+        assert latest.link == "200"
+        assert latest.fields["tool"] == "Bash"
+
+    def test_a_call_let_go_of_is_not_told_as_gone_on_without_its_result(self):
+        options = kept_within(50_000)
+        walk = transcript.Walk("/p", options)
+        first = call("first", command="make")
+        first["message"]["id"] = "step 1"
+        walk.take(first)
+        for n in range(200):
+            walk.take(call(f"c{n}", command="make"))
+        second = call("second", command="make")
+        second["message"]["id"] = "step 2"
+        events = walk.take(second)
+        assert not any(transcript.WENT_ON in event.details for event in events)
+
+    def test_the_walks_of_a_follow_keep_within_one_count_the_earliest_let_go_of(self):
+        options = kept_within(50_000)
+        first = transcript.Walk("/p", options)
+        first.take(call("waits", command="sleep 600"))
+        # A subagent's transcript is walked with the options of the follow,
+        # its results always naming their call
+        subagent = transcript.Walk(
+            "/p", dataclasses.replace(options, name_results=True), agents=iter([3])
+        )
+        said = [event for n in range(200) for event in subagent.take(call(f"c{n}"))]
+        assert [
+            event.link for event in said if event.fields.get("not_all_remembered")
+        ] == [""]
+        assert options.kept.size <= options.kept.most
+        (late,) = first.take(result("waits", "done"))
+        assert late.details[0] == f"of: {transcript.NOT_KNOWN}"
+        # A follow's options are made with a count of their own
+        made = [WalkOptions(budget=Renewed()) for _ in range(2)]
+        assert made[0].kept is not made[1].kept
 
 
 class PcapReaderTest:
