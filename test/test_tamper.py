@@ -2002,7 +2002,8 @@ class WorkOfTheCheckTest(LauncherTest):
             check.report()
         said = capsys.readouterr().err
         assert f"  {self.project}/p00/Makefile\n" in said
-        assert "p39" not in said
+        # By its path: the temporary directory's name can hold p39 too
+        assert f"{self.project}/p39/" not in said
 
     def test_a_look_cut_by_its_deadline_is_said_and_compared_as_no_change(
         self, capsys: pytest.CaptureFixture[str]
