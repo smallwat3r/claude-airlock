@@ -53,7 +53,6 @@ import functools
 import io
 import os
 import select
-import shutil
 import sys
 import termios
 import threading
@@ -64,7 +63,7 @@ from types import CodeType, FrameType
 from typing import Concatenate, TextIO
 
 from ..events import clean
-from ..report.layout import Shown, painted
+from ..report.layout import Shown, painted, terminal_size
 from .libraries import Library, this_library
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
 
@@ -241,9 +240,10 @@ class Console:
     ):
         self._lock = threading.Lock()
         self._given_out = out
-        # How many columns what is written to has, and how many rows
-        self.columns = columns or (lambda: shutil.get_terminal_size().columns)
-        self.height: Callable[[], int] = lambda: shutil.get_terminal_size().lines
+        # How many columns what is written to has, and how many rows, as
+        # the terminal says now, see terminal_size
+        self.columns = columns or (lambda: terminal_size(self._out).columns)
+        self.height: Callable[[], int] = lambda: terminal_size(self._out).lines
         # The style of a line once it is entered, none for as it was typed
         self._sent = sent
         # The line being read, as far as it is, see Prompting: had and

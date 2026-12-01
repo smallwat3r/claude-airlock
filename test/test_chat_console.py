@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import io
+import os
 import sys
 import threading
 import time
@@ -23,10 +24,43 @@ from claude_airlock.chat import tasks as tasking
 from claude_airlock.chat import turn as turning
 from claude_airlock.chat.page import Page
 from claude_airlock.events import Event, Who
+from claude_airlock.report import layout
 from claude_airlock.report.layout import Layout, Shown, columns_at_most
 
 
 class ConsoleTest(LauncherTest):
+    def test_the_width_is_the_terminals_not_what_the_environment_said(self):
+        # Exported once by a shell or Emacs (term, comint), the window made
+        # wider since: rows counted for the old width erase what is above
+        screen = console.Console(str(self.project))
+        exported = unittest.mock.patch.dict(
+            os.environ, {"COLUMNS": "80", "LINES": "24"}
+        )
+        now = os.terminal_size((200, 30))
+        with (
+            exported,
+            unittest.mock.patch.object(
+                layout.os, "get_terminal_size", return_value=now
+            ),
+        ):
+            assert (screen.columns(), screen.height()) == (200, 30)
+            assert layout.terminal_width() == 199
+        # Where the terminal does not say, what the environment does
+        for said in (OSError(25, "Not a tty"), os.terminal_size((0, 0))):
+            with (
+                exported,
+                unittest.mock.patch.object(
+                    layout.os,
+                    "get_terminal_size",
+                    side_effect=said if isinstance(said, OSError) else None,
+                    return_value=said,
+                ),
+            ):
+                assert (screen.columns(), screen.height()) == (80, 24)
+        # Nor where what is written to has no descriptor
+        with exported:
+            assert console.Console(str(self.project), out=io.StringIO()).columns() == 80
+
     def test_the_end_of_a_turn_is_said_in_bright_green_in_colour(self):
         assert listening.ready_line(Layout()) == f"# {turning.READY}"
         assert (

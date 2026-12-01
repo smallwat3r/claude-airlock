@@ -25,6 +25,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
 import re
 import shutil
 import sys
@@ -32,7 +33,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, NewType
+from typing import IO, Any, NewType
 
 from ..events import Event, Kind, Wrong, clean, connection_number, flat, labelled
 from .planted import QUOTED
@@ -166,11 +167,30 @@ def _no_width() -> int | None:
     return None
 
 
+def terminal_size(out: IO[str] | None = None) -> os.terminal_size:
+    """The size of the terminal written to, the standard output unless
+    out is given, as the terminal says it is now. Not COLUMNS and LINES
+    of the environment first, as shutil.get_terminal_size has them: a
+    shell or Emacs (term, comint) exports them once, and a window made
+    wider since belies them, rows counted for the old width. Those, then
+    80 by 24, where the terminal does not say: no terminal, or one that
+    has no size."""
+    stream = out or sys.__stdout__
+    try:
+        size = os.get_terminal_size(stream.fileno()) if stream else None
+    except (OSError, ValueError):
+        # No terminal, a stream with no descriptor, or a closed one
+        size = None
+    if size is None or size.columns <= 0 or size.lines <= 0:
+        return shutil.get_terminal_size()
+    return size
+
+
 def terminal_width() -> int | None:
     """How many columns a row may take at the terminal the output goes
     to: one short of its edge, as a chat wraps its prose (see Page.width
     of chat/page.py)."""
-    return max(NARROWEST, shutil.get_terminal_size().columns - 1)
+    return max(NARROWEST, terminal_size().columns - 1)
 
 
 def together(*styles: str) -> str:
