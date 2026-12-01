@@ -793,6 +793,12 @@ alone.
   `no-new-privileges`, a read-only root filesystem with small tmpfs for
   its pid file, its state and temporary files, and a memory limit sized
   from the connections its config lets it hold.
+- Of those, a session holds 256 at once at most, with the connection to
+  a server each one has a quarter of what the proxy can hold: a
+  connection past them is closed as it is made, and the other sessions
+  keep the rest. A
+  connection to a server is closed with the session's it was for, none
+  is kept for later.
 - `claude-airlock --net-log` lists the domains it refused, most frequent
   first, the quickest way to find what a project needs.
 - An edited allowlist is picked up by the next filtered session, or at once
@@ -811,10 +817,20 @@ alone.
     of it nor the names under it: what lets its HTTPS through lets no SSH
     through to it.
   - An answer holds until the session ends, the list is not changed.
-  - Only a public DNS name is asked about, never an address or the bare
-    name of a container. Letting it through does not reach a private
-    address the name leads to: put a host of your own network on the
-    list.
+  - No more than 8 hosts of a session wait for an answer at a time, nor
+    more than 8 of its requests in each of the proxy's two helpers, which
+    hold 64 requests of all sessions: one past them is refused at once.
+    A session that has requests wait for you holds up no other session's.
+  - Only a public DNS name is asked about, never an address or the name
+    of a container, which Docker's resolver answers for each on the
+    proxy's networks: bare, as a session's capture
+    (`claude-app.capture`), or with its network after it
+    (`claude-app.claude-app.net`). Nor a name of `.internal`, where
+    Docker Desktop names the host (`host.docker.internal`). Those are
+    refused at once, and so is a public name that ends as a network's
+    does (`www.claude-app.net`): put it on the list. Letting a name
+    through does not reach a private address it leads to: put a host of
+    your own network on the list.
   - A session not in line mode has nowhere to ask: its filter refuses as
     without this, and says so when it starts. A request made in the first
     moment of a session, before the launcher knows its address, is

@@ -8,11 +8,13 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -20,7 +22,16 @@ import pytest
 from harness import ROOT, LauncherTest, mounted_copy
 
 from claude_airlock.launcher import Launcher
+from claude_airlock.recording.capture import CaptureSidecar
+from claude_airlock.recording.processes import Watcher
+from claude_airlock.recording.sidecar import Sidecar
 from claude_airlock.sandbox import asked_hosts, egress_proxy
+from claude_airlock.sandbox.networks import (
+    EGRESS_NET,
+    EGRESS_PROXY,
+    SHARED_NETWORKS,
+    network_name,
+)
 from claude_airlock.settings import Host, Settings
 
 At = asked_hosts.Destination
@@ -43,11 +54,16 @@ class AskedHostsTest(LauncherTest):
         return asked
 
     def helper(
-        self, *requests: str, looks: int = 4, answers: int | None = None
+        self,
+        *requests: str,
+        looks: int = 4,
+        answers: int | None = None,
+        then: Callable[[], None] | None = None,
     ) -> list[str]:
         """What the helper answers to the requests of squid, each a line.
         Squid goes on listening while a request waits, so it is only
-        left once it answered them all, or so many of them."""
+        left once it answered them all, or so many of them. Or once it
+        answered so many, then was called and it answered the rest."""
         helper = subprocess.Popen(
             ["bash", str(HELPER), str(self.root)],
             env={**os.environ, "ASK_EVERY": "0.05", "ASK_LOOKS": str(looks)},
@@ -66,6 +82,10 @@ class AskedHostsTest(LauncherTest):
             helper.stdin.flush()
             wanted = len(requests) if answers is None else answers
             said = [helper.stdout.readline().rstrip("\n") for _ in range(wanted)]
+            if then:
+                then()
+                for _ in range(len(requests) - wanted):
+                    said.append(helper.stdout.readline().rstrip("\n"))
             helper.stdin.close()
             said += helper.stdout.read().splitlines()
             assert (helper.wait(), helper.stderr.read()) == (0, "")
@@ -336,9 +356,56 @@ class AskedHostsTest(LauncherTest):
                 asked.answer(At(name, 443), True)
                 assert self.helper(f"0 {ADDRESS} {name} 443") == ["0 OK"]
 
+    def test_no_container_on_the_proxys_networks_is_asked_about(
+        self, subtests: pytest.Subtests
+    ):
+        # Docker's resolver in the proxy's container answers for each, as
+        # it is named and with its network after it: another session's
+        # capture, which is on that session's network, would be put to
+        # the user as a host to allow
+        asked = self.asked()
+        assert set(Sidecar.__subclasses__()) == {CaptureSidecar, Watcher}
+        other = "claude-other"
+        sidecars = [kind.name_for(other) for kind in (CaptureSidecar, Watcher)]
+        unasked = [
+            *sidecars,
+            f"{other}.{network_name(other)}",
+            *(f"{name}.{network_name(other)}" for name in sidecars),
+            f"{EGRESS_PROXY}.{EGRESS_NET}",
+            *(f"{other}.{network}" for network in sorted(SHARED_NETWORKS)),
+            # Docker Desktop's name of the host
+            "host.docker.internal",
+            "gateway.docker.internal",
+        ]
+        for name in unasked:
+            with subtests.test(name=name):
+                assert not asked_hosts.is_host(name)
+                assert not At(name, 443).taken
+                assert At.named(f"{name}:443") is None
+            (self.tree / "waiting" / f"{name}:443").touch()
+        # Neither taken of what waits, nor answered for
+        assert asked.waiting() == []
+        for name in unasked:
+            asked.answer(At(name, 443), True)
+        assert list((self.tree / "allowed").iterdir()) == []
+        requests = [f"{n} {ADDRESS} {name} 443" for n, name in enumerate(unasked)]
+        for name in unasked:
+            (self.tree / "waiting" / f"{name}:443").unlink()
+        # Refused at once by the helper, none waits for an answer
+        started = time.monotonic()
+        said = self.helper(*requests, looks=200)
+        assert said == sorted(f"{n} ERR" for n in range(len(unasked)))
+        assert time.monotonic() - started < 5
+        assert list((self.tree / "waiting").iterdir()) == []
+        # Public names that only look alike are asked about
+        for name in ("claude.ai", "a.claude.com", "capture.example.com", "net.org"):
+            with subtests.test(name=name):
+                assert asked_hosts.is_host(name)
+
     def test_the_helper_and_the_launcher_take_the_same_for_a_host(self):
         script = HELPER.read_text()
         assert f"HOST='{asked_hosts.HOST_PATTERN}'\n" in script
+        assert f"CONTAINER='{asked_hosts.CONTAINER_PATTERN}'\n" in script
         assert f"LONGEST_HOST={asked_hosts.LONGEST_HOST}\n" in script
         assert f"PORT='{asked_hosts.PORT_PATTERN}'\n" in script
         assert f"HIGHEST_PORT={asked_hosts.HIGHEST_PORT}\n" in script
@@ -456,6 +523,36 @@ class AskedHostsTest(LauncherTest):
             looking.join()
         assert said == sorted(f"{n} ERR" for n in range(12))
         assert max(seen) == asked_hosts.MOST_WAITING
+        # Of both helpers: those the other one holds count too
+        for n in range(asked_hosts.MOST_WAITING):
+            (self.tree / "waiting" / f"w{n}.test:443").touch()
+        started = time.monotonic()
+        assert self.helper(f"0 {ADDRESS} new.test 443", looks=200) == ["0 ERR"]
+        assert time.monotonic() - started < 5
+
+    def test_the_helper_holds_so_many_requests_of_a_session_and_refuses_more(self):
+        # Squid gives a helper so many requests at a time: those of one
+        # session that wait take no more of them than this, the rest are
+        # refused at once, and another session's are held all the same
+        script = HELPER.read_text()
+        held = re.findall(r"^MOST_HELD=(\d+)$", script, re.MULTILINE)
+        (most,) = (int(n) for n in held)
+        over = 4
+        asked = self.asked()
+        other = asked_hosts.AskedHosts(self.host, "claude-other")
+        assert other.open("172.20.0.8")
+        requests = [f"{n} {ADDRESS} slow.test 443" for n in range(most + over)]
+        requests.append(f"{most + over} 172.20.0.8 slow.test 443")
+
+        def allow() -> None:
+            asked.answer(At("slow.test", 443), True)
+            other.answer(At("slow.test", 443), True)
+
+        said = self.helper(*requests, looks=200, answers=over, then=allow)
+        refused = [f"{n} ERR" for n in range(most, most + over)]
+        allowed = [f"{n} OK" for n in [*range(most), most + over]]
+        assert said == sorted(refused + allowed)
+        assert asked.waiting() == []
 
 
 class AskingSessionTest(LauncherTest):

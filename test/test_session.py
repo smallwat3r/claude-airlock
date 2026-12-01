@@ -18,11 +18,11 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from harness import CHOSEN, LauncherTest, made_for, mounted_copy, networks_env
+from harness import CHOSEN, ROOT, LauncherTest, made_for, mounted_copy, networks_env
 
 from claude_airlock import docker, errors, launcher, paths, settings
 from claude_airlock.recording import capture, sidecar
-from claude_airlock.sandbox import session, shared_proxy, socket_proxy
+from claude_airlock.sandbox import egress_proxy, session, shared_proxy, socket_proxy
 from claude_airlock.sandbox.ending import Ending
 
 
@@ -1081,6 +1081,24 @@ class SharedProxyTest(LauncherTest):
         assert list((self.state / "proxy-files" / self.NAME).iterdir()) == [
             again.parent
         ]
+
+
+class EgressProxyTest:
+    def test_a_session_holds_no_more_than_its_share_of_the_egress_proxy(self):
+        # Every filtered session's way out: one that opens all it can
+        # leaves the others three quarters of what the proxy can hold,
+        # counting the other end of each connection, which lasts no
+        # longer than it
+        conf = (ROOT / "docker" / "squid.conf").read_text().splitlines()
+        (most,) = (
+            int(line.split()[1])
+            for line in conf
+            if line.startswith("client_ip_max_connections ")
+        )
+        # Squid takes one past the number, counted by client_db
+        assert 0 < 2 * (most + 1) <= egress_proxy.SQUID_DESCRIPTORS // 4
+        assert "client_db on" in conf
+        assert "server_persistent_connections off" in conf
 
 
 class SocketProxyTest(LauncherTest):

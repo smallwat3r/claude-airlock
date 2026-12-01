@@ -31,8 +31,12 @@
 # dashes with dots between them, the last one starting with a letter.
 # Never a path, and never what squid would reach without asking the DNS
 # for it, which the user cannot tell from a name: an address, in whatever
-# notation, or the bare name of a container on the proxy's networks,
-# another session's for one. The port is a number as squid writes one.
+# notation, or the name of a container on the proxy's networks, another
+# session's for one, which docker's resolver answers bare, as a sidecar's
+# (SESSION.capture) and with the network after it (CONTAINER.NETWORK), nor
+# a name of .internal, where Docker Desktop names the host (see
+# CONTAINER_PATTERN of asked_hosts.py). The port is a number as squid
+# writes one.
 
 set -u
 shopt -s nullglob
@@ -46,10 +50,17 @@ LOOKS="${ASK_LOOKS:-1200}"
 # requests for more are refused: a session cannot fill the user's screen with
 # questions, nor the directory with files
 MOST_WAITING=8
+# How many requests of one session this helper holds at once, those past it
+# are refused: squid gives a helper so many requests at a time
+# (concurrency in squid.conf) and no more, and a session that had them all
+# wait would hold up those of every other session, refused at once
+# otherwise, for as long as it waits
+MOST_HELD=8
 
-# The same as HOST_PATTERN, LONGEST_HOST, PORT_PATTERN, HIGHEST_PORT and
-# BY_PORT of asked_hosts.py
+# The same as HOST_PATTERN, CONTAINER_PATTERN, LONGEST_HOST, PORT_PATTERN,
+# HIGHEST_PORT and BY_PORT of asked_hosts.py
 HOST='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
+CONTAINER='\.(capture|procs|internal|claude-[a-z0-9-]*(\.net)?)$'
 LONGEST_HOST=253
 PORT='^[1-9][0-9]{0,4}$'
 HIGHEST_PORT=65535
@@ -92,6 +103,24 @@ answer_when_told() { # channel, tree, HOST:PORT
   echo "${channel} ${answer:-ERR}"
 }
 
+# The requests that wait in the background, each "PID ADDRESS": the job
+# that waits and the session it waits for
+held=()
+
+# Whether this helper holds fewer requests of a session than it may, those
+# whose wait is over let go of first
+holds_fewer() { # address
+  local running kept=() each count=0
+  running=" $(jobs -pr | tr '\n' ' ') "
+  for each in "${held[@]+"${held[@]}"}"; do
+    [[ "${running}" == *" ${each%% *} "* ]] || continue
+    kept+=("${each}")
+    [[ "${each#* }" != "$1" ]] || ((count += 1))
+  done
+  held=("${kept[@]+"${kept[@]}"}")
+  ((count < MOST_HELD))
+}
+
 while read -r channel address host port _; do
   [[ "${channel}" =~ ^[0-9]+$ ]] || continue
   # Not with ${host,,}: the tests run this with the bash of macOS, 3.2
@@ -99,13 +128,16 @@ while read -r channel address host port _; do
   tree="${ROOT}/${address}"
   answer=ERR
   if [[ "${address}" =~ ${ADDRESS} && "${host}" =~ ${HOST} ]] &&
+    ! [[ "${host}" =~ ${CONTAINER} ]] &&
     ((${#host} <= LONGEST_HOST)) && [[ "${port:-}" =~ ${PORT} ]] &&
     ((port <= HIGHEST_PORT)) && [[ -f "${tree}/${BY_PORT}" ]] &&
     [[ -d "${tree}/waiting" ]]; then
     asked="${host}:${port}"
     answer="$(answered "${tree}" "${asked}")"
-    if [[ -z "${answer}" ]] && wait_for "${tree}" "${asked}"; then
+    if [[ -z "${answer}" ]] && holds_fewer "${address}" &&
+      wait_for "${tree}" "${asked}"; then
       answer_when_told "${channel}" "${tree}" "${asked}" &
+      held+=("$! ${address}")
       continue
     fi
   fi

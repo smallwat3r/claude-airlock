@@ -87,6 +87,19 @@ HOST_PATTERN = (
     r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 )
 HOST = re.compile(HOST_PATTERN)
+# Nor what such a name ends in when the proxy reaches a container by it,
+# which reads as a public name all the same: docker's resolver in the
+# proxy's container names each container on its networks, by its name and
+# by its name with the network after it (CONTAINER.NETWORK). So no name is
+# asked about whose last label is what the name of a sidecar has after
+# its session's (claude-app.capture, claude-app.procs, the capture on the
+# session's network), nor one under a network a launcher names
+# (claude-app.claude-app.net, and the networks sessions shared before,
+# each a label of its own), nor one of .internal, where Docker Desktop
+# names the host and its gateway (host.docker.internal) and no public name
+# is.
+CONTAINER_PATTERN = r"\.(capture|procs|internal|claude-[a-z0-9-]*(\.net)?)$"
+CONTAINER = re.compile(CONTAINER_PATTERN)
 # How long such a name is at most
 LONGEST_HOST = 253
 # A port as squid writes one, and the highest there is
@@ -159,8 +172,13 @@ def drop_left_behind(host: Host) -> None:
 
 
 def is_host(name: str) -> bool:
-    """Whether a name is one the user is asked about, see HOST_PATTERN."""
-    return len(name) <= LONGEST_HOST and HOST.fullmatch(name) is not None
+    """Whether a name is one the user is asked about, see HOST_PATTERN
+    and CONTAINER_PATTERN."""
+    return (
+        len(name) <= LONGEST_HOST
+        and HOST.fullmatch(name) is not None
+        and CONTAINER.search(name) is None
+    )
 
 
 class Destination(NamedTuple):
