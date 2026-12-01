@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import io
 import queue
 import subprocess
 import sys
@@ -19,9 +20,11 @@ import pytest
 from chat_harness import PATIENCE, page, written
 
 from claude_airlock import files
-from claude_airlock.chat import pipe, plain
+from claude_airlock.chat import console, pipe, plain
+from claude_airlock.chat.page import Page
 from claude_airlock.errors import Fatal
 from claude_airlock.events import labelled
+from claude_airlock.report.layout import Layout
 
 
 @contextlib.contextmanager
@@ -401,6 +404,30 @@ class PlainTest:
             *["| again"] * plain.MOST,
             f"# chat        left out 1 more line {self.LEFT_OUT}",
         ]
+
+    def test_rows_of_the_terminal_are_counted_not_lines(self):
+        # A line longer than a row is shown in several, and a separator of
+        # lines makes several lines of one: counted as lines, what is shown
+        # would be many times more than can be read
+        for text, left_out in (
+            ("word " * (pipe.PLAIN_WIDTH // 5), plain.MOST - 20),
+            ("a\u2028" * 1000, plain.MOST - 1),
+        ):
+            out = io.StringIO()
+            screen = console.Console("/nowhere", out=out, columns=lambda: 80)
+            said = plain.PlainLines(Page(screen, Layout(compact=True)))
+            for _ in range(plain.MOST):
+                said.heard(text)
+            said.say_left_out(now=True)
+            rows = out.getvalue().splitlines()
+            assert len([row for row in rows if row.startswith("|")]) == plain.MOST
+            # What was shown of the last line is not all of it, said on the
+            # rows under the line's start
+            note = " ".join(rows[-2:]).split()
+            assert " ".join(note) == (
+                f"# chat left out {left_out} more lines and the end of 1"
+                f" {self.LEFT_OUT}"
+            )
 
     def test_a_line_that_could_not_be_read_is_said_whatever_else_is_written(self):
         clock = [0.0]

@@ -15,7 +15,14 @@ Either way the lines of a fenced block are never wrapped at their spaces,
 code that is broken where it was not is no longer the code that was
 written. At a terminal one longer than a row goes on in the next, as the
 terminal would wrap it, under the gutter every row of a reply has (see
-Page.said)."""
+Page.said).
+
+A run of empty lines is shown as one. And what is shown goes through the
+window of the page for replies (see Window of plain.py), as what the
+session writes besides goes through one of its own: a reply is the
+session's to write as well, a process of it can write claude's output,
+and a piece of a reply can hold millions of lines. Past the window's
+room, the lines are counted without being looked at."""
 
 from __future__ import annotations
 
@@ -26,11 +33,13 @@ import time
 from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
+from typing import NamedTuple
 
 from ..events import Event, Kind, Who, clean
 from ..report.entries import content_blocks
 from ..report.layout import BLANK, BOLD, GREEN, Shown, Styled, painted
 from .page import Page
+from .plain import Window
 
 CODE = GREEN
 # What stands for the start and the end of a span until its line is
@@ -43,6 +52,10 @@ _MARKS = re.compile(f"([{_CODE_MARK}{_BOLD_MARK}])")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 _HEADING = re.compile(r"(\s*)#{1,6}\s+(\S.*)")
 _TICKS = re.compile(r"`+")
+# Lines with nothing but spaces on them, one after the other: a run of
+# them is one, found at once whatever its length, and with nothing kept
+# for each to go back to, which a group repeated would
+_EMPTY_LINES = re.compile(r"\s*\n")
 _BOLD = "**"
 # A line longer than this is not looked through for marks, it is the
 # model's to write and no prose, nor wrapped at its spaces: it is cut into
@@ -238,12 +251,27 @@ def _closes(line: str, fence: str) -> bool:
     return len(marks) >= len(fence) and not marks.strip(fence[0])
 
 
+class Line(NamedTuple):
+    """A line of a reply as the lines it is shown as (see ReplyWriter),
+    with the empty one ahead of it that stands for a run of them, how
+    many of its characters were laid out, and whether that was all of
+    it."""
+
+    parts: list[Styled]
+    length: int
+    whole: bool
+
+
 class ReplyWriter:
     """A reply taken in as it is written, in pieces that end anywhere, and
     given back as the lines that are complete: those of prose wrapped to a
     width when there is one, and in colour styled as the module says. As
     of a reply that is all there, the empty lines at its start and its end
-    are left out."""
+    are left out, and a run of them between two lines is one.
+
+    The lines a piece completes wait to be given one at a time (see
+    next_line), as many as whoever writes them has room for: those past
+    it are counted and dropped, not looked at (see drop)."""
 
     def __init__(self, width: int | None, colour: bool):
         self._width = width
@@ -256,46 +284,111 @@ class ReplyWriter:
         # past LONGEST_HELD
         self._partial: list[str] = []
         self._held = 0
-        # Whether a line was given back, and the empty ones since the last
+        # The lines that are complete and wait to be given, each with its
+        # end, from where in them the next starts
+        self._waiting = ""
+        self._at = 0
+        # Whether a line was given back, and whether an empty one came
+        # since the last
         self._started = False
-        self._empty = 0
+        self._empty = False
 
     def feed(self, text: str) -> list[Styled]:
-        """The lines that a piece of the reply completes, and the start of
-        one that is longer than LONGEST_HELD without its end, as a line of
-        its own: a reply that never breaks a line would else all be held
-        here, as long as the session makes it."""
-        self._partial.append(text)
-        self._held += len(text)
-        whole: list[str] = []
-        if "\n" in text:
-            *whole, rest = "".join(self._partial).split("\n")
-            self._partial, self._held = [rest], len(rest)
-        if self._held > LONGEST_HELD:
-            whole.append(self._let_go())
-        return [shown for line in whole for shown in self._taken(line)]
+        """The lines that a piece of the reply completes, all of them, see
+        take."""
+        self.take(text)
+        return self._all()
 
     def end(self) -> list[Styled]:
-        """The line that was left without its end, if any."""
-        return self._taken(self._let_go().rstrip())
+        """The line that was left without its end, if any, and those that
+        wait, see close."""
+        self.close()
+        return self._all()
+
+    def take(self, text: str) -> None:
+        """Take in a piece of the reply, cleaned as it comes: a separator
+        of lines is a line break as it is anywhere else. The lines it
+        completes wait to be given, see next_line, and so does the start
+        of one that is longer than LONGEST_HELD without its end, as a
+        line of its own: a reply that never breaks a line would else all
+        be held here, as long as the session makes it."""
+        text = clean(text)
+        self._partial.append(text)
+        self._held += len(text)
+        if "\n" in text:
+            joined = "".join(self._partial)
+            end = joined.rindex("\n") + 1
+            self._wait(joined[:end])
+            self._partial, self._held = [joined[end:]], len(joined) - end
+        if self._held > LONGEST_HELD:
+            self._wait(self._let_go() + "\n")
+
+    def close(self) -> None:
+        """Have the line that was left without its end wait with the
+        others: the reply is over."""
+        held = self._let_go().rstrip()
+        if held:
+            self._wait(held + "\n")
+
+    def next_line(self, most: int | None = None) -> Line | None:
+        """The next line that waits, as the lines it is shown as, None
+        when none does. With most, no more of it than so many characters
+        is looked at, cut ahead of any style: a line is the session's to
+        make 64 MB long."""
+        while self._at < len(self._waiting):
+            empty = _EMPTY_LINES.match(self._waiting, self._at)
+            if empty:
+                # Shown once something follows it
+                self._empty = self._started
+                self._at = empty.end()
+                continue
+            end = self._waiting.index("\n", self._at)
+            line = self._waiting[self._at : end]
+            self._at = end + 1
+            return self._taken(line, most)
+        self._waiting, self._at = "", 0
+        return None
+
+    def drop(self) -> int:
+        """Leave out the lines that wait, not looked at, and how many
+        there were, empty ones too. Those of a block of code are not
+        told from the others: the next line is taken to be in what the
+        last one given was in."""
+        count = self._waiting.count("\n", self._at)
+        self._waiting, self._at = "", 0
+        return count
+
+    def _all(self) -> list[Styled]:
+        """Every line that waits."""
+        lines: list[Styled] = []
+        while (line := self.next_line()) is not None:
+            lines += line.parts
+        return lines
+
+    def _wait(self, lines: str) -> None:
+        """Have lines, each with its end, wait to be given after those
+        that do."""
+        self._waiting = self._waiting[self._at :] + lines
+        self._at = 0
 
     def _let_go(self) -> str:
         """The start of a line held so far, no longer held."""
         held, self._partial, self._held = "".join(self._partial), [], 0
         return held
 
-    def _taken(self, line: str) -> list[Styled]:
-        """The lines a line of the reply is given back as. Cleaned here,
-        ahead of any style: what comes out has no escape but those."""
-        line = clean(line.rstrip("\r"))
-        if not line.strip():
-            # Shown once something follows it
-            self._empty += self._started
-            return []
+    def _taken(self, line: str, most: int | None) -> Line:
+        """A line of the reply that has something on it as the lines it is
+        given back as, an empty line ahead when a run of them came before
+        it. Cleaned as it came, ahead of any style: what comes out has no
+        escape but those."""
         if not self._started:
             line = line.lstrip()
-        between, self._empty, self._started = [Styled("")] * self._empty, 0, True
-        return between + self._shown(line)
+        length = len(line)
+        if most is not None:
+            line = line[:most]
+        between = [Styled("")] if self._empty else []
+        self._empty, self._started = False, True
+        return Line([*between, *self._shown(line)], len(line), len(line) == length)
 
     def _shown(self, line: str) -> list[Styled]:
         if self._fence:
@@ -331,6 +424,28 @@ def reply_lines(text: str, width: int | None, colour: bool) -> list[Styled]:
     return writer.feed(text) + writer.end()
 
 
+def windowed[Row](
+    writer: ReplyWriter, window: Window, laid: Callable[[list[Styled]], list[Row]]
+) -> list[Row]:
+    """The lines that wait in a writer, laid out by laid, as many as the
+    window of what is shown has room for (see Window of plain.py): those
+    past it are counted there, not looked at."""
+    taken: list[Row] = []
+    while room := window.room:
+        line = writer.next_line(window.characters(room))
+        if line is None:
+            return taken
+        taken += window.fitted(laid(line.parts), line.length, line.whole)
+    window.left_out(writer.drop())
+    return taken
+
+
+def _as_they_are(lines: list[Styled]) -> list[Styled]:
+    """Lines of a reply that are not laid out here: in a file, where each
+    is a detail of an event, laid out as one."""
+    return lines
+
+
 def styled_replies(page: Page) -> bool:
     """Whether the replies on a page are styled as the module says: in
     colour, where their lines are written as they are made, at a
@@ -347,14 +462,18 @@ def said_whole(page: Page, said: Event) -> list[Shown]:
     chat is where it is read. At a terminal a line says when and who, and
     the text is under it (see Page.replied), wrapped to the terminal less
     the gutter and with an empty line after it. In a file every line says
-    when and who, as of any event."""
-    text = said.fields.get("text", "")
-    lines = reply_lines(text, page.said_width, styled_replies(page))
+    when and who, as of any event. As many of its lines as the window of
+    what is shown has room for, see windowed: what is said whole is the
+    session's to make as long as what is said in pieces."""
+    writer = ReplyWriter(page.said_width, styled_replies(page))
+    writer.take(said.fields.get("text", ""))
+    writer.close()
     if not page.layout.compact:
+        lines = windowed(writer, page.reply_window, _as_they_are)
         whole = dataclasses.replace(said, details=[*lines] or said.details)
         return page.layout.event(whole)
     head = page.layout.event(dataclasses.replace(said, details=[""]))
-    return [*head, *page.replied(lines), BLANK]
+    return [*head, *windowed(writer, page.reply_window, page.replied), BLANK]
 
 
 class ReplyStream:
@@ -365,7 +484,8 @@ class ReplyStream:
     terminal are written line by line as they come. And whole once it is
     made, which is what is written of a reply that was not told in
     pieces. In a file a reply is written once it is whole either way,
-    every line of it saying when.
+    every line of it saying when. Either way no more of it than the
+    window of what is shown has room for, see windowed.
 
     The whole of a reply comes while its pieces still do, or after them:
     a reply written from its pieces is owed one whole that is passed
@@ -440,7 +560,8 @@ class ReplyStream:
             text = given.get("text") if isinstance(given, dict) else None
             if isinstance(text, str):
                 self._heard = time.monotonic()
-                self._take(self._writer.feed(text))
+                self._writer.take(text)
+                self._take(self._writer)
         elif kind == "content_block_stop":
             self.finish()
 
@@ -466,7 +587,8 @@ class ReplyStream:
         """End the reply that is being written, if one is."""
         if self._writer is None:
             return
-        self._take(self._writer.end())
+        self._writer.close()
+        self._take(self._writer)
         if self._headed:
             self._page.put([BLANK])
         if self._lines:
@@ -481,21 +603,26 @@ class ReplyStream:
         self.finish()
         self._owed = 0
 
-    def _take(self, lines: list[Styled]) -> None:
-        """Write lines of the reply, at a terminal: under the line that
-        says when and who, none of its own does, each row of them under
-        the gutter (see Page.replied). In a file they are kept for its
-        end, no more of them than KEPT_LINES says."""
-        if not lines:
-            return
-        if not self._page.layout.compact:
+    def _take(self, writer: ReplyWriter) -> None:
+        """Write the lines of the reply that wait in its writer, as many
+        as the window has room for (see windowed), at a terminal: under
+        the line that says when and who, none of its own does, each row
+        of them under the gutter (see Page.replied). In a file they are
+        kept for its end, no more of them than KEPT_LINES says."""
+        page = self._page
+        if not page.layout.compact:
+            lines = windowed(writer, page.reply_window, _as_they_are)
+            if not lines:
+                return
             self._lines += lines
             self._kept += sum(map(len, lines))
             if len(self._lines) >= KEPT_LINES or self._kept >= KEPT_CHARACTERS:
                 self._before()
                 self._let_out()
             return
-        shown = self._page.replied(lines)
+        shown = windowed(writer, page.reply_window, page.replied)
+        if not shown:
+            return
         if not self._headed:
             self._before()
             self._headed = True

@@ -11,7 +11,7 @@ import unittest.mock
 import pyte
 from chat_harness import lines_now, page, written
 
-from claude_airlock.chat import console, turn
+from claude_airlock.chat import console, plain, turn
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat.page import Page
@@ -262,21 +262,94 @@ class ReplyTest:
 
     def test_in_a_file_no_more_of_a_reply_is_kept_than_so_much(self):
         # Written once it is whole, a reply whose end never comes would
-        # be held as long as the session makes it
+        # be held as long as the session makes it. Its lines come in
+        # windows of what is shown that each have room for them
+        clock = [0.0]
         replies, before = self.stream(Layout())
-        with written() as lines:
+        with (
+            written() as lines,
+            unittest.mock.patch.object(plain.time, "monotonic", lambda: clock[0]),
+        ):
             replies.piece(piece("content_block_start", content_block={"type": "text"}))
-            many = "line\n" * (replying.KEPT_LINES + 10)
-            replies.piece(piece("content_block_delta", delta={"text": many}))
-            assert len(lines_now(lines).splitlines()) == replying.KEPT_LINES + 10
+            many = "line\n" * plain.MOST
+            for _ in range(replying.KEPT_LINES // plain.MOST):
+                assert lines_now(lines) == ""
+                clock[0] += plain.WINDOW
+                replies.piece(piece("content_block_delta", delta={"text": many}))
+            assert len(lines_now(lines).splitlines()) == replying.KEPT_LINES
+            clock[0] += plain.WINDOW
             long = "x" * replying.KEPT_CHARACTERS + "\n"
             replies.piece(piece("content_block_delta", delta={"text": long}))
-            assert len(lines_now(lines).splitlines()) == replying.KEPT_LINES + 11
+            assert len(lines_now(lines).splitlines()) == replying.KEPT_LINES + 1
             replies.piece(piece("content_block_stop"))
-        # Each line says when and who, as those of a reply written whole
-        assert len(lines) == replying.KEPT_LINES + 11
+        # Each line says when and who, as those of a reply written whole,
+        # and a line in a file is as long as it is
+        assert len(lines) == replying.KEPT_LINES + 1
         assert all(re.search(r"  claude   reply ", line) for line in lines)
+        assert lines[-1].endswith(long.strip())
         assert before == ["before", "before"]
+
+    def test_replies_are_shown_through_a_window_of_their_own(self):
+        # A process of the session can write claude's replies as it can
+        # its errors: no more of them is shown than can be read either,
+        # and what is past it is counted, not laid out. Each through a
+        # window of its own: a flood of the session's errors does not keep
+        # claude's reply from being shown
+        clock = [0.0]
+        out = io.StringIO()
+        screen = console.Console("/nowhere", out=out, columns=lambda: 80)
+        where = Page(screen, Layout(compact=True))
+        replies = replying.ReplyStream(where, lambda: None)
+        lines = plain.PlainLines(where)
+        flood = "x\n" * 1_000_000
+        started = time.monotonic()
+        with unittest.mock.patch.object(plain.time, "monotonic", lambda: clock[0]):
+            for _ in range(plain.MOST + 100):
+                lines.heard("y")
+            replies.piece(piece("content_block_start", content_block={"type": "text"}))
+            replies.piece(piece("content_block_delta", delta={"text": flood}))
+            long = "z" * (8 << 20) + "\n"
+            replies.piece(piece("content_block_delta", delta={"text": long}))
+            replies.piece(piece("content_block_stop"))
+            replies.turn_over()
+            # In the next window, a few rows of a reply that comes whole
+            clock[0] += plain.WINDOW
+            lines.say_left_out()
+            replies.whole(message("assistant", {"type": "text", "text": "w\n" * 1000}))
+            lines.say_left_out(now=True)
+        assert time.monotonic() - started < 10
+        rows = out.getvalue().splitlines()
+        session = [row for row in rows if row.startswith("|")]
+        assert session == [
+            *["| y"] * plain.MOST,
+            *["| x"] * plain.MOST,
+            *["| w"] * plain.FEW,
+        ]
+        notes = re.findall(
+            r"^# chat +left out (\d+) more lines of (the session|replies)",
+            out.getvalue(),
+            re.MULTILINE,
+        )
+        assert notes == [
+            ("100", "the session"),
+            (str(1_000_000 - plain.MOST + 1), "replies"),
+            (str(1000 - plain.FEW), "replies"),
+        ]
+
+    def test_a_run_of_empty_lines_is_one(self):
+        # However long: a reply of millions of them is neither millions of
+        # rows nor a list of them first
+        told = "one\n\n\n \n\ntwo\n\u2028\u2029\nthree\n\n"
+        assert replying.reply_lines(told, None, False) == [
+            "one",
+            "",
+            "two",
+            "",
+            "three",
+        ]
+        writer = replying.ReplyWriter(80, False)
+        assert writer.feed("start\n" + "\n" * 4_000_000) == ["start"]
+        assert writer.feed("end\n") == ["", "end"]
 
     def test_a_reply_that_was_not_told_in_pieces_is_written_whole(self):
         replies, before = self.stream(Layout(compact=True))

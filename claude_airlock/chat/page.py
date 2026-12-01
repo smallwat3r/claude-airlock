@@ -22,6 +22,7 @@ from ..report.layout import (
     rows,
 )
 from .console import Console
+from .plain import LINES_LEFT_OUT, REPLIES_LEFT_OUT, Window
 from .screen import first_row
 
 # What the rows of a header line after its first start with, at a
@@ -50,7 +51,13 @@ class Page:
     otherwise is the launcher's.
 
     The layout it is given lays its events out at the width of the
-    console (see Layout.width), as it wraps the session's word."""
+    console (see Layout.width), as it wraps the session's word.
+
+    What the session writes as fast as it likes, the lines that are no
+    message of claude's and claude's replies, goes through a window of
+    the page for each (see Window of plain.py): no more of it is shown
+    than can be read. Not what a question is about (see put_about),
+    which is shown whole or refused."""
 
     def __init__(self, console: Console, layout: Layout):
         self._console = console
@@ -62,6 +69,24 @@ class Page:
         # written: that a turn still runs, and how far the subagents are
         self._working: list[str] = []
         self._progress: list[str] = []
+        # How much is shown of what the session writes as fast as it
+        # likes, its rows as wide as said_width: of the lines that are no
+        # message of claude's, and of the replies, each in a window of its
+        # own, that a flood of one does not keep the other from being shown
+        self.lines_window = self._window(LINES_LEFT_OUT)
+        self.reply_window = self._window(REPLIES_LEFT_OUT)
+
+    def _window(self, of: str) -> Window:
+        """A window of what is shown, see Window: what it left out said as
+        a line of the chat's own, as of what of says."""
+        return Window(lambda text: self.note("chat", text), lambda: self.said_width, of)
+
+    def say_left_out(self, now: bool = False) -> None:
+        """Say what the windows left out, once each is over, or now: at
+        every look at what the session did, and once it ended. See
+        Window.say_left_out."""
+        self.lines_window.say_left_out(now)
+        self.reply_window.say_left_out(now)
 
     @property
     def width(self) -> int | None:

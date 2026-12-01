@@ -82,13 +82,20 @@ and CPU the sandbox uses](img/line-mode.png)
   its number (`[a2]`), its calls with theirs after it (`[a2.3]`). What
   the session does while a reply is written comes under it, or between
   two of its lines once the reply has been written for 5 seconds, or
-  has said nothing more for 2.
+  has said nothing more for 2. A run of empty lines in a reply is one.
 - What the session writes to its errors, or as a line that is not a
-  Claude Code message. No more than can be read: past 500 lines within 5
-  seconds, a line says how many were left out, and while it keeps up that
-  pace 5 lines of every 5 seconds are shown. Of what is left on its errors
-  when it ends, the first 20 lines are shown, and a line says when there
-  was more.
+  Claude Code message. Of what is left on its errors when it ends, the
+  first 20 lines are shown, and a line says when there was more.
+- No more of those two than can be read, each on its own, as a process
+  of the session can write either as fast as it likes: past 500 rows
+  within 5 seconds, a line says how many lines were left out, `of the
+  session` or `of replies`, and whether one was cut short (`and the end
+  of 1`), and while that pace keeps up 5 rows of every 5 seconds are
+  shown. At a terminal a row is one of the terminal's: a line longer
+  than a row takes several, and never fewer than its length in
+  characters over the width of a row, those that show as nothing
+  counted too. In a file a line is a row, as long as it is. Claude's own
+  replies are in its transcript, `--trace --verbose` shows them whole.
 - That a Claude Code line was too long to read. Nothing is known of what
   it said, and claude may wait for an answer that cannot be given: Ctrl-C
   stops the turn.
