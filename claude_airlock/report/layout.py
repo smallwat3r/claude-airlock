@@ -62,6 +62,15 @@ BRIGHT_MAGENTA = Style("95")
 BRIGHT_CYAN = Style("96")
 # What a header line starts with, which is no event
 HEADER_START = "# "
+# The version of what --json writes, on every object of it: one more
+# whenever a value is renamed, takes another type or goes, see As JSON
+# of docs/trace.md
+JSON_SCHEMA = 1
+# The values of an event that are times, which it holds as epoch seconds:
+# by their names, and those within a value by its name. Written as its
+# time is, see json_time
+JSON_TIMES = frozenset({"opened", "upload_at", "asked_at", "reset", "sent_after_reset"})
+JSON_TIMES_WITHIN = {"wire": frozenset({"at", "opened"})}
 # A line laid out to be written, see what the module says of itself
 Shown = NewType("Shown", str)
 # One with nothing on it
@@ -499,21 +508,51 @@ def _headed(style: Style, about: str) -> str:
     return painted(style, name) + about[len(name) :]
 
 
+def json_time(when: float) -> str:
+    """A time as --json writes every time: ISO 8601 with its offset, to
+    the millisecond."""
+    return datetime.fromtimestamp(when).astimezone().isoformat(timespec="milliseconds")
+
+
+def _times_written(values: Mapping[str, Any]) -> dict[str, Any]:
+    """The values of an event with those that are times (JSON_TIMES) as
+    json_time writes them, the others as they are."""
+
+    def written(name: str, held: Any, times: frozenset[str]) -> Any:
+        within = JSON_TIMES_WITHIN.get(name)
+        if within and isinstance(held, dict):
+            return {key: written(key, value, within) for key, value in held.items()}
+        if name not in times or isinstance(held, bool):
+            return held
+        if not isinstance(held, (int, float)):
+            return held
+        try:
+            return json_time(held)
+        except (OverflowError, OSError, ValueError):
+            # Not a time any clock gives, NaN among them: none
+            return None
+
+    return {name: written(name, held, JSON_TIMES) for name, held in values.items()}
+
+
 def event_json(session: str, event: Event) -> str:
-    """An event as a JSON object on a line: the session, time (ISO 8601
-    with its offset), who, what, then the values of that kind of event.
-    Those four are what the object is told apart by, and are never taken
-    from the values: one named as one of them is not written, what makes
-    an event gives it a name of its own. Escaped by the encoder, which
-    leaves no control character to reach a terminal."""
-    when = datetime.fromtimestamp(event.when).astimezone()
+    """An event as a JSON object on a line: the version of the schema,
+    the session, time (see json_time), who, what, then the values of that
+    kind of event, those that are times written as time is. Those five
+    are what the object is told apart by, and are never taken from the
+    values: one named as one of them is not written, what makes an event
+    gives it a name of its own. Escaped by the encoder, which leaves no
+    control character to reach a terminal."""
     about = {
+        "schema": JSON_SCHEMA,
         "session": session,
-        "time": when.isoformat(timespec="milliseconds"),
+        "time": json_time(event.when),
         "who": event.who.value,
         "what": event.what,
     }
-    values = {name: held for name, held in event.fields.items() if name not in about}
+    values = _times_written(
+        {name: held for name, held in event.fields.items() if name not in about}
+    )
     try:
         try:
             # NaN and Infinity, which a transcript can hold, are not JSON

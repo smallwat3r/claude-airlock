@@ -43,7 +43,14 @@ from claude_airlock.report.calls import call_details, call_label
 from claude_airlock.report.door_events import use_event
 from claude_airlock.report.entries import read_entries
 from claude_airlock.report.heredocs import without_heredocs
-from claude_airlock.report.layout import Layout, event_json, folded, went_wrong
+from claude_airlock.report.layout import (
+    JSON_SCHEMA,
+    Layout,
+    event_json,
+    folded,
+    json_time,
+    went_wrong,
+)
 from claude_airlock.report.session_trace import trace_budget
 from claude_airlock.report.shown import size
 from claude_airlock.report.stream import (
@@ -289,6 +296,50 @@ class TraceTest(LauncherTest):
         deep = written(100_000)
         assert (deep["session"], deep["unreadable"]) == ("0a", True)
         assert "input" not in deep
+
+    def test_json_writes_its_version_and_every_time_as_that_of_an_event(self):
+        values = {
+            "opened": 1_800_000_000.25,
+            "upload_at": 1_800_000_001.0,
+            "sent_after_reset": 1_800_000_001.5,
+            "wire": {"at": 1_800_000_002.0, "opened": None, "upload": 3},
+            # A length of time, and a time a session wrote, are no times
+            # the launcher keeps
+            "seconds": 1_800_000_000.0,
+            "input": {"opened": 1_800_000_000.0},
+        }
+        event = Event(1_800_000_003.0, Who.SANDBOX, Kind.NET, ["x"], values)
+        said = json.loads(event_json("0a", event))
+        assert (said["schema"], said["time"]) == (
+            JSON_SCHEMA,
+            json_time(1_800_000_003.0),
+        )
+        assert (said["opened"], said["upload_at"], said["sent_after_reset"]) == (
+            json_time(1_800_000_000.25),
+            json_time(1_800_000_001.0),
+            json_time(1_800_000_001.5),
+        )
+        assert said["wire"] == {
+            "at": json_time(1_800_000_002.0),
+            "opened": None,
+            "upload": 3,
+        }
+        assert (said["seconds"], said["input"]) == (1_800_000_000.0, values["input"])
+        # One that no clock gives is none, the version the launcher's own
+        odd = {"opened": 1e300, "upload_at": float("nan"), "schema": 9}
+        said = json.loads(event_json("0a", Event(1.0, Who.SANDBOX, Kind.NET, [], odd)))
+        assert (said["opened"], said["upload_at"], said["schema"]) == (
+            None,
+            None,
+            JSON_SCHEMA,
+        )
+
+    def test_the_list_takes_since_and_json_alone(self):
+        for given in ("--failed", "--verbose", "--follow", "--only=bash"):
+            refused = self.launch("--trace", "list", given)
+            assert refused.status != 0, given
+            assert "list takes --since and --json alone" in refused.stderr
+        assert self.launch("--trace", "list", "--json", "--since=7d").status == 0
 
     def test_json_says_what_an_event_is_whatever_its_values_are_named(self):
         named = {"session": "z", "time": 0, "who": "user", "what": "prompt", "did": 1}
@@ -1038,21 +1089,26 @@ class TraceTest(LauncherTest):
         assert call_label(fetch) == "webfetch https://a.test"
         assert call_label(ran) == "[7] $ make: all"
 
-    def test_sessions_are_listed_by_when_they_last_did_something(self):
-        # Started first and written last, as a session that goes on is
+    def test_sessions_are_listed_by_when_the_launcher_last_copied_them(self):
+        # Started first and copied last, as a session that goes on is. And
+        # one whose entries are dated far ahead, which a session can write:
+        # by them it would head the list for good
         late = self.write_transcript("0d", prompts_at(1_780_000_000, 1_780_009_000))
         between = self.write_transcript("0e", prompts_at(1_780_005_000))
-        os.utime(late, (1, 1))
-        os.utime(between, (2, 2))
-        listed = [
-            line.split()[2]
-            for line in self.launch("--trace", "list").stdout.splitlines()
-        ]
-        assert listed == ["0d", "0e", "3fa9c0de"]
-        assert (
-            f"{datetime.fromtimestamp(1780009000):%Y-%m-%d %H:%M}  0d"
-            in self.launch("--trace", "list").stdout
-        )
+        ahead = self.write_transcript("0f", prompts_at(7_000_000_000))
+        for file, copied in ((late, 3_000), (between, 2_000), (ahead, 1_000)):
+            copy = recorder.copy_path(self.host, file)
+            recorder.catch_up(file, copy)
+            os.utime(copy, (copied, copied))
+        rows = self.launch("--trace", "list", "--json").stdout.splitlines()
+        listed = [json.loads(row)["session"] for row in rows]
+        # One with no copy after those, see copy_rank
+        assert listed == ["0d", "0e", "0f", self.SESSION]
+        # Each still says when it says it last did something, none for a
+        # time ahead of now
+        said = self.launch("--trace", "list").stdout
+        assert f"{datetime.fromtimestamp(1780009000):%Y-%m-%d %H:%M}  0d" in said
+        assert json.loads(rows[2])["last"] is None
 
     def test_the_latest_session_is_the_one_the_launcher_copied_last(self):
         # The time of a transcript is the session's to set, ahead too: one
@@ -1136,6 +1192,7 @@ class TraceTest(LauncherTest):
         listed = {row["session"]: row for row in map(json.loads, rows)}
         length = (self.transcripts / f"{self.SESSION}.jsonl").stat().st_size
         assert listed[self.SESSION] == {
+            "schema": JSON_SCHEMA,
             "session": self.SESSION,
             "last": listed[self.SESSION]["last"],
             "bytes": length,

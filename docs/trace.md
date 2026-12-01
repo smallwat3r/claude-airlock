@@ -49,7 +49,7 @@ where only the trace's own lines start.
 
 | Option | Shows |
 | --- | --- |
-| `list` | The project's sessions, the latest first: each by as much of its id as tells it apart, how long its transcript is, and its title, Claude's latest or else the start of the first prompt. `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
+| `list` | The project's sessions, the latest first by the launcher's clock: each by as much of its id as tells it apart, how long its transcript is, and its title, Claude's latest or else the start of the first prompt. `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
 | `all` | Every session of the project, in the order the launcher first took each in, each with its header. With `--json`, all of them in one stream, see [As JSON](#as-json) |
 | `stats` | The project's sessions summed up, see [Stats](#stats) |
 | `3fa9` | The session whose id starts so, instead of the latest. A name that is the whole name of one transcript and the start of another names neither, and both are said. A whole session id names its session alone |
@@ -433,8 +433,8 @@ claude   code_exec~  OUTSIDE SANDBOX: code run in a container of Anthropic's
 shortened, for `jq` or to load into a database:
 
 ```
-{"session": "3fa9c0de-...", "time": "2026-01-02T10:02:41.120+01:00", "who": "claude", "what": "bash", "tool": "Bash", "input": {"command": "npm ci", "description": "Install the dependencies"}, "cwd": "/home/me/code/api", "failed": false, "output": "...", "seconds": 8.2}
-{"session": "3fa9c0de-...", "time": "2026-01-02T10:02:42.480+01:00", "who": "sandbox", "what": "net", "protocol": "tcp/https", "name": "registry.npmjs.org", "address": "104.16.3.35", "port": 443}
+{"schema": 1, "session": "3fa9c0de-...", "time": "2026-01-02T10:02:41.120+01:00", "who": "claude", "what": "bash", "tool": "Bash", "input": {"command": "npm ci", "description": "Install the dependencies"}, "cwd": "/home/me/code/api", "failed": false, "output": "...", "seconds": 8.2}
+{"schema": 1, "session": "3fa9c0de-...", "time": "2026-01-02T10:02:42.480+01:00", "who": "sandbox", "what": "net", "protocol": "tcp/https", "name": "registry.npmjs.org", "address": "104.16.3.35", "port": 443}
 ```
 
 The first object is of the trace itself, with `what` as `record`: its
@@ -444,9 +444,21 @@ left out (`shown`). With `all`, each session starts with its own, and
 `--follow` gives one whenever it has such a line to say. `--only` leaves
 them out unless it names `record`.
 
-Every object has `session`, `time`, `who` and `what`, the launcher's own,
-which no value of an event takes the name of. The rest depends on the
-event:
+Every object has `schema`, `session`, `time`, `who` and `what`, the
+launcher's own, which no value of an event takes the name of:
+
+- `schema` is the version of what `--json` writes, on the objects of
+  `list` and `stats` too. Within a version a value keeps its name and its
+  type, and values can be added. One renamed, given another type or taken
+  away comes with the next version.
+- Every time is written as `time` is, ISO 8601 with its offset, to the
+  millisecond: `opened`, `upload_at`, `asked_at`, `reset`,
+  `sent_after_reset`, `at` and `opened` of a request's `wire`, `last` of
+  `list`, `since`, `first` and `last` of `stats`. A length of time is in
+  seconds, a size in bytes. What the session wrote (`input`, `text`,
+  `output`, `prompt`) is as its transcript has it, of whatever type.
+
+The rest depends on the event:
 
 - What happened on the network has `during`, the ids of the tool calls
   running at the time, and `during_more`. A connection followed as it
@@ -468,6 +480,41 @@ event:
   not come from you has `not_from_you`, with its `origin` and `from`, one
   queued while claude worked `queued`, and the summary of a compaction
   `compact_summary`.
+- `unrecorded` is what was counted past the record, by kind: of a door by
+  the kind of use (`{"sign": 3}`), of the requests to the model as
+  `{"request": 5}`. Empty where the line says that counting began.
+
+The values of each kind of event, besides those above:
+
+| `what` | Its values |
+| --- | --- |
+| `record` | `lines`, the header of the text |
+| A tool (`bash`, `edit`...) | `tool`, `id`, `input`, `cwd`, `seconds`, `failed`, `refused`, `interrupted`, `output`, `output_size`, `output_kept`, `exit_meaning`, `changed`, `permission` and `permission_by` (who allowed it), `plugin` and `plugin_server`, `server_side` |
+| `prompt` | `text`, `chars`, `queued`, `compact_summary`, `not_from_you` with `origin` and `from` |
+| `reply` | `text` |
+| `step` | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `thinking_tokens` |
+| `context` | `kind` (`instructions`, `skills`, `given`, `diagnostics`, `told` or `interrupted`), `text` or `texts`, `files`, `names`, `count`, `of` (the attachment it was given in), `added` and `gone` (MCP servers), `snippet` (a file changed), `mode`, `origin` and `from` (of what was told) |
+| `mode` | `mode` and `was`, or of a call the permissions refused `denied_tool`, `call` and `reason` |
+| `model` | `model`, `was_model`, `trigger`, `category`, `refused` |
+| `api` | `error`, `retry_in` |
+| `compact` | `trigger`, `pre_tokens`, `post_tokens` |
+| `task` | `task_id`, `status`, `summary`, `text`, of a task of the schedule `cron` and `prompt` |
+| `memory` | `paths` |
+| `published` | `action`, `provider`, `url`, `repository`, `repo`, `number`, `branch`, `identifier` |
+| `remote` | `url`, `bridge_session`, `was` |
+| `hook` | `hook_event`, `hook_name`, `command`, or `commands` and `count`, `ended`, `exit_code`, `seconds`, `stdout`, `stderr`, `reason`, `said`, `given`, `of`, `stopped`, `errors` |
+| `request` | `asked_at`, `answered`, `model`, `source`, `container`, `claude_session`, `request_id`, `message_id`, `message_uuid` (the ids the transcript knows the step by), `sent`, `tools`, `system`, `messages`, `tool_count`, `message_count`, `received`, the tokens as a `step` has them, `stop`, `kept`, `bodies_gone`, `no_step`, `unmeasured`, `wire` (the upload that carried it, see [On the wire](#on-the-wire)) |
+| `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers` |
+| `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
+| `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
+| `exec` | `pid`, `ppid`, `exe`, `argv`, `container` |
+| `listen` | `address`, `port`, `open`, `pids`, `process` |
+| `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
+| `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
+| `ssh-agent` | `did` (`sign`, `list` or `other`), `key`, `comment`, `keys`, `request`, `error` |
+| `docker` | `method`, `path`, `status`, `denied` |
+| `transcript` | `text`, `unreadable_line`, `entries` (lines taken out that are no event) |
+| `changed` | `change` |
 
 ## Stats
 

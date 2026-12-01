@@ -234,6 +234,9 @@ class TallyTest:
         # What was not noted one by one went in uploads no request was
         # placed in, which are counted as those
         more = api_events.call_event({"t": 13.0, "unrecorded": 5})
+        # By kind, as the uses of a door are
+        assert more is not None
+        assert more.fields["unrecorded"] == {"request": 5}
         summed = stats.Stats("/p")
         for event in (unplaced, placed, again, theirs, unseen, more):
             assert event is not None

@@ -15,6 +15,7 @@ from datetime import datetime
 
 from ..events import flat, labelled
 from .brief import shortened
+from .layout import JSON_SCHEMA
 from .outcomes import OUTSIDE_FLAG
 from .planted import read_said
 from .shown import size
@@ -85,6 +86,7 @@ def stats_json(stats: Stats) -> str:
         "secrets_opened": network.secrets,
     }
     said = {
+        "schema": JSON_SCHEMA,
         "what": "stats",
         "project": stats.project,
         "since": _iso(

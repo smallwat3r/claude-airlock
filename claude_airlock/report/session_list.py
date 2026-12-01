@@ -20,6 +20,7 @@ from ..projects import projects_dir_of
 from ..recording.recorder import copy_path, length
 from ..settings import Host
 from .entries import SHORT_ID, entry_times, ids_apart, short_id, title
+from .layout import JSON_SCHEMA
 from .shown import size
 
 # Of each transcript, as much of its start as the list reads, for its
@@ -132,6 +133,7 @@ class SessionRow:
         last = self.last.astimezone() if self.last else None
         return json.dumps(
             {
+                "schema": JSON_SCHEMA,
                 "session": self.path.stem,
                 "last": last.isoformat(timespec="milliseconds") if last else None,
                 "bytes": self.bytes,
@@ -171,12 +173,11 @@ def _row(path: Path, host: Host | None, shown_id: str) -> SessionRow:
 
 
 def session_rows(files: list[Path], host: Host | None = None) -> list[SessionRow]:
-    """Each session as the list of them tells of it, see SessionRow. In
-    the order of when it last did something, the latest first, and one
-    that has no time last."""
+    """Each session as the list of them tells of it, see SessionRow, in
+    the order the files come in: the latest first by the launcher's
+    clock, see copy_rank. Not by when each says it last did something,
+    which its entries give: a session writes those, and one dated far
+    ahead would head the list for good."""
     apart = ids_apart(files)
     width = max([SHORT_ID, *map(len, apart.values())])
-    rows = [_row(path, host, f"{apart[path]:{width}}") for path in files]
-    # Stable: the files come the latest first, see copy_rank
-    rows.sort(key=lambda row: row.last.timestamp() if row.last else 0.0, reverse=True)
-    return rows
+    return [_row(path, host, f"{apart[path]:{width}}") for path in files]

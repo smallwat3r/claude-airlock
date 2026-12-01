@@ -43,7 +43,7 @@ from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.recording.procwatch import Secrets
 from claude_airlock.report import api_events, digest, follow, tails, wire
-from claude_airlock.report.layout import Layout
+from claude_airlock.report.layout import Layout, json_time
 from claude_airlock.report.links import Links
 from claude_airlock.report.net_events import capture_events
 from claude_airlock.report.noted import noted_events
@@ -933,7 +933,7 @@ class WireTest(LauncherTest):
         found = [json.loads(line) for line in only.splitlines()]
         (said,) = (event for event in found if event.get("answer"))
         assert (said["bytes_in"], said["waited"]) == (3_000, 1.493)
-        assert (said["model_api"], said["upload_at"]) == (True, now - 20)
+        assert (said["model_api"], said["upload_at"]) == (True, json_time(now - 20))
         assert "during" not in said
 
     def test_an_answer_is_followed_once_it_is_over(self):

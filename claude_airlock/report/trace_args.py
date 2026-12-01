@@ -94,13 +94,15 @@ def trace_options(args: list[str], known: tuple[str, ...]) -> TraceArgs:
 def _refuse_unfit(given: TraceArgs) -> None:
     """Refuse arguments that cannot be taken together: --verbose with
     --json, which has everything as it is, --since but with what is of
-    several sessions, and stats with what picks the events of a trace."""
+    several sessions, and list and stats with what picks or shows the
+    events of a trace, which neither shows."""
     if {"--verbose", "--json"} <= given.options:
         raise Fatal(USAGE)
     if given.since is not None and given.name not in (LIST, ALL, STATS):
         raise Fatal(f"--since is for {LIST}, {ALL} and {STATS}: {USAGE}")
-    if given.name == STATS and (given.chosen or given.options - {"--json"}):
-        raise Fatal(f"{STATS} takes --since and --json alone: {USAGE}")
+    for alone in (LIST, STATS):
+        if given.name == alone and (given.chosen or given.options - {"--json"}):
+            raise Fatal(f"{alone} takes --since and --json alone: {USAGE}")
 
 
 def picked_session(files: list[Path], name: str) -> Path:

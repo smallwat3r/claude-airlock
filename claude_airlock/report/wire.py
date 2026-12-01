@@ -253,7 +253,7 @@ class Wire:
         which is marked unmeasured instead, see _summary: any upload
         would have room for it, and one written out by the session would
         pass for seen."""
-        asked = event.fields.get("asked")
+        asked = event.fields.get("asked_at")
         if event.kind is not Kind.REQUEST or not isinstance(asked, float):
             return
         if not seen.taken:
@@ -493,10 +493,11 @@ def on_the_wire(
     requests = [
         event
         for event in events
-        if event.kind is Kind.REQUEST and isinstance(event.fields.get("asked"), float)
+        if event.kind is Kind.REQUEST
+        and isinstance(event.fields.get("asked_at"), float)
     ]
-    for event in sorted(requests, key=lambda event: event.fields["asked"]):
-        asked = event.fields["asked"]
+    for event in sorted(requests, key=lambda event: event.fields["asked_at"]):
+        asked = event.fields["asked_at"]
         for session, seen in captured:
             ran_then = session.start - EARLY <= asked <= session.until + LATE
             if ran_then and session.name == event.fields.get("container"):

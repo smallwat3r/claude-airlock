@@ -128,7 +128,7 @@ def _fields(call: Call, container: str, gone: bool) -> dict[str, object]:
         "request_id": call.request_id,
         "message_id": call.message_id,
         "message_uuid": call.message_uuid,
-        "asked": call.asked,
+        "asked_at": call.asked,
         "sent": call.sent,
         **{part.value: taken for part, taken in call.parts.items()},
         "tool_count": call.tool_count,
@@ -160,7 +160,9 @@ def _unrecorded_event(when: float, number: int, most: int | None) -> Event:
             else "from here requests are only counted"
         )
         detail = f"{began}: {COUNT_COMES}"
-    fields = {UNRECORDED: number, "error": "not recorded one by one"}
+    # By kind, as a door's are: requests are of one
+    counted = {Kind.REQUEST.value: number} if number else {}
+    fields = {UNRECORDED: counted, "error": "not recorded one by one"}
     return Event(
         when, Who.SANDBOX, Kind.REQUEST, [detail], fields, wrong=Wrong.THROUGHOUT
     )
@@ -198,7 +200,7 @@ def _summary(host: Host, events: list[Event]) -> list[tuple[str, str]]:
     were, how much they sent, what is missing of them, and where their
     bodies are kept."""
     calls = [event for event in events if UNRECORDED not in event.fields]
-    more = sum(event.fields.get(UNRECORDED, 0) for event in events)
+    more = sum(sum(event.fields.get(UNRECORDED, {}).values()) for event in events)
     unanswered = sum(not event.fields["answered"] for event in calls)
     gone = sum(GONE in event.fields for event in calls)
     unkept = sum(not event.fields["kept"] for event in calls) - gone
