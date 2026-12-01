@@ -232,7 +232,7 @@ def _main(argv: list[str], usage: str = "") -> int:
     # In a tmux of its own, with CLAUDE_AIRLOCK_TMUX: once the programs
     # of the host it runs are known to be none a session can write, tmux
     # among them
-    run_in_tmux(settings, host, action, argv, own)
+    run_in_tmux(settings, host, action, argv, claude_args, own)
     return _chats(plan) if plan.is_chat else session(plan)
 
 

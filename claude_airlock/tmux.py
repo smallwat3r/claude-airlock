@@ -42,6 +42,7 @@ from .events import flat
 from .files import private_dir
 from .notice import UserLeft, said, warn
 from .programs import TMUX, found
+from .sandbox.claude_args import has_a_conversation
 from .sandbox.session import named_after
 from .sandbox.withheld import OwnFiles
 from .settings import NAME, Host, Settings, variable
@@ -310,17 +311,27 @@ def _started(config: str | None) -> list[str]:
 
 
 def run_in_tmux(
-    settings: Settings, host: Host, action: Action, argv: Sequence[str], own: OwnFiles
+    settings: Settings,
+    host: Host,
+    action: Action,
+    argv: Sequence[str],
+    claude_args: list[str],
+    own: OwnFiles,
 ) -> None:
     """Start the session of this launch in a tmux of its own, with
     CLAUDE_AIRLOCK_TMUX: the launcher becomes the tmux that runs it again
     in its window, given the same arguments (argv). Returns where it does
-    not: for an action that runs no session, in a tmux of the launcher's
-    already, and where tmux cannot run, without a terminal (a piped run,
-    claude -p) or at one that cannot move its cursor (TERM=dumb, Emacs's
-    M-x shell), where it is said. Fatal without tmux."""
+    not: for an action that runs no session, for claude without a
+    conversation (claude_args of claude -p, --version or mcp list), whose
+    output is read where it was asked for and not in a window held until
+    Enter is pressed, in a tmux of the launcher's already, and where tmux
+    cannot run, without a terminal (a piped run) or at one that cannot
+    move its cursor (TERM=dumb, Emacs's M-x shell), where it is said.
+    Fatal without tmux."""
     env = os.environ
     if not settings.tmux or action not in SESSIONS or _in_own_tmux(host, env):
+        return
+    if action is Action.RUN and not has_a_conversation(claude_args):
         return
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return

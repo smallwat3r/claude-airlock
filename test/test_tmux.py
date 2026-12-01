@@ -215,6 +215,13 @@ class RunInTmuxTest(TmuxTest):
         assert self.tmux_calls() == []
         assert len(self.runs()) == 1
 
+    @pytest.mark.parametrize("args", [("-p", "hello"), ("--version",), ("mcp", "list")])
+    def test_claude_without_a_conversation_runs_without_tmux(self, args):
+        said = self.at_a_terminal(*args)
+        assert self.tmux_calls() == []
+        assert SAYS_DONE not in said
+        assert len(self.runs()) == 1
+
     def test_at_a_terminal_tmux_cannot_run_at_it_is_said(self):
         said = self.at_a_terminal(TERM="dumb")
         assert "CLAUDE_AIRLOCK_TMUX=1, but tmux cannot run at this terminal" in said

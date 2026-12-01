@@ -397,9 +397,10 @@ claude-airlock --attach --list       # the sessions that run, attached to none
   launcher's records
   (`~/.local/state/claude-airlock/tmux`), which only you can open and no
   session is given.
-- **Without tmux.** A session without a terminal (`claude-airlock -p`), or
-  at one tmux cannot run at (`TERM=dumb`, as in `M-x shell`), runs as it
-  would without the setting.
+- **Without tmux.** What Claude does at once (`claude-airlock -p`,
+  `--version`, `mcp list`), a session without a terminal, or one at a
+  terminal tmux cannot run at (`TERM=dumb`, as in `M-x shell`), runs as
+  it would without the setting.
 
 ## Tests
 
