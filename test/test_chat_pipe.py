@@ -27,22 +27,51 @@ from claude_airlock.events import labelled
 from claude_airlock.report.layout import Layout
 
 
+class Unread:
+    """What claude is told over, to a claude that reads none of it: each
+    write waits until it is closed, then fails as a pipe to a reader that
+    is gone does. What a pipe holds before a write waits is the system's
+    to say, several of a test's lines on some (macOS)."""
+
+    def __init__(self) -> None:
+        self._closed = threading.Event()
+
+    def write(self, data: bytes) -> int:
+        self._closed.wait()
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self._closed.set()
+
+
 @contextlib.contextmanager
-def played(*command: str, late: pipe.Errors | None = None) -> Iterator[pipe.Agent]:
+def played(
+    *command: str, late: pipe.Errors | None = None, reads: bool = True
+) -> Iterator[pipe.Agent]:
     """Claude played by a command, in the place of the docker command
     that runs it, what it writes to its errors once it has ended written
-    where late says. Ended once done with, however it was left: stopped,
-    what it still says let go of for what reads its pipes to end, and
-    those pipes closed."""
+    where late says. Without reads, what it is told goes to one that
+    takes none of it, see Unread. Ended once done with, however it was
+    left: stopped, what it still says let go of for what reads its pipes
+    to end, and those pipes closed."""
 
     def run(*_args: str, **options) -> subprocess.Popen:
-        return subprocess.Popen(command, **options)
+        process = subprocess.Popen(command, **options)
+        if not reads and process.stdin:
+            process.stdin.close()
+            process.stdin = Unread()  # type: ignore[assignment]
+        return process
 
     agent = pipe.Agent([], lambda: None, run, late)
     try:
         yield agent
     finally:
         agent.close()
+        if isinstance(agent._process.stdin, Unread):
+            agent._process.stdin.close()
         agent._process.kill()
         agent.status()
         while agent.drain():
@@ -108,7 +137,7 @@ class PipeTest:
 
     def test_a_session_that_does_not_read_holds_nobody(self):
         # Claude played by what never reads what it is told
-        with played("sleep", "30") as agent:
+        with played("sleep", "30", reads=False) as agent:
             started = time.monotonic()
             large = {"text": "x" * (1 << 20)}
             sent = [agent.send(large) for _ in range(pipe.SAID_BACKLOG + 50)]
@@ -127,7 +156,7 @@ class PipeTest:
         with (
             unittest.mock.patch.object(pipe, "SAID_BACKLOG", 4),
             unittest.mock.patch.object(pipe, "ANSWERS_ROOM", 3),
-            played("sleep", "30") as agent,
+            played("sleep", "30", reads=False) as agent,
         ):
             large = {"text": "x" * (1 << 20)}
             sent = [agent.send(large) for _ in range(8)]
