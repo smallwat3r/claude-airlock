@@ -79,6 +79,7 @@ from ..files import (
 from ..notice import warn
 from ..programs import SECURITY, program
 from ..settings import Host
+from ..state import Lock
 
 LOGIN = ".credentials.json"
 # Seconds between two looks at the two logins
@@ -673,8 +674,6 @@ class LoginPair:
         self.host = host
         self.ours = _host_login(host, _user_name())
         self.theirs = LoginFile(os.path.join(host.state.sandbox_claude_dir, LOGIN))
-        # What this launcher knows to be noted, to note it once
-        self.noted: str | None = None
         # Whether this launch looked for what the base holds of the host's
         # store, see clear
         self.cleared = False
@@ -691,16 +690,28 @@ class LoginPair:
         then put back in its place. Nothing either way while the host's
         is no plain file, a link of the user's, or a store whose login
         cannot be told from the rest (see Login.told): it is theirs to
-        put right."""
+        put right.
+
+        One launcher at a time, under Lock.LOGIN: the launchers of every
+        session look, and what one reads of the two and of what was noted
+        is what it writes by. Another's look in between, which carried a
+        renewed login of the host's to the base and noted it, would have
+        this one take the base for the side that changed and write the
+        old login over the renewed one: its refresh token spent, the host
+        and every session logged out."""
+        with self.host.state.locked(Lock.LOGIN):
+            self._settle()
+
+    def _settle(self) -> None:
         ours = Held(self.ours, self.ours.read())
         if not ours.login.plain or not ours.login.told:
             return
         theirs = Held(self.theirs, self.theirs.read())
+        shared = _last_shared(self.host)
         if ours.login.shared == theirs.login.shared and theirs.login.plain:
-            self.note(ours.login)
+            self.note(ours.login, shared)
             self.clear(ours.login, theirs)
             return
-        shared = _last_shared(self.host)
         if shared == theirs.login.noted or not theirs.login.fit:
             source = ours
             if shared != theirs.login.noted and theirs.login.too_long:
@@ -712,12 +723,13 @@ class LoginPair:
             source = _written_last(ours, theirs)
         target = theirs if source is ours else ours
         if target.take(source.login):
-            self.note(source.login)
+            self.note(source.login, shared)
 
-    def note(self, login: Login) -> None:
-        if self.noted != login.noted:
+    def note(self, login: Login, shared: str | None) -> None:
+        """Note a login as the one the two have in common, unless it is
+        the one noted (shared), whichever launcher noted it."""
+        if shared != login.noted:
             _note_shared(self.host, login)
-            self.noted = login.noted
 
     def clear(self, host: Login, theirs: Held) -> None:
         """Drop from the base what it still holds of the host's store, see

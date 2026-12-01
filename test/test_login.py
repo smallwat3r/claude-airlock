@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest.mock
 from pathlib import Path
@@ -208,6 +209,40 @@ class LoginPairTest(LauncherTest):
         self.ours.write_text(with_login("three"))
         os.utime(self.theirs, (2**31, 2**31))
         self.settled(with_login("three"), with_login("three"))
+
+    def test_two_launchers_that_look_at_once_keep_the_renewed_login(self):
+        # S4: the second launcher read both stores, the first looks before
+        # it reads what was noted. Each in its turn: the host's renewed
+        # login is carried, never the old one written over it.
+        self.ours.write_text(with_login("old"))
+        first, second = login.LoginPair(self.host), login.LoginPair(self.host)
+        first.settle()
+        second.settle()
+        self.ours.write_text(RENEWED)
+        noted = login._last_shared
+        looked = threading.Thread(target=first.settle)
+        waited: list[bool] = []
+
+        def interleaved(host: settings.Host) -> str | None:
+            if not looked.is_alive() and not waited:
+                looked.start()
+                looked.join(0.5)
+                waited.append(looked.is_alive())
+            return noted(host)
+
+        with unittest.mock.patch.object(login, "_last_shared", interleaved):
+            second.settle()
+            looked.join(10)
+        assert self.ours.read_text() == RENEWED
+        assert self.theirs.read_text() == RENEWED
+        assert waited == [True]
+        renewed = login.LoginFile(str(self.ours)).read().noted
+        assert login._last_shared(self.host) == renewed
+        # Noted by what the file says, whichever launcher noted it: one
+        # that had noted the old login notes it again once it is changed
+        Path(self.host.state.login_synced_file).write_text("another\n")
+        second.settle()
+        assert login._last_shared(self.host) == renewed
 
     def test_a_logout_on_the_host_between_two_sessions_is_not_undone(self):
         self.ours.write_text(with_login("one"))
