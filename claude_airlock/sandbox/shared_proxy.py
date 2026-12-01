@@ -27,6 +27,17 @@ from ..settings import Host
 SIDECAR_CONFIG_LABEL = "claude-airlock.config"
 # How many processes a shared proxy can have, a bound on one gone wrong
 PROXY_PIDS = 512
+# What docker keeps of what a shared proxy writes out, by the driver that
+# takes these bounds on every daemon (the default one is the daemon's to
+# set, and may take none): so many files of so much each, the oldest let
+# go of. The socket proxy writes a line for each call, a denied one too,
+# which a session makes as fast as the proxy answers. Read as it is
+# written (see socket_watch.py), far past what that falls behind by.
+PROXY_LOG = (
+    "--log-driver=json-file",
+    "--log-opt=max-size=10m",
+    "--log-opt=max-file=3",
+)
 
 
 @dataclass(frozen=True)
@@ -50,9 +61,11 @@ class SharedProxy:
         name, nothing it runs gains what it was not started with, a root
         filesystem it cannot write (what it writes goes to a tmpfs or a
         volume of its options), and bounds on its memory, without swap,
-        and on its processes. Every session it serves reaches it, and
-        one that has it hold more than it is meant to, or one gone wrong,
-        does not take the host's memory or fill it with processes."""
+        on its processes, and on what docker keeps of what it writes out
+        (PROXY_LOG). Every session it serves reaches it, and one that has
+        it hold more than it is meant to, or one gone wrong, does not take
+        the host's memory, fill it with processes, nor fill the daemon's
+        disk with its log."""
         memory = f"{self.memory}m"
         return (
             DROP_CAPABILITIES,
@@ -62,6 +75,7 @@ class SharedProxy:
             f"--memory={memory}",
             f"--memory-swap={memory}",
             f"--pids-limit={PROXY_PIDS}",
+            *PROXY_LOG,
         )
 
     @property

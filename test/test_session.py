@@ -1046,6 +1046,12 @@ class SharedProxyTest(LauncherTest):
             "--memory=64m",
             "--memory-swap=64m",
             "--pids-limit=512",
+            # What docker keeps of what it writes out, whatever the daemon's
+            # default driver: a session has the socket proxy write a line
+            # for each call it makes
+            "--log-driver=json-file",
+            "--log-opt=max-size=10m",
+            "--log-opt=max-file=3",
         ):
             assert sidecar.index(option) < image, option
         assert sidecar.index("--cap-drop=ALL") < sidecar.index("--cap-add=SETUID")

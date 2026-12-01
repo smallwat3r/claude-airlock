@@ -706,7 +706,9 @@ reached: the session has no Docker, and the launch says so. It runs with
 all capabilities dropped, `no-new-privileges`, a read-only root
 filesystem, with a small tmpfs at `/tmp` for the config its image
 renders from the rules, and a memory limit sized from the connections
-its rules let it take. It is on the networks of the sessions of its mode
+its rules let it take. It logs each call, a refused one too, and Docker
+keeps 30 MB of that log at most, the oldest let go of, as it does of the
+egress filter's output. It is on the networks of the sessions of its mode
 alone.
 
 **The egress filter**, with `CLAUDE_AIRLOCK_NET_FILTER=1`:
