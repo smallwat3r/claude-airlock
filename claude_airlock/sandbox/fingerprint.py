@@ -123,6 +123,11 @@ GIT_TODOS = (
     os.path.join("rebase-merge", "git-rebase-todo"),
     os.path.join("sequencer", "todo"),
 )
+# What of a git directory git reads as it reads .gitattributes of the
+# working tree, which is watched with the build files: an attribute names
+# the filter or the diff driver a config of the repository or the user's
+# has git run on a file
+GIT_ATTRIBUTES = os.path.join("info", "attributes")
 # Where a git directory keeps one of its own for each working tree made of
 # it (git worktree add), and how many of those are looked into
 GIT_WORKTREES = "worktrees"
@@ -338,9 +343,9 @@ def git_files(
 ) -> list[str]:
     """What is watched of one git directory: the files to hash, its
     configs hashed as those are, with the files they include. The file
-    that has git read another directory, and the config, the hooks and
-    what is still to be done of a rebase (see GIT_TODOS) of both, then
-    those of the working trees it keeps. The hooks through a link that
+    that has git read another directory, and the config, the hooks, the
+    attributes (GIT_ATTRIBUTES) and what is still to be done of a rebase
+    (see GIT_TODOS) of both, then those of the working trees it keeps. The hooks through a link that
     leads into a directory within, see tree_files. Nothing once the look
     can take no more, which it then says, see Look.into."""
     if not look.any_left():
@@ -354,6 +359,7 @@ def git_files(
         hooks = tree_files(os.path.join(source, "hooks"), within=within, look=look)
         watched += hooks.into(fingerprint)
         watched += [os.path.join(source, todo) for todo in GIT_TODOS]
+        watched.append(os.path.join(source, GIT_ATTRIBUTES))
     return watched
 
 

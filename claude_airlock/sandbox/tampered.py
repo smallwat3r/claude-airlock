@@ -5,13 +5,14 @@ kind of it apart and with what to do about it."""
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from ..notice import warn
 from ..paths import is_within
 from ..settings import CHECKOUT_DIR, NAME
-from .bounded import NOT_ALL_LOOKED_AT, left_out
+from .bounded import NOT_ALL_LOOKED_AT, UNWATCHED, left_out
 from .build_files import is_launcher_file
 from .fingerprint import (
     CONFIG_WATCHED_TREES,
@@ -29,7 +30,11 @@ from .shared_config import (
     shared_part,
 )
 
-# The changed ones that are named, the others are counted
+# No more lines than this name what one list of a report holds, the rest
+# is counted: a session can change and make any number of files, and a
+# list thousands of lines long hides the change that matters as well as
+# a count does. Each part of a list has as many (see _named), so that
+# what a session can make any number of does not push out the rest.
 MOST_NAMED = 20
 
 
@@ -94,18 +99,133 @@ def differing(before: dict[str, str], after: dict[str, str]) -> list[str]:
 
 
 def _first_named(paths: list[str]) -> list[str]:
-    """The lines that name the first MOST_NAMED paths of a report, and
-    say how many more there are."""
+    """The lines that name the first MOST_NAMED paths of a list of one
+    kind, and say how many more there are."""
     more = len(paths) - MOST_NAMED
     lines = [f"  {path}" for path in paths[:MOST_NAMED]]
     return lines + ([f"  and {more} more"] if more > 0 else [])
 
 
+def _files(count: int, kind: str = "") -> str:
+    """How many files of a kind ("new ") there are, one or more."""
+    return f"{count} {kind}file" if count == 1 else f"{count} {kind}files"
+
+
+def _not_a_file(path: str, before: dict[str, str], after: dict[str, str]) -> bool:
+    """Whether what two fingerprints differ on is no file but what a look
+    left out or could not look into (see UNWATCHED), or why it was cut
+    (see NOT_ALL_LOOKED_AT)."""
+    return path == NOT_ALL_LOOKED_AT or UNWATCHED in (before.get(path), after.get(path))
+
+
+class _Entry(NamedTuple):
+    """A line of a list of a report: what it is in the order of, the line,
+    and how many files it stands for."""
+
+    key: str
+    line: str
+    files: int = 1
+
+
+def _entries(
+    paths: list[str], always: dict[str, list[str]], kind: str = ""
+) -> list[_Entry]:
+    """The lines of a part of a list (see _named), in the order of the
+    paths: each file by its path, where they all fit in MOST_NAMED lines.
+    Where they do not, the directories with the most files are said by
+    their path and how many of the kind they hold (see _files), as few of
+    them as leaves the rest named file by file within those lines: a
+    session can put any number of files in one directory, and the one
+    that matters elsewhere is still named by its path. Those of always by
+    the directory each is gathered under."""
+    where: dict[str, list[str]] = {}
+    for path in paths:
+        where.setdefault(os.path.dirname(path) + os.sep, []).append(path)
+    lines = len(where) + len(always)
+    opened: set[str] = set()
+    for directory, files in sorted(where.items(), key=lambda one: len(one[1])):
+        if len(files) > 1 and lines + len(files) - 1 > MOST_NAMED:
+            break
+        lines += len(files) - 1
+        opened.add(directory)
+    entries = [_Entry(path, f"  {path}") for d in opened for path in where[d]]
+    entries += [
+        _Entry(directory, f"  {directory} ({_files(len(files), kind)})", len(files))
+        for directory, files in where.items()
+        if directory not in opened
+    ]
+    # Of any kind, Claude Code installs and updates a plugin whole
+    entries += [
+        _Entry(directory, f"  {directory} ({len(files)} files)", len(files))
+        for directory, files in always.items()
+    ]
+    return sorted(entries)
+
+
+def _first_lines(entries: list[_Entry], more: Callable[[int], str]) -> list[str]:
+    """The first MOST_NAMED lines of a part of a list, and the files the
+    rest stand for, by how many, as more says them."""
+    rest = sum(entry.files for entry in entries[MOST_NAMED:])
+    lines = [entry.line for entry in entries[:MOST_NAMED]]
+    return lines + ([f"  and {more(rest)}"] if rest else [])
+
+
+def _named(
+    before: dict[str, str],
+    after: dict[str, str],
+    paths: list[str],
+    gathered: Callable[[str], str] | None = None,
+) -> list[str]:
+    """The lines that name the paths two fingerprints differ on, so that
+    what a session can make any number of does not hide what it changed:
+    first the files that were there as it started, changed or removed,
+    then what a look left out or could not look into, then the new files.
+    Each part in no more than MOST_NAMED lines, the rest counted (see
+    _first_lines): new files are the session's to make as many of as it
+    likes, and so is what is left out (a tree past its count, a directory
+    closed), and neither pushes the files that were there out of sight. A
+    file is named by its path, or by its directory with how many where
+    there are too many, see _entries. Those that gathered gives a
+    directory for always by that directory, among those that were there
+    when one of them was."""
+    marks = {path for path in paths if _not_a_file(path, before, after)}
+    always: dict[str, list[str]] = {}
+    loose: list[str] = []
+    for path in paths:
+        if path in marks:
+            continue
+        directory = gathered(path) if gathered else ""
+        if directory:
+            always.setdefault(directory, []).append(path)
+        else:
+            loose.append(path)
+    were = {
+        directory: files
+        for directory, files in always.items()
+        if any(path in before for path in files)
+    }
+    came = {d: files for d, files in always.items() if d not in were}
+    return [
+        *_first_lines(
+            _entries([path for path in loose if path in before], were),
+            lambda rest: f"{rest} more changed or removed",
+        ),
+        *_first_lines(
+            [_Entry(path, f"  {path}") for path in paths if path in marks],
+            lambda rest: f"{rest} more",
+        ),
+        *_first_lines(
+            _entries([path for path in loose if path not in before], came, "new "),
+            lambda rest: _files(rest, "more new "),
+        ),
+    ]
+
+
 def report_build_changes(
     before: dict[str, str], after: dict[str, str], of: Whose = THIS_SESSION
 ) -> None:
-    """Name the files of build_fingerprint that differ, the first
-    MOST_NAMED of them, of the session of a Whose."""
+    """Name the files of build_fingerprint that differ, see _named for
+    how, of the session of a Whose."""
     differ = differing(before, after)
     whose = f"{of} started"
     own = [path for path in differ if is_launcher_file(path)]
@@ -113,7 +233,7 @@ def report_build_changes(
         warn(
             f"since {whose}, files of {NAME} itself have changed,"
             " which the next session is started and sandboxed by:",
-            *_first_named(own),
+            *_named(before, after, own),
             f"Review them (git diff in {CHECKOUT_DIR}) before you start"
             " another session.",
         )
@@ -123,9 +243,9 @@ def report_build_changes(
     warn(
         f"since {whose}, these files that your tools run on the"
         " host (make, a package manager, a test runner, a hook manager, an"
-        " editor), or that git and Claude follow below the top of the"
-        " project, have changed:",
-        *_first_named(changed),
+        " editor, a debugger, another agent), or that git and Claude follow"
+        " below the top of the project, have changed:",
+        *_named(before, after, changed),
         "Read them before you build, test or commit there outside the sandbox.",
     )
 
@@ -183,41 +303,44 @@ def report_not_all_made(started: str, ended: str, of: Whose = THIS_SESSION) -> N
     )
 
 
-def _named_changes(changed: list[str], claude_dir: str) -> list[str]:
-    """The changed files as they are named in the report: each by its
-    path, those under a watched tree of ~/.claude by their directory
-    WATCHED_TREE_DEPTH down, with how many of them changed there."""
+def _in_watched_trees(claude_dir: str) -> Callable[[str], str]:
+    """Where a changed file of a watched tree of ~/.claude is named, see
+    _named: by its directory WATCHED_TREE_DEPTH down, with how many of
+    them changed there, a plugin as Claude Code installs and updates it
+    whole. Empty for any other file, named by its path."""
     roots = [
         os.path.join(claude_dir, name) + os.sep
         for name in (CONFIG_WATCHED_TREES if claude_dir else ())
     ]
-    named: dict[str, int] = {}
-    for path in changed:
+
+    def gathered(path: str) -> str:
         root = next((root for root in roots if path.startswith(root)), "")
         parts = path[len(root) :].split(os.sep) if root else []
         if len(parts) > WATCHED_TREE_DEPTH:
-            path = root + os.sep.join(parts[:WATCHED_TREE_DEPTH]) + os.sep
-        named[path] = named.get(path, 0) + 1
-    return [
-        f"{path} ({count} files)" if path.endswith(os.sep) else path
-        for path, count in named.items()
-    ]
+            return root + os.sep.join(parts[:WATCHED_TREE_DEPTH]) + os.sep
+        return ""
+
+    return gathered
 
 
-def _report_memory(changed: list[str], heading: str) -> None:
-    """Name the changed files of a memory under the heading given, see
-    _report_remembered."""
-    if not changed:
+def _report_memory(named: list[str], heading: str) -> None:
+    """Name the changed files of a memory, by the lines of _named, under
+    the heading given, see _report_remembered."""
+    if not named:
         return
     warn(
         heading,
-        *_first_named(changed),
+        *named,
         "Read them, a later session follows what they say.",
     )
 
 
 def _report_remembered(
-    remembered: list[str], shared_memory: str, of: Whose = THIS_SESSION
+    before: dict[str, str],
+    after: dict[str, str],
+    remembered: list[str],
+    shared_memory: str,
+    of: Whose = THIS_SESSION,
 ) -> None:
     """Name the changed files of what Claude remembers of the project,
     and apart, those of what the agents remember for every project in
@@ -233,12 +356,12 @@ def _report_remembered(
         path for path in remembered if shared_memory and is_within(path, shared_memory)
     ]
     _report_memory(
-        [path for path in remembered if path not in shared],
+        _named(before, after, [path for path in remembered if path not in shared]),
         f"{whose} changed what Claude remembers of this project,"
         " which every later session here is told:",
     )
     _report_memory(
-        shared,
+        _named(before, after, shared),
         f"since {whose} started, by its doing or that of another sandboxed"
         " session, what the agents remember for every project has changed,"
         " which every later sandboxed session is told:",
@@ -297,8 +420,8 @@ def report_tampering(
     memory: Sequence[str] = (),
     shared_config: str = "",
 ) -> None:
-    """Name the files that differ, see _named_changes for how, those of
-    the memory directories apart (see _report_remembered), what the
+    """Name the files that differ, see _named for how, those of the
+    memory directories apart (see _report_remembered), what the
     agents remember in the ~/.claude of the sandboxed sessions too, next
     to the config they share, and what steers them of that config, the
     sandbox's own (see _report_shared_config). Of the session of a Whose:
@@ -308,7 +431,7 @@ def report_tampering(
     remembered = [path for path in differ if any(is_within(path, d) for d in memory)]
     base = os.path.dirname(shared_config)
     shared_memory = os.path.join(base, SHARED_AGENT_MEMORY) if shared_config else ""
-    _report_remembered(remembered, shared_memory, of)
+    _report_remembered(before, after, remembered, shared_memory, of)
     of_config = [
         path
         for path in differ
@@ -320,7 +443,7 @@ def report_tampering(
             shared_config, _shared_changes(of_config, shared_config), of
         )
     others = set(differ).difference(remembered, of_config)
-    changed = _named_changes([path for path in differ if path in others], claude_dir)
+    changed = [path for path in differ if path in others]
     if not changed:
         return
     if of.unchecked:
@@ -337,7 +460,7 @@ def report_tampering(
         )
     warn(
         heading,
-        *(f"  {path}" for path in changed),
+        *_named(before, after, changed, _in_watched_trees(claude_dir)),
         "Review them before using git or claude there outside the sandbox.",
     )
 

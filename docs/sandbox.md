@@ -476,7 +476,7 @@ have to stay writable for git and claude to work, so they are checked
 rather than locked: the launcher warns when a session changed one.
 
 - In the project and every extra directory, for git: `.git/config` with
-  the files it includes, and the git hooks, in `.git/hooks` and where
+  the files it includes, `.git/info/attributes`, and the git hooks, in `.git/hooks` and where
   its `core.hooksPath` or yours has git take them from, set in
   `.git/config`, in `.git/config.worktree` (which `git sparse-checkout`
   has git read) or in that of a working tree made from it. When that is the
@@ -518,20 +518,43 @@ Listed apart, to read before you build, test or commit there:
 
 - What your tools run, anywhere in the project or an extra directory:
   - Makefiles and other build files, `package.json`, `pyproject.toml`,
-    `conftest.py`
+    `conftest.py`, `Cargo.toml` and `rust-toolchain.toml`,
+    `composer.json`, `*.gemspec`, `gradle.properties`, and what `gradlew`
+    and `mvnw` fetch and run (`gradle/wrapper`, `.mvn`)
+  - what yarn runs for every command: the release `.yarnrc.yml` names
+    (`.yarn/releases`), its plugins and `.pnp.cjs`
   - the configuration of a hook manager (`.pre-commit-config.yaml`,
-    `.husky`)
+    `.husky`, `lefthook.yml`), and what its hooks have lint-staged and
+    commitlint run
   - `.envrc` and the Nix files direnv can evaluate for it (`flake.nix`,
-    `shell.nix`)
-  - CI workflows, and the yarn release `.yarnrc.yml` runs
-    (`.yarn/releases`)
+    `shell.nix`, `devenv.nix`), and those of mise (`mise.toml`,
+    `.mise/config.toml`)
+  - the files a tool takes unasked with one it is given, often kept out of
+    git so that no diff shows them: `compose.override.yaml`,
+    `lefthook-local.yml`, `mise.local.toml`
+  - CI: the workflows of GitHub and the actions of the project they use,
+    GitLab's, CircleCI's, a `Jenkinsfile`
   - what runs when an editor opens a file, with no command typed:
-    `.vscode`, `.devcontainer`, `.dir-locals.el`, the ESLint, Prettier
-    and Stylelint configs that are code (`eslint.config.js` and its kin)
+    `.vscode` and `*.code-workspace`, `.devcontainer`, `.dir-locals.el`,
+    `.zed`, `.helix`, the `.exrc` and `.nvim.lua` of Vim and Neovim, the
+    file watchers and run configurations of a JetBrains IDE, and the
+    configs of the checkers an editor runs that load code: ESLint,
+    Prettier and Stylelint (`eslint.config.js` and its kin, and
+    `.eslintrc.json` and its kin, which can name a plugin by its path),
+    `.pylintrc`, `mypy.ini`, `.flake8`, `.rubocop.yml`, `.golangci.yml`,
     and `.cargo/config.toml`
+  - what a debugger or a REPL runs from the directory it starts in:
+    `.pdbrc`, `.irbrc`, `.pryrc`, `.iex.exs`, `.ghci`, `.Rprofile`, and
+    `.gdbinit` and `.lldbinit` where they are let
+  - what other agents on the host follow and run: `.cursor`, `.codex`,
+    `.gemini` and `GEMINI.md`, `.github/copilot-instructions.md`,
+    `.windsurf`, `.clinerules`, `.aider.conf.yml`
 
   Names are matched in any case: on macOS make reads `GNUMAKEFILE` as
-  `GNUmakefile`.
+  `GNUmakefile`. Not watched: the lock files of package managers, which
+  every install and update a session is asked for rewrites, and whose
+  packages run on an install you type, nor what a Makefile includes by
+  another name. Review those with `git diff` before you install or build.
 - Below the top of a project: `CLAUDE.md` and `.claude` of a
   subdirectory, and the config and hooks of a repository there (or one a
   session planted there), with its submodules and the hooks its
@@ -597,6 +620,15 @@ when it leads into the project or an extra directory, so hooks or skills
 kept elsewhere in the project, or in a dotfiles repository that is the
 project, are watched where git and Claude find them. A link that leads
 anywhere else is watched as a link.
+
+Each list names what changed in an order a session cannot steer: first
+the files that were there when it started, changed or removed, then what
+the check could not see (a directory past a count, or one it cannot look
+into), then the new files. Each of those parts takes no more than 20
+lines, the rest counted (`and 5 more new files`), and where the files do
+not fit, a directory with several is named with how many
+(`.claude/commands/ (4000 new files)`): a session can make any number of
+files, and the one change that matters is still named.
 
 The check is bounded, as a session can write any number of files of any
 size. It watches at most 5000 files of each watched directory, 1000 of

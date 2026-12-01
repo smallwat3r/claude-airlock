@@ -44,49 +44,144 @@ def _js_configs(*stems: str) -> tuple[str, ...]:
     return tuple(stem + ending for stem in stems for ending in endings)
 
 
+def _data_configs(*stems: str) -> tuple[str, ...]:
+    """The names a config of a tool is read from as data, which it looks
+    for by its stem with an ending of JSON, YAML or TOML: data that can
+    name a plugin, a parser or a command, which the tool then runs."""
+    endings = (".json", ".json5", ".jsonc", ".yaml", ".yml", ".toml")
+    return tuple(stem + ending for stem in stems for ending in endings)
+
+
 # What the tools of a project run on the host, by the name of the file,
 # wherever in the project it is: what make, a package manager, a test
-# runner, a hook manager or direnv is told to do. Not what git and Claude
-# run of their own accord, which is above: these run when their tool is
-# used, so a change to one is said apart, as something to read before
-# that. No such list is whole, it is the ones most projects have.
+# runner, a hook manager or direnv is told to do, and an editor, a
+# debugger or another agent. Not what git and Claude run of their own
+# accord, which is above: these run when their tool is used, so a change
+# to one is said apart, as something to read before that. No such list is
+# whole, it is the ones most projects have. Not the lock files of package
+# managers: every install and update a session is asked for rewrites
+# them, no one reads them, and what they name runs on an install typed,
+# not as the project is worked in. Nor what a watched file runs by a name
+# of the project's own, a file a Makefile includes or a module conftest.py
+# imports: that is the project's code, read as such. Nor the .env files
+# of a project: those there are hidden from a session (see hidden.py),
+# and none runs of itself, a tool loads one when a file watched here tells
+# it to (an .envrc, a compose file).
 BUILD_FILES = frozenset(
     (
         *("Makefile", "makefile", "GNUmakefile", "justfile", "Justfile", ".justfile"),
-        *("Taskfile.yml", "Taskfile.yaml", "Rakefile", "Gemfile", "Procfile"),
+        *("Taskfile.yml", "Taskfile.yaml", "Taskfile.dist.yml", "Taskfile.dist.yaml"),
+        *("Rakefile", "Gemfile", "Procfile", "Podfile"),
         *("package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs"),
+        *("pnpm-workspace.yaml", "bunfig.toml", "deno.json", "deno.jsonc"),
+        *("composer.json",),
+        # What yarn has node load first, for every yarn command and the
+        # editor's, where its packages are kept without node_modules
+        *(".pnp.cjs", ".pnp.loader.mjs"),
         *("pyproject.toml", "setup.py", "setup.cfg", "conftest.py", "noxfile.py"),
-        *("tox.ini", "sitecustomize.py", "usercustomize.py"),
+        *("tox.ini", "pytest.ini", ".pytest.ini"),
+        *("sitecustomize.py", "usercustomize.py"),
         *("build.gradle", "build.gradle.kts", "settings.gradle", "gradlew", "mvnw"),
-        *("settings.gradle.kts", "pom.xml", "CMakeLists.txt", "meson.build"),
-        *("build.rs", "build.zig", "configure", "configure.ac"),
-        *(".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml"),
-        *(".envrc", ".tool-versions", "mise.toml", ".mise.toml"),
-        *(".gitattributes", ".gitmodules", ".gitlab-ci.yml"),
+        *("settings.gradle.kts", "gradle.properties", "pom.xml"),
+        *("CMakeLists.txt", "meson.build", "configure", "configure.ac"),
+        # What cargo builds by, its build scripts by any name among it,
+        # and the compiler it is run with, which can be a path: the
+        # editor's checker of Rust runs both as the project is opened, as
+        # those of Elixir, Swift and Scala run theirs (see BUILD_ENDINGS)
+        *("Cargo.toml", "build.rs", "rust-toolchain", "rust-toolchain.toml"),
+        *("build.zig", "mix.exs", "Package.swift"),
+        # What a hook manager runs, its local config too, which it takes
+        # unasked and git is often told to leave out, and what lint-staged
+        # and commitlint run when a hook that is there runs them
+        *(".pre-commit-config.yaml",),
+        *_data_configs("lefthook", ".lefthook", "lefthook-local", ".lefthook-local"),
+        *(".lintstagedrc", ".commitlintrc"),
+        *_data_configs(".lintstagedrc", ".commitlintrc"),
+        *_js_configs("lint-staged.config", ".lintstagedrc"),
+        *_js_configs("commitlint.config", ".commitlintrc"),
+        *(".envrc", ".tool-versions", "mise.toml", ".mise.toml", "mise.local.toml"),
+        *(".mise.local.toml", "devbox.json", "devenv.nix", "devenv.yaml"),
+        # What git reads in a working tree, and git-lfs, which takes the
+        # address it sends to and fetches from there, as git takes that of
+        # a submodule from .gitmodules
+        *(".gitattributes", ".gitmodules", ".lfsconfig"),
+        *(".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml"),
+        *("bitbucket-pipelines.yml",),
         # What Emacs sets for the files of a directory, eval forms too
         *(".dir-locals.el", ".dir-locals-2.el"),
-        *("Dockerfile", "Vagrantfile", "Tiltfile"),
+        # What Vim and Neovim run from the directory they start in, when
+        # told to (exrc)
+        *(".exrc", ".vimrc", ".nvimrc", ".nvim.lua"),
+        *("Dockerfile", "Vagrantfile", "Tiltfile", ".devcontainer.json"),
         *("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"),
-        # What direnv evaluates for an .envrc that says use nix, or use
-        # flake, and what the second fetches by
-        *("shell.nix", "default.nix", "flake.nix", "flake.lock"),
+        # And what compose takes with them unasked, often left out of git
+        *("docker-compose.override.yml", "docker-compose.override.yaml"),
+        *("compose.override.yml", "compose.override.yaml"),
+        # What direnv evaluates for an .envrc that says use nix, use flake
+        # or use devenv, and what the last two fetch by
+        *("shell.nix", "default.nix", "flake.nix", "flake.lock", "devenv.lock"),
         # What the checkers an editor runs as a file is opened load and
-        # run, with no command typed: ESLint, Prettier and Stylelint
+        # run, with no command typed: ESLint, Prettier and Stylelint, their
+        # code, or a plugin or a parser their data names by its path,
+        # pylint's init-hook and plugins, mypy's plugins, flake8's local
+        # plugins, RuboCop's require, golangci-lint's plugins
         *_js_configs("eslint.config", ".eslintrc"),
         *_js_configs("prettier.config", ".prettierrc"),
         *_js_configs("stylelint.config", ".stylelintrc"),
+        *(".eslintrc", ".prettierrc", ".stylelintrc"),
+        *_data_configs(".eslintrc", ".prettierrc", ".stylelintrc", ".golangci"),
+        *(".pylintrc", "pylintrc", ".pylintrc.toml", "pylintrc.toml"),
+        *("mypy.ini", ".mypy.ini", ".flake8", ".rubocop.yml"),
+        # What a debugger or a REPL runs from the directory it is started
+        # in: pdb, IRB, Pry, IEx, GHCi, R, and GDB and LLDB where they
+        # are let
+        *(".pdbrc", ".irbrc", ".pryrc", ".iex.exs", ".ghci", ".Rprofile"),
+        *(".gdbinit", ".lldbinit"),
+        # What other agents on the host follow and run: their instructions,
+        # and the commands of their settings
+        *("GEMINI.md", ".cursorrules", ".windsurfrules", ".clinerules"),
+        *(".aider.conf.yml",),
     )
 )
+# The same by how the name ends: what Bundler runs of a Gemfile that says
+# gemspec, a workspace of VS Code with its settings and tasks, the run
+# configurations of a JetBrains IDE wherever they are kept, and what sbt
+# builds by, which the editor's checker of Scala runs as the project is
+# opened
+BUILD_ENDINGS = (".gemspec", ".code-workspace", ".run.xml", ".sbt")
 # The directories all of which is such a file, by their name: the hooks of
-# husky, the tasks and settings an editor runs, a dev container
-BUILD_TREES = frozenset((".husky", ".vscode", ".devcontainer"))
+# husky, the tasks and settings an editor runs, a dev container, the
+# wrapper and options of Maven (what mvnw fetches and runs), CircleCI,
+# and the settings and rules of other agents
+BUILD_TREES = frozenset(
+    (
+        *(".husky", ".vscode", ".devcontainer", ".zed", ".helix", ".mvn"),
+        *(".circleci", ".cursor", ".codex", ".gemini", ".windsurf", ".clinerules"),
+    )
+)
 # And those that are by where they are, from the directory they are in:
-# what GitHub runs, and the release of yarn that .yarnrc.yml has every
-# yarn command run (yarnPath)
-NESTED_TREES = (".github/workflows", ".yarn/releases")
+# what GitHub runs, the actions of the project its workflows use, and what
+# Copilot follows, the release of yarn that .yarnrc.yml has every yarn
+# command run (yarnPath), its plugins and what an editor runs of it, the
+# Gradle wrapper (what gradlew fetches and runs), and the run
+# configurations of a JetBrains IDE
+NESTED_TREES = (
+    *(".github/workflows", ".github/actions", ".github/instructions"),
+    *(".yarn/releases", ".yarn/plugins", ".yarn/sdks", "gradle/wrapper"),
+    *(".idea/runConfigurations",),
+)
 # The same of files: what cargo is set by, and the editor's checker of Rust
-# runs cargo with (a rustc wrapper, a runner) as the project is opened
-NESTED_FILES = (".cargo/config.toml", ".cargo/config")
+# runs cargo with (a rustc wrapper, a runner) as the project is opened,
+# the Gemfile Bundler is told to take, the configs of mise in a directory,
+# what JetBrains runs as a file is saved, what Copilot follows and what R
+# runs as it starts in a project of renv. Not the workspace of JetBrains,
+# which it writes all the time it is open.
+NESTED_FILES = (
+    *(".cargo/config.toml", ".cargo/config", ".bundle/config"),
+    *(".mise/config.toml", "mise/config.toml", ".config/mise/config.toml"),
+    *(".idea/watcherTasks.xml", ".github/copilot-instructions.md"),
+    *("renv/activate.R",),
+)
 # What tells that a directory below the top of a project is one Claude
 # follows instructions in, or one git runs hooks in: what the check above
 # watches at the top
@@ -303,6 +398,13 @@ def _named(names: Iterable[str], wanted: frozenset[str]) -> list[str]:
     return sorted(name for name in names if name.casefold() in folded)
 
 
+def _ending(names: Iterable[str], endings: tuple[str, ...]) -> list[str]:
+    """The names among those that end in one of the endings, whatever
+    their case, see _named."""
+    folded = tuple(ending.casefold() for ending in endings)
+    return sorted(name for name in names if name.casefold().endswith(folded))
+
+
 def _nested(directory: str, subdirs: Sequence[str], paths: Sequence[str]) -> list[str]:
     """Where in a directory the paths given are, each by its first part
     in any case among the directories in it (see _named): every one that
@@ -324,10 +426,12 @@ def _build_files_in(
     look: Look,
 ) -> list[str]:
     """What is watched of one directory for its tools, whatever the case
-    of the names (see _named): its build files, the trees that are all
-    such files, and those of NESTED_TREES and NESTED_FILES. Through a
-    link into a directory within, see tree_files."""
-    watched = [os.path.join(directory, name) for name in _named(names, BUILD_FILES)]
+    of the names (see _named): its build files, by their names and how
+    they end, the trees that are all such files, and those of
+    NESTED_TREES and NESTED_FILES. Through a link into a directory
+    within, see tree_files."""
+    found = sorted({*_named(names, BUILD_FILES), *_ending(names, BUILD_ENDINGS)})
+    watched = [os.path.join(directory, name) for name in found]
     trees = [os.path.join(directory, name) for name in _named(subdirs, BUILD_TREES)]
     for tree in trees + _nested(directory, subdirs, NESTED_TREES):
         watched += tree_files(tree, within=within, look=look).into(fingerprint)

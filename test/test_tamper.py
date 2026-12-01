@@ -89,6 +89,19 @@ class TamperingTest(LauncherTest):
         )
         assert f"  {self.project}/.git/config\n" in result.stderr
 
+    def test_a_change_is_not_lost_among_many_new_files(self):
+        # A session can make any number, all of which a list by path names
+        result = self.launch(
+            session="mkdir -p .claude/commands;"
+            " for n in $(seq 300); do echo x > .claude/commands/n$n.md; done;"
+            r' printf "[core]\n\tfsmonitor = evil\n" >> .git/config'
+        )
+        said = result.stderr.partition(self.REPORT)[2].partition("\nReview them")[0]
+        assert said.splitlines()[1:] == [
+            f"  {self.project}/.git/config",
+            f"  {self.project}/.claude/commands/ (300 new files)",
+        ]
+
     def test_a_branch_pushed_to_an_address_of_the_sessions_is_reported(self):
         config = self.project / ".git" / "config"
         config.write_text('[remote "origin"]\n\turl = https://example.com/r.git\n')
@@ -384,6 +397,12 @@ class TamperingTest(LauncherTest):
     def test_new_project_claude_settings_are_reported(self):
         result = self.launch(session='mkdir .claude; echo "{}" > .claude/settings.json')
         assert f"  {self.project}/.claude/settings.json\n" in result.stderr
+
+    def test_the_attributes_of_the_git_directory_are_reported(self):
+        # Read as .gitattributes is: one names a driver a config runs
+        (self.project / ".git" / "info").mkdir(parents=True, exist_ok=True)
+        result = self.launch(session="echo '* diff=x' > .git/info/attributes")
+        assert f"  {self.project}/.git/info/attributes\n" in result.stderr
 
     def test_a_hook_where_git_was_told_to_look_is_reported(self):
         (self.project / ".git" / "config").write_text("[core]\n\thooksPath = .husky\n")
@@ -1302,7 +1321,80 @@ class BuildFilesTest(LauncherTest):
     def test_many_changes_are_counted_past_the_first(self):
         made = "; ".join(f"mkdir p{n}; echo all: > p{n}/Makefile" for n in range(25))
         result = self.launch(session=made)
-        assert "  and 5 more\n" in result.stderr
+        assert "  and 5 more new files\n" in result.stderr
+
+    def test_a_change_is_named_ahead_of_new_files_made_to_hide_it(self):
+        # New files whose paths come first, more of them than are named
+        (self.project / "src").mkdir()
+        (self.project / "src" / "conftest.py").write_text("")
+        made = "; ".join(
+            f"mkdir '!{n:02}'; echo all: > '!{n:02}/Makefile'" for n in range(25)
+        )
+        result = self.launch(session=f"{made}; echo 'import os' > src/conftest.py")
+        listed = result.stderr.partition(self.REPORT)[2].splitlines()
+        assert listed[1] == f"  {self.project}/src/conftest.py"
+        assert "  and 5 more new files" in listed
+
+    # What a tool loads and runs from the project as you work there, with
+    # no command of its own typed, or takes unasked with a file that is
+    # watched. One of each kind, see BUILD_FILES.
+    LOADED = (
+        "docker-compose.override.yml",
+        "lefthook-local.yml",
+        "mise.local.toml",
+        ".mise/config.toml",
+        ".lintstagedrc.json",
+        "commitlint.config.js",
+        ".yarn/plugins/plugin-x.cjs",
+        ".pnp.cjs",
+        "gradle/wrapper/gradle-wrapper.properties",
+        ".mvn/extensions.xml",
+        ".devcontainer.json",
+        "api/Cargo.toml",
+        "rust-toolchain.toml",
+        "composer.json",
+        "pnpm-workspace.yaml",
+        ".bundle/config",
+        "app.gemspec",
+        ".idea/watcherTasks.xml",
+        ".idea/runConfigurations/app.xml",
+        ".run/app.run.xml",
+        ".zed/settings.json",
+        ".helix/languages.toml",
+        ".nvim.lua",
+        "app.code-workspace",
+        "lib/.pylintrc",
+        "mypy.ini",
+        ".flake8",
+        ".rubocop.yml",
+        ".prettierrc",
+        ".eslintrc.json",
+        ".pdbrc",
+        ".irbrc",
+        ".cursor/mcp.json",
+        ".codex/config.toml",
+        ".gemini/settings.json",
+        "GEMINI.md",
+        ".github/copilot-instructions.md",
+        ".github/actions/build/action.yml",
+        ".circleci/config.yml",
+        "Jenkinsfile",
+    )
+    # What every install and update rewrites, and no one reads
+    REWRITTEN = ("package-lock.json", "yarn.lock", "uv.lock", "Cargo.lock", "go.mod")
+
+    def test_what_tools_load_from_where_you_work_is_watched(self):
+        for name in (*self.LOADED, *self.REWRITTEN):
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_text("as it was\n")
+        mounted = [str(self.project)]
+        before = build_files.build_fingerprint(mounted, work=bounded.check_budget())
+        for name in (*self.LOADED, *self.REWRITTEN):
+            (self.project / name).write_text("run this\n")
+        after = build_files.build_fingerprint(mounted, work=bounded.check_budget())
+        assert tampered.differing(before, after) == sorted(
+            str(self.project / name) for name in self.LOADED
+        )
 
     def test_directories_nested_too_deep_do_not_stop_the_check(self):
         deep = "d=.; for i in $(seq 1200); do d=$d/n; done; mkdir -p $d"
@@ -1461,6 +1553,87 @@ class LauncherItselfTest:
         said = capsys.readouterr().err
         assert "\x1b" not in said
         assert "  /p/.claude/hooks/[1A[2Kx\\nclaude-airlock: all is well\n" in said
+
+
+class NamedInOrderTest:
+    """What a report names of a change, in an order and a length that are
+    not a session's to steer: what was there as it started first, then
+    what the check could not see, then what is new, each part bounded."""
+
+    @staticmethod
+    def said(capsys: pytest.CaptureFixture[str]) -> list[str]:
+        """The lines of a report, between its heading and what to do."""
+        return capsys.readouterr().err.splitlines()[1:-1]
+
+    def test_each_part_is_bounded_and_what_was_there_comes_first(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        most = tampered.MOST_NAMED
+        # Each in a directory of its own, and the new ones first by path
+        changed = [f"/p/z{n:02}/pre-commit" for n in range(most + 2)]
+        closed = [bounded.closed_entry(f"/p/a{n:02}") for n in range(most + 3)]
+        new = [f"/p/!{n:02}/pre-commit" for n in range(most + 4)]
+        before = dict.fromkeys(changed, "1")
+        after = {
+            **dict.fromkeys(changed, "2"),
+            **dict.fromkeys(closed, bounded.UNWATCHED),
+            **dict.fromkeys(new, "1"),
+        }
+        tampered.report_tampering(before, after)
+        assert self.said(capsys) == [
+            *(f"  {path}" for path in changed[:most]),
+            "  and 2 more changed or removed",
+            *(f"  {path}" for path in closed[:most]),
+            "  and 3 more",
+            *(f"  {path}" for path in new[:most]),
+            "  and 4 more new files",
+        ]
+
+    def test_files_many_to_a_directory_are_said_by_it_and_the_rest_by_name(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        flood = dict.fromkeys(
+            (f"/p/.claude/commands/n{n:04}.md" for n in range(4000)), "1"
+        )
+        few = dict.fromkeys(("/p/.claude/hooks/a.sh", "/p/.claude/hooks/b.sh"), "1")
+        tampered.report_tampering(
+            {"/p/.git/config": "1"}, {"/p/.git/config": "2", **flood, **few}
+        )
+        assert self.said(capsys) == [
+            "  /p/.git/config",
+            "  /p/.claude/commands/ (4000 new files)",
+            "  /p/.claude/hooks/a.sh",
+            "  /p/.claude/hooks/b.sh",
+        ]
+
+    def test_a_project_gone_before_its_late_check_is_said_in_a_few_lines(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        commands = (f"/p/.claude/commands/n{n:04}.md" for n in range(3000))
+        before = dict.fromkeys(
+            (*commands, "/p/.git/config", "/p/.git/hooks/pre-commit"), "1"
+        )
+        tampered.report_tampering(before, {}, tampered.Whose("claude-p-1"))
+        assert self.said(capsys) == [
+            "  /p/.claude/commands/ (3000 files)",
+            "  /p/.git/config",
+            "  /p/.git/hooks/pre-commit",
+        ]
+
+    def test_what_is_remembered_is_named_the_same_way(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        memory = "/h/.claude/projects/p/memory"
+        new = dict.fromkeys((f"{memory}/n{n:03}.md" for n in range(500)), "1")
+        tampered.report_tampering(
+            {f"{memory}/MEMORY.md": "1"},
+            {f"{memory}/MEMORY.md": "2", **new},
+            memory=[memory],
+        )
+        assert self.said(capsys) == [
+            f"  {memory}/MEMORY.md",
+            f"  {memory}/ (500 new files)",
+        ]
 
 
 class CompiledApartTest(LauncherTest):
