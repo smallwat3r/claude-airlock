@@ -135,7 +135,7 @@ replace_sidecars() {
 }
 
 # Remove what prepare and the sessions left: the project, its cache volume
-# and its history, and the files planted on the host
+# and its history and records, and the files planted on the host
 # shellcheck disable=SC2317,SC2329 # called by the trap
 cleanup() {
   local volume
@@ -145,6 +145,7 @@ cleanup() {
   rm -rf "${PROJECT}" "${SESSION_ERR}" "${OTHER_PROJECT}"
   rm -f "${HOST_SESSION}" "${HOST_PLUGIN}"
   rm -rf "${STATE}/history/$(basename "${PROJECT}")-"*
+  rm -rf "${STATE}/records/$(basename "${PROJECT}")-"*
 }
 
 # Make the throwaway project, and plant on the host what the sessions must
@@ -287,13 +288,13 @@ socket_proxy() {
   # The session leaves this file when the docker feature is in the image
   if [ -f "${PROJECT}/.smoke-docker-used" ]; then
     check "the calls through the socket proxy were noted, the denied one too" \
-      python_check door_uses "${STATE}/door-use.jsonl" "${PROJECT}" docker
+      python_check door_uses "${PROJECT}" docker
   fi
   section "Session with the socket proxy in full"
   session socket-proxy-full CLAUDE_AIRLOCK_DOCKER_SOCKET=full
   if [ -f "${PROJECT}/.smoke-docker-full-used" ]; then
     check "the calls through the full socket proxy were noted" \
-      python_check door_uses "${STATE}/door-use.jsonl" "${PROJECT}" docker
+      python_check door_uses "${PROJECT}" docker
   fi
 }
 
@@ -305,7 +306,7 @@ ssh_agent() {
   # launcher cannot note
   if [ "$(uname)" != Darwin ]; then
     check "the use of the agent was noted" \
-      python_check door_uses "${STATE}/door-use.jsonl" "${PROJECT}" ssh-agent
+      python_check door_uses "${PROJECT}" ssh-agent
   fi
 }
 
