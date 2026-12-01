@@ -37,9 +37,11 @@ from ..recording.processes import (
     Process,
     ProcessRecord,
     shown_lineage,
+    shown_others,
 )
+from ..recording.procwatch import MOST_DESCRIPTORS
 from ..recording.records import TracedSession, read_traced_sessions
-from ..recording.secrets import CLAUDE_PROGRAM, own_login, said
+from ..recording.secrets import own_login, said
 from ..recording.started import stays_between
 from ..recording.uploads import LEAST
 from ..state import TRACED_SESSIONS
@@ -65,9 +67,6 @@ from .shown import (
 PROCESS_WIDTH = 200
 # What is said of a connection the watcher saw and found no process for
 HIDDEN_HOLDER = "a process that cannot be looked into"
-# The process of a container that started its command: docker run --init
-# has it, see session.py of sandbox
-INIT_PID = 1
 # How the session's own Claude Code is named next to its connections
 SESSIONS_CLAUDE = "Claude Code"
 # What is said of a capture that could not be copied out of its sidecar
@@ -576,9 +575,9 @@ def name_processes(
     events: list[Event], record: ProcessRecord, *, brief: bool = False
 ) -> None:
     """Say of each connection which process made it, where one was noted
-    to hold it: by its ports, so this is not a guess by the clock. Brief,
-    the session's own Claude Code is named as that alone, see
-    shown_holder."""
+    to hold it: by its ports, so this is not a guess by the clock, with
+    the other processes that held it (see holders_of). Brief, the
+    session's own Claude Code is named as that alone, see shown_holder."""
     for event in events:
         fields = event.fields
         if event.kind is not Kind.NET or "process" in fields:
@@ -592,39 +591,45 @@ def name_processes(
             made = (fields["source_port"], fields["address"], fields["port"], opened)
         else:
             continue
-        lineage = record.holder(*made)
+        lineage, others = record.holders_of(*made)
         if not lineage:
             if record.hidden_holder(*made):
                 fields["process"] = None
                 event.notes.append(f"by: {HIDDEN_HOLDER}")
             continue
-        fields["process"] = _process_fields(lineage)
-        event.notes.append(f"by: {shown_holder(lineage, brief)}")
+        fields["process"] = _process_fields(lineage, others)
+        event.notes.append(f"by: {shown_holder(record, lineage, brief, others)}")
 
 
-def shown_holder(lineage: list[Process], brief: bool) -> str:
+def shown_holder(
+    record: ProcessRecord,
+    lineage: list[Process],
+    brief: bool,
+    others: list[Process] | None = None,
+) -> str:
     """The process that holds a connection and those it comes from, as
-    said after it. Brief, the session's own Claude Code is said to be
-    that, and nothing above it: its command line and the init it comes
-    from are the same on every request to the model and every command,
-    and would make most of what is said of them."""
+    said after it, then the others that held it (see shown_others).
+    Brief, the session's own Claude Code (see ProcessRecord.claude) is
+    said to be that, and nothing above it: its command line and the init
+    it comes from are the same on every request to the model and every
+    command, and would make most of what is said of them. Another run of
+    its program, which a command can start, is named in full."""
     if brief:
+        held = shown_others(others or [], lambda other: _brief_name(record, other))
         for at, process in enumerate(lineage[: SHOWN_PARENTS + 1]):
-            if not is_sessions_claude(process):
+            if not record.is_claude(process):
                 continue
             if at == 0:
-                return f"[{process.pid}] {SESSIONS_CLAUDE}"
-            return f"{flat(shown_lineage(lineage[:at]))} < {SESSIONS_CLAUDE}"
-    return flat(shown_lineage(lineage))
+                return flat(f"[{process.pid}] {SESSIONS_CLAUDE}{held}")
+            return flat(f"{shown_lineage(lineage[:at])} < {SESSIONS_CLAUDE}{held}")
+        return flat(shown_lineage(lineage) + held)
+    return flat(shown_lineage(lineage) + shown_others(others or []))
 
 
-def is_sessions_claude(process: Process) -> bool:
-    """Whether a process is the Claude Code the session runs: the program
-    of the image, on its read-only root where the session cannot put
-    one, started by the container's init. One a command started is not,
-    as its parents say. One that left them for the init passes, being
-    Claude Code all the same, under a number of its own."""
-    return process.program == CLAUDE_PROGRAM and process.parent == INIT_PID
+def _brief_name(record: ProcessRecord, process: Process) -> str:
+    """What a process is called for short, the session's own Claude Code
+    as that."""
+    return SESSIONS_CLAUDE if record.is_claude(process) else process.name
 
 
 class RepeatedHolders:
@@ -658,15 +663,25 @@ class RepeatedHolders:
             forget_oldest(self._said, self.MOST_CONNECTIONS)
 
 
-def _process_fields(lineage: list[Process]) -> dict:
-    """A process and those it comes from, as --json has them."""
+def _process_fields(
+    lineage: list[Process], others: list[Process] | None = None
+) -> dict:
+    """A process and those it comes from, as --json has them, with the
+    others that held what it held, where there were any (see
+    holders_of)."""
     made_it = lineage[0]
-    return {
+    fields: dict = {
         "pid": made_it.pid,
         "exe": made_it.program,
         "argv": list(made_it.argv),
         "parents": [parent.name for parent in lineage[1:]],
     }
+    if others:
+        fields["others"] = [
+            {"pid": other.pid, "exe": other.program, "argv": list(other.argv)}
+            for other in others
+        ]
+    return fields
 
 
 def _process_events(record: ProcessRecord) -> list[Event]:
@@ -701,11 +716,9 @@ def listener_events(record: ProcessRecord, past: int = 0) -> list[Event]:
         detail = flat(listener.at)
         if listener.open:
             detail += "  OPEN to its network"
-        lineage = (
-            record.lineage(listener.holder, listener.when) if listener.pids else []
-        )
+        lineage, others = record.listener_holders(listener)
         if lineage:
-            detail += f"  by: {flat(shown_lineage(lineage))}"
+            detail += f"  by: {shown_holder(record, lineage, False, others)}"
         fields = {
             "port": listener.port,
             "address": listener.address,
@@ -718,9 +731,11 @@ def listener_events(record: ProcessRecord, past: int = 0) -> list[Event]:
 
 def own_opening(record: ProcessRecord, opened: Opened) -> bool:
     """Whether a file of secrets was opened by the one it is for, see
-    own_login: no sign of anything."""
+    own_login: no sign of anything. Held against the session's own
+    Claude Code, by its id as the record has it, not against any run of
+    its program."""
     process = record.process(opened.pid, opened.when)
-    return own_login(opened.kind, process.program if process else "")
+    return own_login(opened.kind, process is not None and record.is_claude(process))
 
 
 def opened_events(
@@ -871,6 +886,13 @@ def watched_summary(
         lines.append(
             "  more sockets were open at once than the watcher keeps: which"
             " process made the connections past those was NOT LOOKED FOR"
+        )
+    if record.too_many_descriptors is not None:
+        lines.append(
+            f"  a process ([{record.too_many_descriptors}] the first) held more"
+            f" descriptors than the watcher looks through, {MOST_DESCRIPTORS}:"
+            " a connection or a file of secrets it held past those was NOT"
+            " LOOKED FOR"
         )
     return lines + health_summary(record.samples, record.ended)
 

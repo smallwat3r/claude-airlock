@@ -2,7 +2,8 @@
 curl, a watcher sidecar or a runtime that tells the launcher (gVisor),
 and that the HTTPS connection in the capture is tied to it. Of a
 watcher's record, that its looks touched it once the watcher read as the
-session's user: the time of the copy is then when it last looked.
+session's user: the time of the copy is then when it last looked. And
+that it told curl, of the image's read-only root, for the image's.
 
 Usage: processes.py RECORD_PREFIX CAPTURE_PREFIX"""
 
@@ -21,6 +22,10 @@ if not record.outside:
     require(record.touches, "the watcher could not touch its record")
 names = {process.name for process in record.processes}
 require("curl" in names, names)
+if not record.outside:
+    # By the mounts of the session's init and the device of its root
+    curls = [process for process in record.processes if process.name == "curl"]
+    require(all(process.image for process in curls), curls)
 holders = [
     record.holder(made.source_port, made.address, made.port, made.when)
     for made in read_capture(only_file(sys.argv[2], ".pcap")).connections

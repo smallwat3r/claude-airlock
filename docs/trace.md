@@ -1121,9 +1121,14 @@ sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [81
   it, where such files are hidden: it reads as empty, so what opens one
   is after what it held. A file of such a name elsewhere, in `/tmp` say,
   is the session's own.
-- Claude Code reading its own login, as it does when it starts and to
-  renew it, is no sign of anything: it shows with `--verbose` alone, as
-  `opened by Claude Code itself`.
+- The session's own Claude Code reading its own login, as it does when
+  it starts and to renew it, is no sign of anything: it shows with
+  `--verbose` alone, as `opened by Claude Code itself`. That is one
+  process, the first the record has of the image's `claude` started by
+  the container's init. Another run of the program, which a command can
+  start and tell to do anything, opening the login is shown and counted
+  as any other process is. So is every run of it in a session started
+  with `--shell`, where none is started by the init.
 - The sidecar sees a file when it looks at a process, so one opened and
   closed between two looks, by `cat` say, is missed. The file is named as
   the kernel names it, so a symbolic link to it is seen through. One held
@@ -1176,10 +1181,29 @@ A connection the sidecar found no process for says `by: a process that
 cannot be looked into`: a process can close itself to the others of its
 user, its connection is noted all the same.
 
-A process is named by its program, not by what it calls itself. One whose
-program could not be read, because it was gone before the sidecar looked
-or closed to it, is named by its own command line and marked: `git?`, and
-`exe: NOT READABLE, it is named as it says itself` with `--verbose`.
+A process is named by its program, not by what it calls itself: by the
+name of the program where it is the image's, and by its whole path where
+it is not, a program the session could have put there under any name:
+
+```
+sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  closed after 0.4s, 3 kB out  by: [812] /tmp/.x/git fetch origin < bash < claude
+```
+
+- The image's is on the session's root, which is read-only, and under no
+  mount of the session: the sidecar reads where the mounts are from the
+  session's init, and the device of the file the kernel runs. A program
+  in `/tmp`, `~/.cache`, the project, a directory mounted next to it, or
+  of no directory at all (`memfd_create`) is not.
+- Where the record does not say which it is, under gVisor, which tells
+  the path alone, of an older sidecar, or one that could not read the
+  mounts, a program in `/usr/bin`, `/usr/lib`, `/usr/local/bin`,
+  `/usr/local/lib`, `/bin` or `/lib` and the like is taken to be the
+  image's: one of a project in such a directory would be named as one of
+  the image's.
+- One whose program could not be read, because it was gone before the
+  sidecar looked or closed to it, is named by its own command line and
+  marked: `git?`, and `exe: NOT READABLE, it is named as it says itself`
+  with `--verbose`.
 
 While the session runs, the record stays in the sidecar, out of the
 session's reach. What the sidecar runs is a copy of the launcher's own
@@ -1195,9 +1219,10 @@ line when a socket starts to wait. Without `--verbose`, the later lines
 of a connection do not say its process again, and Claude Code itself is
 named `Claude Code`, with nothing above it: `by: [2] Claude Code`, or
 `by: [812] curl -sS https://example.com < bash < Claude Code`. That is
-the program of the image, which the session cannot replace, started by
-the container's init. A `claude` that a command started is named in
-full. The sidecar says no more than 2 MB of
+the session's own, the first process of the program of the image, which
+the session cannot replace, started by the container's init. A `claude`
+that a command started is named in full, and so is one left to the init
+after. The sidecar says no more than 2 MB of
 it in one session. Past that a line says so (`which process makes a
 connection is no longer said`), and the trace of the finished session
 has them all.
@@ -1209,7 +1234,13 @@ again whenever it holds a new connection: one that becomes another
 program and connects is the program it became. More than 20,000 sockets
 open at once are more than it keeps: which process made a connection past
 those is not looked for, and the header says so. The session can neither
-stop the sidecar nor reach its record.
+stop the sidecar nor reach its record, nor have it read more than it
+has room for: of a command line, which a process can make as long as its
+memory, the first 32 kB, and of a process's descriptors, the first 65536,
+one at a time. That is as many files as a process of the session can hold
+open (see [Hardening](sandbox.md#hardening)), so only where that limit
+did not hold does a process have more: the header says so (`NOT LOOKED
+FOR`), with the first that did.
 
 - A sidecar that ended or hung before its session did is shown in the
   header as `INCOMPLETE`, with when it was last heard: what ran later is
@@ -1237,7 +1268,11 @@ stop the sidecar nor reach its record.
 - Of several processes that hold a socket, the one named is the one that
   started last, by the start time the kernel gives: as a rule the one
   that made it, the others inherited it. Not the one with the highest
-  id, ids start over in a long session.
+  id, ids start over in a long session. The others that hold it, but
+  those it comes from, are named after it, three and how many more:
+  `by: [813] sleep 600 < bash + [700] python3`, a process that made a
+  connection and handed it to one it did not start. `--json` has them as
+  `others` of `process`. Of a socket that waits for connections too.
 
 A command in whose time no process at all was seen says so, and the
 header counts them:

@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from .addresses import is_loopback, unmapped
+from .proc import Descriptors
 
 TCP_LISTEN = "0A"
 # How many addresses are known as text at a time: every look reads the same
@@ -129,29 +130,31 @@ def watched(connection: tuple[int, str, int]) -> bool:
 
 class Holders:
     """Finds the processes that hold sockets, by what their descriptors
-    link to."""
+    link to, no more of those of each than MOST_DESCRIPTORS of proc.py."""
 
-    def __init__(self) -> None:
-        # Whether the descriptors of any process could be read at all
+    def __init__(self, proc: str = "/proc") -> None:
+        self._proc = proc
+        # Whether the descriptors of any process could be read at all, and
+        # of the processes that had more than are looked through, the
+        # first, 0 while none did
         self.readable = False
+        self.passed_over = 0
 
     def of(self, inodes: set[str], pids: list[int]) -> dict[str, list[int]]:
         wanted = {f"socket:[{inode}]": inode for inode in inodes}
         found: dict[str, list[int]] = {}
         for pid in pids:
-            directory = f"/proc/{pid}/fd"
-            try:
-                descriptors = os.listdir(directory)
-            except OSError:
-                continue
-            self.readable = True
+            descriptors = Descriptors(self._proc, pid)
             for descriptor in descriptors:
                 try:
-                    inode = wanted.get(os.readlink(f"{directory}/{descriptor}"))
+                    inode = wanted.get(os.readlink(descriptor))
                 except OSError:
                     continue
                 if inode is not None and pid not in found.setdefault(inode, []):
                     found[inode].append(pid)
+            self.readable |= descriptors.listed
+            if descriptors.passed_over and not self.passed_over:
+                self.passed_over = pid
         return found
 
 

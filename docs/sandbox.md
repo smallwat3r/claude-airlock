@@ -307,6 +307,12 @@ What a session is given and what it is kept from.
   refuses to run for a user it has no entry for.
 - No program of the image is setuid or setgid, and a process that crashes
   leaves no core dump.
+- A process holds no more than 65536 files open at once, sockets and
+  pipes included, as many as the record of what ran looks through to find
+  which process holds a connection (see
+  [What ran](trace.md#what-ran)). Far more than Claude Code and the tools
+  of a session need, a build or a server under load that keeps thousands
+  open included.
 - What a session installs in `~/.cache` (`uv tool install`,
   `uv python install`, `go install`)
   comes last in `PATH`. The cache outlives the session, and a command left

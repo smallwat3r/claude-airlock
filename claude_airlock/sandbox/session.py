@@ -289,6 +289,13 @@ def base_args(
         # in memory, and goes to a file in the project or to the host's own
         # collector, whichever the host's kernel is set for
         "--ulimit=core=0",
+        # No more files open in one process than the watcher of the
+        # session's processes looks through to find which holds a socket
+        # (MOST_DESCRIPTORS of procwatch): far more than Claude Code and the
+        # tools of a session hold, a build or a server under load that
+        # keeps thousands open included. Soft as well as hard: a tool that
+        # keeps many open does not always raise its soft limit itself
+        "--ulimit=nofile=65536:65536",
         *_scratch_args(settings, host),
         # Some runtimes use part of this limit themselves, see runtime.py
         f"--pids-limit={runtime.process_limit(settings.pids)}",

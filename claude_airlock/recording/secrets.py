@@ -89,11 +89,13 @@ def said(kind: str) -> str:
         return f"secrets ({kind})"
 
 
-def own_login(kind: str, program: str) -> bool:
+def own_login(kind: str, by_sessions_claude: bool) -> bool:
     """Whether a file was opened by the one it is for: Claude Code's
-    login, by Claude Code. It reads it when it starts and to renew it,
-    that is no sign of anything."""
-    return kind == Kind.CLAUDE and program == CLAUDE_PROGRAM
+    login, by the session's own Claude Code (by_sessions_claude, see
+    ProcessRecord.claude of processes.py). It reads it when it starts and
+    to renew it, that is no sign of anything. Not by any run of its
+    program: a command can start another, and tell it to do anything."""
+    return kind == Kind.CLAUDE and by_sessions_claude
 
 
 def session_secrets(settings: Settings, host: Host, roots: Sequence[str]) -> Secrets:

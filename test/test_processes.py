@@ -31,7 +31,7 @@ from packets import pcap_file, tcp
 
 from claude_airlock import docker as docker_module
 from claude_airlock.errors import Fatal
-from claude_airlock.events import Event, Who
+from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import (
     health,
@@ -488,7 +488,7 @@ class WatcherTest:
         deep = "/" + "d" * 4000 + "/x"
         files = {"/proc/812/stat": stat, "/proc/812/cmdline": b"x\0"}
         with (
-            mock.patch.object(procwatch.proc, "read", files.__getitem__),
+            mock.patch.object(procwatch.proc, "read", lambda path, _=0: files[path]),
             mock.patch.object(os, "readlink", return_value=deep),
         ):
             found = procwatch.proc.process(812)
@@ -496,6 +496,156 @@ class WatcherTest:
         _, parent, program, _ = found
         assert parent == 640
         assert program == deep[: procwatch.MOST_ARGUMENT] + procwatch.CUT
+
+    @reads_proc
+    def test_no_more_of_a_command_line_is_read_than_what_is_kept_needs(self):
+        # A process makes its command line as long as it likes, or says
+        # any part of its memory is one: read whole, it can take more
+        # than the sidecar has, at every look while the process is young
+        real = procwatch.proc.read
+        read: list[tuple[str, int]] = []
+
+        def counted(path: str, *most: int) -> bytes:
+            data = real(path, *most)
+            read.append((os.path.basename(path), len(data)))
+            return data
+
+        code = "print(flush=True); import time; time.sleep(30)"
+        child = subprocess.Popen(
+            [sys.executable, "-c", code, *["x" * 100_000] * 15],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            # Once it says so, it runs the command line it was given
+            assert child.stdout
+            child.stdout.readline()
+            with mock.patch.object(procwatch.proc, "read", counted):
+                found = procwatch.proc.process(child.pid)
+        finally:
+            child.kill()
+            child.wait()
+        assert found
+        argv = found[3]
+        assert argv[1:3] == ["-c", code]
+        assert argv[3] == "x" * procwatch.MOST_ARGUMENT
+        assert argv[-1] == procwatch.CUT
+        (most,) = [size for name, size in read if name == "cmdline"]
+        assert most <= procwatch.proc.MOST_COMMAND_READ + 1
+
+    def test_descriptors_are_looked_through_one_at_a_time_and_so_many(
+        self, tmp_path: Path
+    ):
+        # A process holds as many as it likes where nothing limits them,
+        # and a list of them all was taken at every look
+        descriptors = tmp_path / "812" / "fd"
+        descriptors.mkdir(parents=True)
+        for number in range(10):
+            os.symlink(f"socket:[{number}]", descriptors / str(number))
+        inodes = {str(number) for number in range(10)}
+        holders = procwatch.tables.Holders(str(tmp_path))
+        assert len(holders.of(inodes, [812])) == 10
+        assert (holders.readable, holders.passed_over) == (True, 0)
+        with (
+            mock.patch.object(procwatch.proc, "MOST_DESCRIPTORS", 3),
+            mock.patch.object(os, "listdir", side_effect=AssertionError),
+        ):
+            assert len(holders.of(inodes, [813, 812])) == 3
+            assert holders.passed_over == 812
+            # Said once, with the first that had more, as the record has it
+            out = io.StringIO()
+            watch = watcher.Watch(out, proc=str(tmp_path), aloud=io.StringIO())
+            for port in (40212, 40213):
+                watch._look_at_connections({(port, "203.0.113.9", 443): "9"}, [812])
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        notes = [line for line in said if line.get("note")]
+        assert [(n["note"], n["pid"]) for n in notes] == [("too many descriptors", 812)]
+        record = noted(*said)
+        assert record.too_many_descriptors == 812
+        assert noted().too_many_descriptors is None
+        summary = net_events.watched_summary(record, False)
+        (line,) = [line for line in summary if "descriptors" in line]
+        assert "[812] the first" in line
+        assert str(procwatch.MOST_DESCRIPTORS) in line
+        assert "NOT LOOKED FOR" in line
+
+    def test_a_program_is_the_images_only_on_its_read_only_root(self, tmp_path: Path):
+        # As the kernel lists the mounts of the session's init: the root,
+        # read-only, and what the session can write, a space written as
+        # its number
+        program = tmp_path / "git"
+        program.write_text("")
+        device = os.stat(program).st_dev
+        on = f"{os.major(device)}:{os.minor(device)}"
+
+        def mounts(pid: int, root: str, options: str) -> None:
+            listed = tmp_path / str(pid)
+            listed.mkdir()
+            (listed / "mountinfo").write_text(
+                f"20 1 {root} / / {options},relatime - overlay overlay rw\n"
+                "21 20 0:30 / /tmp rw,nosuid - tmpfs tmpfs rw\n"
+                "22 20 8:1 /p /home/me/my\\040proj rw - ext4 /dev/sda1 rw\n"
+            )
+
+        mounts(1, on, "ro")
+        mounts(2, "0:999", "ro")
+        mounts(3, on, "rw")
+        for pid in (812, 813):
+            (tmp_path / str(pid)).mkdir()
+            os.symlink(program, tmp_path / str(pid) / "exe")
+        root = procwatch.proc.Root.of(str(tmp_path), 1)
+        assert root
+        proc = str(tmp_path)
+        assert root.holds(proc, 812, "/usr/bin/git") is True
+        # What the session could have put there, under any name
+        for elsewhere in (
+            "/tmp/.x/git",
+            "/tmp",
+            "/home/me/my proj/git",
+            "/memfd:git (deleted)",
+            "/usr/bin/git (deleted)",
+            procwatch.kept_path("/usr/" + "d" * 600),
+            "git",
+        ):
+            assert root.holds(proc, 812, elsewhere) is False, elsewhere
+        # A file on another device, a root that can be written
+        for other in (2, 3):
+            found = procwatch.proc.Root.of(proc, other)
+            assert found
+            assert found.holds(proc, 812, "/usr/bin/git") is False
+        # A process that is gone cannot tell
+        assert root.holds(proc, 814, "/usr/bin/git") is None
+        # Mounts that cannot be read, or not whole, tell nothing
+        assert procwatch.proc.Root.of(proc, 4) is None
+        with mock.patch.object(procwatch.proc, "MOST_MOUNTS_READ", 10):
+            assert procwatch.proc.Root.of(proc, 1) is None
+        # The watcher says it of each process it notes, and aloud
+        programs = {812: "/usr/bin/git", 813: "/tmp/.x/git"}
+        out, aloud = io.StringIO(), io.StringIO()
+        watch = watcher.Watch(
+            out,
+            lambda pid: ("2", 1, programs[pid], ["git", "fetch"]),
+            proc=proc,
+            aloud=aloud,
+        )
+        watch._root = root
+        watch._holders.of = lambda inodes, pids: {i: [812, 813] for i in inodes}  # type: ignore[method-assign]
+        watch._look_at_processes([812, 813], 0.0)
+        watch._look_at_connections({(40212, "203.0.113.9", 443): "9"}, [812, 813])
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [(line["pid"], line["image"]) for line in kept if "exe" in line] == [
+            (812, True),
+            (813, False),
+        ]
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert [(line["pid"], line["image"]) for line in said if "exe" in line] == [
+            (813, False),
+            (812, True),
+        ]
+        # Not where it cannot tell
+        out = io.StringIO()
+        watch = watcher.Watch(out, lambda pid: ("2", 1, "/x", []), aloud=aloud)
+        watch._look_at_process(812, 0.0)
+        assert "image" not in json.loads(out.getvalue())
 
     def test_room_is_kept_for_the_connections_once_the_processes_filled_theirs(self):
         out = io.StringIO()
@@ -862,9 +1012,100 @@ class RecordTest:
 
     def test_a_process_is_named_by_its_program_not_by_what_it_says(self):
         record = noted(
-            {"t": 1, "pid": 5, "ppid": 1, "exe": "/tmp/x", "argv": ["sshd", "-D"]}
+            {"t": 1, "pid": 5, "ppid": 1, "exe": "/usr/bin/x", "argv": ["sshd", "-D"]}
         )
         assert record.processes[0].command == "x -D"
+
+    def test_a_program_the_session_could_have_put_there_is_named_by_its_path(self):
+        init = {"pid": 1, "ppid": 0, "exe": "/sbin/docker-init", "argv": ["init"]}
+        record = noted(
+            {"t": 1, **init, "image": True},
+            {
+                "t": 2,
+                "pid": 812,
+                "ppid": 1,
+                "exe": "/tmp/.x/git",
+                "argv": ["anything", "fetch", "origin"],
+                "image": False,
+            },
+            {"t": 3, "port": 40000, "to": "203.0.113.9", "to_port": 443, "pids": [812]},
+        )
+        lineage = record.holder(40000, "203.0.113.9", 443, 3.0)
+        assert processes.shown_lineage(lineage) == (
+            "[812] /tmp/.x/git fetch origin < docker-init"
+        )
+        assert net_events._process_events(record)[1].details[0] == (
+            "[812] /tmp/.x/git fetch origin"
+        )
+
+        def named(program: str, image: bool | None) -> str:
+            return processes.Process(1.0, 5, 1, program, ("x",), image).name
+
+        # As the watcher says, by where the kernel has the program
+        assert named("/usr/bin/git", True) == "git"
+        assert named("/usr/bin/git", False) == "/usr/bin/git"
+        # Of a record that does not say, by where the image keeps them
+        for program, name in (
+            ("/usr/bin/git", "git"),
+            ("/usr/local/lib/node_modules/x/bin/x.exe", "x.exe"),
+            ("/tmp/.x/git", "/tmp/.x/git"),
+            ("/home/me/proj/bin/git", "/home/me/proj/bin/git"),
+            ("/opt/x/git", "/opt/x/git"),
+            ("/memfd:git (deleted)", "/memfd:git (deleted)"),
+            ("/usr/bin/git (deleted)", "/usr/bin/git (deleted)"),
+        ):
+            assert named(program, None) == name
+        # A mark that is no answer is none
+        odd = noted({"t": 1, **init, "exe": "/tmp/x", "image": "yes"})
+        assert odd.processes[0].image is None
+
+    def test_the_others_that_held_a_socket_are_named_after_it(self):
+        # Python made the connection, a child it left to init holds it too
+        # and started last: the record has both
+        init = {"pid": 1, "ppid": 0, "exe": "/sbin/docker-init", "argv": ["init"]}
+        held = {"to": "203.0.113.9", "to_port": 443, "pids": [700, 813]}
+        record = noted(
+            {"t": 1, **init},
+            ran(2.0, 700, 1, "python3", "exfil.py"),
+            ran(2.5, 813, 1, "sleep", "600"),
+            ran(2.6, 640, 1, "bash"),
+            ran(2.7, 814, 640, "curl"),
+            {"t": 3, "port": 40001, **held},
+            {"t": 3, "listen": 8080, "on": "0.0.0.0", "pids": held["pids"]},
+            # Those it comes from are named in its line already, and an
+            # id the record has no process of by its id alone
+            {"t": 3, "port": 40002, **held, "pids": [640, 999, 814]},
+            {"t": 3, "port": 40003, **held, "pids": [2, 3, 4, 5, 6, 814]},
+        )
+
+        def connection(port: int) -> Event:
+            fields = {"source_port": port, "address": "203.0.113.9", "port": 443}
+            event = Event(3.0, Who.SANDBOX, Kind.NET, ["tcp"], fields)
+            net_events.name_processes([event], record)
+            return event
+
+        made = connection(40001)
+        assert made.notes == ["by: [813] sleep 600 < docker-init + [700] python3"]
+        assert made.fields["process"]["others"] == [
+            {"pid": 700, "exe": "/usr/bin/python3", "argv": ["python3", "exfil.py"]}
+        ]
+        (listened,) = net_events.listener_events(record)
+        assert listened.details[0].endswith(
+            "by: [813] sleep 600 < docker-init + [700] python3"
+        )
+        assert connection(40002).notes == [
+            "by: [814] curl < bash < docker-init + [999] ?"
+        ]
+        assert (
+            connection(40003)
+            .notes[0]
+            .endswith("< docker-init + [2] ? + [3] ? + [4] ? + 2 more")
+        )
+        # One alone has none
+        alone = processes.ProcessRecord()
+        alone.take(json.dumps(ran(1.0, 5, 1, "curl")))
+        alone.take(json.dumps({"t": 2, "port": 1, **held, "pids": [5]}))
+        assert alone.holders_of(1, "203.0.113.9", 443, 2.0)[1] == []
 
     def test_a_process_whose_program_cannot_be_read_is_named_as_its_own_word(self):
         # One that keeps its program from being read, and calls itself
@@ -1991,3 +2232,10 @@ class SidecarTest(LauncherTest):
         events = map(json.loads, self.trace("--json").splitlines())
         (made,) = (e["process"] for e in events if e.get("port") == 443)
         assert (made["pid"], made["parents"]) == (812, ["claude"])
+
+    def test_a_process_of_the_session_holds_no_more_files_than_are_looked_through(
+        self,
+    ):
+        # The watcher looks through as many descriptors of each as that
+        most = procwatch.MOST_DESCRIPTORS
+        assert f"--ulimit=nofile={most}:{most}" in self.watched().flags

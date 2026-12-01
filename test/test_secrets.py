@@ -239,9 +239,9 @@ class SecretsTest:
         assert found == procwatch.rules.FOLDED_TO_ASCII
 
     def test_claude_code_opening_its_own_login_is_no_sign(self):
-        assert secrets.own_login("claude", secrets.CLAUDE_PROGRAM)
-        assert not secrets.own_login("claude", "/usr/bin/cat")
-        assert not secrets.own_login("gh", secrets.CLAUDE_PROGRAM)
+        assert secrets.own_login("claude", by_sessions_claude=True)
+        assert not secrets.own_login("claude", by_sessions_claude=False)
+        assert not secrets.own_login("gh", by_sessions_claude=True)
         assert secrets.said("gh") == "the login of gh"
         assert secrets.said("other") == "secrets (other)"
 
@@ -397,6 +397,25 @@ class WatcherTest(LauncherTest):
         assert len([line for line in said if "opened" in line]) == 2
         assert said[-1]["note"] == procwatch.Note.TOO_MANY_OPENED
         assert noted(*said).too_many_opened
+
+    def test_no_more_descriptors_are_looked_through_than_so_many(self):
+        # A process can hold as many as its limit lets it: those past the
+        # bound are not looked at, which is said, once
+        proc = self.holding(812, *(f"{PROJECT}/{n}/.env" for n in range(5)))
+        out = io.StringIO()
+        watch = self.watch(proc, out)
+        with (
+            mock.patch.object(procwatch.proc, "MOST_DESCRIPTORS", 2),
+            mock.patch.object(os, "listdir", side_effect=AssertionError),
+        ):
+            watch._look_at_processes([812], 0.0)
+            watch._look_at_processes([812], 0.1)
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert len([line for line in said if "opened" in line]) == 2
+        notes = [line for line in said if "note" in line]
+        assert notes == [
+            {"t": notes[0]["t"], "note": "too many descriptors", "pid": 812}
+        ]
 
     def session_root(self) -> Path:
         """The root of the session's first process as /proc has it, with
@@ -588,6 +607,59 @@ class ShownTest:
         ]
         summary = net_events.watched_summary(record, verbose=False)
         assert "  1 files of secrets OPENED by its processes" in summary
+
+    def test_only_the_sessions_own_claude_code_opens_its_login_as_its_own(self):
+        # A command can start another run of the image's program, and
+        # tell it what to do with what it reads
+        login = f"{HOME}/.claude/.credentials.json"
+        claude = secrets.CLAUDE_PROGRAM
+        init = {"exe": "/sbin/docker-init", "argv": ["docker-init"]}
+        record = noted(
+            {"t": 1.0, "pid": 1, "ppid": 0, **init},
+            {"t": 1.0, "pid": 2, "ppid": 1, "exe": claude, "argv": ["claude"]},
+            {"t": 2.0, "opened": login, "secret": "claude", "pids": [2]},
+            {"t": 5.0, "pid": 700, "ppid": 2, "exe": "/usr/bin/bash", "argv": ["sh"]},
+            {
+                "t": 6.0,
+                "pid": 900,
+                "ppid": 700,
+                "exe": claude,
+                "argv": ["claude", "-p"],
+            },
+            {"t": 6.5, "opened": login, "secret": "claude", "pids": [900]},
+            # One left to the container's init before it was first seen
+            {"t": 7.0, "pid": 950, "ppid": 1, "exe": claude, "argv": ["claude", "-p"]},
+            {"t": 7.5, "opened": login, "secret": "claude", "pids": [950]},
+        )
+        own = [net_events.own_opening(record, opened) for opened in record.opened]
+        assert own == [True, False, False]
+        assert record.claude == 2
+        shown = net_events.opened_events(record, own_too=False)
+        assert [event.fields["pid"] for event in shown] == [900, 950]
+        assert [event.wrong for event in shown] == [Wrong.THROUGHOUT] * 2
+        by = "by: [900] claude.exe -p < bash < claude.exe < docker-init"
+        assert shown[0].details[0].endswith(f"OPENED  {by}")
+        summary = net_events.watched_summary(record, verbose=False)
+        assert "  1 files of secrets OPENED by its processes" in summary
+        # Named as Claude Code next to a connection, it alone
+        brief = {
+            pid: net_events.shown_holder(record, record.lineage(pid, 8.0), True)
+            for pid in (2, 900, 950)
+        }
+        assert brief == {
+            2: "[2] Claude Code",
+            900: "[900] claude.exe -p < bash < Claude Code",
+            950: "[950] claude.exe -p < docker-init",
+        }
+        # Where none is started by the init, as in a shell, none is its own
+        shell = noted(
+            {"t": 1.0, "pid": 1, "ppid": 0, **init},
+            {"t": 1.0, "pid": 2, "ppid": 1, "exe": "/usr/bin/bash", "argv": ["bash"]},
+            {"t": 2.0, "pid": 3, "ppid": 2, "exe": claude, "argv": ["claude"]},
+            {"t": 3.0, "opened": login, "secret": "claude", "pids": [3]},
+        )
+        assert shell.claude is None
+        assert not net_events.own_opening(shell, shell.opened[0])
 
     def test_a_record_told_by_gvisor_says_so(self):
         record = noted(

@@ -399,6 +399,7 @@ class DefaultSessionTest(LauncherTest):
             "--read-only",
             "--security-opt=no-new-privileges",
             "--ulimit=core=0",
+            "--ulimit=nofile=65536:65536",
         ):
             assert flag in self.flags
 

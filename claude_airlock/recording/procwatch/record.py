@@ -50,6 +50,10 @@ class Note(enum.StrEnum):
     # More files of secrets were seen open than are noted, see
     # MOST_OPENED: those past them were not
     TOO_MANY_OPENED = "too many opened"
+    # A process had more descriptors than are looked through, see
+    # MOST_DESCRIPTORS of proc.py, with the first that did ("pid"): a
+    # socket or a file of secrets it held past them was not seen
+    TOO_MANY_DESCRIPTORS = "too many descriptors"
     # Not the watcher's: the runtime began to tell the launcher what runs
     # in the session, see gvisor.py
     MONITORED = "monitored"

@@ -26,7 +26,7 @@ from typing import TextIO
 from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
-from .proc import ProcessRead, kept_path, process
+from .proc import Descriptors, ProcessRead, Root, kept_path, process
 from .record import LineFile, Made, Note, Room, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
@@ -159,10 +159,17 @@ class Watch:
         self._connections: set[Socket] = set()
         self._listening: set[Socket] = set()
         self._tries: dict[Socket, int] = {}
-        self._holders = Holders()
+        self._holders = Holders(proc)
         self._said_unreadable = False
-        # Whether it was said that the sockets were more than are kept
+        # Whether it was said that the sockets were more than are kept,
+        # and that a process had more descriptors than are looked through
         self._said_too_many = False
+        self._said_too_many_descriptors = False
+        # The root of the session's processes, once its mounts were read,
+        # and of each process, whether its program is the image's, of
+        # those where that could be told, see Root of proc.py
+        self._root: Root | None = None
+        self._images: dict[int, bool] = {}
         # How often the limit of processes was run into as last noted,
         # and when that was last looked at
         self._limit_hits = 0
@@ -267,25 +274,50 @@ class Watch:
             pass
 
     def _say_who(self, held_by: list[int]) -> None:
-        """Say aloud which process holds a socket, ahead of the line of
+        """Say aloud which processes hold a socket, ahead of the line of
         the socket: the one started last of those that hold it and those
-        it comes from, each as the record has it, unless it was said as
-        that before. The record has every process, the output only those
-        a connection is tied to. Given the holders in the order they
-        started, see _by_start."""
+        it comes from, then the others that hold it, each as the record
+        has it, unless it was said as that before. The record has every
+        process, the output only those a connection is tied to. Given the
+        holders in the order they started, see _by_start, no more of them
+        than MOST_HOLDERS."""
         pid = started_last(held_by) if held_by else 0
+        line: list[int] = []
         for _ in range(SAID_PARENTS + 1):
-            known = self._processes.get(pid)
-            if not known or self._hushed:
-                return
-            what = known[0]
-            parent = self._parents.get(pid, 0)
-            if self._said.get(pid) != what:
-                self._said[pid] = what
-                _, program, argv = what
-                said = stamped(pid=pid, ppid=parent, exe=program, argv=argv)
-                self._speak(said, counted=True)
-            pid = parent
+            if pid in line or not self._say_process(pid):
+                break
+            line.append(pid)
+            pid = self._parents.get(pid, 0)
+        for other in held_by:
+            if other not in line:
+                self._say_process(other)
+
+    def _say_process(self, pid: int) -> bool:
+        """Say aloud a process as the record has it, unless it was said
+        as that before, see _say_who. False for one that is not known, or
+        once nothing more is said, see _speak."""
+        known = self._processes.get(pid)
+        if not known or self._hushed:
+            return False
+        what = known[0]
+        if self._said.get(pid) != what:
+            self._said[pid] = what
+            _, program, argv = what
+            said = stamped(
+                pid=pid,
+                ppid=self._parents.get(pid, 0),
+                exe=program,
+                argv=argv,
+                **self._of_image(pid),
+            )
+            self._speak(said, counted=True)
+        return True
+
+    def _of_image(self, pid: int) -> dict[str, bool]:
+        """What a line of a process says of whether its program is the
+        image's: nothing where that could not be told."""
+        image = self._images.get(pid)
+        return {} if image is None else {"image": image}
 
     def _by_start(self, pids: list[int]) -> list[int]:
         """Processes in the order they started, by when the kernel says
@@ -351,6 +383,10 @@ class Watch:
             for name in os.listdir("/proc")
             if name.isdigit() and int(name) not in self._own
         ]
+        if self._root is None and pids:
+            # Of the session's init, whose mounts are every process's: a
+            # session can mount nothing of its own
+            self._root = Root.of(self._proc, min(pids))
         self._look_for_links(pids, now)
         self._look_at_processes(pids, now)
         connected, waiting, passed_over = sockets()
@@ -399,6 +435,7 @@ class Watch:
             del self._processes[pid]
             self._parents.pop(pid, None)
             self._said.pop(pid, None)
+            self._images.pop(pid, None)
         for pid in pids:
             known = self._processes.get(pid)
             if known:
@@ -420,18 +457,16 @@ class Watch:
         seen to hold before, said aloud with the process as a connection
         is. As often as the process is looked at: a file opened and
         closed between two looks is not seen. No more than MOST_OPENED in
-        all, then a word that there were more."""
+        all, then a word that there were more. Of its descriptors, no
+        more than MOST_DESCRIPTORS of proc.py, then a word that there
+        were more."""
         known = self._processes.get(pid)
         if self._secrets is None or known is None or self._opened.too_many:
             return
-        directory = f"{self._proc}/{pid}/fd"
-        try:
-            descriptors = os.listdir(directory)
-        except OSError:
-            return
+        descriptors = Descriptors(self._proc, pid)
         process = (pid, known[0][0])
         for descriptor in descriptors:
-            held = self._held(f"{directory}/{descriptor}")
+            held = self._held(descriptor)
             if held is None:
                 continue
             path, kind = held
@@ -450,6 +485,15 @@ class Watch:
                 secret=kind,
                 pids=[pid],
             )
+        if descriptors.passed_over:
+            self._too_many_descriptors(pid)
+
+    def _too_many_descriptors(self, pid: int) -> None:
+        """Note once that a process had more descriptors than are looked
+        through, see MOST_DESCRIPTORS of proc.py: the first that did."""
+        if pid and not self._said_too_many_descriptors:
+            self._said_too_many_descriptors = True
+            self.note(reserved=True, note=Note.TOO_MANY_DESCRIPTORS, pid=pid)
 
     def _held(self, descriptor: str) -> tuple[str, str] | None:
         """The file of secrets a descriptor holds, by the link of /proc it
@@ -484,7 +528,14 @@ class Watch:
         # and another program when it runs something else
         what = (started, program, argv)
         if not known or known[0] != what:
-            self.note(pid=pid, ppid=parent, exe=program, argv=argv)
+            image = self._root.holds(self._proc, pid, program) if self._root else None
+            if image is None:
+                self._images.pop(pid, None)
+            else:
+                self._images[pid] = image
+            self.note(
+                pid=pid, ppid=parent, exe=program, argv=argv, **self._of_image(pid)
+            )
             known = (what, now, now)
             # The files of secrets it holds are noted again, as held by
             # what it is now: a shell that opens a key and becomes the
@@ -518,6 +569,7 @@ class Watch:
         if not new:
             return
         holders = self._holders.of(set(new.values()), pids)
+        self._too_many_descriptors(self._holders.passed_over)
         for found in new.items():
             key, inode = found
             held_by = holders.get(inode, [])
@@ -563,6 +615,7 @@ class Watch:
         if not new:
             return
         holders = self._holders.of(set(new.values()), pids)
+        self._too_many_descriptors(self._holders.passed_over)
         for key, inode in new.items():
             self._listening.add((key, inode))
             port, on, _ = key

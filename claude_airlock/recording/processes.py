@@ -67,6 +67,7 @@ from ..settings import Host, Settings, variable
 from .health import Ended, Sample, read_health
 from .procwatch import Note, Secrets, is_loopback, started_last
 from .records import TracedSession
+from .secrets import CLAUDE_PROGRAM
 from .sidecar import Sidecar
 
 PROCESSES_SUFFIX = "procs"
@@ -85,8 +86,34 @@ WATCHER_MODULE_BYTES = 1 << 20
 KEPT_RECORDS = 100
 # Of a command line as shown next to a connection
 SHOWN_WIDTH = 60
-# How many of those a process comes from are named next to it
+# How many of those a process comes from are named next to it, and of the
+# others that held its connection
 SHOWN_PARENTS = 3
+SHOWN_OTHERS = 3
+# The process of a container that started its command: docker run --init
+# has it, see session.py of sandbox
+INIT_PID = 1
+# Where the image keeps its programs, which no session can write. Of a
+# record that does not say whether a program is on the image's read-only
+# root (one gVisor told of, see gvisor.py, or where the watcher could not
+# tell), one under these is taken to be the image's: a session given a
+# directory under one of them could put a program there, which would then
+# be named as one of the image's
+IMAGE_PROGRAMS = (
+    "/usr/bin/",
+    "/usr/sbin/",
+    "/usr/lib/",
+    "/usr/libexec/",
+    "/usr/local/bin/",
+    "/usr/local/lib/",
+    "/bin/",
+    "/sbin/",
+    "/lib/",
+    "/lib64/",
+)
+# What the kernel puts after the path of a program that was removed, or
+# never had one (memfd_create)
+DELETED = " (deleted)"
 # A session shorter than this may be over before its watcher is up, which
 # is then not worth a word
 SOON_OVER = 5.0
@@ -359,22 +386,37 @@ UNREADABLE_PROGRAM = "NOT READABLE, it is named as it says itself"
 @dataclass(frozen=True)
 class Process:
     """A process as it was noted: when, what it ran and whose child it
-    is."""
+    is, and whether its program is the image's, on the session's
+    read-only root, as the watcher could tell (see Root of procwatch),
+    none where the record does not say."""
 
     when: float
     pid: int
     parent: int
     program: str
     argv: tuple[str, ...]
+    image: bool | None = None
+
+    @property
+    def of_image(self) -> bool:
+        """Whether its program is the image's: as the record says, else
+        by where it is, see IMAGE_PROGRAMS."""
+        if self.image is not None:
+            return self.image
+        return self.program.startswith(IMAGE_PROGRAMS) and not self.program.endswith(
+            DELETED
+        )
 
     @property
     def name(self) -> str:
-        """What it is called for short: its program. Where that could
-        not be read, what it says it is, marked as that (git?): a
-        process can keep its program from being read and call itself
+        """What it is called for short: its program, by its name where
+        that is the image's, else by its whole path, a program the
+        session could have put there under any name (/tmp/.x/git). Where
+        it could not be read, what it says it is, marked as that (git?):
+        a process can keep its program from being read and call itself
         anything, see UNREADABLE_PROGRAM."""
         if self.program:
-            return os.path.basename(self.program)
+            return os.path.basename(self.program) if self.of_image else self.program
         return os.path.basename(self.argv[0] if self.argv else "") + "?"
 
     @property
@@ -414,12 +456,6 @@ class Listener:
         """Where it waits, as written: 0.0.0.0:8080, [::]:8080."""
         address = f"[{self.address}]" if ":" in self.address else self.address
         return f"tcp {address}:{self.port}"
-
-    @property
-    def holder(self) -> int:
-        """Of the processes that held it, the one started last, see
-        started_last of procwatch. 0 when none was found."""
-        return started_last(self.pids) if self.pids else 0
 
 
 @dataclass(frozen=True)
@@ -489,6 +525,14 @@ class ProcessRecord:
     # there were more sockets than it keeps, of which it looked for none
     unreadable: bool = False
     too_many_sockets: bool = False
+    # The first process that had more descriptors than the watcher looks
+    # through, none when none did: what it held past them was not seen
+    too_many_descriptors: int | None = None
+    # The session's own Claude Code, by its id: the first process noted
+    # to run the image's program as a child of the container's init, none
+    # before one was. Any other run of that program is a command's, which
+    # can start one and tell it to do anything
+    claude: int | None = None
     # Each time it said that its looks came late, in the order it did
     slowed: list[Slowed] = field(default_factory=list)
     # When the watcher got to watch, none for one that did not, and when
@@ -585,6 +629,8 @@ class ProcessRecord:
         if note == Note.HUSHED and self.hushed_at is None:
             self.hushed_at = when
         self.too_many_opened |= note == Note.TOO_MANY_OPENED
+        if note == Note.TOO_MANY_DESCRIPTORS and self.too_many_descriptors is None:
+            self.too_many_descriptors = int(said.get("pid", 0))
         if note == Note.MONITORED and self.monitored_from is None:
             self.monitored_from = when
         if note == Note.UNWRITTEN:
@@ -654,10 +700,22 @@ class ProcessRecord:
 
     def _process(self, when: float, said: dict) -> None:
         argv = tuple(str(argument) for argument in said["argv"])
+        image = said.get("image")
         found = Process(
-            when, int(said["pid"]), int(said["ppid"]), str(said["exe"]), argv
+            when,
+            int(said["pid"]),
+            int(said["ppid"]),
+            str(said["exe"]),
+            argv,
+            image if isinstance(image, bool) else None,
         )
         self.processes.append(found)
+        if (
+            self.claude is None
+            and found.parent == INIT_PID
+            and found.program == CLAUDE_PROGRAM
+        ):
+            self.claude = found.pid
         # By when each was noted, so that what a pid was at a time is
         # found without going through all it was: a process that writes
         # its own command line anew is noted as often as it likes
@@ -703,6 +761,11 @@ class ProcessRecord:
             pid = process.parent
         return found
 
+    def is_claude(self, process: Process) -> bool:
+        """Whether a process is the session's own Claude Code, see
+        claude: that one, while it runs the image's program."""
+        return process.pid == self.claude and process.program == CLAUDE_PROGRAM
+
     def holder(
         self, source_port: int, address: str, port: int, when: float
     ) -> list[Process]:
@@ -711,11 +774,45 @@ class ProcessRecord:
         that hold it the one started last, the last of them as the watcher
         lists them (see started_last of procwatch): a socket is handed
         down, the one that made it is as a rule the last of the line."""
+        return self.holders_of(source_port, address, port, when)[0]
+
+    def holders_of(
+        self, source_port: int, address: str, port: int, when: float
+    ) -> tuple[list[Process], list[Process]]:
+        """The process that held a connection made at a time and those it
+        comes from (see holder), and the other processes that held it, but
+        those it comes from: one that made it and handed it to a process
+        it did not start, which the line of the first does not name. In
+        the order the watcher lists them, an id the record has no process
+        of as a process of that id alone."""
         noted = self._held(source_port, address, port, when)
         if not noted:
-            return []
+            return [], []
         at, pids = min(noted, key=lambda found: abs(found[0] - when))
-        return self.lineage(started_last(pids), at) if pids else []
+        return self._held_by(pids, at)
+
+    def _held_by(
+        self, pids: tuple[int, ...], at: float
+    ) -> tuple[list[Process], list[Process]]:
+        """Of the processes that held a socket at a time, the one started
+        last and those it comes from, and the others, see holders_of."""
+        if not pids:
+            return [], []
+        lineage = self.lineage(started_last(pids), at)
+        line = {process.pid for process in lineage}
+        others = [
+            self.process(pid, at) or Process(at, pid, 0, "", ())
+            for pid in dict.fromkeys(pids)
+            if pid not in line
+        ]
+        return lineage, others
+
+    def listener_holders(
+        self, listener: Listener
+    ) -> tuple[list[Process], list[Process]]:
+        """The processes that held a socket that waited for connections, as
+        holders_of has them of a connection."""
+        return self._held_by(listener.pids, listener.when)
 
     def hidden_holder(
         self, source_port: int, address: str, port: int, when: float
@@ -843,6 +940,21 @@ def shown_lineage(lineage: list[Process]) -> str:
         command = command[: SHOWN_WIDTH - 3] + "..."
     parents = "".join(f" < {parent.name}" for parent in lineage[1 : SHOWN_PARENTS + 1])
     return f"[{first.pid}] {command}{parents}"
+
+
+def shown_others(
+    others: list[Process], named: Callable[[Process], str] | None = None
+) -> str:
+    """The other processes that held a connection (see holders_of), as
+    said after the one shown and those it comes from: each by its id and
+    name, or what named calls it, no more than SHOWN_OTHERS of them, and
+    how many more there were. Empty for none."""
+    shown = "".join(
+        f" + [{other.pid}] {named(other) if named else other.name}"
+        for other in others[:SHOWN_OTHERS]
+    )
+    more = len(others) - SHOWN_OTHERS
+    return shown + (f" + {more} more" if more > 0 else "")
 
 
 def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:

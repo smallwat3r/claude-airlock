@@ -22,8 +22,10 @@ of the launcher.
     {"t": 6.0, "opened": "/home/me/.config/gh/hosts.yml", "secret": "gh", "pids": [812]}
     {"t": 9.0, "note": "..."}
 
-The first when a process is first seen or has become another program, the
-second when a connection is, with the processes that hold its socket, the
+The first when a process is first seen or has become another program,
+with whether its program is the image's ("image"), on the session's
+read-only root, where that can be told (see Root of proc.py), the second
+when a connection is, with the processes that hold its socket, the
 third when a socket starts to wait for connections, the fourth when the
 session could not start a process for its limit of them, with how often
 that has been so. The fifth every HEALTH_EVERY seconds, and out of turn
@@ -58,7 +60,14 @@ from __future__ import annotations
 from . import addresses, cgroup, proc, record, rules, tables
 from .addresses import RESOLVER, is_loopback, unmapped
 from .cgroup import HEALTH_EVERY, LIMITS_EVERY, NEAR_LIMIT, CgroupHealth, percent
-from .proc import CUT, MOST_ARGUMENT, ProcessRead, command_line, kept_path
+from .proc import (
+    CUT,
+    MOST_ARGUMENT,
+    MOST_DESCRIPTORS,
+    ProcessRead,
+    command_line,
+    kept_path,
+)
 from .record import LineFile, Made, Note, Room, lined, stamped
 from .rules import OpenedOnce, Secrets, Telling, normal
 from .tables import started_last
@@ -68,6 +77,7 @@ __all__ = [
     "HEALTH_EVERY",
     "LIMITS_EVERY",
     "MOST_ARGUMENT",
+    "MOST_DESCRIPTORS",
     "NEAR_LIMIT",
     "RESOLVER",
     "CgroupHealth",
