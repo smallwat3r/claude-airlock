@@ -23,7 +23,7 @@ import dataclasses
 import re
 import textwrap
 import time
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
 
@@ -48,7 +48,7 @@ _BOLD = "**"
 # model's to write and no prose, nor wrapped at its spaces: it is cut into
 # rows as wide as there is room for, see wrapped. A shorter one is looked
 # through once, however many of its marks are opened and not closed: see
-# _code_spans and _bold_marked
+# _code_spans and _bold_spans
 MOST_MARKED = 4000
 # No more of a line whose end has not come is held than this, in
 # characters: what came of it is a line of its own past it
@@ -123,16 +123,30 @@ def _code_spans(text: str) -> list[tuple[int, int, int]]:
 
 def _code_marked(text: str, bold: bool = False) -> str:
     """A text with the backticks of its spans of code replaced by the
-    marks of this module. With bold, what is between two spans has its
-    marks of bold replaced too, what is within one is code as it is."""
-    plain: Callable[[str], str] = _bold_marked if bold else str
+    marks of this module. With bold, its marks of bold too, see
+    _bold_spans: what is bold can hold code, what is within a span of
+    code is code as it is."""
+    spans = _code_spans(text)
+    # Where each mark goes, how much of the text it stands for there, and
+    # which: none of them overlap, a pair of asterisks within a span of
+    # code is no mark
+    marks = [
+        place
+        for start, end, ticks in spans
+        for place in ((start, ticks, _CODE_MARK), (end - ticks, ticks, _CODE_MARK))
+    ]
+    if bold:
+        marks += [
+            (at, len(_BOLD), _BOLD_MARK)
+            for start, end in _bold_spans(text, spans)
+            for at in (start, end)
+        ]
     parts = []
     rest = 0
-    for start, end, ticks in _code_spans(text):
-        code = text[start + ticks : end - ticks]
-        parts += [plain(text[rest:start]), _CODE_MARK, code, _CODE_MARK]
-        rest = end
-    return "".join([*parts, plain(text[rest:])])
+    for at, length, mark in sorted(marks):
+        parts += [text[rest:at], mark]
+        rest = at + length
+    return "".join([*parts, text[rest:]])
 
 
 def _marked(line: str) -> str:
@@ -165,20 +179,25 @@ def _closes_bold(text: str, at: int) -> bool:
     return bool(before.strip()) and not (after.isalnum() or after in ("_", "*"))
 
 
-def _bold_marked(text: str) -> str:
-    """A text with the asterisks around what is bold replaced by the
-    marks of this module: from two that can start it to the first two
-    after them that can end it. The places that can end one are found
-    once, and the one after a start looked up among them: a text of
-    starts without an end is the model's to write, and is not looked
-    through to its end for each."""
+def _bold_spans(text: str, code: list[tuple[int, int, int]]) -> list[tuple[int, int]]:
+    """Where what is bold starts and ends in a text, as the places of the
+    two asterisks at either end of it: from two that can start it to the
+    first two after them that can end it, none of them within one of the
+    spans of code given (see _code_spans), which what is bold can hold.
+    The places that can end one are found once, and the one after a start
+    looked up among them: a text of starts without an end is the model's
+    to write, and is not looked through to its end for each."""
+    code_starts = [start for start, _, _ in code]
     places = []
     at = text.find(_BOLD)
     while at >= 0:
-        places.append(at)
+        # The span of code that starts last before it, if it ends past it
+        within = bisect_right(code_starts, at) - 1
+        if within < 0 or at >= code[within][1]:
+            places.append(at)
         at = text.find(_BOLD, at + 1)
     ends = [place for place in places if _closes_bold(text, place)]
-    parts = []
+    spans = []
     rest = 0
     for start in places:
         if start < rest or not _opens_bold(text, start):
@@ -188,10 +207,9 @@ def _bold_marked(text: str) -> str:
         if nearest == len(ends):
             break
         end = ends[nearest]
-        inside = text[start + len(_BOLD) : end]
-        parts += [text[rest:start], _BOLD_MARK, inside, _BOLD_MARK]
+        spans.append((start, end))
         rest = end + len(_BOLD)
-    return "".join([*parts, text[rest:]])
+    return spans
 
 
 def _styled(lines: list[str]) -> list[Styled]:

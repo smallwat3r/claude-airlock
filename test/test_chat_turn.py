@@ -518,6 +518,17 @@ class ReplyTest:
         assert lines("## The `x` plan") == [
             f"\x1b[{bold}mThe \x1b[0m\x1b[{bold};{code}mx\x1b[0m\x1b[{bold}m plan\x1b[0m"
         ]
+        # What is bold holds code, at either end of it too
+        assert lines("**The `x` plan.** Then `y`") == [
+            (
+                f"\x1b[{bold}mThe \x1b[0m\x1b[{bold};{code}mx\x1b[0m"
+                f"\x1b[{bold}m plan.\x1b[0m Then \x1b[{code}my\x1b[0m"
+            )
+        ]
+        assert lines("**`x`**") == [f"\x1b[{bold};{code}mx\x1b[0m"]
+        # Asterisks within code neither start nor end what is bold
+        assert lines("**a `b**` c") == [f"**a \x1b[{code}mb**\x1b[0m c"]
+        assert lines("`**a` b**") == [f"\x1b[{code}m**a\x1b[0m b**"]
         # Not what only looks like a mark
         assert lines("2**3 and 4**5, a * b") == ["2**3 and 4**5, a * b"]
         assert lines("`a ** b ** c`") == [f"\x1b[{code}ma ** b ** c\x1b[0m"]
