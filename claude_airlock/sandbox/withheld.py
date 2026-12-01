@@ -21,6 +21,8 @@ from ..docker import (
     Origin,
     bind,
     holding,
+    not_there,
+    not_there_said,
     refuse_past_most,
     volume_takes,
 )
@@ -388,6 +390,7 @@ class Rule(enum.Enum):
     UNRESOLVED = enum.auto()
     LINK_OUT = enum.auto()
     COLON = enum.auto()
+    NOT_THERE = enum.auto()
     UNSAFE = enum.auto()
     SECRETS = enum.auto()
     KEPT_OUT = enum.auto()
@@ -416,7 +419,8 @@ def withheld(
     way cannot be told to its end, through a directory closed to the
     launcher for one (see links_on_the_way), nor one that is, or goes
     through, a link out of a directory a session can write or could
-    (written, see link_out), nor one docker cannot take. Nor a directory
+    (written, see link_out), nor one docker cannot take, nor a link to
+    what does not exist, which docker would make as root. Nor a directory
     that is never to be mounted, see _unsafe_dir. Nor a file whose name
     says it holds secrets, by its own name and the name of what it leads
     to, see names_secrets, with the globs of shadow, nor one in a
@@ -432,6 +436,8 @@ def withheld(
         return Refusal(Rule.LINK_OUT, said + " could have made")
     if not volume_takes(path):
         return Refusal(Rule.COLON, NO_COLON)
+    if not_there(path):
+        return Refusal(Rule.NOT_THERE, not_there_said(path))
     if os.path.isdir(path):
         unsafe = _unsafe_dir(path, host, but)
         return Refusal(Rule.UNSAFE, unsafe) if unsafe else None

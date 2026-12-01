@@ -89,7 +89,11 @@ TOO_LONG = "(a line too long to read)"
 def private_dir(path: str) -> str:
     """Create a directory for the launcher's own records, with its parents,
     for the user alone: what is kept there says which hosts a session
-    reached. Returns the path."""
+    reached. One that is there is made the user's alone too, see
+    _tightened. Returns the path. Raises NotADirectoryError where
+    something else is in its place, as os.mkdir does of one above it:
+    taken for a directory, what is written there would fail later, or
+    land elsewhere."""
     # One level at a time, makedirs gives its mode to the last one alone
     missing = []
     directory = path
@@ -100,9 +104,33 @@ def private_dir(path: str) -> str:
         try:
             os.mkdir(directory, 0o700)
         except FileExistsError:
-            # Another launcher was first
+            # Another launcher was first, or it is no directory, see below
             continue
+    if not os.path.isdir(path):
+        raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), path)
+    if not missing:
+        _tightened(path)
     return path
+
+
+def _tightened(directory: str) -> None:
+    """Have a directory of the launcher's that was there be the user's
+    alone: made by an earlier version, under a looser umask, or by hand.
+    Opened as itself, never through a link, which is left as it is: what
+    a link in its place leads to is not the launcher's to change. Nor is
+    one of another user's. Nothing when it cannot be."""
+    try:
+        opened = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        found = os.fstat(opened)
+        if found.st_uid == os.getuid() and found.st_mode & 0o077:
+            os.fchmod(opened, stat.S_IMODE(found.st_mode) & 0o700)
+    except OSError:
+        pass
+    finally:
+        os.close(opened)
 
 
 def write_whole(

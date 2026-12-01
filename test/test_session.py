@@ -210,6 +210,22 @@ class DefaultSessionTest(LauncherTest):
         launched = self.launch()
         assert mounted not in [c for c in launched.calls if c[0] == "run"][-1]
 
+    def test_a_part_of_claudes_config_that_leads_nowhere_has_a_stand_in(self):
+        # A link into dotfiles that are not there: docker would make what it
+        # leads to, a directory owned by root, and the launch is not to end
+        # for it either
+        gone = self.home / "dotfiles" / "CLAUDE.md"
+        claude = self.home / ".claude"
+        (claude / "CLAUDE.md").unlink(missing_ok=True)
+        os.symlink(gone, claude / "CLAUDE.md")
+        (self.work / "log").unlink(missing_ok=True)
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        said = f"{claude / 'CLAUDE.md'} is not mounted, the session has an empty one"
+        assert f"{said}: it is a link to what does not exist" in result.stderr
+        assert not [f for f in result.flags if f"--volume={claude / 'CLAUDE.md'}:" in f]
+        assert not gone.parent.exists()
+
     def test_a_git_config_that_leads_out_of_what_a_session_can_write_is_not_mounted(
         self,
     ):
@@ -293,12 +309,22 @@ class DefaultSessionTest(LauncherTest):
         # Given more than the system takes, which a session can bring about
         # with the files it makes, each mounted
         too_long = OSError(errno.E2BIG, os.strerror(errno.E2BIG))
-        args = ("run", "--volume=/dev/null:/x:ro", "--mount=type=bind", "img")
+        args = (
+            "run",
+            "--volume=/dev/null:/p/deep/a:ro",
+            "--volume=/dev/null:/p/deep/b:ro",
+            '--mount=type=bind,source=/s,"target=/p/a,b",readonly',
+            "img",
+        )
         with (
             mock.patch.object(subprocess, "run", side_effect=too_long),
-            pytest.raises(errors.Fatal, match="4 arguments of 0 kB, 2 of them mounts"),
+            pytest.raises(errors.Fatal) as refused,
         ):
             docker.docker(*args)
+        # Said with where most of the mounts go, for the path to be found
+        said = str(refused.value)
+        assert "5 arguments of 0 kB, 3 of them mounts" in said
+        assert said.endswith(", 2 of them in /p/deep, the longest /p/deep/a")
 
     def test_a_long_project_name_gives_a_name_files_take(self):
         # A file takes no more than 255 bytes for a name, and files are

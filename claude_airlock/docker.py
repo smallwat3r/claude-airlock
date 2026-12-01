@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import errno
 import os
 import re
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -57,13 +59,42 @@ def unstartable(problem: OSError, args: Sequence[str]) -> Fatal:
         return Fatal(NOT_RUNNABLE)
     if problem.errno == errno.E2BIG:
         size = sum(len(os.fsencode(arg)) + 1 for arg in args)
-        mounts = sum(arg.startswith(("--volume=", "--mount=")) for arg in args)
+        targets = [_target_of(arg) for arg in args]
+        mounted = [target for target in targets if target is not None]
         return Fatal(
             f"docker {' '.join(args[:1])} cannot be started, it is given more"
             f" than the system takes: {len(args)} arguments of"
-            f" {size // 1024} kB, {mounts} of them mounts"
+            f" {size // 1024} kB, {len(mounted)} of them mounts"
+            + _most_mounted(mounted)
         )
     return Fatal(f"docker {' '.join(args[:1])} cannot be started: {problem.strerror}")
+
+
+def _target_of(arg: str) -> str | None:
+    """Where a mount of docker run goes, none for an argument that is no
+    mount: the second part of a --volume, the target of a --mount."""
+    if arg.startswith("--volume="):
+        parts = arg.removeprefix("--volume=").split(":")
+        return parts[1] if len(parts) > 1 else parts[0]
+    if arg.startswith("--mount="):
+        # Its fields as CSV writes them, see _long_mount_arg
+        for option in next(csv.reader([arg.removeprefix("--mount=")]), []):
+            name, _, value = option.partition("=")
+            if name in ("target", "destination", "dst"):
+                return value
+    return None
+
+
+def _most_mounted(targets: list[str]) -> str:
+    """Where most of the mounts go, and how many: the directory they are
+    in, for a launch given more than the system takes to say where it
+    is to be looked for. Empty without any."""
+    if not targets:
+        return ""
+    within = Counter(os.path.dirname(target) for target in targets)
+    directory, count = within.most_common(1)[0]
+    longest = max(targets, key=len)
+    return f", {count} of them in {flat(directory)}, the longest {flat(longest)[:200]}"
 
 
 def refuse_past_most(count: int, most: int, what: str) -> None:
@@ -557,11 +588,33 @@ def _refuse_unmountable(source: str, target: str, *, daemons: bool = False) -> N
     for path in (source, target):
         if not volume_takes(path):
             raise Fatal(f"cannot mount {flat(path)}: {NO_COLON}")
-    if source.startswith("/") and not daemons and not os.path.lexists(source):
-        raise Fatal(
-            f"cannot mount {flat(source)}: it does not exist, docker would make a"
-            " directory of it, owned by root"
+    if source.startswith("/") and not daemons and not_there(source):
+        raise Fatal(f"cannot mount {flat(source)}: {not_there_said(source)}")
+
+
+def not_there_said(path: str) -> str:
+    """What is said of a path that is not there to be mounted, see
+    not_there."""
+    if os.path.islink(path):
+        return (
+            "it is a link to what does not exist, docker would make a directory"
+            " where it leads, owned by root"
         )
+    return "it does not exist, docker would make a directory of it, owned by root"
+
+
+def not_there(path: str) -> bool:
+    """Whether a path is not there to be mounted: none of that name, or a
+    link that leads to none, which docker would make where it leads. Not
+    one that cannot be looked into to tell: docker, which can, says what
+    it makes of it."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _refuse_not_utf8(source: str, target: str) -> None:

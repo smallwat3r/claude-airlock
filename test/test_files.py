@@ -19,7 +19,8 @@ from typing import BinaryIO, Self, cast
 import pytest
 from harness import LauncherTest
 
-from claude_airlock import background, files, paths
+from claude_airlock import background, docker, files, paths
+from claude_airlock.errors import Fatal
 
 
 class Pieces(io.BytesIO):
@@ -551,6 +552,43 @@ class FilesTest(LauncherTest):
             entry = files.line_entry(line)
             assert isinstance(entry, files.Unreadable)
             assert entry == {"type": files.UNREADABLE, "text": text}
+
+    def test_a_private_directory_is_one_and_the_users_alone(self):
+        # Something else in its place is no directory to write in
+        leaf = self.work / "state" / "claude-airlock"
+        leaf.parent.mkdir()
+        leaf.write_text("a file")
+        with pytest.raises(NotADirectoryError):
+            files.private_dir(str(leaf))
+        # One that was there, of a looser umask, is made the user's alone
+        lax = self.work / "lax"
+        lax.mkdir()
+        lax.chmod(0o755)
+        files.private_dir(str(lax))
+        assert lax.stat().st_mode & 0o777 == 0o700
+        # Never through a link, what it leads to is not the launcher's
+        lax.chmod(0o755)
+        link = self.work / "link"
+        link.symlink_to(lax)
+        assert files.private_dir(str(link)) == str(link)
+        assert lax.stat().st_mode & 0o777 == 0o755
+
+    def test_the_root_is_not_under_itself(self):
+        assert not paths.is_under("/", "/")
+        assert not paths.is_under("/x/", "/x")
+        assert paths.is_under("/x", "/")
+        assert paths.is_within("/", "/")
+
+    def test_a_mount_of_what_is_not_there_is_refused(self):
+        gone = self.work / "gone"
+        with pytest.raises(Fatal, match="it does not exist, docker would make"):
+            docker.mount_arg(str(gone), "/x")
+        # Nor through a link to it: docker would make it where it leads
+        link = self.work / "link"
+        link.symlink_to(gone)
+        with pytest.raises(Fatal, match="a link to what does not exist"):
+            docker.mount_arg(str(link), "/x")
+        assert not gone.exists()
 
     def test_a_leading_tilde_is_the_home_directory(self):
         home = "/home/me"

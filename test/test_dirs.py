@@ -647,10 +647,12 @@ class MountArgTest:
                 mount_arg(str(there), "/here.py", "ro,z")
                 == f"--volume={there}:/here.py:ro,z"
             )
-            # A link that leads nowhere is there as a link, docker follows it
+            # Not a link that leads nowhere: docker would make it where it
+            # leads, as root
             dangling = Path(directory, "link")
             dangling.symlink_to(Path(directory, "nowhere"))
-            mount_arg(str(dangling), "/link")
+            with pytest.raises(Fatal, match="a link to what does not exist"):
+                mount_arg(str(dangling), "/link")
         # Nor is a path of the machine docker runs in looked for on this one
         inside = "/run/host-services/ssh-auth.sock"
         assert (

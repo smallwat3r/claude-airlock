@@ -27,8 +27,10 @@ SLUG_WIDTH = 200
 def is_under(path: str, directory: str) -> bool:
     """Whether a path is under a directory, not the directory itself. By
     both as they are written, neither is resolved: who asks resolves them
-    first where a link counts. The root holds every other path."""
-    return path.startswith(directory.rstrip(os.sep) + os.sep)
+    first where a link counts. The root holds every other path, and not
+    itself."""
+    top = directory.rstrip(os.sep)
+    return path.startswith(top + os.sep) and path.rstrip(os.sep) != top
 
 
 def is_within(path: str, directory: str) -> bool:
