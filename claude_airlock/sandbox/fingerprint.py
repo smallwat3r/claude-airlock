@@ -139,6 +139,9 @@ BRANCH_TARGETS = (b"remote", b"pushremote")
 # than this, it is a session's to write.
 COMMON_DIR = "commondir"
 COMMON_DIR_BYTES = 4096
+# Of a working tree a git directory keeps, the file that names the .git
+# of the working tree, as a path no longer than COMMON_DIR_BYTES
+GIT_DIR_FILE = "gitdir"
 # The entry of a git config that has git take the hooks from another
 # directory than the hooks of the git directory, as git lists it
 HOOKS_PATH = b"core.hookspath"
@@ -397,6 +400,7 @@ def git_dir_files(
         for source in git_sources(git_dir)
         for hooks in moved_hooks_dirs(top, source, within, look=look)
     ]
+    moved += _worktree_hooks_dirs(git_dir, within, look)
     relative = [value for value in user_hooks if not os.path.isabs(value)]
     tops = (top, *within)
     moved += _hooks_dirs(top, relative, tops, look)
@@ -452,18 +456,61 @@ def moved_hooks_dirs(
     """The directories core.hooksPath has git take its hooks from in place
     of .git/hooks (husky and the like), when they are in the project, or
     in a directory within, those a session was given, or are the top of
-    one: one elsewhere is out of a session's reach. By the config of the
-    project's git directory, or of the one given, and what it includes,
-    where a project keeps such a setting as often as in the config
-    itself. Of what is included on a condition, whether it holds or not
-    (see _config_values): it can hold in one place and not in another,
-    and more is watched then, not less. What git lists of the configs is
-    had from the look, see git_listing of git_config.py. Each as git
-    takes it, see _hooks_dirs."""
+    one: one elsewhere is out of a session's reach. By the configs of the
+    project's git directory, or of the one given, its config and the one
+    of its working tree (config.worktree, which git reads once
+    extensions.worktreeConfig is set, as git sparse-checkout sets it),
+    and what they include, where a project keeps such a setting as often
+    as in the config itself. Of what is included on a condition, whether
+    it holds or not (see _config_values): it can hold in one place and
+    not in another, and more is watched then, not less. What git lists of
+    the configs is had from the look, see git_listing of git_config.py.
+    Each as git takes it, see _hooks_dirs."""
     git_dir = git_dir or os.path.join(directory, ".git")
-    config = os.path.join(git_dir, "config")
-    values = _config_values(config, HOOKS_PATH, look)
+    values = [
+        value
+        for config in _git_configs(git_dir)
+        for value in _config_values(config, HOOKS_PATH, look)
+    ]
     return _hooks_dirs(directory, values, (directory, *within), look)
+
+
+def _worktree_top(directory: str) -> str:
+    """Where git runs the hooks of a working tree a git directory keeps:
+    its top, the directory of the .git its gitdir file names. The
+    directory of the working tree itself when that cannot be read, from
+    which a relative core.hooksPath leads nowhere a session was given."""
+    named = read_plain(
+        os.path.join(directory, GIT_DIR_FILE), COMMON_DIR_BYTES + 2, links=True
+    )
+    if isinstance(named, NotRead):
+        return directory
+    named = named.rstrip(b"\r\n")
+    if not named or len(named) > COMMON_DIR_BYTES or b"\0" in named:
+        return directory
+    return os.path.dirname(
+        os.path.normpath(os.path.join(directory, os.fsdecode(named)))
+    )
+
+
+def _worktree_hooks_dirs(git_dir: str, within: Sequence[str], look: Look) -> list[str]:
+    """The directories core.hooksPath has git take the hooks from in the
+    working trees a git directory keeps (git worktree add), as each one's
+    own config.worktree says it: a relative one from the top of that
+    working tree, see _worktree_top. Only those that lead into a
+    directory within, or to one, as for the git directory's own, see
+    _hooks_dirs: a working tree is often elsewhere. No more of them than
+    MOST_WORKTREES, as _worktree_sources has them."""
+    listing = look.listing(os.path.join(git_dir, GIT_WORKTREES), MOST_WORKTREES)
+    found: list[str] = []
+    for entry in listing.entries[:MOST_WORKTREES] if listing else ():
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        config = os.path.join(entry.path, "config.worktree")
+        values = _config_values(config, HOOKS_PATH, look)
+        if values:
+            found += _hooks_dirs(_worktree_top(entry.path), values, within, look)
+    return found
 
 
 def _hooks_dirs(

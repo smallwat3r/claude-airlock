@@ -477,7 +477,9 @@ rather than locked: the launcher warns when a session changed one.
 
 - In the project and every extra directory, for git: `.git/config` with
   the files it includes, and the git hooks, in `.git/hooks` and where
-  its `core.hooksPath` or yours has git take them from. When that is the
+  its `core.hooksPath` or yours has git take them from, set in
+  `.git/config`, in `.git/config.worktree` (which `git sparse-checkout`
+  has git read) or in that of a working tree made from it. When that is the
   top of the working tree (`core.hooksPath = .`) or of an extra
   directory, the files there named as git's hooks are watched
   (`pre-commit` and the others of githooks(5)), not the rest of the

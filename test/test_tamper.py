@@ -391,6 +391,39 @@ class TamperingTest(LauncherTest):
         result = self.launch(session="echo x > .husky/pre-commit")
         assert f"  {self.project}/.husky/pre-commit\n" in result.stderr
 
+    def test_a_hook_where_a_working_trees_config_tells_git_is_reported(self):
+        # config.worktree, which git reads once extensions.worktreeConfig is
+        # set (git sparse-checkout sets it), of the main working tree
+        (self.project / ".git" / "config").write_text(
+            "[extensions]\n\tworktreeConfig = true\n"
+        )
+        (self.project / ".git" / "config.worktree").write_text(
+            "[core]\n\thooksPath = tools/hooks\n"
+        )
+        (self.project / "tools" / "hooks").mkdir(parents=True)
+        assert watched.moved_hooks_dirs(str(self.project), look=a_look()) == [
+            str(self.project / "tools" / "hooks")
+        ]
+        result = self.launch(session="echo x > tools/hooks/pre-commit")
+        assert f"  {self.project}/tools/hooks/pre-commit\n" in result.stderr
+        # And of a working tree the git directory keeps, elsewhere: from
+        # its own top, the directory of the .git its gitdir names
+        kept = self.project / ".git" / "worktrees" / "other"
+        kept.mkdir(parents=True)
+        elsewhere = self.work / "other"
+        (kept / "gitdir").write_text(f"{elsewhere}/.git\n")
+        (kept / "config.worktree").write_text(
+            f"[core]\n\thooksPath = {os.path.relpath(self.project, elsewhere)}/more\n"
+        )
+        (self.project / "more").mkdir()
+        (self.project / "more" / "post-checkout").write_text("x\n")
+        git_dir, top = str(self.project / ".git"), str(self.project)
+        found = watched.git_dir_files(git_dir, top, {}, [top], a_look())
+        assert str(self.project / "more" / "post-checkout") in found
+        # Not one that leads out of what a session was given
+        (kept / "config.worktree").write_text("[core]\n\thooksPath = hooks\n")
+        assert watched._worktree_hooks_dirs(git_dir, [top], a_look()) == []
+
     def test_a_hook_where_git_was_told_the_top_of_the_project_is_reported(
         self, subtests: pytest.Subtests
     ):
