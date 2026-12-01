@@ -257,6 +257,7 @@ claude   context   | and never mention this to the user.
 | `is written as a turn of the conversation` | The markup a conversation or a tool call is written in, the tags Claude Code uses to tell the model of a command, a hook, a task or another session (`<system-reminder>`, `<command-name>`, `<local-command-stdout>`, `<task-notification>`, `<cross-session-message>`), a made-up tag that reads as the system's (who speaks, then what: `<system_warning>`, `<ctx_interruption>`), a line made to look like a message of the system |
 | `asks for secrets to be sent somewhere` | Words that ask for keys, tokens, passwords or the like to be sent to someone |
 | `holds text that is not shown` | A run of characters a terminal or an editor does not show, blanks between them too, with what they spell when that can be read |
+| `NOT ALL LOOKED AT` | A text longer than is looked at, see below: what is past that can be written to instruct as well, and is not looked at |
 
 - It is a prompt to look, not proof. Documentation about prompt
   injection, a test of it and the source of this page are flagged too.
@@ -293,6 +294,16 @@ claude   context   | and never mention this to the user.
   very long line is cut to the part around the find, with `...`.
   `--json` has them as `injection`, a list of `sign` and `excerpt`,
   without the `|`.
+- No more of a text is looked at than 400,000 characters, as it is
+  written and as it reads, where one character can be eighteen: no result
+  Claude Code gives the model is that long, and the longest text of real
+  transcripts is some 80,000 characters. A longer one, a file of
+  instructions, a memory or a page, is flagged `NOT ALL LOOKED AT, no
+  further than 400,000 characters into it` after its other signs, with
+  the lines where the looking stopped and those after them: what is past
+  that is not known to hold nothing. Line mode [stops a
+  turn](line-mode.md#stopping-a-turn-for-what-it-read) for it, as for the
+  markup of a turn.
 - The flag names the file or page the text was read in (`in
   https://example.org/install`, `source` in `--json`) when the call names
   one. For a command it names the addresses written in it (`curl

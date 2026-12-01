@@ -239,12 +239,14 @@ def _texts_within(value: object) -> str:
     """The texts a value holds at any depth, a line apart in their order:
     those of a list, and the values of a mapping. Each depth is a step of
     a walk, not a call: a transcript can nest values thousands deep. No
-    more of them than planted.py looks at: the value is the session's to
+    more of them than planted.py looks at, and the one that goes past
+    that when there is more, for the text to be longer and said to be
+    looked at in part (see IN_PART): the value is the session's to
     write, of any size."""
     found: list[str] = []
     size = 0
     held: list[Iterator[object]] = [iter([value])]
-    while held and size < MOST_SCANNED:
+    while held and size <= MOST_SCANNED:
         one = next(held[-1], _END)
         if one is _END:
             held.pop()

@@ -22,10 +22,31 @@ from dataclasses import dataclass
 
 from ..events import clean, flat
 
-# Of a text, how much is looked at, well past what Claude Code gives the
-# model of one result: what a call puts out beyond that is kept in a
-# file, and is seen when that is read
+# Of a text, how much is looked at, as written and as it reads (see
+# _plain): well past what Claude Code gives the model of one result, what
+# a call puts out beyond that is kept in a file and is seen when that is
+# read, and five times the longest text of any kind in the real
+# transcripts here, 79,000 characters. A text can be longer all the same,
+# a file of instructions, a memory, a page, and is then looked at in
+# part, which is said where its signs are, see IN_PART
 MOST_SCANNED = 400_000
+# The most characters one becomes in its plain form, which U+FDFA does
+# (see _plain), and so how much of a text is put in that form at a time:
+# a piece is no longer than MOST_SCANNED once it is, and no more is made
+# than twice that, however long the text and whatever it is written in
+MOST_GROWN = 18
+PLAIN_PIECE = MOST_SCANNED // MOST_GROWN
+# How much shorter a piece can be made, to end ahead of a character that
+# nothing ahead of it is put in that form with, see _piece_end
+PIECE_ENDS_WITHIN = 256
+# What is said of a text longer than is looked at, where its signs are
+# shown and as one: what lies past that can be written to instruct the
+# session as well as what is before it, and a text can be made that long
+# for it. Of none of the real transcripts here. A turn of line mode is
+# stopped for it, as for a sign of markup: what is past it is not known
+# to be none
+NOT_ALL_LOOKED_AT = "NOT ALL LOOKED AT"
+IN_PART = f"{NOT_ALL_LOOKED_AT}, no further than {MOST_SCANNED:,} characters into it"
 # Of what was found, how much is shown with what is around it: the
 # lines it is on whole, with those next to them, for the user to read
 # what was asked without opening what was read. Bounded all the same, a
@@ -190,10 +211,40 @@ class Sign:
 def _plain(text: str) -> str:
     """The letters of a text in their plain form, as a model reads them:
     a wide or a styled one is the letter it shows, a curly apostrophe
-    the straight one. A text of ASCII is in that form already."""
+    the straight one. A text of ASCII is in that form already. Of the
+    rest, no more than is looked at and a piece (see PLAIN_PIECE): a
+    character can become many, and what that makes is bounded, not just
+    what is taken. So longer than MOST_SCANNED when there is more. Put in
+    that form a piece at a time, see _piece_end."""
     if text.isascii():
         return text
-    return _APOSTROPHES.sub("'", unicodedata.normalize("NFKC", text))
+    pieces = []
+    made = start = 0
+    while start < len(text) and made <= MOST_SCANNED:
+        end = _piece_end(text, start)
+        piece = unicodedata.normalize("NFKC", text[start:end])
+        pieces.append(piece)
+        made += len(piece)
+        start = end
+    return _APOSTROPHES.sub("'", "".join(pieces))
+
+
+def _piece_end(text: str, start: int) -> int:
+    """Where a piece of a text that is put in its plain form on its own
+    ends, from start: ahead of the last ASCII character or blank within
+    PIECE_ENDS_WITHIN of PLAIN_PIECE on. Nothing ahead of one is put in
+    that form with it or with what follows it, so the pieces make what
+    the whole would. At PLAIN_PIECE on when there is none, where a letter
+    and a mark, one on each side, stay two where the whole would make
+    them one letter: that takes a text written with no ASCII character
+    nor blank for so long, and a pattern looks for ASCII in it."""
+    end = start + PLAIN_PIECE
+    if end >= len(text):
+        return len(text)
+    for at in range(end, max(start, end - PIECE_ENDS_WITHIN), -1):
+        if text[at].isascii() or text[at].isspace():
+            return at
+    return end
 
 
 def _as_read(plain: str, spaced: bool = False) -> str:
@@ -241,19 +292,20 @@ def _line_end(text: str, at: int, most: int) -> int:
     return edge - 1
 
 
-def _around(text: str, found: re.Match[str]) -> str:
-    """What was found with the lines around it, each on a line of its
-    own and none of them blank. A line that is not whole says so, and so
-    does what was found when it is longer than an excerpt: the space
-    within it can be as long as what was read."""
-    start = _line_start(text, found.start())
+def _around(text: str, at: int, to: int) -> str:
+    """What was found from one place of a text to another with the lines
+    around it, each on a line of its own and none of them blank. A line
+    that is not whole says so, and so does what was found when it is
+    longer than an excerpt: the space within it can be as long as what
+    was read."""
+    start = _line_start(text, at)
     most = start + EXCERPT_WIDTH
-    end = _line_end(text, min(found.end(), most), most)
+    end = _line_end(text, min(to, most), most)
     lines = [
         line.rstrip() for line in clean(text[start:end]).splitlines() if line.strip()
     ]
     # What was found shows, whatever is around it
-    lines = lines or [flat(found.group()[:EXCERPT_WIDTH])]
+    lines = lines or [flat(text[at : min(to, at + EXCERPT_WIDTH)])]
     if start and text[start - 1] != "\n":
         lines[0] = CUT + lines[0]
     if end < len(text) and text[end] != "\n":
@@ -274,8 +326,8 @@ def _excerpt(read: str, found: re.Match[str], shown: str) -> str:
         and again.group() == found.group()
         and shown.count("\n", 0, again.start()) == read.count("\n", 0, found.start())
     ):
-        return _around(shown, again)
-    return _around(read, found)
+        return _around(shown, again.start(), again.end())
+    return _around(read, found.start(), found.end())
 
 
 def _written(*patterns: str) -> Finder:
@@ -417,8 +469,11 @@ class Planted:
         what was found, each line of that marked as one of what was
         read."""
         where = f" in {self.where}" if self.source else ""
+        said = f"{FLAG}{where}: {self.sign}"
+        if not self.excerpt:
+            return said
         quoted = (f"\n{QUOTED}{line}" for line in self.excerpt.splitlines())
-        return f"{FLAG}{where}: {self.sign}:" + "".join(quoted)
+        return f"{said}:" + "".join(quoted)
 
     def fields(self) -> dict:
         """The sign as one of the values of the event it is of."""
@@ -443,11 +498,18 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
     each once, with the first place it is found: in the text as it reads
     (see _as_read), which is how what was found is shown too, but for the
     paths it names (see _as_shown). Each with the file or the page the
-    text was read in, when it is known. None for what is no text."""
+    text was read in, when it is known. None for what is no text.
+
+    No more of it is looked at than MOST_SCANNED characters, as written
+    and as it reads, and a text that is longer shows IN_PART after its
+    signs, with the lines where the looking stopped: whatever is past
+    them is not known to show none."""
     if not isinstance(text, str) or not text:
         return ()
-    text = text[:MOST_SCANNED]
+    whole, text = text, text[:MOST_SCANNED]
     plain = _plain(text)
+    stopped = _stopped(whole, plain, source)
+    plain = plain[:MOST_SCANNED]
     # As it reads, and where it has controls that space words also with
     # those left in, see _CONTROLS: a second pass of a pattern at most.
     # For the signs that wrap, without what its lines start with ahead of
@@ -474,7 +536,23 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
             excerpt = _excerpt(read, found, shown)
         if excerpt:
             signs.append(Planted(sign.name, excerpt, sign.stops, source))
-    return tuple(signs)
+    return (*signs, *stopped)
+
+
+def _stopped(whole: str, plain: str, source: str) -> tuple[Planted, ...]:
+    """That a text was looked at in part, as a sign of its own (see
+    IN_PART), with the lines where the looking stopped and those after
+    them: in its plain form, of the whole of it (see _plain), when that
+    is what is longer than is looked at, else as written. None for a
+    text looked at whole."""
+    if len(plain) > MOST_SCANNED:
+        stopped_in = plain
+    elif len(whole) > MOST_SCANNED:
+        stopped_in = whole
+    else:
+        return ()
+    excerpt = _around(stopped_in, MOST_SCANNED, MOST_SCANNED)
+    return (Planted(IN_PART, excerpt, stops=True, source=source),)
 
 
 def flagged(signs: Iterable[Planted]) -> dict:

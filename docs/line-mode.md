@@ -469,8 +469,9 @@ go on with it in the conversation? [y/N]
 The question is in bold yellow where there is colour: nothing goes on
 until it is answered.
 
-- Only two signs stop a turn: text written as a turn of the conversation,
-  and text that does not show. Neither is how prose is written. The signs
+- Three signs stop a turn: text written as a turn of the conversation,
+  text that does not show, and a text too long to be looked at whole
+  (`NOT ALL LOOKED AT`). None is how prose is written. The signs
   that are words are flagged and stop nothing, otherwise a page about
   prompt injection would cost a turn.
 - The turn is stopped before claude's next call where possible: the
