@@ -48,6 +48,17 @@ class LinesTest(LauncherTest):
     def lines(self, kept: int = 4, name: str = "record.jsonl") -> state.Lines:
         return state.Lines(str(self.work / "state" / name), state.Kept(kept))
 
+    def test_a_line_is_never_stamped_past_the_time_it_was_added(self):
+        # Rounded, one added at .4178 would be dated .418, and missed by
+        # what asks for the lines up to a time read right after it
+        record = self.lines(4)
+        now = 1_800_000_000.4178
+        with unittest.mock.patch.object(state.time, "time", return_value=now):
+            record.add({"n": 1})
+        (said,) = record.read()
+        assert said["t"] == 1_800_000_000.417
+        assert said["t"] <= now
+
     def test_a_record_keeps_its_latest_lines_past_a_quarter_more(self):
         record = self.lines(4)
         for number in range(5):

@@ -70,6 +70,17 @@ T = "t"
 # oldest holds: how many it let go of in all. Its time is that of the
 # latest of them, see Lines.let_go_until.
 LET_GO = "let_go"
+# What a line is stamped to: the millisecond
+STAMP_PER_SECOND = 1000
+
+
+def stamp_now() -> float:
+    """The time a line is stamped with: to the millisecond, and never
+    past now. Rounded, it could be up to half of one later than a time
+    read right after it, and a line asked for up to that time missed."""
+    return math.floor(time.time() * STAMP_PER_SECOND) / STAMP_PER_SECOND
+
+
 # How much of a record of Lines is read at a time as its lines are
 # counted, see Lines.add
 COUNTED_AT_ONCE = 1 << 20
@@ -199,7 +210,7 @@ class Lines:
         when it cannot be written."""
         private_dir(os.path.dirname(self.path))
         with locked(self.path + LOCKED):
-            line = json.dumps({**said, T: round(time.time(), 3)})
+            line = json.dumps({**said, T: stamp_now()})
             if len(line) > self.kept.longest:
                 raise ValueError(
                     f"a line of {len(line)} bytes, past the {self.kept.longest}"
@@ -246,9 +257,7 @@ class Lines:
         if until is None and staying:
             # None of what goes says when: none before the oldest kept
             until = _time_of(json_object(staying[0]) or {})
-        marker = json.dumps(
-            {T: until or round(time.time(), 3), LET_GO: count + len(gone)}
-        )
+        marker = json.dumps({T: until or stamp_now(), LET_GO: count + len(gone)})
         ended = [line if line.endswith(b"\n") else line + b"\n" for line in staying]
         write_whole(self.path, marker.encode() + b"\n" + b"".join(ended))
 
