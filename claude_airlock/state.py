@@ -595,6 +595,12 @@ class State:
         return os.path.join(self.gvisor_dir, "pod-init.json")
 
     @property
+    def tmux_dir(self) -> str:
+        # The socket of the tmux each session of CLAUDE_AIRLOCK_TMUX runs
+        # in, named after it, see tmux.py
+        return os.path.join(self.top, "tmux")
+
+    @property
     def agent_sockets_dir(self) -> str:
         # Where the sessions' way to the SSH agent listens, see ssh_agent.py
         return os.path.join(self.top, "agents")

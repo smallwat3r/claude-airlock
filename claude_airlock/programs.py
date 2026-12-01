@@ -1,5 +1,5 @@
-"""The programs of the host the launcher runs: docker, git, ps and
-security. Each is run from where it was found once, see use, which
+"""The programs of the host the launcher runs: docker, git, ps, security
+and tmux. Each is run from where it was found once, see use, which
 OwnFiles of sandbox/withheld.py decides, not from where PATH leads at
 each start: a directory of PATH a session can write (direnv's PATH_add,
 node_modules/.bin) could hold one of its own by then, and it would run
@@ -16,8 +16,10 @@ GIT = "git"
 PS = "ps"
 # What reads and writes the Keychain of macOS, see sandbox/login.py
 SECURITY = "security"
+# What a session runs in with CLAUDE_AIRLOCK_TMUX, see tmux.py
+TMUX = "tmux"
 # Each program of the host the launcher runs
-RUN = (DOCKER, GIT, PS, SECURITY)
+RUN = (DOCKER, GIT, PS, SECURITY, TMUX)
 
 # Where each program that was found is, see use
 _found: dict[str, str] = {}
@@ -30,6 +32,12 @@ def program(name: str) -> str:
     when it was not found, which is then said as for a program that is
     not there."""
     return _found.get(name, name)
+
+
+def found(name: str) -> str | None:
+    """Where the program of that name was found, see use, none when it
+    was not, or before the programs are looked for."""
+    return _found.get(name)
 
 
 def use(found: Mapping[str, str], path: str) -> None:

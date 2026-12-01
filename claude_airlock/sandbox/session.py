@@ -72,6 +72,17 @@ def _claim_name(directory: str, name: str) -> int | None:
     return try_lock_file(os.path.join(directory, name))
 
 
+def named_after(host: Host, env: Mapping[str, str]) -> str:
+    """What a session is named after: its project, and the instance of
+    the Emacs buffer it runs in (*claude:dir:instance*), when it does."""
+    name = os.path.basename(host.project_dir)
+    buffer_name = env.get("CLAUDE_BUFFER_NAME")
+    if buffer_name:
+        instance = buffer_name.rsplit(":", 1)[-1]
+        name += "-" + instance.removesuffix("*")
+    return name
+
+
 @contextmanager
 def container_name(host: Host, env: Mapping[str, str]) -> Iterator[str]:
     """claude-{project}[-{instance}], the instance taken from the Emacs
@@ -79,11 +90,7 @@ def container_name(host: Host, env: Mapping[str, str]) -> Iterator[str]:
     Claimed for as long as the block lasts: a container only takes its
     name when it starts, and two launchers started together would both
     find the same one free."""
-    name = "claude-" + os.path.basename(host.project_dir)
-    buffer_name = env.get("CLAUDE_BUFFER_NAME")
-    if buffer_name:
-        instance = buffer_name.rsplit(":", 1)[-1]
-        name += "-" + instance.removesuffix("*")
+    name = "claude-" + named_after(host, env)
     # No longer than files named after it can take, see SESSION_NAME_WIDTH,
     # and without what a sidecar's name has after its session's, see
     # SIDECAR_SEPARATOR

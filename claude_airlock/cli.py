@@ -105,6 +105,7 @@ from .settings import (
     settings_help,
 )
 from .state import Lock
+from .tmux import attach, held_until_read, run_in_tmux, window_command
 
 
 class ParsedArgs(NamedTuple):
@@ -184,16 +185,9 @@ def _main(argv: list[str], usage: str = "") -> int:
     config = own.reading(os.path.join(host.user_conf, "config"))
     settings = load_settings(env, config)
 
-    # What needs neither the image nor the directories of a session
-    if action is Action.NET_LOG:
-        return net_log()
-    if action is Action.TRACE:
-        following = "--follow" in claude_args
-        return (follow if following else trace)(host, claude_args)
-    if action is Action.NET_RELOAD:
-        with sidecars_locked(host):
-            start_egress_proxy(host)
-        return 0
+    done = _without_a_session(action, host, claude_args, own)
+    if done is not None:
+        return done
 
     if action is Action.RUN and settings.line_mode and has_a_conversation(claude_args):
         # Line mode, Claude Code without its native UI, see chat/
@@ -229,7 +223,30 @@ def _main(argv: list[str], usage: str = "") -> int:
     # A link this session leaves in them is its doing at later launches
     remember(host, written=[*written, *(each.path for each in claude)])
     plan = Plan(settings, host, image, action, dirs, protected, claude_args)
+    # In a tmux of its own, with CLAUDE_AIRLOCK_TMUX: once the programs
+    # of the host it runs are known to be none a session can write, tmux
+    # among them
+    run_in_tmux(settings, host, action, argv, own)
     return _chats(plan) if plan.is_chat else session(plan)
+
+
+def _without_a_session(
+    action: Action, host: Host, args: list[str], own: OwnFiles
+) -> int | None:
+    """Do what needs neither the image nor the directories of a session,
+    given the arguments that follow the option. Its exit status, none for
+    an action that is not one of those."""
+    if action is Action.NET_LOG:
+        return net_log()
+    if action is Action.TRACE:
+        return (follow if "--follow" in args else trace)(host, args)
+    if action is Action.NET_RELOAD:
+        with sidecars_locked(host):
+            start_egress_proxy(host)
+        return 0
+    if action is Action.ATTACH:
+        return attach(host, args, own)
+    return None
 
 
 @dataclass(frozen=True)
@@ -625,7 +642,16 @@ def _checked(check: PendingCheck, name: str, ending: Ending) -> None:
 def cli(usage: str = "") -> int:
     """Run the launcher on the arguments of the command line. usage is
     the text --help prints ahead of the settings, the docstring of
-    bin/claude-airlock."""
+    bin/claude-airlock. In the window of a tmux, which closes as the
+    launcher ends, what it said last is left there to be read."""
+    status = _launched(usage)
+    if window_command(os.environ):
+        held_until_read(status)
+    return status
+
+
+def _launched(usage: str) -> int:
+    """Run the launcher, see cli. Its exit status."""
     try:
         # Whatever a session wrote, showing it must not be what fails: a
         # character the terminal's encoding has none for is written as

@@ -35,6 +35,12 @@ sandbox's own.
                                  sessions do as they do it, --only shows
                                  the kinds of event named (bash, net),
                                  --failed what went wrong
+  claude-airlock --attach [NAME] this terminal on a session that runs in
+                                 tmux (CLAUDE_AIRLOCK_TMUX=1), from another
+                                 one, over SSH say: the one of this
+                                 project, or the only one, or the one
+                                 named NAME, lists them when there are
+                                 several
   claude-airlock --worktree [NAME]   second session on its own checkout
   claude-airlock --help, -h      this text, then exit. For claude's own:
                                  claude-airlock --shell -c "claude --help"

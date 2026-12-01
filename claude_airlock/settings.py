@@ -135,6 +135,9 @@ class Settings:
     # positive, the session is in a sandbox already, and what is flagged
     # is flagged and recorded either way
     injection_stop: bool = False
+    # Whether a session runs in a tmux of its own on the host, for
+    # --attach to reach it from another terminal, see tmux.py
+    tmux: bool = False
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -463,6 +466,11 @@ SETTINGS = (
         "INJECTION_STOP",
         Kind.SWITCH,
         "1 stops a turn in line mode once it read what looks forged",
+    ),
+    Setting(
+        "TMUX",
+        Kind.SWITCH,
+        "1 runs a session in tmux, for --attach to reach it from another terminal",
     ),
     Setting(
         "SHARED_DIR",

@@ -1,5 +1,5 @@
-"""The programs of the host the launcher runs, docker, git, ps and
-security: each found once where PATH leads first and run from there, and
+"""The programs of the host the launcher runs, docker, git, ps, security
+and tmux: each found once where PATH leads first and run from there, and
 refused where a session can write it. A docker a session left in a
 directory of the project on PATH (direnv's PATH_add, node_modules/.bin)
 would run on the host as the user."""

@@ -1,0 +1,468 @@
+"""A session in a tmux of its own on the host, with CLAUDE_AIRLOCK_TMUX,
+which --attach reaches from another terminal: one of another device over
+SSH, through Tailscale or any VPN. The launcher listens on no port of its
+own.
+
+The launcher asked for the session becomes the tmux that starts it, and
+tmux runs the launcher again in its one window, which runs the session
+as any launcher does. Each session has a tmux server of its own: the
+server's environment is the one of the launcher that started it, whole,
+which a server shared by several sessions would give each new one in
+place of its own, its settings among it.
+
+Whoever reaches the socket of a server drives its session, and runs what
+they like on the host through tmux. So it is in the launcher's records
+(tmux_dir of state.py), a directory for the user alone that no session
+is given, see _kept_out of sandbox/withheld.py. What tmux reads as it
+starts can run commands on the host too: it reads tmux.conf of the
+launcher's config directory, held to be nothing a session can write as
+the launcher's config file is (see OwnFiles of sandbox/withheld.py), or
+nothing at all, never the user's own tmux.conf."""
+
+from __future__ import annotations
+
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+import termios
+import time
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime
+from typing import NoReturn
+
+from .action import Action
+from .errors import Fatal
+from .events import flat
+from .files import private_dir
+from .notice import UserLeft, said, warn
+from .programs import TMUX, found
+from .sandbox.session import named_after
+from .sandbox.withheld import OwnFiles
+from .settings import NAME, Host, Settings, variable
+
+# What tmux tells what runs in one of its windows: the socket, the pid of
+# the server and the number of the session, then the pane
+TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
+# The actions that run a session, which is what runs in tmux
+SESSIONS = frozenset((Action.RUN, Action.SHELL, Action.LINE_MODE))
+# What tmux reads as it starts, in the launcher's config directory, and
+# what it reads in its place when there is none
+CONFIG = "tmux.conf"
+NO_CONFIG = os.devnull
+# What a tmux started without one is told first, see _started: its prefix
+# is Ctrl-a, as screen's is, and Ctrl-a twice sends one on, where Ctrl-b
+# is left to what runs in it
+PREFIX = "C-a"
+WITHOUT_CONFIG = (
+    ("set-option", "-g", "prefix", PREFIX),
+    ("unbind-key", "C-b"),
+    ("bind-key", PREFIX, "send-prefix"),
+)
+# What ends a command of tmux at the end of any of its arguments, and what
+# is the character itself there, see _as_written
+COMMAND_END = ";"
+ESCAPED_END = "\\;"
+# What the name of a session is not to have, a dash in place of each run
+# of it with the dashes around it: tmux reads a format in a name (#{...}),
+# and . and : as the parts of a target
+_UNNAMED = re.compile(r"[^A-Za-z0-9_]+")
+# The longest name taken from the project, and the name of a session that
+# would have none of it
+LONGEST_NAME = 32
+UNNAMED = "session"
+# The most sessions of one name that run at once
+MOST_OF_A_NAME = 1000
+# The longest path of a socket the systems take, macOS's less its NUL
+LONGEST_SOCKET = 103
+# How old a socket nothing answers at is once it is taken for one a tmux
+# server left as it ended, see _let_go_of_left
+LEFT_SECONDS = 60.0
+# Seconds a tmux server is given to answer, by tmux and by a connection
+TMUX_SECONDS = 10.0
+ANSWER_SECONDS = 1.0
+# What tmux is asked of a session, its path last: that is the one value
+# that can hold a tab
+SAID_OF_A_SESSION = (
+    "#{session_name}\t#{session_attached}\t#{session_created}\t#{session_path}"
+)
+
+
+@dataclass(frozen=True)
+class Held:
+    """A session that runs in a tmux of the launcher's: its name, its
+    socket, the directory of its project, how many terminals are
+    attached to it, and when it started, none when tmux did not say."""
+
+    name: str
+    socket: str
+    project: str
+    attached: int
+    started: float | None
+
+    def shown(self, home: str) -> str:
+        """The session on a line of its own, as --attach lists it."""
+        project = flat(self.project)
+        if home and (project == home or project.startswith(home + os.sep)):
+            project = "~" + project[len(home) :]
+        said = [f"{flat(self.name):<20} {project}"]
+        if self.started is not None:
+            said.append(
+                datetime.fromtimestamp(self.started).strftime("since %Y-%m-%d %H:%M")
+            )
+        if self.attached:
+            said.append(f"{self.attached} attached")
+        return "  ".join(said)
+
+
+def _server_of(env: Mapping[str, str]) -> tuple[str, int] | None:
+    """The socket and the pid of the tmux server the launcher runs under,
+    as TMUX says them, none outside tmux."""
+    parts = env.get("TMUX", "").rsplit(",", 2)
+    if len(parts) != 3 or not parts[1].isascii() or not parts[1].isdigit():
+        return None
+    return parts[0], int(parts[1])
+
+
+def window_command(env: Mapping[str, str]) -> bool:
+    """Whether the launcher is the command of a tmux window, which tmux
+    closes once the launcher ends, see held_until_read. The window of a
+    session of CLAUDE_AIRLOCK_TMUX, or of the user's own tmux."""
+    server = _server_of(env)
+    return server is not None and server[1] == os.getppid()
+
+
+def _in_own_tmux(host: Host, env: Mapping[str, str]) -> bool:
+    """Whether the launcher runs in a tmux of the launcher's, whose
+    session --attach already reaches."""
+    server = _server_of(env)
+    if server is None:
+        return False
+    directory = os.path.dirname(server[0])
+    return os.path.realpath(directory) == os.path.realpath(host.state.tmux_dir)
+
+
+def _tmux(why: str) -> str:
+    """Where tmux is, Fatal when it is not on PATH. why says what it is
+    run for."""
+    where = found(TMUX)
+    if where is None:
+        raise Fatal(f"tmux is not on PATH, {why}")
+    return where
+
+
+def _config(host: Host, own: OwnFiles) -> str:
+    """What tmux reads as it starts: tmux.conf of the launcher's config
+    directory, once it is found to be no file a session can write, or
+    nothing, see the top of this module."""
+    path = own.reading(os.path.join(host.user_conf, CONFIG))
+    return path if os.path.exists(path) else NO_CONFIG
+
+
+def _tmux_dir(host: Host) -> str:
+    """The directory of the sockets, made for the user alone as needed."""
+    try:
+        return private_dir(host.state.tmux_dir)
+    except OSError as problem:
+        raise Fatal(
+            f"{flat(host.state.tmux_dir)} cannot be made: {problem.strerror}"
+        ) from None
+
+
+def _answers(path: str) -> bool:
+    """Whether a tmux server answers at a socket. Taken for one that does
+    when something is there that cannot be told: never started over."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(ANSWER_SECONDS)
+        try:
+            probe.connect(path)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except OSError:
+            return True
+    return True
+
+
+def _refuse_too_long(path: str) -> None:
+    """Fatal for the path of a socket the system does not take."""
+    if len(os.fsencode(path)) > LONGEST_SOCKET:
+        raise Fatal(
+            f"the socket of tmux would be {flat(path)}, longer than a socket's"
+            f" path can be ({LONGEST_SOCKET} bytes): a shorter XDG_STATE_HOME"
+            " leaves it room"
+        )
+
+
+def _free_name(directory: str, base: str) -> str:
+    """The name of a new session: base, or base-2 and on when a server
+    of that name answers. Two launchers started together can take the
+    same one, the second is then refused by tmux, which never starts a
+    session of a name it has, and says so."""
+    for number in range(1, MOST_OF_A_NAME + 1):
+        name = base if number == 1 else f"{base}-{number}"
+        path = os.path.join(directory, name)
+        _refuse_too_long(path)
+        if not _answers(path):
+            return name
+    raise Fatal(f"{MOST_OF_A_NAME} sessions named {base} run in tmux already")
+
+
+def _session_name(host: Host, env: Mapping[str, str]) -> str:
+    """What a session in tmux is named after, see named_after, in what
+    tmux takes as it is written."""
+    name = _UNNAMED.sub("-", named_after(host, env)).strip("-")
+    return name[:LONGEST_NAME].rstrip("-") or UNNAMED
+
+
+def _become(tmux: str, args: Sequence[str]) -> NoReturn:
+    """Become tmux, given args, in the launcher's environment but for
+    what tmux tells what runs in it: tmux refuses to start in a tmux of
+    its own (nested), and the server it starts would pass it on."""
+    environment = {
+        name: value for name, value in os.environ.items() if name not in TMUX_VARIABLES
+    }
+    for stream in (sys.stdout, sys.stderr):
+        with suppress(OSError):
+            stream.flush()
+    try:
+        # tmux where it was found, no shell between
+        os.execve(tmux, [tmux, *args], environment)  # noqa: S606
+    except OSError as problem:
+        raise Fatal(f"tmux cannot be started: {problem.strerror}") from None
+
+
+def _as_written(arg: str) -> str:
+    """An argument as tmux is to be given it for what it runs to have it
+    as it is. tmux takes an argument that ends with a semicolon for the
+    end of a command, after -- too, and would run what follows as one of
+    its own, on the host. One that ends with a backslash and a semicolon
+    it takes for one that ends with the semicolon alone."""
+    if arg.endswith(COMMAND_END):
+        return arg.removesuffix(COMMAND_END) + ESCAPED_END
+    return arg
+
+
+def _launcher_command(argv: Sequence[str]) -> list[str]:
+    """The launcher as it was started, to run again: the same Python,
+    isolated, with the same -X options, and the same arguments, written
+    for tmux to pass them on as they are (see _as_written). Always more
+    than one argument, which tmux runs without a shell, and in which it
+    reads no format."""
+    options = [
+        f"-X{name}" if value is True else f"-X{name}={value}"
+        for name, value in sys._xoptions.items()
+    ]
+    script = os.path.abspath(sys.argv[0])
+    command = [sys.executable, "-I", *options, script, *argv]
+    return [_as_written(arg) for arg in command]
+
+
+def _started(config: str) -> list[str]:
+    """What a new tmux server is told before its session is made: what
+    WITHOUT_CONFIG says when it reads no tmux.conf, nothing when it reads
+    one, which says it all."""
+    if config != NO_CONFIG:
+        return []
+    told = ["start-server", COMMAND_END]
+    for command in WITHOUT_CONFIG:
+        told += [*command, COMMAND_END]
+    return told
+
+
+def run_in_tmux(
+    settings: Settings, host: Host, action: Action, argv: Sequence[str], own: OwnFiles
+) -> None:
+    """Start the session of this launch in a tmux of its own, with
+    CLAUDE_AIRLOCK_TMUX: the launcher becomes the tmux that runs it again
+    in its window, given the same arguments (argv). Returns where it does
+    not: for an action that runs no session, in a tmux of the launcher's
+    already, and where tmux cannot run, without a terminal (a piped run,
+    claude -p) or at one that cannot move its cursor (TERM=dumb, Emacs's
+    M-x shell), where it is said. Fatal without tmux."""
+    env = os.environ
+    if not settings.tmux or action not in SESSIONS or _in_own_tmux(host, env):
+        return
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    term = env.get("TERM", "")
+    if term in ("", "dumb"):
+        warn(
+            f"{variable('tmux')}=1, but tmux cannot run at this terminal"
+            f" (TERM={term}): the session runs without it, --attach does not"
+            " reach it"
+        )
+        return
+    tmux = _tmux(f"{variable('tmux')}=1 runs a session in it: install it, or set 0")
+    config = _config(host, own)
+    directory = _tmux_dir(host)
+    name = _free_name(directory, _session_name(host, env))
+    socket_path = os.path.join(directory, name)
+    made = ["new-session", "-s", name, "--", *_launcher_command(argv)]
+    _become(tmux, ["-S", socket_path, "-f", config, *_started(config), *made])
+
+
+def _session_at(tmux: str, config: str, socket_path: str) -> Held | None:
+    """The session of a socket, as its server says it, none for one that
+    does not answer or has no session of the socket's name."""
+    name = os.path.basename(socket_path)
+    try:
+        listed = subprocess.run(
+            [tmux, "-S", socket_path, "-f", config, "list-sessions"]
+            + ["-F", SAID_OF_A_SESSION],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TMUX_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if listed.returncode != 0:
+        return None
+    for line in listed.stdout.splitlines():
+        fields = line.split("\t", 3)
+        if len(fields) != 4 or fields[0] != name:
+            continue
+        _, attached, started, project = fields
+        return Held(
+            name,
+            socket_path,
+            project,
+            int(attached) if attached.isascii() and attached.isdigit() else 0,
+            float(started) if started.isascii() and started.isdigit() else None,
+        )
+    return None
+
+
+def held_sessions(host: Host, tmux: str, config: str) -> list[Held]:
+    """The sessions that run in a tmux of the launcher's, by name. A
+    socket nothing answers at is let go of, see _let_go_of_left."""
+    directory = host.state.tmux_dir
+    try:
+        with os.scandir(directory) as found_there:
+            entries = sorted(found_there, key=lambda entry: entry.name)
+    except FileNotFoundError:
+        return []
+    except OSError as problem:
+        raise Fatal(f"{flat(directory)} cannot be read: {problem.strerror}") from None
+    held = []
+    for entry in entries:
+        try:
+            status = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISSOCK(status.st_mode):
+            continue
+        if not _answers(entry.path):
+            _let_go_of_left(entry.path, status)
+            continue
+        session = _session_at(tmux, config, entry.path)
+        if session is not None:
+            held.append(session)
+    return held
+
+
+def _let_go_of_left(path: str, status: os.stat_result) -> None:
+    """Remove a socket nothing answers at, which tmux leaves as its server
+    ends. Not one just made (see LEFT_SECONDS): its server can be about to
+    listen, and would be out of reach without it."""
+    if time.time() - status.st_mtime > LEFT_SECONDS:
+        with suppress(OSError):
+            os.unlink(path)
+
+
+def _same_dir(one: str, other: str) -> bool:
+    return os.path.realpath(one) == os.path.realpath(other)
+
+
+def _chosen(held: list[Held], wanted: str | None, host: Host) -> Held | None:
+    """The session to attach to: the one named wanted, or one whose name
+    starts so. Without a name, the one of this project, or the only one.
+    None when there are several, which are listed. Fatal when there is
+    none."""
+    here: list[Held] = []
+    if wanted is not None:
+        exact = [session for session in held if session.name == wanted]
+        matching = exact or [s for s in held if s.name.startswith(wanted)]
+    else:
+        here = [s for s in held if _same_dir(s.project, host.project_dir)]
+        matching = here or held
+    if len(matching) == 1:
+        return matching[0]
+    if not held:
+        raise Fatal(f"no session runs in tmux, {variable('tmux')}=1 starts one there")
+    listed = matching or held
+    for session in listed:
+        said(sys.stdout, session.shown(host.home) + "\n")
+    if not matching:
+        raise Fatal(
+            f"no session in tmux is named {flat(wanted)}, those that run there"
+            " are listed above"
+        )
+    which = " of this project" if here else ""
+    warn(
+        f"{len(listed)} sessions{which} run in tmux,"
+        f" {NAME} --attach NAME attaches to one of them"
+    )
+    return None
+
+
+def attach(host: Host, args: Sequence[str], own: OwnFiles) -> int:
+    """Attach this terminal to a session that runs in a tmux of the
+    launcher's (--attach [NAME]), by becoming the tmux that does, see
+    _chosen. Returns only where there are several to choose from."""
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        raise Fatal("--attach takes the name of a session, or nothing")
+    tmux = _tmux("--attach runs it")
+    config = _config(host, own)
+    wanted = args[0] if args else None
+    session = _chosen(held_sessions(host, tmux, config), wanted, host)
+    if session is None:
+        return 1
+    _become(
+        tmux,
+        [
+            "-S",
+            session.socket,
+            "-f",
+            config,
+            "attach-session",
+            "-t",
+            "=" + session.name,
+        ],
+    )
+
+
+def held_until_read(status: int) -> None:
+    """Keep the window open once the launcher that tmux runs in it is
+    done, until Enter is pressed there: tmux closes a window whose
+    command ended, and what the launcher said last, of the session and of
+    what it left behind, would go unread. What was typed before is not
+    taken for it. Not without a terminal to read from."""
+    try:
+        descriptor = sys.stdin.fileno()
+        was = termios.tcgetattr(descriptor)
+    except (OSError, ValueError, termios.error):
+        return
+    ended = f" with status {status}" if status else ""
+    try:
+        said(sys.stderr, f"{NAME}: done{ended}, Enter closes this window\n")
+    except UserLeft:
+        return
+    # Whatever the session left the terminal in, a line is read as one
+    cooked = list(was)
+    cooked[0] |= termios.ICRNL
+    cooked[3] |= termios.ICANON | termios.ECHO | termios.ISIG
+    try:
+        termios.tcsetattr(descriptor, termios.TCSANOW, cooked)
+        termios.tcflush(descriptor, termios.TCIFLUSH)
+        os.read(descriptor, 4096)
+    except (OSError, termios.error, KeyboardInterrupt):
+        pass
+    finally:
+        with suppress(OSError, termios.error):
+            termios.tcsetattr(descriptor, termios.TCSANOW, was)

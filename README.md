@@ -50,6 +50,8 @@ Contents:
 - [The image](#the-image) and its features
 - [Statusline](#statusline)
 - [Editor integration](#editor-integration)
+- [Reaching a session from elsewhere](#reaching-a-session-from-elsewhere),
+  in tmux
 - [Tests](#tests)
 
 ## Requirements
@@ -122,6 +124,10 @@ claude-airlock --trace --json | jq 'select(.what == "net")'   # as JSON Lines
 
 # Claude Code's native UI instead of line mode, see "Line mode"
 CLAUDE_AIRLOCK_LINE_MODE=0 claude-airlock  # or in the config file, for every session
+
+# A session in tmux, see "Reaching a session from elsewhere"
+CLAUDE_AIRLOCK_TMUX=1 claude-airlock # or in the config file, for every session
+claude-airlock --attach              # from another terminal, over SSH say
 ```
 
 ### Login
@@ -187,6 +193,7 @@ How Claude Code runs:
 | `CLAUDE_AIRLOCK_EFFORT=xhigh` | `high` | The starting effort, as `--effort` takes it. Empty leaves it to Claude Code |
 | `CLAUDE_AIRLOCK_INJECTION_STOP` | `0` | `1` makes line mode stop a turn when what it read looks forged, see [docs/line-mode.md](docs/line-mode.md#stopping-a-turn-for-what-it-read). `0` only flags it |
 | `CLAUDE_AIRLOCK_TELEMETRY` | `0` | `1` lets Claude Code send usage events and crash reports |
+| `CLAUDE_AIRLOCK_TMUX` | `0` | `1` runs each session in a tmux of its own, for `--attach` to reach it from another terminal, see [Reaching a session from elsewhere](#reaching-a-session-from-elsewhere) |
 
 The container and its image:
 
@@ -337,6 +344,57 @@ Point your editor's Claude Code integration at `claude-airlock` instead of
 - The buffer runs in [line mode](#line-mode).
 - No terminal emulator is needed, `claude-airlock` works the same from
   `M-x shell`.
+
+## Reaching a session from elsewhere
+
+With `CLAUDE_AIRLOCK_TMUX=1` each session runs in a tmux of its own on
+the host, and `claude-airlock --attach` reaches it from another terminal,
+one of your phone or laptop over SSH. The launcher opens no port, how you
+reach the host is yours to choose. With [Tailscale](https://tailscale.com)
+on the host and the device:
+
+```
+# On the host
+tailscale up --ssh                   # or your own sshd, reached over the tailnet
+CLAUDE_AIRLOCK_TMUX=1 claude-airlock
+
+# From the device
+ssh you@host                         # by its name on the tailnet
+claude-airlock --attach              # the session of this project, or the only one
+claude-airlock --attach proj-2       # one of several, by the name --attach lists
+```
+
+- **Detaching.** Ctrl-a then d, or closing the terminal, the Emacs buffer
+  or the SSH connection: the session goes on. `/exit` or Ctrl-C twice end
+  it, as ever.
+- **When it ends**, its window stays until you press Enter, with what the
+  launcher said of the session and the check of what it left behind.
+- **Several terminals** can be attached at once, the window takes the
+  size of the one used last.
+- **The prefix** is Ctrl-a, as in screen, and Ctrl-b is left to the
+  session. Ctrl-a twice sends one on, to the start of the line mode
+  prompt.
+- **The tmux config** is `~/.config/claude-airlock/tmux.conf`, never your
+  own `~/.tmux.conf`. What tmux reads runs commands on the host, so it is
+  held to what [the config file](#the-config-file) is: out of every
+  directory a session is given. With one, tmux reads it alone, and its
+  prefix is Ctrl-b unless it says otherwise:
+
+  ```
+  # ~/.config/claude-airlock/tmux.conf
+  set -g prefix C-]
+  bind C-] send-prefix
+  set -g mouse on
+  ```
+
+- **The socket.** Whoever reaches the socket of a tmux drives its session,
+  and runs what they like on the host through tmux. It is in the
+  launcher's records
+  (`~/.local/state/claude-airlock/tmux`), which only you can open and no
+  session is given.
+- **Without tmux.** A session without a terminal (`claude-airlock -p`), or
+  at one tmux cannot run at (`TERM=dumb`, as in `M-x shell`), runs as it
+  would without the setting.
 
 ## Tests
 

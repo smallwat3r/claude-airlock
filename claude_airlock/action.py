@@ -21,6 +21,8 @@ class Action(enum.Enum):
     NET_LOG = "net-log"
     NET_RELOAD = "net-reload"
     TRACE = "trace"
+    # This terminal attached to a session that runs in tmux, see tmux.py
+    ATTACH = "attach"
 
     @property
     def option(self) -> str:
