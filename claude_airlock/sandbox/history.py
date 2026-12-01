@@ -15,6 +15,8 @@ left out:
   left out, so that a directory Claude Code makes while the session runs
   (for a new worktree) is a real one on the host. The cost is that a
   project first used after the session started is not covered in it.
+  One of the project's own that Claude Code could not write a transcript
+  to ends the launch, shared or not, see _refuse_unwritable_own.
 - The prompt history, the paste cache and the file history are kept per
   project by the launcher and mounted into the session's ~/.claude, the
   prompt history starting from the project's own lines of the host's.
@@ -32,13 +34,21 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import stat
 from collections import deque
 from pathlib import Path
 
 from ..docker import Origin, RunArg, bind, env_arg, refuse_past_most
 from ..errors import Fatal
+from ..events import flat
 from ..files import json_object, last_lines, open_plain, private_dir, write_whole
-from ..projects import own_transcript_dirs, project_roots, worktree_of
+from ..projects import (
+    own_transcript_dirs,
+    project_roots,
+    transcript_dirs,
+    worktree_of,
+)
 from ..settings import CONTAINER_CLAUDE, Host, Settings, variable
 from .hidden import empty_dir
 from .withheld import HostMounts, untold
@@ -106,6 +116,52 @@ def _other_projects(host: Host) -> list[str]:
             f" (chmod u+rwx {projects}) for a session to start"
         ) from None
     return sorted(others)
+
+
+def _refuse_unwritable_own(host: Host) -> None:
+    """Fatal for the directory of projects, or one of the project's own
+    transcripts or of its worktrees', that is there and is not a
+    directory the launcher's user can list, write and go into: a session
+    runs as that user and can take those rights away, or put a link or a
+    file in its place. Claude Code would keep no transcript of the next
+    session, nor the launcher a copy of one, and a trace would have
+    nothing to read, without a word: such a directory that cannot be
+    looked into would be covered as one that may hold secrets, and one
+    that can (the launcher gives that back to one a session closed, see
+    Copier of recorder.py) would be mounted as it is. One that is not
+    there is made by Claude Code, in the directory of projects. That
+    directory by where it leads: it is a part of ~/.claude, which can be
+    a link of the user's, see HostMounts.claude_part."""
+    projects = Path(host.claude_dir, TRANSCRIPTS)
+    for directory in (projects, *transcript_dirs(host)):
+        try:
+            about = os.stat(directory, follow_symlinks=directory == projects)
+        except FileNotFoundError:
+            continue
+        except OSError as problem:
+            raise _unwritable(directory, problem.strerror or str(problem)) from None
+        if not stat.S_ISDIR(about.st_mode):
+            raise Fatal(
+                f"{flat(str(directory))} is no directory, where Claude Code keeps"
+                " the transcripts of this project, a session may have made it so:"
+                " none would be kept of this one. Move it aside for a session to"
+                " start"
+            )
+        if not os.access(directory, os.R_OK | os.W_OK | os.X_OK):
+            raise _unwritable(directory, f"mode {stat.filemode(about.st_mode)}")
+
+
+def _unwritable(directory: Path, why: str) -> Fatal:
+    """What is said of a directory Claude Code keeps the project's
+    transcripts in that the launcher's user cannot use, see
+    _refuse_unwritable_own, with why and the chmod that gives it back."""
+    shown = flat(str(directory))
+    return Fatal(
+        f"{shown} cannot be listed, written and gone into ({why}), a session may"
+        " have made it so: Claude Code would keep no transcript of this session"
+        " there, and the launcher no copy of one. Make it yours to use again"
+        f" (chmod u+rwx {shlex.quote(shown)}) for a session to start"
+    )
 
 
 def _is_other(entry: os.DirEntry[str], own: set[str]) -> bool:
@@ -205,16 +261,20 @@ def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[
     where it leads and what is hidden in it, see HostMounts.claude_part:
     the session writes to them, so one that is kept back ends the launch.
     What is covered of the transcripts is passed over there, nothing can
-    be mounted in it."""
+    be mounted in it, and held to what it is now, see HostMounts.mount:
+    a session writes the transcripts. Fatal first for a directory the
+    project's transcripts are kept in that Claude Code could not write
+    them to, see _refuse_unwritable_own."""
     claude = CONTAINER_CLAUDE
     kept = (*PER_PROJECT_DIRS, PROMPT_HISTORY)
+    others = [] if settings.shared_history else _other_projects(host)
+    _refuse_unwritable_own(host)
     if settings.shared_history:
         _prepare_shared(host)
         for name in (TRANSCRIPTS, *kept):
             from_host.claude_part(name, "z", needed=True)
         # Said in docker/CLAUDE-airlock.md
         return [env_arg(variable("shared_history"), 1)]
-    others = _other_projects(host)
     from_host.claude_part(TRANSCRIPTS, "z", needed=True, passed_over=others)
     args: list[RunArg] = []
     if others:

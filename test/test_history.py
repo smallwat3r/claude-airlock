@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -17,6 +18,12 @@ from claude_airlock.files import Unopened
 from claude_airlock.sandbox import history
 
 CLAUDE = "/home/sandbox/.claude"
+
+
+def _opened(directory: Path) -> None:
+    """Give a directory a check closed back to the user, while it is one."""
+    if directory.is_dir() and not directory.is_symlink():
+        directory.chmod(0o700)
 
 
 class HistoryTest(LauncherTest):
@@ -153,6 +160,43 @@ class HistoryTest(LauncherTest):
             assert not [call for call in result.calls if call[0] == "run"]
         self.projects.chmod(0o700)
         assert self.covered(self.launch().flags)
+
+    @pytest.mark.skipif(os.getuid() == 0, reason="no directory is closed to root")
+    def test_the_projects_own_transcripts_closed_end_the_launch(self):
+        # A session can take away the rights to the project's own
+        # transcripts, for the next session to keep none: covered as a
+        # directory that may hold secrets when closed, or mounted as it is
+        # once the copier gives back the right to read it
+        worktree = self.projects / f"{self.own}--claude-worktrees-fix"
+        for directory, modes in (
+            (self.transcripts, (0o000, 0o500)),
+            (worktree, (0o000, 0o500)),
+            (self.projects, (0o500,)),
+        ):
+            self.cleanup.callback(_opened, directory)
+            for mode in modes:
+                for shared in ("0", "1"):
+                    directory.chmod(mode)
+                    launched = self.launch(CLAUDE_AIRLOCK_SHARED_HISTORY=shared)
+                    self.assert_refused(launched, f"chmod u+rwx {directory}")
+                    assert "a session may have made it so" in launched.stderr
+                    assert "files of secrets" not in launched.stderr
+            directory.chmod(0o700)
+        # Nor a link in the place of the project's own, which Claude Code
+        # would write through, and the launcher copies nothing through
+        self.transcripts.rmdir()
+        self.transcripts.symlink_to(self.projects / "-somewhere-else")
+        for shared in ("0", "1"):
+            self.assert_refused(
+                self.launch(CLAUDE_AIRLOCK_SHARED_HISTORY=shared),
+                f"{self.transcripts} is no directory, where Claude Code keeps the"
+                " transcripts of this project",
+            )
+        # One that is not there Claude Code makes
+        self.transcripts.unlink()
+        launched = self.launch()
+        assert launched.status == 0, launched.stderr
+        assert self.own not in self.covered(launched.flags)
 
     def test_no_more_of_the_prompt_history_is_read_than_its_end(self):
         shared = self.home / ".claude" / "history.jsonl"

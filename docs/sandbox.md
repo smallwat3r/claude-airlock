@@ -266,7 +266,8 @@ What a session is given and what it is kept from.
     can do, that one is hidden whole instead, and named with it. One
     that is gone or no longer a directory by then ends the launch. Only
     another user's directory, which neither you nor a session can open,
-    is left as it is. A part of `~/.claude` that
+    is left as it is. The project's own directory of transcripts ends
+    the launch instead, see below. A part of `~/.claude` that
     cannot be looked into itself is not mounted, see
     [Mounts](#mounts). One it cannot look into for another reason, a
     path deeper than the system takes for one, ends the launch, with it
@@ -287,7 +288,14 @@ What a session is given and what it is kept from.
   when there are more than 2000 directories of other projects to cover,
   or when it cannot list `~/.claude/projects`. A session can make that
   directory unlistable, so the next one would start with none covered.
-  Make it yours to list again (`chmod u+rwx`) to have it back.
+  Make it yours to list again (`chmod u+rwx`) to have it back. The
+  launch ends too when `~/.claude/projects`, or the project's own
+  directory of transcripts there or one of its worktrees', is not a
+  directory you can list, write and go into, or a link or a file is in
+  the place of the project's own, with it named: a session can make it
+  so, and the next one would keep no transcript, for the launcher to
+  copy and `--trace` to read. Make it yours to use again
+  (`chmod u+rwx`), or move what is in its place aside.
 - **What Claude Code keeps of other sessions.** `~/.claude/shell-snapshots`,
   `session-env`, `sessions` (the sessions that run, each with the token
   another reaches it by) and `teams` (the mailboxes of the agents of a
