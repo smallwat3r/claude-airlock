@@ -26,7 +26,7 @@ from typing import TextIO
 from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
-from .proc import Descriptors, ProcessRead, Root, kept_path, process
+from .proc import NAME_LENGTH, Descriptors, ProcessRead, Root, kept_path, process
 from .record import LineFile, Made, Note, Room, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
@@ -71,9 +71,6 @@ SAID_PARENTS = 3
 # their processes stops at this size, with a last word that it did. The
 # record goes on, it is what is said aloud that is kept on the host.
 MOST_ALOUD = 2 * 1024 * 1024
-# What a process is called for short, see Watch.name_of, is cut to so
-# many characters
-NAME_LENGTH = 64
 # The version of the header capset is given, see _take_identity
 _CAPABILITY_VERSION_3 = 0x20080522
 

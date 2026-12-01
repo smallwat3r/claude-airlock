@@ -21,6 +21,9 @@ MOST_ARGUMENT = 512
 MOST_COMMAND = 2048
 # What stands for the rest of a command line that was cut
 CUT = "..."
+# What a process is called for short, see Watch.name_of of watcher.py, is
+# cut to so many characters
+NAME_LENGTH = 64
 # What a process is as it is read, see process: when it started, its
 # parent, its program and its command line
 ProcessRead = tuple[str, int, str, list[str]]

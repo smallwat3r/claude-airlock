@@ -7,7 +7,7 @@ host_health.py."""
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from .proc import read
 
@@ -102,6 +102,35 @@ def _session_tmpfs(mounts: str) -> list[str]:
 
 def percent(used: float, of: float | None) -> int | None:
     return int(100 * used / of) if of else None
+
+
+def busiest_of(
+    before: Mapping[int, tuple[int, int]],
+    used: Mapping[int, tuple[int, int]],
+    seconds: float,
+    ticks: int,
+    name_of: Callable[[int], str],
+) -> list[list]:
+    """The processes that used the most CPU between two readings of what
+    each had used (when it started and its ticks, by pid), so many
+    seconds apart, at so many ticks a second: each with its pid, the
+    percent of one CPU it used and its name. All it used of one that
+    started in between. Not one that ended in between, whose use the
+    kernel counts for the session alone, and for the parent that reaps
+    it."""
+    if seconds <= 0:
+        return []
+    grown = []
+    for pid, (started, total) in used.items():
+        was = before.get(pid)
+        since = total - was[1] if was and was[0] == started else total
+        if since > 0:
+            grown.append((since, pid))
+    grown.sort(reverse=True)
+    return [
+        [pid, round(100 * since / ticks / seconds, 1), name_of(pid)]
+        for since, pid in grown[:BUSIEST]
+    ]
 
 
 class CgroupHealth:
@@ -337,27 +366,12 @@ class Health(CgroupHealth):
         return used
 
     def _busiest(self, now: float) -> list[list]:
-        """The processes that used the most CPU since the last line, each
-        with its pid, the percent of one CPU it used and its name: all it
-        used of one that started since. Not one that ended in between,
-        whose use the kernel counts for the session alone, and for the
-        parent that reaps it."""
+        """The processes that used the most CPU since the last line, see
+        busiest_of."""
         used = self._cpu_used(self._pids)
-        seconds = now - self._used_cpu_at
-        grown = []
-        for pid, (started, ticks) in used.items():
-            before = self._used_cpu.get(pid)
-            since = ticks - before[1] if before and before[0] == started else ticks
-            if since > 0:
-                grown.append((since, pid))
+        before, seconds = self._used_cpu, now - self._used_cpu_at
         self._used_cpu, self._used_cpu_at = used, now
-        if seconds <= 0:
-            return []
-        grown.sort(reverse=True)
-        return [
-            [pid, round(100 * since / TICKS / seconds, 1), self._name_of(pid)]
-            for since, pid in grown[:BUSIEST]
-        ]
+        return busiest_of(before, used, seconds, TICKS, self._name_of)
 
     def _sized(self, pids: Sequence[int]) -> list[tuple[int, int, str]]:
         sized = []
