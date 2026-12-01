@@ -275,6 +275,13 @@ class Host:
         return os.path.join(self.state_dir, "proxy-files")
 
     @property
+    def watcher_files_dir(self) -> str:
+        # The copy of the checkout's watcher each sidecar that records the
+        # processes of a session runs, see processes.py. Mounted into that
+        # sidecar, never into a session.
+        return os.path.join(self.state_dir, "watcher-files")
+
+    @property
     def captures_dir(self) -> str:
         return os.path.join(self.state_dir, "captures")
 

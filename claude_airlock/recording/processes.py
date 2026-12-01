@@ -48,6 +48,7 @@ import json
 import math
 import operator
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -59,8 +60,10 @@ from typing import ClassVar
 
 from ..background import in_background, wait_for
 from ..docker import container_running, docker, mount_arg
-from ..files import private_dir, whole_lines, write_whole
-from ..settings import Host, Settings
+from ..errors import Fatal
+from ..events import flat
+from ..files import open_plain, private_dir, whole_lines, write_whole
+from ..settings import Host, Settings, variable
 from .health import Ended, Sample, read_health
 from .procwatch import Note, Secrets, is_loopback, started_last
 from .records import TracedSession
@@ -70,10 +73,13 @@ PROCESSES_SUFFIX = "procs"
 PROCESSES_LABEL = "claude-airlock.processes"
 RECORD_FILE = "/processes.jsonl"
 # The watcher, a package that stands alone (see procwatch), and where in
-# the sidecar it is mounted: in a directory of its own, which Python takes
-# it from, see __main__.py of it
+# the sidecar a copy of it is mounted (see _watcher_copy): in a directory
+# of its own, which Python takes it from, see __main__.py of it
 WATCHER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "procwatch")
 WATCHER_IN_SIDECAR = "/watcher/procwatch"
+# No module of the watcher is near this, what is past it is no module of
+# the checkout's: the copy ends there
+WATCHER_MODULE_BYTES = 1 << 20
 # The records are a few hundred kB each as a rule, the oldest go once
 # there are more
 KEPT_RECORDS = 100
@@ -159,8 +165,65 @@ def aloud_path(host: Host, watcher: str) -> str:
     return os.path.join(directory, os.path.basename(watcher) + ".jsonl")
 
 
+def _watcher_copy(host: Host, watcher: str) -> str:
+    """A copy of the watcher's package (WATCHER) for the sidecar of that
+    name to run, made before the session starts. The package is in the
+    checkout, which a session can write when its project is the checkout
+    or holds it (the launcher's own development): a sidecar that took it
+    from there as it starts, once the session is up, would run as root
+    what that session put there. The copy is in the launcher's records,
+    which no session is given, of the modules alone, each a plain file
+    taken by its name, not where a link leads. Readable by all, as the
+    checkout's are, the state directory above keeps everyone else on the
+    host out. The directory. Fatal for a module that is no plain file of
+    a module's size, or cannot be read: the session's processes would go
+    unrecorded by whatever put it there."""
+    top = os.path.join(private_dir(host.watcher_files_dir), watcher)
+    shutil.rmtree(top, ignore_errors=True)
+    # Named as the package, which its __main__.py imports it by
+    copy = os.path.join(private_dir(top), os.path.basename(WATCHER))
+    os.mkdir(copy, 0o700)
+    try:
+        for name in sorted(os.listdir(WATCHER)):
+            if name.endswith(".py"):
+                _keep_module(os.path.join(WATCHER, name), os.path.join(copy, name))
+    except OSError as problem:
+        shutil.rmtree(top, ignore_errors=True)
+        raise Fatal(
+            f"cannot copy the watcher of the processes of a session from"
+            f" {flat(WATCHER)}: {flat(str(problem))}. A session that can write the"
+            f" checkout may have put it so, {variable('proc_log')}=0 starts one"
+            " without it"
+        ) from None
+    os.chmod(copy, 0o755)  # noqa: S103, the sidecar's root reads it
+    return copy
+
+
+def _keep_module(module: str, kept: str) -> None:
+    """Copy a module of the watcher, see _watcher_copy. OSError for one
+    that is no plain file, or past WATCHER_MODULE_BYTES."""
+    opened = open_plain(module)
+    if opened is None:
+        raise OSError(f"{os.path.basename(module)} is no plain file")
+    with opened:
+        content = opened.read(WATCHER_MODULE_BYTES + 1)
+    if len(content) > WATCHER_MODULE_BYTES:
+        raise OSError(
+            f"{os.path.basename(module)} is past {WATCHER_MODULE_BYTES} bytes"
+        )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(kept, flags, 0o600), "wb") as copy:
+        copy.write(content)
+        os.fchmod(copy.fileno(), 0o444)
+
+
 def _start_watcher(
-    host: Host, session: str, owner: str, image_tag: str, secrets: Secrets
+    host: Host,
+    session: str,
+    owner: str,
+    image_tag: str,
+    secrets: Secrets,
+    package: str,
 ) -> Watcher:
     """Start the sidecar in the namespaces of a session that is up: its
     processes', and its network's, which is owner's (the session, or its
@@ -168,7 +231,8 @@ def _start_watcher(
     with the two capabilities it takes to read as the session's user, and
     lets go of those itself. It is told which files hold secrets, see
     secrets.py, and given the file it says aloud to, empty, see
-    aloud_path."""
+    aloud_path. It runs the copy of the watcher's package made for it
+    (package, see _watcher_copy)."""
     watcher = Watcher.for_session(session, host.project_dir)
     aloud = aloud_path(host, watcher.name)
     # Made anew, the user's alone: a watcher of an earlier session of the
@@ -180,7 +244,7 @@ def _start_watcher(
         *watcher.run_args(),
         f"--pid=container:{session}",
         f"--network=container:{owner}",
-        mount_arg(WATCHER, WATCHER_IN_SIDECAR, "ro,z"),
+        mount_arg(package, WATCHER_IN_SIDECAR, "ro,z"),
         mount_arg(aloud, ALOUD_FILE, "z"),
         "--entrypoint=python3",
         image_tag,
@@ -242,14 +306,18 @@ def _watch_when_up(
     owner: str,
     image_tag: str,
     secrets: Secrets,
+    package: str,
     started: list[Watcher],
     stop: threading.Event,
 ) -> None:
-    """Wait for the session's container, then start its watcher: a
-    namespace can only be joined once it is there, by when the launcher
-    is waiting on the session, hence the thread."""
+    """Wait for the session's container, then start its watcher from the
+    copy of its package (package, see _watcher_copy): a namespace can
+    only be joined once it is there, by when the launcher is waiting on
+    the session, hence the thread."""
     if wait_for(lambda: container_running(session), stop):
-        started.append(_start_watcher(host, session, owner, image_tag, secrets))
+        started.append(
+            _start_watcher(host, session, owner, image_tag, secrets, package)
+        )
 
 
 @contextmanager
@@ -267,15 +335,18 @@ def processes_recorded(
     if not settings.proc_log:
         yield
         return
+    # Before the session starts, which could change the checkout's
+    package = _watcher_copy(host, Watcher.for_session(session, host.project_dir).name)
     started: list[Watcher] = []
     try:
         with in_background(
-            _watch_when_up, host, session, owner, image_tag, secrets, started
+            _watch_when_up, host, session, owner, image_tag, secrets, package, started
         ):
             yield
     finally:
         for watcher in started:
             watcher.collect(host)
+        shutil.rmtree(os.path.dirname(package), ignore_errors=True)
 
 
 # What is said of a process whose program could not be read: it ended

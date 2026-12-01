@@ -1182,7 +1182,10 @@ or closed to it, is named by its own command line and marked: `git?`, and
 `exe: NOT READABLE, it is named as it says itself` with `--verbose`.
 
 While the session runs, the record stays in the sidecar, out of the
-session's reach. The sidecar says aloud which process holds each
+session's reach. What the sidecar runs is a copy of the launcher's own
+watcher, made before the session starts and kept with the launcher's
+records: a session that can write the launcher's checkout does not
+change what records it. The sidecar says aloud which process holds each
 connection and each socket that waits on more than the loopback, with
 the processes it comes from, to a file of the launcher's that no session
 is given, not to docker's log of it, which `CLAUDE_AIRLOCK_DOCKER_SOCKET`

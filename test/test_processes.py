@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,7 @@ from harness import LauncherTest, prompts_at, reads_proc
 from packets import pcap_file, tcp
 
 from claude_airlock import docker as docker_module
+from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Who
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import (
@@ -360,6 +362,51 @@ class WatcherTest:
         )
         assert (ran.returncode, ran.stderr.strip()) == (2, watcher.USAGE)
         assert not (tmp_path / "record.jsonl").exists()
+
+    def test_the_watcher_a_sidecar_runs_is_a_copy_of_its_modules_as_they_were(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The checkout's package, with what is no module of it
+        package = tmp_path / "procwatch"
+        shutil.copytree(
+            processes.WATCHER, package, ignore=shutil.ignore_patterns("__pycache__")
+        )
+        (package / "__pycache__").mkdir()
+        (package / "__pycache__" / "watcher.cpython-311.pyc").write_bytes(b"\0")
+        (package / "notes.txt").write_text("not a module\n")
+        monkeypatch.setattr(processes, "WATCHER", str(package))
+        host = Host(str(tmp_path), str(tmp_path / "proj"), "", str(tmp_path / "state"))
+        copy = Path(processes._watcher_copy(host, SIDECAR))
+        assert copy == Path(host.watcher_files_dir) / SIDECAR / "procwatch"
+        modules = sorted(module.name for module in package.glob("*.py"))
+        assert sorted(kept.name for kept in copy.iterdir()) == modules
+        # Readable by the sidecar's root, which has no capability to read
+        # past a mode, written by no one
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o755
+        assert {stat.S_IMODE(kept.stat().st_mode) for kept in copy.iterdir()} == {0o444}
+        # It runs as the package does
+        ran = subprocess.run(
+            [sys.executable, "-I", str(copy), "record.jsonl"],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            timeout=60,
+            check=False,
+        )
+        assert (ran.returncode, ran.stderr.strip()) == (2, watcher.USAGE)
+        # What the checkout's becomes once it is made does not reach it
+        (package / "watcher.py").write_text("raise SystemExit('changed')\n")
+        assert "changed" not in (copy / "watcher.py").read_text()
+        # Made anew for the next session of the name, as the package is then
+        again = Path(processes._watcher_copy(host, SIDECAR))
+        assert "changed" in (again / "watcher.py").read_text()
+        # A module that is a link, wherever it leads, is not taken
+        (tmp_path / "secret").write_text("TOKEN=1\n")
+        (package / "rules.py").unlink()
+        (package / "rules.py").symlink_to(tmp_path / "secret")
+        with pytest.raises(Fatal, match="rules.py is no plain file"):
+            processes._watcher_copy(host, SIDECAR)
+        assert not (Path(host.watcher_files_dir) / SIDECAR).exists()
 
     def test_the_watcher_takes_nothing_but_the_standard_library_and_itself(self):
         for module in Path(processes.WATCHER).glob("*.py"):
@@ -1497,6 +1544,17 @@ class SidecarTest(LauncherTest):
             **env,
         )
 
+    def test_a_sidecar_runs_a_copy_of_the_watcher_kept_while_the_session_runs(self):
+        result = self.watched()
+        sidecar = result.sidecar(SIDECAR)
+        copy = Path(self.host.watcher_files_dir) / SIDECAR / "procwatch"
+        target = processes.WATCHER_IN_SIDECAR
+        assert f"--volume={copy}:{target}:ro,z" in sidecar
+        # Never the checkout's, which a session can write
+        assert not [flag for flag in sidecar if processes.WATCHER in flag]
+        # Gone with the session
+        assert not copy.parent.exists()
+
     def test_a_sidecar_joins_the_session_once_it_is_up(self):
         result = self.watched()
         sidecar = result.sidecar(SIDECAR)
@@ -1539,7 +1597,12 @@ class SidecarTest(LauncherTest):
         secrets = procwatch.Secrets(names={}, roots=[])
         with mock.patch.object(processes, "docker") as started:
             processes._start_watcher(
-                self.host, "claude-proj", "claude-proj", "image", secrets
+                self.host,
+                "claude-proj",
+                "claude-proj",
+                "image",
+                secrets,
+                str(self.work),
             )
         assert started.call_args.args[-1] == processes.ALOUD_FILE
         assert aloud.read_bytes() == b""
