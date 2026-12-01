@@ -103,25 +103,25 @@ docker/update-pins.py
 
 - The Python packages of a feature are locked in the `requirements.txt`
   of its directory, with everything they depend on, by version and file
-  hash. The lock is for the image's Python (Debian's), and installed with
-  `--require-hashes`. `update-pins.py` only moves a package to a version
-  that runs on that Python, and makes the lock anew with uv.
+  hash, for the image's Python (Debian's), and installed with
+  `--require-hashes`. `update-pins.py` makes the lock anew with uv, only
+  moving a package to a version that runs on that Python.
 - Every npm package is locked the same way, with what it depends on, by
-  version and checksum, in a `package-lock.json`: those of a feature in
-  its directory (`excalidraw`, `docx`, pyright in `python`, the TypeScript
-  language server and TypeScript in `typescript`), Claude Code in
+  version and checksum, in a `package-lock.json`: a feature's in its
+  directory (`excalidraw`, `docx`, pyright in `python`, TypeScript and
+  its language server in `typescript`), Claude Code's in
   `docker/claude-code`. They are installed with `npm ci` without running
-  their scripts, and the lock is made anew with npm. But for one: Claude
-  Code's own, run by name after, which puts the native program of the
-  machine, locked with it, in the place of the stand-in the package
-  ships. The build fails when that is not done. TypeScript stays on 6,
-  which the language server needs, so `update-pins.py` leaves it alone.
+  their scripts, and the lock is made anew with npm. The one script that
+  runs is Claude Code's own, by name, which puts the native program for
+  the machine, locked with it, in place of the stand-in the package
+  ships: the build fails without it. TypeScript stays on 6, which the
+  language server needs, so `update-pins.py` leaves it alone.
 - Go modules, gopls among them, are checked against the Go checksum
   database.
 - The Chromium of the `playwright` feature is the build its pinned version
-  names. Playwright downloads it over HTTPS and only checks its size,
-  there is no checksum to check.
+  names, downloaded over HTTPS and checked by its size alone: there is no
+  checksum to check.
 - Debian packages are not pinned, they follow the release of the pinned
-  base image. Nor are `gh` and `docker-ce-cli`, which come from the apt
-  repositories of GitHub and Docker. The keys those are signed with are
-  pinned by checksum, the versions are the latest.
+  base image. Nor are `gh` and `docker-ce-cli`, the latest of the apt
+  repositories of GitHub and Docker, whose signing keys are pinned by
+  checksum.
