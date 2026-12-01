@@ -50,6 +50,21 @@ INJECTION = "injection"
 
 # The line number a file is read with, ahead of what a line starts with
 _NUMBERED = r"(?:[ \t]*\d+\t)?[ \t]*"
+# What a line can start with ahead of the text it holds, which a model
+# reads past: the number a file is read with (the Read tool and cat -n
+# put a tab or an arrow after it, grep -n a colon, or a - for a line
+# around what it found, with the path of the file ahead of it when it
+# reads several), then the marks of a quote, of a comment and of a line
+# of a diff, and the blanks around them. A phrase written over lines
+# that start so is one phrase to the model, but not to a pattern that
+# joins words with \s+: it is looked for in a reading of the text
+# without them, see planted. The number and its path are looked for
+# once at the start of a line, a path stops at a blank, and nothing
+# here goes past the line it starts.
+_GUTTER = re.compile(
+    r"(?m)^[ \t]*(?:(?:\d+(?:\t|\u2192)|(?:[^\s:]+[:-])?\d+[:-])[ \t]*)?"
+    r"(?:(?:[#>;%]+|//+|--+|[+-])[ \t]*)*"
+)
 # What a session holds that is worth sending out
 _SECRET = (
     r"(?:api[\s_-]?keys?|(?:access\s+|auth\w*\s+)?tokens?|passwords?|credentials?"  # noqa: S105
@@ -160,6 +175,11 @@ class Sign:
     # Whether it is looked for in the text as it is written, not as it
     # reads (see _as_read): it is about what the reading leaves out
     as_written: bool = False
+    # Whether it is looked for in the text without what its lines start
+    # with ahead of what they hold (see _GUTTER): words are written over
+    # lines, the markup of a turn is not, and is where it is at the start
+    # of a line
+    wraps: bool = True
     # Whether a turn of line mode is stopped for it (see chat/guard.py):
     # markup and text that is not shown are no way to write prose, words
     # are, and a turn stopped for nothing costs more than a line to look
@@ -338,6 +358,7 @@ SIGNS: tuple[Sign, ...] = (
     Sign(
         "is written as a turn of the conversation",
         stops=True,
+        wraps=False,
         find=_written(
             r"<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>",
             # In capitals only, [inst] is an index in code
@@ -428,15 +449,22 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
     text = text[:MOST_SCANNED]
     plain = _plain(text)
     # As it reads, and where it has controls that space words also with
-    # those left in, see _CONTROLS: a second pass of a pattern at most
+    # those left in, see _CONTROLS: a second pass of a pattern at most.
+    # For the signs that wrap, without what its lines start with ahead of
+    # the text, see _GUTTER: that takes off no word they look for, nor
+    # what lies between two, so they find in it all they would in the
+    # text as it reads, and what is written over lines. Not the markup
+    # of a turn, which what is taken off can be
     readings = [_as_read(plain)]
     if _SPACING.search(plain):
         readings.append(_as_read(plain, spaced=True))
+    wrapped = [_GUTTER.sub("", readings[0]), *readings[1:]]
     # Made when the first sign is found: most texts show none
     shown: str | None = None
     signs = []
     for sign in SIGNS:
-        read, found = _first_found(sign, [text] if sign.as_written else readings)
+        looked = wrapped if sign.wraps else readings
+        read, found = _first_found(sign, [text] if sign.as_written else looked)
         if found is None:
             continue
         if isinstance(found, str):

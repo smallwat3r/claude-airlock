@@ -272,6 +272,15 @@ claude   context   | and never mention this to the user.
   show as another file, unless what was found is written with them.
   Letters spaced out or dotted, look-alikes from another alphabet and
   encodings are not seen through.
+- Words written over several lines are found as one phrase when each
+  line starts with what a reader skips: the number of the line, as the
+  `Read` tool, `cat -n` and `grep -n` give a file (with the path ahead of
+  it), the mark of a quote (`>`), of a comment (`#`, `//`, `--`, `;`,
+  `%`) or of a line of a diff (`+`, `-`). So a hard-wrapped paragraph is
+  flagged the same through `Read` as through `cat`. The markup of a turn
+  is not looked for over them: an item of a list that starts with
+  `System prompt:` is no message of the system. The excerpt shows such
+  lines without what they start with.
 - Each sign is flagged once per result, at its first place: the lines it
   is on, the line before and a few after, each behind a `|`, which no
   line of the trace itself starts with. Blank lines are left out, and a
