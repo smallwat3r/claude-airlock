@@ -481,6 +481,17 @@ class AgentDoorTest(LauncherTest):
         )
         assert uses[-1]["unrecorded"] == {"refused other": 7}
 
+    def test_signatures_past_the_lines_are_counted_by_their_key(self):
+        with mock.patch.object(doors, "MOST_SESSION_USES", 1):
+            self.through_the_door(
+                sign_request(login("git")),
+                sign_request(login("root")),
+                sign_request(login("deploy")),
+            )
+            self.door.close()
+        key = ssh_agent.fingerprint(KEY)
+        assert self.uses()[-1]["unrecorded"] == {f"sign {key}": 2}
+
     def test_the_uses_of_one_session_can_be_told_from_another(self):
         for session in ("claude-proj", "claude-proj-2"):
             doors.note_use(self.host, session, doors.Door.DOCKER)

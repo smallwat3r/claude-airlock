@@ -270,7 +270,14 @@ class AgentDoor:
             said.update(
                 did=AgentUse.OTHER.value, what="sent a request that could not be read"
             )
-        self._uses.note(str(said["did"]), refused=refused, **said)
+        # Counted by its key once uses are no longer noted one by one (see
+        # SessionUses): a signature that matters after a thousand that do
+        # not still says with which key. What was let through was signed
+        # with a key the agent has, of which there are few
+        counted = str(said["did"])
+        if said["did"] == AgentUse.SIGN.value and not refused:
+            counted += f" {said['key']}"
+        self._uses.note(counted, refused=refused, **said)
 
     def _listed(self, answer: bytes) -> int:
         """How many keys the agent listed, their comments remembered."""

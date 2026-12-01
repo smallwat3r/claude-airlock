@@ -1608,8 +1608,8 @@ sandbox  docker      POST /v1.47/containers/create 403  DENIED
 One session has no more than 1000 lines of this record, and no more than
 20 that say the same: the record is shared by all sessions, and listing
 the agent's keys a few thousand times would push out what was signed
-before. Past that, uses are counted by their kind and shown as `NOT
-RECORDED one by one`, which `--failed` keeps. A line says where it began
+before. Past that, uses are counted by their kind, a signature by its
+key, and shown as `NOT RECORDED one by one`, which `--failed` keeps. A line says where it began
 and what is counted from there: the uses alike to one, which it shows
 (`HEAD /_ping 200 past 20 alike`), while the others keep their lines,
 or all of them (`past 1000 uses`). The count of each kind comes when the
