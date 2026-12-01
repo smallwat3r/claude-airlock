@@ -630,7 +630,7 @@ class TraceTest:
         assert summary.planted_shown(shown) == 1
         assert "injection" in overview(ahead)
         first, second = shown
-        assert first.details[0] == "url: https://example.org"
+        assert first.details[0] == "arg url: https://example.org"
         assert first.details[1] == "result: ok, 1.0s, 2 lines out"
         assert second.details[1] == transcript.REUSED_ID
         assert second.details[2].startswith("result: none recorded")

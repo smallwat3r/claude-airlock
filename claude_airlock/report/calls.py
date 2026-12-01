@@ -601,12 +601,19 @@ def call_parts(
     return details, rest
 
 
+# What the lines of an argument of a call start with, ahead of its name
+ARGUMENT = "arg "
+
+
 def _argument_lines(key: str, value: str) -> list[str]:
-    """An argument of a call as its lines, each under its name: a line
-    of a value is the model's to write, and one that stood alone could
-    read as a line of the report (a result, a file outside the project)."""
+    """An argument of a call as its lines, each under its name, and that
+    after ARGUMENT: a line of a value is the model's to write, and one
+    that stood alone could read as a line of the report (a result, a
+    file outside the project). So is the name, which without the mark
+    could be one of the report's own (result, changed, output kept)."""
+    named = ARGUMENT + key
     first, *more = value.splitlines() or [""]
-    return [f"{key}: {first}", *(f"{key}:   {line}" for line in more)]
+    return [f"{named}: {first}", *(f"{named}:   {line}" for line in more)]
 
 
 def _arguments(tool_input: dict, verbose: bool) -> list[str]:

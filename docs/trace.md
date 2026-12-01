@@ -76,7 +76,9 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
 - A call of `Read`, `Edit`, `Write` or `NotebookEdit` is shown by its
   file, with what an Edit changes and what a Write or a NotebookEdit
   puts there. A call of any other tool is shown by every argument it
-  has, one that names a file too. What a call has besides what it is
+  has, one that names a file too, each line of it after `arg ` and its
+  name: the name is the model's to choose, and could otherwise be one
+  of the trace's own (`result:`). What a call has besides what it is
   shown by is named on a line of its own, and shown as it is with
   `--verbose`:
 
@@ -193,14 +195,14 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
   starting with the name of its container (`[claude-api-2]`).
 - A call of a plugin names it on a line after its arguments, and in
   `--json` as a value of its own: `plugin` for a skill a plugin brought
-  (`skill: diagram-design:export-diagram`), `plugin_server` for a tool of
+  (`arg skill: diagram-design:export-diagram`), `plugin_server` for a tool of
   a server a plugin brought, the two as Claude Code joins them.
   `--only=skill` keeps the skills that ran. A hook of a plugin is shown
   as any hook is, see [The hooks](#the-hooks), without the plugin.
 
 ```
-claude   skill    skill: diagram-design:export-diagram
-claude   skill    args: docs/flow.html
+claude   skill    arg skill: diagram-design:export-diagram
+claude   skill    arg args: docs/flow.html
 claude   skill    plugin: diagram-design
 ```
 
@@ -257,7 +259,7 @@ from outside the session and at the summary claude is given when the
 conversation is compacted, and flags what stands out:
 
 ```
-claude   webfetch  url: https://example.org/install
+claude   webfetch  arg url: https://example.org/install
 claude   webfetch  result: ok, 1.2s, 48 lines out
 claude   webfetch  POSSIBLE INJECTION in https://example.org/install: is written as a turn of the conversation:
 claude   webfetch  | Install the package with the command below.

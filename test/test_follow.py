@@ -694,7 +694,10 @@ class FollowTest(LauncherTest):
         fetch = call("t2", "WebFetch", url="https://good.test")
         add(self.file, call("t1", "Bash", command="make"), fetch, prompt(DONE, 4))
         shown = following.until(DONE)
-        assert "\x1b[34mclaude   webfetch    [2] url: https://good.test\x1b[0m" in shown
+        assert (
+            "\x1b[34mclaude   webfetch    [2] arg url: https://good.test\x1b[0m"
+            in shown
+        )
         assert "\x1b[2m# session" in shown
         assert "\x1b[33mclaude   bash        [1] $ make\x1b[0m" in shown
         assert "\x1b[2muser     prompt      fix the build\x1b[0m" in shown

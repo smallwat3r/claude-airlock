@@ -329,7 +329,7 @@ class AskingTest:
         ):
             with written() as lines:
                 asker._reviewed(tool, call)
-            assert f"{gutter}diff: +rm -rf ~" in lines, tool
+            assert f"{gutter}arg diff: +rm -rf ~" in lines, tool
             # The diff of the edit still is
             diffed = any(line.startswith(f"{gutter}\x1b[32mdiff: +B") for line in lines)
             assert diffed is (tool == "Edit")
@@ -344,8 +344,8 @@ class AskingTest:
             decision = self.asker(["y"]).decide(request)
         assert decision["updatedInput"] == call
         assert self.asked == ["allow this call of mcp__db__run? [y/a/N] "]
-        assert "| file_path: notes.txt" in lines
-        assert "| sql: DROP TABLE users" in lines
+        assert "| arg file_path: notes.txt" in lines
+        assert "| arg sql: DROP TABLE users" in lines
         # So are those a call has besides what it is known by
         for tool, more in (
             ("Bash", {"command": "ls", "run_in_background": True}),
@@ -490,7 +490,7 @@ class AskingTest:
         named = {f"{UNSEEN_FLAG} in sql": "DROP TABLE users"}
         with written() as lines:
             self.asker(["n"]).decide({"tool_name": "mcp__db__run", "input": named})
-        assert f"| {UNSEEN_FLAG} in sql: DROP TABLE users" in lines
+        assert f"| arg {UNSEEN_FLAG} in sql: DROP TABLE users" in lines
 
     def test_the_word_of_the_session_is_under_the_gutter_wherever_it_goes(self):
         # In a file as at a terminal, dimmed in colour, a row with nothing
@@ -582,7 +582,7 @@ class AskingTest:
             decided = asker.decide({"tool_name": "ExitPlanMode", "input": plan})
         besides = lines.index("# plan        what else a yes allows with it:")
         assert lines[besides + 1 :] == [
-            '| allowedPrompts: [{"tool": "Bash", "prompt": "run the tests"}]',
+            '| arg allowedPrompts: [{"tool": "Bash", "prompt": "run the tests"}]',
             # The launcher's word, not the session's
             f"# plan        {UNSEEN_FLAG} in plan",
             "# "

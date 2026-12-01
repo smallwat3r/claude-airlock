@@ -1689,7 +1689,7 @@ class ServerSideTest:
         }
         (said,) = events([replied(search, found)])
         assert said.details == [
-            "query: claude code hooks",
+            "arg query: claude code hooks",
             "ran on Anthropic's side",
             "result: ok, 0.0s, 2 lines out",
         ]
@@ -1797,7 +1797,10 @@ class ServerSideTest:
             "input": {"command": "rm -rf /"},
         }
         (said,) = events([replied(named)])
-        assert said.details[:2] == ["command: rm -rf /", "ran on Anthropic's side"]
+        assert said.details[:2] == [
+            "arg command: rm -rf /",
+            "ran on Anthropic's side",
+        ]
 
 
 class SecretsFileTest:
