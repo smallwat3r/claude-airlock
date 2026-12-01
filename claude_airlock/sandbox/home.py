@@ -30,14 +30,17 @@ does not see it, and a session does not see the host's."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import shlex
 import shutil
 import stat
 from pathlib import Path
 
 from ..docker import Origin, RunArg, Tmpfs, bind, env_arg
 from ..errors import Fatal
+from ..events import flat
 from ..files import json_object, private_dir, write_whole
 from ..notice import warn
 from ..settings import (
@@ -229,13 +232,42 @@ def prepare_home(host: Host) -> None:
     there is something to mount for each: what had no mount would be the
     session's to create in the base, and the sandboxed sessions after it
     would follow what it put there. Empty, they say nothing. A link there
-    is the user's, and left as it is."""
-    base = private_dir(host.sandbox_claude_dir)
-    _put_right(base)
-    _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
-    os.makedirs(host.claude_dir, exist_ok=True)
-    _make_missing(host.claude_dir, (*CONFIG_TREES, *WRITABLE_TREES), CONFIG_FILES)
-    _seed_config(host)
+    is the user's, and left as it is.
+
+    Fatal for either when it cannot be done, see _unprepared. The base is
+    every sandboxed session's to change the mode of, as its owner, and
+    one it cannot read, write and enter is no ~/.claude for a session
+    either."""
+    base = host.sandbox_claude_dir
+    try:
+        private_dir(base)
+        if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), base)
+        _put_right(base)
+        _make_missing(base, MOUNTED_TREES, MOUNTED_FILES)
+        _seed_config(host)
+    except OSError as problem:
+        raise _unprepared(problem, base, "a session may have made it so: ") from None
+    try:
+        os.makedirs(host.claude_dir, exist_ok=True)
+        _make_missing(host.claude_dir, (*CONFIG_TREES, *WRITABLE_TREES), CONFIG_FILES)
+    except OSError as problem:
+        raise _unprepared(problem, host.claude_dir) from None
+
+
+def _unprepared(problem: OSError, directory: str, cause: str = "") -> Fatal:
+    """What is said of a directory that cannot be made ready for a
+    session to have mounted, by the path that could not be made or
+    looked at and why, with the chmod that gives it back: one the user
+    owns, whose mode a session that has it mounted changes as the user
+    can."""
+    path = problem.filename if isinstance(problem.filename, str) else directory
+    it = "it" if path == directory else flat(directory)
+    return Fatal(
+        f"cannot prepare {flat(path)} for a session ({problem.strerror}), {cause}"
+        f"make {it} yours to use again (chmod u+rwx {shlex.quote(flat(directory))})"
+        " for a session to start"
+    )
 
 
 def place_in_base(host: Host, inner: str) -> bool:

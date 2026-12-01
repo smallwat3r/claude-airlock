@@ -126,7 +126,9 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   .envrc, .netrc and .pypirc, with their variants and copies (.env.local,
   .env-production, .envrc.local, .netrc.bak) and what editors leave of
   them (.env~, #.env#, .env.swp), in any case, and those this setting
-  adds, read as empty: the secrets stay on the host. Not a bug, do not
+  adds, read as empty: the secrets stay on the host. So does a file a
+  link of such a name leads to, in later sessions too once the link is
+  gone. Not a bug, do not
   recreate or fill them, ask the user for a value you need. Where the
   filesystem folds case (CLAUDE_AIRLOCK_CASE_FOLDING, not listed either),
   never open one under another case of its name. Templates such as

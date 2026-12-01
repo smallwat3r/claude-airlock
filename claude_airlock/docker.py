@@ -693,16 +693,21 @@ def covering(empty: str, path: str) -> Mount:
     return Mount(empty, path, Origin.COVERS, read_only=True, long=True)
 
 
-def holding(path: str) -> Mount:
+def holding(path: str, source: str = "") -> Mount:
     """A directory mounted on itself, writable as it was: a mount cannot
     be renamed or removed, which is what it is for (see _held_in_place of
-    sandbox/mounts.py). One with a colon in its name the long way, as
+    sandbox/mounts.py). Or mounted at path from where it is on the host
+    (source), for one below a path of the host that is mounted elsewhere
+    in the session, a part of ~/.claude (see HostMounts._hide of
+    sandbox/withheld.py). One with a colon in its name the long way, as
     hiding and for the same reason: a session can make one above a file
     that is hidden."""
-    if volume_takes(path):
-        return bind(path, path, Origin.INSIDE, "z")
-    _refuse_line_break(path)
-    return Mount(path, path, Origin.INSIDE, long=True)
+    source = source or path
+    if volume_takes(source) and volume_takes(path):
+        return bind(source, path, Origin.INSIDE, "z")
+    for each in (source, path):
+        _refuse_line_break(each)
+    return Mount(source, path, Origin.INSIDE, long=True)
 
 
 def _refuse_line_break(path: str) -> None:

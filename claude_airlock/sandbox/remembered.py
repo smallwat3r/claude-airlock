@@ -4,25 +4,36 @@ turned to its use since, for later launches to go by:
 - The files of secrets that were hidden through a link named as one (see
   hidden_files of hidden.py). A session can remove the link, and with it
   all that said the file holds secrets: they go on being hidden while
-  they are there.
+  they are there. Each by the directory it was searched in, the project,
+  a directory mounted next to it or a part of ~/.claude, whichever
+  project's session had it: a session can leave any number of such links
+  in what it is given, and those of one directory push out none of
+  another's. No more than MOST_REMEMBERED in each, and none forgotten
+  while it is there, see remember. A session can as well have the link
+  lead to a file of the user's that holds no secrets, for it to read as
+  empty in every later session: each launch says which files are hidden
+  for that alone, see say_hidden_again, and the user removes the entry
+  of one to have it back.
 - The directories that were a session's to write, each with where it led
   then (see WrittenDir). A link a session left in one is still its doing
   once the directory is mounted read-only, or not at all (see
-  refuse_withheld_dirs of mounts.py).
+  refuse_withheld_dirs of mounts.py). Of every project at once, a
+  directory is the same whichever project's session had it, the latest
+  MOST_REMEMBERED of them.
 
-Of every project at once: a file or a directory is the same whichever
-project's session had it. The latest MOST_REMEMBERED of each are kept, and
-none that is gone."""
+None that is gone."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
 import os
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import TypeIs
 
+from ..errors import Fatal
+from ..events import flat
 from ..files import (
     GONE,
     NotRead,
@@ -33,12 +44,18 @@ from ..files import (
     write_whole,
 )
 from ..notice import warn
+from ..paths import is_within, nearest, overlap
 from ..settings import Host
 
-# Of each kind, as many as are kept, and the bytes of the file that are
-# read: a path of 4096 bytes, each written as JSON escapes it, six for one
+# Of the directories written, as many as are kept, and of the files hidden
+# through a link, as many in each directory searched. And the bytes of the
+# record that are read: a path of 4096 bytes, each written as JSON escapes
+# it, six for one, see Remembered.save
 MOST_REMEMBERED = 1000
 REMEMBERED_BYTES = 2 * MOST_REMEMBERED * 6 * 4096
+# Of the files hidden only because a link once led to them, as many as a
+# launch names, see say_hidden_again
+NAMED_AGAIN = 3
 
 
 @dataclass(frozen=True)
@@ -73,6 +90,27 @@ def _paths(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         return ()
     return tuple(path for path in value if _absolute(path))
+
+
+def _hidden_through_links(value: object) -> dict[str, tuple[str, ...]]:
+    """The files of the record hidden through a link, by the directory
+    each was searched in, none of what is no such entry. A list is what an
+    earlier version kept, one for all directories: each of it is taken by
+    the directory it is in, as _hidden_kept takes one found in none of
+    those searched, until a launch searches it."""
+    if isinstance(value, list):
+        by_dir: dict[str, list[str]] = {}
+        for path in _paths(value):
+            by_dir.setdefault(os.path.dirname(path), []).append(path)
+        return {directory: tuple(files) for directory, files in by_dir.items()}
+    if not isinstance(value, dict):
+        return {}
+    listed = {
+        directory: _paths(files)
+        for directory, files in value.items()
+        if _absolute(directory)
+    }
+    return {directory: files for directory, files in listed.items() if files}
 
 
 def _written_dirs(value: object) -> tuple[WrittenDir, ...]:
@@ -124,11 +162,60 @@ def _latest[T](
     return tuple(each for each in latest if there(each))[-MOST_REMEMBERED:]
 
 
+def _hidden_kept(
+    kept: Mapping[str, Sequence[str]], added: Iterable[str], searched: Sequence[str]
+) -> dict[str, tuple[str, ...]]:
+    """The files hidden through a link that are kept (see Remembered),
+    with those found at this launch (added) each by the directory
+    searched nearest above it (searched), or by the one it is in when it
+    is in none: out of any other list it was in, and the latest of its
+    own. Of each list a directory searched reaches, in it or holding it,
+    and of each added to, none that is not there any more, see _not_gone.
+    None of a directory that is gone. The rest as they were: a launch
+    spends no look on what it does not search."""
+    placed: dict[str, list[str]] = {}
+    for path in dict.fromkeys(added):
+        directory = nearest(path, searched, is_within) or os.path.dirname(path)
+        placed.setdefault(directory, []).append(path)
+    moved = {path for paths in placed.values() for path in paths}
+    lists = {}
+    for directory in dict.fromkeys([*kept, *placed]):
+        if not _not_gone(directory):
+            continue
+        files = [path for path in kept.get(directory, ()) if path not in moved]
+        files += placed.get(directory, [])
+        if directory in placed or any(overlap(directory, d) for d in searched):
+            files = [path for path in files if _not_gone(path)]
+        if files:
+            lists[directory] = tuple(files)
+    return lists
+
+
+def hidden_in(
+    kept: Mapping[str, Sequence[str]], directories: Sequence[str]
+) -> tuple[str, ...]:
+    """The files hidden through a link at earlier launches (kept, see
+    Remembered) that can be in some directories: those of each directory
+    searched that is one of them, in one or holds one, as written or by
+    where they lead. Not those of another, which no search of these
+    reaches, and which a launch spends no look on."""
+    real = [os.path.realpath(each) for each in directories]
+    found: dict[str, None] = {}
+    for searched, files in kept.items():
+        leads = os.path.realpath(searched)
+        if any(overlap(searched, each) for each in directories) or any(
+            overlap(leads, each) for each in real
+        ):
+            found.update(dict.fromkeys(files))
+    return tuple(found)
+
+
 @dataclass(frozen=True)
 class Remembered:
     """What earlier launches left to go by, see the module."""
 
-    hidden_through_links: tuple[str, ...] = ()
+    # By the directory each was searched in
+    hidden_through_links: dict[str, tuple[str, ...]] = field(default_factory=dict)
     written: tuple[WrittenDir, ...] = ()
 
     @classmethod
@@ -145,25 +232,41 @@ class Remembered:
                 )
             return cls()
         return cls(
-            _paths(said.get("hidden_through_links")),
+            _hidden_through_links(said.get("hidden_through_links")),
             _written_dirs(said.get("written")),
         )
 
     def save(self, host: Host) -> None:
-        """Write it whole, in the place of what was kept."""
+        """Write it whole, in the place of what was kept, a path to a line
+        for the user to find one and remove it, see say_hidden_again.
+        Fatal for more than load reads back, REMEMBERED_BYTES: what it
+        would have kept hidden or refused would no longer be."""
+        text = json.dumps(dataclasses.asdict(self), indent=1)
+        if len(text) > REMEMBERED_BYTES:
+            raise Fatal(
+                f"cannot keep what this launch hid in {flat(host.remembered_file)}:"
+                f" it would be more than the {REMEMBERED_BYTES >> 20} MB a launch"
+                " reads back, a session may have made it so. Remove there from"
+                " hidden_through_links the paths of files that hold no secrets"
+                " for a session to start"
+            )
         private_dir(host.state_dir)
-        write_whole(host.remembered_file, json.dumps(dataclasses.asdict(self)))
+        write_whole(host.remembered_file, text)
 
     def adding(
-        self, hidden_through_links: Iterable[str], written: Iterable[WrittenDir]
+        self,
+        hidden_through_links: Iterable[str],
+        written: Iterable[WrittenDir],
+        searched: Sequence[str] = (),
     ) -> Remembered:
-        """What is kept with this added, see _latest: of what was hidden
-        through a link what can still be there (see _not_gone), of the
-        directories those where what a session wrote can still be (see
-        _led_there). A directory that led elsewhere when it was given
-        again is another, and both are kept."""
+        """What is kept with this added: the files hidden through a link
+        by the directories searched for them (searched), see _hidden_kept,
+        and of the directories the latest where what a session wrote can
+        still be, see _latest and _led_there. A directory that led
+        elsewhere when it was given again is another, and both are
+        kept."""
         return Remembered(
-            _latest(self.hidden_through_links, hidden_through_links, _not_gone),
+            _hidden_kept(self.hidden_through_links, hidden_through_links, searched),
             _latest(self.written, written, _led_there),
         )
 
@@ -172,13 +275,63 @@ def remember(
     host: Host,
     *,
     hidden_through_links: Iterable[str] = (),
+    searched: Sequence[str] = (),
     written: Iterable[str] = (),
 ) -> None:
-    """Add to what is kept: files hidden through a link, directories a
-    session is given to write now, each with where it leads now (see
-    WrittenDir). Under a lock, other launchers add to it too."""
+    """Add to what is kept: files hidden through a link, by the
+    directories searched for them (searched, see _hidden_kept), and
+    directories a session is given to write now, each with where it leads
+    now (see WrittenDir). Under a lock, other launchers add to it too.
+    Fatal past MOST_REMEMBERED files in a directory, see
+    _refuse_past_most_remembered."""
     given = [WrittenDir.given(path) for path in written]
     private_dir(host.state_dir)
     with locked(host.remembered_file + ".lock"):
-        kept = Remembered.load(host)
-        kept.adding(hidden_through_links, given).save(host)
+        before = Remembered.load(host)
+        kept = before.adding(hidden_through_links, given, searched)
+        _refuse_past_most_remembered(before, kept, host)
+        kept.save(host)
+
+
+def _refuse_past_most_remembered(
+    before: Remembered, kept: Remembered, host: Host
+) -> None:
+    """Fatal for more files hidden through a link in a directory than
+    MOST_REMEMBERED, of those a launch changes the list of (from before
+    to kept), the latest named: none is forgotten while it is there, as
+    it would be read the next time, and a session can leave any number
+    of links, to its own files or to the user's. Said with what to
+    remove of the record to make room."""
+    for directory, files in kept.hidden_through_links.items():
+        changed = files != before.hidden_through_links.get(directory)
+        if changed and len(files) > MOST_REMEMBERED:
+            raise Fatal(
+                f"more than {MOST_REMEMBERED} files hidden through a link in"
+                f" {flat(directory)} to remember, {flat(files[-1])} among them,"
+                " a session may have made them: remove from hidden_through_links"
+                f" in {flat(host.remembered_file)} the paths of those that hold no"
+                " secrets, or those files, for a session to start"
+            )
+
+
+def say_hidden_again(host: Host, files: Iterable[str]) -> None:
+    """Say which files are hidden only because a link named as a file of
+    secrets led to them at an earlier launch, the link gone since: a
+    session can have left the link to a file of the user's that holds no
+    secrets, for it to read as empty in every later session. On one line,
+    how many, the first few (NAMED_AGAIN), and what to remove of the
+    record to have one read again. Nothing when there is none."""
+    again = list(dict.fromkeys(files))
+    if not again:
+        return
+    one = len(again) == 1
+    named = ", ".join(flat(path) for path in again[:NAMED_AGAIN])
+    more = len(again) - NAMED_AGAIN
+    listed = f"{named} and {more} more" if more > 0 else named
+    warn(
+        f"{len(again)} {'file is' if one else 'files are'} hidden only because a"
+        f" link named as a file of secrets led to {'it' if one else 'each'} at an"
+        f" earlier launch, though the link is gone: {listed}. To have"
+        f" {'it' if one else 'one'} read again, remove its path from"
+        f" hidden_through_links in {flat(host.remembered_file)}"
+    )

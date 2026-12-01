@@ -113,7 +113,9 @@ What a session is given and what it is kept from.
   on the host. Where a session left a link in that directory in the
   place of something mounted there, or a file of another kind, it is
   removed and made anew before the mounts, and the launch says so: a
-  mount over a link would go where the link leads.
+  mount over a link would go where the link leads. A session can take
+  away your right to read, write or enter that directory: the next
+  launch ends, naming it and the `chmod u+rwx` that gives it back.
 - Each part of your `~/.claude` that is mounted can be a link of yours,
   into a dotfiles repository say, and is mounted while it leads where
   it should. Not one that goes through a link in a directory a session
@@ -213,8 +215,21 @@ What a session is given and what it is kept from.
   searched, and files made after the session started. For a link with
   such a name, the file it leads to is hidden, if it is in a mounted
   directory. That file stays hidden at later launches while it is there,
-  link or no link, since a session can remove the link. The launcher
-  remembers the latest 1000 such files, across all projects.
+  link or no link, since a session can remove the link.
+  - The launcher keeps such files in `remembered.json` of its state
+    directory (`~/.local/state/claude-airlock`), under
+    `hidden_through_links`, by the directory each was found in: the
+    project, a directory mounted next to it or a part of `~/.claude`.
+    Up to 1000 in each, and none is forgotten while it is there: past
+    that the launch ends, naming the file and what to remove there.
+  - A session can as well leave such a link to a file of yours that
+    holds no secrets, and remove it, for the file to read as empty in
+    every later session. So each launch says, on one line, how many
+    files are hidden only because a link that is gone led to them, with
+    the first three. Remove the path of one from `hidden_through_links`
+    in `remembered.json` to have it read again, with no launch starting
+    meanwhile. Keep the file JSON: one that cannot be read is said, and
+    started anew, with nothing of what it kept.
   - Each directory of your `~/.claude` that is mounted (`skills`,
     `plugins`, the transcripts of the project and the rest) is searched
     the same way, and so are the git `templates`: what is found is
@@ -223,8 +238,9 @@ What a session is given and what it is kept from.
     to is hidden, if it is in that directory, and stays hidden at later
     launches as in a mounted directory. One that leads to a file
     in a mounted directory that is not hidden there keeps the part from
-    being mounted: the file would be read there by its own name. The
-    transcripts of other projects are covered, and not searched.
+    being mounted, and the launch names the link and the file: the file
+    would be read there by its own name. The transcripts of other
+    projects are covered, and not searched.
   - Where a part of your `~/.claude` leads into a mounted directory, what
     is hidden there is hidden through it too, as the same files are
     there under another name: through `~/.claude/skills` as a link into
@@ -244,7 +260,12 @@ What a session is given and what it is kept from.
     session could open, is hidden whole: it is empty and read-only in the
     session, and the launch names it. A session can take away the right
     to list a directory and give it back later. Make it yours to read
-    again (`chmod u+rx`) to have it back. A part of `~/.claude` that
+    again (`chmod u+rx`) to have it back. Where the directory above it
+    is closed by the time it would be hidden, which a running session
+    can do, that one is hidden whole instead, and named with it. One
+    that is gone or no longer a directory by then ends the launch. Only
+    another user's directory, which neither you nor a session can open,
+    is left as it is. A part of `~/.claude` that
     cannot be looked into itself is not mounted, see
     [Mounts](#mounts). One it cannot look into for another reason, a
     path deeper than the system takes for one, ends the launch, with it
@@ -252,7 +273,8 @@ What a session is given and what it is kept from.
   - More than 1000 such files and directories, those hidden in or
     through `~/.claude` among them, or more than 2000 directories held
     above them in the mounted directories, or 2000 more in the parts of
-    `~/.claude`, end the launch, with one of them named.
+    `~/.claude`, end the launch, with one of them named, and with how
+    many of them are hidden only because `remembered.json` names them.
     Each is a mount of its own, and docker takes only so many.
 - **The history of other projects.** Their transcripts are covered by
   empty directories, not those of the project's git worktrees, which are

@@ -928,8 +928,9 @@ class HomeTest(LauncherTest):
         ]
         assert (
             f"{skills} is not mounted, the session has an empty one: a link in it"
-            f" named as a file of secrets leads to {secret}, which is not hidden"
-            " from a session"
+            f" named as a file of secrets, {skills / 'deploy' / '.env'}, leads to"
+            f" {secret}, which is not hidden from a session: remove the link, a"
+            " session may have made it, to have it mounted"
         ) in result.stderr
         # Named as one, it is hidden in the project, and so through the link
         named = self.project / ".env.deploy"

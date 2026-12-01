@@ -22,7 +22,7 @@ from claude_airlock.docker import Mount, Origin, RunArg, covering, mount_arg, re
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox import home, mounts, remembered, withheld
 from claude_airlock.sandbox.ending import Ending
-from claude_airlock.sandbox.hidden import Hidden, hidden_files, openable
+from claude_airlock.sandbox.hidden import Hidden, hidden_files, to_cover
 from claude_airlock.sandbox.placed import Placed
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
@@ -167,6 +167,43 @@ class ExtraDirsTest(LauncherTest):
         hidden = f'"target={self.project}/a:b,""c""/.env"'
         assert f"--mount=type=bind,source=/dev/null,{hidden},readonly" in result.flags
 
+    def test_a_directory_with_a_colon_above_a_file_hidden_in_a_part_is_held_too(self):
+        # In the plugins, which a session writes: refused, every later
+        # launch of every project would be
+        plugins = self.home / ".claude" / "plugins"
+        odd = plugins / "a:b"
+        odd.mkdir(parents=True)
+        (odd / ".env").touch()
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        from_host.claude_part("plugins", "z", needed=True)
+        inner = f"{settings.CONTAINER_CLAUDE}/plugins/a:b"
+        flags = rendered(from_host.args)
+        assert f"--mount=type=bind,source={odd},target={inner}" in flags
+        hidden = f"--mount=type=bind,source=/dev/null,target={inner}/.env,readonly"
+        assert hidden in flags
+        # From where it is on the host, to where it is under the plugins
+        placed = Placed.of([], self.host, [], from_host=from_host)
+        assert placed.checked_args(from_host.args) == flags
+
+    def test_a_link_in_a_part_to_a_file_read_unhidden_is_named_with_it(self):
+        # A session that writes the plugins can leave it, for every later
+        # launch to end: the user is told where it is
+        readme = self.project / "README.md"
+        readme.write_text("hello\n")
+        plugins = self.home / ".claude" / "plugins"
+        cache = plugins / "cache" / "x"
+        cache.mkdir(parents=True)
+        (cache / ".env").symlink_to(readme)
+        said = (
+            f"refusing to mount {plugins}: a link in it named as a file of secrets,"
+            f" {cache / '.env'}, leads to {readme}, which is not hidden from a"
+            " session: remove the link, a session may have made it, to have it"
+            " mounted"
+        )
+        from_host = withheld.HostMounts(self.host, roots=(str(self.project),))
+        with pytest.raises(Fatal, match=re.escape(said)):
+            from_host.claude_part("plugins", "z", needed=True)
+
     def test_a_directory_held_for_two_reasons_is_mounted_once(self):
         kit = self.project / "apps" / "kit"
         kit.mkdir(parents=True)
@@ -221,11 +258,50 @@ class ExtraDirsTest(LauncherTest):
         # Neither the launcher nor a session can open it, or change that
         closed = self.project / "data"
         closed.mkdir()
-        assert openable(str(closed))
+        project = str(self.project)
+        assert to_cover(str(closed), project) == str(closed)
         with unittest.mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
-            assert not openable(str(closed))
-        assert not openable(str(self.project / "none"))
-        assert not openable(str(self.project / ".env"))
+            assert to_cover(str(closed), project) is None
+        # What is not as it was found closed is no other user's: a
+        # session can have moved it aside, with what it holds
+        for moved, now in (("none", "is gone"), (".env", "is no directory")):
+            with pytest.raises(Fatal, match=f"{self.project / moved} {now} now"):
+                to_cover(str(self.project / moved), project)
+
+    @closed_to_its_owner
+    def test_a_directory_closed_above_one_found_closed_is_covered_instead(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # A session that runs meanwhile closes the directory above the one
+        # the walk found closed, before it is covered: the one found can
+        # no longer be looked at, and would go uncovered
+        above = self.project / "a"
+        closed = above / "c"
+        closed.mkdir(parents=True)
+        (closed / ".env").write_text("TOKEN=1\n")
+        (self.project / "zz").mkdir()
+        closed.chmod(0)
+        self.cleanup.callback(closed.chmod, 0o700)
+        self.cleanup.callback(above.chmod, 0o700)
+        walk = os.walk
+
+        def closing_meanwhile(top: str, **options: Any):
+            for step in walk(top, **options):
+                yield step
+                if step[0] == str(self.project / "zz"):
+                    above.chmod(0)
+
+        with unittest.mock.patch.object(os, "walk", closing_meanwhile):
+            found = hidden_files(planned_settings(), [str(self.project)])
+        assert found.covered == [str(above)]
+        assert f"  {above}, closed since {closed} was found closed in it\n" in (
+            capsys.readouterr().err
+        )
+        # The nearest that can be looked at, so long as it is in what is
+        # mounted: past it, the launch ends
+        assert to_cover(str(closed), str(self.project)) == str(above)
+        with pytest.raises(Fatal, match=f"nothing up to {closed} can be looked at"):
+            to_cover(str(closed), str(closed))
 
     def test_a_protected_path_named_through_a_link_elsewhere_is_refused_too(self):
         # A link of the user's into the shared directory, which is in no
@@ -587,12 +663,16 @@ class TooManyMountsTest(LauncherTest):
         with unittest.mock.patch(MOST_HIDDEN, 3):
             found = hidden_files(launch, [str(self.project)])
             assert (len(found.files), found.covered) == (2, [str(closed)])
+            # Named, with where the user forgets it: a session can have
+            # left a link to a file of the user's for the launch to end
+            record = self.host.remembered_file
             with pytest.raises(
                 Fatal,
                 match="more than 3 files of secrets to hide and directories that"
-                f" cannot be looked into, {closed} among them",
+                f" cannot be looked into, {again} among them, 1 of them hidden"
+                f" only because hidden_through_links in {record} names them",
             ):
-                hidden_files(launch, [str(self.project)], [str(again)])
+                hidden_files(launch, [str(self.project)], [str(again)], record)
 
     def test_what_is_hidden_again_through_another_mount_counts_too(self):
         # The project has a .env and a .netrc: two, then the same two
@@ -1310,6 +1390,80 @@ class AcrossLaunchesTest(LauncherTest):
         assert hidden in result.flags
         closed.chmod(0o700)
         assert hidden in self.launch().flags
+
+    def test_a_file_hidden_only_as_remembered_is_said_with_how_to_forget_it(self):
+        # A session can leave a link named as a file of secrets to a file
+        # of the user's that holds none, and remove it once a launch has
+        # seen it: the file reads as empty in every later session
+        main = self.project / "src" / "main.py"
+        main.parent.mkdir()
+        main.write_text("print(1)\n")
+        link = self.project / ".env.x"
+        link.symlink_to(main)
+        hidden = f"--volume=/dev/null:{main}:ro"
+        result = self.launch()
+        assert hidden in result.flags
+        # Not said while the link is there, which says why
+        assert "hidden only because" not in result.stderr
+        link.unlink()
+        result = self.launch()
+        assert hidden in result.flags
+        record = self.state / "remembered.json"
+        assert (
+            "1 file is hidden only because a link named as a file of secrets led"
+            f" to it at an earlier launch, though the link is gone: {main}. To have"
+            " it read again, remove its path from hidden_through_links in"
+            f" {record}\n"
+        ) in result.stderr
+        # A line of its own in the record, by the directory it was found in
+        text = record.read_text()
+        assert f'"{main}"' in [line.strip() for line in text.splitlines()]
+        kept = json.loads(text)
+        kept["hidden_through_links"][str(self.project)].remove(str(main))
+        record.write_text(json.dumps(kept))
+        result = self.launch()
+        assert hidden not in result.flags
+        assert "hidden only because" not in result.stderr
+
+    def test_a_file_of_a_part_hidden_only_as_remembered_is_kept_by_the_part(self):
+        skills = self.home / ".claude" / "skills"
+        creds = skills / "deploy" / "creds.json"
+        creds.parent.mkdir()
+        creds.write_text("{}\n")
+        kept = {str(skills): (str(creds),)}
+        roots = (str(self.project),)
+        from_host = withheld.HostMounts(self.host, roots=roots, linked_before=kept)
+        assert from_host.claude_part("skills", "ro,z") is None
+        assert (from_host.searched, from_host.again) == ([str(skills)], [str(creds)])
+        searched = [*roots, *from_host.searched]
+        remembered.remember(
+            self.host, hidden_through_links=from_host.linked, searched=searched
+        )
+        loaded = remembered.Remembered.load(self.host).hidden_through_links
+        assert loaded == kept
+        # Not hidden only as remembered while the link is there
+        (creds.parent / ".env").symlink_to("creds.json")
+        from_host = withheld.HostMounts(self.host, roots=roots, linked_before=kept)
+        assert from_host.claude_part("skills", "ro,z") is None
+        assert (from_host.linked, from_host.again) == ([str(creds)], [])
+
+    @closed_to_its_owner
+    def test_a_base_a_session_closed_ends_the_launch_with_the_chmod_to_run(self):
+        # The base is every sandboxed session's ~/.claude, its mode theirs
+        # to change: said, not a traceback, for every later launch
+        home.prepare_home(self.host)
+        self.cleanup.callback(self.base.chmod, 0o700)
+        said = (
+            f"cannot prepare {self.base} for a session (Permission denied), a"
+            " session may have made it so: make it yours to use again (chmod"
+            f" u+rwx {self.base}) for a session to start"
+        )
+        for mode in (0o000, 0o600, 0o500):
+            self.base.chmod(mode)
+            with pytest.raises(Fatal, match=re.escape(said)):
+                home.prepare_home(self.host)
+        self.base.chmod(0o700)
+        home.prepare_home(self.host)
 
     def test_a_protected_path_that_is_hidden_is_mounted_once(self):
         result = self.launch(CLAUDE_AIRLOCK_PROTECT=".env")

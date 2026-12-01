@@ -70,7 +70,7 @@ from .sandbox.network import network_args, session_network
 from .sandbox.placed import Placed
 from .sandbox.plugins import enabled_plugins
 from .sandbox.proxy_use import sidecars_locked
-from .sandbox.remembered import Remembered, remember
+from .sandbox.remembered import Remembered, hidden_in, remember, say_hidden_again
 from .sandbox.runtime import Runtime, say_runtime_notes, session_runtime
 from .sandbox.session import (
     Through,
@@ -312,12 +312,14 @@ def _session_watched(
 
 def _hidden(plan: Plan, remembered: Remembered) -> Hidden:
     """What is hidden from the session of a plan, see hidden_files, with
-    the files hidden through a link remembered: hidden again at later
-    launches, whatever becomes of the links."""
-    linked_before = remembered.hidden_through_links
-    roots = mounted_dirs(plan.dirs, plan.host)
-    hidden = hidden_files(plan.settings, roots, linked_before)
-    remember(plan.host, hidden_through_links=hidden.linked)
+    the files hidden through a link remembered, by the directory each was
+    found in: hidden again at later launches, whatever becomes of the
+    links."""
+    host = plan.host
+    roots = mounted_dirs(plan.dirs, host)
+    linked_before = hidden_in(remembered.hidden_through_links, roots)
+    hidden = hidden_files(plan.settings, roots, linked_before, host.remembered_file)
+    remember(host, hidden_through_links=hidden.linked, searched=roots)
     return hidden
 
 
@@ -373,8 +375,12 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         *from_host.args,
         *hidden.args(host),
     ]
-    # Of the parts of ~/.claude too, as of the directories, see _hidden
-    remember(host, hidden_through_links=from_host.linked)
+    # Of the parts of ~/.claude too, as of the directories, see _hidden. A
+    # link in one can lead into a directory, whose list the file goes to.
+    searched = [*mounted, *from_host.searched]
+    remember(host, hidden_through_links=from_host.linked, searched=searched)
+    # Once for all, what a session may have had hidden by a link it removed
+    say_hidden_again(host, [*hidden.again, *from_host.again])
     # A file hidden or protected is no longer so under another case of
     # its name, where its directory folds case. Of the parts of ~/.claude
     # too, which are searched for what to hide as the args are made.

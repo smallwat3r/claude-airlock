@@ -11,11 +11,19 @@ import errno
 import os
 import shutil
 import stat
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from ..docker import NO_COLON, Mount, Origin, bind, refuse_past_most, volume_takes
+from ..docker import (
+    NO_COLON,
+    Mount,
+    Origin,
+    bind,
+    holding,
+    refuse_past_most,
+    volume_takes,
+)
 from ..errors import Fatal
 from ..events import flat
 from ..files import CLOSED, GONE, file_id
@@ -40,7 +48,7 @@ from .hidden import (
     hidden_files_in,
     names_secrets,
 )
-from .remembered import WrittenDir
+from .remembered import WrittenDir, hidden_in
 
 
 def _kept_out(host: Host) -> list[str]:
@@ -718,11 +726,15 @@ class HostMounts:
     roots: tuple[str, ...] = ()
     read_only: tuple[str, ...] = ()
     hidden: Hidden = NO_SECRETS
-    # The files hidden through a link at earlier launches, see remembered.py,
-    # and those that are now, in what is searched here: a session can
-    # remove the link, they are hidden again at the next launch
-    linked_before: tuple[str, ...] = ()
+    # The files hidden through a link at earlier launches, by the directory
+    # each was searched in (see remembered.py), and of what is searched
+    # here (searched) those that are now, and those hidden only because
+    # they were then (again): a session can remove the link, they are
+    # hidden again at the next launch
+    linked_before: Mapping[str, Sequence[str]] = field(default_factory=dict)
     linked: list[str] = field(default_factory=list)
+    searched: list[str] = field(default_factory=list)
+    again: list[str] = field(default_factory=list)
     args: list[Mount] = field(default_factory=list)
     mounted: list[tuple[str, str]] = field(default_factory=list)
     # Each path mounted as it was when withheld was asked of it
@@ -889,13 +901,15 @@ class HostMounts:
         to read there all the same."""
         if not os.path.isdir(path) or self._in_roots(path):
             return NO_SECRETS
+        self.searched.append(path)
         return hidden_files_in(
             path,
             self.roots,
             self.shadow,
             frozenset(passed_over),
             self._hidden_count(),
-            self.linked_before,
+            hidden_in(self.linked_before, (path,)),
+            self.host.remembered_file,
         )
 
     def _unhidden(self, path: str) -> bool:
@@ -916,18 +930,16 @@ class HostMounts:
         see _settled. Why the path is kept back instead when it cannot be
         looked into itself, or when a link in it named as a file of
         secrets leads to a file in a directory a session is given that is
-        not hidden there: the session would read it by its own name."""
+        not hidden there: the session would read it by its own name, see
+        _unhidden_link."""
         found = self._searched(path, [os.path.join(path, n) for n in passed_over])
         unhidden = [each for each in found.linked if self._unhidden(each)]
         if unhidden:
-            said = (
-                "a link in it named as a file of secrets leads to"
-                f" {flat(unhidden[0])}, which is not hidden from a session"
-            )
-            return Refusal(Rule.SECRETS, said)
+            return Refusal(Rule.SECRETS, _unhidden_link(found, unhidden[0]))
         if path in found.covered:
             return Refusal(Rule.UNRESOLVED, CANNOT_BE_LOOKED_INTO)
         self.linked += [each for each in found.linked if each not in self.linked]
+        self.again += [each for each in found.again if each not in self.again]
         files = _moved_under(found.files, path, target)
         covered = _moved_under(found.covered, path, target)
         for inside, under in self._roots_through(path, target):
@@ -969,16 +981,13 @@ class HostMounts:
         self.placed_under += [
             Below.of(path, each) for each in dict.fromkeys(on_the_host)
         ]
-        holding = [
-            bind(
-                os.path.join(path, os.path.relpath(each, target)),
-                each,
-                Origin.INSIDE,
-                "z",
-            )
+        # From where each is on the host, the long way for a name with a
+        # colon, which a session that writes the part can give one
+        holds = [
+            holding(each, os.path.join(path, os.path.relpath(each, target)))
             for each in held
         ]
-        return holding + hidden.args(self.host)
+        return holds + hidden.args(self.host)
 
     def _held(self, path: str, target: str, hidden: Hidden) -> list[str]:
         """The directories between target and what is hidden under it of
@@ -1012,6 +1021,21 @@ CANNOT_BE_LOOKED_INTO = (
     "it cannot be looked into for files of secrets, a session may have made it"
     " so: make it yours to read again (chmod u+rx) to have it mounted"
 )
+
+
+def _unhidden_link(found: Hidden, file: str) -> str:
+    """What is said of a part of ~/.claude kept back for a link in it
+    named as a file of secrets that leads to a file a session reads
+    unhidden: the link, where the user finds it, and the file. A session
+    that writes the part can have left it, for every later launch to
+    end, or to go without the part."""
+    link = found.led_by.get(file)
+    named = f", {flat(link)}," if link else ""
+    return (
+        f"a link in it named as a file of secrets{named} leads to {flat(file)},"
+        " which is not hidden from a session: remove the link, a session may"
+        " have made it, to have it mounted"
+    )
 
 
 def _within_any(path: str, directories: Iterable[str]) -> bool:
