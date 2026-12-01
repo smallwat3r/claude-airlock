@@ -55,7 +55,8 @@ FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" el
 # created (but says the containers named in FAKE_RUNNING are up, and has the
 # networks of FAKE_NETWORKS, see networks_env), refuses to make a network
 # with what FAKE_NETWORK_REFUSED says, keeps what a build was given, says it
-# is the docker of FAKE_VERSION, answers docker info with FAKE_INFO, and runs
+# is the docker of FAKE_VERSION, answers docker info with FAKE_INFO (fails it
+# with FAKE_INFO_FAILS), and runs
 # FAKE_SESSION (a shell snippet) in place of the container
 FAKE_DOCKER = f"""#!{sys.executable}
 import fcntl, json, os, shutil, subprocess, sys, time
@@ -193,6 +194,8 @@ if args[0] == "events" and not again:
             said = said.replace(field, value)
         print(said)
 if args[0] == "info":
+    if "FAKE_INFO_FAILS" in os.environ:
+        sys.exit(1)
     print(os.environ.get("FAKE_INFO", ""))
 if args[0] == "version":
     print(os.environ.get("FAKE_VERSION", ""))

@@ -145,6 +145,17 @@ class LaunchTest(LauncherTest):
         assert "under gVisor (runsc)" in result.stderr
         assert "--env=CLAUDE_AIRLOCK_KERNEL=gVisor" in result.flags
 
+    def test_a_runtime_docker_did_not_say_is_said_to_be_a_guess(self):
+        result = self.launch(FAKE_INFO_FAILS="1")
+        assert result.status == 0, result.stderr
+        said = "docker info did not answer, so the runtime of the session is not"
+        assert said in result.stderr
+        assert "taken for docker's own runtime" in result.stderr
+        # Not where it answered, nor of a runtime it does not list, which
+        # docker run refuses with its own word
+        for env in ({"FAKE_INFO": INFO}, {"CLAUDE_AIRLOCK_RUNTIME": "kata"}):
+            assert said not in self.launch(**env).stderr
+
     def test_the_launcher_warns_that_names_do_not_resolve_on_gvisors_own_stack(self):
         result = self.launch(CLAUDE_AIRLOCK_RUNTIME="runsc", FAKE_INFO=INFO)
         assert result.status == 0, result.stderr

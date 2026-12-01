@@ -400,8 +400,9 @@ CLAUDE_AIRLOCK_RUNTIME=runsc-hostnet claude-airlock
 The launcher asks Docker which runtime a session will use, and
 recognises gVisor by its program, `runsc`, whatever name it is
 registered under. This also works when gVisor is the daemon's default
-runtime. At each launch it prints what differs from Docker's own
-runtime:
+runtime. When Docker does not answer, the runtime is taken for Docker's
+own and the launch says so: under gVisor what follows is then wrong. At
+each launch it prints what differs from Docker's own runtime:
 
 - **`--network=host` is required.** By default gVisor uses its own network
   stack, which cannot reach Docker's resolver. No name resolves, so access

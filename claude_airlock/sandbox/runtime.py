@@ -38,7 +38,7 @@ import os
 from dataclasses import dataclass
 from typing import ClassVar
 
-from ..docker import docker_output
+from ..docker import docker_answer
 from ..notice import warn
 from ..settings import Settings
 
@@ -266,8 +266,21 @@ def session_runtime(settings: Settings) -> Runtime:
     """The runtime a session with these settings runs under: the one set
     in CLAUDE_AIRLOCK_RUNTIME, otherwise the daemon's default. When the
     daemon does not list it, or does not answer, the runtime is handled
-    like Docker's own and Docker reports any error."""
-    default, _, listed = docker_output("info", _RUNTIMES).partition("\n")
+    like Docker's own and Docker reports any error. That it did not
+    answer is said: what a session is given depends on its runtime, and
+    the daemon's default can be gVisor."""
+    said = docker_answer("info", _RUNTIMES)
+    if said is None:
+        guessed = Runtime(settings.runtime)
+        warn(
+            "docker info did not answer, so the runtime of the session is not"
+            f" known and it is taken for {guessed.shown}. Under gVisor that is"
+            " wrong: the process limit has no room for gVisor's own threads,"
+            " the processes are not recorded though the start says they are,"
+            " and the session is not told it runs on a kernel of its own"
+        )
+        return guessed
+    default, _, listed = said.partition("\n")
     try:
         name = settings.runtime or str(json.loads(default))
         runtimes = json.loads(listed)
