@@ -1,6 +1,7 @@
-"""What the launcher notes of the sessions as they run: a file of its
-state directory with a line per note, each with when it was, the project
-and the session it is of, by its container.
+"""What the launcher notes of the sessions as they run: a record of Lines
+of its state directory (see state.py), a file for each project with a
+line per note, each with when it was, the project and the session it is
+of, by its container.
 
 The uses of the doors are one (see doors.py), what a chat found changed in
 what Claude Code says another (see changes.py). Such a file is the
@@ -15,15 +16,17 @@ import os
 import time
 from dataclasses import dataclass
 
-from ..files import append_kept, json_object, stamp_settled, stat_stamp
+from ..files import stamp_settled, stat_stamp
+from ..state import Lines, T
 
 # The longest line a note is added as: what it says can be a session's to
 # choose in part (the plugins a project's settings switch on, what a door
-# was asked, what claude said), and a record is read whole as each note is
-# added, by the launchers of every project. Thousands of lines are kept,
-# and the longest of a launcher's own is a few kB. Of a note that would be
-# longer, what is no short value (see _short) is left out and named under
-# LEFT_OUT, for what reads it to say
+# was asked, what claude said), and a record is read whole by what shows
+# it. Thousands of lines are kept, and the longest of a launcher's own is a
+# few kB. Of a note that would be longer, what is no short value (see
+# _short) is left out and named under LEFT_OUT, for what reads it to say,
+# and every value when that is still too long. Well within the longest
+# line of a record, see LONGEST_LINE of state.py.
 LONGEST_NOTE = 32 << 10
 LEFT_OUT = "left_out"
 # A text of a note that is kept in one that is too long, see _short
@@ -32,47 +35,45 @@ SHORT_TEXT = 200
 
 @dataclass(frozen=True)
 class Notes:
-    """A record of notes: its file, and how many lines of it are kept."""
+    """A record of notes, see Lines of state.py."""
 
-    path: str
-    kept: int
+    record: Lines
 
     def add(self, project: str, session: str, **said: object) -> None:
-        """Add a note of a session to the record, the oldest go past
-        what is kept. No longer than LONGEST_NOTE: of one that would be,
-        each value that is no short one is left out and named, see
-        LEFT_OUT."""
-        note = {"t": round(time.time(), 3), "project": project, "session": session}
-        # What is said of it does not stand in for when and whose it is
+        """Add a note of a session to the record, stamped with when as
+        Lines.add does, the oldest go past what is kept. No longer than
+        LONGEST_NOTE: of one that would be, each value that is no short
+        one is left out and named, see LEFT_OUT, and every value when that
+        is still too long. Raises OSError when it cannot be written."""
+        note = {"project": project, "session": session}
+        # What is said of it does not stand in for whose it is
         line = json.dumps({**said, **note})
         if len(line) > LONGEST_NOTE:
             kept = {name: value for name, value in said.items() if _short(value)}
             left = sorted(name for name in said if name not in kept)
-            line = json.dumps({**kept, LEFT_OUT: left, **note})
-        append_kept(self.path, line, self.kept)
+            if len(json.dumps({**kept, LEFT_OUT: left, **note})) > LONGEST_NOTE:
+                kept, left = {}, sorted(said)
+            said = {**kept, LEFT_OUT: left}
+        self.record.add({**said, **note})
 
     def read(
         self, project: str, start: float, end: float, session: str | None = None
     ) -> list[dict]:
         """The notes of a project's sessions between two times, in the
-        order they were added. Those of one session when it is named."""
+        order they were added. Those of one session when it is named.
+        None of a record that cannot be read, see Lines.unread."""
         found = []
-        try:
-            with open(self.path, encoding="utf-8", errors="replace") as record:
-                for line in record:
-                    said = json_object(line) or {}
-                    try:
-                        when = float(said["t"])
-                    except (ValueError, KeyError, TypeError):
-                        continue
-                    if (
-                        said.get("project") == project
-                        and start <= when <= end
-                        and session in (None, said.get("session"))
-                    ):
-                        found.append(said)
-        except OSError:
-            return []
+        for said in self.record.read():
+            try:
+                when = float(said[T])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if (
+                said.get("project") == project
+                and start <= when <= end
+                and session in (None, said.get("session"))
+            ):
+                found.append(said)
         return found
 
 
@@ -90,7 +91,7 @@ class NewNotes:
     follows the sessions as they run. From when it is made: what was
     noted before is a trace's to show. The record is read again only
     once its file changed, by its stamp (see stat_stamp): it is looked at
-    every second, and holds thousands of lines of every project."""
+    every second, and holds thousands of lines."""
 
     def __init__(self, notes: Notes, project: str, session: str | None = None):
         self._notes = notes
@@ -109,7 +110,7 @@ class NewNotes:
         """The notes added since the last time, none when the file has
         the stamp it had when it was last read."""
         try:
-            about = os.stat(self._notes.path)
+            about = os.stat(self._notes.record.path)
         except OSError:
             return []
         stamp = stat_stamp(about)
@@ -120,7 +121,7 @@ class NewNotes:
         at_since = 0
         read = self._notes.read
         for note in read(self._project, self._since, float("inf"), self._session):
-            when = float(note["t"])
+            when = float(note[T])
             if when == self._since:
                 at_since += 1
                 if at_since <= self._given:

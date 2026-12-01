@@ -4,40 +4,20 @@ what a session can write read without trusting it."""
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import io
 import json
 import os
-import resource
-import signal
 import threading
 import time
 import unittest.mock
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Self
 
-import pytest
 from harness import LauncherTest
 
 from claude_airlock import background, files, paths
-
-
-@contextlib.contextmanager
-def file_size_limit(most: int) -> Iterator[None]:
-    """No file is written past so many bytes for as long as the block
-    lasts, as on a disk that fills: a write that goes past it is cut
-    short there, and the next one fails."""
-    held = resource.getrlimit(resource.RLIMIT_FSIZE)
-    signalled = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (most, held[1]))
-    try:
-        yield
-    finally:
-        resource.setrlimit(resource.RLIMIT_FSIZE, held)
-        signal.signal(signal.SIGXFSZ, signalled)
 
 
 class Pieces(io.BytesIO):
@@ -137,14 +117,6 @@ class FilesTest(LauncherTest):
         assert file.read_text() == "first"
         assert list(self.work.glob("record*")) == [file]
 
-    def test_a_record_keeps_its_latest_lines(self):
-        record = self.work / "state" / "record.jsonl"
-        for number in range(5):
-            files.append_kept(str(record), str(number), 3)
-        assert record.read_text() == "2\n3\n4\n"
-        assert list(record.parent.iterdir()) == [record]
-        assert record.stat().st_mode & 511 == 384
-
     def test_a_tree_is_opened_up_without_following_a_link(self):
         top = self.work / "drop"
         (top / "a" / "b").mkdir(parents=True)
@@ -208,59 +180,19 @@ class FilesTest(LauncherTest):
                 b"third\n",
             ]
 
-    def test_a_record_that_cannot_be_cut_short_is_left_whole(self):
-        record = self.work / "state" / "record.jsonl"
-        for number in range(3):
-            files.append_kept(str(record), str(number), 3)
-        # A full disk as the lines that stay are written
-        full = OSError(errno.ENOSPC, "No space left on device")
-        with (
-            unittest.mock.patch.object(files.os, "replace", side_effect=full),
-            pytest.raises(OSError, match="No space"),
-        ):
-            files.append_kept(str(record), "3", 3)
-        assert record.read_text() == "0\n1\n2\n3\n"
-        assert list(record.parent.iterdir()) == [record]
-        files.append_kept(str(record), "4", 3)
-        assert record.read_text() == "2\n3\n4\n"
-
-    def test_a_line_that_could_not_all_be_written_leaves_nothing_of_it(self):
-        record = self.work / "state" / "record.jsonl"
-        for number in range(2):
-            files.append_kept(str(record), str(number), 9)
-        # Room for the start of the line alone, as on a disk that fills
-        with (
-            file_size_limit(record.stat().st_size + 4),
-            pytest.raises(OSError, match="too large"),
-        ):
-            files.append_kept(str(record), '{"name": "cut"}', 9)
-        assert record.read_text() == "0\n1\n"
-        files.append_kept(str(record), "2", 9)
-        assert record.read_text() == "0\n1\n2\n"
-
-    def test_a_line_is_not_glued_to_half_of_one(self):
-        record = self.work / "state" / "record.jsonl"
-        files.append_kept(str(record), "0", 9)
-        # As a launcher killed while it wrote leaves it
-        with open(record, "a", encoding="utf-8") as cut:
-            cut.write('{"name": "c')
-        files.append_kept(str(record), '{"name": "whole"}', 9)
-        assert record.read_text().splitlines() == [
-            "0",
-            '{"name": "c',
-            '{"name": "whole"}',
-        ]
-
     def test_a_record_given_anothers_place_is_not_the_one_locked(self):
-        record = self.work / "state" / "record.jsonl"
-        files.append_kept(str(record), "0", 1)
-        with files.open_locked(record, "a+") as held:
-            waiting = threading.Thread(
-                target=files.append_kept, args=(str(record), "2", 9)
-            )
+        record = self.work / "record.jsonl"
+        record.write_text("0\n")
+
+        def add() -> None:
+            with files.open_locked(record) as adding:
+                adding.write(b"2\n")
+
+        with files.open_locked(record) as held:
+            waiting = threading.Thread(target=add)
             waiting.start()
             time.sleep(0.2)
-            # As append_kept does past its lines, under the lock
+            # As a copy written anew is, under the lock
             files.write_whole(str(record), "1\n")
             assert held.fileno()
         waiting.join(10)

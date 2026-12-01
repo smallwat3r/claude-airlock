@@ -72,7 +72,6 @@ from ..background import in_background
 from ..files import (
     json_object,
     open_plain,
-    private_dir,
     stamp_settled,
     stat_stamp,
     write_whole,
@@ -646,14 +645,17 @@ def _last_shared(host: Host) -> str | None:
     """What was noted of the login the two last had in common, none when
     nothing was."""
     try:
-        return Path(host.login_synced_file).read_text(encoding="ascii").strip() or None
+        return (
+            Path(host.state.login_synced_file).read_text(encoding="ascii").strip()
+            or None
+        )
     except (OSError, ValueError):
         return None
 
 
 def _note_shared(host: Host, login: Login) -> None:
-    private_dir(host.state_dir)
-    write_whole(host.login_synced_file, login.noted + "\n")
+    host.state.made()
+    write_whole(host.state.login_synced_file, login.noted + "\n")
 
 
 def _written_last(one: Held, other: Held) -> Held:
@@ -670,7 +672,7 @@ class LoginPair:
     def __init__(self, host: Host):
         self.host = host
         self.ours = _host_login(host, _user_name())
-        self.theirs = LoginFile(os.path.join(host.sandbox_claude_dir, LOGIN))
+        self.theirs = LoginFile(os.path.join(host.state.sandbox_claude_dir, LOGIN))
         # What this launcher knows to be noted, to note it once
         self.noted: str | None = None
         # Whether this launch looked for what the base holds of the host's
@@ -729,7 +731,7 @@ class LoginPair:
         compare or write, a session's doing: the next launch does."""
         if self.cleared:
             return
-        done = os.path.join(self.host.state_dir, CLEARED)
+        done = os.path.join(self.host.state.top, CLEARED)
         if host.held is None or os.path.exists(done):
             # No store of the host's to tell its own by, or nothing to tell
             self.cleared = True
@@ -742,7 +744,7 @@ class LoginPair:
             self.cleared = True
             return
         if kept is None:
-            private_dir(self.host.state_dir)
+            self.host.state.made()
             write_whole(done, "")
         self.cleared = True
 

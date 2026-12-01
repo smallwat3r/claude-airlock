@@ -238,7 +238,9 @@ class WireTest(LauncherTest):
             ),
         ):
             assert started in capture_module.CAPTURE_SCRIPT
-        (kept,) = Path(self.host.captures_dir).glob(f"*.pcap.{uploads.UPLOADS_PART}")
+        (kept,) = Path(self.host.state.captures_dir).glob(
+            f"*.pcap.{uploads.UPLOADS_PART}"
+        )
         (upload,) = capture_module.read_parts(kept.with_suffix("")).uploads.all
         assert upload.sent == 9_000
         # And goes with it when it is let go of
@@ -368,7 +370,7 @@ class WireTest(LauncherTest):
         """Leave the capture of a session of the project that ran around
         now, as its launcher does when it ends. With an address, of one
         behind the egress filter."""
-        captures = Path(self.host.captures_dir)
+        captures = Path(self.host.state.captures_dir)
         captures.mkdir(parents=True)
         name = "claude-proj.capture-1.pcap"
         (captures / name).write_bytes(pcap_file(main, asked=False))

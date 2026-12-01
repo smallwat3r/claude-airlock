@@ -8,6 +8,7 @@ import dataclasses
 import json
 import re
 import time
+from pathlib import Path
 
 from fakes import HOSTNET, INFO, docker_info, gvisor
 from harness import LauncherTest, gvisor_socket, prompts_at
@@ -185,7 +186,7 @@ class StartTest:
 
 class LaunchTest(LauncherTest):
     def noted(self) -> list[dict]:
-        said = (self.state / "session-starts.jsonl").read_text()
+        said = Path(self.host.state.starts.path).read_text()
         return [json.loads(line) for line in said.splitlines()]
 
     def test_a_session_is_noted_as_it_starts_and_when_it_is_over(self):
@@ -209,7 +210,7 @@ class LaunchTest(LauncherTest):
 
     @gvisor_socket
     def test_processes_are_said_to_be_recorded_where_gvisor_tells_them(self):
-        config = f"--pod-init-config={self.host.pod_init_config}"
+        config = f"--pod-init-config={self.host.state.pod_init_config}"
         told = docker_info(runsc=[*HOSTNET, config], runsc_hostnet=HOSTNET)
         for chosen, recorded in (
             ("runsc", ["processes"]),
@@ -302,7 +303,7 @@ class LaunchTest(LauncherTest):
         # Two sorted after those noted, the user's own among them, and said
         assert noted[-1] == "and 2 more"
         assert max(map(len, noted)) <= plugins.NAME_WIDTH + 3
-        record = self.state / "session-starts.jsonl"
+        record = Path(self.host.state.starts.path)
         assert record.stat().st_size < notes.LONGEST_NOTE * 2
         # The longest name and version, cut and said to be
         (self.project / ".claude" / "settings.json").write_text(
@@ -329,7 +330,7 @@ class LaunchTest(LauncherTest):
             dirs=["/srv/data"],
             image="i" * 1000,
         )
-        line = (self.state / "session-starts.jsonl").read_text()
+        line = Path(self.host.state.starts.path).read_text()
         assert len(line) <= notes.LONGEST_NOTE
         (said,) = record.read(str(self.project), 0.0, time.time() + 1)
         # What a note is known by is kept, and the short values
@@ -358,7 +359,7 @@ class LaunchTest(LauncherTest):
         assert self.noted()[0]["servers"] == ["gopls", "pyright"]
         # None for an image without any, nor for bash, given no plugin
         for args, features in (((), "typst"), (("--shell",), "go")):
-            (self.state / "session-starts.jsonl").unlink()
+            Path(self.host.state.starts.path).unlink()
             self.launch(*args, CLAUDE_AIRLOCK_FEATURES=features)
             assert self.noted()[0]["servers"] == []
 
@@ -379,7 +380,7 @@ class LaunchTest(LauncherTest):
 
     def test_a_trace_shows_how_the_session_was_started(self):
         self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_INFO=INFO)
-        record = self.state / "session-starts.jsonl"
+        record = Path(self.host.state.starts.path)
         start, _ = record.read_text().splitlines()
         # As a session that still runs, or whose launcher was killed
         record.write_text(start + "\n")
@@ -468,7 +469,7 @@ class LaunchTest(LauncherTest):
             settings.Settings(), runtime.DOCKERS_OWN, "", [], ssh_agent=False
         )
         started.note_start(self.host, "claude-proj", start)
-        record = self.state / "session-starts.jsonl"
+        record = Path(self.host.state.starts.path)
         record.chmod(0o400)
         self.cleanup.callback(record.chmod, 0o600)
         started.note_end(self.host, "claude-proj", ["a/x.jsonl"], 1)

@@ -34,25 +34,16 @@ from typing import TypeIs
 
 from ..errors import Fatal
 from ..events import flat
-from ..files import (
-    GONE,
-    NotRead,
-    json_object,
-    locked,
-    private_dir,
-    read_plain,
-    write_whole,
-)
+from ..files import GONE
 from ..notice import warn
 from ..paths import is_within, nearest, overlap
 from ..settings import Host
+from ..state import REMEMBERED_BYTES, Unread
 
 # Of the directories written, as many as are kept, and of the files hidden
-# through a link, as many in each directory searched. And the bytes of the
-# record that are read: a path of 4096 bytes, each written as JSON escapes
-# it, six for one, see Remembered.save
+# through a link, as many in each directory searched: as REMEMBERED_BYTES
+# of state.py has them, the bytes of the record that are read
 MOST_REMEMBERED = 1000
-REMEMBERED_BYTES = 2 * MOST_REMEMBERED * 6 * 4096
 # Of the files hidden only because a link once led to them, as many as a
 # launch names, see say_hidden_again
 NAMED_AGAIN = 3
@@ -219,17 +210,23 @@ class Remembered:
     written: tuple[WrittenDir, ...] = ()
 
     @classmethod
-    def load(cls, host: Host) -> Remembered:
+    def load(cls, host: Host, *, set_aside: bool = False) -> Remembered:
         """What is kept, nothing when nothing is. Said when it cannot be
-        read: what it would have kept hidden or refused is not, then."""
-        content = read_plain(host.remembered_file, REMEMBERED_BYTES)
-        said = None if isinstance(content, NotRead) else json_object(content)
+        read: what it would have kept hidden or refused is not, then.
+        With set_aside, by what is about to write it anew under its
+        lock, such a record is set aside first, see Document.set_aside,
+        and where it is kept said."""
+        record = host.state.remembered
+        said = record.read()
+        if isinstance(said, Unread):
+            aside = record.set_aside() if set_aside else ""
+            warn(
+                f"{flat(record.path)} cannot be read ({said.why}), what earlier"
+                " launches left in it is not gone by, and it is written anew"
+                + (f": it is kept as {flat(aside)}" if aside else "")
+            )
+            return cls()
         if said is None:
-            if content is not NotRead.ABSENT:
-                warn(
-                    f"{host.remembered_file} cannot be read, what earlier"
-                    " launches left in it is not gone by, and it is written anew"
-                )
             return cls()
         return cls(
             _hidden_through_links(said.get("hidden_through_links")),
@@ -244,14 +241,13 @@ class Remembered:
         text = json.dumps(dataclasses.asdict(self), indent=1)
         if len(text) > REMEMBERED_BYTES:
             raise Fatal(
-                f"cannot keep what this launch hid in {flat(host.remembered_file)}:"
+                f"cannot keep what this launch hid in {flat(host.state.remembered.path)}:"
                 f" it would be more than the {REMEMBERED_BYTES >> 20} MB a launch"
                 " reads back, a session may have made it so. Remove there from"
                 " hidden_through_links the paths of files that hold no secrets"
                 " for a session to start"
             )
-        private_dir(host.state_dir)
-        write_whole(host.remembered_file, text)
+        host.state.remembered.write(text)
 
     def adding(
         self,
@@ -285,9 +281,8 @@ def remember(
     Fatal past MOST_REMEMBERED files in a directory, see
     _refuse_past_most_remembered."""
     given = [WrittenDir.given(path) for path in written]
-    private_dir(host.state_dir)
-    with locked(host.remembered_file + ".lock"):
-        before = Remembered.load(host)
+    with host.state.remembered.locked():
+        before = Remembered.load(host, set_aside=True)
         kept = before.adding(hidden_through_links, given, searched)
         _refuse_past_most_remembered(before, kept, host)
         kept.save(host)
@@ -309,7 +304,7 @@ def _refuse_past_most_remembered(
                 f"more than {MOST_REMEMBERED} files hidden through a link in"
                 f" {flat(directory)} to remember, {flat(files[-1])} among them,"
                 " a session may have made them: remove from hidden_through_links"
-                f" in {flat(host.remembered_file)} the paths of those that hold no"
+                f" in {flat(host.state.remembered.path)} the paths of those that hold no"
                 " secrets, or those files, for a session to start"
             )
 
@@ -333,5 +328,5 @@ def say_hidden_again(host: Host, files: Iterable[str]) -> None:
         f" link named as a file of secrets led to {'it' if one else 'each'} at an"
         f" earlier launch, though the link is gone: {listed}. To have"
         f" {'it' if one else 'one'} read again, remove its path from"
-        f" hidden_through_links in {flat(host.remembered_file)}"
+        f" hidden_through_links in {flat(host.state.remembered.path)}"
     )

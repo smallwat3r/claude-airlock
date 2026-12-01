@@ -7,12 +7,21 @@ they lead. The name of each says which.
   leads_under              as they are written, or by where they lead: a
                            link into a directory is in it
   resolved_within,         by where they lead alone
-  resolved_overlap"""
+  resolved_overlap
+
+And the name a project's places are given, in docker and in the state
+directory, see project_slug."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from collections.abc import Callable, Iterable
+
+# Of the name of a project, as much as names its records: a file takes no
+# more than 255 bytes for a name, and the launcher puts more after it
+SLUG_WIDTH = 200
 
 
 def is_under(path: str, directory: str) -> bool:
@@ -67,3 +76,18 @@ def resolved_overlap(one: str, other: str) -> bool:
     either way round, by where each leads: a link to a directory is the
     directory."""
     return overlap(os.path.realpath(one), os.path.realpath(other))
+
+
+def docker_safe_name(name: str) -> str:
+    """A name as docker and the file system take it, each other character
+    a dash."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "-", name)
+
+
+def project_slug(project_dir: str) -> str:
+    """A name for a project that docker and the filesystem take, and that
+    two projects of the same name do not share: its last part, no more
+    of it than SLUG_WIDTH, and a hash of its whole path."""
+    suffix = hashlib.sha256(project_dir.encode()).hexdigest()[:8]
+    name = docker_safe_name(os.path.basename(project_dir))[:SLUG_WIDTH]
+    return f"{name}-{suffix}"

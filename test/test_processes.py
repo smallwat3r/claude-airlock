@@ -377,7 +377,7 @@ class WatcherTest:
         monkeypatch.setattr(processes, "WATCHER", str(package))
         host = Host(str(tmp_path), str(tmp_path / "proj"), "", str(tmp_path / "state"))
         copy = Path(processes._watcher_copy(host, SIDECAR))
-        assert copy == Path(host.watcher_files_dir) / SIDECAR / "procwatch"
+        assert copy == Path(host.state.watcher_files_dir) / SIDECAR / "procwatch"
         modules = sorted(module.name for module in package.glob("*.py"))
         assert sorted(kept.name for kept in copy.iterdir()) == modules
         # Readable by the sidecar's root, which has no capability to read
@@ -406,7 +406,7 @@ class WatcherTest:
         (package / "rules.py").symlink_to(tmp_path / "secret")
         with pytest.raises(Fatal, match="rules.py is no plain file"):
             processes._watcher_copy(host, SIDECAR)
-        assert not (Path(host.watcher_files_dir) / SIDECAR).exists()
+        assert not (Path(host.state.watcher_files_dir) / SIDECAR).exists()
 
     def test_the_watcher_takes_nothing_but_the_standard_library_and_itself(self):
         for module in Path(processes.WATCHER).glob("*.py"):
@@ -1236,7 +1236,7 @@ class HowItEndedTest:
 
     def test_a_record_is_read_with_how_its_sidecar_ended(self, tmp_path: Path):
         host = Host(str(tmp_path), str(tmp_path / "proj"), "", str(tmp_path / "state"))
-        kept = Path(host.process_records_dir)
+        kept = Path(host.state.process_records_dir)
         kept.mkdir(parents=True)
         (kept / "p").write_text("".join(json.dumps(line) + "\n" for line in BEATING))
         line = TracedSession(
@@ -1547,7 +1547,7 @@ class SidecarTest(LauncherTest):
     def test_a_sidecar_runs_a_copy_of_the_watcher_kept_while_the_session_runs(self):
         result = self.watched()
         sidecar = result.sidecar(SIDECAR)
-        copy = Path(self.host.watcher_files_dir) / SIDECAR / "procwatch"
+        copy = Path(self.host.state.watcher_files_dir) / SIDECAR / "procwatch"
         target = processes.WATCHER_IN_SIDECAR
         assert f"--volume={copy}:{target}:ro,z" in sidecar
         # Never the checkout's, which a session can write

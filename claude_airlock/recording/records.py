@@ -5,7 +5,8 @@ the file of its capture (see capture.py) or that it was lost, or the file
 of its processes (see processes.py). Written as a session runs and ends,
 read by --trace.
 
-The file is the launcher's own, never mounted into a session. It is still
+A record of Lines of the state directory, of every project (see
+state.py): the launcher's own, never mounted into a session. It is still
 read with care, a line that does not hold up is passed over: it is written
 by several launchers at once, and may be cut off by one that was killed."""
 
@@ -13,18 +14,12 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
-import json
 import math
 import os
 from dataclasses import dataclass
 from datetime import datetime
 
-from ..files import append_kept, json_object
 from ..settings import Host
-
-# The lines kept, the oldest go once there are more. Well past the captures
-# that are kept (see capture.py) and what the egress proxy's log holds.
-KEPT_SESSIONS = 1000
 
 
 def moment(value: object) -> float | None:
@@ -89,7 +84,7 @@ class TracedSession:
     # when docker did not say, or it ended otherwise
     ended_with_session: float | None = None
 
-    def as_line(self) -> str:
+    def as_line(self) -> dict[str, object]:
         """The session as its line of the record."""
         kept = {"name": self.name, "project": self.project, "start": self.start}
         if self.ip:
@@ -112,16 +107,13 @@ class TracedSession:
             kept["how_ended"] = self.how_ended
         if self.ended_with_session is not None:
             kept["ended_with_session"] = self.ended_with_session
-        return json.dumps(kept)
+        return kept
 
     @classmethod
-    def from_line(cls, line: str) -> TracedSession | None:
+    def from_line(cls, said: dict) -> TracedSession | None:
         """The session of a line of the record, none for a line that is
         not one: it has to say what ran, when, and where what was
         recorded of it is to be found."""
-        said = json_object(line)
-        if said is None:
-            return None
         name, project = said.get("name"), said.get("project")
         ip, capture = said.get("ip", ""), said.get("capture", "")
         processes = said.get("processes", "")
@@ -165,17 +157,15 @@ class TracedSession:
 
 
 def record_traced_session(host: Host, session: TracedSession) -> None:
-    """Add a session to the record, the oldest go past KEPT_SESSIONS."""
-    append_kept(host.net_sessions_file, session.as_line(), KEPT_SESSIONS)
+    """Add a session to the record, the oldest go past TRACED_SESSIONS of
+    state.py."""
+    host.state.traced_sessions.add(session.as_line())
 
 
 def read_traced_sessions(host: Host) -> list[TracedSession]:
-    """Every session of the record, none when nothing was recorded yet."""
-    try:
-        with open(host.net_sessions_file, encoding="utf-8", errors="replace") as record:
-            sessions = [TracedSession.from_line(line) for line in record]
-    except FileNotFoundError:
-        return []
+    """Every session of the record, none when nothing was recorded yet,
+    nor when it cannot be read, see Lines.unread."""
+    sessions = map(TracedSession.from_line, host.state.traced_sessions.read())
     return [session for session in sessions if session]
 
 

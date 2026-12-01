@@ -1100,9 +1100,9 @@ class FollowNetworkTest(LauncherTest):
     def test_a_destination_the_project_did_not_reach_before_is_said_to_be_new(self):
         captured = self.work / "capture.pcap"
         captured.write_bytes(sample_capture(self.now - 60))
-        self.state.mkdir(parents=True)
-        known = {str(self.project): {"tcp good.test 443": 1}}
-        (self.state / "destinations.json").write_text(json.dumps(known))
+        record = Path(self.host.state.destinations.path)
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({"tcp good.test 443": 1}))
         following = Following(self, FAKE_PS=self.ps, FAKE_CAPTURE=str(captured))
         add(self.file, self.last)
         shown = following.until(DONE)
@@ -1439,7 +1439,8 @@ class CaptureTailTest:
             assert later._known == known[1]
 
     def test_a_capture_that_ended_is_let_go_of_after_a_last_look(self, tmp_path: Path):
-        host = mock.Mock(project_dir="/proj", captures_dir=str(tmp_path))
+        host = mock.Mock(project_dir="/proj")
+        host.state.captures_dir = str(tmp_path)
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
         with (
@@ -1505,7 +1506,8 @@ class CaptureTailTest:
         assert [event.kind for _, event in ended.events] == [Kind.NET]
 
     def test_the_last_look_says_what_the_copy_is_missing(self, tmp_path: Path):
-        host = mock.Mock(project_dir="/proj", captures_dir=str(tmp_path))
+        host = mock.Mock(project_dir="/proj")
+        host.state.captures_dir = str(tmp_path)
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
         now = time.time()
@@ -2004,7 +2006,8 @@ class TranscriptTailTest:
         many = [self.file.with_name(f"{n}.jsonl") for n in range(5)]
         for path in many:
             path.touch()
-        host = mock.Mock(project_dir="/proj", transcript_copies_dir=str(self.copies))
+        host = mock.Mock(project_dir="/proj")
+        host.state.transcript_copies_dir = str(self.copies)
         follower = follow.Follower(host, verbose=False)
         found = mock.patch.object(follow, "transcript_files", return_value=many)
         with (
@@ -2096,7 +2099,8 @@ class TranscriptTailTest:
         add(alike, prompt("before 2"))
         for path in (longer, alike):
             os.utime(path, (1, 1))
-        host = mock.Mock(project_dir="/proj", transcript_copies_dir=str(self.copies))
+        host = mock.Mock(project_dir="/proj")
+        host.state.transcript_copies_dir = str(self.copies)
         follower = follow.Follower(host, verbose=False)
         follower.network._docker = False
         listed = [self.file, longer, alike]

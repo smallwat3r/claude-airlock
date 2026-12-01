@@ -169,7 +169,7 @@ class AgentDoor:
         # last of them, empty when they all were
         self._unnoted = ""
         self._listener = PrivateSocket(
-            host.agent_sockets_dir, session, socket.SOCK_STREAM, 8
+            host.state.agent_sockets_dir, session, socket.SOCK_STREAM, 8
         )
         self.path = self._listener.path
         threading.Thread(target=self._serve, daemon=True).start()

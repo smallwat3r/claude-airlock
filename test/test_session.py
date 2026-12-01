@@ -20,7 +20,7 @@ from unittest import mock
 import pytest
 from harness import CHOSEN, LauncherTest, made_for, mounted_copy, networks_env
 
-from claude_airlock import docker, errors, launcher, settings
+from claude_airlock import docker, errors, launcher, paths, settings
 from claude_airlock.recording import capture, sidecar
 from claude_airlock.sandbox import session, shared_proxy, socket_proxy
 from claude_airlock.sandbox.ending import Ending
@@ -298,7 +298,7 @@ class DefaultSessionTest(LauncherTest):
             host, {"CLAUDE_BUFFER_NAME": "*claude:x:2*"}
         ) as name:
             assert name == f"claude-{'p' * 250}"[: session.SESSION_NAME_WIDTH]
-            assert (Path(host.names_dir) / name).exists()
+            assert (Path(host.state.names_dir) / name).exists()
         # Never with a dot, which the name of a sidecar has after that of
         # its session: a session of app.capture would have the name of the
         # capture of a session of app
@@ -309,9 +309,9 @@ class DefaultSessionTest(LauncherTest):
             dotted, {"CLAUDE_BUFFER_NAME": "*c:x:a.procs*"}
         ) as name:
             assert name == "claude-app-capture-a-procs"
-        slug = docker.project_slug(str(long))
-        assert slug.startswith("p" * docker.SLUG_WIDTH + "-")
-        assert len(slug) == docker.SLUG_WIDTH + 9
+        slug = paths.project_slug(str(long))
+        assert slug.startswith("p" * paths.SLUG_WIDTH + "-")
+        assert len(slug) == paths.SLUG_WIDTH + 9
 
     def test_a_capture_that_docker_did_not_run_removes_nothing(self):
         # Its name was in use: what has it is another's, not the capture

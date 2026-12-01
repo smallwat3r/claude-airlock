@@ -19,7 +19,6 @@ the trace has the address."""
 
 from __future__ import annotations
 
-import json
 import time
 from collections import Counter
 from collections.abc import Mapping
@@ -29,7 +28,7 @@ from pathlib import Path
 from ..budget import Budget, Spent
 from ..errors import Fatal
 from ..events import flat
-from ..files import Unopened, json_object, open_locked, private_dir, write_whole
+from ..files import NotRead, Unopened, json_object, read_plain
 from ..notice import warn
 from ..projects import (
     project_root,
@@ -51,6 +50,7 @@ from ..recording.recorder import (
 )
 from ..recording.records import TracedSession, recorded_sessions
 from ..settings import EGRESS_PORT, Host
+from ..state import DESTINATIONS_BYTES, Unread
 from .calls import outside_sandbox_calls, secrets_called, secrets_said, written_paths
 from .entries import Reading, short_id, unreadable_lines
 from .net_events import (
@@ -120,18 +120,39 @@ def _destinations(capture: Capture) -> dict[str, str]:
     return found
 
 
+def _noted_earlier(host: Host) -> dict | None:
+    """What an earlier version noted of the destinations of the project,
+    in the record of every project it kept, none when it noted nothing of
+    them or that cannot be read: read until the project has a record of
+    its own, see newly_reached, never written."""
+    content = read_plain(host.state.destinations_earlier, 16 * DESTINATIONS_BYTES)
+    projects = None if isinstance(content, NotRead) else json_object(content)
+    recorded = (projects or {}).get(host.project_dir)
+    return recorded if isinstance(recorded, dict) else None
+
+
+def _noted(host: Host) -> dict | Unread | None:
+    """The destinations the sessions of the project were noted to reach
+    up to now, by destination_key and when they were last reached. None
+    for a project no session of which was noted yet, whose destinations
+    are all new, and why not for a record that cannot be read."""
+    recorded = host.state.destinations.read()
+    return _noted_earlier(host) if recorded is None else recorded
+
+
 def known_destinations(host: Host) -> frozenset[str] | None:
     """The destinations the sessions of the project were noted to reach
     up to now, each as destination_key has it. None for a project no
     session of which was noted yet, whose destinations are all new, and
-    when the record cannot be read: nothing is then said to be new."""
-    try:
-        with open(host.destinations_file, encoding="utf-8") as record:
-            projects = json_object(record.read()) or {}
-    except OSError:
-        return None
-    recorded = projects.get(host.project_dir)
-    return frozenset(recorded) if isinstance(recorded, dict) else None
+    when the record cannot be read: nothing is then said to be new, and
+    the digest of the session that ends next says why, see
+    newly_reached."""
+    recorded = _noted(host)
+    return (
+        None
+        if recorded is None or isinstance(recorded, Unread)
+        else frozenset(recorded)
+    )
 
 
 def _uploads(capture: Capture, filtered: bool) -> list[str]:
@@ -173,23 +194,27 @@ def _last_reached(noted: object) -> float:
 def newly_reached(host: Host, found: dict[str, str]) -> list[str]:
     """The destinations no session of the project was noted to reach
     before, as shown, and note them all as reached now. None of them for
-    the first session that is noted."""
-    private_dir(host.state_dir)
-    with open_locked(host.destinations_file, "r+") as record:
-        projects = json_object(record.read()) or {}
-        recorded = projects.get(host.project_dir)
-        first = not isinstance(recorded, dict)
-        known: dict[str, object] = dict(recorded) if isinstance(recorded, dict) else {}
+    the first session that is noted. A record that cannot be read is set
+    aside and said, not written over: this session is then the first."""
+    record = host.state.destinations
+    with record.locked():
+        recorded = _noted(host)
+        if isinstance(recorded, Unread):
+            aside = record.set_aside()
+            warn(
+                f"the record of what this project's sessions reached,"
+                f" {record.path}, cannot be read ({recorded.why}):"
+                + (f" it is kept as {aside}," if aside else "")
+                + " and started anew, nothing this session reached is said"
+                " to be new"
+            )
+            recorded = None
+        first = recorded is None
+        known: dict[str, object] = dict(recorded or {})
         new = [shown for key, shown in found.items() if key not in known]
         known.update(dict.fromkeys(found, round(time.time())))
         latest = sorted(known.items(), key=lambda item: _last_reached(item[1]))
-        projects[host.project_dir] = dict(latest[-KEPT_DESTINATIONS:])
-        # Under another name, then given the record's, see write_whole:
-        # cut short where it is, the record would be left empty by a
-        # launcher that is killed, or a disk that is full, before it is
-        # written back, and every project's next session would pass for
-        # its first, which has nothing new to say
-        write_whole(host.destinations_file, json.dumps(projects))
+        record.write(dict(latest[-KEPT_DESTINATIONS:]))
     return [] if first else new
 
 

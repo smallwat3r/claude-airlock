@@ -699,7 +699,7 @@ class NetworkFollower:
             del self._ending[key]
             tail = self._captures.pop(key)
             if copy in copies:
-                events = tail.last_look(Path(self._host.captures_dir, copy))
+                events = tail.last_look(Path(self._host.state.captures_dir, copy))
                 name_container(events, tail.session, self._several())
                 found.events += [(None, event) for event in events]
             name = clean(tail.session)

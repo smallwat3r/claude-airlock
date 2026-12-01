@@ -274,7 +274,7 @@ def session(plan: Plan) -> int:
     # started for the session
     runtime = session_runtime(settings)
     refuse_unreachable_agent(settings, os.environ, runtime)
-    say_runtime_notes(runtime, settings, host.pod_init_config)
+    say_runtime_notes(runtime, settings, host.state.pod_init_config)
     say_without_socket(settings)
     say_unlimited(settings)
     # The name, then the network and the proxies a session leans on, before
@@ -318,7 +318,9 @@ def _hidden(plan: Plan, remembered: Remembered) -> Hidden:
     host = plan.host
     roots = mounted_dirs(plan.dirs, host)
     linked_before = hidden_in(remembered.hidden_through_links, roots)
-    hidden = hidden_files(plan.settings, roots, linked_before, host.remembered_file)
+    hidden = hidden_files(
+        plan.settings, roots, linked_before, host.state.remembered.path
+    )
     remember(host, hidden_through_links=hidden.linked, searched=roots)
     return hidden
 

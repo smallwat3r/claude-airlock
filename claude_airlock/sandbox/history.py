@@ -35,7 +35,7 @@ import re
 from collections import deque
 from pathlib import Path
 
-from ..docker import Origin, RunArg, bind, env_arg, project_slug, refuse_past_most
+from ..docker import Origin, RunArg, bind, env_arg, refuse_past_most
 from ..errors import Fatal
 from ..files import json_object, last_lines, open_plain, private_dir, write_whole
 from ..projects import own_transcript_dirs, project_roots, worktree_of
@@ -126,8 +126,7 @@ def _is_other(entry: os.DirEntry[str], own: set[str]) -> bool:
 def _project_store(host: Host) -> Path:
     """Where the launcher keeps what a project's sessions remember, named
     like the project's cache volume."""
-    store = os.path.join(host.history_dir, project_slug(host.project_dir))
-    return Path(private_dir(store))
+    return Path(private_dir(host.state.history_store))
 
 
 def _own_prompts(host: Host) -> list[str]:

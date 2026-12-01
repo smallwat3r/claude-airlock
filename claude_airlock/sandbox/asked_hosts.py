@@ -44,9 +44,10 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 from ..background import in_background, wait_for
-from ..files import json_object, locked, private_dir, write_whole
+from ..files import json_object, write_whole
 from ..launcher import Launcher, session_alive
 from ..settings import NAME, Host, Settings
+from ..state import Lock
 from .networks import session_addresses
 
 
@@ -105,20 +106,12 @@ def asked_hosts_root(host: Host) -> str:
     not for the user alone as the rest of the launcher's state is: the
     state directory above it is, which keeps everyone else on the host
     out of it."""
-    private_dir(host.state_dir)
-    root = host.asked_hosts_dir
+    host.state.made()
+    root = host.state.asked_hosts_dir
     os.makedirs(root, exist_ok=True)
     # Whatever the umask made of it
     os.chmod(root, 0o755)  # noqa: S103, the proxy's user reads it
     return root
-
-
-@contextmanager
-def _locked(host: Host) -> Iterator[None]:
-    """One launcher at a time for making and dropping the directories:
-    one that is being made is not taken for one left behind."""
-    with locked(os.path.join(private_dir(host.state_dir), "asked-hosts.lock")):
-        yield
 
 
 def _drop(root: str, name: str) -> None:
@@ -151,8 +144,8 @@ def drop_left_behind(host: Host) -> None:
     are the next sessions' to take, which must not find what another was
     allowed. To be called before a filtered session starts, whether it
     asks or not."""
-    root = host.asked_hosts_dir
-    with _locked(host):
+    root = host.state.asked_hosts_dir
+    with host.state.locked(Lock.ASKED_HOSTS):
         try:
             names = os.listdir(root)
         except OSError:
@@ -223,7 +216,7 @@ class AskedHosts:
             return False
         root = asked_hosts_root(self._host)
         owner = {"session": self._session, **Launcher.current().as_fields()}
-        with self._opening, _locked(self._host):
+        with self._opening, self._host.state.locked(Lock.ASKED_HOSTS):
             if self._closed:
                 return False
             # Whatever a session that had the address before left there
@@ -242,15 +235,15 @@ class AskedHosts:
 
     def close(self) -> None:
         """The session is over: nothing it was allowed is left."""
-        with self._opening, _locked(self._host):
+        with self._opening, self._host.state.locked(Lock.ASKED_HOSTS):
             self._closed = True
             if self._address:
-                _drop(self._host.asked_hosts_dir, self._address)
+                _drop(self._host.state.asked_hosts_dir, self._address)
                 self._address = ""
 
     def _path(self, kept: Hosts, asked: Destination | None = None) -> str:
         name = asked.file_name if asked else ""
-        return os.path.join(self._host.asked_hosts_dir, self._address, kept, name)
+        return os.path.join(self._host.state.asked_hosts_dir, self._address, kept, name)
 
     def waiting(self) -> list[Destination]:
         """The hosts at a port a request of the session waits for an

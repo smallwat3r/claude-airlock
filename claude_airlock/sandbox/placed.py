@@ -23,7 +23,7 @@ from ..errors import Fatal
 from ..events import flat
 from ..paths import is_within, nearest
 from ..settings import Host
-from .hidden import NO_SECRETS, Hidden, empty_path
+from .hidden import NO_SECRETS, Hidden
 from .mounts import (
     ExtraDir,
     mount_points,
@@ -161,7 +161,7 @@ class Placed:
             Origin.INSIDE: self._inside,
             Origin.HOST: self._from_host,
             Origin.HIDES: partial(_hides, NOTHING),
-            Origin.COVERS: partial(_hides, empty_path(self.host)),
+            Origin.COVERS: partial(_hides, self.host.state.empty_dir),
             Origin.LAUNCHER: partial(_launchers, self.host),
             Origin.DAEMON: _daemons,
             Origin.VOLUME: partial(_volume, self.host),
@@ -258,11 +258,11 @@ def _launchers_own(host: Host) -> tuple[str, ...]:
     None of the records the launcher keeps of the sessions, which a
     session could then edit."""
     return (
-        host.sandbox_claude_dir,
-        host.history_dir,
-        host.users_file,
-        host.api_drop_dir,
-        host.agent_sockets_dir,
+        host.state.sandbox_claude_dir,
+        host.state.history_dir,
+        host.state.users_file,
+        host.state.api_drop_dir,
+        host.state.agent_sockets_dir,
     )
 
 

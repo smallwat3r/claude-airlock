@@ -111,7 +111,7 @@ def _egress_proxy(host: Host) -> SharedProxy:
     options = (
         # Written to by the proxy too: the hosts that wait for an answer.
         # Made before the proxy is started, see start_egress_proxy.
-        mount_arg(host.asked_hosts_dir, ASKED_HOSTS_MOUNT, "z"),
+        mount_arg(host.state.asked_hosts_dir, ASKED_HOSTS_MOUNT, "z"),
         f"--volume={EGRESS_LOG_VOLUME}:{EGRESS_LOG_DIR}",
         *(tmpfs.arg() for tmpfs in SQUID_TMPFS),
     )
@@ -163,7 +163,7 @@ def egress_proxy_current(host: Host) -> bool:
     connections of other filtered sessions. Nothing is made for it: none
     is started from a directory to ask through that is not there, see
     start_egress_proxy."""
-    if not os.path.isdir(host.asked_hosts_dir):
+    if not os.path.isdir(host.state.asked_hosts_dir):
         return False
     return _egress_proxy(host).current()
 

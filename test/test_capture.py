@@ -42,7 +42,7 @@ from packets import (
     udp,
 )
 
-from claude_airlock import launcher, settings
+from claude_airlock import launcher, settings, state
 from claude_airlock.reader import NotThis
 from claude_airlock.recording import (
     address,
@@ -2210,7 +2210,7 @@ class CaptureSessionTest(LauncherTest):
         # Nor from a line of the record that does not hold up
         for dropped in ('"many"', "-5", "true", "[13]"):
             kept = records.TracedSession.from_line(
-                line[:-1] + f', "dropped": {dropped}' + "}"
+                json.loads(line[:-1] + f', "dropped": {dropped}' + "}")
             )
             assert kept is not None
             assert kept.dropped == 0
@@ -2232,9 +2232,9 @@ class CaptureSessionTest(LauncherTest):
         assert "its capture was LOST as the session ended" in stdout
         assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
         # Not from a line that does not say so
-        line = json.dumps({"name": "c", "project": "/p", "start": 5.0, "end": 9.0})
+        line = {"name": "c", "project": "/p", "start": 5.0, "end": 9.0}
         assert records.TracedSession.from_line(line) is None
-        lost = line[:-1] + ', "capture_lost": "yes"}'
+        lost = {**line, "capture_lost": "yes"}
         assert records.TracedSession.from_line(lost) is None
 
     def test_a_capture_left_behind_that_could_not_be_copied_out_is_said(self):
@@ -2323,7 +2323,7 @@ class CaptureSessionTest(LauncherTest):
         stdout = self.launch("--trace").stdout
         assert (
             "#   claude-proj: its capture is NO LONGER KEPT, its line of the record"
-            f" went with older ones (the latest {records.KEPT_SESSIONS} are kept),"
+            f" went with older ones (the latest {state.TRACED_SESSIONS.lines} are kept),"
             " or could not be written as the session ended\n"
         ) in stdout
         assert "NOT IN THE TRACE" not in stdout
@@ -2366,7 +2366,7 @@ class CaptureSessionTest(LauncherTest):
         ) in stdout
         # Nor are the lookups held to be whole
         found = capture_module.session_capture(
-            self.host, records.TracedSession.from_line(json.dumps(line))
+            self.host, records.TracedSession.from_line(line)
         )
         assert found is not None
         assert not found.lookups_whole
@@ -2473,30 +2473,36 @@ class CaptureSessionTest(LauncherTest):
 
     def test_only_the_latest_sessions_stay_in_the_record(self):
         host = settings.detect_host({"HOME": str(self.home)})
-        Path(host.state_dir).mkdir(parents=True)
-        Path(host.net_sessions_file).write_text("cut off by a killed launch")
-        for number in range(records.KEPT_SESSIONS + 5):
+        Path(host.state.top).mkdir(parents=True)
+        Path(host.state.traced_sessions.path).write_text("cut off by a killed launch")
+        kept_lines = state.TRACED_SESSIONS.lines
+        # The oldest go once there are a quarter more than are kept, the
+        # line cut off among them
+        for number in range(state.TRACED_SESSIONS.past - 1):
             session = records.TracedSession(
-                f"s{number}", "/p", float(number), ip="10.0.0.1"
+                f"s{number}", "/p", float(number + 1), ip="10.0.0.1"
             )
             records.record_traced_session(host, session)
+        assert len(records.read_traced_sessions(host)) == state.TRACED_SESSIONS.past - 1
+        records.record_traced_session(
+            host, records.TracedSession("last", "/p", 1e9, ip="10.0.0.1")
+        )
         kept = records.read_traced_sessions(host)
-        assert len(kept) == records.KEPT_SESSIONS
-        assert (kept[0].name, kept[-1].start) == ("s5", kept[-1].start)
-        assert kept[-1].name == f"s{records.KEPT_SESSIONS + 4}"
+        assert len(kept) == kept_lines
+        first = state.TRACED_SESSIONS.past - kept_lines
+        assert (kept[0].name, kept[-1].name) == (f"s{first}", "last")
 
     def test_a_line_of_the_record_that_does_not_hold_up_is_passed_over(self):
         for line in (
-            "[" * 100_000,
             '{"name": "a", "project": "/p", "start": 1e999, "ip": "10.0.0.1"}',
             '{"name": "a", "project": "/p", "start": 5, "capture": "a.pcap"}',
             '{"name": "a", "project": "/p", "start": 5}',
             '{"name": 1, "project": "/p", "start": 5, "ip": "10.0.0.1"}',
         ):
-            assert records.TracedSession.from_line(line) is None, line[:40]
+            assert records.TracedSession.from_line(json.loads(line)) is None, line
         kept = records.TracedSession.from_line(
-            '{"name": "a", "project": "/p", "start": 5, "end": 9,'
-            ' "capture": "../../etc/passwd"}'
+            {"name": "a", "project": "/p", "start": 5, "end": 9}
+            | {"capture": "../../etc/passwd"}
         )
         assert kept.capture == "passwd"
 

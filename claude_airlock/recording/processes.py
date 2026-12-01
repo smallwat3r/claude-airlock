@@ -134,7 +134,7 @@ class Watcher(Sidecar):
     CAPABILITIES: ClassVar[tuple[str, ...]] = ("SETUID", "SETGID")
 
     def directory(self, host: Host) -> str:
-        return host.process_records_dir
+        return host.state.process_records_dir
 
     def noted(self, file: str, end: float) -> TracedSession:
         return TracedSession(
@@ -161,7 +161,7 @@ def aloud_path(host: Host, watcher: str) -> str:
     """The file the watcher of that name says aloud to, see procwatch:
     among the records, where no session is given anything. Its name is
     docker's, which has no slash."""
-    directory = private_dir(os.path.join(host.process_records_dir, ALOUD_DIR))
+    directory = private_dir(os.path.join(host.state.process_records_dir, ALOUD_DIR))
     return os.path.join(directory, os.path.basename(watcher) + ".jsonl")
 
 
@@ -178,7 +178,7 @@ def _watcher_copy(host: Host, watcher: str) -> str:
     host out. The directory. Fatal for a module that is no plain file of
     a module's size, or cannot be read: the session's processes would go
     unrecorded by whatever put it there."""
-    top = os.path.join(private_dir(host.watcher_files_dir), watcher)
+    top = os.path.join(private_dir(host.state.watcher_files_dir), watcher)
     shutil.rmtree(top, ignore_errors=True)
     # Named as the package, which its __main__.py imports it by
     copy = os.path.join(private_dir(top), os.path.basename(WATCHER))
@@ -851,7 +851,7 @@ def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:
     if not session.processes:
         return None
     try:
-        record = read_record(Path(host.process_records_dir, session.processes))
+        record = read_record(Path(host.state.process_records_dir, session.processes))
     except OSError:
         return None
     record.sidecar_ended(session)

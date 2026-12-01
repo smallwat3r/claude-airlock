@@ -21,11 +21,10 @@ from ..settings import Host
 from .notes import Notes
 from .records import moment
 
-# The lines the record keeps, the oldest go once there are more, and how
-# many of them one session can have: the record is of all the sessions,
-# and one that could fill it would be rid of what it, or another, sent
-# before. Past these a request is counted, see SessionCalls.
-KEPT_CALLS = 5000
+# How many lines of the record one session can have: the record is of all
+# the project's sessions (CALLS of state.py keeps two and a half times
+# more), and one that could fill it would be rid of what it, or another,
+# sent before. Past these a request is counted, see SessionCalls.
 MOST_SESSION_CALLS = 2000
 # In a line of the record: the requests that were counted and not noted
 # one by one, how many once the session is over
@@ -216,7 +215,7 @@ def unrecorded(said: Mapping) -> int | None:
 
 def call_record(host: Host) -> Notes:
     """The record of the requests to the model."""
-    return Notes(host.api_calls_file, KEPT_CALLS)
+    return Notes(host.state.calls)
 
 
 class SessionCalls:

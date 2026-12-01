@@ -287,7 +287,7 @@ class RecorderTest(LauncherTest):
         with self.transcript.open("a") as transcript:
             transcript.write(json.dumps(prompts_at(time.time())[0]) + "\n")
         aside = self.copy.with_name(self.copy.name + ".1" + recorder.ASIDE_SUFFIX)
-        with files.open_locked(self.copy, "ab"):
+        with files.open_locked(self.copy):
             catching_up = threading.Thread(
                 target=recorder.catch_up, args=(self.transcript, self.copy)
             )

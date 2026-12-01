@@ -78,12 +78,6 @@ UNREADABLE = "unreadable-line"
 UNREADABLE_SHOWN = 2000
 # What such an entry says of a line that was too long to read
 TOO_LONG = "(a line too long to read)"
-# How each mode of open_locked opens its file, which is made as needed
-LOCKED_MODES = {
-    "r+": os.O_RDWR,
-    "a+": os.O_RDWR | os.O_APPEND,
-    "ab": os.O_WRONLY | os.O_APPEND,
-}
 
 
 def private_dir(path: str) -> str:
@@ -173,17 +167,15 @@ def locked(path: str) -> Iterator[None]:
 
 
 @contextmanager
-def open_locked(path: str | Path, mode: str) -> Iterator[IO[Any]]:
-    """Open a file of the launcher's, made for the user alone as needed,
-    with a mode of LOCKED_MODES, and lock it alone until it is closed:
-    launchers of other sessions write there too. Text is UTF-8, what is
-    not is replaced. The file locked is the one of that name: one that
-    was given another's place while this waited (see append_kept) is let
-    go of, and the one there now is asked for."""
-    encoding, errors = (None, None) if "b" in mode else ("utf-8", "replace")
+def open_locked(path: str | Path) -> Iterator[BinaryIO]:
+    """Open a file of the launcher's to add to, made for the user alone as
+    needed, and lock it alone until it is closed: launchers of other
+    sessions write there too. The file locked is the one of that name:
+    one that was given another's place while this waited (see
+    write_whole) is let go of, and the one there now is asked for."""
     while True:
-        descriptor = os.open(path, LOCKED_MODES[mode] | os.O_CREAT, 0o600)
-        file = os.fdopen(descriptor, mode, encoding=encoding, errors=errors)
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+        file = os.fdopen(os.open(path, flags, 0o600), "ab")
         try:
             fcntl.flock(file, fcntl.LOCK_EX)
             if _still_named(file, path):
@@ -206,24 +198,7 @@ def _still_named(file: IO[Any], path: str | Path) -> bool:
     return (opened.st_dev, opened.st_ino) == (named.st_dev, named.st_ino)
 
 
-def append_kept(path: str, line: str, kept: int) -> None:
-    """Add a line to one of the launcher's records, a file of its state
-    directory for the user alone, and let go of the oldest lines past
-    kept. The line goes in whole or not at all, on a line of its own,
-    see _append_line. Those that stay are written under another name and
-    given the record's, see write_whole: cut short where it is, a record
-    would be left empty by a launcher that is killed, or a disk that is
-    full, before they are written back."""
-    private_dir(os.path.dirname(path))
-    with open_locked(path, "a+") as record:
-        _append_line(record.fileno(), line)
-        record.seek(0)
-        lines = record.readlines()
-        if len(lines) > kept:
-            write_whole(path, "".join(lines[-kept:]))
-
-
-def _append_line(descriptor: int, line: str) -> None:
+def append_line(descriptor: int, line: str) -> None:
     """Add a line to the end of a file, by its descriptor, open to be
     read and added to and held under the lock of whoever else writes
     there. On a line of its own: a file that ends in half of one, as a
@@ -263,6 +238,35 @@ def try_lock_file(path: str) -> int | None:
         os.close(descriptor)
         raise
     return descriptor
+
+
+def lock_within(
+    path: str, seconds: float, every: float, waiting: Callable[[], None]
+) -> int | None:
+    """As lock_file, alone, waiting no longer than so many seconds and
+    asking again every so often: none when another held it all that
+    time, or it could not be locked. waiting is called once, when the
+    lock is first found held, for the launcher to say why it waits.
+    Raises OSError when the file cannot be opened."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    until = time.monotonic() + seconds
+    said = False
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return descriptor
+        except BlockingIOError:
+            pass
+        except OSError:
+            break
+        if time.monotonic() >= until:
+            break
+        if not said:
+            said = True
+            waiting()
+        time.sleep(every)
+    os.close(descriptor)
+    return None
 
 
 # How deep in a tree the directories are opened up, see open_up: each one

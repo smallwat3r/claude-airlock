@@ -125,7 +125,7 @@ class ProxyFiles:
     restart renders the rules of the socket proxy again)."""
 
     def __init__(self, host: Host, name: str) -> None:
-        self._top = os.path.join(host.proxy_files_dir, name)
+        self._top = os.path.join(host.state.proxy_files_dir, name)
 
     def keep(self, files: Mapping[str, bytes]) -> KeptFiles:
         """A new directory of copies, each under the name it has where the

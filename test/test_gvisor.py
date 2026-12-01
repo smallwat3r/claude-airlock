@@ -554,9 +554,9 @@ class MonitorTest(LauncherTest):
 
     def test_the_socket_is_the_users_alone(self):
         monitor = self.listening()
-        assert Path(monitor.path).parent == Path(self.host.gvisor_dir)
+        assert Path(monitor.path).parent == Path(self.host.state.gvisor_dir)
         assert os.stat(monitor.path).st_mode & 0o777 == 0o600
-        assert os.stat(self.host.gvisor_dir).st_mode & 0o777 == 0o700
+        assert os.stat(self.host.state.gvisor_dir).st_mode & 0o777 == 0o700
         monitor.close()
         assert not Path(monitor.path).exists()
 
@@ -642,7 +642,7 @@ class PointedAtTest(LauncherTest):
     def test_the_file_of_the_runtime_points_at_the_socket_while_held(self):
         held = told.pointed_at(self.host, "/s/one.sock")
         assert held is not None
-        config = json.loads(Path(self.host.pod_init_config).read_text())
+        config = json.loads(Path(self.host.state.pod_init_config).read_text())
         (sink,) = config["trace_session"]["sinks"]
         assert sink["config"]["endpoint"] == "/s/one.sock"
         # Another launcher waits, then goes without
@@ -653,16 +653,16 @@ class PointedAtTest(LauncherTest):
         again = told.pointed_at(self.host, "/s/two.sock")
         assert again is not None
         again.release()
-        config = json.loads(Path(self.host.pod_init_config).read_text())
+        config = json.loads(Path(self.host.state.pod_init_config).read_text())
         assert (
             config["trace_session"]["sinks"][0]["config"]["endpoint"] == "/s/two.sock"
         )
-        assert not list(Path(self.host.gvisor_dir).glob("pod-init.json.*"))
+        assert not list(Path(self.host.state.gvisor_dir).glob("pod-init.json.*"))
 
     def test_the_lock_is_one_other_launchers_see(self):
         held = told.pointed_at(self.host, "/s/one.sock")
         assert held is not None
-        lock = os.open(Path(self.host.gvisor_dir, "pod-init.lock"), os.O_RDWR)
+        lock = os.open(Path(self.host.state.gvisor_dir, "pod-init.lock"), os.O_RDWR)
         self.cleanup.callback(os.close, lock)
         with pytest.raises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -671,7 +671,7 @@ class PointedAtTest(LauncherTest):
 
     def test_a_lock_that_cannot_be_opened_is_gone_without(self):
         # A directory where the lock goes, which cannot be opened to write
-        Path(self.host.gvisor_dir, "pod-init.lock").mkdir(parents=True)
+        Path(self.host.state.gvisor_dir, "pod-init.lock").mkdir(parents=True)
         assert told.pointed_at(self.host, "/s/one.sock") is None
 
     def test_waiting_for_another_launcher_is_said_once(self):
@@ -685,12 +685,12 @@ class PointedAtTest(LauncherTest):
         ):
             assert told.pointed_at(self.host, "/s/two.sock") is None
         (said,) = warned.call_args_list
-        assert self.host.pod_init_config in said.args[0]
+        assert self.host.state.pod_init_config in said.args[0]
 
 
 class SessionMonitoredTest(LauncherTest):
     def monitored(self) -> runtime.Runtime:
-        return gvisor(f"--pod-init-config={self.host.pod_init_config}")
+        return gvisor(f"--pod-init-config={self.host.state.pod_init_config}")
 
     @gvisor_socket
     def test_a_sandbox_that_told_nothing_is_said_once_the_session_is_over(self):

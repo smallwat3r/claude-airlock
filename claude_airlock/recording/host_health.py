@@ -154,7 +154,7 @@ class HealthRecord:
         when the file cannot be created."""
         start = time.time()
         name = f"{Watcher.name_for(session)}-{int(start)}.{EXTENSION}{PART}"
-        path = Path(private_dir(host.process_records_dir), name)
+        path = Path(private_dir(host.state.process_records_dir), name)
         made = LineFile(str(path), 0o600, Made.NEW)
         record = cls(path, session, host.project_dir, start, Launcher.current())
         record._file = made
@@ -248,7 +248,7 @@ class HealthRecord:
 def being_written(host: Host) -> list[HealthRecord]:
     """The records that are not finished yet, for every project: those
     of running sessions and those left behind by a killed launcher."""
-    files = Path(host.process_records_dir).glob(f"*.{EXTENSION}{PART}")
+    files = Path(host.state.process_records_dir).glob(f"*.{EXTENSION}{PART}")
     return [record for file in files if (record := HealthRecord.found(file))]
 
 

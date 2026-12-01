@@ -665,7 +665,7 @@ class TooManyMountsTest(LauncherTest):
             assert (len(found.files), found.covered) == (2, [str(closed)])
             # Named, with where the user forgets it: a session can have
             # left a link to a file of the user's for the launch to end
-            record = self.host.remembered_file
+            record = self.host.state.remembered.path
             with pytest.raises(
                 Fatal,
                 match="more than 3 files of secrets to hide and directories that"
@@ -1154,13 +1154,13 @@ class CheckedMountsTest(LauncherTest):
 
     def test_the_launchers_records_are_none_of_its_own_a_session_is_given(self):
         planned = self.planned()
-        copies = self.host.transcript_copies_dir
-        escape = os.path.join(self.host.history_dir, "..", "transcripts")
-        for source in (copies, escape, self.host.state_dir):
+        copies = self.host.state.transcript_copies_dir
+        escape = os.path.join(self.host.state.history_dir, "..", "transcripts")
+        for source in (copies, escape, self.host.state.top):
             mount = Mount(source, "/x", Origin.LAUNCHER)
             assert "in no part of it a session is given" in self.refused(planned, mount)
         # What it is given of them is
-        drop = os.path.join(self.host.api_drop_dir, "claude-proj")
+        drop = os.path.join(self.host.state.api_drop_dir, "claude-proj")
         mount = Mount(drop, "/x", Origin.LAUNCHER)
         planned.placed.checked_args([mount])
 

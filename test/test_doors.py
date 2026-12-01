@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 from harness import LauncherTest, mounts_host_sockets, prompts_at
 
-from claude_airlock import docker, errors, settings
+from claude_airlock import docker, errors, settings, state
 from claude_airlock.recording import doors, socket_watch, ssh_agent, started
 from claude_airlock.report import door_events, follow
 from claude_airlock.sandbox import networks, socket_proxy
@@ -317,11 +317,15 @@ class AgentDoorTest(LauncherTest):
         assert not [flag for flag in flags if "ssh-agent" in flag]
 
     def test_only_the_latest_uses_stay_in_the_record(self):
-        with mock.patch.object(doors, "KEPT_USES", 3):
-            for number in range(5):
+        # Past a quarter more than are kept, the oldest go
+        with mock.patch.object(state, "DOOR_USES", state.Kept(4)):
+            for number in range(6):
                 doors.note_use(self.host, "s", doors.Door.DOCKER, path=str(number))
-        lines = Path(self.host.doors_file).read_text().splitlines()
-        assert [json.loads(line)["path"] for line in lines] == ["2", "3", "4"]
+        lines = Path(self.host.state.door_uses.path).read_text().splitlines()
+        let_go, *kept = map(json.loads, lines)
+        assert let_go["let_go"] == 2
+        assert [said["path"] for said in kept] == ["2", "3", "4", "5"]
+        assert doors.read_uses(self.host, 0, time.time())[0]["path"] == "2"
 
     def test_no_more_kinds_are_counted_than_a_few(self):
         # The method of a call to the Docker socket is the session's to name

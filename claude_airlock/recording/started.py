@@ -27,8 +27,6 @@ from ..sandbox.socket_proxy import has_socket_proxy
 from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Host, Settings, SocketAccess
 from .notes import LEFT_OUT, Notes
 
-# The notes kept, two per session
-KEPT_STARTS = 2000
 # Of the transcripts a note of an end names, as many as are read, see
 # note_end
 MOST_WRITTEN_READ = 10
@@ -211,7 +209,7 @@ class Start:
 def start_record(host: Host) -> Notes:
     """The record of how the sessions were started, and when each was
     over."""
-    return Notes(host.starts_file, KEPT_STARTS)
+    return Notes(host.state.starts)
 
 
 def note_start(host: Host, session: str, start: Start) -> Event:

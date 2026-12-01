@@ -139,7 +139,7 @@ def _seed_config(host: Host) -> None:
     have. One wanted in here is added in here (claude mcp add). The config
     the sessions then share still gains an entry for each project that is
     run in here."""
-    seeded = os.path.join(host.sandbox_claude_dir, CONFIG)
+    seeded = os.path.join(host.state.sandbox_claude_dir, CONFIG)
     if os.path.lexists(seeded):
         return
     text = _read_config(Path(host.claude_dir, CONFIG))
@@ -238,7 +238,7 @@ def prepare_home(host: Host) -> None:
     every sandboxed session's to change the mode of, as its owner, and
     one it cannot read, write and enter is no ~/.claude for a session
     either."""
-    base = host.sandbox_claude_dir
+    base = host.state.sandbox_claude_dir
     try:
         private_dir(base)
         if not os.access(base, os.R_OK | os.W_OK | os.X_OK):
@@ -284,7 +284,7 @@ def place_in_base(host: Host, inner: str) -> bool:
     names = inner.split(os.sep)
     if names[0] in MANAGED or not all(names) or ".." in names:
         return False
-    place = host.sandbox_claude_dir
+    place = host.state.sandbox_claude_dir
     try:
         for name in names[:-1]:
             place = os.path.join(place, name)
@@ -308,7 +308,7 @@ def home_args(host: Host, from_host: HostMounts) -> list[RunArg]:
     The transcripts, which a session writes too, go with the history,
     see history_args."""
     from_host.claude_part(PLUGINS, "z", needed=True)
-    return [bind(host.sandbox_claude_dir, CONTAINER_CLAUDE, Origin.LAUNCHER, "z")]
+    return [bind(host.state.sandbox_claude_dir, CONTAINER_CLAUDE, Origin.LAUNCHER, "z")]
 
 
 def session_state() -> list[Tmpfs]:
@@ -364,7 +364,9 @@ def stand_in(host: Host, name: str) -> str:
     if name not in CONFIG_FILES:
         return empty_dir(host)
     content = "{}\n" if name.endswith(".json") else ""
-    path = os.path.join(private_dir(os.path.join(host.history_dir, STAND_INS)), name)
+    path = os.path.join(
+        private_dir(os.path.join(host.state.history_dir, STAND_INS)), name
+    )
     try:
         kept = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

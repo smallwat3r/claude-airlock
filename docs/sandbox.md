@@ -228,8 +228,9 @@ What a session is given and what it is kept from.
     files are hidden only because a link that is gone led to them, with
     the first three. Remove the path of one from `hidden_through_links`
     in `remembered.json` to have it read again, with no launch starting
-    meanwhile. Keep the file JSON: one that cannot be read is said, and
-    started anew, with nothing of what it kept.
+    meanwhile. Keep the file JSON: one that cannot be read is said, set
+    aside as `remembered.json.unreadable-` and the time, and started
+    anew, with nothing of what it kept.
   - Each directory of your `~/.claude` that is mounted (`skills`,
     `plugins`, the transcripts of the project and the rest) is searched
     the same way, and so are the git `templates`: what is found is

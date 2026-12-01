@@ -101,15 +101,11 @@ def _in_covered(path: str, covered: Sequence[str]) -> bool:
     return any(is_within(path, directory) for directory in covered)
 
 
-def empty_path(host: Host) -> str:
-    """Where empty_dir is."""
-    return os.path.join(host.history_dir, "empty")
-
-
 def empty_dir(host: Host) -> str:
     """A directory of the launcher's with nothing in it, to mount
-    read-only over one that a session is not to see into."""
-    return private_dir(empty_path(host))
+    read-only over one that a session is not to see into, made as
+    needed."""
+    return private_dir(host.state.empty_dir)
 
 
 def to_cover(directory: str, root: str) -> str | None:

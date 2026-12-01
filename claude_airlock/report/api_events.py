@@ -209,7 +209,10 @@ def _summary(host: Host, events: list[Event]) -> list[tuple[str, str]]:
         if event.fields["kept"]
     )
     kept = [
-        ("requests", "bodies kept in " + os.path.join(host.api_bodies_dir, directory))
+        (
+            "requests",
+            "bodies kept in " + os.path.join(host.state.api_bodies_dir, directory),
+        )
         for directory in list(directories)[:MOST_NAMED]
     ]
     return [("requests", said), *kept]
@@ -229,7 +232,7 @@ def call_events(
 
     @functools.cache
     def still_kept(directory: str) -> bool:
-        return os.path.isdir(os.path.join(host.api_bodies_dir, directory))
+        return os.path.isdir(os.path.join(host.state.api_bodies_dir, directory))
 
     events = [event for said in noted if (event := call_event(said, still_kept))]
     return (_summary(host, events), events) if events else ([], [])

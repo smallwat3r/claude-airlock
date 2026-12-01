@@ -19,7 +19,7 @@ runtime = session_runtime(
 )
 if runtime.JOINABLE:
     print("watcher")
-elif runtime.monitored(host.pod_init_config):
+elif runtime.monitored(host.state.pod_init_config):
     print("runtime")
 else:
     print("none")

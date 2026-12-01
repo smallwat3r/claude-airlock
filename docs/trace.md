@@ -1717,13 +1717,26 @@ log:
 | `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule. At most 206 MB for the connections and 12 MB for the latest of them, 104 MB each for the resolver's lookups, the other DNS servers and what is not TCP, 18 MB for what went to the model and as much for the rest, 22 MB for what the model sent back and 11 MB for the sample of what came in from elsewhere: near 0.6 GB for one capture. The latest 100 |
 | `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
 | `transcripts` | The launcher's copy of each transcript, and when it began | As long as the transcript is there, then 30 days. 2 GB a session at most |
-| `net-sessions.jsonl` | A line per recorded session | The latest 1000 |
-| `door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
-| `session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
-| `claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
+| `net-sessions.jsonl` | A line per recorded session, of every project | The latest 1000 |
+| `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
+| `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
+| `records/PROJECT/claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
 | `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | For 14 days, 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
-| `api-calls.jsonl` | A line per request to the model | The latest 5000 |
-| `destinations.json` | What each project is known to reach | 2000 destinations per project |
+| `records/PROJECT/api-calls.jsonl` | A line per request to the model | The latest 5000 |
+| `records/PROJECT/destinations.json` | What the project is known to reach | 2000 destinations |
+
+`PROJECT` is the last part of the project's path and a hash of all of it,
+so one project's sessions cannot push another's lines out. A record of
+lines lets go of its oldest once it holds a quarter more than it keeps,
+and then starts with a line that says how many went and when the latest
+of them was noted. A trace whose span goes back before that says so,
+`INCOMPLETE, what was noted up to 10:02:41 is no longer kept`, and says
+of a record it cannot read that it `CANNOT BE READ`, and why. A
+`destinations.json` that cannot be read is said, set aside as
+`destinations.json.unreadable-` and the time, and started anew. The files
+of the same names at the top of the directory are those of an earlier
+version, for every project: read for the project's lines, never written,
+and yours to remove.
 
 The directory also holds what is not a record: the launcher's locks, the lines typed in line mode, `api-drop`, where a running session
 leaves its requests to the model until the launcher takes them,

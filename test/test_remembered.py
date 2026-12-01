@@ -66,7 +66,7 @@ class RememberedTest(LauncherTest):
         shared.mkdir()
         for file in made:
             file.touch()
-        record = self.host.remembered_file
+        record = self.host.state.remembered.path
         with mock.patch.object(remembered, "MOST_REMEMBERED", 2):
             searched = [str(shared)]
             remember(
@@ -112,12 +112,12 @@ class RememberedTest(LauncherTest):
         remember(self.host, hidden_through_links=[str(files[0])], searched=[project])
         before = Remembered.load(self.host)
         # Room for what is kept, not for one more
-        size = os.path.getsize(self.host.remembered_file)
+        size = os.path.getsize(self.host.state.remembered.path)
         with (
             mock.patch.object(remembered, "REMEMBERED_BYTES", size + 8),
             pytest.raises(
                 Fatal,
-                match=f"cannot keep what this launch hid in {self.host.remembered_file}",
+                match=f"cannot keep what this launch hid in {self.host.state.remembered.path}",
             ),
         ):
             remember(

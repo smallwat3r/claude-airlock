@@ -9,13 +9,10 @@ from ..events import Event, Kind, Who, clean
 from ..settings import Host
 from .notes import Notes
 
-# The notes kept, a chat adds a few at most (see MOST_SAID of drift.py)
-KEPT_CHANGES = 1000
-
 
 def change_record(host: Host) -> Notes:
     """The record of the changes that chats found."""
-    return Notes(host.changes_file, KEPT_CHANGES)
+    return Notes(host.state.changes)
 
 
 def note_change(host: Host, session: str, what: str) -> None:

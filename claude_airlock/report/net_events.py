@@ -38,10 +38,11 @@ from ..recording.processes import (
     ProcessRecord,
     shown_lineage,
 )
-from ..recording.records import KEPT_SESSIONS, TracedSession, read_traced_sessions
+from ..recording.records import TracedSession, read_traced_sessions
 from ..recording.secrets import CLAUDE_PROGRAM, own_login, said
 from ..recording.started import stays_between
 from ..recording.uploads import LEAST
+from ..state import TRACED_SESSIONS
 from .links import Links, links_of
 from .recorded import Recorded, Traced
 from .shown import (
@@ -1006,7 +1007,7 @@ def not_in_record(recorded: Recorded) -> list[str]:
                 " see --trace --follow while it runs"
                 if stay.over is None
                 else f"{name}: {what} is NO LONGER KEPT, its line of the record"
-                f" went with older ones (the latest {KEPT_SESSIONS} are kept), or"
+                f" went with older ones (the latest {TRACED_SESSIONS.lines} are kept), or"
                 " could not be written as the session ended"
             )
     return lines

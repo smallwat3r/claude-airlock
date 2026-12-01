@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from ..events import Event
 from ..recording.api_calls import call_record
@@ -35,13 +36,35 @@ class NoteKind:
     # What gives the summary rows and the events between two times, of
     # one session when it is named
     between: Callable[[Host, float, float, str | None], Noted]
+    # What a summary row about the record itself is about
+    about: str
+
+    def not_whole(self, host: Host, start: float) -> list[tuple[str, str]]:
+        """The summary row that says what of the time from start on the
+        record does not tell: it cannot be read, or it let go of what was
+        noted then (see Lines.let_go_until). None when it tells all of
+        it."""
+        record = self.record(host).record
+        unread = record.unread()
+        if unread:
+            said = f"its record CANNOT BE READ, {unread}: what it holds is not told"
+            return [(self.about, said)]
+        until = record.let_go_until()
+        if until is None or until < start:
+            return []
+        said = (
+            f"INCOMPLETE, what was noted up to {datetime.fromtimestamp(until):%H:%M:%S}"
+            f" is no longer kept: the record keeps the latest {record.kept.lines}"
+            " of the project's"
+        )
+        return [(self.about, said)]
 
 
 KINDS = (
-    NoteKind(start_record, start_event, start_events),
-    NoteKind(door_record, use_event, door_events),
-    NoteKind(change_record, change_event, change_events),
-    NoteKind(call_record, call_event, call_events),
+    NoteKind(start_record, start_event, start_events, "sandbox"),
+    NoteKind(door_record, use_event, door_events, "doors"),
+    NoteKind(change_record, change_event, change_events, "claude code"),
+    NoteKind(call_record, call_event, call_events, "requests"),
 )
 
 
@@ -50,12 +73,13 @@ def noted_events(
 ) -> Noted:
     """What was noted of this project's sessions between two times, as
     summary rows and as events. Of one session when it is named, by its
-    container."""
+    container. With a row for each record that does not tell all of that
+    time, see NoteKind.not_whole."""
     rows: list[tuple[str, str]] = []
     events: list[Event] = []
     for kind in KINDS:
         some_rows, some_events = kind.between(host, start, end, session)
-        rows += some_rows
+        rows += some_rows + kind.not_whole(host, start)
         events += some_events
     return rows, events
 

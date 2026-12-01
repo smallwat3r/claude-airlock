@@ -454,7 +454,7 @@ class Shelf:
     again."""
 
     def __init__(self, host: Host, session: str, started: float) -> None:
-        self._all = host.api_bodies_dir
+        self._all = host.state.api_bodies_dir
         # Under a name no other session has: its container and when it
         # started, a later moment when one of that very second was there
         moment = int(started)
@@ -634,7 +634,7 @@ def _session_over(host: Host, name: str) -> bool:
     killed, and goes on writing to its drop. Not when that cannot be
     told."""
     try:
-        claim = try_lock_file(os.path.join(host.names_dir, name))
+        claim = try_lock_file(os.path.join(host.state.names_dir, name))
     except OSError:
         return False
     if claim is None:
@@ -648,7 +648,7 @@ def let_go_of_left_drops(host: Host) -> None:
     launcher: what such a drop still holds was the last moment of its
     session, and nothing takes it any more."""
     try:
-        with os.scandir(host.api_drop_dir) as entries:
+        with os.scandir(host.state.api_drop_dir) as entries:
             left = [entry.path for entry in entries]
     except OSError:
         return
@@ -664,7 +664,7 @@ def _fresh_drop(host: Host, session: str) -> str:
     removed is put aside under a name no session has, and said: left in
     its place, no later session of that name could have its requests
     kept. Raises OSError when the drop cannot be made."""
-    drop = os.path.join(private_dir(host.api_drop_dir), session)
+    drop = os.path.join(private_dir(host.state.api_drop_dir), session)
     if not _removed(drop):
         aside = f"{drop}.{time.time_ns()}{ASIDE_SUFFIX}"
         os.rename(drop, aside)
@@ -690,7 +690,7 @@ def let_go_of_old_bodies(host: Host) -> None:
     now."""
     kept: list[tuple[float, Path]] = []
     try:
-        with os.scandir(host.api_bodies_dir) as entries:
+        with os.scandir(host.state.api_bodies_dir) as entries:
             for entry in entries:
                 with contextlib.suppress(OSError):
                     if entry.is_dir(follow_symlinks=False):

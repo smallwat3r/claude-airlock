@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import json
 import os
@@ -27,7 +28,7 @@ from packets import (
     udp,
 )
 
-from claude_airlock import files, projects
+from claude_airlock import files, paths, projects
 from claude_airlock.budget import Budget
 from claude_airlock.recording import processes, records
 from claude_airlock.recording.recorder import Compared, Unseen
@@ -104,13 +105,47 @@ class DigestTest(LauncherTest):
 
     def test_what_is_known_is_kept_per_project(self):
         self.session(*self.known())
-        known = json.loads((self.state / "destinations.json").read_text())
-        assert list(known) == [str(self.project)]
-        assert list(known[str(self.project)]) == ["tcp known.test 443"]
-        assert (self.state / "destinations.json").stat().st_mode & 511 == 384
+        record = Path(self.host.state.destinations.path)
+        assert list(json.loads(record.read_text())) == ["tcp known.test 443"]
+        assert record.stat().st_mode & 511 == 384
+        assert record.parent.name == paths.project_slug(str(self.project))
+        # Another project's is a record of its own
+        other = dataclasses.replace(self.host, project_dir=str(self.home / "other"))
+        assert digest.newly_reached(other, {"tcp other.test 443": "other"}) == []
+        assert list(json.loads(record.read_text())) == ["tcp known.test 443"]
+        assert digest.known_destinations(other) == {"tcp other.test 443"}
+
+    def test_what_an_earlier_version_kept_is_read_until_the_project_has_its_own(
+        self,
+    ):
+        earlier = Path(self.host.state.destinations_earlier)
+        earlier.parent.mkdir(parents=True, exist_ok=True)
+        noted = {"tcp known.test 443": 1, "tcp old.test 443": 2}
+        earlier.write_text(json.dumps({str(self.project): noted, "/other": {}}))
+        assert digest.known_destinations(self.host) == set(noted)
+        assert digest.newly_reached(self.host, {"tcp known.test 443": "known"}) == []
+        new = digest.newly_reached(self.host, {"tcp new.test 443": "new"})
+        assert new == ["new"]
+        assert digest.known_destinations(self.host) == {*noted, "tcp new.test 443"}
+        # Never written
+        assert json.loads(earlier.read_text())["/other"] == {}
+
+    def test_a_record_that_cannot_be_read_is_set_aside_and_said(self):
+        record = Path(self.host.state.destinations.path)
+        record.parent.mkdir(parents=True)
+        record.write_text('{"tcp known.test 443": 1, "cut off')
+        assert digest.known_destinations(self.host) is None
+        with mock.patch.object(digest, "warn") as warned:
+            assert digest.newly_reached(self.host, {"tcp new.test 443": "new"}) == []
+        (said,) = warned.call_args_list
+        assert "it holds no JSON object" in said.args[0]
+        (aside,) = record.parent.glob("destinations.json.unreadable-*")
+        assert aside.read_text().endswith("cut off")
+        assert f"it is kept as {aside}" in said.args[0]
+        assert json.loads(record.read_text()) == {"tcp new.test 443": mock.ANY}
 
     def test_what_is_known_is_written_whole_or_not_at_all(self):
-        record = self.state / "destinations.json"
+        record = Path(self.host.state.destinations.path)
         digest.newly_reached(self.host, {"tcp known.test 443": "known"})
         known = json.loads(record.read_text())
         # Under another name first: whoever has the record open, as one
@@ -120,7 +155,7 @@ class DigestTest(LauncherTest):
             new = digest.newly_reached(self.host, {"tcp new.test 443": "new"})
             assert json.loads(before.read()) == known
         assert new == ["new"]
-        assert list(json.loads(record.read_text())[str(self.project)]) == [
+        assert list(json.loads(record.read_text())) == [
             "tcp known.test 443",
             "tcp new.test 443",
         ]
@@ -131,7 +166,7 @@ class DigestTest(LauncherTest):
             pytest.raises(OSError, match="No space left"),
         ):
             digest.newly_reached(self.host, {"tcp more.test 443": "more"})
-        assert len(json.loads(record.read_text())[str(self.project)]) == 2
+        assert len(json.loads(record.read_text())) == 2
         assert record.stat().st_mode & 511 == 384
 
     def test_a_large_upload_is_said_but_not_one_to_the_model(self):
@@ -459,7 +494,7 @@ class DigestTest(LauncherTest):
         lines = (self.state / "net-sessions.jsonl").read_text().splitlines()
         line = json.loads(lines[-1])
         line.update(ended_early=line["start"] + 1, how_ended="exited 137")
-        session = records.TracedSession.from_line(json.dumps(line))
+        session = records.TracedSession.from_line(line)
         assert session is not None
         said = digest._network_lines(self.host, self.recorded(session))
         at = datetime.fromtimestamp(line["start"] + 1)

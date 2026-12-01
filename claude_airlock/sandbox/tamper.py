@@ -204,10 +204,10 @@ class PendingCheck:
         and drops one it cannot read. What is remembered is of the
         project, and of its agents, in it and for every project in the
         ~/.claude of the sandboxed sessions (see _report_memory)."""
-        file = Path(host.pending_checks_dir, session + ".json")
+        file = Path(host.state.pending_checks_dir, session + ".json")
         report_unchecked_sessions(file.parent)
-        shared_config = os.path.join(host.sandbox_claude_dir, CONFIG)
-        shared_memory = os.path.join(host.sandbox_claude_dir, SHARED_AGENT_MEMORY)
+        shared_config = os.path.join(host.state.sandbox_claude_dir, CONFIG)
+        shared_memory = os.path.join(host.state.sandbox_claude_dir, SHARED_AGENT_MEMORY)
         check = HostCheck.take(
             watched,
             host.claude_dir,

@@ -223,6 +223,6 @@ class LaunchTest(LauncherTest):
         result = self.launch(CLAUDE_AIRLOCK_CASE_FOLDING="1")
         assert result.status == 0, result.stderr
         assert result.flags
-        notes = (self.state / "session-starts.jsonl").read_text().splitlines()
+        notes = Path(self.host.state.starts.path).read_text().splitlines()
         [start] = [json.loads(note) for note in notes if '"started"' in note]
         assert "case-folding" in start["open"]

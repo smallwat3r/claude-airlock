@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import re
 import subprocess
@@ -20,6 +19,7 @@ from .errors import Fatal
 from .events import flat
 from .files import json_object
 from .notice import warn
+from .paths import project_slug
 from .programs import DOCKER, program
 
 NOT_FOUND = "docker was not found on PATH"
@@ -764,27 +764,11 @@ class Tmpfs:
         return f"--tmpfs={self.target}:{','.join(options)}"
 
 
-# Of the name of a project, as much as names its records: a file takes no
-# more than 255 bytes for a name, and the launcher puts more after it
-SLUG_WIDTH = 200
 # What the name of a sidecar has between its session's and its kind
 # (claude-app.capture, see Sidecar.name_for), and no session's has: a
 # session of a project named like a sidecar of another would be taken
 # for it, see container_name
 SIDECAR_SEPARATOR = "."
-
-
-def docker_safe_name(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]", "-", name)
-
-
-def project_slug(project_dir: str) -> str:
-    """A name for a project that docker and the filesystem take, and that
-    two projects of the same name do not share: its last part, no more
-    of it than SLUG_WIDTH, and a hash of its whole path."""
-    suffix = hashlib.sha256(project_dir.encode()).hexdigest()[:8]
-    name = docker_safe_name(os.path.basename(project_dir))[:SLUG_WIDTH]
-    return f"{name}-{suffix}"
 
 
 def cache_volume(project_dir: str) -> str:

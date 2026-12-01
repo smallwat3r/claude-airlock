@@ -33,7 +33,7 @@ class AskedHostsTest(LauncherTest):
     @pytest.fixture(autouse=True)
     def asked_tree(self, sandbox: None) -> None:
         self.host = Host(str(self.home), str(self.project), "", str(self.work / "s"))
-        self.root = Path(self.host.asked_hosts_dir)
+        self.root = Path(self.host.state.asked_hosts_dir)
         self.tree = self.root / ADDRESS
 
     def asked(self) -> asked_hosts.AskedHosts:

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import Fatal
+from .state import State
 
 # The checkout's docker directory, found from where this package
 # really is, so bin/claude-airlock can be symlinked from anywhere
@@ -159,149 +160,13 @@ class Host:
         return os.path.join(self.home, "Library", "Keychains", "login.keychain-db")
 
     @property
-    def state_dir(self) -> str:
-        # The launcher's own records. Never mounted into a session, which
-        # could otherwise edit what is kept about it, but for
-        # sandbox_claude_dir, history_dir, users_file, a session's own
-        # directory of api_drop_dir and its socket in agent_sockets_dir,
-        # see Placed.checked_args of sandbox/placed.py.
-        return os.path.join(self.state_home, NAME)
-
-    @property
-    def sandbox_claude_dir(self) -> str:
-        # The ~/.claude of the sandboxed sessions, see home.py. Mounted
-        # into every session, with the named parts of the host's on top.
-        return os.path.join(self.state_dir, "home")
-
-    @property
-    def users_file(self) -> str:
-        # The passwd of a session whose user is not the image's, see
-        # user_args of session.py, mounted into it read-only
-        return os.path.join(self.state_dir, "passwd")
-
-    @property
-    def history_dir(self) -> str:
-        # What the sessions of each project remember, see history.py.
-        # Mounted into a session too, a project's own store into its
-        # sessions.
-        return os.path.join(self.state_dir, "history")
-
-    @property
-    def login_synced_file(self) -> str:
-        # The login the host and the sandbox last had in common, see
-        # login.py
-        return os.path.join(self.state_dir, "login-synced")
-
-    @property
-    def transcript_copies_dir(self) -> str:
-        # The launcher's copy of each transcript, see recorder.py
-        return os.path.join(self.state_dir, "transcripts")
-
-    @property
-    def process_records_dir(self) -> str:
-        # What ran in each session, see processes.py
-        return os.path.join(self.state_dir, "processes")
-
-    @property
-    def gvisor_dir(self) -> str:
-        # What gVisor is told to send what runs in a session to, and where
-        # the launcher listens for it, see gvisor.py
-        return os.path.join(self.state_dir, "gvisor")
-
-    @property
-    def pod_init_config(self) -> str:
-        # The file a runtime of gVisor is registered to read as a sandbox
-        # starts (--pod-init-config), see gvisor.py
-        return os.path.join(self.gvisor_dir, "pod-init.json")
-
-    @property
-    def doors_file(self) -> str:
-        # Each use of the SSH agent and of the Docker socket, see doors.py
-        return os.path.join(self.state_dir, "door-use.jsonl")
-
-    @property
-    def remembered_file(self) -> str:
-        # What earlier launches left that a session could have turned to
-        # its use since, see remembered.py
-        return os.path.join(self.state_dir, "remembered.json")
-
-    @property
-    def changes_file(self) -> str:
-        # What chats found changed in what Claude Code says, see changes.py
-        return os.path.join(self.state_dir, "claude-code-changes.jsonl")
-
-    @property
-    def starts_file(self) -> str:
-        # How each session's sandbox was started, see started.py
-        return os.path.join(self.state_dir, "session-starts.jsonl")
-
-    @property
-    def agent_sockets_dir(self) -> str:
-        # Where the sessions' way to the SSH agent listens, see ssh_agent.py
-        return os.path.join(self.state_dir, "agents")
-
-    @property
-    def destinations_file(self) -> str:
-        # What each project is known to reach, see digest.py
-        return os.path.join(self.state_dir, "destinations.json")
-
-    @property
-    def pending_checks_dir(self) -> str:
-        # A session's starting point for the check of tamper.py
-        return os.path.join(self.state_dir, "pending-checks")
-
-    @property
-    def names_dir(self) -> str:
-        # The names the running launchers have claimed for their sessions,
-        # see container_name in session.py
-        return os.path.join(self.state_dir, "names")
-
-    @property
-    def net_sessions_file(self) -> str:
-        # A line per session with a network record, see records.py
-        return os.path.join(self.state_dir, "net-sessions.jsonl")
-
-    @property
-    def asked_hosts_dir(self) -> str:
-        # What the egress filter asks the user about, and what they said,
-        # see asked_hosts.py. Mounted into the egress proxy, never into a
-        # session.
-        return os.path.join(self.state_dir, "asked-hosts")
-
-    @property
-    def proxy_files_dir(self) -> str:
-        # What of the checkout each shared proxy was started from, see
-        # shared_proxy.py. Mounted into that proxy, never into a session.
-        return os.path.join(self.state_dir, "proxy-files")
-
-    @property
-    def watcher_files_dir(self) -> str:
-        # The copy of the checkout's watcher each sidecar that records the
-        # processes of a session runs, see processes.py. Mounted into that
-        # sidecar, never into a session.
-        return os.path.join(self.state_dir, "watcher-files")
-
-    @property
-    def captures_dir(self) -> str:
-        return os.path.join(self.state_dir, "captures")
-
-    @property
-    def api_drop_dir(self) -> str:
-        # Where Claude Code leaves what it sends to the model and what
-        # is answered, see api_log.py: a directory for each session,
-        # mounted into that session alone and gone with it
-        return os.path.join(self.state_dir, "api-drop")
-
-    @property
-    def api_bodies_dir(self) -> str:
-        # What the launcher took out of there, never mounted into a
-        # session
-        return os.path.join(self.state_dir, "api-log")
-
-    @property
-    def api_calls_file(self) -> str:
-        # A line per request to the model, see api_log.py
-        return os.path.join(self.state_dir, "api-calls.jsonl")
+    def state(self) -> State:
+        # The launcher's own records, see state.py. Never mounted into a
+        # session, which could otherwise edit what is kept about it, but
+        # for its sandbox_claude_dir, history_dir, users_file, a session's
+        # own directory of api_drop_dir and its socket in
+        # agent_sockets_dir, see Placed.checked_args of sandbox/placed.py.
+        return State(os.path.join(self.state_home, NAME), self.project_dir)
 
     @property
     def feature_dirs(self) -> list[str]:

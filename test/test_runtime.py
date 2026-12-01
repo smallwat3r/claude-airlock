@@ -345,7 +345,7 @@ class HostHealthTest(LauncherTest):
         assert host_health.cgroup_of(10, CONTAINER, str(self.proc)) == ""
 
     def sessions_noted(self) -> list[dict]:
-        noted = Path(self.host.net_sessions_file).read_text()
+        noted = Path(self.host.state.traced_sessions.path).read_text()
         return [json.loads(line) for line in noted.splitlines()]
 
     def watched(self, looks: int) -> host_health.HealthRecord:
@@ -416,7 +416,7 @@ class HostHealthTest(LauncherTest):
     def test_what_runs_is_recorded_when_the_cgroup_is_not_found(self):
         said = self.recorded_without_cgroup(told=True)
         (noted,) = self.sessions_noted()
-        kept = Path(self.host.process_records_dir, noted["processes"])
+        kept = Path(self.host.state.process_records_dir, noted["processes"])
         read = processes.read_record(kept)
         assert [process.pid for process in read.processes] == [812]
         assert read.samples == []
@@ -425,8 +425,8 @@ class HostHealthTest(LauncherTest):
 
     def test_a_record_without_cgroup_nor_what_ran_is_not_kept(self):
         said = self.recorded_without_cgroup(told=False)
-        assert not Path(self.host.net_sessions_file).exists()
-        assert list(Path(self.host.process_records_dir).glob("*")) == []
+        assert not Path(self.host.state.traced_sessions.path).exists()
+        assert list(Path(self.host.state.process_records_dir).glob("*")) == []
         assert "memory and CPU use of this session was not recorded" in said
 
     def test_health_is_written_in_the_format_of_the_watcher(self):
@@ -529,7 +529,7 @@ class HostHealthTest(LauncherTest):
         (noted,) = self.sessions_noted()
         assert noted["name"] == "claude-proj"
         assert noted["end"] == record.start + 9
-        kept = Path(self.host.process_records_dir, noted["processes"])
+        kept = Path(self.host.state.process_records_dir, noted["processes"])
         assert kept.name.endswith(".jsonl")
         assert processes.read_record(kept).outside == "gVisor (gv)"
 
@@ -567,7 +567,7 @@ class HostHealthTest(LauncherTest):
         assert noted["project"] == str(self.project)
 
     def test_a_file_without_a_valid_first_line_is_not_a_record(self):
-        directory = Path(self.host.process_records_dir)
+        directory = Path(self.host.state.process_records_dir)
         directory.mkdir(parents=True)
         for name, said in (
             ("a", ""),

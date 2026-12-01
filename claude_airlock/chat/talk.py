@@ -32,7 +32,7 @@ import time
 from collections.abc import Callable
 from types import FrameType
 
-from ..docker import docker_ok, project_slug
+from ..docker import docker_ok
 from ..events import Event, Kind, flat, labelled
 from ..files import private_dir
 from ..report.layout import (
@@ -702,8 +702,8 @@ def chat(
         labels={"why": REASON_STYLE},
     )
     # The lines typed, kept for the next chat of the project
-    kept = private_dir(os.path.join(host.state_dir, "line-mode-history"))
-    history = os.path.join(kept, project_slug(host.project_dir))
+    history = host.state.line_mode_history
+    private_dir(os.path.dirname(history))
     sent = SENT_STYLE if layout.colour else ""
     console = Console(host.project_dir, history, sent)
 

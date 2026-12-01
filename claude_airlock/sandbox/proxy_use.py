@@ -16,8 +16,9 @@ from ..docker import (
     docker_ok,
     running_containers,
 )
-from ..files import locked, private_dir, try_lock_file
+from ..files import private_dir, try_lock_file
 from ..settings import Host, Settings
+from ..state import Lock
 from .networks import (
     EGRESS_NET,
     EGRESS_PROXY,
@@ -35,7 +36,7 @@ def sidecars_locked(host: Host) -> Iterator[None]:
     that start together would each remove and start the same proxy, and
     one of them fail, and one would remove a network that is the other's,
     made and yet to be joined."""
-    with locked(os.path.join(private_dir(host.state_dir), "sidecars.lock")):
+    with host.state.locked(Lock.SIDECARS):
         yield
 
 
@@ -51,8 +52,7 @@ def proxy_use_file(host: Host, proxy: str) -> str:
     """The file a launcher holds a lock on for as long as a session of its
     uses a proxy, shared with the launchers of the other sessions that
     do."""
-    directory = private_dir(os.path.join(host.state_dir, "proxies"))
-    return os.path.join(directory, proxy)
+    return os.path.join(private_dir(host.state.proxies_dir), proxy)
 
 
 def _proxy_in_use(host: Host, proxy: str) -> bool:

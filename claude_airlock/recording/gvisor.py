@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from ..background import ASK_EVERY
-from ..files import private_dir
+from ..files import lock_within, private_dir, write_whole
 from ..notice import warn
 from ..settings import Host
 from .processes import SOON_OVER
@@ -569,7 +569,9 @@ class Monitor:
     def listening(cls, host: Host, session: str, secrets: Secrets) -> Monitor:
         """A socket for the session, waited on in the background. Raises
         OSError when it cannot be made."""
-        listener = PrivateSocket(host.gvisor_dir, session, socket.SOCK_SEQPACKET, 4)
+        listener = PrivateSocket(
+            host.state.gvisor_dir, session, socket.SOCK_SEQPACKET, 4
+        )
         monitor = cls(secrets, listener)
         threading.Thread(target=monitor._serve, daemon=True).start()
         return monitor
@@ -706,59 +708,32 @@ class Monitor:
         return True
 
 
-def _waited_for(lock: int, config: str) -> bool:
-    """Whether the lock of the file of the runtime was taken, within
-    LOCK_WAIT: while another launcher holds it, this one says once that
-    it waits, for its session not to seem stuck."""
-    until = time.monotonic() + LOCK_WAIT
-    said = False
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            pass
-        except OSError:
-            return False
-        if time.monotonic() >= until:
-            return False
-        if not said:
-            said = True
-            warn(
-                f"waiting for another launcher to start its session, it holds"
-                f" {config} for now, {LOCK_WAIT:.0f} seconds at most"
-            )
-        time.sleep(ASK_EVERY)
-
-
 def pointed_at(host: Host, endpoint: str) -> _Locked | None:
     """Point the file a runtime of gVisor reads at a socket, and hold it
     so until released: a sandbox made meanwhile under the runtime sends
     what runs in it there. None when another launcher held it for longer
-    than LOCK_WAIT, or it could not be written."""
-    try:
-        lock = os.open(
-            os.path.join(private_dir(host.gvisor_dir), "pod-init.lock"),
-            os.O_RDWR | os.O_CREAT | os.O_CLOEXEC,
-            0o600,
+    than LOCK_WAIT, or it could not be written. While another launcher
+    holds it, this one says once that it waits, for its session not to
+    seem stuck."""
+    config = host.state.pod_init_config
+
+    def waiting() -> None:
+        warn(
+            f"waiting for another launcher to start its session, it holds"
+            f" {config} for now, {LOCK_WAIT:.0f} seconds at most"
         )
+
+    try:
+        path = os.path.join(private_dir(host.state.gvisor_dir), "pod-init.lock")
+        lock = lock_within(path, LOCK_WAIT, ASK_EVERY, waiting)
     except OSError:
+        return None
+    if lock is None:
         return None
     held = _Locked(lock)
-    if not _waited_for(lock, host.pod_init_config):
-        held.release()
-        return None
-    written = f"{host.pod_init_config}.{os.getpid()}"
     try:
-        made = os.open(
-            written, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600
-        )
-        with os.fdopen(made, "w", encoding="utf-8") as file:
-            json.dump(pod_init_config(endpoint), file)
-        os.replace(written, host.pod_init_config)
+        write_whole(config, json.dumps(pod_init_config(endpoint)))
     except OSError:
-        with suppress(OSError):
-            os.unlink(written)
         held.release()
         return None
     return held
@@ -775,7 +750,7 @@ def session_monitored(
     over. None when it cannot be listened for. When the session's record
     began and its sandbox told nothing, that is said once it is over,
     unless it ended within a few seconds."""
-    if not runtime.monitored(host.pod_init_config):
+    if not runtime.monitored(host.state.pod_init_config):
         yield None
         return
     unmonitored = f"what runs in this session is not told by {runtime.shown}"
@@ -788,7 +763,7 @@ def session_monitored(
     if not monitor.point(host):
         monitor.close()
         warn(
-            f"{unmonitored}: the file it reads ({host.pod_init_config}) is held"
+            f"{unmonitored}: the file it reads ({host.state.pod_init_config}) is held"
             " by another launcher, or cannot be written"
         )
         yield None
@@ -802,6 +777,6 @@ def session_monitored(
             warn(
                 f"what ran in this session was not told by {runtime.shown}, its"
                 f" sandbox did not connect to {monitor.path}: is the runtime"
-                f" registered with --pod-init-config={host.pod_init_config}?"
+                f" registered with --pod-init-config={host.state.pod_init_config}?"
                 " See docs/sandbox.md"
             )

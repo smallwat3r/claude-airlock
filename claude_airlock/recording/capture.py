@@ -476,7 +476,7 @@ class CaptureSidecar(Sidecar):
     CAPABILITIES: ClassVar[tuple[str, ...]] = ("NET_RAW", "SETUID", "SETGID")
 
     def directory(self, host: Host) -> str:
-        return host.captures_dir
+        return host.state.captures_dir
 
     def noted(self, file: str, end: float) -> TracedSession:
         return TracedSession(
@@ -732,7 +732,7 @@ def session_capture(host: Host, session: TracedSession) -> Capture | None:
             or session.ended_early is not None
             or session.how_ended
         )
-        return read_parts(Path(host.captures_dir, session.capture), whole)
+        return read_parts(Path(host.state.captures_dir, session.capture), whole)
     except FileNotFoundError:
         return None
 

@@ -90,6 +90,7 @@ from ..files import (
     plain_or_why,
     private_dir,
     unopened,
+    write_whole,
 )
 from ..notice import warn
 from ..projects import (
@@ -214,10 +215,10 @@ def copy_path(host: Host, transcript: Path) -> Path:
     session = subagent_session(transcript)
     if session is None:
         kept = own_dir_name(host, transcript.parent.name)
-        return Path(host.transcript_copies_dir, kept, transcript.name)
+        return Path(host.state.transcript_copies_dir, kept, transcript.name)
     below = transcript.relative_to(session / SUBAGENTS_DIR).parts
     return Path(
-        host.transcript_copies_dir,
+        host.state.transcript_copies_dir,
         own_dir_name(host, session.parent.name),
         f"{session.name}{SUBAGENTS_SUFFIX}",
         *(f"{name}{SUBAGENTS_SUFFIX}" for name in below[:-1]),
@@ -334,9 +335,7 @@ class Beyond:
 
     def note(self, copy: Path) -> None:
         """Keep it next to a copy, in place of what was noted before."""
-        noted = Path(f"{copy}{BEYOND_SUFFIX}.{os.getpid()}")
-        noted.write_text(json.dumps(dataclasses.asdict(self)))
-        os.replace(noted, f"{copy}{BEYOND_SUFFIX}")
+        write_whole(f"{copy}{BEYOND_SUFFIX}", json.dumps(dataclasses.asdict(self)))
 
     def with_unseen(self, began: Unseen | None, now: Unseen) -> Beyond:
         """This, with a time it was not seen noted as now: in the place of
@@ -399,7 +398,7 @@ def _note_no_room(copy: Path) -> None:
     copy, which is made as needed: the launchers of other sessions note
     what became of it too, see _start_anew."""
     private_dir(str(copy.parent))
-    with open_locked(copy, "ab"):
+    with open_locked(copy):
         before = Beyond.of(copy)
         if not before.no_room:
             dataclasses.replace(before, no_room=True).note(copy)
@@ -410,7 +409,7 @@ def _note_unseen(copy: Path, began: Unseen | None, now: Unseen) -> None:
     transcript, as it is now, see Beyond.with_unseen. Under the lock of
     the copy, as _note_no_room notes."""
     private_dir(str(copy.parent))
-    with open_locked(copy, "ab"):
+    with open_locked(copy):
         Beyond.of(copy).with_unseen(began, now).note(copy)
 
 
@@ -419,12 +418,7 @@ def _note_first(copy: Path) -> None:
     own clock, unless that was noted before: of a copy started anew for
     a transcript that was rewritten, it was. Under the lock of the copy,
     the note is made whole or not at all."""
-    noted = Path(f"{copy}{FIRST_SUFFIX}")
-    if noted.exists():
-        return
-    made = Path(f"{noted}.{os.getpid()}")
-    made.write_text(repr(time.time()))
-    os.replace(made, noted)
+    write_whole(f"{copy}{FIRST_SUFFIX}", repr(time.time()), replace=False)
 
 
 def _first_copied(copy: Path) -> float | None:
@@ -458,7 +452,7 @@ def catch_up(
     added = 0
     # The copy that is there once locked: one put aside by the launcher
     # that had the lock is let go of, see open_locked
-    with source, open_locked(copy, "ab") as kept:
+    with source, open_locked(copy) as kept:
         have = os.fstat(kept.fileno()).st_size
         if os.fstat(source.fileno()).st_size < have:
             # Rewritten. What it held is kept, and a new copy starts with
@@ -914,7 +908,7 @@ def let_go_of_old_copies(host: Host) -> None:
         # listed
         return
     # By the directory Claude Code keeps a project's transcripts in
-    for kept in Path(host.transcript_copies_dir).glob("*"):
+    for kept in Path(host.state.transcript_copies_dir).glob("*"):
         there = [
             projects / name
             for name in names
@@ -1179,7 +1173,7 @@ def removed_transcripts(host: Host) -> list[Path]:
     listed = {copy_path(host, path) for path in transcript_files(host)}
     removed = []
     for directory in own_transcript_dirs(host):
-        kept = Path(host.transcript_copies_dir, directory.name)
+        kept = Path(host.state.transcript_copies_dir, directory.name)
         for copy in kept.glob(f"*{TRANSCRIPT_SUFFIX}"):
             if copy not in listed and copy.is_file():
                 removed.append(directory / copy.name)

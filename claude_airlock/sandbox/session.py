@@ -25,7 +25,6 @@ from ..docker import (
     cache_volume,
     docker,
     docker_ok,
-    docker_safe_name,
     env_arg,
 )
 from ..files import (
@@ -36,7 +35,7 @@ from ..files import (
     write_whole,
 )
 from ..notice import warn
-from ..paths import is_under
+from ..paths import docker_safe_name, is_under
 from ..settings import (
     CONTAINER_CLAUDE,
     CONTAINER_HOME,
@@ -89,7 +88,7 @@ def container_name(host: Host, env: Mapping[str, str]) -> Iterator[str]:
     # plain shell) on the same project asks for a name that is already
     # taken. Step past it rather than fail, the other session is still live.
     base = name.removesuffix("-")
-    directory = private_dir(host.names_dir)
+    directory = private_dir(host.state.names_dir)
     candidate, number = base, 2
     while True:
         # Never the name of a proxy, running or not: a session of that
@@ -184,8 +183,8 @@ def _users_file(host: Host, uid: int, gid: int) -> str:
     """The passwd of a session whose user is not the image's, see
     user_args: a file of the launcher's, made when it is not there or
     says something else."""
-    private_dir(host.state_dir)
-    path = host.users_file
+    host.state.made()
+    path = host.state.users_file
     content = KNOWN_USERS.format(uid=uid, gid=gid, home=CONTAINER_HOME)
     try:
         kept = Path(path).read_text(encoding="utf-8")

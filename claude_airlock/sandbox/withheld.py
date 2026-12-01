@@ -62,7 +62,7 @@ def _kept_out(host: Host) -> list[str]:
         os.path.join(host.home, ".gnupg"),
         host.claude_dir,
         host.user_conf,
-        host.state_dir,
+        host.state.top,
     ]
 
 
@@ -455,7 +455,7 @@ def _sessions_own(host: Host, parts: Iterable[str], written: Written) -> list[Pl
     nowhere, and where it leads may be a session's own doing, a link to
     the home in a repository of dotfiles it writes."""
     places = [
-        Place(path, (path,), path, False) for path in (host.claude_dir, host.state_dir)
+        Place(path, (path,), path, False) for path in (host.claude_dir, host.state.top)
     ]
     for name in parts:
         path = os.path.join(host.claude_dir, name)
@@ -909,7 +909,7 @@ class HostMounts:
             frozenset(passed_over),
             self._hidden_count(),
             hidden_in(self.linked_before, (path,)),
-            self.host.remembered_file,
+            self.host.state.remembered.path,
         )
 
     def _unhidden(self, path: str) -> bool:

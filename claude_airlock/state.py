@@ -1,0 +1,542 @@
+"""The launcher's state directory, $XDG_STATE_HOME/claude-airlock: where
+each thing it keeps is, and the one way each kind of it is locked, written
+and read.
+
+Launchers of one project and of several work there at once, and none of
+it is a session's to write but for what is mounted into one (see
+State.top). What is kept there is of three kinds:
+
+  Lines     a record of JSON lines, a note at a time, the latest kept.
+            Of a project, in a file of its own, or of every project.
+  Document  one JSON object, read, changed and written whole.
+  Lock      what one launcher at a time does, whatever it is done to.
+
+Each is locked by a file of its own next to it, which is never removed:
+one that is removed could be locked by two. What is written there is
+written whole under another name and then given its own (see
+write_whole), or added a line at a time, whole or not at all (see
+append_line), never cut short in place. A record that cannot be read is
+not one that is not there: Lines read as none and say why when asked
+(see Lines.unread), a Document says why (see Unread), and one that
+cannot be read is set aside, not written over (see Document.set_aside).
+
+What sessions are given, and what the launcher claims while it runs (the
+name of a session, the use of a proxy), are directories here too, see
+the properties of State."""
+
+from __future__ import annotations
+
+import contextlib
+import enum
+import json
+import math
+import os
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from .files import (
+    Unopened,
+    append_line,
+    bounded_lines,
+    json_object,
+    locked,
+    plain_or_why,
+    private_dir,
+    write_whole,
+)
+from .paths import project_slug
+
+# What the file that locks a record is called, after the record's name
+LOCKED = ".lock"
+# What a Document that cannot be read is set aside as, after its name and
+# before when, see Document.set_aside
+SET_ASIDE = ".unreadable-"
+# Where each project's records of Lines are, a directory for each
+RECORDS = "records"
+# The longest line a record of Lines is written or read with. Well past
+# the longest note (LONGEST_NOTE of recording/notes.py) with the path of
+# its project, as JSON escapes it
+LONGEST_LINE = 64 << 10
+# In each line of a record of Lines, when it was added by the launcher's
+# clock, to the millisecond
+T = "t"
+# What the line a record of Lines starts with once it let go of its
+# oldest holds: how many it let go of in all. Its time is that of the
+# latest of them, see Lines.let_go_until.
+LET_GO = "let_go"
+# How much of a record of Lines is read at a time as its lines are
+# counted, see Lines.add
+COUNTED_AT_ONCE = 1 << 20
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What a record of Lines keeps: its latest so many lines, none longer
+    than so many bytes."""
+
+    lines: int
+    longest: int = LONGEST_LINE
+
+    @property
+    def past(self) -> int:
+        """How many lines a record holds before the oldest are let go of:
+        a quarter more than it keeps, for a note not to have all of the
+        others written anew, see Lines.add."""
+        return self.lines + self.lines // 4
+
+
+# What each record of Lines keeps. Of a record a session adds to, one
+# session can have far fewer lines than are kept (see MOST_SESSION_USES
+# of doors.py and MOST_SESSION_CALLS of api_calls.py): one that could fill
+# it would be rid of what it, or another, did before.
+#   The uses of the doors, see doors.py
+DOOR_USES = Kept(5000)
+#   What chats found changed in what Claude Code says, a few each at most
+#   (see MOST_SAID of chat/drift.py), see changes.py
+CHANGES = Kept(1000)
+#   How each session's sandbox was started, and when it ended, see
+#   started.py
+STARTS = Kept(2000)
+#   The requests to the model, see api_calls.py
+CALLS = Kept(5000)
+#   The sessions with something recorded besides their transcript, of
+#   every project, see records.py: well past the captures that are kept
+#   (see capture.py) and what the egress proxy's log holds
+TRACED_SESSIONS = Kept(1000)
+# The longest Document of what each project's sessions reached, see
+# digest.py: KEPT_DESTINATIONS of a name each, no longer than DNS has one,
+# with its port and when, as JSON escapes it, twice over
+DESTINATIONS_BYTES = 8 << 20
+# The longest Document of what earlier launches left (see remembered.py):
+# a list for each directory where links were found, each of no more than
+# MOST_REMEMBERED paths of 4096 bytes, each written as JSON escapes it,
+# six for one, with as much for the directories written
+REMEMBERED_BYTES = 2 * 1000 * 6 * 4096
+
+
+class Lock(enum.StrEnum):
+    """What one launcher at a time does, by the file it is locked with in
+    the state directory."""
+
+    # What is done to the proxies the sessions of every project share, and
+    # to their networks, see sidecars_locked of sandbox/proxy_use.py
+    SIDECARS = "sidecars.lock"
+    # Making and dropping the directories the egress proxy asks through,
+    # see asked_hosts.py
+    ASKED_HOSTS = "asked-hosts.lock"
+    # A look at the login of the host and of the sandbox, which reads
+    # both, what was noted of them, and writes, see LoginPair.settle of
+    # sandbox/login.py
+    LOGIN = "login.lock"
+    # Collecting what the sidecars of sessions that ended without their
+    # launcher recorded, see collect_all_left_behind of cli.py
+    LEFT_BEHIND = "left-behind.lock"
+    # Rotating the egress proxy's log, see rotate_access_log of
+    # sandbox/egress_proxy.py
+    ACCESS_LOG = "access-log.lock"
+
+
+@dataclass(frozen=True)
+class Unread:
+    """Why a Document could not be read."""
+
+    why: str
+
+
+def _time_of(said: Mapping[str, object]) -> float | None:
+    """The time of a line of a record of Lines, none for what is not
+    one."""
+    when = said.get(T)
+    if isinstance(when, bool) or not isinstance(when, (int, float)):
+        return None
+    return float(when) if math.isfinite(when) and when > 0 else None
+
+
+def _lines_in(descriptor: int) -> int:
+    """How many lines an open file holds, by their ends, read a piece at a
+    time and not held."""
+    count, offset = 0, 0
+    while piece := os.pread(descriptor, COUNTED_AT_ONCE, offset):
+        count += piece.count(b"\n")
+        offset += len(piece)
+    return count
+
+
+@dataclass(frozen=True)
+class Lines:
+    """A record of JSON lines, an object a line, in the order they were
+    added and each with when (T), by the launcher's clock. Its latest
+    lines are kept, see Kept, and once it let go of its oldest, its first
+    line says so, see let_go_until.
+
+    earlier is the file of every project's lines an earlier version of
+    the launcher kept the record in, read before path while it is there
+    and never written."""
+
+    path: str
+    kept: Kept
+    earlier: str = ""
+
+    def add(self, said: Mapping[str, object]) -> None:
+        """Add a line, stamped with the time under the lock: by that time
+        the lines are in the order they were added, which what follows
+        them goes by (see NewNotes of recording/notes.py). Past
+        Kept.past lines, the latest that are kept are written anew
+        without the rest, see _let_go, or by the next add where that
+        fails: the line is in. Raises ValueError for a line longer than
+        the record keeps, which a reader would pass over, and OSError
+        when it cannot be written."""
+        private_dir(os.path.dirname(self.path))
+        with locked(self.path + LOCKED):
+            line = json.dumps({**said, T: round(time.time(), 3)})
+            if len(line) > self.kept.longest:
+                raise ValueError(
+                    f"a line of {len(line)} bytes, past the {self.kept.longest}"
+                    f" {self.path} keeps"
+                )
+            flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+            descriptor = os.open(self.path, flags, 0o600)
+            try:
+                append_line(descriptor, line)
+                if _lines_in(descriptor) > self.kept.past:
+                    with contextlib.suppress(OSError):
+                        self._let_go(descriptor)
+            finally:
+                os.close(descriptor)
+
+    def _let_go(self, descriptor: int) -> None:
+        """Write the record anew with the latest lines it keeps, under the
+        lock, first a line that says how many it let go of in all, with
+        the time of the latest of them: none noted later is gone. Written
+        whole, see write_whole: cut short in place, a record would be
+        left empty by a launcher that is killed, or a disk that is full,
+        before they are written back."""
+        with os.fdopen(os.dup(descriptor), "rb") as file:
+            file.seek(0)
+            lines = [line for line in bounded_lines(file, self.kept.longest) if line]
+        first = json_object(lines[0]) if lines else None
+        count, until = 0, None
+        if first is not None and LET_GO in first:
+            lines = lines[1:]
+            before = first[LET_GO]
+            count = before if type(before) is int and before > 0 else 0
+            until = _time_of(first)
+        gone, staying = lines[: -self.kept.lines], lines[-self.kept.lines :]
+        for line in reversed(gone):
+            said = json_object(line)
+            if said is not None and (when := _time_of(said)) is not None:
+                until = max(until or when, when)
+                break
+        if until is None and staying:
+            # None of what goes says when: none before the oldest kept
+            until = _time_of(json_object(staying[0]) or {})
+        marker = json.dumps(
+            {T: until or round(time.time(), 3), LET_GO: count + len(gone)}
+        )
+        ended = [line if line.endswith(b"\n") else line + b"\n" for line in staying]
+        write_whole(self.path, marker.encode() + b"\n" + b"".join(ended))
+
+    def read(self) -> list[dict]:
+        """The objects of the lines, in the order they were added: those
+        of earlier first, while it is there. What holds none is passed
+        over, as a line longer than the record keeps, and the line that
+        says what was let go of. Nothing of a file that cannot be read,
+        see unread for why."""
+        found = []
+        for path in (self.earlier, self.path) if self.earlier else (self.path,):
+            try:
+                with open(path, "rb") as file:
+                    for line in bounded_lines(file, self.kept.longest):
+                        said = json_object(line) if line else None
+                        if said is not None and LET_GO not in said:
+                            found.append(said)
+            except OSError:
+                continue
+        return found
+
+    def let_go_until(self) -> float | None:
+        """When the latest line the record let go of was added, past which
+        it has every line it was given. None when it let go of none, or
+        cannot be read."""
+        try:
+            with open(self.path, "rb") as file:
+                first = next(bounded_lines(file, self.kept.longest), None)
+        except OSError:
+            return None
+        said = json_object(first) if first else None
+        return _time_of(said) if said is not None and LET_GO in said else None
+
+    def unread(self) -> str:
+        """Why the record cannot be read, empty when it can or is not
+        there: none of it was added yet."""
+        try:
+            with open(self.path, "rb"):
+                return ""
+        except FileNotFoundError:
+            return ""
+        except OSError as problem:
+            return problem.strerror or type(problem).__name__
+
+
+@dataclass(frozen=True)
+class Document:
+    """A JSON object of the launcher's, no longer than most bytes, read
+    whole, and changed and written whole under its lock."""
+
+    path: str
+    most: int
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """One launcher at a time for what reads the Document to write it
+        anew, for as long as the block lasts."""
+        private_dir(os.path.dirname(self.path))
+        with locked(self.path + LOCKED):
+            yield
+
+    def read(self) -> dict | Unread | None:
+        """What it holds, none when it is not there yet. Why not for one
+        that cannot be read, holds no JSON object or is longer than most:
+        that is neither one that is empty nor one that is not there."""
+        opened = plain_or_why(self.path)
+        if opened is Unopened.GONE:
+            return None
+        if isinstance(opened, Unopened):
+            return Unread(opened.value)
+        try:
+            with opened:
+                content = opened.read(self.most + 1)
+        except OSError as problem:
+            return Unread(problem.strerror or type(problem).__name__)
+        if len(content) > self.most:
+            return Unread(f"longer than the {self.most >> 20} MB it is read to")
+        said = json_object(content)
+        return Unread("it holds no JSON object") if said is None else said
+
+    def write(self, said: Mapping | str) -> None:
+        """Write it whole, in the place of what was there, see write_whole.
+        Raises ValueError for more than read takes back."""
+        text = said if isinstance(said, str) else json.dumps(said)
+        if len(text.encode()) > self.most:
+            raise ValueError(f"{self.path} would be longer than {self.most} bytes")
+        private_dir(os.path.dirname(self.path))
+        write_whole(self.path, text)
+
+    def set_aside(self) -> str:
+        """Move one that cannot be read out of the way, under its name with
+        SET_ASIDE and when after it, for the user to look into: never
+        written over. Returns where it is now, empty when it could not be
+        moved or is gone."""
+        aside = f"{self.path}{SET_ASIDE}{time.time_ns()}"
+        try:
+            os.rename(self.path, aside)
+        except OSError:
+            return ""
+        return aside
+
+
+@dataclass(frozen=True)
+class State:
+    """The state directory, top, and the project of the launch, whose
+    records of Lines are kept apart from those of the others: one
+    project's sessions cannot have another's let go of."""
+
+    top: str
+    project: str
+
+    def made(self) -> str:
+        """The state directory, made for the user alone as needed."""
+        return private_dir(self.top)
+
+    @contextmanager
+    def locked(self, lock: Lock) -> Iterator[None]:
+        """Hold a Lock, once whoever holds it lets go, for as long as the
+        block lasts."""
+        with locked(os.path.join(self.made(), lock.value)):
+            yield
+
+    def _of_project(self, name: str, kept: Kept) -> Lines:
+        """The record of Lines of a name for this project, and the one of
+        every project an earlier version kept."""
+        directory = os.path.join(self.top, RECORDS, project_slug(self.project))
+        return Lines(os.path.join(directory, name), kept, os.path.join(self.top, name))
+
+    @property
+    def door_uses(self) -> Lines:
+        # Each use of the SSH agent and of the Docker socket, see doors.py
+        return self._of_project("door-use.jsonl", DOOR_USES)
+
+    @property
+    def changes(self) -> Lines:
+        # What chats found changed in what Claude Code says, see changes.py
+        return self._of_project("claude-code-changes.jsonl", CHANGES)
+
+    @property
+    def starts(self) -> Lines:
+        # How each session's sandbox was started, see started.py
+        return self._of_project("session-starts.jsonl", STARTS)
+
+    @property
+    def calls(self) -> Lines:
+        # A line per request to the model, see api_log.py
+        return self._of_project("api-calls.jsonl", CALLS)
+
+    @property
+    def traced_sessions(self) -> Lines:
+        # A line per session with a network record, of every project: what
+        # tells which session had an address is which had it next, see
+        # records.py
+        return Lines(os.path.join(self.top, "net-sessions.jsonl"), TRACED_SESSIONS)
+
+    @property
+    def destinations(self) -> Document:
+        # What the project's sessions are known to reach, see digest.py
+        directory = os.path.join(self.top, RECORDS, project_slug(self.project))
+        return Document(
+            os.path.join(directory, "destinations.json"), DESTINATIONS_BYTES
+        )
+
+    @property
+    def destinations_earlier(self) -> str:
+        # Where an earlier version kept them for every project, read for
+        # the project's until it has a Document of its own
+        return os.path.join(self.top, "destinations.json")
+
+    @property
+    def remembered(self) -> Document:
+        # What earlier launches left that a session could have turned to
+        # its use since, see remembered.py
+        return Document(os.path.join(self.top, "remembered.json"), REMEMBERED_BYTES)
+
+    @property
+    def sandbox_claude_dir(self) -> str:
+        # The ~/.claude of the sandboxed sessions, see home.py. Mounted
+        # into every session, with the named parts of the host's on top.
+        return os.path.join(self.top, "home")
+
+    @property
+    def users_file(self) -> str:
+        # The passwd of a session whose user is not the image's, see
+        # user_args of session.py, mounted into it read-only
+        return os.path.join(self.top, "passwd")
+
+    @property
+    def history_dir(self) -> str:
+        # What the sessions of each project remember, see history.py.
+        # Mounted into a session too, a project's own store into its
+        # sessions.
+        return os.path.join(self.top, "history")
+
+    @property
+    def history_store(self) -> str:
+        # The project's own store of history_dir, named like its cache
+        # volume
+        return os.path.join(self.history_dir, project_slug(self.project))
+
+    @property
+    def empty_dir(self) -> str:
+        # A directory with nothing in it, mounted read-only over one that
+        # a session is not to see into, see hidden.py
+        return os.path.join(self.history_dir, "empty")
+
+    @property
+    def line_mode_history(self) -> str:
+        # The lines typed in line mode in the project, for its next chat,
+        # see chat/talk.py
+        return os.path.join(self.top, "line-mode-history", project_slug(self.project))
+
+    @property
+    def login_synced_file(self) -> str:
+        # The login the host and the sandbox last had in common, see
+        # login.py
+        return os.path.join(self.top, "login-synced")
+
+    @property
+    def transcript_copies_dir(self) -> str:
+        # The launcher's copy of each transcript, see recorder.py
+        return os.path.join(self.top, "transcripts")
+
+    @property
+    def process_records_dir(self) -> str:
+        # What ran in each session, see processes.py
+        return os.path.join(self.top, "processes")
+
+    @property
+    def gvisor_dir(self) -> str:
+        # What gVisor is told to send what runs in a session to, and where
+        # the launcher listens for it, see gvisor.py
+        return os.path.join(self.top, "gvisor")
+
+    @property
+    def pod_init_config(self) -> str:
+        # The file a runtime of gVisor is registered to read as a sandbox
+        # starts (--pod-init-config), see gvisor.py
+        return os.path.join(self.gvisor_dir, "pod-init.json")
+
+    @property
+    def agent_sockets_dir(self) -> str:
+        # Where the sessions' way to the SSH agent listens, see ssh_agent.py
+        return os.path.join(self.top, "agents")
+
+    @property
+    def pending_checks_dir(self) -> str:
+        # A session's starting point for the check of tamper.py
+        return os.path.join(self.top, "pending-checks")
+
+    @property
+    def names_dir(self) -> str:
+        # The names the running launchers have claimed for their sessions,
+        # see container_name in session.py
+        return os.path.join(self.top, "names")
+
+    @property
+    def proxies_dir(self) -> str:
+        # What a launcher holds while a session of its uses a proxy, see
+        # proxy_use.py
+        return os.path.join(self.top, "proxies")
+
+    @property
+    def asked_hosts_dir(self) -> str:
+        # What the egress filter asks the user about, and what they said,
+        # see asked_hosts.py. Mounted into the egress proxy, never into a
+        # session.
+        return os.path.join(self.top, "asked-hosts")
+
+    @property
+    def access_log_rotated(self) -> str:
+        # When a launcher last rotated the egress proxy's log, by when the
+        # file was written, see rotate_access_log of egress_proxy.py
+        return os.path.join(self.top, "access-log-rotated")
+
+    @property
+    def proxy_files_dir(self) -> str:
+        # What of the checkout each shared proxy was started from, see
+        # shared_proxy.py. Mounted into that proxy, never into a session.
+        return os.path.join(self.top, "proxy-files")
+
+    @property
+    def watcher_files_dir(self) -> str:
+        # The copy of the checkout's watcher each sidecar that records the
+        # processes of a session runs, see processes.py. Mounted into that
+        # sidecar, never into a session.
+        return os.path.join(self.top, "watcher-files")
+
+    @property
+    def captures_dir(self) -> str:
+        # What the capture of each session recorded, see capture.py
+        return os.path.join(self.top, "captures")
+
+    @property
+    def api_drop_dir(self) -> str:
+        # Where Claude Code leaves what it sends to the model and what
+        # is answered, see api_log.py: a directory for each session,
+        # mounted into that session alone and gone with it
+        return os.path.join(self.top, "api-drop")
+
+    @property
+    def api_bodies_dir(self) -> str:
+        # What the launcher took out of there, never mounted into a
+        # session
+        return os.path.join(self.top, "api-log")

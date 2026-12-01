@@ -2,8 +2,8 @@
 the sandbox: the SSH agent (CLAUDE_AIRLOCK_SSH_AGENT=1) and the Docker
 socket (CLAUDE_AIRLOCK_DOCKER_SOCKET), for --trace to show.
 
-Both go to one file of the launcher's state directory, a line per use,
-which names the project and the session. The agent's uses are noted by
+Both go to one record of the launcher's state directory, a file for each
+project with a line per use, which names the project and the session. The agent's uses are noted by
 ssh_agent.py, the socket's by socket_watch.py. How a use is shown is in
 door_events.py."""
 
@@ -18,10 +18,9 @@ from contextlib import suppress
 from ..settings import Host
 from .notes import Notes
 
-# The lines kept, the oldest go once there are more
-KEPT_USES = 5000
 # No more lines than this are one session's, and no more of them say the
-# same: the record is of all the sessions, and one that could fill it
+# same: the record is of all the project's sessions (DOOR_USES of state.py
+# keeps five times more), and one that could fill it
 # (asking the agent for its keys costs nothing) would be rid of what it,
 # or another, did before. Past these a use is counted, see SessionUses.
 MOST_SESSION_USES = 1000
@@ -65,12 +64,12 @@ class AgentUse(enum.StrEnum):
 
 def door_record(host: Host) -> Notes:
     """The record of the uses of the doors."""
-    return Notes(host.doors_file, KEPT_USES)
+    return Notes(host.state.door_uses)
 
 
 def note_use(host: Host, session: str, door: Door, **said: object) -> None:
     """Add a use of a door by a session of this project to the record,
-    the oldest go past KEPT_USES."""
+    the oldest go past DOOR_USES of state.py."""
     door_record(host).add(host.project_dir, session, door=door.value, **said)
 
 
