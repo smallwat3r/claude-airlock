@@ -211,7 +211,7 @@ class LoginPairTest(LauncherTest):
         self.settled(with_login("three"), with_login("three"))
 
     def test_two_launchers_that_look_at_once_keep_the_renewed_login(self):
-        # S4: the second launcher read both stores, the first looks before
+        # The second launcher read both stores, the first looks before
         # it reads what was noted. Each in its turn: the host's renewed
         # login is carried, never the old one written over it.
         self.ours.write_text(with_login("old"))

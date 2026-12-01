@@ -90,7 +90,7 @@ class LinesTest(LauncherTest):
         assert stamps == sorted(stamps)
 
     def test_a_note_held_up_by_the_lock_is_not_dropped_by_a_follower(self):
-        # R9: one launcher stamped its note, then waited for the lock while
+        # One launcher stamped its note, then waited for the lock while
         # another added a later one that a follower then gave
         project = str(self.project)
         record = notes.Notes(self.lines(100))
@@ -173,7 +173,7 @@ class LinesTest(LauncherTest):
 
 class ProjectRecordsTest(LauncherTest):
     def test_one_projects_sessions_push_out_none_of_anothers(self):
-        # R8: a project's requests are a record of its own
+        # A project's requests are a record of its own
         other = settings_of(self, "other")
         calls = api_calls.SessionCalls(self.host, "claude-proj")
         call = api_calls.Call(model="m", answered=True, sent=1)

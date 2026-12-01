@@ -2473,7 +2473,7 @@ class CaptureSessionTest(LauncherTest):
         assert (session.name, session.end) == ("claude-old", ended)
 
     def test_two_launchers_started_together_collect_a_sidecar_once(self):
-        # N4: both find the sidecar of a session that ended without its
+        # Both find the sidecar of a session that ended without its
         # launcher, as sessions restored after a killed editor do
         about = {"project": str(self.project), "start": 5, "pid": 2**22 - 7}
         removed: list[str] = []
@@ -2894,7 +2894,7 @@ class EgressLogTest(LauncherTest):
         assert f"-gt {egress_proxy.EGRESS_LOG_LIMIT} ]" in self.rotations()[0][-1]
 
     def test_two_launchers_have_the_log_rotated_once(self):
-        # S13: squid rotates once told, not as it is: a second launcher
+        # Squid rotates once told, not as it is: a second launcher
         # that looked in between would find the log still over the limit,
         # and a second rotation drop the full one just rotated out
         both = [
