@@ -107,7 +107,10 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   moment, and nproc counts all of the host's CPUs. So keep well below
   both: give builds and tests a few jobs, two at the default limit of 512
   processes (make -j2, pytest -n 2), not one for each CPU, and do not run
-  several of them side by side, in subagents either.
+  several of them side by side, in subagents either. A python3 whose
+  command line ends in exec(sys.stdin.read()) can run in the session: the
+  launcher's, reading the CPU each process uses for its record. Leave it
+  be.
 - CLAUDE_AIRLOCK_CPUS (no limit unless listed), the CPUs the container can
   use. nproc still counts all of the host's and work beyond the limit is
   held back: give builds and tests that many jobs (make -j4 for 4).

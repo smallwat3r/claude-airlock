@@ -243,6 +243,19 @@ class ToldTest:
         # Each when the point was, of the part of the record of processes
         assert {(when, reserved) for when, reserved, _ in lines} == {(1000.0, False)}
 
+    def test_the_launchers_reader_is_passed_over_and_the_rest_named(self):
+        sandbox = self.told()
+        reader = told.READER_ARGV
+        lines = sandbox.take(told.SENTRY_EXEC, execed(2, CLAUDE, "claude", parent=1))
+        lines += sandbox.take(told.SENTRY_EXEC, execed(7, reader[0], *reader))
+        # The first to become it alone: one more that does is told
+        lines += sandbox.take(told.SENTRY_EXEC, execed(9, reader[0], *reader))
+        assert [line["pid"] for line in said(lines)] == [2, 9]
+        # As the watcher names a process, by its program, ? for none told
+        assert sandbox.name_of(2) == os.path.basename(CLAUDE)
+        assert sandbox.name_of(9) == "python3"
+        assert sandbox.name_of(7) == sandbox.name_of(40) == "?"
+
     def test_a_long_command_line_is_cut_as_the_watcher_cuts_one(self):
         argv = ["x" * 600, *map(str, range(100))]
         (line,) = said(self.told().take(told.SENTRY_EXEC, execed(9, "/bin/x", *argv)))

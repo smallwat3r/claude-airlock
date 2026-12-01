@@ -3,7 +3,8 @@ curl, a watcher sidecar or a runtime that tells the launcher (gVisor),
 and that the HTTPS connection in the capture is tied to it. Of a
 watcher's record, that its looks touched it once the watcher read as the
 session's user: the time of the copy is then when it last looked. And
-that it told curl, of the image's read-only root, for the image's.
+that it told curl, of the image's read-only root, for the image's. Of
+gVisor's, that the launcher's reader of the CPU used is not among them.
 
 Usage: processes.py RECORD_PREFIX CAPTURE_PREFIX"""
 
@@ -13,6 +14,7 @@ import sys
 
 from records import only_file, require
 
+from claude_airlock.recording.cpu_inside import ARGV
 from claude_airlock.recording.pcap import read_capture
 from claude_airlock.recording.processes import read_record
 
@@ -22,6 +24,10 @@ if not record.outside:
     require(record.touches, "the watcher could not touch its record")
 names = {process.name for process in record.processes}
 require("curl" in names, names)
+if record.outside:
+    # The reader in the session is the launcher's, not the session's
+    readers = [process for process in record.processes if process.argv == ARGV]
+    require(not readers, readers)
 if not record.outside:
     # By the mounts of the session's init and the device of its root
     curls = [process for process in record.processes if process.name == "curl"]

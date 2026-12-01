@@ -25,7 +25,8 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
-from claude_airlock.recording import host_health, processes
+from claude_airlock.recording import cpu_inside, cpu_reader, host_health, processes
+from claude_airlock.recording.procwatch import cgroup
 from claude_airlock.report import tails
 from claude_airlock.sandbox import limits, runtime
 
@@ -339,6 +340,97 @@ class LimitsTest(LauncherTest):
         )
 
 
+def proc_stat(proc: Path, pid: int, name: str, started: int, user: int, kernel: int):
+    """The stat of a process in a /proc, as Linux writes it."""
+    figures = ["S", *["0"] * 10, str(user), str(kernel), *["0"] * 6, str(started)]
+    (proc / str(pid)).mkdir(parents=True)
+    (proc / str(pid) / "stat").write_text(f"{pid} ({name}) {' '.join(figures)}\n")
+
+
+class CpuReaderTest:
+    def test_the_reader_reads_the_figures_procwatch_reads(self):
+        assert (cpu_reader.UTIME, cpu_reader.STIME, cpu_reader.STARTED) == (
+            cgroup.UTIME,
+            cgroup.STIME,
+            cgroup.STARTED,
+        )
+
+    def test_each_process_is_read_but_its_own(self, tmp_path: Path):
+        proc = tmp_path / "proc"
+        # A name is the process's to choose, a parenthesis in it too
+        proc_stat(proc, 7, "a) 9 9 (b", 300, 10, 5)
+        proc_stat(proc, 8, "node", 400, 100, 20)
+        proc_stat(proc, 9, "python3", 500, 1, 1)
+        (proc / "self").mkdir()
+        (proc / "10").mkdir()
+        assert sorted(cpu_reader.used(str(proc), own=9)) == [
+            [7, 300, 15],
+            [8, 400, 120],
+        ]
+        with mock.patch.object(cpu_reader, "MOST_READ", 1):
+            assert len(cpu_reader.used(str(proc), own=9)) == 1
+        assert cpu_reader.used(str(tmp_path / "none"), own=9) == []
+
+    def test_the_reader_runs_from_its_text_on_python_alone(self):
+        reader = subprocess.Popen(
+            [sys.executable, *cpu_inside.ARGV[1:]],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        assert reader.stdin is not None
+        assert reader.stdout is not None
+        reader.stdin.write(cpu_inside.SOURCE)
+        reader.stdin.close()
+        try:
+            line = reader.stdout.readline()
+        finally:
+            reader.kill()
+            reader.wait()
+        reading = cpu_inside.reading_of(line, 1.0)
+        assert reading is not None
+        if os.path.isdir("/proc"):
+            # This process is among those read, the reader itself is not
+            assert os.getpid() in reading.used
+            assert reader.pid not in reading.used
+
+    def test_what_is_no_reading_is_not_taken(self):
+        said = cpu_inside.reading_of(b"[100, [[7, 300, 15]]]\n", 2.0)
+        assert said == cpu_inside.Reading(2.0, 100, {7: (300, 15)})
+        too_many = [[pid, 1, 1] for pid in range(cpu_reader.MOST_READ + 1)]
+        for wrong in (
+            b"",
+            b"x",
+            b"{}",
+            b"[100]",
+            b"[0, []]",
+            b"[true, []]",
+            b"[100, [[7, 300]]]",
+            b"[100, [[7, -1, 3]]]",
+            b"[100, [[7, 1, 3.5]]]",
+            b"[100, [[7, 1, true]]]",
+            b"[100, [[7, 1, 9223372036854775808]]]",
+            b"[" * 100_000,
+            json.dumps([100, too_many]).encode(),
+        ):
+            assert cpu_inside.reading_of(wrong, 1.0) is None, wrong[:40]
+
+    def test_readings_are_kept_as_they_come_and_an_end_is_noted(self):
+        reader = cpu_inside.Reader()
+        longest = b"[100, [" + b" " * cpu_inside.LONGEST_LINE + b"]]\n"
+        said = b"[100, [[7, 1, 2]]]\n" + longest + b"x\n" + b"[100, [[7, 1, 5]]]\n"
+        reader.take(io.BytesIO(said), threading.Event())
+        latest = reader.latest
+        assert latest is not None
+        assert latest.used == {7: (1, 5)}
+        assert reader.ended is not None
+        # Told to stop, its end is none of the session's doing
+        stopped = threading.Event()
+        stopped.set()
+        quiet = cpu_inside.Reader()
+        quiet.take(io.BytesIO(b""), stopped)
+        assert quiet.ended is None
+
+
 class HostHealthTest(LauncherTest):
     @pytest.fixture(autouse=True)
     def cgroups_made(self, sandbox: None) -> None:
@@ -420,6 +512,9 @@ class HostHealthTest(LauncherTest):
             def sandbox_made(self) -> None:
                 self.made = True
 
+            def name_of(self, pid: int) -> str:
+                return "?"
+
             def attach(self, record: host_health.HealthRecord, container: str) -> None:
                 assert self.made
                 assert container == CONTAINER
@@ -472,6 +567,100 @@ class HostHealthTest(LauncherTest):
         # and nothing that is only visible from inside the session
         assert sample.pids is None
         assert (sample.tmpfs, sample.largest) == ({}, ())
+
+    def test_the_busiest_under_gvisor_are_those_the_reader_says(self):
+        class Read:
+            latest: cpu_inside.Reading | None = None
+            ended: float | None = None
+
+        noted: list[dict] = []
+        reader = Read()
+        names = {7: "node", 8: "python3"}
+        health = host_health.ReadHealth(
+            lambda **said: noted.append(said), reader, lambda pid: names.get(pid, "?")
+        )
+
+        def lines() -> list[dict]:
+            return [said["health"] for said in noted if "health" in said]
+
+        reader.latest = cpu_inside.Reading(10.0, 100, {7: (1, 100), 8: (2, 50)})
+        self.session.use(memory=1.0, cpu_seconds=1.0)
+        health.look_at(str(self.cgroup), 100.0)
+        # Over the 30 seconds between the two readings: a process that
+        # started since used all it says
+        reader.latest = cpu_inside.Reading(
+            40.0, 100, {7: (1, 4600), 8: (2, 350), 9: (3, 30)}
+        )
+        self.session.use(memory=1.0, cpu_seconds=60.0)
+        health.look_at(str(self.cgroup), 130.0)
+        assert lines()[-1]["busy"] == [
+            [7, 150.0, "node"],
+            [8, 10.0, "python3"],
+            [9, 1.0, "?"],
+        ]
+        # No reading since: no busiest, rather than those of before
+        health.look_at(str(self.cgroup), 160.0)
+        assert "busy" not in lines()[-1]
+        # The reader ended: said once, on a line well after it did, the
+        # reader ends with the session a moment before its cgroup goes
+        reader.ended = 189.0
+        health.look_at(str(self.cgroup), 190.0)
+        assert "busy_unread" not in lines()[-1]
+        health.look_at(str(self.cgroup), 220.0)
+        assert lines()[-1]["busy_unread"] is True
+        health.look_at(str(self.cgroup), 250.0)
+        assert "busy_unread" not in lines()[-1]
+        assert len(lines()) == 5
+
+    def test_the_reader_is_started_under_gvisor_where_a_monitor_names(self):
+        class Monitor:
+            told = True
+
+            def sandbox_made(self) -> None: ...
+
+            def attach(
+                self, record: host_health.HealthRecord, container: str
+            ) -> None: ...
+
+            def name_of(self, pid: int) -> str:
+                return "?"
+
+        started: list[tuple] = []
+
+        def popen(*args: str, **options: object) -> subprocess.Popen:
+            started.append((args, options))
+            return subprocess.Popen(
+                [sys.executable, "-c", "pass"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+
+        stop = threading.Event()
+        with (
+            mock.patch.object(
+                host_health, "container_process", lambda name: (7, CONTAINER)
+            ),
+            mock.patch.object(
+                host_health, "cgroup_of", lambda *found: str(self.cgroup)
+            ),
+            mock.patch.object(stop, "wait", lambda seconds: True),
+            mock.patch.object(cpu_inside, "docker_popen", popen),
+        ):
+            # A record each, by the name of its session
+            for session, monitor in (("claude-proj", None), ("claude-two", Monitor())):
+                host_health.watch(
+                    self.host,
+                    session,
+                    "gVisor (gv)",
+                    host_health.Watched(),
+                    monitor,
+                    stop,
+                )
+        # Once, with a monitor alone, by the container's id, in a session
+        # of its own: Ctrl-C at the terminal is the chat's
+        ((args, options),) = started
+        assert args == ("exec", "-i", "--workdir=/", CONTAINER, *cpu_inside.ARGV)
+        assert options["start_new_session"] is True
 
     def test_running_into_the_process_limit_is_noted_in_the_record(self):
         self.session.set("pids.events", "max 3")

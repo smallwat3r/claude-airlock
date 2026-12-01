@@ -325,10 +325,12 @@ Each launch prints what differs from Docker's own runtime:
   doors work as under Docker's own runtime.
 - **Memory and CPU use are still recorded**, from the cgroup of the
   container, with the time the session waited for memory, CPU or disk.
-  The process count, the use of each tmpfs, the largest process and
-  those that used the most CPU are not: nothing runs inside the session
-  to read them. This needs the daemon on the same host, with cgroup
-  version 2.
+  The process count, the use of each tmpfs and the largest process are
+  not. Those that used the most CPU are read inside the session, by a
+  reader the launcher runs there with `docker exec` while gVisor tells
+  it what runs (`--pod-init-config`): the session can end it or sway
+  what it says, the CPU of the session in all stays the cgroup's. This
+  needs the daemon on the same host, with cgroup version 2.
 - **A session that reaches its memory limit is ended as a whole.** The
   host's kernel sees a single program, gVisor itself, where under
   Docker's own runtime it ends one process.

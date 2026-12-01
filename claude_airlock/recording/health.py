@@ -126,6 +126,9 @@ class Sample:
     stalled: dict[str, float] = field(default_factory=dict)
     largest: tuple[Sized, ...] = ()
     busiest: tuple[Busy, ...] = ()
+    # Under gVisor, that the reader of the busiest in the session ended,
+    # said once, see cpu_inside.py
+    busiest_unread: bool = False
     # What it came nearer a limit of, which is why it was noted out of
     # turn: memory, pids or the place of a tmpfs
     rose: tuple[str, ...] = ()
@@ -152,6 +155,7 @@ class Sample:
             },
             largest=tuple(Sized.read(process) for process in said.get("top", [])),
             busiest=tuple(Busy.read(process) for process in said.get("busy", [])),
+            busiest_unread=said.get("busy_unread") is True,
             rose=tuple(str(name) for name in said.get("rose", [])),
         )
 
@@ -221,7 +225,10 @@ class Sample:
     def _said_of_the_busiest(self) -> list[str]:
         """The processes that used the most CPU, those worth a word."""
         shown = [busy.shown for busy in self.busiest if busy.cpu >= BUSY_SHOWN]
-        return [f"busiest: {', '.join(shown)}"] if shown else []
+        said = [f"busiest: {', '.join(shown)}"] if shown else []
+        if self.busiest_unread:
+            said.append("busiest NO LONGER READ, its reader in the session ended")
+        return said
 
     def _said_of_processes(self) -> list[str]:
         if not self.pids:
@@ -289,6 +296,8 @@ class Sample:
             fields["top"] = [process.fields for process in self.largest]
         if self.busiest:
             fields["busiest"] = [process.fields for process in self.busiest]
+        if self.busiest_unread:
+            fields["busiest_unread"] = True
         if self.rose:
             fields["rose"] = list(self.rose)
         return fields

@@ -65,6 +65,7 @@ from ..background import ASK_EVERY
 from ..files import lock_within, private_dir, write_whole
 from ..notice import warn
 from ..settings import Host
+from .cpu_inside import ARGV as READER_ARGV
 from .processes import SOON_OVER
 from .procwatch import (
     Note,
@@ -76,6 +77,7 @@ from .procwatch import (
     kept_path,
     unmapped,
 )
+from .procwatch.proc import NAME_LENGTH
 from .unix_socket import PrivateSocket
 
 if TYPE_CHECKING:
@@ -321,7 +323,10 @@ class Told:
     """What gVisor tells of one sandbox, as the lines of the record: it
     keeps track of the processes, for each process made to be the
     program the one that made it was, and for a file to be told of once
-    for each process, or program, see OpenedOnce."""
+    for each process, or program, see OpenedOnce. The launcher's reader
+    of the CPU each process used (see cpu_inside.py) is no process of
+    the session's: the first to become it, by its command line, is not
+    told of. A session that starts one first only keeps that one out."""
 
     def __init__(self, secrets: Secrets) -> None:
         self._secrets = secrets
@@ -332,6 +337,17 @@ class Told:
         self._opened = OpenedOnce()
         # The container the sandbox said it is of, empty until it did
         self.container = ""
+        # Whether the launcher's reader was passed over
+        self._reader_passed = False
+
+    def name_of(self, pid: int) -> str:
+        """What a process is called for short, as the watcher names it:
+        its program, else what it says it is, ? for one not told of."""
+        known = self._known.get(pid)
+        if not known:
+            return "?"
+        program, argv, _ = known
+        return os.path.basename(program or (argv[0] if argv else "?"))[:NAME_LENGTH]
 
     @property
     def too_many_opened(self) -> frozenset[str]:
@@ -395,6 +411,9 @@ class Told:
         known = self._known.get(context.process)
         parent = known[2] if known else context.parent
         argv = command_line(raw, cut=message.cut)
+        if not self._reader_passed and argv == list(READER_ARGV):
+            self._reader_passed = True
+            return []
         return [self._process(context.when, context.process, parent, program, argv)]
 
     def _exited(self, _message: Message, context: Context) -> list[Line]:
@@ -573,6 +592,9 @@ class Monitor:
         # said
         self._passed_over = 0
         self._dropped = 0
+        # What the session's sandbox told, for what its processes are
+        # called, none until it is known whose a sandbox is
+        self._session: Told | None = None
         # Whether a sandbox of the container connected, and when what was
         # dropped was last said, see _write
         self._told = False
@@ -621,6 +643,13 @@ class Monitor:
         with self._lock:
             self._record, self._container = record, container
 
+    def name_of(self, pid: int) -> str:
+        """What a process of the session's sandbox is called, see
+        Told.name_of."""
+        with self._lock:
+            session = self._session
+        return session.name_of(pid) if session else "?"
+
     def close(self) -> None:
         self.sandbox_made()
         self._listener.close()
@@ -645,6 +674,9 @@ class Monitor:
             pending: list[Line] = []
             dropped = 0
             whose: bool | None = None
+            # Whether this is known to be the session's sandbox, for what
+            # its processes are called, see name_of
+            kept = False
             while True:
                 try:
                     size, _, flags, _ = sandbox.recvmsg_into([buffer])
@@ -666,6 +698,10 @@ class Monitor:
                 whose = self._whose(told.container)
                 if whose is False:
                     return
+                if whose and not kept:
+                    kept = True
+                    with self._lock:
+                        self._session = told
                 room = MOST_PENDING - len(pending)
                 pending += lines[:room]
                 self._pass_over(max(len(lines) - room, 0))

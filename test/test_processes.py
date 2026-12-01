@@ -1778,6 +1778,17 @@ class HealthShownTest:
         named = self.sample(cpu=90.0, busy=[[9, 90.0, "evil\x1b[31m\nname"]]).event()
         assert named.details == ["cpu 90%  busiest: [9] evil[31m\\nname 90%"]
 
+    def test_a_reader_of_the_busiest_that_ended_is_said(self):
+        # Under gVisor, the busiest are read inside the session, which can
+        # end what reads them
+        ended = self.sample(cpu=90.0, busy_unread=True).event()
+        assert ended.details == [
+            "cpu 90%  busiest NO LONGER READ, its reader in the session ended"
+        ]
+        assert ended.fields["busiest_unread"] is True
+        # Only as the launcher writes it
+        assert not self.sample(cpu=90.0, busy_unread="yes").busiest_unread
+
     def test_a_limit_that_is_near_and_one_that_is_reached_are_said(self):
         near = self.sample(mem=[12 * GIB, 16 * GIB], rose=["memory"]).event()
         assert near.details == ["running low on memory  mem 12g of 16g (75%)"]

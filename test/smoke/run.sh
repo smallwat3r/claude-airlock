@@ -257,6 +257,9 @@ capture_and_processes() {
   section "Session with the network capture and the record of processes"
   recorder="$(python_check processes_recorded_by)"
   if [ "${recorder}" != watcher ]; then inside=no-watcher; fi
+  # Where the runtime tells the launcher what runs, the launcher reads the
+  # CPU each process used inside the session
+  if [ "${recorder}" = runtime ]; then inside+=" cpu-reader"; fi
   rm -f "${captured}"* "${watched}"*
   session "${inside} capture" CLAUDE_AIRLOCK_NET_LOG=1 CLAUDE_AIRLOCK_PROC_LOG=1
   # Without a capture, which the launcher reports, there is nothing to read

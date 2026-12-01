@@ -2,8 +2,8 @@
 runtimes where a sidecar cannot see into the session, such as gVisor (see
 runtime.py).
 
-The watcher of processes.py cannot see into such a session. Nothing is run
-inside the session to replace it either: a watcher running as the session's
+The watcher of processes.py cannot see into such a session. No watcher is
+run inside the session to replace it either: one running as the session's
 user could be stopped or deceived by the session, and one running with more
 privileges would put those privileges inside the sandbox.
 
@@ -13,6 +13,11 @@ against its limit, the CPU it uses, the time it was throttled, and the time
 it waited for memory, CPU or disk. It does not give the session's processes,
 the use of each tmpfs (tmpfs counts as memory), or a meaningful process
 count, because the cgroup also counts the runtime's own threads.
+
+The processes that used the most CPU are the one figure read inside the
+session, where gVisor tells what runs (see SessionMonitor): by a reader that
+the session can end or sway, which is there to inform, see cpu_inside.py.
+What the session used in all is still the cgroup's word.
 
 The cgroup also says when the session ran into its process limit, which
 under gVisor ends the session as a whole. The cgroup is removed with the
@@ -52,6 +57,7 @@ from ..launcher import Launcher, session_alive
 from ..notice import warn
 from ..paths import is_under
 from ..settings import Host
+from .cpu_inside import READ_EVERY, Reader, Reading, cpu_read
 from .processes import KEPT_RECORDS, SOON_OVER, Watcher
 from .procwatch import (
     LIMITS_EVERY,
@@ -63,6 +69,7 @@ from .procwatch import (
     lined,
     stamped,
 )
+from .procwatch.cgroup import busiest_of
 from .records import TracedSession, record_traced_session
 from .sidecar import keep_latest
 
@@ -111,8 +118,9 @@ def cgroup_of(pid: int, container: str, proc: str = "/proc") -> str:
 class SessionMonitor(Protocol):
     """What tells what runs in a session, which its cgroup does not, to
     its record: told when the session's container is found, then when
-    its record has begun, see gvisor.py. And whether it was told
-    anything by the session's sandbox."""
+    its record has begun, see gvisor.py. Whether it was told anything by
+    the session's sandbox, and what each process is called, as the
+    watcher names them."""
 
     @property
     def told(self) -> bool: ...
@@ -120,6 +128,50 @@ class SessionMonitor(Protocol):
     def sandbox_made(self) -> None: ...
 
     def attach(self, record: HealthRecord, container: str) -> None: ...
+
+    def name_of(self, pid: int) -> str: ...
+
+
+class ReadHealth(CgroupHealth):
+    """The health of a session as its cgroup says, with the processes
+    that used the most CPU as the reader inside the session says, see
+    cpu_inside.py: between the reading of the line before and the latest,
+    each named as the monitor names it. That the reader ended is said
+    once, on a line of a cgroup that is still there well after it did:
+    the reader ends with the session, a moment before its cgroup goes."""
+
+    def __init__(
+        self, note: Callable[..., None], reader: Reader, name_of: Callable[[int], str]
+    ) -> None:
+        super().__init__(note)
+        self._reader = reader
+        self._name_of = name_of
+        self._before: Reading | None = None
+        self._said_ended = False
+
+    def _started_counting(self, now: float) -> None:
+        self._before = self._reader.latest
+
+    def _seen_too(self, now: float) -> dict[str, object]:
+        said: dict[str, object] = {}
+        before, latest = self._before, self._reader.latest
+        if latest is not None and (before is None or latest.at > before.at):
+            self._before = latest
+            if before is not None:
+                busy = busiest_of(
+                    before.used,
+                    latest.used,
+                    latest.at - before.at,
+                    latest.ticks,
+                    self._name_of,
+                )
+                if busy:
+                    said["busy"] = busy
+        ended = self._reader.ended
+        if ended is not None and now - ended > READ_EVERY and not self._said_ended:
+            self._said_ended = True
+            said["busy_unread"] = True
+        return said
 
 
 @dataclass
@@ -372,15 +424,24 @@ def watch(
     watched.record, watched.measured = record, bool(cgroup)
     if monitor:
         monitor.attach(record, found[1])
-    if cgroup:
-        _measure(cgroup, record, stop)
+    if not cgroup:
+        return
+    if not monitor:
+        _measure(cgroup, CgroupHealth(record.note), record, stop)
+        return
+    # The busiest, named by what the monitor is told: without one there
+    # is nothing to name them by, and no reader
+    with cpu_read(found[1], stop) as reader:
+        health = ReadHealth(record.note, reader, monitor.name_of)
+        _measure(cgroup, health, record, stop)
 
 
-def _measure(cgroup: str, record: HealthRecord, stop: threading.Event) -> None:
+def _measure(
+    cgroup: str, health: CgroupHealth, record: HealthRecord, stop: threading.Event
+) -> None:
     """Record the memory and CPU use of a cgroup for as long as it
     exists, and each time it runs into its process limit, until stop is
     set."""
-    health = CgroupHealth(record.note)
     with in_background(watch_process_limit, cgroup, record.note):
         while os.path.isdir(cgroup):
             health.look_at(cgroup, time.monotonic())

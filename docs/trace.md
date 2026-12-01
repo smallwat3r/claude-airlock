@@ -510,7 +510,7 @@ The values of each kind of event, besides those above:
 | `exec` | `pid`, `ppid`, `exe`, `argv`, `container` |
 | `listen` | `address`, `port`, `open`, `pids`, `process` |
 | `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
-| `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
+| `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `busiest_unread`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
 | `ssh-agent` | `did` (`sign`, `list` or `other`), `key`, `comment`, `keys`, `request`, `error` |
 | `docker` | `method`, `path`, `status`, `denied` |
 | `transcript` | `text`, `unreadable_line`, `entries` (lines taken out that are no event) |
@@ -1024,8 +1024,13 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 
 Under [gVisor](sandbox.md#gvisor) there is no such sidecar: the launcher
 reads the memory and CPU use from the cgroup itself, with the time the
-session waited for memory, CPU or disk, and the line holds those alone.
-gVisor tells what runs, see [Under gVisor](#under-gvisor).
+session waited for memory, CPU or disk. While gVisor tells it what runs
+(see [Under gVisor](#under-gvisor)), `busiest` is there too, read by a
+Python reader the launcher runs inside the session with `docker exec`,
+each process named by what gVisor told of it. The session can end that
+reader or sway what it says: once it has ended, the next line says so
+(`busiest NO LONGER READ`), the lines after it have no `busiest`. The
+reader is in no record of what ran.
 
 - A line comes out of turn when the session first uses 70% of its
   memory, its processes or a tmpfs (`running low on`), and at 90%
