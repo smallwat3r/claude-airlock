@@ -70,10 +70,14 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   cache and file history are this project's own. Not a bug, do not look
   for them elsewhere.
 - CLAUDE_AIRLOCK_SSH_AGENT (off unless 1). On, git over SSH and ssh work
-  with the user's keys, each use recorded for review. Only listing keys
-  and signing work, adding or removing a key and locking the agent are
-  refused. Off, there are no SSH keys: SSH ends in "Permission denied
-  (publickey)". Set by the user but not listed: no agent ran on the host.
+  with the user's keys. On a Linux host the launcher stands in front of
+  the agent: each use is recorded for review, only listing keys and
+  signing work, adding or removing a key and locking the agent are
+  refused. On macOS the session has the agent Docker Desktop gives it, as
+  it is: its uses are not recorded and nothing is refused, so never add,
+  remove or lock a key there either. Off, there are no SSH keys: SSH ends
+  in "Permission denied (publickey)". Set by the user but not listed: no
+  agent ran on the host.
 - CLAUDE_AIRLOCK_DOCKER_SOCKET (off unless 1 or full). 1 allows docker ps
   and docker logs against the host's daemon, full adds inspect, stats and
   top. Everything else is denied, never run or build, and every call is
