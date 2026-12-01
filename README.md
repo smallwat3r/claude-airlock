@@ -63,7 +63,7 @@ Contents:
 
 ```
 git clone https://github.com/smallwat3r/claude-airlock.git ~/code/claude-airlock
-export PATH="$HOME/code/claude-airlock/bin:$PATH"
+export PATH="$PATH:$HOME/code/claude-airlock/bin"
 ```
 
 Or symlink the launcher into a directory already on your `PATH`. It

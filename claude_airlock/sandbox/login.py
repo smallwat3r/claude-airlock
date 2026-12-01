@@ -78,6 +78,7 @@ from ..files import (
     write_whole,
 )
 from ..notice import warn
+from ..programs import SECURITY, program
 from ..settings import Host
 
 LOGIN = ".credentials.json"
@@ -103,9 +104,7 @@ ABSENT = "absent"
 # Noted in the state directory once a look found the base holding nothing
 # of the host's store but the login, see LoginPair.clear
 CLEARED = "login-cleared"
-# What reads and writes the Keychain of macOS, and the item Claude Code
-# keeps its login in there
-SECURITY = "security"
+# The item Claude Code keeps its login in, in the Keychain of macOS
 KEYCHAIN_ITEM = "Claude Code-credentials"
 # The account of the item is the user's name, this one when the name is
 # not made of such characters alone: as Claude Code has it
@@ -498,7 +497,7 @@ class Keychain:
             raise OSError("the Keychain is not asked again yet")
         try:
             done = subprocess.run(
-                [SECURITY, *args],
+                [program(SECURITY), *args],
                 input=typed.encode("ascii") if typed is not None else None,
                 stdin=subprocess.DEVNULL if typed is None else None,
                 stdout=subprocess.PIPE,
@@ -638,7 +637,7 @@ def _host_login(host: Host, user: str) -> LoginStore:
     with a login Keychain, and security to read it with) where Claude
     Code keeps it there."""
     file = LoginFile(os.path.join(host.claude_dir, LOGIN))
-    if os.path.isfile(host.keychain_file) and shutil.which(SECURITY):
+    if os.path.isfile(host.keychain_file) and shutil.which(program(SECURITY)):
         return HostLogin(Keychain(host.keychain_file, user), file)
     return file
 

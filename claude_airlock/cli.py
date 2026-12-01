@@ -165,12 +165,14 @@ def _main(argv: list[str], usage: str = "") -> int:
     host = detect_host(env)
     remembered = Remembered.load(host)
     # Nothing of the launcher's own that a session can write, or could at
-    # an earlier launch, is read: as early as that is known, by what is
-    # remembered, and again once the directories of this launch are, see
-    # OwnFiles. Ahead of whatever is done with what it says.
+    # an earlier launch, is read or run: as early as that is known, by what
+    # is remembered, and again once the directories of this launch are, see
+    # OwnFiles. Ahead of whatever is done with what it says, and of the
+    # first program it runs.
     own = OwnFiles(
         host, (*MOUNTED_TREES, *MOUNTED_FILES), Written.of((), remembered.written)
     )
+    own.running(env.get("PATH", os.defpath))
     config = own.reading(os.path.join(host.user_conf, "config"))
     settings = load_settings(env, config)
 

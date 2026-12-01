@@ -26,6 +26,19 @@ What a session is given and what it is kept from.
   read, against the directories remembered from earlier launches, and
   again against those of this launch before the session starts. A
   feature that is not selected is not read, and not checked.
+- The programs the launcher runs on the host, `docker`, `git`, `ps` and
+  on macOS `security`, are found once, where your `PATH` finds each
+  first, and run from there. One that is in, leads into, or goes through
+  a link in a directory a session can write or could at an earlier
+  launch is refused as the settings are, checked at the same two
+  moments: a session could leave a `docker` of its own in a directory of
+  the project on `PATH` (direnv's `PATH_add`, `node_modules/.bin`), for
+  the launcher to run as you. The launch ends with the program named,
+  whatever it was asked but `--help`, rather than the next one on `PATH`
+  being run: your shell finds that program too. What those programs
+  start by name, docker's credential helpers and plugins, is looked for
+  only in the directories of `PATH` that no session can write, and not
+  in a relative one, which would be looked for in the project.
 - A path to an extra directory that is, or goes through, a link in the
   project (or in another directory a session can write) and leads out of
   it is refused, wherever the path is named from (`~/kit` as a link into
@@ -748,10 +761,15 @@ you use the sandbox. The narrower ones:
   session can leave such a file. The launcher does not run its own from
   there, but your tools still do: remove those directories before you run
   a project's Python on the host after a session you do not trust.
-- The launcher runs on the `python3` your `PATH` finds. With a project's
-  virtual environment activated, that is the project's, which runs what
-  a session left in it (a `.pth` file, the program itself) before the
-  launcher's first line. Start the launcher where none is activated.
+- The launcher runs on the `python3` your `PATH` finds, before a line of
+  it can look at where that is. With a project's virtual environment
+  activated, that is the project's, which runs what a session left in it
+  (a `.pth` file, the program itself) before the launcher's first line.
+  So does a `python3` a session left in a directory of the project that
+  comes before your own `python3` on `PATH`. Start the launcher where
+  none is activated, with such directories after the system's on `PATH`,
+  or run it with a `python3` named by its path
+  (`/usr/local/bin/python3 ~/code/claude-airlock/bin/claude-airlock`).
 - Claude Code names the directory of a project's transcripts after its
   path, with every character that is not a letter or digit turned into a
   dash. Two projects whose paths differ only in such characters (`my-app`

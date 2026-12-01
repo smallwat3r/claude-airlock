@@ -9,6 +9,7 @@ from __future__ import annotations
 import enum
 import errno
 import os
+import shutil
 import stat
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from ..paths import (
     resolved_overlap,
     resolved_within,
 )
+from ..programs import RUN, use
 from ..settings import CONTAINER_CLAUDE, Host
 from .hidden import (
     MOST_HELD,
@@ -467,6 +469,28 @@ def _session_written(path: str, places: Iterable[Place]) -> str:
         links, leads = links_on_the_way(os.path.abspath(path))
     except Unresolved as unresolved:
         return unresolved.said
+    return _reached(path, links, leads, places) or _more_names(leads)
+
+
+def _session_reaches(path: str, places: Iterable[Place]) -> str:
+    """What is said of an absolute path that is in a directory a session
+    can write, or could at an earlier launch, by where it is or where it
+    leads, or that goes through a link in one, or whose way cannot be
+    told, see _session_written: empty when it is none of those. Whatever
+    number of names a file has: a session can only give another name to
+    a file it is given."""
+    try:
+        links, leads = links_on_the_way(path)
+    except Unresolved as unresolved:
+        return unresolved.said
+    return _reached(path, links, leads, places)
+
+
+def _reached(path: str, links: list[str], leads: str, places: Iterable[Place]) -> str:
+    """What is said of a path, with the links on its way and where it
+    leads (see links_on_the_way), when it is in a directory of places, by
+    where it is or where it leads, or goes through a link in one, empty
+    when it does neither."""
     writes = "which a session can write, or could at an earlier launch"
     for place in places:
         if is_within(path, place.path) or any(
@@ -479,6 +503,12 @@ def _session_written(path: str, places: Iterable[Place]) -> str:
                 f"it leads to {flat(leads)} through {flat(through[0])}, a link in"
                 f" {flat(place.path)}, {writes}"
             )
+    return ""
+
+
+def _more_names(leads: str) -> str:
+    """What is said of a file of more than one name, where a path leads,
+    empty for any other: where the others are cannot be told."""
     try:
         about = os.stat(leads)
     except OSError:
@@ -507,7 +537,10 @@ class OwnFiles:
     and asked again once the directories of the session are known, see
     again. What a session writes of ~/.claude (parts, the names of what
     is mounted of it) and of the launcher's records counts at either,
-    see _sessions_own."""
+    see _sessions_own.
+
+    And the programs of the host it runs, as it finds them, see running:
+    one a session can write would run on the host as the user."""
 
     host: Host
     parts: tuple[str, ...] = ()
@@ -515,9 +548,54 @@ class OwnFiles:
     # Each path asked about, in the order it was
     read: list[str] = field(default_factory=list)
     _places: list[Place] = field(default_factory=list, init=False, repr=False)
+    # The PATH the programs are found on, once they are, see running
+    _path: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._places = self._writes(self.written)
+
+    def running(self, path: str) -> None:
+        """Find each program of the host the launcher runs (RUN of
+        programs.py) where path, its PATH, leads first, as a shell would,
+        and run it from there, see use: Fatal for one a session can write,
+        or could, by where it is or where it leads, see _session_reaches.
+        A directory of PATH a session writes (direnv's PATH_add,
+        node_modules/.bin) can hold a docker of its own, which the user's
+        shell finds too: refused, not passed over for the next one on
+        PATH, for the user to know. What the programs start by name,
+        docker's credential helpers and plugins, is looked for in the
+        directories of path that are neither such a directory nor
+        relative alone, which would be looked for from the project.
+        Found again by again."""
+        self._path = path
+        self._run_found()
+
+    def _run_found(self) -> None:
+        """Find the programs on the PATH given running, see there."""
+        path = self._path or ""
+        found = {}
+        for name in RUN:
+            where = shutil.which(name, path=path)
+            if where is None:
+                continue
+            where = os.path.abspath(where)
+            said = _session_reaches(where, self._places)
+            if said:
+                raise Fatal(
+                    f"refusing to run {flat(where)}, the {name} your PATH finds"
+                    f" first: {said}. It would run on the host as you: keep it,"
+                    " and what it leads to, outside every directory a session is"
+                    " given, or that directory off PATH. Your shell finds it too:"
+                    " remove it if you did not put it there"
+                )
+            found[name] = where
+        kept = [
+            directory
+            for directory in path.split(os.pathsep)
+            if os.path.isabs(directory)
+            and not _session_reaches(os.path.normpath(directory), self._places)
+        ]
+        use(found, os.pathsep.join(kept))
 
     def reading(self, path: str) -> str:
         """A file about to be read, or a directory about to be looked
@@ -533,11 +611,14 @@ class OwnFiles:
         """Ask again of each file read with what a session can write
         now known, the directories of this session among it (written).
         Before the session starts: a file it would write is one the next
-        launch reads."""
+        launch reads. And the programs it runs: one it would write is one
+        the launcher runs as it ends."""
         self.written = written
         self._places = self._writes(written)
         for path in self.read:
             self._refuse(path)
+        if self._path is not None:
+            self._run_found()
 
     def _writes(self, written: Written) -> list[Place]:
         """Where a session writes, see _sessions_own."""

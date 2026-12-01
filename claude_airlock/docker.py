@@ -20,6 +20,7 @@ from .errors import Fatal
 from .events import flat
 from .files import json_object
 from .notice import warn
+from .programs import DOCKER, program
 
 NOT_FOUND = "docker was not found on PATH"
 NOT_RUNNABLE = "docker on PATH cannot be run, it is not executable"
@@ -101,7 +102,7 @@ def docker(
     seconds = patience(args) if timeout == ITS_KIND else timeout
     try:
         return subprocess.run(
-            ["docker", *args],
+            [program(DOCKER), *args],
             stdout=stdout,
             stderr=stderr,
             text=text,
@@ -117,7 +118,10 @@ def docker(
             " it is taken to have failed: is the daemon answering?"
         )
         return subprocess.CompletedProcess(
-            ["docker", *args], TIMED_OUT, "" if text else b"", "" if text else b""
+            [program(DOCKER), *args],
+            TIMED_OUT,
+            "" if text else b"",
+            "" if text else b"",
         )
 
 
@@ -126,7 +130,7 @@ def docker_popen(*args: str, **options: Any) -> subprocess.Popen:
     subprocess.Popen. Raises OSError when it cannot be started,
     FileNotFoundError when docker is not on PATH, see unstartable for
     what to say of it."""
-    return subprocess.Popen(["docker", *args], **options)
+    return subprocess.Popen([program(DOCKER), *args], **options)
 
 
 # How long a follow that ended before it was closed is waited after before

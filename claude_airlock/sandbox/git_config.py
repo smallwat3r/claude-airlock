@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 
 from ..files import expand_home, open_plain
+from ..programs import GIT, program
 from ..settings import Host
 from .bounded import Look
 
@@ -76,7 +77,7 @@ def _git_says(*args: str) -> bytes | None:
     as gigabytes, which would all be held here."""
     try:
         git = subprocess.Popen(
-            ["git", *args],
+            [program(GIT), *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

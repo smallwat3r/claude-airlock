@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .docker import container_gone
+from .programs import PS, program
 
 # The seconds ps is given to say when a process started
 PS_SECONDS = 10
@@ -26,7 +27,7 @@ def process_started(pid: int) -> str:
         pass
     try:
         listed = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
+            [program(PS), "-o", "lstart=", "-p", str(pid)],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
