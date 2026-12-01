@@ -20,6 +20,7 @@ import pytest
 from harness import LauncherTest, mounts_host_sockets, prompts_at
 
 from claude_airlock import docker, errors, settings, state
+from claude_airlock.events import COUNT_COMES
 from claude_airlock.recording import doors, socket_watch, ssh_agent, started
 from claude_airlock.report import door_events, follow
 from claude_airlock.sandbox import networks, socket_proxy
@@ -355,25 +356,53 @@ class AgentDoorTest(LauncherTest):
             uses.note("sign", did="sign", key="SHA256:abc", what="a signature for y")
         uses.close()
         noted = doors.read_uses(self.host, 0, time.time() + 1)
-        # The first of them one by one, then that the rest is counted
-        assert [use.get("did", "counted") for use in noted] == [
+        # The first of them one by one, then that those alike are counted,
+        # and once the session has all its lines, that all of them are
+        assert [use.get("did", use.get("past")) for use in noted] == [
             "sign",
             "list",
             "list",
             "list",
-            "counted",
+            "alike",
             "sign",
-            "counted",
+            "all",
+            None,
         ]
         assert noted[-1]["unrecorded"] == {"list": 47, "sign": 1}
         rows, events = door_events.door_events(self.host, 0, time.time() + 1)
         assert rows == [
             ("ssh agent", "5 requests, 2 signatures, 48 more NOT RECORDED one by one")
         ]
-        assert events[-1].details == [
-            "48 more uses NOT RECORDED one by one: 47 list, 1 sign"
+        alike = "listed the keys, 2 of them past 3 alike, the next alike are only"
+        assert [event.details for event in events if "error" in event.fields] == [
+            [f"{alike} counted: {COUNT_COMES}"],
+            [f"past 5 uses, the next ones are only counted: {COUNT_COMES}"],
+            ["48 more uses NOT RECORDED one by one: 47 list, 1 sign"],
         ]
-        assert "error" in events[4].fields
+
+    def test_where_the_counting_began_says_what_is_counted(self):
+        uses = doors.SessionUses(self.host, "s", doors.Door.DOCKER)
+        with (
+            mock.patch.object(doors, "MOST_ALIKE", 2),
+            mock.patch.object(doors, "MOST_REFUSED", 3),
+        ):
+            for _ in range(4):
+                uses.note("HEAD", method="HEAD", path="/_ping", status=200)
+            for number in range(4):
+                uses.note(
+                    "POST", refused=True, method="POST", path=f"/d{number}", status=403
+                )
+        uses.close()
+        # And of a record of before it said so
+        doors.note_use(self.host, "s", doors.Door.DOCKER, unrecorded=True)
+        _, events = door_events.door_events(self.host, 0, time.time() + 1)
+        refused = "past 3 refused uses, the next refused ones are only counted"
+        assert [event.details[0] for event in events if "error" in event.fields] == [
+            f"HEAD /_ping 200 past 2 alike, the next alike are only counted: {COUNT_COMES}",
+            f"{refused}: {COUNT_COMES}",
+            "3 more uses NOT RECORDED one by one: 2 HEAD, 1 refused POST",
+            f"from here some uses are only counted: {COUNT_COMES}",
+        ]
 
     def test_what_was_refused_does_not_use_up_the_lines_of_what_was_let_through(self):
         uses = doors.SessionUses(self.host, "s", doors.Door.SSH_AGENT)

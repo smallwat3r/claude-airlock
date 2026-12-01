@@ -59,6 +59,11 @@ class Wrong(enum.IntEnum):
     THROUGHOUT = 2
 
 
+# What the event ends with that says a session's uses of a door, or its
+# requests to the model, began to be counted rather than noted one by one
+COUNT_COMES = "NOT RECORDED one by one, the count comes when the session ends"
+
+
 class Who(enum.Enum):
     """Who did something, the value being how the output names them."""
 

@@ -1609,8 +1609,11 @@ One session has no more than 1000 lines of this record, and no more than
 20 that say the same: the record is shared by all sessions, and listing
 the agent's keys a few thousand times would push out what was signed
 before. Past that, uses are counted by their kind and shown as `NOT
-RECORDED one by one`, which `--failed` keeps. What a session was refused
-has 200 lines of its own and is counted apart (`refused sign`): asking
+RECORDED one by one`, which `--failed` keeps. A line says where it began
+and what is counted from there: the uses alike to one, which it shows
+(`HEAD /_ping 200 past 20 alike`), while the others keep their lines,
+or all of them (`past 1000 uses`). The count of each kind comes when the
+session ends. What a session was refused has 200 lines of its own and is counted apart (`refused sign`): asking
 for what is refused costs nothing, and any number of refusals does not
 use up the lines of what the session was allowed to do.
 
@@ -1701,7 +1704,8 @@ the bodies are:
   is kept, 4 GB read and 2000 requests noted. Past the first a request is
   noted without its bodies (`bodies NOT KEPT`), past the second by the
   length of its files alone, and past the third it is counted and shown
-  as `NOT RECORDED one by one`, which `--failed` keeps.
+  as `NOT RECORDED one by one`, which `--failed` keeps: a line where it
+  began, `past 2000 requests`, and the count when the session ends.
 - A body holds everything the session read up to it, and the ids of your
   account. It is kept for you alone, as a transcript is, for 14 days. The
   oldest sessions go sooner once there is more than 4 GB in all, checked

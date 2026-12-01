@@ -10,12 +10,14 @@ import functools
 import os
 from collections.abc import Callable, Collection, Iterable
 
-from ..events import Event, Kind, Who, Wrong
+from ..events import COUNT_COMES, Event, Kind, Who, Wrong
 from ..recording.api_calls import (
+    MOST,
     UNRECORDED,
     Call,
     Tokens,
     call_record,
+    count,
     shown_text,
     unrecorded,
 )
@@ -145,12 +147,19 @@ def _fields(call: Call, container: str, gone: bool) -> dict[str, object]:
     }
 
 
-def _unrecorded_event(when: float, number: int) -> Event:
-    """That a session made more requests than are noted one by one."""
+def _unrecorded_event(when: float, number: int, most: int | None) -> Event:
+    """That a session made more requests than are noted one by one: as
+    it began, past how many when the line says it, or how many there
+    were once the session was over."""
     if number:
         detail = f"{number} more requests NOT RECORDED one by one"
     else:
-        detail = "more requests than are recorded one by one, counted from here"
+        began = (
+            f"past {most} requests, the next ones are only counted"
+            if most
+            else "from here requests are only counted"
+        )
+        detail = f"{began}: {COUNT_COMES}"
     fields = {UNRECORDED: number, "error": "not recorded one by one"}
     return Event(
         when, Who.SANDBOX, Kind.REQUEST, [detail], fields, wrong=Wrong.THROUGHOUT
@@ -167,7 +176,7 @@ def call_event(said: dict, still_kept: StillKept | None = None) -> Event | None:
     when = float(said["t"])
     counted = unrecorded(said)
     if counted is not None:
-        return _unrecorded_event(when, counted)
+        return _unrecorded_event(when, counted, count(said.get(MOST)))
     call = Call.from_note(said)
     origin = Origin.of(call.source)
     gone = bool(

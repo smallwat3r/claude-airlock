@@ -38,6 +38,12 @@ OTHER_KINDS = "other"
 # In a line of the record: the uses that were counted and not noted one
 # by one, how many of each kind once the session is over
 UNRECORDED = "unrecorded"
+# In the line that says they began to be counted: which bound they went
+# past (see Past) and how many it is, and of those alike the use they
+# are alike to, as its own line has it
+PAST = "past"
+MOST = "most"
+USE = "use"
 # In a line of the record, that a use was refused, and what is said ahead
 # of a kind for those of it that were: they are counted apart
 REFUSED = "refused"
@@ -51,6 +57,16 @@ class Door(enum.StrEnum):
 
     SSH_AGENT = "ssh-agent"
     DOCKER = "docker"
+
+
+class Past(enum.StrEnum):
+    """Which bound the uses of a session went past, once they began to
+    be counted, see SessionUses."""
+
+    # MOST_ALIKE that say the same: those alike to them are counted
+    ALIKE = "alike"
+    # MOST_SESSION_USES, or MOST_REFUSED of the refused: all of them are
+    ALL = "all"
 
 
 class AgentUse(enum.StrEnum):
@@ -79,9 +95,10 @@ class SessionUses:
     or MOST_ALIKE that say the same. What it was refused is kept apart
     from what it was let do, with MOST_REFUSED lines of its own: neither
     uses up the lines of the other. From then on a use is counted by its
-    kind, a refused one apart: a line says at once that this began, and
-    one says how many there were of each kind when the session is over.
-    Used from several threads at once."""
+    kind, a refused one apart: a line says at once that this began, of
+    which bound and, of those alike, of what use, and one says how many
+    there were of each kind when the session is over. Used from several
+    threads at once."""
 
     def __init__(self, host: Host, session: str, door: Door) -> None:
         self._host = host
@@ -93,6 +110,11 @@ class SessionUses:
         self._noted = {False: 0, True: 0}
         self._alike: Counter[str] = Counter()
         self._unrecorded: dict[bool, Counter[str]] = {False: Counter(), True: Counter()}
+        # Whether all that was let through, and all that was refused, is
+        # counted, and of what is alike which is: no more of those than
+        # there are MOST_ALIKE in the lines of both
+        self._all_counted = {False: False, True: False}
+        self._alike_counted: set[str] = set()
 
     def note(self, kind: str, *, refused: bool = False, **said: object) -> None:
         """Note a use, of a kind it is counted as when it is not noted
@@ -103,22 +125,39 @@ class SessionUses:
         same = json.dumps(said, sort_keys=True, default=str)
         most = MOST_REFUSED if refused else MOST_SESSION_USES
         with self._lock:
-            if self._noted[refused] >= most or self._alike[same] >= MOST_ALIKE:
-                counted = self._unrecorded[refused]
-                if not counted:
-                    # Of which of the two: that the refusals are no
-                    # longer noted says nothing of what was let through
-                    which = {REFUSED: True} if refused else {}
-                    note_use(
-                        self._host, self._session, self._door, unrecorded=True, **which
-                    )
-                known = kind in counted
-                apart = known or len(counted) < MOST_KINDS
-                counted[kind if apart else OTHER_KINDS] += 1
+            if self._noted[refused] >= most:
+                if not self._all_counted[refused]:
+                    self._say_counted(refused, Past.ALL, most)
+                    self._all_counted[refused] = True
+            elif self._alike[same] >= MOST_ALIKE:
+                if same not in self._alike_counted:
+                    self._say_counted(refused, Past.ALIKE, MOST_ALIKE, use=said)
+                    self._alike_counted.add(same)
+            else:
+                self._noted[refused] += 1
+                self._alike[same] += 1
+                note_use(self._host, self._session, self._door, **said)
                 return
-            self._noted[refused] += 1
-            self._alike[same] += 1
-            note_use(self._host, self._session, self._door, **said)
+            counted = self._unrecorded[refused]
+            known = kind in counted
+            apart = known or len(counted) < MOST_KINDS
+            counted[kind if apart else OTHER_KINDS] += 1
+
+    def _say_counted(
+        self, refused: bool, past: Past, most: int, **said: object
+    ) -> None:
+        """Note that uses begin to be counted, past which bound and how
+        many it is. Of which of the two: that the refusals are no longer
+        noted says nothing of what was let through."""
+        which = {REFUSED: True} if refused else {}
+        note_use(
+            self._host,
+            self._session,
+            self._door,
+            **{UNRECORDED: True, PAST: past.value, MOST: most},
+            **which,
+            **said,
+        )
 
     def close(self) -> None:
         """Say how many uses were counted and not noted, if any were:

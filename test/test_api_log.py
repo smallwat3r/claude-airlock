@@ -19,7 +19,7 @@ import pytest
 from harness import LauncherTest, prompts_at
 
 from claude_airlock import background, errors, files, settings
-from claude_airlock.events import Kind, Who
+from claude_airlock.events import COUNT_COMES, Kind, Who
 from claude_airlock.files import try_lock_file
 from claude_airlock.recording import api_calls, api_log, records, started
 from claude_airlock.report import api_events, follow
@@ -409,8 +409,9 @@ class ApiLogTest(LauncherTest):
                 "msg_2",
                 None,
             ]
-            # Said at once that it began
+            # Said at once that it began, and past how many
             assert notes[-1][api_calls.UNRECORDED] is True
+            assert notes[-1][api_calls.MOST] == 2
             self.keeper.look(last=True)
         assert self.notes()[-1][api_calls.UNRECORDED] == 3
         assert len(self.kept()) == 4
@@ -419,6 +420,13 @@ class ApiLogTest(LauncherTest):
         assert rows[0][1].endswith("3 more NOT RECORDED one by one")
         assert "3 more requests NOT RECORDED one by one" in events[-1].details[0]
         assert events[-1].wrong
+        assert events[-2].details == [
+            f"past 2 requests, the next ones are only counted: {COUNT_COMES}"
+        ]
+        # Of a record of before it said past how many
+        began = api_events.call_event({"t": 1.0, api_calls.UNRECORDED: True})
+        assert began
+        assert began.details == [f"from here requests are only counted: {COUNT_COMES}"]
 
     def test_calls_past_those_that_can_wait_are_counted_and_let_go_of(self):
         with mock.patch.object(api_log, "MOST_WAITING", 2):

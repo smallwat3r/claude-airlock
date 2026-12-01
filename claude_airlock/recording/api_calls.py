@@ -27,8 +27,10 @@ from .records import moment
 # sent before. Past these a request is counted, see SessionCalls.
 MOST_SESSION_CALLS = 2000
 # In a line of the record: the requests that were counted and not noted
-# one by one, how many once the session is over
+# one by one, how many once the session is over. And in the line that
+# says they began to be counted, past how many
 UNRECORDED = "unrecorded"
+MOST = "most"
 # Of an id or a name Claude Code gives, as much as a line holds
 NOTED_WIDTH = 100
 # More than a request could count: a number above it is not a count
@@ -222,8 +224,9 @@ class SessionCalls:
     """The requests of one session, noted as they are taken. Each is a
     line of the record until the session has MOST_SESSION_CALLS of them.
     From then on a request is counted: a line says at once that this
-    began, a session is not to be rid of what it sent before by sending
-    more, and one says how many there were when the session is over.
+    began, and past how many, a session is not to be rid of what it sent
+    before by sending more, and one says how many there were when the
+    session is over.
 
     Not used from several threads."""
 
@@ -252,7 +255,7 @@ class SessionCalls:
         if not self._uncounted:
             # A full disk or the like: counted all the same
             with contextlib.suppress(OSError):
-                self._add_unrecorded(True)
+                self._add_unrecorded(True, **{MOST: MOST_SESSION_CALLS})
         self._uncounted += 1
 
     def close(self) -> None:
@@ -263,5 +266,5 @@ class SessionCalls:
             with contextlib.suppress(OSError):
                 self._add_unrecorded(self._uncounted)
 
-    def _add_unrecorded(self, counted: bool | int) -> None:
-        self._record.add(self._project, self._session, **{UNRECORDED: counted})
+    def _add_unrecorded(self, counted: bool | int, **said: object) -> None:
+        self._record.add(self._project, self._session, **{UNRECORDED: counted}, **said)

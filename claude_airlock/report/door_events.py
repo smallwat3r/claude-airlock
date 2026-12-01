@@ -6,8 +6,20 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 
-from ..events import Event, Who, Wrong, flat
-from ..recording.doors import BY_LAUNCHER, UNRECORDED, AgentUse, Door, read_uses
+from ..events import COUNT_COMES, Event, Who, Wrong, flat
+from ..recording.api_calls import count
+from ..recording.doors import (
+    BY_LAUNCHER,
+    MOST,
+    PAST,
+    REFUSED,
+    UNRECORDED,
+    USE,
+    AgentUse,
+    Door,
+    Past,
+    read_uses,
+)
 from ..settings import Host
 
 
@@ -40,14 +52,50 @@ def uses_of(event: Event) -> int:
     return unnoted_uses(event) if UNRECORDED in event.fields else 1
 
 
-def _unrecorded_event(when: float, door: str, counted: dict[str, int]) -> Event:
+def _past(said: dict) -> Past | None:
+    """The bound a line says uses went past, none of one that names
+    none it knows."""
+    named = said.get(PAST)
+    if not isinstance(named, str):
+        return None
+    try:
+        return Past(named)
+    except ValueError:
+        return None
+
+
+def _counted_from(when: float, door: str, said: dict) -> str:
+    """What the line that says uses began to be counted says of them:
+    past how many, and of those alike to a use, which, as its own line
+    shows it. Of a line of before it named them, that some are."""
+    most = count(said.get(MOST))
+    refused = " refused" if said.get(REFUSED) is True else ""
+    past = _past(said)
+    if not most or past is None:
+        return "from here some uses are only counted"
+    if past is Past.ALL:
+        return f"past {most}{refused} uses, the next{refused} ones are only counted"
+    use = said.get(USE)
+    shown = DOOR_EVENTS.get(door)
+    alike = (
+        shown(when, use).details[0]
+        if shown and isinstance(use, dict)
+        else f"a{refused} use"
+    )
+    return f"{alike} past {most} alike, the next alike are only counted"
+
+
+def _unrecorded_event(
+    when: float, door: str, said: dict, counted: dict[str, int]
+) -> Event:
     """That a session used a door more than is noted use by use, which
-    is how one would be rid of the record of what it did before."""
+    is how one would be rid of the record of what it did before: as it
+    began, or how many there were once the session was over."""
     if counted:
         each = ", ".join(f"{number} {kind}" for kind, number in sorted(counted.items()))
         detail = f"{sum(counted.values())} more uses NOT RECORDED one by one: {each}"
     else:
-        detail = "more uses than are recorded one by one, counted from here"
+        detail = f"{_counted_from(when, door, said)}: {COUNT_COMES}"
     fields = {UNRECORDED: counted, "error": "not recorded one by one"}
     return Event(
         when, Who.SANDBOX, door, [flat(detail)], fields, wrong=Wrong.THROUGHOUT
@@ -124,7 +172,7 @@ def use_event(said: dict) -> Event | None:
     when = float(said["t"])
     counted = unrecorded(said)
     if counted is not None:
-        return _unrecorded_event(when, door, counted)
+        return _unrecorded_event(when, door, said, counted)
     return shown(when, said)
 
 
