@@ -202,15 +202,38 @@ def _how_it_went(connection: Connection, outcome: Went) -> str:
         carried = ", ".join(f"{size(count)} {way}" for count, way in ways if count)
         # Not of one that carried next to nothing, as most do
         much = sum(count or 0 for count in connection.so_far) >= LEAST
-        return f"left open, at least {carried}" if much else "left open"
-    if outcome != Went.CLOSED:
+        went = f"left open, at least {carried}" if much else "left open"
+        return went + _not_all_counted(connection)
+    if outcome != Went.CLOSED and connection.sent_after_reset is None:
         return outcome.lower() if connection.inbound else outcome.upper()
-    went = f"closed after {connection.seconds:.1f}s"
+    # A refused one the session sent over all the same says how much
+    went = (
+        f"closed after {connection.seconds:.1f}s"
+        if outcome == Went.CLOSED
+        else outcome.upper()
+    )
     # Of a connection that was reset, one of the two may not be known
-    for count, way in ((connection.sent, "out"), (connection.received, "in")):
+    counts = (connection.sent, connection.received)
+    counted = zip(counts, ("out", "in"), connection.uncounted, strict=True)
+    for count, way, more in counted:
         if count is not None:
-            went += f", {size(count)} {way}"
-    return went
+            went += f", {'at least ' if more else ''}{size(count)} {way}"
+    return went + _not_all_counted(connection)
+
+
+def _not_all_counted(connection: Connection) -> str:
+    """What is said after the bytes of a connection that do not tell all
+    of it: a way that carried more than its count, how much more not
+    known (see Connection.uncounted), and that the session sent on it
+    after it was reset, which its kernel then did not take (see
+    Connection.sent_after_reset)."""
+    said = ""
+    if any(connection.uncounted):
+        said += ", how much more NOT KNOWN"
+    if connection.sent_after_reset is not None and connection.reset is not None:
+        reset = datetime.fromtimestamp(connection.reset)
+        said += f", SENT ON after it was reset at {reset:%H:%M:%S}"
+    return said
 
 
 def reached_from(capture: Capture, connection: Connection) -> str:
@@ -276,7 +299,7 @@ def _connection_event(
         fields["opened"] = connection.when
     if outcome:
         fields["outcome"] = outcome
-    if outcome == Went.CLOSED:
+    if outcome == Went.CLOSED or connection.sent_after_reset is not None:
         fields.update(
             seconds=connection.seconds,
             bytes_out=connection.sent,
@@ -291,6 +314,17 @@ def _connection_event(
             {"at_least": True}
             | ({"bytes_out": out} if out is not None else {})
             | ({"bytes_in": back} if back is not None else {})
+        )
+    uncounted = [
+        way
+        for way, more in zip(("out", "in"), connection.uncounted, strict=True)
+        if more
+    ]
+    if uncounted:
+        fields["uncounted"] = uncounted
+    if connection.sent_after_reset is not None:
+        fields.update(
+            reset=connection.reset, sent_after_reset=connection.sent_after_reset
         )
     went = _how_it_went(connection, outcome)
     uploads = _uploads_on(capture, connection) if went else 0
@@ -314,7 +348,10 @@ def _connection_event(
         went,
     ]
     detail = "  ".join(filter(None, [detail, *said]))
-    failed = outcome.wrong and not connection.inbound
+    # Sent on after a reset stands out, as a connection that failed does
+    failed = (outcome.wrong and not connection.inbound) or (
+        connection.sent_after_reset is not None
+    )
     wrong = Wrong.THROUGHOUT if failed else Wrong.NO
     tied = links.of(connection)
     return Event(when, Who.SANDBOX, Kind.NET, [detail], fields, tied, wrong=wrong)

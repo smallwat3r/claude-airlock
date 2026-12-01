@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from ..oldest import forget_oldest
 from ..reader import NotThis
 from ..settings import EGRESS_PORT
 from .answers import ANSWERS_PART, DOWNLOADS_PART, Answers
@@ -62,10 +61,6 @@ from .uploads import ELSEWHERE_PART, UPLOADS_PART, Uploads
 FIRST_PART = "tcp"
 LATEST_PART = "latest"
 
-# A connection that one side has ended is followed until the other has
-# too, for what went over it meanwhile: no more of them than this, a
-# session can leave any number half open
-MOST_CLOSING = 10_000
 # What is spoken on the ports whose use is not in doubt, as spoken of
 # payloads.py tells it: a connection there that begins as something else
 # is noted. And how each is written.
@@ -217,8 +212,6 @@ class Capture:
     sends_known: bool = True
     # The connections that have not ended, by source port, address and port
     _open: dict[Key, Connection] = field(default_factory=dict, repr=False)
-    # Those one side has ended and the other may not have, see MOST_CLOSING
-    _closing: dict[Key, Connection] = field(default_factory=dict, repr=False)
     # Every connection by what it is known by, see Connection.key, those
     # of one key in the order they were made: a port is used again
     _by_key: dict[Key, list[Connection]] = field(default_factory=dict, repr=False)
@@ -312,16 +305,8 @@ class Capture:
                 self._add_connection(packet, key)
             elif known and packet.sent == known.inbound:
                 known.answer(packet.sequence)
-        elif flags & (TcpFlag.FIN | TcpFlag.RST):
-            if key in self._open:
-                self._end_connection(packet, key, self._open.pop(key))
-            elif key in self._closing:
-                self._end_other_side(packet, key)
         else:
-            # A packet of what it carries, taken for how far it got
-            known = self._open.get(key) or self._closing.get(key)
-            if known:
-                known.count(packet)
+            self._went_on(packet, key)
         # Whatever else the packet is: the one that starts a connection
         # can carry its first bytes, and the one that ends it its last, a
         # request sent whole with the end of the connection it is on
@@ -385,11 +370,8 @@ class Capture:
     def _sent_on(self, packet: Packet) -> bool:
         """Take in what a packet the session sent tells of its
         connection, one it made or one made to it. Whether it has one.
-        Counted also once the connection is taken to have ended: a reset
-        the session's kernel did not take (one that is not at the number
-        it waits for), and a connection that is no longer followed for
-        being one of too many half ended (see MOST_CLOSING), go on as far
-        as the session likes. What comes after its own FIN is not, see
+        Counted also once the connection is taken to have ended, see
+        _went_on. What comes after its own FIN is not, see
         Connection.count."""
         connection = self.connection_at(packet.key, packet.when)
         if connection is None:
@@ -482,42 +464,57 @@ class Capture:
             self.connections.append(connection)
         self._by_key.setdefault(key, []).append(connection)
         self._open[key] = connection
-        # The one before it from the same port, if it was half ended
-        self._closing.pop(key, None)
 
-    def _end_connection(self, packet: Packet, key: Key, connection: Connection) -> None:
+    def _of(self, key: Key, when: float) -> Connection | None:
+        """The connection a packet of a time is of, see connection_at:
+        the one of its key that is open, as a rule, which is the last of
+        it made."""
+        known = self._open.get(key)
+        if known is not None and known.when <= when:
+            return known
+        return self.connection_at(key, when)
+
+    def _went_on(self, packet: Packet, key: Key) -> None:
+        """Take in a packet of a connection past its start: how far it
+        tells each end got, and of the first FIN or RST of either end
+        that it ended. Of the connection it is of by its key and time,
+        whether or not it is taken to have ended: a reset that the
+        session's kernel did not take (one that is not at the number it
+        waits for) leaves the session free to send on as far as it likes,
+        and one end that ends it with a FIN the other, as a server that
+        has nothing to say does before an upload. What it sent then is
+        counted, see Connection.count, and a later FIN or RST of either
+        end is when it ended."""
+        connection = self._of(key, packet.when)
+        if connection is None:
+            return
+        ends = packet.tcp_flags & (TcpFlag.FIN | TcpFlag.RST)
+        if ends and connection.ended is None:
+            if self._open.get(key) is connection:
+                del self._open[key]
+            self._end_connection(packet, connection)
+            return
+        connection.count(packet)
+        if ends and connection.ended is not None:
+            connection.ended = max(connection.ended, packet.when)
+
+    def _end_connection(self, packet: Packet, connection: Connection) -> None:
         """A connection ends with the first FIN or RST of either side. A
         RST from the other end in place of an answer is a refusal. Either
         says how much its sender had sent by then, and when it also
         acknowledges, how much it had got: of a connection that is reset
-        the count is known too, as far as the packet tells. One side that
-        ends it with a FIN leaves the other free to send on, a server that
-        has nothing to say does so before an upload: it is followed until
-        that side has ended it too, see _end_other_side."""
+        the count is known too, as far as the packet tells."""
         connection.ended = packet.when
         closing = TcpFlag.FIN in packet.tcp_flags
         # From the side that was asked, the session's of one made to it
         refusing = packet.sent == connection.inbound
         if not connection.answered and not closing and refusing:
             connection.refused = True
+            connection.was_reset(packet.when)
             self.endings.append((packet.when, Went.REFUSED, connection))
             return
         connection.count(packet)
         self.endings.append((packet.when, Went.CLOSED, connection))
-        if closing and connection.answered:
-            # Room for the one put in next
-            forget_oldest(self._closing, MOST_CLOSING - 1)
-            self._closing[key] = connection
-
-    def _end_other_side(self, packet: Packet, key: Key) -> None:
-        """A FIN or RST of a connection one side had ended: how much went
-        each way is as this one tells, and it ended now. With a RST, or
-        once both sides have sent their FIN, nothing more comes of it."""
-        connection = self._closing[key]
-        connection.ended = packet.when
-        connection.count(packet)
-        if TcpFlag.RST in packet.tcp_flags or connection.done:
-            del self._closing[key]
 
     def _read_sent(self, packet: Packet, key: Key) -> None:
         """Read what a packet the session sent carries, for what it

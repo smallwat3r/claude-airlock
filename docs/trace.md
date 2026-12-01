@@ -623,6 +623,8 @@ sandbox  dns         lookup 4a6f...3d.x.example.com TXT FLAGGED: an unusually lo
 | `closed after` | How long the connection was open, with the bytes each way |
 | `left open` | It had not ended when the session did. With how much it had carried by then, when that is 4 kB or more: at least that, see [What comes in](#what-comes-in) |
 | `REFUSED`, `NO ANSWER` | The other end refused, or did not answer |
+| `at least`, `how much more NOT KNOWN` | Two of the connection's numbers were seen further apart than the capture's packet of every gigabyte allows, what came between was lost (a part stopped, the kernel dropped it): it carried at least that much, `uncounted` in `--json` |
+| `SENT ON after it was reset` | The session sent on over the connection more than a second after it was reset, a reset its kernel did not take: what it sent is counted, and the connection ends at its last FIN or RST. `reset` and `sent_after_reset` in `--json` |
 | `asked for` | What the connection first asked a proxy to connect it to, see [What a connection is](#what-a-connection-is) |
 | `speaks` | What is spoken on a port that does not say, by the first bytes sent there |
 | `IN from` | A connection made to the session from outside, with the port of the session it was made to |
@@ -666,11 +668,18 @@ nothing says when, the header says they were `NOT LOOKED AT`.
   split into packets.
 - The bytes of a connection are counted from its sequence numbers, to the
   end of both sides, what is sent after the other side closed or reset it
-  included. The numbers wrap every 4 GB, so the capture takes one packet
-  of every gigabyte a connection carries, and a longer one is still
-  counted right. What the session sent is counted by its own packets, all
-  of which the capture has: what the other end says it got is that end's
-  word, which a server the session runs makes what it likes.
+  included: a reset that the session's kernel did not take (one that is
+  not at the number it waits for) leaves it free to send on, and the
+  connection ends at the last FIN or RST of either side. The numbers wrap
+  every 4 GB, so the capture takes one packet of every gigabyte a
+  connection carries, whatever its port, and a longer one is still
+  counted right. Where two of its numbers are seen further apart than
+  that allows, the packets between them were lost (a part stopped, the
+  kernel dropped them), and how many times 4 GB went with them is not
+  known: the count is the least it carried. What the session sent is
+  counted by its own packets, all of which the capture has: what the
+  other end says it got is that end's word, which a server the session
+  runs makes what it likes.
 - Packets that come faster than they are taken are dropped, and what they
   told of, a connection made in that burst say, is in no part. Each
   tcpdump says how many when it ends, and a capture that dropped any is
@@ -715,10 +724,10 @@ own (`answers` 200,000, the model answers in many small ones), but for
 
 | Part | Holds |
 | --- | --- |
-| `tcp` | The start, answer and end of connections, a packet of every gigabyte, the TLS hello and its first bytes sent on their own, plain HTTP |
+| `tcp` | The start, answer and end of connections, a packet of every gigabyte whatever the port, the TLS hello and its first bytes sent on their own, plain HTTP |
 | `latest` | The start, answer and end of connections and a packet of every gigabyte, as `tcp` has them, the latest of them as a ring of three files of 4 MB |
 | `dns` | What Docker's resolver is asked and answers |
-| `direct` | What goes to port 53 anywhere else, with the start and end of a connection there that carries something |
+| `direct` | What goes to port 53 anywhere else, with the start and end of a connection there that carries something, but for the packet of every gigabyte, which is in `tcp` |
 | `flows` | What is not TCP |
 | `uploads` | What is sent to the model's API |
 | `elsewhere` | What is sent over TCP anywhere else |
@@ -726,8 +735,9 @@ own (`answers` 200,000, the model answers in many small ones), but for
 | `downloads` | A sample of what comes in from anywhere else, see [What comes in](#what-comes-in) |
 
 - A session that floods one part cannot fill the others: whatever it
-  sends to port 53 elsewhere, the lookups the resolver makes for it and
-  its connections to that port are still recorded. What it sends to the
+  sends to port 53 elsewhere, the lookups the resolver makes for it, its
+  connections to that port and how much went over them are still
+  recorded. What it sends to the
   resolver's own address, on any port, is in `dns`, which it can fill
   that way: from then on its lookups are not recorded, and no hello is
   held against them. A part that hits its limit is shown as `STOPPED at
@@ -785,7 +795,9 @@ own (`answers` 200,000, the model answers in many small ones), but for
   message, a message of more than 4 kB sent a little at a time, and one
   whose rest never came (its connection ended or was reset first, the
   capture ended first, or what came next does not follow on by its
-  sequence number). A lookup may
+  sequence number). Its packet of every gigabyte is in `tcp`, and read
+  ahead of those before it: one stream of 4 kB in some 250,000 goes past
+  a gigabyte and is said this way for it. A lookup may
   be missing each time, which a session can arrange, and a hello sent
   after it is then checked against no name.
 - The proxy keeps its log in two files of about 10 MB, the current one

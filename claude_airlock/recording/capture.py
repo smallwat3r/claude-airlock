@@ -9,7 +9,7 @@ it went: the start, the answer and the end of each TCP connection, the DNS
 answers, the TLS hello with the server's name and the request of plain
 HTTP. Of TCP never what is sent beyond those, but for a packet of every
 gigabyte a connection carries, for how much went over it to be counted
-(see SAMPLED). Of anything else the session sends (UDP, a ping) every
+(see SAMPLED_BITS). Of anything else the session sends (UDP, a ping) every
 packet, there is no telling the first of a conversation from the rest:
 the start of each is in the file, and only where it went and how long it
 was is read. Each of the kinds, the TCP, what docker's resolver is asked
@@ -116,13 +116,15 @@ _TCP6 = "ip6[6:1] = 6"
 _ENDS = "tcp[tcpflags] & (tcp-syn|tcp-fin|tcp-rst) != 0"
 _ENDS6 = f"({_TCP6} and ip6[53:1] & 0x07 != 0)"
 # How much a connection carried is counted from its sequence numbers,
-# which start over every four gigabytes (see Stream of pcap.py): the first
-# and the last alone would have a long upload read as a short one. So a
-# packet that carries something is taken when its number is in the first
-# 64 kB of a gigabyte, the two top bits aside: at least one each time a
-# connection gets there, a packet holds no more than that, and of most
-# connections none. By the two bytes of the number that say so, then by
-# what is left of the packet's length once its headers are taken off.
+# which start over every four gigabytes (see Stream of connection.py): the
+# first and the last alone would have a long upload read as a short one.
+# So a packet that carries something is taken when its number is in the
+# first 64 kB of a gigabyte, the two top bits aside: at least one each
+# time a connection gets there, a packet holds no more than that, and of
+# most connections none. Whatever its port, port 53 too: a session can
+# bind that one and connect from it anywhere. By the two bytes of the
+# number that say so, then by what is left of the packet's length once
+# its headers are taken off.
 SAMPLED_BITS = 0x3FFF
 # A packet of TCP that carries something: what is left of its length
 # once its headers are taken off
@@ -209,13 +211,18 @@ def _http_methods(load: str) -> str:
 # No packet is in two parts: what goes to and from the resolver's address
 # is the resolver part's alone. Of port 53 anywhere else, what starts and
 # ends a connection and carries nothing is the TCP part's, as of any port,
-# and the rest the part's of what is asked there directly: a message over
-# TCP comes in as many packets as its sender likes, and is read from them
-# in their turn, the last too when it ends the connection. The reader
-# would take a packet it is given twice for one sent twice.
+# and so is the packet of every gigabyte, which tells how much went over
+# it. The rest is the part's of what is asked there directly: a message
+# over TCP comes in as many packets as its sender likes, and is read from
+# them in their turn, the last too when it ends the connection. A stream
+# whose numbers go past a gigabyte has a packet in the TCP part, read
+# before those of it that came earlier, and is said as one that could not
+# be read to its end (see Lookups.cut): one of 4 kB in some 250,000. The
+# reader would take a packet it is given twice for one sent twice.
 _NOT_RESOLVER = f"not host {RESOLVER}"
 _NOT_DNS = f"not port 53 and {_NOT_RESOLVER}"
 _DNS_CARRIED = f"port 53 and ((ip and {_CARRIES}) or ({_TCP6} and {_CARRIES6}))"
+_SAMPLES = f"{_SAMPLED} or {_SAMPLED6}"
 
 
 def _hello_starts(header: str, payload: str, carried: str) -> str:
@@ -242,14 +249,13 @@ def _hello_starts(header: str, payload: str, carried: str) -> str:
     )
 
 
-# What starts, answers or ends a connection, and a packet of every gigabyte
-# of what it carries (see SAMPLED_BITS): what the TCP part takes up to its
-# limit, and the latest part as a ring
-_ENDS_AND_SAMPLES = (
-    f"{_ENDS} or {_ENDS6} or (not port 53 and ({_SAMPLED} or {_SAMPLED6}))"
-)
+# What starts, answers or ends a connection, but for what carries
+# something to or from port 53, and a packet of every gigabyte of what it
+# carries, whatever the port (see SAMPLED_BITS): what the TCP part takes
+# up to its limit, and the latest part as a ring
+_ENDS_AND_SAMPLES = f"(not ({_DNS_CARRIED}) and ({_ENDS} or {_ENDS6})) or {_SAMPLES}"
 TCP_FILTER = (
-    f"{_NOT_RESOLVER} and not ({_DNS_CARRIED}) and {_NOT_WITHIN} and ("
+    f"{_NOT_RESOLVER} and {_NOT_WITHIN} and ("
     f"{_ENDS_AND_SAMPLES}"
     " or (not port 53 and ("
     # The start of a client hello
@@ -263,10 +269,7 @@ TCP_FILTER = (
 # Of the same the latest, whatever came before: not the hellos and the
 # requests of plain HTTP, of which a session can send any number over one
 # connection, and so make it go round its ring at no cost
-LATEST_FILTER = (
-    f"{_NOT_RESOLVER} and not ({_DNS_CARRIED}) and {_NOT_WITHIN}"
-    f" and ({_ENDS_AND_SAMPLES})"
-)
+LATEST_FILTER = f"{_NOT_RESOLVER} and {_NOT_WITHIN} and ({_ENDS_AND_SAMPLES})"
 # The resolver at 127.0.0.11 is reached through a port rewrite inside the
 # namespace, so its packets do not show port 53: all there is to and from
 # its address is taken, and the reader tells what is DNS. Not the rest of
@@ -278,10 +281,11 @@ DNS_FILTER = f"host {RESOLVER}"
 # What goes to and from port 53 anywhere but at the resolver: a server
 # asked directly, over UDP or over TCP, or whatever else a session sends
 # there. All of it but what starts and ends a connection and carries
-# nothing, which the TCP part has: when this one is at its limit, the
-# connections to port 53 are still recorded.
+# nothing, and the packet of every gigabyte, which the TCP part has: when
+# this one is at its limit, the connections to port 53 are still
+# recorded, and how much went over them.
 DIRECT_FILTER = (
-    f"port 53 and {_NOT_RESOLVER} and {_NOT_WITHIN} and"
+    f"port 53 and {_NOT_RESOLVER} and {_NOT_WITHIN} and not ({_SAMPLES}) and"
     f" ((not ({_ENDS}) and not {_ENDS6}) or ({_DNS_CARRIED}))"
 )
 # Whatever the session sends that is not TCP: UDP, a ping, anything else

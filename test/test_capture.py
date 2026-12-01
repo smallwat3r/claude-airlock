@@ -155,12 +155,26 @@ class CaptureFileTest:
         hello = client_hello("sni.test")
         # Outside the packet of every gigabyte
         unsampled = 1 << 16
+        # The packet of every gigabyte of what goes from port 53 anywhere,
+        # which a session can bind, and to it: in no part of its own
+        from_53 = [
+            ipv4(6, "172.20.0.5", there, segment((53, 443), 0x18, window) + b"x")
+        ]
+        from_53 += [
+            sent(6, source, destination, segment(ports, 0x18, window) + b"\x00\x01x")
+            for sent, source, destination in (
+                (ipv4, "172.20.0.5", "9.9.9.9"),
+                (ipv6, "2001:db8::5", "2001:db8::9"),
+            )
+            for ports in ((40053, 53), (53, 40053))
+        ]
         packets = {
             "tcp": [
                 tcp(there, 443),
                 tcp(there, 443, 0x11),
                 tcp("9.9.9.9", 53),
                 tcp("9.9.9.9", 53, 0x11),
+                *from_53,
                 tcp(there, 443, 0x10, b"x" * 100, sequence=window + 65535),
                 tcp(there, 443, 0x18, hello, unsampled),
                 tcp(there, 80, 0x18, b"GET / HTTP/1.1\r\n\r\n", unsampled),
@@ -182,9 +196,9 @@ class CaptureFileTest:
             # read with those before it, see Lookups
             "direct": [
                 direct,
-                tcp("9.9.9.9", 53, 0x18, b"\x00\x01x"),
-                tcp("9.9.9.9", 53, 0x19, b"\x00\x01x"),
-                tcp("9.9.9.9", 53, 0x04, b"\x00\x01x"),
+                tcp("9.9.9.9", 53, 0x18, b"\x00\x01x", unsampled),
+                tcp("9.9.9.9", 53, 0x19, b"\x00\x01x", unsampled),
+                tcp("9.9.9.9", 53, 0x04, b"\x00\x01x", unsampled),
             ],
             "flows": [ipv4(17, "172.20.0.5", there, udp(4433))],
             # What is sent to the model's API, outside what is sampled,
@@ -236,10 +250,10 @@ class CaptureFileTest:
                 answer("172.20.0.5", 443, 0x18, sampled, payload=b"y" * 100),
             ],
         }
-        # What is sent anywhere is in its part whatever else has it: the
-        # packets of that part are read for when they went and how long
-        # they were alone, and not as those of the others are
-        carrying = packets["tcp"][4:] + packets["elsewhere"]
+        # What is sent anywhere but to port 53 is in its part whatever else
+        # has it: the packets of that part are read for when they went and
+        # how long they were alone, and not as those of the others are
+        carrying = packets["tcp"][4 + len(from_53) :] + packets["elsewhere"]
         every = [(packet, True) for some in packets.values() for packet in some]
         every += [(packet, False) for some in came_in.values() for packet in some]
         every += [(packet, sent) for packet in own for sent in (False, True)]
@@ -263,9 +277,55 @@ class CaptureFileTest:
         # latest has of the TCP part what starts and ends a connection and
         # the packet of every gigabyte, not the hellos and requests
         assert taken.pop("elsewhere") == carrying
-        assert taken.pop("latest") == packets["tcp"][:5]
+        assert taken.pop("latest") == packets["tcp"][: 5 + len(from_53)]
         del packets["elsewhere"]
         assert taken == {part: some for part, some in packets.items() if part}
+
+    def test_what_goes_from_port_53_is_counted_as_from_any(self, tmp_path: Path):
+        if not shutil.which("tcpdump"):
+            pytest.skip("no tcpdump here")
+        # 4 GB and 1000 bytes from the session's port 53, which it can
+        # bind, to a port of HTTPS: each packet in the parts whose filters
+        # take it, the stream's packet of each gigabyte among them
+        there, giga, start = "203.0.113.9", 1 << 30, 1 << 20
+        sent = 4 * giga + 1000
+
+        def out(when: float, flags: int, at: int, payload: bytes = b"") -> tuple:
+            header = segment((53, 443), flags, at % (1 << 32), 5001)
+            return when, ipv4(6, "172.20.0.5", there, header + payload), True
+
+        frames = [
+            out(1.0, 0x02, start),
+            (1.1, ipv4(6, there, "172.20.0.5", segment((443, 53), 0x12, 5000, start + 1)), False),
+            *(out(2.0 + at, 0x18, start + 1 + at * 1000, b"x" * 1000) for at in range(9)),
+            *(out(100.0 * at, 0x18, at * giga, b"y" * 1000) for at in range(1, 5)),
+            out(900.0, 0x11, start + 1 + sent),
+        ]  # fmt: skip
+        whole, main = tmp_path / "all.pcap", tmp_path / "c.pcap"
+        whole.write_bytes(pcap_file(frames, link_type=113, asked=False))
+        for part in capture_module.PARTS:
+            run_tcpdump(whole, main.with_name(main.name + part.suffix), part.filter)
+        capture = capture_module.read_parts(main)
+        (went,) = capture.connections
+        assert (went.port, went.sent, went.uncounted) == (443, sent, (False, False))
+        assert capture.part_packets == {"tcp": 7, "direct": 9}
+        # A query to port 53 whose numbers go past a gigabyte: its packet
+        # there is in the TCP part, and read before the one ahead of it,
+        # which is said, not passed over
+        query = dns_message_of(dns_query("crossed.test"))
+        asked = struct.pack("!H", len(query)) + query
+        frames = [
+            (1.0 + at, tcp("9.9.9.9", 53, 0x18, piece, number, 1), True)
+            for at, (piece, number) in enumerate(
+                ((asked[:10], giga - 10), (asked[10:], giga))
+            )
+        ]
+        whole.write_bytes(pcap_file(frames, link_type=113, asked=False))
+        for part in capture_module.PARTS:
+            run_tcpdump(whole, main.with_name(main.name + part.suffix), part.filter)
+        capture = capture_module.read_parts(main)
+        assert capture.part_packets == {"tcp": 1, "direct": 1}
+        assert (capture.dns.lookups, capture.dns.cut) == ([], 2)
 
     def test_the_name_of_an_address_is_found_among_any_number_of_answers(self):
         capture = pcap.Capture()
@@ -643,6 +703,30 @@ class ToldOfConnectionsTest:
             packets.append((2.1 + number / 10, packet, True))
             at += len(payload)
         return packets
+
+    def test_a_count_that_does_not_tell_all_says_so_on_its_line(self):
+        there, giga, space = self.THERE, 1 << 30, 1 << 32
+        reset = (3.0, answer(there, 443, 0x04, 9999), False)
+        after = [
+            (10.0, tcp(there, 443, 0x18, b"x" * 100, giga, 501), True),
+            (60.0, tcp(there, 443, 0x11, b"", (101 + 2 * giga) % space, 501), True),
+        ]
+        capture = read_parts([*self.connected(), reset, *after])
+        (event,) = net_events.capture_events(capture, verbose=False)
+        at = datetime.fromtimestamp(3.0)
+        assert event.details[0].endswith(
+            f"closed after 58.0s, 2.1 GB out, 9 kB in,"
+            f" SENT ON after it was reset at {at:%H:%M:%S}"
+        )
+        assert event.fields["sent_after_reset"] == 10.0
+        assert event.wrong
+        lost = (60.0, tcp(there, 443, 0x11, b"", 101 + 3 * giga, 501), True)
+        capture = read_parts([*self.connected(), lost])
+        (event,) = net_events.capture_events(capture, verbose=False)
+        assert event.details[0].endswith(
+            "closed after 58.0s, at least 0 B out, 0 B in, how much more NOT KNOWN"
+        )
+        assert event.fields["uncounted"] == ["out"]
 
     def test_what_a_connection_asked_a_proxy_for_is_read(self):
         asked = b"CONNECT good.test:443 HTTP/1.1\r\nHost: good.test:443\r\n\r\n"
@@ -1035,7 +1119,7 @@ class ToldOfConnectionsTest:
         reset = [*self.connected(), (3.0, answer(there, 443, 0x04, 9999), False)]
         sent = [
             (
-                4.0 + at / 100,
+                5.0 + at / 100,
                 tcp(there, 443, 0x18, b"x" * 1000, sequence=101 + at * 1000),
                 True,
             )
@@ -1043,21 +1127,134 @@ class ToldOfConnectionsTest:
         ]
         (went,) = read_parts(reset, elsewhere=sent).connections
         assert (went.outcome, went.sent) == ("closed", 5000)
-        # And one no longer followed, pushed out by another half ended
-        other = "198.51.100.8"
+        # Which is noted, by when it was reset and when it was seen to send
+        # on after that
+        assert (went.reset, went.sent_after_reset) == (3.0, 5.0)
+        # Not of what left in the moment after the reset came in, which
+        # the session's stack had put on its way
+        racing = [(3.5, *sent[0][1:]), *sent[1:]]
+        (went,) = read_parts(reset, elsewhere=racing).connections
+        assert (went.sent, went.sent_after_reset) == (5000, pytest.approx(5.01))
+        # And one the other end half ended, with any number of others half
+        # ended after it: no reset, nothing noted
+        others = [
+            packet
+            for at in range(3)
+            for packet in (
+                *self.connected(to=f"198.51.100.{10 + at}"),
+                (3.1, answer(f"198.51.100.{10 + at}", 443, 0x11, 500), False),
+            )
+        ]
         closed = [
             *self.connected(),
             (3.0, answer(there, 443, 0x11, 500), False),
-            *self.connected(to=other),
-            (3.1, answer(other, 443, 0x11, 500), False),
+            *others,
         ]
-        with unittest.mock.patch.object(pcap, "MOST_CLOSING", 1):
-            went, _ = read_parts(closed, elsewhere=sent).connections
-        assert went.sent == 5000
+        went, *_ = read_parts(closed, elsewhere=sent).connections
+        assert (went.sent, went.reset, went.sent_after_reset) == (5000, None, None)
         # Not what comes after the session's own end
         ended = [*self.connected(), (3.0, tcp(there, 443, 0x11, b"", 101), True)]
         (went,) = read_parts(ended, elsewhere=sent).connections
-        assert went.sent == 0
+        assert (went.sent, went.sent_after_reset) == (0, None)
+
+    def test_what_the_tcp_part_has_after_a_connection_ended_counts(self):
+        # The other end resets the connection, not at the number the
+        # session's kernel waits for, or ends its side, and the session
+        # sends 5 GB on: of what it sends, that part has the first packets
+        # alone, it stopped at its limit. The packet of every gigabyte, and
+        # the end of the connection, are in the part of what starts and
+        # ends connections, and tell how much it was
+        there, giga, space = self.THERE, 1 << 30, 1 << 32
+        sent = 5 * giga
+        first = [
+            (4.0 + at / 100, tcp(there, 443, 0x18, b"x" * 88, 101 + at * 88), True)
+            for at in range(5)
+        ]
+        after = [
+            *(
+                (
+                    10.0 * at,
+                    tcp(there, 443, 0x18, b"x" * 100, at * giga % space, 501),
+                    True,
+                )
+                for at in range(1, 6)
+            ),
+            (60.0, tcp(there, 443, 0x11, b"", (101 + sent) % space, 501), True),
+        ]
+        for ending, reset in (
+            (answer(there, 443, 0x04, 9999), 3.0),
+            (answer(there, 443, 0x11, 501, 101), None),
+        ):
+            packets = [*self.connected(), (3.0, ending, False), *after]
+            (went,) = read_parts(packets, elsewhere=first).connections
+            # Ended by the session's FIN, the last
+            assert (went.outcome, went.seconds, went.sent) == ("closed", 58.0, sent)
+            assert went.uncounted == (False, False)
+            assert (went.reset, went.sent_after_reset) == (
+                reset,
+                None if reset is None else 10.0,
+            )
+        # Of any number of other connections half ended in between
+        others = [
+            packet
+            for at in range(50)
+            for packet in (
+                (3.1, tcp(there, 1000 + at, sequence=7), True),
+                (3.1, answer(there, 1000 + at, sequence=9, acknowledged=8), False),
+                (3.1, answer(there, 1000 + at, 0x11, 10, 8), False),
+            )
+        ]
+        half = (3.0, answer(there, 443, 0x11, 501, 101), False)
+        packets = [*self.connected(), half, *others, *after]
+        went = read_parts(packets, elsewhere=first).connections[0]
+        assert (went.seconds, went.sent) == (58.0, sent)
+        # And a reset in place of an answer, which its kernel did not take
+        # either: the answer comes after it, and the upload
+        refused = [
+            (2.0, tcp(there, 443, sequence=100), True),
+            (2.0, answer(there, 443, 0x04), False),
+            (2.1, answer(there, 443, sequence=500, acknowledged=101), False),
+            *after,
+        ]
+        (went,) = read_parts(refused).connections
+        assert (went.outcome, went.sent) == ("refused", sent)
+        assert (went.reset, went.sent_after_reset) == (2.0, 10.0)
+
+    def test_a_step_that_cannot_be_told_leaves_the_count_not_known(self):
+        # Two numbers of what the session sent seen two gigabytes or more
+        # apart: the packets of every gigabyte between them were lost, as
+        # where a part stopped or the kernel dropped them, and how many
+        # times four gigabytes went with them is not known. The count is
+        # the least it carried, and said to be no more than that
+        there, giga, space = self.THERE, 1 << 30, 1 << 32
+        step = (10.0, tcp(there, 443, 0x18, b"x" * 100, 101 + 2 * giga + 5, 501), True)
+        (went,) = read_parts([*self.connected(), step]).connections
+        assert (went.so_far, went.uncounted) == ((0, 0), (True, False))
+        # Its end three gigabytes on, which no packet sent again is
+        end = (60.0, tcp(there, 443, 0x11, b"", 101 + 3 * giga, 501), True)
+        (went,) = read_parts([*self.connected(), end]).connections
+        assert (went.sent, went.uncounted) == (0, (True, False))
+        # Not a packet sent again, behind by what can be in flight
+        again = [
+            *self.connected(b"x" * 1000, b"y" * 1000),
+            (3.0, tcp(there, 443, 0x18, b"x" * 1000, 101, 501), True),
+        ]
+        (went,) = read_parts(again).connections
+        assert (went.so_far[0], went.uncounted) == (2000, (False, False))
+        # Nor steps of a gigabyte, as the capture takes them
+        steady = [
+            *self.connected(),
+            *(
+                (
+                    10.0 * at,
+                    tcp(there, 443, 0x18, b"x" * 100, at * giga % space, 501),
+                    True,
+                )
+                for at in range(1, 6)
+            ),
+        ]
+        (went,) = read_parts(steady).connections
+        assert (went.so_far[0], went.uncounted) == (5 * giga - 1, (False, False))
 
     def test_the_first_bytes_are_those_of_the_start_or_of_several_packets(self):
         # Carried by the start itself (TCP Fast Open), or a byte at a time:
@@ -1811,13 +2008,18 @@ class DnsTrustTest:
         assert filters["flows"].startswith(
             "not port 53 and not host 127.0.0.11 and not ((ip and (net 127"
         )
-        # Of port 53 the TCP part has what starts and ends a connection,
-        # the rest is the part's of what is asked there directly
-        assert filters["tcp"].startswith("not host 127.0.0.11 and not (port 53")
+        # Of port 53 the TCP part has what starts and ends a connection and
+        # the packet of every gigabyte, the rest is the part's of what is
+        # asked there directly
+        assert filters["tcp"].startswith(
+            "not host 127.0.0.11 and not ((ip and (net 127"
+        )
+        assert " and ((not (port 53 and (" in filters["tcp"]
         assert " or (not port 53 and (" in filters["tcp"]
         assert filters["direct"].startswith(
             "port 53 and not host 127.0.0.11 and not ((ip and (net 127"
         )
+        assert " and not ((tcp[4:2] & 0x3fff = 0" in filters["direct"]
         assert "tcp-syn|tcp-fin|tcp-rst" in filters["direct"]
         for name in ("tcp", "flows"):
             assert filters[name].endswith(")")

@@ -38,6 +38,18 @@ HELLO_MOST = 4096
 # what goes on past it is a client's hello longer than a packet, see
 # Connection.read_hello
 FULL_SEGMENT = 1200
+# The furthest behind what an end of a connection was seen to send that a
+# packet of it sent again can be: what the other end had not acknowledged,
+# which no window of TCP makes more than this (65535 bytes, scaled 14
+# times). A number further behind than this is no such packet, see
+# Stream.reach
+MOST_IN_FLIGHT = 1 << 30
+# How long after a reset came in what the session's network stack had put
+# on its way can still go out: a queue of a thousand packets of 64 kB
+# takes half a second to drain at a gigabit. What the session sends later
+# than that is what a reset its kernel did not take let it send, see
+# Connection.sent_after_reset. Counted either way.
+RESET_TAKEN = 1.0
 
 
 class Went(enum.StrEnum):
@@ -66,7 +78,9 @@ class Stream:
     four gigabytes: it is taken as so much further than the last one
     seen, which holds as long as two that are seen are less than half
     of that apart. The capture takes a packet of every gigabyte for it,
-    see capture.py."""
+    whatever the port, see capture.py: two are further apart than that
+    only where a part of the capture stopped or lost packets between
+    them, and how much went is then not known, see uncounted."""
 
     # The number it started from
     start: int
@@ -77,21 +91,32 @@ class Stream:
     closed: bool = False
     # When the last packet that told how far was sent
     told_at: float = -math.inf
+    # Whether it went further than reached says, by how much not known:
+    # see reach. What it sent is then no less than its count.
+    uncounted: bool = False
 
-    def reach(self, sequence: int, when: float) -> None:
-        """Take a sequence number that it got to by a time. One that is
-        behind is a packet sent again, or out of its turn. And one from
-        before the last that was taken tells nothing: the parts of a
-        capture are read one after the other, each from its start, and
-        a number is only good to compare with the ones around it in
-        time. Held against one from gigabytes later, an early packet
-        would read as four gigabytes further on."""
+    def reach(self, sequence: int, when: float, ending: bool = False) -> None:
+        """Take a sequence number that it got to by a time, of the
+        packet that ends it with ending. One that is behind, by no more
+        than can be in flight (see MOST_IN_FLIGHT), is a packet sent
+        again, or out of its turn: never its end, past which nothing
+        was sent. And one from before the last that was taken tells
+        nothing: the parts of a capture are read one after the other,
+        each from its start, and a number is only good to compare with
+        the ones around it in time. Held against one from gigabytes
+        later, an early packet would read as four gigabytes further on.
+        Any other half the numbers or more ahead is that much ahead and
+        any number of four gigabytes more, which cannot be told: it is
+        not taken, and what was sent is said not to be known past how
+        far it got (uncounted)."""
         if when < self.told_at:
             return
         self.told_at = when
         ahead = (sequence - self.start - self.reached) % SEQUENCE_SPACE
         if ahead < SEQUENCE_SPACE // 2:
             self.reached += ahead
+        elif ending or ahead < SEQUENCE_SPACE - MOST_IN_FLIGHT:
+            self.uncounted = True
         self.known = True
 
     @property
@@ -226,6 +251,15 @@ class Connection:
     retried: bool = False
     refused: bool = False
     ended: float | None = None
+    # When it was first reset, by either end, in place of an answer too:
+    # from then on it is taken to have ended for good
+    reset: float | None = None
+    # When the session was first seen to send on it past where it had got
+    # by its reset, none when it was not (see RESET_TAKEN): a reset that
+    # its kernel did not take (one that is not at the number it waits
+    # for) leaves it free to send on as far as it likes. Counted all the
+    # same, see count.
+    sent_after_reset: float | None = None
     # Bytes each way, as far as the packets that ended it tell: none
     # while it has not ended
     sent: int | None = None
@@ -296,19 +330,43 @@ class Connection:
         known, the other end's is not before it answered. What the other
         end acknowledges of the session's is its word, which a server the
         session runs makes what it likes: it is not taken where the
-        session's own packets tell, see own_told."""
+        session's own packets tell, see own_told. Counted also once it
+        was reset, when what the session sent got further is noted, see
+        sent_after_reset."""
         flags = packet.tcp_flags
         sender, other = self.outgoing, self.incoming
         if not packet.sent:
             sender, other = other, sender
+        sent = self.outgoing.reached if self.outgoing else 0
         if sender is not None and not sender.closed:
-            sender.reach(packet.carried_to, packet.when)
-            sender.closed = TcpFlag.FIN in flags
+            ending = TcpFlag.FIN in flags
+            sender.reach(packet.carried_to, packet.when, ending)
+            sender.closed = ending
         told = packet.sent or not self.own_told
         if other is not None and not other.closed and TcpFlag.ACK in flags and told:
             other.reach(packet.acknowledgement, packet.when)
+        if self.outgoing and self.outgoing.reached > sent:
+            self._sent_after(packet.when)
+        if TcpFlag.RST in flags:
+            self.was_reset(packet.when)
         if self.ended is not None:
             self.sent, self.received = self.so_far
+
+    def was_reset(self, when: float) -> None:
+        """Note that it was reset at a time, see reset: the first."""
+        if self.reset is None or when < self.reset:
+            self.reset = when
+
+    def _sent_after(self, when: float) -> None:
+        """Note that what the session sent on it got further at a time,
+        when that is after it was reset, see sent_after_reset: the first.
+        Not at the time of the reset, a packet of the session's that
+        resets it says how far it got by then, nor in the moment after
+        it, see RESET_TAKEN."""
+        if self.reset is None or when <= self.reset + RESET_TAKEN:
+            return
+        if self.sent_after_reset is None or when < self.sent_after_reset:
+            self.sent_after_reset = when
 
     def read_on(self, packet: Packet) -> bool:
         """Add to its first bytes what a packet of it carries past them,
@@ -366,16 +424,6 @@ class Connection:
         return not told and self.greeting_first >= FULL_SEGMENT
 
     @property
-    def done(self) -> bool:
-        """Whether both ends said they had sent all they would."""
-        return bool(
-            self.outgoing
-            and self.incoming
-            and self.outgoing.closed
-            and self.incoming.closed
-        )
-
-    @property
     def answered(self) -> bool:
         return self.answer_sequence is not None
 
@@ -411,3 +459,14 @@ class Connection:
         out = self.outgoing.count if self.outgoing else None
         back = self.incoming.count if self.incoming else None
         return out, back
+
+    @property
+    def uncounted(self) -> tuple[bool, bool]:
+        """Whether each way, out then in, carried more than its count
+        says, how much more not known: two of its numbers were seen
+        further apart than can be told, see Stream.reach. The count is
+        then the least it carried."""
+        return (
+            bool(self.outgoing and self.outgoing.uncounted),
+            bool(self.incoming and self.incoming.uncounted),
+        )
