@@ -372,20 +372,24 @@ claude-airlock --attach --list       # the sessions that run, attached to none
   launcher said of the session and the check of what it left behind.
 - **Several terminals** can be attached at once, the window takes the
   size of the one used last.
+- **Little of tmux shows**: no status line, and Esc reaches the session
+  at once. What scrolls off the screen is kept in tmux's history, 50,000
+  lines of it, not in the terminal's own: Ctrl-a then [ scrolls back
+  through it, q leaves it.
 - **The prefix** is Ctrl-a, as in screen, and Ctrl-b is left to the
   session. Ctrl-a twice sends one on, to the start of the line mode
   prompt.
 - **The tmux config** is `~/.config/claude-airlock/tmux.conf`, never your
   own `~/.tmux.conf`. What tmux reads runs commands on the host, so it is
   held to what [the config file](#the-config-file) is: out of every
-  directory a session is given. With one, tmux reads it alone, and its
-  prefix is Ctrl-b unless it says otherwise:
+  directory a session is given. tmux reads it after the launcher's own
+  settings, so it can change any of them:
 
   ```
   # ~/.config/claude-airlock/tmux.conf
+  set -g mouse on      # the wheel scrolls back, and a drag selects in tmux
   set -g prefix C-]
   bind C-] send-prefix
-  set -g mouse on
   ```
 
 - **The socket.** Whoever reaches the socket of a tmux drives its session,

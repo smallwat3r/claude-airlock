@@ -13,11 +13,12 @@ place of its own, its settings among it.
 Whoever reaches the socket of a server drives its session, and runs what
 they like on the host through tmux. So it is in the launcher's records
 (tmux_dir of state.py), a directory for the user alone that no session
-is given, see _kept_out of sandbox/withheld.py. What tmux reads as it
-starts can run commands on the host too: it reads tmux.conf of the
-launcher's config directory, held to be nothing a session can write as
-the launcher's config file is (see OwnFiles of sandbox/withheld.py), or
-nothing at all, never the user's own tmux.conf."""
+is given, see _kept_out of sandbox/withheld.py. What tmux reads can run
+commands on the host too: it reads no config file as it starts, never
+the user's own tmux.conf. The launcher tells it what it is to be on its
+command line (QUIET), then has it read tmux.conf of the launcher's
+config directory, held to be nothing a session can write as the
+launcher's config file is (see OwnFiles of sandbox/withheld.py)."""
 
 from __future__ import annotations
 
@@ -50,19 +51,32 @@ from .settings import NAME, Host, Settings, variable
 TMUX_VARIABLES = ("TMUX", "TMUX_PANE")
 # The actions that run a session, which is what runs in tmux
 SESSIONS = frozenset((Action.RUN, Action.SHELL, Action.LINE_MODE))
-# What tmux reads as it starts, in the launcher's config directory, and
-# what it reads in its place when there is none
+# What tmux reads after QUIET, in the launcher's config directory, and
+# what it reads as it starts: nothing, see _started
 CONFIG = "tmux.conf"
 NO_CONFIG = os.devnull
-# What a tmux started without one is told first, see _started: its prefix
-# is Ctrl-a, as screen's is, and Ctrl-a twice sends one on, where Ctrl-b
-# is left to what runs in it
+# What a new tmux server is told first, for as little of tmux to show as
+# can be: no status line, the Esc of the session passed on at once (tmux
+# before 3.5 waits half a second for what could follow it, and Esc is
+# what interrupts Claude), and history for a long conversation, which
+# Claude writes inline (see base_args of sandbox/session.py) and tmux
+# keeps in place of the terminal's scrollback. Its prefix is Ctrl-a, as
+# screen's is, and Ctrl-a twice sends one on, where Ctrl-b is left to
+# what runs in it
 PREFIX = "C-a"
-WITHOUT_CONFIG = (
+ESCAPE_MS = 10
+HISTORY_LINES = 50_000
+QUIET = (
+    ("set-option", "-g", "status", "off"),
+    ("set-option", "-s", "escape-time", str(ESCAPE_MS)),
+    ("set-option", "-g", "history-limit", str(HISTORY_LINES)),
     ("set-option", "-g", "prefix", PREFIX),
     ("unbind-key", "C-b"),
     ("bind-key", PREFIX, "send-prefix"),
 )
+# What glob(3) takes in a path for other than itself, which source-file
+# reads its path as, see _as_pattern
+_GLOB_SPECIAL = re.compile(r"[\\*?\[]")
 # What ends a command of tmux at the end of any of its arguments, and what
 # is the character itself there, see _as_written
 COMMAND_END = ";"
@@ -159,12 +173,12 @@ def _tmux(why: str) -> str:
     return where
 
 
-def _config(host: Host, own: OwnFiles) -> str:
-    """What tmux reads as it starts: tmux.conf of the launcher's config
-    directory, once it is found to be no file a session can write, or
-    nothing, see the top of this module."""
+def _config(host: Host, own: OwnFiles) -> str | None:
+    """What tmux reads after QUIET: tmux.conf of the launcher's config
+    directory, once it is found to be no file a session can write, none
+    when there is none, see the top of this module."""
     path = own.reading(os.path.join(host.user_conf, CONFIG))
-    return path if os.path.exists(path) else NO_CONFIG
+    return path if os.path.exists(path) else None
 
 
 def _tmux_dir(host: Host) -> str:
@@ -265,15 +279,23 @@ def _launcher_command(argv: Sequence[str]) -> list[str]:
     return [_as_written(arg) for arg in command]
 
 
-def _started(config: str) -> list[str]:
+def _as_pattern(path: str) -> str:
+    """A path as source-file is to be given it to read that file: it
+    takes its path for a glob(7) pattern, in which a backslash has what
+    follows it stand for itself."""
+    return _GLOB_SPECIAL.sub(lambda special: "\\" + special.group(), path)
+
+
+def _started(config: str | None) -> list[str]:
     """What a new tmux server is told before its session is made: what
-    WITHOUT_CONFIG says when it reads no tmux.conf, nothing when it reads
-    one, which says it all."""
-    if config != NO_CONFIG:
-        return []
+    QUIET says, then what config says (see _config), which can change
+    any of it. Before the session is made, with its one window: what is
+    read as a window is made (history-limit) is read then."""
     told = ["start-server", COMMAND_END]
-    for command in WITHOUT_CONFIG:
+    for command in QUIET:
         told += [*command, COMMAND_END]
+    if config is not None:
+        told += ["source-file", _as_pattern(config), COMMAND_END]
     return told
 
 
@@ -306,16 +328,16 @@ def run_in_tmux(
     name = _free_name(directory, _session_name(host, env))
     socket_path = os.path.join(directory, name)
     made = ["new-session", "-s", name, "--", *_launcher_command(argv)]
-    _become(tmux, ["-S", socket_path, "-f", config, *_started(config), *made])
+    _become(tmux, ["-S", socket_path, "-f", NO_CONFIG, *_started(config), *made])
 
 
-def _session_at(tmux: str, config: str, socket_path: str) -> Held | None:
+def _session_at(tmux: str, socket_path: str) -> Held | None:
     """The session of a socket, as its server says it, none for one that
     does not answer or has no session of the socket's name."""
     name = os.path.basename(socket_path)
     try:
         listed = subprocess.run(
-            [tmux, "-S", socket_path, "-f", config, "list-sessions"]
+            [tmux, "-S", socket_path, "-f", NO_CONFIG, "list-sessions"]
             + ["-F", SAID_OF_A_SESSION],
             capture_output=True,
             text=True,
@@ -342,7 +364,7 @@ def _session_at(tmux: str, config: str, socket_path: str) -> Held | None:
     return None
 
 
-def held_sessions(host: Host, tmux: str, config: str) -> list[Held]:
+def held_sessions(host: Host, tmux: str) -> list[Held]:
     """The sessions that run in a tmux of the launcher's, by name. A
     socket nothing answers at is let go of, see _let_go_of_left."""
     directory = host.state.tmux_dir
@@ -364,7 +386,7 @@ def held_sessions(host: Host, tmux: str, config: str) -> list[Held]:
         if not _answers(entry.path):
             _let_go_of_left(entry.path, status)
             continue
-        session = _session_at(tmux, config, entry.path)
+        session = _session_at(tmux, entry.path)
         if session is not None:
             held.append(session)
     return held
@@ -420,17 +442,18 @@ def _chosen(held: list[Held], wanted: str | None, host: Host) -> Held | None:
     return None
 
 
-def attach(host: Host, args: Sequence[str], own: OwnFiles) -> int:
+def attach(host: Host, args: Sequence[str]) -> int:
     """Attach this terminal to a session that runs in a tmux of the
     launcher's (--attach [NAME]), by becoming the tmux that does, see
     _chosen. Returns only where there are several to choose from, or
-    with --list, which lists them all and attaches to none."""
+    with --list, which lists them all and attaches to none. tmux.conf is
+    not read: what it says was told to the server of the session as it
+    started, and one tmux starts for a session gone reads nothing."""
     listing = list(args) == [LIST]
     if not listing and (len(args) > 1 or (args and args[0].startswith("-"))):
         raise Fatal(f"--attach takes the name of a session, {LIST}, or nothing")
     tmux = _tmux("--attach runs it")
-    config = _config(host, own)
-    held = held_sessions(host, tmux, config)
+    held = held_sessions(host, tmux)
     if listing:
         if not held:
             warn(NONE_HELD)
@@ -446,7 +469,7 @@ def attach(host: Host, args: Sequence[str], own: OwnFiles) -> int:
             "-S",
             session.socket,
             "-f",
-            config,
+            NO_CONFIG,
             "attach-session",
             "-t",
             "=" + session.name,

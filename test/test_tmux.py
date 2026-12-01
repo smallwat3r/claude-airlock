@@ -116,10 +116,13 @@ class RunInTmuxTest(TmuxTest):
         (call,) = self.tmux_calls()
         socket_path = str(self.sockets / "proj")
         assert call["args"][:4] == ["-S", socket_path, "-f", os.devnull]
-        # Without a tmux.conf, its prefix is Ctrl-a
+        # As little of tmux to show as can be, and its prefix is Ctrl-a
         made = call["args"].index("new-session")
         assert call["args"][4:made] == [
-            *("start-server", ";", "set-option", "-g", "prefix", "C-a", ";"),
+            *("start-server", ";", "set-option", "-g", "status", "off", ";"),
+            *("set-option", "-s", "escape-time", "10", ";"),
+            *("set-option", "-g", "history-limit", "50000", ";"),
+            *("set-option", "-g", "prefix", "C-a", ";"),
             *("unbind-key", "C-b", ";", "bind-key", "C-a", "send-prefix", ";"),
         ]
         assert call["args"][made : made + 3] == ["new-session", "-s", "proj"]
@@ -180,14 +183,19 @@ class RunInTmuxTest(TmuxTest):
         long = Host(str(self.home), "/x/" + "a" * 40 + "-b", "/c", "/s")
         assert tmux._session_name(long, {}) == "a" * tmux.LONGEST_NAME
 
-    def test_its_tmux_conf_is_what_tmux_reads(self):
+    def test_its_tmux_conf_is_read_after_what_the_launcher_tells_tmux(self):
         config = self.home / ".config" / "claude-airlock" / "tmux.conf"
         config.parent.mkdir(parents=True)
-        config.write_text("set -g prefix C-]\n")
+        config.write_text("set -g status on\n")
         self.at_a_terminal()
         (call,) = self.tmux_calls()
-        # What it says is all tmux is told
-        assert call["args"][2:5] == ["-f", str(config), "new-session"]
+        # Nothing as it starts, then what QUIET says, then tmux.conf,
+        # which can change any of it, before the session is made
+        assert call["args"][2:5] == ["-f", os.devnull, "start-server"]
+        made = call["args"].index("new-session")
+        told = call["args"][4:made]
+        assert told[-3:] == ["source-file", str(config), ";"]
+        assert told.index("status") < told.index("source-file")
 
     def test_a_tmux_conf_a_session_can_write_is_refused(self):
         # A link into the project, of a session that ran there
@@ -352,6 +360,13 @@ def test_a_window_command_is_told_by_its_parent():
     assert not tmux.window_command({"TMUX": f"/s/a,{parent + 1},0"})
     assert not tmux.window_command({"TMUX": "nonsense"})
     assert not tmux.window_command({})
+
+
+def test_a_tmux_conf_is_read_as_it_is_named():
+    # source-file takes its path for a glob pattern
+    told = tmux._started("/conf/a[b]*?\\x/tmux.conf")
+    assert told[-3:] == ["source-file", "/conf/a\\[b]\\*\\?\\\\x/tmux.conf", ";"]
+    assert "source-file" not in tmux._started(None)
 
 
 def test_held_until_read_says_nothing_without_a_terminal(

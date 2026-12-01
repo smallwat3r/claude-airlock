@@ -185,7 +185,7 @@ def _main(argv: list[str], usage: str = "") -> int:
     config = own.reading(os.path.join(host.user_conf, "config"))
     settings = load_settings(env, config)
 
-    done = _without_a_session(action, host, claude_args, own)
+    done = _without_a_session(action, host, claude_args)
     if done is not None:
         return done
 
@@ -230,9 +230,7 @@ def _main(argv: list[str], usage: str = "") -> int:
     return _chats(plan) if plan.is_chat else session(plan)
 
 
-def _without_a_session(
-    action: Action, host: Host, args: list[str], own: OwnFiles
-) -> int | None:
+def _without_a_session(action: Action, host: Host, args: list[str]) -> int | None:
     """Do what needs neither the image nor the directories of a session,
     given the arguments that follow the option. Its exit status, none for
     an action that is not one of those."""
@@ -245,7 +243,7 @@ def _without_a_session(
             start_egress_proxy(host)
         return 0
     if action is Action.ATTACH:
-        return attach(host, args, own)
+        return attach(host, args)
     return None
 
 
