@@ -78,7 +78,7 @@ def _prepare_proxies(settings: Settings, host: Host, network: str) -> None:
             start_egress_proxy(host)
         # Refused when it has joined already, as one just started has
         docker_ok("network", "connect", network, EGRESS_PROXY)
-        rotate_access_log()
+        rotate_access_log(host)
     start_socket_proxy(settings, host, network)
 
 

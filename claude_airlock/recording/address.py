@@ -45,6 +45,6 @@ def session_address_recorded(
         return
     with (
         in_background(_record_address, name, owner, host, time.time()),
-        access_log_rotated(),
+        access_log_rotated(host),
     ):
         yield

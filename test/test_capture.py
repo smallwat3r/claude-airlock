@@ -2893,6 +2893,24 @@ class EgressLogTest(LauncherTest):
         assert len(self.rotations()) >= 3
         assert f"-gt {egress_proxy.EGRESS_LOG_LIMIT} ]" in self.rotations()[0][-1]
 
+    def test_two_launchers_have_the_log_rotated_once(self):
+        # S13: squid rotates once told, not as it is: a second launcher
+        # that looked in between would find the log still over the limit,
+        # and a second rotation drop the full one just rotated out
+        both = [
+            threading.Thread(target=egress_proxy.rotate_access_log, args=(self.host,))
+            for _ in range(2)
+        ]
+        for each in both:
+            each.start()
+        for each in both:
+            each.join(10)
+        assert len(self.rotations()) == 1
+        # Again once ROTATE_EVERY is past, by whichever launcher
+        with unittest.mock.patch.object(egress_proxy, "ROTATE_EVERY", 0.0):
+            egress_proxy.rotate_access_log(self.host)
+        assert len(self.rotations()) == 2
+
     def test_a_session_is_known_by_every_address_it_was_given(self):
         # On a daemon that gives its networks IPv6 too a session has an
         # address of each kind, and asks the proxy from the one it likes

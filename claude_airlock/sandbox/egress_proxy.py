@@ -10,7 +10,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from ..background import in_background
@@ -20,8 +20,10 @@ from ..docker import (
     docker_ok,
     mount_arg,
 )
+from ..files import write_whole
 from ..notice import warn
 from ..settings import DOCKERFILE_DIR, EGRESS_PORT, Host
+from ..state import Lock
 from .asked_hosts import asked_hosts_root
 from .networks import EGRESS_NET, EGRESS_PROXY, join_served, make_egress_network
 from .shared_proxy import SharedProxy
@@ -76,10 +78,11 @@ SQUID_MEMORY = SQUID_BASE_MEGABYTES + SQUID_DESCRIPTORS * DESCRIPTOR_KILOBYTES /
 # The proxy's log is kept in a volume, so it outlives the proxy's container,
 # as the current file and the one before it (logfile_rotate in squid.conf).
 # The current one is rotated out once it is over the limit, which bounds the
-# volume at about twice that. Squid only rotates when told to, the launcher
-# does so when a filtered session starts and every ROTATE_EVERY seconds for
-# as long as one runs: a session that floods the proxy with requests has
-# the log overshoot by what is logged in that time, and no further.
+# volume at about twice that. Squid only rotates when told to, the launchers
+# do so when a filtered session starts and every ROTATE_EVERY seconds for
+# as long as one runs, no more often than that of them all: a session that
+# floods the proxy with requests has the log overshoot by what is logged in
+# that time, and no further.
 EGRESS_LOG_VOLUME = "claude-egress-log"
 EGRESS_LOG_DIR = "/var/log/squid"
 # Where the proxy logs each request, in it
@@ -168,28 +171,43 @@ def egress_proxy_current(host: Host) -> bool:
     return _egress_proxy(host).current()
 
 
-def rotate_access_log() -> None:
+def rotate_access_log(host: Host) -> None:
     """Rotate the proxy's log out once it is over the limit. Best effort,
     a session is not held up over its proxy's housekeeping. As root, the
     image's user: squid -k reads squid's pid file, which is root's, and
-    gives up root as squid does (see SQUID_CAPABILITIES)."""
+    gives up root as squid does (see SQUID_CAPABILITIES).
+
+    No more than once every ROTATE_EVERY seconds of all the launchers
+    that keep it so, by when one last did (see State.access_log_rotated),
+    under Lock.ACCESS_LOG: squid rotates once told, not as it is, and a
+    second launcher that looked in between would find the log still over
+    the limit and have it rotated again. With one file kept before the
+    current one (logfile_rotate 1), that drops the full one."""
     over_limit = f'[ "$(stat -c %s {EGRESS_ACCESS_LOG})" -gt {EGRESS_LOG_LIMIT} ]'
-    docker_ok("exec", EGRESS_PROXY, "sh", "-c", f"{over_limit} && squid -k rotate")
+    rotated = host.state.access_log_rotated
+    with suppress(OSError), host.state.locked(Lock.ACCESS_LOG):
+        with suppress(OSError):
+            since = time.time() - os.stat(rotated).st_mtime
+            if 0 <= since < ROTATE_EVERY:
+                return
+        rotating = f"{over_limit} && squid -k rotate"
+        if docker_ok("exec", EGRESS_PROXY, "sh", "-c", rotating):
+            write_whole(rotated, "")
 
 
-def _keep_access_log_rotated(stop: threading.Event) -> None:
+def _keep_access_log_rotated(host: Host, stop: threading.Event) -> None:
     """Rotate the proxy's log out whenever it is found over the limit,
     every ROTATE_EVERY seconds until told to stop."""
     while not stop.wait(ROTATE_EVERY):
-        rotate_access_log()
+        rotate_access_log(host)
 
 
 @contextmanager
-def access_log_rotated() -> Iterator[None]:
+def access_log_rotated(host: Host) -> Iterator[None]:
     """While a filtered session runs, keep the proxy's log within its
     limit. The session is what the log grows by: one that has request
     after request refused, each with a URL as long as the proxy takes,
     would have it grow for as long as it runs, and every reader of the
     log after it read all of that."""
-    with in_background(_keep_access_log_rotated):
+    with in_background(_keep_access_log_rotated, host):
         yield
