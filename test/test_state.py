@@ -59,6 +59,18 @@ class LinesTest(LauncherTest):
         assert said["t"] == 1_800_000_000.417
         assert said["t"] <= now
 
+    def test_a_note_stamped_in_the_millisecond_read_from_is_read(self):
+        # Added after the time it is read from, in the same millisecond,
+        # and stamped down to it: before that time
+        project = str(self.project)
+        record = notes.Notes(self.lines(4))
+        with unittest.mock.patch.object(
+            state.time, "time", return_value=1_800_000_000.4178
+        ):
+            record.add(project, "claude-proj")
+        (said,) = record.read(project, 1_800_000_000.4171, 1_800_000_001.0)
+        assert said["t"] == 1_800_000_000.417
+
     def test_a_record_keeps_its_latest_lines_past_a_quarter_more(self):
         record = self.lines(4)
         for number in range(5):

@@ -183,6 +183,23 @@ class StartTest:
             (11.0, "claude-proj-2"),
         ]
 
+    def test_a_session_over_in_the_millisecond_a_span_starts_ran_in_it(self):
+        # A session shorter than the copier's look has its transcript
+        # first copied as it ends: its end is noted a moment after that,
+        # in the same millisecond, and stamped down to it
+        copied = 1_800_000_000.6931
+        notes = [
+            note(1_800_000_000.561, "claude-proj"),
+            note(1_800_000_000.693, "claude-proj", started.ENDED),
+        ]
+        running = started.running_between(notes, copied)
+        assert [found["t"] for found in running] == [1_800_000_000.561]
+        # Its stay widens the span back to when it started
+        assert started._widest_stay(notes, copied, copied) == (
+            1_800_000_000.561,
+            copied,
+        )
+
 
 class LaunchTest(LauncherTest):
     def noted(self) -> list[dict]:

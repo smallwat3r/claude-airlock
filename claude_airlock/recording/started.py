@@ -25,6 +25,7 @@ from ..sandbox.mounts import ExtraDir
 from ..sandbox.runtime import Runtime
 from ..sandbox.socket_proxy import has_socket_proxy
 from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Host, Settings, SocketAccess
+from ..state import stamped
 from .notes import LEFT_OUT, Notes
 
 # Of the transcripts a note of an end names, as many as are read, see
@@ -415,11 +416,14 @@ def _stays(notes: list[dict]) -> list[tuple[dict, float | None]]:
 def running_between(notes: list[dict], start: float) -> list[dict]:
     """Of the notes of a record up to some time, the starts of the
     sessions that ran at some point from start on: those that began
-    since, and those that were not over by then, see _stays."""
+    since, and those that were not over by then, see _stays. From start
+    as a note is stamped, see stamped: one stamped in its millisecond
+    may have been noted after it."""
+    since = stamped(start)
     return [
         note
         for note, over in _stays(notes)
-        if float(note["t"]) > start or over is None or over > start
+        if float(note["t"]) >= since or over is None or over >= since
     ]
 
 
@@ -428,12 +432,14 @@ def _widest_stay(notes: list[dict], start: float, end: float) -> tuple[float, fl
     the sessions of the notes that ran at some point of it: from when
     the first was started to when the last was over. Not past the end
     for one that is not noted to be over: it still runs, or its launcher
-    was killed, and all that came since is not its own."""
+    was killed, and all that came since is not its own. From start as a
+    note is stamped, see running_between."""
+    since = stamped(start)
     spans = [
         (float(note["t"]), end if over is None else over)
         for note, over in _stays(notes)
     ]
-    there = [(first, last) for first, last in spans if first <= end and last >= start]
+    there = [(first, last) for first, last in spans if first <= end and last >= since]
     return (
         min([start, *(first for first, _ in there)]),
         max([end, *(last for _, last in there)]),
@@ -480,8 +486,10 @@ def stays_between(host: Host, start: float, end: float) -> list[Stay]:
     """This project's sessions that ran at some point between two times,
     as the record of starts has them, in the order they began: for a
     trace to tell a session whose record is not written yet, or no longer
-    kept, from one that was not recorded."""
+    kept, from one that was not recorded. From start as a note is
+    stamped, see running_between."""
     notes = start_record(host).read(host.project_dir, 0.0, end)
+    since = stamped(start)
     return [
         Stay(
             _text(note, "session"),
@@ -490,5 +498,5 @@ def stays_between(host: Host, start: float, end: float) -> list[Stay]:
             over,
         )
         for note, over in _stays(notes)
-        if float(note["t"]) > start or over is None or over > start
+        if float(note["t"]) >= since or over is None or over >= since
     ]

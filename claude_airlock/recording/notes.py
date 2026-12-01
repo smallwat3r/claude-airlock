@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 
 from ..files import stamp_settled, stat_stamp
-from ..state import Lines, T
+from ..state import Lines, T, stamped
 
 # The longest line a note is added as: what it says can be a session's to
 # choose in part (the plugins a project's settings switch on, what a door
@@ -60,8 +60,10 @@ class Notes:
         self, project: str, start: float, end: float, session: str | None = None
     ) -> list[dict]:
         """The notes of a project's sessions between two times, in the
-        order they were added. Those of one session when it is named.
-        None of a record that cannot be read, see Lines.unread."""
+        order they were added, from the first as a note is stamped (see
+        stamped). Those of one session when it is named. None of a record
+        that cannot be read, see Lines.unread."""
+        since = stamped(start)
         found = []
         for said in self.record.read():
             try:
@@ -70,7 +72,7 @@ class Notes:
                 continue
             if (
                 said.get("project") == project
-                and start <= when <= end
+                and since <= when <= end
                 and session in (None, said.get("session"))
             ):
                 found.append(said)

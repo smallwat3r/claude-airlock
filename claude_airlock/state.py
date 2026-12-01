@@ -74,11 +74,19 @@ LET_GO = "let_go"
 STAMP_PER_SECOND = 1000
 
 
+def stamped(when: float) -> float:
+    """A time as a line is stamped with it: down to the millisecond. A
+    record read from some time is read from that time stamped so: a line
+    written in the same millisecond after it is stamped before it, and
+    would be missed."""
+    return math.floor(when * STAMP_PER_SECOND) / STAMP_PER_SECOND
+
+
 def stamp_now() -> float:
     """The time a line is stamped with: to the millisecond, and never
     past now. Rounded, it could be up to half of one later than a time
     read right after it, and a line asked for up to that time missed."""
-    return math.floor(time.time() * STAMP_PER_SECOND) / STAMP_PER_SECOND
+    return stamped(time.time())
 
 
 # How much of a record of Lines is read at a time as its lines are
