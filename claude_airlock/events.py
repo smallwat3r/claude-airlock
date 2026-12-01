@@ -16,22 +16,30 @@ from dataclasses import dataclass, field
 # transcript could otherwise drive the terminal or reorder what is shown.
 # Half a surrogate pair too, which JSON can hold and no output can write.
 _BIDI = "".join(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
-# What takes no column and shows nothing, as Unicode lists what a display
-# may ignore: the soft hyphen, the joiners and the spaces of no width, the
-# marks of direction, the byte order mark, the tags and the selectors
-# after them. A text can be padded with any number of them, which a
-# terminal and what counts its columns need not agree on (see
-# chat/screen.py), and can carry in them what the user is not shown. Not
-# the selectors an emoji takes its colour from (U+FE00 to U+FE0F), which
-# are counted as the nothing they take.
+# What shows nothing, as Unicode lists what a display may ignore: the soft
+# hyphen, the joiners and the spaces of no width, the marks of direction,
+# the fillers of Hangul (U+3164 among them, a blank that passes for a
+# letter in a name), the byte order mark, the tags and the selectors
+# after them. With the controls of the layout of Egyptian hieroglyphs,
+# which show nothing on their own either. A text can be padded with any
+# number of them, which a terminal and what counts its columns need not
+# agree on (see chat/screen.py), and can carry in them what the user is
+# not shown. Not the selectors an emoji takes its colour from (U+FE00 to
+# U+FE0F), which are counted as the nothing they take.
 _UNSEEN = (
-    "\u00ad\u034f\u061c\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u206f"
-    "\ufeff\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
-    "\U000e0000-\U000e0fff"
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+    "\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3"
+    "\U0001d173-\U0001d17a\U00013430-\U0001343f\U000e0000-\U000e0fff"
 )
 _UNSAFE = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff" + _BIDI + _UNSEEN + "]"
 )
+# The separators of lines and paragraphs, which Python's splitlines takes
+# for line breaks and a terminal does not: what counts the lines of a text
+# and the terminal it is written to would not agree. Each is made a line
+# break, which flat shows as one not followed. Where a value is acted on
+# as it is, it is said: to a shell it is part of a word.
+_SEPARATORS = re.compile("[\u2028\u2029]")
 # Of the label a header line starts with: session, network, day, chat...
 LABEL_WIDTH = 12
 # What the link of a connection is, its number after this, see Event.link
@@ -223,14 +231,17 @@ def _text(value: object) -> str:
 
 def clean(value: object) -> str:
     """A value as text that is safe to show, one that is not text as the
-    JSON it was read from."""
-    return _UNSAFE.sub("", _text(value))
+    JSON it was read from. A separator of lines made a line break, see
+    _SEPARATORS."""
+    return _SEPARATORS.sub("\n", _UNSAFE.sub("", _text(value)))
 
 
 def holds_unseen(value: object) -> bool:
-    """Whether a value holds what clean leaves out of it: said where
-    the value is acted on as it is, and not only shown."""
-    return bool(_UNSAFE.search(_text(value)))
+    """Whether a value holds what clean leaves out of it, or makes a line
+    break of: said where the value is acted on as it is, and not only
+    shown."""
+    text = _text(value)
+    return bool(_UNSAFE.search(text) or _SEPARATORS.search(text))
 
 
 def flat(value: object) -> str:

@@ -342,8 +342,9 @@ Anything else refuses it. The call is shown whole above the question,
 with every argument, and a yes allows all of it. A plan claude asks to go
 ahead with is shown as a reply, with every other argument of its call
 under it, such as the permissions it asks for to carry it out. When any
-of it holds characters that do not show (control, direction or zero
-width), a line says so.
+of it holds characters that do not show (control, direction, zero
+width or a filler), or a line separator that is no line break to a
+shell, a line says so.
 
 ```
 # bash        the call whole:
