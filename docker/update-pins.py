@@ -65,6 +65,11 @@ DEBIAN_PYTHONS = {"bookworm": "3.11.2", "trixie": "3.13.5"}
 BASE_RELEASE = re.compile(r"\bnode:\d+-([a-z]+)-slim@")
 # What a lock says it was made by, the same wherever it was made
 COMPILE_COMMAND = "docker/update-pins.py"
+# uv never builds a package to learn what it needs, which runs the
+# package's own code on the host: a requirements.in can name one by a URL
+# or a repository, and one of your features can be a link into a
+# directory a session writes. A package with no wheel then ends the run.
+NO_BUILD = "--no-build"
 # The packages of a package.json that are not refreshed. React is a peer
 # dependency of Excalidraw that the export never renders with, it follows
 # the major Excalidraw was built for.
@@ -385,7 +390,7 @@ def resolved(names: list[str]) -> dict[str, str]:
         Path(work, "wanted.in").write_text("".join(f"{name}\n" for name in names))
         run_tool(
             [
-                *("uv", "pip", "compile", "wanted.in"),
+                *("uv", "pip", "compile", "wanted.in", NO_BUILD),
                 f"--python-version={image_python()}",
                 "--python-platform=linux",
                 *("--no-header", "--no-annotate", "--quiet"),
@@ -429,7 +434,7 @@ def python_lock(requirements: str) -> str:
         Path(work, "requirements.in").write_text(requirements)
         run_tool(
             [
-                *("uv", "pip", "compile", "requirements.in", "--universal"),
+                *("uv", "pip", "compile", "requirements.in", "--universal", NO_BUILD),
                 f"--python-version={image_python()}",
                 "--generate-hashes",
                 f"--custom-compile-command={COMPILE_COMMAND}",

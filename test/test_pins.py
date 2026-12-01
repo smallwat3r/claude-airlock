@@ -130,12 +130,28 @@ def test_the_versions_uv_takes_on_the_image_are_written_as_the_pins(
     assert wanted == "Scapy\nmcap_ros1_support\n"
     assert f"--python-version={pins.image_python()}" in command
     assert "--universal" not in command
+    # Nor any package built, which would run its code on the host
+    assert "--no-build" in command
     # Nothing to resolve, nothing is run
     assert pins.refreshed_pins("RUN true\n") == "RUN true\n"
     assert len(asked) == 1
     # A package uv took no version for ends the run
     with pytest.raises(SystemExit, match="failed to resolve lief"):
         pins.refreshed_pins("lief==0.1\n")
+
+
+def test_a_lock_builds_no_package(monkeypatch: pytest.MonkeyPatch):
+    asked: list[list[str]] = []
+
+    def uv(command: list[str], cwd: str) -> None:
+        asked.append(command)
+        Path(cwd, "requirements.txt").write_text("locked\n")
+
+    monkeypatch.setattr(pins, "run_tool", uv)
+    # A package by a URL, which uv would build to read what it needs
+    assert pins.python_lock("x @ https://example.org/x-1.0.tar.gz\n") == "locked\n"
+    ((command),) = asked
+    assert "--no-build" in command
 
 
 def test_the_pins_of_a_source_of_a_lock_are_refreshed_with_the_lock(
