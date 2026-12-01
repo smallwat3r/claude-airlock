@@ -43,12 +43,13 @@ from __future__ import annotations
 
 import functools
 import math
+from collections import Counter
 from dataclasses import dataclass
 
 from ..events import Event, Kind, Who, Wrong, flat
 from ..recording.answers import Answer
 from ..recording.capture import parts_cut_short
-from ..recording.model_api import is_model_host
+from ..recording.model_api import ANTHROPIC_ONLY, MODEL_DOMAIN, ModelPlaces, Named
 from ..recording.pcap import Capture
 from ..recording.uploads import ELSEWHERE_PART, UPLOADS_PART, Upload, began_between
 from ..settings import EGRESS_PORT
@@ -84,6 +85,15 @@ UNNOTED = "no request noted for it"
 UNACCOUNTED = "NO REQUEST ACCOUNTS FOR"
 # What the note of an upload a request was placed in begins with
 WIRE_NOTE = "wire: "
+# What is said of an upload to the model's API that a lookup alone names
+# the address of so, see Sent.by_lookup
+BY_LOOKUP = "the model's API by a lookup alone"
+# Of the addresses only a lookup names as the model's API, as many as the
+# header names, the most sent to first: a session can look up as many
+MOST_LOOKED_UP_SAID = 5
+# What the row of the header that says where the model's API was reached
+# is labelled
+MODEL_ROW = "model api"
 
 
 def asked_for(capture: Capture, upload: Upload) -> str:
@@ -93,17 +103,15 @@ def asked_for(capture: Capture, upload: Upload) -> str:
     return connection.asked if connection else ""
 
 
-def tunnel_to_model(port: int, asked: str) -> bool:
+def tunnel_to_model(
+    port: int, asked: str, places: ModelPlaces = ANTHROPIC_ONLY
+) -> bool:
     """Whether a connection to a port that asked a proxy for something
-    is a tunnel through the egress proxy to the model's host."""
+    is a tunnel through the egress proxy to the model's host: one of
+    Anthropic's, or of the places given, see ModelPlaces. The proxy
+    looks the name up, not the session."""
     host = asked.rpartition(":")[0]
-    return port == EGRESS_PORT and is_model_host(host.lower())
-
-
-def _tunnelled_to_model(capture: Capture, upload: Upload) -> bool:
-    """Whether an upload went over a tunnel through the egress proxy to
-    the model's host, by what its connection asked the proxy for."""
-    return tunnel_to_model(upload.key[2], asked_for(capture, upload))
+    return port == EGRESS_PORT and places.host(host)
 
 
 @dataclass(frozen=True)
@@ -111,21 +119,39 @@ class Sent:
     """What a capture saw a session send, told apart: to the model, and
     to anywhere else, each in the order it began. Of a session behind
     the egress filter the first are those sent over a tunnel to the
-    model's host, see _tunnelled_to_model. Of any other, those sent to
-    the addresses of the model's API, which is the part of the capture
-    they are in: a name is not taken for it there, the session can ask
-    any proxy it reaches for any name. With links, the numbers the
-    connections of the capture are told by, see links_of."""
+    model's host, see tunnel_to_model. Of any other, those sent to the
+    addresses Anthropic publishes for its API, which is the part of the
+    capture they are in, and to those a lookup gave a name of the
+    model's API (see ModelPlaces), from when it did, which are among
+    those sent anywhere else: a name a session connects by is not taken
+    for it, it can ask any proxy it reaches for any name. With links,
+    the numbers the connections of the capture are told by, see
+    links_of. With places, where the model's API is besides Anthropic's
+    own."""
 
     capture: Capture
     filtered: bool = False
     links: Links | None = None
+    places: ModelPlaces = ANTHROPIC_ONLY
+
+    @functools.cached_property
+    def looked_up(self) -> dict[str, Named]:
+        """The addresses outside Anthropic's published ones that lookups
+        gave a name of the model's API, see ModelPlaces.looked_up. None
+        behind the egress filter, whose proxy does the lookups."""
+        if self.filtered:
+            return {}
+        return self.places.looked_up(self.capture.dns.answered)
 
     @property
     def taken(self) -> bool:
         """Whether the capture took what is sent to the model at all."""
-        part = ELSEWHERE_PART if self.filtered else UPLOADS_PART
-        return part in self.capture.part_packets
+        parts = self.capture.part_packets
+        if self.filtered:
+            return ELSEWHERE_PART in parts
+        return UPLOADS_PART in parts or (
+            bool(self.looked_up) and ELSEWHERE_PART in parts
+        )
 
     @property
     def cut_short(self) -> bool:
@@ -136,25 +162,39 @@ class Sent:
         cut = parts_cut_short(self.capture)
         if self.filtered:
             return ELSEWHERE_PART in cut or "tcp" in cut
-        return UPLOADS_PART in cut
+        return UPLOADS_PART in cut or (bool(self.looked_up) and ELSEWHERE_PART in cut)
 
     def to_model(self, upload: Upload) -> bool:
-        return self.filtered and _tunnelled_to_model(self.capture, upload)
+        """Whether an upload among those sent anywhere else went to the
+        model's API all the same, see Sent."""
+        if self.filtered:
+            asked = asked_for(self.capture, upload)
+            return tunnel_to_model(upload.key[2], asked, self.places)
+        return self.by_lookup(upload) is not None
+
+    def by_lookup(self, upload: Upload) -> Named | None:
+        """The name a lookup gave the address an upload went to as the
+        model's API, by when it began, none for one it gave none."""
+        named = self.looked_up.get(upload.key[1])
+        return named if named is not None and named.since <= upload.began else None
 
     @functools.cached_property
-    def _tunnelled(self) -> list[Upload]:
-        """Of a session behind the egress filter, what went to the model,
-        in the order it began: told apart once, as the capture is now,
-        and not again for each request placed. It sends everything to
-        the proxy, as many uploads as it likes."""
-        return [
+    def _to_model(self) -> list[Upload]:
+        """What went to the model, in the order it began: told apart
+        once, as the capture is now, and not again for each request
+        placed. A session sends as many uploads as it likes."""
+        aside = [
             upload for upload in self.capture.elsewhere.all if self.to_model(upload)
         ]
+        if self.filtered:
+            return aside
+        if not aside:
+            return self.capture.uploads.all
+        return sorted([*self.capture.uploads.all, *aside], key=lambda one: one.began)
 
     def model_between(self, start: float, end: float) -> list[Upload]:
         """What began to go to the model between two times."""
-        to_model = self._tunnelled if self.filtered else self.capture.uploads.all
-        return began_between(to_model, start, end)
+        return began_between(self._to_model, start, end)
 
     @property
     def model(self) -> list[Upload]:
@@ -332,9 +372,11 @@ def upload_event(
     unnoted: bool = False,
     links: Links | None = None,
     past: tuple[int, int] = (0, 0),
+    by_lookup: Named | None = None,
 ) -> Event:
     """An upload as an event: where it went, how much and for how long,
-    and whether that was the model's API. Unnoted, it is said that no
+    and whether that was the model's API, by a lookup alone when only one
+    names its address so (by_lookup, see Sent.by_lookup). Unnoted, it is said that no
     request was noted for it, of one to the model by a session whose
     requests are: not said to be wrong, Claude Code asks that host for
     more than the model. With past, how much of one to the model the
@@ -352,6 +394,8 @@ def upload_event(
     detail += f"  upload of {size(upload.sent)} in {upload.seconds:.1f}s"
     if unnoted:
         detail += f", {UNNOTED}"
+    if by_lookup is not None:
+        detail += f", {BY_LOOKUP}"
     unaccounted, placed = past
     if unaccounted:
         detail += (
@@ -373,6 +417,7 @@ def upload_event(
         **({"opened": connection.when} if connection else {}),
         **({"unnoted": True} if unnoted else {}),
         **({"unaccounted": unaccounted, "placed": placed} if unaccounted else {}),
+        **({"model_by_lookup": by_lookup.name} if by_lookup else {}),
     }
     tied = links_of(links).of_upload(capture, upload)
     event = Event(upload.began, Who.SANDBOX, Kind.NET, [detail], fields, tied)
@@ -432,8 +477,12 @@ def on_the_wire(
     placed in it, said to be that, see Wire.said_past. With what that
     comes to as summary rows, none when no capture took what a session
     sends."""
+    places = ModelPlaces.of(recorded.host)
     captured = [
-        (found.session, Sent(found.capture, bool(found.session.ip), found.links))
+        (
+            found.session,
+            Sent(found.capture, bool(found.session.ip), found.links, places),
+        )
         for found in recorded.captured
         if found.capture
         and {UPLOADS_PART, ELSEWHERE_PART} & found.capture.part_packets.keys()
@@ -460,19 +509,32 @@ def on_the_wire(
     # placed in how much more each holds than they account for
     to_model: list[Upload] = []
     past: list[int] = []
+    # What went to addresses only a lookup names as the model's API
+    looked_up: Counter[tuple[str, str]] = Counter()
     for session, seen in captured:
         capture = seen.capture
         unnoted = session.name in noted
         tied = links_of(seen.links)
         found = [
-            upload_event(capture, upload, True, unnoted, tied)
+            upload_event(
+                capture, upload, True, unnoted, tied, by_lookup=seen.by_lookup(upload)
+            )
             for upload in wire.unaccounted(seen)
         ]
         for upload, more in wire.said_past(seen):
             placed = (more, len(wire.placed(upload)))
-            found.append(upload_event(capture, upload, True, links=tied, past=placed))
+            named = seen.by_lookup(upload)
+            found.append(
+                upload_event(
+                    capture, upload, True, links=tied, past=placed, by_lookup=named
+                )
+            )
             past.append(more)
         to_model += (upload for upload in seen.model if upload.sized)
+        for upload in seen.model:
+            named = seen.by_lookup(upload)
+            if named is not None and upload.sized:
+                looked_up[upload.key[1], named.name] += upload.sent
         found += [
             upload_event(capture, upload, False, links=tied)
             for upload in seen.others
@@ -485,7 +547,47 @@ def on_the_wire(
             name_processes(found, record)
         name_container(found, session.name, recorded.several)
         others += found
-    return _summary(requests, others, to_model, past), others
+    rows = _summary(requests, others, to_model, past)
+    return rows + _model_rows(requests, others, to_model, looked_up, places), others
+
+
+def _model_rows(
+    requests: list[Event],
+    others: list[Event],
+    to_model: list[Upload],
+    looked_up: Counter[tuple[str, str]],
+    places: ModelPlaces,
+) -> list[tuple[str, str]]:
+    """The row that says where the model's API was reached outside the
+    addresses Anthropic publishes, by a lookup alone (see Sent.by_lookup),
+    the most sent to first, and how much went there. Or, of a session
+    that says it asked the model or sent something somewhere, that it was
+    reached at no address known to be its: its requests are then not
+    seen on the wire, and the conversation may be among what was sent
+    elsewhere. None when neither is so."""
+    if looked_up:
+        named = [
+            f"{flat(address)} as {flat(name)} ({size(sent)})"
+            for (address, name), sent in looked_up.most_common(MOST_LOOKED_UP_SAID)
+        ]
+        more = len(looked_up) - MOST_LOOKED_UP_SAID
+        listed = ", ".join(named) + (f", and {more} more" if more > 0 else "")
+        said = (
+            "reached at addresses only a lookup names, not among those"
+            f" Anthropic publishes: {listed}"
+        )
+        return [(MODEL_ROW, said)]
+    sent = any(event.fields.get("upload") for event in others)
+    if to_model or not (requests or sent):
+        return []
+    hosts = ", ".join(sorted(map(flat, places.hosts)))
+    given = f" or {hosts}, of the base URL Claude Code was given" if hosts else ""
+    said = (
+        "reached at NO ADDRESS KNOWN to be its: none Anthropic publishes, nor"
+        f" one a lookup gave a name under {MODEL_DOMAIN}{given}. What went to"
+        " it is among what was sent elsewhere"
+    )
+    return [(MODEL_ROW, said)]
 
 
 def _summary(

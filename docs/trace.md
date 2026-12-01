@@ -805,9 +805,9 @@ own (`answers` 200,000, the model answers in many small ones), but for
 | `dns` | What Docker's resolver is asked and answers |
 | `direct` | What goes to port 53 anywhere else, with the start and end of a connection there that carries something, but for the packet of every gigabyte, which is in `tcp` |
 | `flows` | What is not TCP |
-| `uploads` | What is sent to the model's API |
-| `elsewhere` | What is sent over TCP anywhere else |
-| `answers` | What the model's API sends back |
+| `uploads` | What is sent to the addresses Anthropic publishes for the model's API |
+| `elsewhere` | What is sent over TCP anywhere else, the model's API at any other address among it (see [On the wire](#on-the-wire)) |
+| `answers` | What the model's API sends back, from the addresses Anthropic publishes |
 | `downloads` | A sample of what comes in from anywhere else, see [What comes in](#what-comes-in) |
 
 - A session that floods one part cannot fill the others: whatever it
@@ -1749,12 +1749,33 @@ sandbox  net      [n2] tcp/https api.anthropic.com (160.79.104.10):443  closed a
   `address`, `port` and `source_port` of its connection, when that was
   `opened`, and `model_api` for whether it went to the model's API, which
   is told by the address.
+- The model's API is at the addresses Anthropic publishes for it, and at
+  those a lookup gave a name under `anthropic.com` or the host of the
+  base URL the user gave Claude Code (`ANTHROPIC_BASE_URL`, and those of
+  Bedrock and Vertex, in the `env` of `~/.claude/settings.json` as it is
+  now: the launcher passes Claude Code none, and those of the settings a
+  session writes, the project's or the config the sandboxed sessions
+  share, are not taken, a session would name its own server there). An
+  address only a lookup names is so from that lookup on, and what went
+  there says so (`the model's API by a lookup alone`, `model_by_lookup`
+  in `--json`): a lookup is the session's to make, of any resolver it
+  reaches. The header names those addresses, and says when the model's
+  API was reached at no address known to be its, of a session that says
+  it asked the model or sent something anywhere: its requests are then
+  not looked for on the wire, and the conversation is among what was
+  sent elsewhere.
+
+  ```
+  # model api   reached at addresses only a lookup names, not among those Anthropic publishes: 10.9.8.7 as llm-gw.corp.example (12 MB)
+  # model api   reached at NO ADDRESS KNOWN to be its: none Anthropic publishes, nor one a lookup gave a name under anthropic.com. What went to it is among what was sent elsewhere
+  ```
 - Line mode and `--trace --follow` show an upload a second after its last
   packet.
 - Behind the egress filter (`CLAUDE_AIRLOCK_NET_FILTER=1`) every packet
   goes to the proxy. An upload then says what its connection asked the
   proxy for (`asked for api.anthropic.com:443`, `asked` in `--json`), and
-  one over a tunnel to the model's host counts as one to the model. For
+  one over a tunnel to the model's host, under `anthropic.com` or that of
+  the base URL the user gave Claude Code, counts as one to the model. For
   any other session a name is not taken for that: it can ask any proxy it
   reaches for any name. Nothing is shown for a session run with
   `CLAUDE_AIRLOCK_NET_LOG=0`.
@@ -1910,8 +1931,11 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
 - What was sent is summed by host: destinations that share an address
   or a name are one, whatever their ports, named by the one most was
   sent to (`and 9 more of the same host`). A host is named from 10 MB,
-  never the model's API. A line says all that went elsewhere than the
-  model's API from 10 MB, where the hosts named do not account for it: a
+  never the model's API at an address Anthropic publishes: what went to
+  one only a lookup names as that is said as it is (`, the model's API by
+  a lookup alone`, see [On the wire](#on-the-wire)). A line says all
+  that went elsewhere than the model's API from 10 MB, where the hosts
+  named do not account for it: a
   session can send it in parts, each too small to be said, to as many
   hosts as it likes. For a filtered session it is what the proxy's log
   says went to each host (`through the egress filter`), and a tunnel is

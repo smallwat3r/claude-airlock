@@ -40,7 +40,7 @@ from ..recording.capture import (
 )
 from ..recording.egress_log import logged_since
 from ..recording.health import Ended, Sample
-from ..recording.model_api import is_model_api
+from ..recording.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
 from ..recording.pcap import Capture, Connection, Marks, take_frames
 from ..recording.pcap_file import PcapReader
 from ..recording.processes import (
@@ -466,7 +466,8 @@ class CaptureTail:
     the destinations its project was noted to reach, for the ones that
     are new to be said, with filtered, whether the session is behind
     the egress filter, and with numbers, the count its connections are
-    numbered by when other captures are too, see links.py."""
+    numbered by when other captures are too, see links.py. With places,
+    where the model's API is besides Anthropic's own, see ModelPlaces."""
 
     def __init__(
         self,
@@ -475,8 +476,10 @@ class CaptureTail:
         known: frozenset[str] | None = None,
         filtered: bool = False,
         numbers: Iterator[int] | None = None,
+        places: ModelPlaces = ANTHROPIC_ONLY,
     ):
         self.sidecar = sidecar
+        self.places = places
         self.session = CaptureSidecar.session_of(sidecar)
         self._verbose = verbose
         # Where each part of the capture has been read to, and its reader
@@ -525,7 +528,9 @@ class CaptureTail:
             or seen.capture is not self.capture
             or seen.filtered != self.filtered
         ):
-            seen = self._seen = Sent(self.capture, self.filtered, self.links)
+            seen = self._seen = Sent(
+                self.capture, self.filtered, self.links, self.places
+            )
         return seen
 
     def poll(self) -> list[Event]:
@@ -696,7 +701,8 @@ class CaptureTail:
         }
         for connection in still:
             to_model = is_model_api(connection.address) or (
-                self.filtered and tunnel_to_model(connection.port, connection.asked)
+                self.filtered
+                and tunnel_to_model(connection.port, connection.asked, self.places)
             )
             if connection.inbound or to_model:
                 continue

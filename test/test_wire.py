@@ -16,11 +16,29 @@ from unittest import mock
 
 import pytest
 from harness import LauncherTest, prompts_at
-from packets import UNNAMED, answer, ipv4, ipv6, pcap_file, tcp, tcp_header, udp
+from packets import (
+    UNNAMED,
+    answer,
+    asked_for,
+    dns_response,
+    ipv4,
+    ipv6,
+    pcap_file,
+    tcp,
+    tcp_header,
+    udp,
+)
 
 from claude_airlock.budget import Budget
 from claude_airlock.events import Event, Kind
-from claude_airlock.recording import answers, api_calls, pcap, records, uploads
+from claude_airlock.recording import (
+    answers,
+    api_calls,
+    model_api,
+    pcap,
+    records,
+    uploads,
+)
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.recording.procwatch import Secrets
@@ -96,6 +114,29 @@ def request(asked: float, length: int, **more: object) -> Event:
     event = api_events.call_event({"answered": True, **said, **more})
     assert event is not None
     return event
+
+
+# Addresses outside those Anthropic publishes for its API
+ELSEWHERE, OTHER = "198.51.100.9", "198.51.100.7"
+
+
+def looked_up(when: float, name: str, address: str) -> Frames:
+    """A lookup Docker's resolver answered with an address: the query and
+    the answer, as a capture has them."""
+    said = dns_response(name, address)
+    query = asked_for(said)
+    assert query is not None
+    return [(when, query, False), (when, said, False)]
+
+
+def sent_to(address: str, when: float, length: int, sequence: int = 1) -> Frames:
+    """So much sent to an address in one go, as sent sends to the API."""
+    frames: Frames = []
+    for at in range(0, length, 10_000):
+        some = filled(min(10_000, length - at))
+        packet = tcp(address, 443, 0x18, some, sequence=sequence + at)
+        frames.append((when + len(frames) * 0.001, packet, True))
+    return frames
 
 
 class WireTest(LauncherTest):
@@ -1079,3 +1120,130 @@ class WireTest(LauncherTest):
         )
         (said,) = capture.answers.all
         assert wire.answer_event(capture, said).fields["opened"] == now - 300
+
+    def opened_at(self, when: float, address: str) -> Frames:
+        return [(when, tcp(address, 443), True), (when, answer(address, 443), False)]
+
+    def test_a_lookup_of_the_api_s_host_names_its_address_from_then_on(self):
+        now = self.now
+        main = [
+            *self.opened_at(now - 40, ELSEWHERE),
+            *looked_up(now - 31, "api.anthropic.com", ELSEWHERE),
+            *self.opened_at(now - 30, OTHER),
+        ]
+        before = sent_to(ELSEWHERE, now - 35, 20_000)
+        after = sent_to(ELSEWHERE, now - 20, 80_000, 20_001)
+        other = sent_to(OTHER, now - 19, 30_000)
+        capture = self.captured(main, [], [*before, *after, *other])
+        seen = wire.Sent(capture)
+        # Not what went there before a lookup named it so
+        (to_model,) = seen.model
+        assert (to_model.key[1], to_model.sent) == (ELSEWHERE, 80_000)
+        assert [upload.sent for upload in seen.others] == [20_000, 30_000]
+        assert seen.by_lookup(to_model) == model_api.Named(
+            now - 31, "api.anthropic.com"
+        )
+        asked = request(now - 20.1, 79_000)
+        wire.Wire().place(asked, seen)
+        assert asked.notes == ["wire: [n1.2] 80 kB"]
+        event = wire.upload_event(
+            capture, to_model, True, by_lookup=seen.by_lookup(to_model)
+        )
+        assert event.details[0].endswith(f"in 0.0s, {wire.BY_LOOKUP}")
+        assert event.fields["model_by_lookup"] == "api.anthropic.com"
+        # One of Anthropic's own is that whatever it is looked up as
+        assert model_api.ModelPlaces().looked_up(capture.dns.answered) == {
+            ELSEWHERE: model_api.Named(now - 31, "api.anthropic.com")
+        }
+
+    def test_the_trace_says_where_a_lookup_alone_names_the_model_s_api(self):
+        now = self.now
+        main = [
+            *looked_up(now - 31, "api.anthropic.com", ELSEWHERE),
+            *self.opened_at(now - 30, ELSEWHERE),
+        ]
+        upload = [
+            (
+                now - 20 + at * 0.1,
+                tcp(ELSEWHERE, 443, 0x18, filled(10_000), sequence=1 + at * 4_000_000),
+                True,
+            )
+            for at in range(4)
+        ]
+        self.traced(main, (), upload)
+        self.note(now - 20.1, 12_000_000)
+        self.write_transcript("0a", prompts_at(now - 40, now + 40))
+        stdout = self.launch("--trace").stdout
+        for expected in (
+            "# requests    1 seen on the wire\n",
+            "# uploads     1 to the model's API, 12 MB sent\n",
+            (
+                "# model api   reached at addresses only a lookup names, not among"
+                f" those Anthropic publishes: {ELSEWHERE} as api.anthropic.com (12 MB)\n"
+            ),
+        ):
+            assert expected in stdout, stdout
+        assert "elsewhere" not in stdout
+        said = digest._session_digest(
+            self.host, CONTAINER, now - 60, Secrets(), Budget(60.0, most_bytes=1 << 30)
+        )
+        assert (
+            f"sent 12 MB to tcp/https api.anthropic.com ({ELSEWHERE}):443,"
+            f" {wire.BY_LOOKUP}"
+        ) in said
+
+    def test_where_no_address_is_known_to_be_the_model_s_it_is_said(self):
+        now = self.now
+        self.traced(
+            self.opened_at(now - 30, ELSEWHERE),
+            (),
+            sent_to(ELSEWHERE, now - 20, 80_000),
+        )
+        self.note(now - 20.1, 79_000)
+        self.write_transcript("0a", prompts_at(now - 40, now + 40))
+        stdout = self.launch("--trace").stdout
+        said = (
+            "# model api   reached at NO ADDRESS KNOWN to be its: none Anthropic"
+            " publishes, nor one a lookup gave a name under anthropic.com. What"
+            " went to it is among what was sent elsewhere\n"
+        )
+        assert said in stdout, stdout
+        assert "# uploads     1 elsewhere, 80 kB sent\n" in stdout
+
+    def test_the_base_url_the_user_gave_claude_code_names_the_model_s_host(self):
+        now = self.now
+        settings = {"env": {"ANTHROPIC_BASE_URL": "https://LLM-gw.corp.test:8443/v1"}}
+        claude = Path(self.host.claude_dir)
+        claude.mkdir(parents=True, exist_ok=True)
+        (claude / "settings.json").write_text(json.dumps(settings))
+        places = model_api.ModelPlaces.of(self.host)
+        assert places.hosts == {"llm-gw.corp.test"}
+        main = [
+            *looked_up(now - 31, "llm-gw.corp.test", ELSEWHERE),
+            *self.opened_at(now - 30, ELSEWHERE),
+        ]
+        capture = self.captured(main, [], sent_to(ELSEWHERE, now - 20, 80_000))
+        assert [upload.sent for upload in wire.Sent(capture, places=places).model] == [
+            80_000
+        ]
+        assert wire.Sent(capture).model == []
+        # Behind the filter by what the proxy was asked for, which looks it up
+        main, frames = self.tunnelled(now, "llm-gw.corp.test")
+        capture = self.captured(main, None, [main[2], *frames])
+        seen = wire.Sent(capture, filtered=True, places=places)
+        # What asked the proxy is of the tunnel too
+        assert [upload.sent for upload in seen.model][1:] == [80_000]
+        assert wire.Sent(capture, filtered=True).model == []
+        # Not one of the settings a session writes, which would name its
+        # own server as the model's
+        project = Path(self.host.project_dir, ".claude")
+        project.mkdir(parents=True, exist_ok=True)
+        (project / "settings.json").write_text(json.dumps(settings))
+        (claude / "settings.json").write_text("{}")
+        assert model_api.ModelPlaces.of(self.host).hosts == frozenset()
+        for odd in (
+            {"env": "x"},
+            {"env": {"ANTHROPIC_BASE_URL": 3}},
+            {"env": {"ANTHROPIC_BASE_URL": "http://[::1"}},
+        ):
+            assert model_api.base_hosts(odd["env"]) == frozenset()

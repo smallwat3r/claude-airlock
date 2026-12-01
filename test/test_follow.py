@@ -48,6 +48,7 @@ from claude_airlock.recording import (
     recorder,
     records,
 )
+from claude_airlock.recording.model_api import ModelPlaces
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.report import follow, net_events, noted, stream, tails, transcript
 from claude_airlock.report.layout import Layout
@@ -1385,6 +1386,28 @@ class CaptureTailTest:
         assert "asked for big.test:443  still open after" in event.details[0]
         assert event.fields["asked"] == "big.test:443"
 
+    def test_a_tunnel_to_the_users_own_model_host_has_no_line_of_how_far_it_got(
+        self,
+    ):
+        proxy, step, gateway = "172.20.0.2", tails.PROGRESS_STEP, "llm-gw.corp.test"
+        asked = f"CONNECT {gateway}:443 HTTP/1.1\r\n\r\n".encode()
+        packets = [
+            (10.0, tcp(proxy, 3128, sequence=100), True),
+            (10.0, answer(proxy, 3128, sequence=500, acknowledged=101), False),
+            (10.1, tcp(proxy, 3128, 0x18, asked, sequence=101), True),
+            (20.0, tcp(proxy, 3128, 0x10, b"x" * 1000, 101 + 2 * step), True),
+        ]
+        ours = self.tail(filtered=True, places=ModelPlaces(frozenset({gateway})))
+        ours.capture = read_parts(packets)
+        anyones = self.tail(filtered=True)
+        anyones.capture = read_parts(packets)
+        # The host of a base URL the user gave Claude Code is the model's,
+        # each thing sent there has a line of its own
+        assert ours._still_open() == []
+        # Anyone else's is a connection like any other
+        (event,) = anyones._still_open()
+        assert f"asked for {gateway}:443  still open after" in event.details[0]
+
     def test_what_a_watcher_said_is_taken_once_and_a_line_once_it_is_whole(
         self, tmp_path: Path
     ):
@@ -1410,7 +1433,7 @@ class CaptureTailTest:
         assert tail.newly_hushed()
 
     def test_what_is_known_of_a_session_is_asked_again_as_it_comes_up(self):
-        host = mock.Mock(project_dir="/proj")
+        host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
         known = [frozenset({"tcp good.test 443"}), frozenset({"tcp new.test 443"})]
@@ -1441,7 +1464,7 @@ class CaptureTailTest:
             assert later._known == known[1]
 
     def test_a_capture_that_ended_is_let_go_of_after_a_last_look(self, tmp_path: Path):
-        host = mock.Mock(project_dir="/proj")
+        host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")
         host.state.captures_dir = str(tmp_path)
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
@@ -1508,7 +1531,7 @@ class CaptureTailTest:
         assert [event.kind for _, event in ended.events] == [Kind.NET]
 
     def test_the_last_look_says_what_the_copy_is_missing(self, tmp_path: Path):
-        host = mock.Mock(project_dir="/proj")
+        host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")
         host.state.captures_dir = str(tmp_path)
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
@@ -1589,7 +1612,7 @@ class CaptureTailTest:
         assert told.of(items, lambda item: over[item]) == []
 
     def test_a_capture_whose_copy_does_not_come_is_let_go_of_all_the_same(self):
-        host = mock.Mock(project_dir="/proj")
+        host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
         with (
@@ -1614,7 +1637,7 @@ class CaptureTailTest:
         assert "the capture of claude-proj ended" in said
 
     def test_a_capture_noted_lost_is_said_to_be_without_waiting_for_its_copy(self):
-        host = mock.Mock(project_dir="/proj")
+        host = mock.Mock(project_dir="/proj", claude_dir="/proj/.claude")
         follower = follow.Follower(host, verbose=False)
         sidecar = [("claude-proj.capture", 5.0)]
 

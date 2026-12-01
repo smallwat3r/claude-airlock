@@ -44,7 +44,7 @@ from ..projects import (
     subagents_unread,
 )
 from ..recording.connection import Connection
-from ..recording.model_api import is_model_api, is_model_host
+from ..recording.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
 from ..recording.pcap import Capture
 from ..recording.processes import ProcessRecord
 from ..recording.procwatch import Secrets
@@ -74,12 +74,14 @@ from .planted import FLAG, read_said
 from .recorded import Recorded, Traced
 from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
 from .summary import planted_reads
-from .wire import on_the_wire
+from .wire import BY_LOOKUP, on_the_wire
 
 # To one destination in one session, from this many bytes on it is said.
 # Not to the model's API, where the conversation goes again with every
 # step (see model_api.py): a session that reaches the model another way
-# has that way said as a large upload, which it is.
+# has that way said as a large upload, which it is, or as one to the
+# model's API by a lookup alone, where a lookup alone names its address
+# as that.
 LARGE_UPLOAD = 10_000_000
 # Of one kind of thing, how many are said
 MOST_SAID = 8
@@ -288,32 +290,43 @@ class _Hosts:
         )
 
 
-def _sent_lines(hosts: _Hosts, through: str = "") -> list[str]:
+def _sent_lines(hosts: _Hosts, through: str = "", alone: bool = False) -> list[str]:
     """What was sent where a lot was, by host (see _Hosts), and a line
     for all that was sent elsewhere than the model's API when that is a
     lot and more than those say: a session can send it in parts each too
-    small to be said, to as many hosts as it likes."""
+    small to be said, to as many hosts as it likes. Alone, of what went
+    to the model's API by a lookup alone, which is said as that."""
     lines, said = hosts.lines(through)
     total = hosts.total()
     if total >= LARGE_UPLOAD and total > said:
+        elsewhere = "" if alone else ", elsewhere than the model's API"
         lines.append(
             f"sent {size(total)} in all to {len(hosts)} destinations"
-            f"{through}, elsewhere than the model's API"
+            f"{through}{elsewhere}"
         )
     return lines
 
 
-def _uploads(capture: Capture, filtered: bool) -> list[str]:
+def _uploads(
+    capture: Capture, filtered: bool, places: ModelPlaces = ANTHROPIC_ONLY
+) -> list[str]:
     """The hosts a lot was sent to, the most first, and all that was sent,
-    see _sent_lines. Not to the model's API, and of a filtered session
-    not to the proxy, which everything goes through: what went where
-    behind it is not told apart here, see _denied_lines."""
+    see _sent_lines. Not to the addresses Anthropic publishes for the
+    model's API, and of a filtered session not to the proxy, which
+    everything goes through: what went where behind it is not told apart
+    here, see _denied_lines. What went to an address a lookup alone names
+    as the model's API (see ModelPlaces) is said apart, as that: a
+    session can have a lookup name any address so."""
     hosts = _Hosts()
+    looked_up = {} if filtered else places.looked_up(capture.dns.answered)
+    by_lookup = _Hosts()
     for connection in capture.connections:
         behind_proxy = filtered and connection.port == EGRESS_PORT
         if not behind_proxy and not is_model_api(connection.address):
             address, port, when = connection.address, connection.port, connection.when
-            hosts.add(
+            named = looked_up.get(address)
+            sent_to = by_lookup if named and named.since <= when else hosts
+            sent_to.add(
                 reached(capture, address, port, "tcp", when),
                 address,
                 capture.name_of(address, when),
@@ -327,7 +340,7 @@ def _uploads(capture: Capture, filtered: bool) -> list[str]:
                 capture.name_of(flow.address, flow.when),
                 flow.sent,
             )
-    return _sent_lines(hosts)
+    return _sent_lines(hosts) + _sent_lines(by_lookup, f", {BY_LOOKUP}", alone=True)
 
 
 def _last_reached(noted: object) -> float:
@@ -415,11 +428,14 @@ def _record_lines(record: ProcessRecord, session: TracedSession) -> list[str]:
     return lines
 
 
-def _capture_lines(kept: Traced, capture: Capture, filtered: bool) -> list[str]:
+def _capture_lines(
+    kept: Traced, capture: Capture, filtered: bool, places: ModelPlaces
+) -> list[str]:
     """What the capture of a session's container gives, but for where it
     went: what it sent a lot to, who connected to it, the connections and
-    lookups that stand out, and what of it the capture does not hold."""
-    lines = _uploads(capture, filtered)
+    lookups that stand out, and what of it the capture does not hold.
+    With where the model's API is, see _uploads."""
+    lines = _uploads(capture, filtered, places)
     # Each once, however often they connected
     made = dict.fromkeys(reached_from(capture, made) for made in capture.inbound)
     lines += _headed("connected to from outside the session:", list(made))
@@ -456,6 +472,7 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     lines: list[str] = []
     found: dict[str, Reach] = {}
     filtered = bool(recorded.filtered)
+    places = ModelPlaces.of(host)
     for kept in recorded.traced:
         session = kept.session
         if kept.processes:
@@ -468,7 +485,7 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
                 if had is not reach:
                     had.flagged |= reach.flagged
                     had.sent += reach.sent
-            lines += _capture_lines(kept, kept.capture, filtered)
+            lines += _capture_lines(kept, kept.capture, filtered, places)
         elif session.capture:
             lines.append(UNREAD_RECORD.format("its capture"))
     return [*_new_lines(host, found if recorded.captured else None), *lines]
@@ -511,8 +528,9 @@ def _denied_lines(recorded: Recorded) -> list[str]:
     # of a session whose every connection is to the proxy. By the host it
     # asked for, the proxy is what looked up its address
     hosts = _Hosts()
+    places = ModelPlaces.of(recorded.host)
     for request in made:
-        if not request.denied and request.sent and not is_model_host(request.host):
+        if not request.denied and request.sent and not places.host(request.host):
             shown = flat(f"{request.host}:{request.port}")
             hosts.add(shown, None, request.host, request.sent)
     return [

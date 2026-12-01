@@ -73,6 +73,7 @@ from ..projects import (
 )
 from ..recording.capture import CaptureSidecar, parts_cut_short
 from ..recording.host_health import running_health
+from ..recording.model_api import ModelPlaces
 from ..recording.pcap import FIRST_PART
 from ..recording.processes import (
     ProcessRecord,
@@ -804,7 +805,11 @@ class NetworkFollower:
             if (sidecar, started) not in self._captures:
                 self._known = known_destinations(self._host)
                 tail = CaptureTail(
-                    sidecar, self._verbose, self._known, numbers=self._numbers
+                    sidecar,
+                    self._verbose,
+                    self._known,
+                    numbers=self._numbers,
+                    places=ModelPlaces.of(self._host),
                 )
                 self._captures[(sidecar, started)] = tail
                 # No call from before it was started runs in it
