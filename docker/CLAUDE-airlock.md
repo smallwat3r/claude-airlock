@@ -56,14 +56,10 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   that host and port for this session, or were not there to answer. Say
   which host, which port and why you need it, do not look for another way
   to it.
-- CLAUDE_AIRLOCK_NET_LOG and CLAUDE_AIRLOCK_PROC_LOG (on unless 0) record
-  for the user's review every connection, UDP send, ping and name lookup,
-  and the processes that run. They block nothing. The root-owned python3
-  process is that recorder, not yours to stop.
-- CLAUDE_AIRLOCK_API_LOG (off unless 1). On, Claude Code writes every
-  request it sends to the model and each answer to ~/.local/state/api-log,
-  and the launcher takes them from there for the user's review: the files
-  go as they are taken, not a bug. Leave the directory alone.
+- CLAUDE_AIRLOCK_NET_LOG and CLAUDE_AIRLOCK_PROC_LOG record for the user
+  and block nothing: the root-owned python3 process is not yours to stop.
+- CLAUDE_AIRLOCK_API_LOG: leave ~/.local/state/api-log alone, its files
+  going is the launcher taking them.
 - CLAUDE_AIRLOCK_SHARED_HISTORY (off unless 1). Off, what Claude Code
   remembers of other projects is not here: their directories under
   ~/.claude/projects are empty and read-only, and the prompt history, paste
@@ -98,9 +94,8 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   output-styles, workflows, routines and dev-mods of ~/.claude are
   read-only ("Read-only file system"), ask the user to change them on the
   host.
-- CLAUDE_AIRLOCK_CACHE (on unless 0). On, ~/.cache persists between
-  sessions of this project. Off, it is a tmpfs of at most 2g that large
-  downloads can fill.
+- CLAUDE_AIRLOCK_CACHE (on unless 0). Off, ~/.cache is a tmpfs of 2g at
+  most that large downloads can fill.
 - CLAUDE_AIRLOCK_MEMORY and CLAUDE_AIRLOCK_PIDS, the memory and process
   limits. Exit code 137 without a reason of its own is the first,
   "Resource temporarily unavailable" or a failed fork the second. Say
