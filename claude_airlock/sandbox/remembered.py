@@ -21,7 +21,13 @@ turned to its use since, for later launches to go by:
   directory is the same whichever project's session had it, the latest
   MOST_REMEMBERED of them.
 
-None that is gone."""
+None that is gone.
+
+A record that cannot be read is set aside, and no launch starts while one
+is: what it kept would not be gone by, and a session could have had a
+directory it wrote, or a file hidden for a link it removed, forgotten
+that way. The user puts it back once it is mended, or removes it to start
+anew."""
 
 from __future__ import annotations
 
@@ -38,7 +44,7 @@ from ..files import GONE
 from ..notice import warn
 from ..paths import is_within, nearest, overlap
 from ..settings import Host
-from ..state import REMEMBERED_BYTES, Unread
+from ..state import REMEMBERED_BYTES, SET_ASIDE, Document, Unread
 
 # Of the directories written, as many as are kept, and of the files hidden
 # through a link, as many in each directory searched: as REMEMBERED_BYTES
@@ -210,22 +216,20 @@ class Remembered:
     written: tuple[WrittenDir, ...] = ()
 
     @classmethod
-    def load(cls, host: Host, *, set_aside: bool = False) -> Remembered:
-        """What is kept, nothing when nothing is. Said when it cannot be
-        read: what it would have kept hidden or refused is not, then.
-        With set_aside, by what is about to write it anew under its
-        lock, such a record is set aside first, see Document.set_aside,
-        and where it is kept said."""
+    def load(cls, host: Host) -> Remembered:
+        """What is kept, nothing when nothing is. Fatal while a record
+        that could not be read is set aside, see _refuse_set_aside, and
+        for one that cannot be read now, which is set aside first, see
+        Document.set_aside: what it would have kept hidden or refused
+        would not be, a session's doing for the next one to have."""
         record = host.state.remembered
+        _refuse_set_aside(record)
         said = record.read()
         if isinstance(said, Unread):
-            aside = record.set_aside() if set_aside else ""
-            warn(
-                f"{flat(record.path)} cannot be read ({said.why}), what earlier"
-                " launches left in it is not gone by, and it is written anew"
-                + (f": it is kept as {flat(aside)}" if aside else "")
-            )
-            return cls()
+            # By this launcher, or another that was first to
+            record.set_aside()
+            _refuse_set_aside(record, said.why)
+            raise _unread(record, f"cannot be read ({said.why})")
         if said is None:
             return cls()
         return cls(
@@ -279,13 +283,63 @@ def remember(
     directories a session is given to write now, each with where it leads
     now (see WrittenDir). Under a lock, other launchers add to it too.
     Fatal past MOST_REMEMBERED files in a directory, see
-    _refuse_past_most_remembered."""
+    _refuse_past_most_remembered, and for a record that cannot be read,
+    see Remembered.load: written anew, it would hold none of what it
+    kept."""
     given = [WrittenDir.given(path) for path in written]
     with host.state.remembered.locked():
-        before = Remembered.load(host, set_aside=True)
+        before = Remembered.load(host)
         kept = before.adding(hidden_through_links, given, searched)
         _refuse_past_most_remembered(before, kept, host)
         kept.save(host)
+
+
+def _set_aside(record: Document) -> list[str]:
+    """The records that could not be read, set aside next to it, see
+    Document.set_aside, the oldest first. Fatal when that cannot be told:
+    none would be taken for none."""
+    directory, name = os.path.split(record.path)
+    try:
+        names = os.listdir(directory)
+    except OSError as problem:
+        if problem.errno in GONE:
+            return []
+        could_not = f"cannot be told to be set aside or not ({problem.strerror})"
+        raise _unread(record, could_not) from None
+    return [
+        os.path.join(directory, each)
+        for each in sorted(names)
+        if each.startswith(name + SET_ASIDE)
+    ]
+
+
+def _refuse_set_aside(record: Document, why: str = "") -> None:
+    """Fatal while a record that could not be read is set aside, named,
+    with why it could not be when that is known."""
+    aside = _set_aside(record)
+    if aside:
+        could_not = f"could not be read ({why})" if why else "could not be read"
+        raise _unread(record, could_not, *aside)
+
+
+def _unread(record: Document, why: str, *aside: str) -> Fatal:
+    """What is said of a record that is not gone by (why), and where it
+    is set aside (aside), when it is: what earlier launches found a
+    session could write and the files they hid through a link would not
+    be, without it, which a session can have made it for."""
+    if aside:
+        where = ", ".join(flat(each) for each in aside)
+        put_right = (
+            f"is set aside as {where}. Put it back as {flat(record.path)} once"
+            " it is mended, or remove it to start anew,"
+        )
+    else:
+        put_right = "is not gone by. Mend it, or remove it to start anew,"
+    return Fatal(
+        f"{flat(record.path)} {why}, and {put_right} for a session to start:"
+        " what earlier launches found a session could write, and the files"
+        " they hid through a link, would be forgotten without it"
+    )
 
 
 def _refuse_past_most_remembered(

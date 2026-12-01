@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from unittest import mock
 
 import pytest
@@ -207,18 +208,60 @@ class RememberedTest(LauncherTest):
         kept = Remembered.load(self.host).hidden_through_links
         assert kept == {project: (secrets,)}
 
-    def test_a_record_that_cannot_be_read_is_said(
+    def test_a_record_that_cannot_be_read_ends_each_launch_until_put_right(
         self, capsys: pytest.CaptureFixture[str]
     ):
+        # Started anew, it would forget the directories a session wrote
+        # and the files hidden for a link it removed
         self.state.mkdir(parents=True)
         record = self.state / "remembered.json"
         record.write_text("{")
-        assert Remembered.load(self.host) == Remembered()
-        assert f"{record} cannot be read" in capsys.readouterr().err
-        # And what is in it that is no absolute path is passed over
-        record.write_text(json.dumps({"written": ["rel", 3, "/abs"]}))
+        with pytest.raises(Fatal) as ended:
+            Remembered.load(self.host)
+        (aside,) = self.state.glob("remembered.json.unreadable-*")
+        assert not record.exists()
+        said = str(ended.value)
+        assert f"{record} could not be read (it holds no JSON object)" in said
+        put_right = (
+            f"set aside as {aside}. Put it back as {record} once it is mended,"
+            " or remove it to start anew, for a session to start"
+        )
+        assert put_right in said
+        # Nor is a launch started, nor the record written anew, while it is
+        # set aside, whatever else is there
+        record.write_text("{}")
+        for again in (
+            lambda: Remembered.load(self.host),
+            lambda: remember(self.host, written=[str(self.project)]),
+        ):
+            with pytest.raises(Fatal, match=re.escape(put_right)):
+                again()
+        assert record.read_text() == "{}"
+        # Put back mended, it is gone by, and what in it is no absolute
+        # path passed over
+        aside.write_text(json.dumps({"written": ["rel", 3, "/abs"]}))
+        aside.rename(record)
         assert Remembered.load(self.host).written == (WrittenDir("/abs"),)
-        # Nothing is said of none at all
-        record.unlink()
+        # Removed, the next starts anew
+        record.write_text("[]")
+        with pytest.raises(Fatal, match="it holds no JSON object"):
+            Remembered.load(self.host)
+        for each in self.state.glob("remembered.json.unreadable-*"):
+            each.unlink()
         assert Remembered.load(self.host) == Remembered()
         assert capsys.readouterr().err == ""
+
+    def test_a_launch_ends_while_the_record_is_set_aside(self):
+        # The directory a session wrote at the first launch is forgotten
+        # with the record, the link it left there would pass
+        outside = self.home / "documents"
+        outside.mkdir()
+        ref = self.home / "ref"
+        assert self.launch("--add-dir", str(ref)).status == 0
+        (self.state / "remembered.json").write_text('{"written": [')
+        (ref / "more").symlink_to(outside)
+        for _ in range(2):
+            (self.work / "log").unlink(missing_ok=True)
+            result = self.launch("--add-dir-ro", str(ref / "more"))
+            self.assert_refused(result, "remembered.json could not be read")
+            assert "Put it back as" in result.stderr
