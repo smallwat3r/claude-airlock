@@ -20,6 +20,7 @@ from claude_airlock.events import Kind, Wrong
 from claude_airlock.recording import host_health, processes, procwatch, secrets
 from claude_airlock.recording.procwatch import linked, watcher
 from claude_airlock.report import net_events
+from claude_airlock.sandbox.hidden import SHADOWED_NAMES, names_secrets
 
 HOME = "/home/sandbox"
 
@@ -116,6 +117,20 @@ class SecretsTest:
         assert rules.of(f"{HOME}/lib/.env") is None
         assert rules.of(f"{HOME}/.env") is None
 
+    def test_what_editors_leave_of_a_file_of_secrets_is_one(self):
+        # dotenv's for an environment, copies, and what Emacs and Vim leave
+        # next to a file with its content
+        for name in (
+            *(".env-production", ".env_local", ".envrc.local", ".netrc.bak"),
+            *(".env~", ".env.~1~", "#.env#", "#.env.local#", ".env.swp"),
+            *(".envrc~", "#.envrc#", ".netrc~", "#.netrc#", ".netrc.swp"),
+            *(".pypirc~", "#.pypirc#", ".pypirc.~2~"),
+        ):
+            assert names_secrets(name, SHADOWED_NAMES), name
+        # Nor what only starts as one, nor a template
+        for name in (".environment", ".envoy", ".netrcx", "env~", ".env.example"):
+            assert not names_secrets(name, SHADOWED_NAMES), name
+
     def test_the_names_hidden_from_a_session_are_files_of_secrets(self):
         rules = session_secrets(shadow=("*.pem",))
         assert rules.of("/home/me/proj/certs/server.pem") == "hidden"
@@ -179,6 +194,9 @@ class SecretsTest:
             f"{HOME}/.ssh/id_rsa",
             "/x/.envrc",
             "/x/.env.production",
+            "/x/#.env#",
+            "/x/.netrc~",
+            "/x/.pypirc.swp",
         ):
             assert any(marker in path.encode() for marker in markers), path
         # A pattern any name can match, or with a class, has none
@@ -244,6 +262,15 @@ class HiddenTest(LauncherTest):
             assert f"--volume=/dev/null:{sub / name}:ro" in flags
         # A template in any case stays one
         assert not [flag for flag in flags if ".ENV.EXAMPLE" in flag]
+
+    def test_what_an_editor_leaves_of_a_file_of_secrets_reads_as_empty(self):
+        # Emacs's backup and auto-save of an edited .env, Vim's swap file
+        left = (".env~", "#.env#", ".netrc.swp", ".env-production", ".envrc.local")
+        for name in left:
+            (self.project / name).write_text("TOKEN=1\n")
+        flags = self.launch().flags
+        for name in left:
+            assert f"--volume=/dev/null:{self.project / name}:ro" in flags
 
 
 class OpenedOnceTest:

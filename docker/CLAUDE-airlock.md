@@ -123,7 +123,9 @@ their shell, or in ~/.config/claude-airlock/config for every session).
 - MCP servers the user set up on the host for every project are not here.
   Ask the user before adding one with `claude mcp add`.
 - CLAUDE_AIRLOCK_SHADOW (not listed in the environment). Files named .env,
-  .env.*, .envrc, .netrc and .pypirc, in any case, and those this setting
+  .envrc, .netrc and .pypirc, with their variants and copies (.env.local,
+  .env-production, .envrc.local, .netrc.bak) and what editors leave of
+  them (.env~, #.env#, .env.swp), in any case, and those this setting
   adds, read as empty: the secrets stay on the host. Not a bug, do not
   recreate or fill them, ask the user for a value you need. Where the
   filesystem folds case (CLAUDE_AIRLOCK_CASE_FOLDING, not listed either),

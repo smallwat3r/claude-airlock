@@ -22,7 +22,20 @@ from ..paths import is_within, resolved_within
 from ..recording.procwatch.rules import folded, matched
 from ..settings import Host, Settings
 
-SHADOWED_NAMES = (".env", ".env.*", ".envrc", ".netrc", ".pypirc")
+# The files of secrets, by their names: dotenv's, with those it is given
+# for an environment (.env.local, .env-production, .env_local), direnv's
+# (.envrc, .envrc.local), and the logins of netrc and of uploads to PyPI.
+# Each with what an editor leaves next to it with its content: a copy
+# (.netrc.bak, Vim's swap file .netrc.swp, Emacs's numbered backup
+# .netrc.~1~), Emacs's backup (.netrc~) and what it saves as it goes
+# (#.netrc#). No class of letters ([ab]): it leaves the watcher no marker
+# to pass over the rest by, see Secrets.markers of procwatch
+SHADOWED_NAMES = (
+    *(".env", ".env.*", ".env-*", ".env_*", ".env~", "#.env*#"),
+    *(".envrc", ".envrc.*", ".envrc~"),
+    *(".netrc", ".netrc.*", ".netrc~", "#.netrc*#"),
+    *(".pypirc", ".pypirc.*", ".pypirc~", "#.pypirc*#"),
+)
 
 SHADOW_EXEMPT = (".env.example", ".env.sample", ".env.template")
 # As a name is held against them, see names_secrets
@@ -342,8 +355,9 @@ def hidden_files(
     """What to shadow in the directories a session is given (roots, see
     mounted_dirs of mounts.py): .env files (and direnv's .envrc, which
     commonly exports secrets, plus .netrc and .pypirc, which hold nothing
-    but credentials), so they are never visible inside the container, by
-    their names in any case, see names_secrets. Template
+    but credentials), and what editors leave of them, see SHADOWED_NAMES,
+    so they are never visible inside the container, by their names in
+    any case, see names_secrets. Template
     files (.env.example and friends) stay readable, they exist to be read
     and hold no secrets. Regular files only: a .env directory (some
     virtualenvs) cannot take a /dev/null bind mount and would abort the

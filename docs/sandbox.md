@@ -197,8 +197,13 @@ What a session is given and what it is kept from.
   the path is named from, `~/kit` as a link into the shared directory
   too. Name the path it leads to instead. A path both protected and
   hidden is hidden.
-- **Secrets.** `.env`, `.env.*`, `.envrc`, `.netrc` and `.pypirc` files
-  read as empty. Templates such as `.env.example` stay readable.
+- **Secrets.** `.env`, `.envrc`, `.netrc` and `.pypirc` files read as
+  empty, with the names they take for an environment or as a copy
+  (`.env.local`, `.env-production`, `.env_local`, `.envrc.local`,
+  `.netrc.bak`), and what editors leave next to them with the same
+  content: the backups and auto-saves of Emacs (`.env~`, `.env.~1~`,
+  `#.env#`) and the swap files of Vim (`.env.swp`). Templates such as
+  `.env.example` stay readable.
   `CLAUDE_AIRLOCK_SHADOW` hides more, by file name globs (`*.pem:.npmrc`).
   Names match in any case, and an accented letter composed or not, as
   macOS takes them for one: `.ENV` and `.Env.local` read as empty too,
