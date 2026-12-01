@@ -4,6 +4,7 @@ transcript, its capture and the egress proxy's log as they grow."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -2025,8 +2026,9 @@ class TranscriptTailTest:
         assert len(follower.transcripts.tails) == 3
         assert later.notes == [
             (
-                "transcripts NOT ALL FOLLOWED: more than 3 were written to, what"
-                " the sessions of the others do is not shown"
+                "transcripts NOT ALL FOLLOWED: more than 3 were written to within"
+                " 15 minutes, what the sessions of the others do is not shown"
+                " until fewer are"
             )
         ]
         # Nor more of their subagents, all of them together
@@ -2043,8 +2045,181 @@ class TranscriptTailTest:
         assert agents.notes == [
             (
                 "subagents   NOT ALL FOLLOWED: more than 2 of the sessions"
-                " followed, what the subagents of the others do is not shown"
+                " followed were written to within 15 minutes, what the subagents"
+                " of the others do is not shown until fewer are"
             )
+        ]
+
+    def host(self) -> mock.Mock:
+        """A host that is a mock, its copies of transcripts where none are."""
+        host = mock.Mock(project_dir="/proj")
+        host.state.transcript_copies_dir = str(self.copies)
+        return host
+
+    @contextlib.contextmanager
+    def looked_at(
+        self, listed: list[Path], clock: list[float], **patched: Any
+    ) -> Iterator[None]:
+        """The transcripts listed as those of the project, the clock of
+        following what clock holds, and what else patched names patched in
+        follow.py."""
+        with contextlib.ExitStack() as stack:
+            for name, value in {
+                "transcript_files": lambda _host: listed,
+                "project_root": lambda *_: "/proj",
+                **patched,
+            }.items():
+                stack.enter_context(mock.patch.object(follow, name, value))
+            for module in (follow, tails):
+                stack.enter_context(
+                    mock.patch.object(module.time, "monotonic", lambda: clock[0])
+                )
+            stack.enter_context(
+                mock.patch.object(follow.NewlyNoted, "poll", return_value=[])
+            )
+            yield
+
+    def test_a_quiet_transcript_is_let_go_of_and_taken_up_where_it_was(self):
+        # A follow of days is not to read every transcript written to
+        # since it began, at every look: one that is quiet is no longer
+        # read, and is taken up again as it was once it grows, its calls
+        # known and numbered on
+        other = self.file.with_name("0b.jsonl")
+        other.touch()
+        os.utime(other, (1, 1))
+        clock = [1000.0]
+        follower = follow.Follower(self.host(), verbose=False)
+        follower.network._docker = False
+        with (
+            self.looked_at([self.file, other], clock, subagent_files=lambda _: []),
+            mock.patch.object(files, "open_plain", wraps=files.open_plain) as opened,
+        ):
+            follower.poll()
+            add(other, call("t1", "Bash", command="make"))
+            rounds = [follower.poll() for _ in range(follow.LOOK_EVERY)]
+            assert [event.link for _, event in rounds[-1].events] == ["1"]
+            clock[0] += follow.QUIET
+            for _ in range(follow.LOOK_EVERY):
+                follower.poll()
+            assert follower.transcripts.tails == {}
+            opened.reset_mock()
+            for _ in range(follow.LOOK_EVERY - 1):
+                follower.poll()
+            assert opened.call_count == 0
+            add(
+                other, result("t1", "ok", 3), call("t2", "Bash", 4, command="make test")
+            )
+            # The next look finds it grown
+            found = follower.poll()
+        shown = [(event.link, event.details[0]) for _, event in found.events]
+        assert shown == [
+            ("1", "result: ok, 2.0s, 1 line out"),
+            ("2", "$ make test"),
+        ]
+
+    def test_the_transcript_followed_alone_is_never_let_go_of(self):
+        # A chat's: claude may say nothing for hours
+        clock = [1000.0]
+        follower = follow.Follower(self.host(), False, only=self.file)
+        follower.network._docker = False
+        with self.looked_at([self.file], clock, subagent_files=lambda _: []):
+            follower.poll()
+            clock[0] += 2 * follow.QUIET
+            for _ in range(follow.LOOK_EVERY + 1):
+                follower.poll()
+        assert list(follower.transcripts.tails) == [self.file]
+
+    def test_sessions_past_those_followed_are_followed_once_others_are_quiet(self):
+        # A busy project has more sessions in a day than are followed: one
+        # past the bound is followed, from where it was, once others have
+        # been quiet, and that it is not is said while that lasts
+        busy, waiting = (self.file.with_name(f"{name}.jsonl") for name in ("0b", "0c"))
+        for path in (busy, waiting):
+            path.touch()
+            os.utime(path, (1, 1))
+        clock = [1000.0]
+        follower = follow.Follower(self.host(), verbose=False)
+        follower.network._docker = False
+        listed = [self.file, busy, waiting]
+        notes: list[str] = []
+        shown: list[str] = []
+
+        def looked(written: tuple[Path, ...], later: float) -> None:
+            for path in written:
+                add(path, prompt(f"in {path.stem}"))
+            clock[0] += later
+            for _ in range(follow.LOOK_EVERY):
+                found = follower.poll()
+                notes.extend(found.notes)
+                shown.extend(event.details[0] for _, event in found.events)
+
+        with self.looked_at(
+            listed, clock, MOST_FOLLOWED=2, subagent_files=lambda _: []
+        ):
+            follower.poll()
+            looked((busy, waiting), 0)
+            assert "in 0c" not in shown
+            # Said again while it lasts, not at every look
+            looked((self.file, busy), follow.QUIET / 2)
+            looked((self.file, busy), follow.QUIET / 2 + 1)
+            assert "in 0c" not in shown
+            looked((), follow.QUIET)
+        assert shown.count("in 0c") == 1
+        capped = (
+            "transcripts NOT ALL FOLLOWED: more than 2 were written to within 15"
+            " minutes, what the sessions of the others do is not shown until fewer"
+            " are"
+        )
+        again = (
+            "transcripts all those written to are followed again, from where they were"
+        )
+        assert notes == [capped, capped, again]
+        # Those let go of are counted with those followed: the one let go of
+        # first was forgotten for it, and is followed anew once it grows
+        assert set(follower.transcripts.tails) == {waiting}
+        add(self.file, prompt("back"))
+        with self.looked_at(
+            listed, clock, MOST_FOLLOWED=2, subagent_files=lambda _: []
+        ):
+            for _ in range(follow.LOOK_EVERY):
+                shown.extend(event.details[0] for _, event in follower.poll().events)
+        assert shown[-1] == "back"
+
+    def test_a_session_is_let_go_of_once_its_subagents_are_quiet_too(self):
+        theirs = self.file.with_suffix("") / "subagents"
+        theirs.mkdir(parents=True)
+        agent = theirs / "agent-a1.jsonl"
+        agent.touch()
+        clock = [1000.0]
+        follower = follow.Follower(self.host(), verbose=False)
+        follower.network._docker = False
+        shown: list[tuple[str, str]] = []
+
+        def looked(later: float, *written: tuple[Path, dict]) -> None:
+            for path, entry in written:
+                add(path, {**entry, "isSidechain": path == agent})
+            clock[0] += later
+            for _ in range(follow.LOOK_EVERY):
+                events = follower.poll().events
+                shown.extend((event.link, event.details[0]) for _, event in events)
+
+        with self.looked_at([self.file], clock):
+            follower.poll()
+            looked(0, (agent, call("s1", "Bash", command="grep bug")))
+            # Its session says nothing while it works
+            looked(follow.QUIET, (agent, call("s2", "Bash", command="pytest")))
+            assert set(follower.transcripts.tails) == {self.file}
+            looked(follow.QUIET)
+            assert follower.transcripts.tails == {}
+            assert follower.transcripts._subagents == {}
+            looked(0, (self.file, prompt("go on")), (agent, result("s2", "ok", 3)))
+        # Taken up as they were: the subagent keeps its number, its call
+        # its own
+        assert shown == [
+            ("a1.1", "$ grep bug"),
+            ("a1.2", "$ pytest"),
+            ("", "go on"),
+            ("a1.2", "of: $ pytest"),
         ]
 
     def test_a_transcript_written_anew_is_read_again_from_its_start(self):

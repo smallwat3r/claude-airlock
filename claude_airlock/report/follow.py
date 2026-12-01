@@ -4,7 +4,8 @@ written as things happen and until interrupted.
 Four records are read as they grow. The transcripts Claude Code keeps of
 the project's sessions, every one that is written to, so a session started,
 resumed or cleared while following is picked up, and those of the subagents
-of each. The capture of each of the
+of each: one that is quiet for some minutes is let go of until it grows
+again, for a follow of days to read what runs. The capture of each of the
 project's running sessions, read out of its sidecar. For a filtered
 session the egress proxy's log. And what the launcher notes of the use of
 the SSH agent and the Docker socket (see doors.py). Not the record of the
@@ -53,7 +54,7 @@ import itertools
 import os
 import sys
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence, Sized
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -134,9 +135,20 @@ HISTORY = 10
 # Of the transcripts that are written to, how many are followed: those of
 # sessions, and those of their subagents, all of them together. A session
 # can write any number into the directory Claude Code keeps them in, and
-# each that is followed is read at every look.
+# each that is followed is read at every look. Those let go of for being
+# quiet (see QUIET) are counted with them, and forgotten to make room
+# for one written to, see TranscriptFollower._room.
 MOST_FOLLOWED = 100
 MOST_FOLLOWED_SUBAGENTS = 1000
+# Seconds a transcript followed may go without growing before it is let
+# go of: no longer read at every look, nor counted among those followed
+# against the bounds above, and taken up again where it was once it
+# grows. A follow of days in a busy project would else read every
+# transcript written to since it began at every look, and show no
+# session after the hundredth. Longer than claude runs a call without a
+# line in the transcript of its session: a command of its Bash tool runs
+# for ten minutes at most, and a subagent writes its own as it works
+QUIET = 15 * 60.0
 # What a line starts with that says some of them are not followed
 NOT_ALL_FOLLOWED = "NOT ALL FOLLOWED"
 # Seconds a capture whose session ended is waited for to be copied out of
@@ -146,6 +158,21 @@ LAST_LOOK_WAIT = 30.0
 
 # A transcript that is followed, with that of the session it is of
 type Followed = tuple[Path, TranscriptTail]
+
+
+@dataclass(frozen=True)
+class Resting:
+    """A transcript let go of for being quiet (see QUIET): its tail as it
+    was, with the walk of what it held, for it to be taken up again where
+    it was once it grows, the calls it was told of known, and how long it
+    was and which file when it was let go of, which tell that it grew.
+    Of a subagent, with the transcript of its session."""
+
+    tail: TranscriptTail
+    seen: Seen
+    session: Path | None = None
+
+
 # What a running session is followed by on the network: the name of its
 # sidecar, of its watcher or of the record of it, and when that started
 type Started = tuple[str, float]
@@ -168,7 +195,12 @@ class TranscriptFollower:
     in a look, and what is to be said of how they are read (see
     _note_behind and _note_once). Each walked as walked says. What all of
     them hold together of lines whose end has not come is bounded as
-    one (see MOST_HELD): a session can write as many as are followed."""
+    one (see MOST_HELD): a session can write as many as are followed.
+
+    One that has not grown for QUIET seconds is let go of (see
+    _let_go_quiet) and taken up again as it was once it grows, see
+    _wake: a follow can last for days, and those followed are bounded,
+    see MOST_FOLLOWED."""
 
     def __init__(self, host: Host, walked: WalkOptions, only: Path | None = None):
         self._host = host
@@ -181,15 +213,21 @@ class TranscriptFollower:
         # The transcript of each subagent that is followed, with that of
         # the session it is of
         self._subagents: dict[Path, Followed] = {}
+        # The transcripts of sessions and of subagents let go of for being
+        # quiet, each in the order it was let go of, see _let_go_quiet
+        self._resting: dict[Path, Resting] = {}
+        self._resting_subagents: dict[Path, Resting] = {}
         # How long each transcript without a tail was when last looked at,
         # and each of the subagents of one when the following began
         self._seen: dict[Path, Seen] = {}
         self._subagents_seen: dict[Path, Seen] = {}
-        # What was said not to be followed, each once: of a session that
-        # has more subagents than are followed, the path of its transcript,
-        # and that more transcripts of sessions or of subagents are written
-        # to than are followed (see MOST_FOLLOWED), by what they are of
-        self._said_unfollowed: set[Path | str] = set()
+        # Of each session that has more subagents than are read, the path
+        # of its transcript, once that was said
+        self._said_unfollowed: set[Path] = set()
+        # When it was last said that more transcripts of sessions, or of
+        # subagents, are written to than are followed, by what they are
+        # of, while that lasts: see _say_capped
+        self._capped: dict[str, float] = {}
         # Of the transcripts followed but the first, the one the next look
         # starts with, see _in_turn
         self._turn = 0
@@ -198,7 +236,14 @@ class TranscriptFollower:
         self._agents = itertools.count(1)
 
     def title(self, path: Path) -> str:
-        return self.tails[path].title
+        """The title of the session of a transcript followed, or let go
+        of: the session of a subagent that is followed always is one of
+        those, it is let go of only with the last of them."""
+        tail = self.tails.get(path)
+        resting = self._resting.get(path)
+        if tail is None and resting is not None:
+            tail = resting.tail
+        return tail.title if tail else ""
 
     @property
     def cut(self) -> bool:
@@ -225,19 +270,102 @@ class TranscriptFollower:
         self._only = path
         # What those before held is no longer theirs to hold
         subagents = [tail for _, tail in self._subagents.values()]
-        for tail in [*self.tails.values(), *subagents]:
+        resting = [*self._resting.values(), *self._resting_subagents.values()]
+        for tail in [
+            *self.tails.values(),
+            *subagents,
+            *(rest.tail for rest in resting),
+        ]:
             tail.let_go()
         self.tails.clear()
         self._subagents.clear()
+        self._resting.clear()
+        self._resting_subagents.clear()
         self._tail(path)
         return True
 
     def look(self, found: Round, first: bool) -> None:
         """Start to follow the transcripts that were written to, of the
         sessions and of their subagents, the first look at them as first
-        says, see _look_for_transcripts and _look_for_subagents."""
+        says, see _look_for_transcripts and _look_for_subagents. Those
+        that have been quiet are let go of first, see _let_go_quiet."""
+        if not first:
+            self._let_go_quiet()
         self._look_for_transcripts(found, first)
         self._look_for_subagents(found, first)
+
+    def _let_go_quiet(self) -> None:
+        """Let go of the transcripts followed that have not grown for
+        QUIET seconds: they are no longer read at every look, but kept as
+        they were for when they grow again (see _wake), while there is
+        room for them, see _room. That of a subagent on its own, that of
+        a session once those of its subagents are let go of too: what a
+        subagent does is shown under its session. Not the transcript of
+        the session followed alone, a chat's: claude may say nothing for
+        hours, and it is one."""
+        for path, (session, tail) in list(self._subagents.items()):
+            if tail.quiet(QUIET):
+                del self._subagents[path]
+                seen = _seen_now(path, Path.lstat)
+                self._resting_subagents[path] = Resting(tail, seen, session)
+        working = {session for session, _ in self._subagents.values()}
+        for path, tail in list(self.tails.items()):
+            if path != self._only and path not in working and tail.quiet(QUIET):
+                del self.tails[path]
+                self._resting[path] = Resting(tail, _seen_now(path, Path.stat))
+
+    def _wake(self, path: Path, resting: Resting, session: Path | None = None) -> None:
+        """Follow again a transcript that was let go of for being quiet,
+        once it grew or another file was put in its place: as it was, from
+        where it was read to and with the calls it was told of known, as
+        if it had never been let go of. Of a subagent, under its session
+        as that is now."""
+        if resting.tail.path != path:
+            resting.tail.moved(path)
+        if session is None:
+            del self._resting[path]
+            self.tails[path] = resting.tail
+        else:
+            del self._resting_subagents[path]
+            self._subagents[path] = (session, resting.tail)
+
+    def _room(self, followed: Sized, resting: dict[Path, Resting], most: int) -> bool:
+        """Whether one more transcript can be followed, with those that
+        are and those let go of, most in all. The one let go of first is
+        forgotten to make room when there is none: what it held is given
+        back, and how long it was and which file is kept for it to be
+        followed from where it was once it grows, as one that was never
+        followed (see _seen), its calls numbered anew."""
+        if len(followed) + len(resting) < most:
+            return True
+        if not resting:
+            return False
+        path, gone = next(iter(resting.items()))
+        del resting[path]
+        gone.tail.let_go()
+        if gone.session is None:
+            self._seen[path] = gone.seen
+        else:
+            self._subagents_seen[path] = gone.seen
+        return True
+
+    def _say_capped(self, found: Round, about: str, capped: bool, said: str) -> None:
+        """Say that transcripts of what about says are written to that are
+        not followed, there being as many followed as may be (see
+        MOST_FOLLOWED), when capped: once it starts, and again every QUIET
+        seconds while it lasts, a line said once is soon off the screen
+        of a follow that lasts. And once all of them are followed again,
+        from where they were."""
+        if not capped:
+            if self._capped.pop(about, None) is not None:
+                again = "all those written to are followed again, from where they were"
+                found.notes.append(labelled(about, again))
+            return
+        now = time.monotonic()
+        last = self._capped.get(about)
+        if last is None or now - last >= QUIET:
+            self._capped[about] = now
+            found.notes.append(labelled(about, f"{NOT_ALL_FOLLOWED}: {said}"))
 
     def poll(self, found: Round, first: bool) -> None:
         """What the transcripts followed gained since the last look. At
@@ -350,20 +478,32 @@ class TranscriptFollower:
             self._begin_with(there, found)
             return
         self._seen = self._carried(self._seen, there)
+        self._resting = self._carried(self._resting, there)
+        capped = False
         for path, about in there.items():
-            seen = self._seen.get(path, UNSEEN)
-            if path in self.tails or not seen.changed(Seen.of(about)):
+            if path in self.tails:
                 continue
-            if len(self.tails) >= MOST_FOLLOWED:
-                said = (
-                    f"more than {MOST_FOLLOWED} were written to, what the"
-                    " sessions of the others do is not shown"
-                )
-                self._note_once(found, "transcripts", "transcripts", said)
+            now = Seen.of(about)
+            resting = self._resting.get(path)
+            if resting is not None:
+                if resting.seen.changed(now):
+                    self._wake(path, resting)
+                continue
+            seen = self._seen.get(path, UNSEEN)
+            if not seen.changed(now):
+                continue
+            if not self._room(self.tails, self._resting, MOST_FOLLOWED):
+                capped = True
                 continue
             # Grown, or another file put in its place, which is said to be
             # written anew, or new and so read from its start
             self._tail(path, seen)
+        said = (
+            f"more than {MOST_FOLLOWED} were written to within"
+            f" {QUIET / 60:.0f} minutes, what the sessions of the others do is"
+            " not shown until fewer are"
+        )
+        self._say_capped(found, "transcripts", capped, said)
 
     def _transcripts_there(self) -> dict[Path, os.stat_result]:
         """The project's transcripts, each as it is now, but those that
@@ -388,9 +528,10 @@ class TranscriptFollower:
                 self._seen[path] = Seen.of(about)
                 self._note_subagents(path)
 
-    def _note_once(self, found: Round, key: Path | str, about: str, said: str) -> None:
-        """Say that some transcripts are not followed, once for what key
-        stands for: what is done in them is in no line."""
+    def _note_once(self, found: Round, key: Path, about: str, said: str) -> None:
+        """Say that some transcripts are not followed, once for the
+        session key is the transcript of: what is done in them is in no
+        line."""
         if key not in self._said_unfollowed:
             self._said_unfollowed.add(key)
             found.notes.append(labelled(about, f"{NOT_ALL_FOLLOWED}: {said}"))
@@ -402,47 +543,73 @@ class TranscriptFollower:
         end, as of a session that is not the latest. Later from where
         they ended when the following began, as the files they were then,
         as their session is, see _note_subagents: what a subagent did
-        before that is not shown as done now. One that is new is read
-        from its start. A session with more of them than are followed is
-        said to have them, once, and so is that the sessions have more
-        than MOST_FOLLOWED_SUBAGENTS."""
+        before that is not shown as done now, once it grows. One that is
+        new is read from its start. One let go of for being quiet is taken
+        up again once it grows, see _wake. A session with more of them
+        than are read is said to have them, once, and that the sessions
+        have more than MOST_FOLLOWED_SUBAGENTS written to is said as
+        _say_capped says."""
         found_of = {session: subagent_files(session) for session in self.tails}
         every = {path for theirs in found_of.values() for path in theirs}
         self._subagents_seen = self._carried(self._subagents_seen, every)
+        self._resting_subagents = self._carried(self._resting_subagents, every)
+        capped = False
         for session, theirs in found_of.items():
             if session not in self._said_unfollowed:
                 unread = subagents_unread(session)
                 if unread:
                     self._note_unfollowed(session, unread, found)
             for path in theirs:
-                if path in self._subagents:
-                    continue
-                if len(self._subagents) >= MOST_FOLLOWED_SUBAGENTS:
-                    said = (
-                        f"more than {MOST_FOLLOWED_SUBAGENTS} of the sessions"
-                        " followed, what the subagents of the others do is not"
-                        " shown"
-                    )
-                    self._note_once(found, "subagents", "subagents", said)
-                    return
-                try:
-                    about = path.lstat()
-                except OSError:
-                    continue
-                noted = self._subagents_seen.pop(path, UNSEEN)
-                seen = Seen.of(about) if first else noted
-                # A result always names its call: the calls of a subagent
-                # are numbered on their own, after the number it is given
-                tail = TranscriptTail(
-                    path,
-                    project_root(session, self._host),
-                    dataclasses.replace(self._walked, name_results=True),
-                    held=self._held,
-                    offset=seen.size,
-                    agents=self._agents,
-                    file=seen.file,
-                )
-                self._subagents[path] = (session, tail)
+                if path not in self._subagents:
+                    capped = self._look_at_subagent(session, path, first, capped)
+        said = (
+            f"more than {MOST_FOLLOWED_SUBAGENTS} of the sessions followed were"
+            f" written to within {QUIET / 60:.0f} minutes, what the subagents of"
+            " the others do is not shown until fewer are"
+        )
+        self._say_capped(found, "subagents", capped, said)
+
+    def _look_at_subagent(
+        self, session: Path, path: Path, first: bool, capped: bool
+    ) -> bool:
+        """Follow the transcript of a subagent of a session that is
+        followed, which itself is not, as _look_for_subagents says, with
+        capped when the bound of those followed was reached at this look:
+        past it, a new one is not looked at. Whether the bound is reached
+        once it was looked at."""
+        resting = self._resting_subagents.get(path)
+        noted = self._subagents_seen.get(path)
+        if capped and resting is None and noted is None:
+            return True
+        try:
+            now = Seen.of(path.lstat())
+        except OSError:
+            return capped
+        if resting is not None:
+            if resting.seen.changed(now):
+                self._wake(path, resting, session)
+            return capped
+        if not first and noted is not None and not noted.changed(now):
+            return capped
+        if not self._room(
+            self._subagents, self._resting_subagents, MOST_FOLLOWED_SUBAGENTS
+        ):
+            return True
+        self._subagents_seen.pop(path, None)
+        seen = now if first else (noted or UNSEEN)
+        # A result always names its call: the calls of a subagent are
+        # numbered on their own, after the number it is given
+        tail = TranscriptTail(
+            path,
+            project_root(session, self._host),
+            dataclasses.replace(self._walked, name_results=True),
+            held=self._held,
+            offset=seen.size,
+            agents=self._agents,
+            file=seen.file,
+        )
+        self._subagents[path] = (session, tail)
+        return capped
 
     def _note_unfollowed(self, session: Path, unread: Unread, found: Round) -> None:
         """Say that a session has transcripts of subagents that are not
@@ -493,12 +660,13 @@ class TranscriptFollower:
         if self._only is not None:
             self._only = moved.get(self._only, self._only)
 
-    def _carried(
-        self, seen: dict[Path, Seen], there: Collection[Path]
-    ) -> dict[Path, Seen]:
-        """How long the transcripts noted in seen were, each where it is
-        now: one Claude Code moved (see _follow_moved) is no new one, and
-        is read on from where it was when it is written to."""
+    def _carried[Known](
+        self, seen: dict[Path, Known], there: Collection[Path]
+    ) -> dict[Path, Known]:
+        """What is known of the transcripts in seen, how long they were or
+        those let go of, each where it is now: one Claude Code moved (see
+        _follow_moved) is no new one, and is read on from where it was
+        when it is written to."""
         gone = {copy_path(self._host, path): path for path in seen if path not in there}
         if not gone:
             return seen
@@ -515,6 +683,15 @@ class TranscriptFollower:
         for path in subagent_files(session):
             with contextlib.suppress(OSError):
                 self._subagents_seen[path] = Seen.of(path.lstat())
+
+
+def _seen_now(path: Path, stat: Callable[[Path], os.stat_result]) -> Seen:
+    """How long a transcript is now and which file, by stat as the looks
+    for transcripts have it: what was not there is UNSEEN."""
+    try:
+        return Seen.of(stat(path))
+    except OSError:
+        return UNSEEN
 
 
 class NetworkFollower:

@@ -1993,10 +1993,22 @@ it, so it can be started and stopped at any time.
 - A session with transcripts of subagents that are not read, past the
   first 1000 or in directories not looked into (see
   [The transcript](#the-transcript)), has the others followed, and a line
-  says what of them is not (`NOT ALL FOLLOWED`). So do more than
-  100 transcripts of sessions written to while following, and more than
-  1000 of subagents in all: a session can write any number of them, and
-  each one followed is read every second.
+  says what of them is not (`NOT ALL FOLLOWED`).
+- A transcript that has not grown for 15 minutes is let go of: it is no
+  longer read every second, and is taken up again where it was once it
+  grows, its calls and its subagents known as they were. A session's is
+  let go of once those of its subagents are too, the one session
+  followed alone never. So a follow of days reads what runs, not every
+  session written to since it began.
+- No more than 100 transcripts of sessions and 1000 of subagents in all
+  are followed, those let go of counted with them: a session can write
+  any number of them, and each one followed is read every second. To
+  follow one more, the one let go of longest is forgotten, and a session
+  of it that goes on is followed from where it was, its calls numbered
+  anew. Past that, while as many were written to within 15 minutes, the
+  others are not followed and a line says so (`NOT ALL FOLLOWED`), again
+  every 15 minutes while that lasts. Once there is room they are followed
+  from where they were, and a line says that too.
 - The start of a session id follows that session alone. A name that is
   the whole id of one and the start of another is refused, saying which,
   as `--trace` refuses it.

@@ -198,7 +198,8 @@ class TranscriptTail:
     room for (see Held of files.py), each said as an UNREADABLE line (see
     LET_GO). One written anew is read again as a transcript of its own,
     see newly_rewritten. Once it is no longer followed, what it holds is
-    let go of, see let_go."""
+    let go of, see let_go. How long it has gone without growing is for
+    whoever follows it to let go of it by, see quiet."""
 
     def __init__(
         self,
@@ -226,6 +227,8 @@ class TranscriptTail:
         # was found written anew since that was said, see newly_rewritten
         self._lines = LineTail(path, LIVE_LINE, self._anew, offset, file, held=held)
         self._rewritten = False
+        # When a look last took in some of it, or it began to be followed
+        self._grown = time.monotonic()
         # Whether it is read from within and not from its start, see
         # latest: what it holds before is not looked at
         self.cut = False
@@ -286,7 +289,15 @@ class TranscriptTail:
         self._unread.look(not self._lines.readable)
         if self._lines.readable:
             self._behind.look(self._lines.behind)
+        if self._lines.taken:
+            self._grown = time.monotonic()
         return events
+
+    def quiet(self, seconds: float) -> bool:
+        """Whether no look took in any of it for so many seconds, nor
+        since it began to be followed: one that is written faster than
+        it is read never is."""
+        return time.monotonic() - self._grown >= seconds
 
     def moved(self, path: Path) -> None:
         """Go on reading it where it was moved to, from where it was read
