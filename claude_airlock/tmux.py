@@ -85,6 +85,10 @@ LEFT_SECONDS = 60.0
 # Seconds a tmux server is given to answer, by tmux and by a connection
 TMUX_SECONDS = 10.0
 ANSWER_SECONDS = 1.0
+# What --attach takes for the sessions to be listed, not attached to
+LIST = "--list"
+# What --attach says when no session runs in tmux
+NONE_HELD = f"no session runs in tmux, {variable('tmux')}=1 starts one there"
 # What tmux is asked of a session, its path last: that is the one value
 # that can hold a tab
 SAID_OF_A_SESSION = (
@@ -379,6 +383,12 @@ def _same_dir(one: str, other: str) -> bool:
     return os.path.realpath(one) == os.path.realpath(other)
 
 
+def _list(sessions: Sequence[Held], host: Host) -> None:
+    """The sessions on the output, a line each, see Held.shown."""
+    for session in sessions:
+        said(sys.stdout, session.shown(host.home) + "\n")
+
+
 def _chosen(held: list[Held], wanted: str | None, host: Host) -> Held | None:
     """The session to attach to: the one named wanted, or one whose name
     starts so. Without a name, the one of this project, or the only one.
@@ -394,10 +404,9 @@ def _chosen(held: list[Held], wanted: str | None, host: Host) -> Held | None:
     if len(matching) == 1:
         return matching[0]
     if not held:
-        raise Fatal(f"no session runs in tmux, {variable('tmux')}=1 starts one there")
+        raise Fatal(NONE_HELD)
     listed = matching or held
-    for session in listed:
-        said(sys.stdout, session.shown(host.home) + "\n")
+    _list(listed, host)
     if not matching:
         raise Fatal(
             f"no session in tmux is named {flat(wanted)}, those that run there"
@@ -414,13 +423,21 @@ def _chosen(held: list[Held], wanted: str | None, host: Host) -> Held | None:
 def attach(host: Host, args: Sequence[str], own: OwnFiles) -> int:
     """Attach this terminal to a session that runs in a tmux of the
     launcher's (--attach [NAME]), by becoming the tmux that does, see
-    _chosen. Returns only where there are several to choose from."""
-    if len(args) > 1 or (args and args[0].startswith("-")):
-        raise Fatal("--attach takes the name of a session, or nothing")
+    _chosen. Returns only where there are several to choose from, or
+    with --list, which lists them all and attaches to none."""
+    listing = list(args) == [LIST]
+    if not listing and (len(args) > 1 or (args and args[0].startswith("-"))):
+        raise Fatal(f"--attach takes the name of a session, {LIST}, or nothing")
     tmux = _tmux("--attach runs it")
     config = _config(host, own)
+    held = held_sessions(host, tmux, config)
+    if listing:
+        if not held:
+            warn(NONE_HELD)
+        _list(held, host)
+        return 0
     wanted = args[0] if args else None
-    session = _chosen(held_sessions(host, tmux, config), wanted, host)
+    session = _chosen(held, wanted, host)
     if session is None:
         return 1
     _become(

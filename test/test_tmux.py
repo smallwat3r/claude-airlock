@@ -312,9 +312,38 @@ class AttachTest(TmuxTest):
         assert self.attached_to(result) == "=other"
 
     def test_it_takes_one_name_at_most(self):
-        result = self.attached("one", "two")
-        assert result.status == 1
-        assert "--attach takes the name of a session, or nothing" in result.stderr
+        for args in (("one", "two"), ("--list", "one"), ("--other",)):
+            result = self.attached(*args)
+            assert result.status == 1
+            assert "--attach takes the name of a session, --list, or nothing" in (
+                result.stderr
+            )
+
+    def test_list_lists_each_session_and_attaches_to_none(self):
+        self.listening("proj")
+        self.listening("other")
+        result = self.attached("--list", proj=str(self.project), other="/elsewhere")
+        assert result.status == 0, result.stderr
+        lines = result.stdout.splitlines()
+        assert [line.split()[0] for line in lines] == ["other", "proj"]
+        assert "/elsewhere  since " in lines[0]
+        assert result.stderr == ""
+        assert all("attach-session" not in c["args"] for c in self.tmux_calls())
+
+    def test_list_lists_the_one_session_too(self):
+        self.listening("proj")
+        result = self.attached("--list", proj=str(self.project))
+        assert result.status == 0, result.stderr
+        assert result.stdout.startswith("proj ")
+        assert all("attach-session" not in c["args"] for c in self.tmux_calls())
+
+    def test_list_says_when_no_session_runs(self):
+        result = self.attached("--list")
+        assert result.status == 0
+        assert result.stdout == ""
+        assert "no session runs in tmux, CLAUDE_AIRLOCK_TMUX=1 starts one" in (
+            result.stderr
+        )
 
 
 def test_a_window_command_is_told_by_its_parent():

@@ -362,6 +362,7 @@ CLAUDE_AIRLOCK_TMUX=1 claude-airlock
 ssh you@host                         # by its name on the tailnet
 claude-airlock --attach              # the session of this project, or the only one
 claude-airlock --attach proj-2       # one of several, by the name --attach lists
+claude-airlock --attach --list       # the sessions that run, attached to none
 ```
 
 - **Detaching.** Ctrl-a then d, or closing the terminal, the Emacs buffer
