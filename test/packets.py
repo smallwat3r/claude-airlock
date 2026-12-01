@@ -13,19 +13,23 @@ from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording import pcap
 
 
-def unnamed_port() -> int:
-    """A port this host has no name for: which ones have is the host's
-    services file to say, 8443 is pcsync-https to some."""
+def unnamed_ports(count: int) -> list[int]:
+    """So many ports this host has no name for: which ones have is the
+    host's services file to say, 8443 is pcsync-https to some, 8000 irdmi
+    and 9443 tungsten-https on macOS, and a sandbox may have none."""
+    found = []
     for port in range(8443, 65536):
         try:
             socket.getservbyport(port, "tcp")
         except OSError:
-            return port
+            found.append(port)
+            if len(found) == count:
+                return found
     raise AssertionError("every port has a name here")
 
 
 # A port without a known use, a connection to it shows as plain tcp
-UNNAMED = unnamed_port()
+UNNAMED = unnamed_ports(1)[0]
 
 
 def ipv4(protocol: int, source: str, destination: str, payload: bytes) -> bytes:

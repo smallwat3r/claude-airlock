@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 from harness import LauncherTest, prompts_at
-from packets import answer, ipv4, ipv6, pcap_file, tcp, tcp_header, udp
+from packets import UNNAMED, answer, ipv4, ipv6, pcap_file, tcp, tcp_header, udp
 
 from claude_airlock.budget import Budget
 from claude_airlock.events import Event, Kind
@@ -454,8 +454,8 @@ class WireTest(LauncherTest):
 
     def test_an_upload_well_past_the_requests_placed_in_it_says_how_much(self):
         now = self.now
-        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, 9443)]
-        self.traced([*opened(now - 30), *opened(now - 12, 9443)], frames)
+        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, UNNAMED)]
+        self.traced([*opened(now - 30), *opened(now - 12, UNNAMED)], frames)
         # The session's request as it was, and one of a byte noted for
         # the time of what went over the other connection
         self.note(now - 20.1, 79_000)
@@ -471,7 +471,7 @@ class WireTest(LauncherTest):
             "bodies NOT KEPT  wire: [n1.1] 80 kB\n",
             "wire: [n2.1] 50 MB, 50 MB of it NO REQUEST ACCOUNTS FOR\n",
             (
-                f"sandbox  net         [n2.1] tcp {API}:9443  upload of 50 MB in"
+                f"sandbox  net         [n2.1] tcp {API}:{UNNAMED}  upload of 50 MB in"
                 " 0.5s, 50 MB of it NO REQUEST ACCOUNTS FOR, past the 1 requests"
                 " placed in it\n"
             ),
@@ -495,13 +495,13 @@ class WireTest(LauncherTest):
         going_on = [
             (
                 now - 25 + n * 0.4,
-                tcp(API, 9443, 0x18, filled(9000), 1 + n * 625_000),
+                tcp(API, UNNAMED, 0x18, filled(9000), 1 + n * 625_000),
                 True,
             )
             for n in range(80)
         ]
         frames = sorted([*going_on, *sent(now - 20, 460_000, 1)], key=lambda at: at[0])
-        self.traced([*opened(now - 30), *opened(now - 28, 9443)], frames)
+        self.traced([*opened(now - 30), *opened(now - 28, UNNAMED)], frames)
         self.note(now - 20.05, 400_000)
         self.note(now - 20.05, 53_000)
         recorded = Recorded.between(self.host, now - 40, now + 40)
@@ -518,12 +518,12 @@ class WireTest(LauncherTest):
         )
         (alone,) = [event for event in left if event.fields.get("upload")]
         assert alone.fields["unnoted"] is True
-        assert alone.fields["port"] == 9443
+        assert alone.fields["port"] == UNNAMED
 
     def test_the_digest_says_where_the_requests_were_seen_to_go(self):
         now = self.now
-        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, 9443)]
-        self.traced([*opened(now - 30), *opened(now - 12, 9443)], frames)
+        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, UNNAMED)]
+        self.traced([*opened(now - 30), *opened(now - 12, UNNAMED)], frames)
         self.note(now - 20.1, 79_000)
         self.note(now - 10, 1)
         said = digest._session_digest(

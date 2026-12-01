@@ -199,6 +199,11 @@ class Lines:
             flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
             descriptor = os.open(self.path, flags, 0o600)
             try:
+                # From its end, as appending will: macOS holds a write to
+                # the bound on a file's size (RLIMIT_FSIZE) by where the
+                # descriptor is before it appends, and lets one from the
+                # start pass that bound whole
+                os.lseek(descriptor, 0, os.SEEK_END)
                 append_line(descriptor, line)
                 if _lines_in(descriptor) > self.kept.past:
                     with contextlib.suppress(OSError):

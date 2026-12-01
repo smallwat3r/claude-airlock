@@ -27,6 +27,7 @@ from packets import (
     taken_up,
     tcp,
     udp,
+    unnamed_ports,
 )
 
 from claude_airlock import files, paths, projects
@@ -198,9 +199,10 @@ class DigestTest(LauncherTest):
                     packets.append((now + at * 3 + 1, packet, number != 1))
             return digest._uploads(read_parts(packets), False)
 
-        ports = parts(*(("203.0.113.9", port, None) for port in range(8000, 8010)))
+        unnamed = unnamed_ports(10)
+        ports = parts(*(("203.0.113.9", port, None) for port in unnamed))
         assert ports == [
-            "sent 99 MB to tcp 203.0.113.9:8000 and 9 more of the same host"
+            f"sent 99 MB to tcp 203.0.113.9:{unnamed[0]} and 9 more of the same host"
         ]
         addresses = parts(*((f"203.0.113.{n}", 443, "drop.test") for n in range(1, 11)))
         assert addresses == [
