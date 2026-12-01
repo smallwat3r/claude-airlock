@@ -1630,6 +1630,12 @@ the bodies are:
   so after the first lines of what the model then did. One without an
   answer shows when the session ends. A trace of a session that still
   runs has its requests up to a few seconds ago.
+- A session whose launcher was killed leaves in its drop what that
+  launcher had not taken yet. The next launch, of any project, takes it
+  once the session is over, into the record of the project the launcher
+  noted the drop to be of, those it noted already passed over by their
+  ids, and says how many it took. A drop left by a launcher of before
+  such notes is said not taken, and goes.
 - What is kept is bounded, as a session can write any number of files of
   any length. A body of more than 48 MB is not read (the API takes no
   request of more than 32 MB). Of one session no more than 1 GB of bodies
@@ -1948,7 +1954,8 @@ version, for every project: read for the project's lines, never written,
 and yours to remove.
 
 The directory also holds what is not a record: the launcher's locks, the lines typed in line mode, `api-drop`, where a running session
-leaves its requests to the model until the launcher takes them,
+leaves its requests to the model until the launcher takes them, with a
+note of the launcher's next to each drop of which project it is of,
 `history`, what the sessions of each project remember, `gvisor`, the file
 gVisor's runtime is registered with, and `remembered.json`, the files
 hidden through a link and the directories a session could write, which

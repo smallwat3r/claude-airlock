@@ -540,7 +540,10 @@ class State:
     def api_drop_dir(self) -> str:
         # Where Claude Code leaves what it sends to the model and what
         # is answered, see api_log.py: a directory for each session,
-        # mounted into that session alone and gone with it
+        # mounted into that session alone and gone with it, and next to
+        # it, the launcher's own, a note of which project it is of
+        # (.SESSION.project), for a later launch to take what a killed
+        # launcher left into that project's record
         return os.path.join(self.top, "api-drop")
 
     @property

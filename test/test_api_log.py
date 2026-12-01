@@ -10,6 +10,7 @@ import math
 import os
 import shlex
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -17,7 +18,7 @@ from unittest import mock
 import pytest
 from harness import LauncherTest, prompts_at
 
-from claude_airlock import errors, files, settings
+from claude_airlock import background, errors, files, settings
 from claude_airlock.events import Kind, Who
 from claude_airlock.files import try_lock_file
 from claude_airlock.recording import api_calls, api_log, records, started
@@ -570,6 +571,122 @@ class ApiLogTest(LauncherTest):
         assert os.listdir(drop) == []
         assert Path(drop).stat().st_mode & 0o777 == 0o700
 
+    def test_the_drop_of_a_killed_launcher_is_taken_before_it_goes(self):
+        (self.state / "names").mkdir(parents=True, exist_ok=True)
+        self.drop = Path(api_log._fresh_drop(self.host, "claude-gone"))
+        killed = api_log.Keeper.of(self.host, "claude-gone", str(self.drop), 0)
+        self.call(1)
+        killed.look()
+        # Noted, and killed before it let go of the files it took
+        self.call(2)
+        files_of_two = {
+            name: (self.drop / name).read_bytes()
+            for name in ("body-2.request.json", "req_2.response.json")
+        }
+        killed.look()
+        for name, content in files_of_two.items():
+            (self.drop / name).write_bytes(content)
+        # What it had not taken yet: an answered request, and one without
+        self.call(3)
+        (self.drop / "body-9.request.json").write_bytes(written(request_body()))
+        assert [note["message_id"] for note in self.notes()] == ["msg_1", "msg_2"]
+        with (
+            mock.patch.object(api_log, "container_gone", return_value=True),
+            mock.patch.object(api_log, "warn") as warned,
+        ):
+            api_log.let_go_of_left_drops(self.host)
+        notes = self.notes()
+        assert [note.get("message_id") for note in notes] == [
+            "msg_1",
+            "msg_2",
+            "msg_3",
+            None,
+        ]
+        assert notes[2]["kept"]
+        assert notes[2]["usage"]["output_tokens"] == 25
+        assert notes[3]["sent"] == len(written(request_body()))
+        assert not notes[3]["answered"]
+        assert "2 requests to the model a session of" in warned.call_args.args[0]
+        assert os.listdir(self.state / "api-drop") == []
+        # Taken once: a drop noted taken that could not be removed is not
+        # taken again
+        self.drop = Path(api_log._fresh_drop(self.host, "claude-gone"))
+        self.call(4)
+        note = api_log.DropNote.path(self.host, "claude-gone")
+        api_log.DropNote(self.host.project_dir, taken=True).write(note)
+        with mock.patch.object(api_log, "container_gone", return_value=True):
+            api_log.let_go_of_left_drops(self.host)
+        assert len(self.notes()) == 4
+        assert os.listdir(self.state / "api-drop") == []
+
+    def test_a_drop_whose_taking_did_not_end_is_left_for_the_next_launch(self):
+        let_go = threading.Event()
+        self.cleanup.callback(let_go.set)
+        look = api_log.Keeper.look
+
+        def stuck(keeper: api_log.Keeper, last: bool = False) -> None:
+            if not last:
+                look(keeper, last)
+                return
+            # As one held by a disk that does not answer, until its
+            # launcher is gone with it
+            let_go.wait(10)
+
+        on = settings.Settings(api_log=True)
+        with (
+            mock.patch.object(api_log.Keeper, "look", stuck),
+            mock.patch.object(background, "ENDING_WAIT", 0.3),
+            mock.patch.object(api_log, "warn") as warned,
+            api_log.api_logged(on, self.host, CONTAINER),
+        ):
+            self.drop = self.state / "api-drop" / CONTAINER
+            self.call(1)
+        assert "the next launch takes what the launcher did not" in str(
+            warned.call_args_list
+        )
+        assert self.drop.exists()
+        note = api_log.DropNote.of(api_log.DropNote.path(self.host, CONTAINER))
+        assert note is not None
+        assert not note[0].taken
+        with mock.patch.object(api_log, "warn"):
+            api_log.let_go_of_left_drops(self.host, CONTAINER)
+        assert [note["message_id"] for note in self.notes()] == ["msg_1"]
+        assert os.listdir(self.state / "api-drop") == []
+
+    def test_a_left_drop_is_taken_into_the_record_of_its_own_project(self):
+        other = settings.Host(
+            home=self.host.home,
+            project_dir=str(self.home / "elsewhere" / "proj"),
+            config_home=self.host.config_home,
+            state_home=self.host.state_home,
+        )
+        # Of a project of the same name elsewhere, under the name this
+        # launcher has now
+        self.drop = Path(api_log._fresh_drop(other, CONTAINER))
+        self.call(1)
+        with mock.patch.object(api_log, "warn"):
+            api_log.let_go_of_left_drops(self.host, CONTAINER)
+        assert self.notes() == []
+        theirs = api_calls.call_record(other).read(
+            other.project_dir, 0, time.time() + 60
+        )
+        assert [note["message_id"] for note in theirs] == ["msg_1"]
+        assert not self.drop.exists()
+
+    def test_a_left_drop_whose_project_is_not_noted_is_said_not_taken(self):
+        left = self.state / "api-drop" / "claude-gone"
+        left.mkdir(parents=True)
+        (self.state / "names").mkdir(parents=True, exist_ok=True)
+        (left / "a.request.json").write_text("{}")
+        with (
+            mock.patch.object(api_log, "container_gone", return_value=True),
+            mock.patch.object(api_log, "warn") as warned,
+        ):
+            api_log.let_go_of_left_drops(self.host)
+        assert "which project it was of is not noted" in warned.call_args.args[0]
+        assert not left.exists()
+        assert self.notes() == []
+
     def test_no_more_of_bodies_is_read_of_a_session_than_there_is_room_for(self):
         one = len(written(request_body())) + len(written(answer_body("msg_1")))
         with mock.patch.object(api_log, "MOST_READ_A_SESSION", one + 10):
@@ -673,9 +790,11 @@ class ApiLogTest(LauncherTest):
         assert not drop.exists()
         [note] = self.notes()
         assert (note["message_id"], note["message_count"]) == ("msg_1", 1)
-        # And the next session of that name has a drop
+        # And the next session of that name has a drop, gone with it as
+        # what the launcher noted of it is
         again = self.launch(CLAUDE_AIRLOCK_API_LOG="1")
         assert again.status == 0, again.stderr
+        assert os.listdir(drop.parent) == []
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root reads what is closed")
     def test_a_drop_that_stays_closed_is_said_to_be(self):
@@ -721,7 +840,11 @@ class ApiLogTest(LauncherTest):
         ):
             drop = api_log._fresh_drop(self.host, CONTAINER)
         assert os.listdir(drop) == []
-        [aside] = [name for name in os.listdir(drops) if name != CONTAINER]
+        [aside] = [
+            name
+            for name in os.listdir(drops)
+            if name != CONTAINER and not name.startswith(api_log.NOTE_PREFIX)
+        ]
         assert aside.endswith(api_log.ASIDE_SUFFIX)
         assert (drops / aside / "stuck").exists()
         assert str(drops / aside) in warned.call_args.args[0]

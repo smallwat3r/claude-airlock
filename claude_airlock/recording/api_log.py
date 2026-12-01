@@ -17,7 +17,10 @@ it measures the two files, copies them to a directory no session has, lets
 go of them in the drop, and notes the request in a record of its own (see
 api_calls.py), a line per request. That line is what line mode, --trace
 and what follows the sessions show (see report/api_events.py). The drop
-is gone with the session.
+is gone with the session. That of a session whose launcher ended without
+it, killed, is taken by the next launcher before it goes, into the record
+of the project the session was of, as the launcher noted it next to the
+drop (see DropNote): what its launcher had not taken yet is there.
 
 Three things, each with one part in it. The Drop is all that touches what
 a session wrote. The Shelf is where the launcher keeps the bodies, and the
@@ -74,7 +77,16 @@ from ..files import (
 )
 from ..notice import warn
 from ..settings import CONTAINER_HOME, Host, Settings, variable
-from .api_calls import Call, Part, SessionCalls, Tokens, count, noted_text
+from .api_calls import (
+    Call,
+    Part,
+    SessionCalls,
+    Tokens,
+    call_record,
+    count,
+    noted_text,
+    unrecorded,
+)
 
 # Where a session has its drop, and what tells Claude Code to write there
 DROP_TARGET = f"{CONTAINER_HOME}/.local/state/api-log"
@@ -114,6 +126,12 @@ KEPT_DAYS = 14
 MOST_LISTED = 10_000
 # What the name of a drop ends with that was put aside, see _fresh_drop
 ASIDE_SUFFIX = ".left"
+# What the name of the launcher's note of a drop starts and ends with,
+# with that of its session between, see DropNote: no session's name
+# starts with a dot. And no more of one is read than this.
+NOTE_PREFIX = "."
+NOTE_SUFFIX = ".project"
+NOTE_BYTES = 8192
 # What a body says in the place of what Claude Code did not write out
 WITHHELD = "not_recorded"
 # Where the API says how many of the tokens written were thinking
@@ -506,12 +524,24 @@ class Keeper:
     turn that was interrupted, a request that failed): each is noted as
     that.
 
+    With noted, the ids of the requests noted already, of a drop taken
+    up again (see _take_left): a line of the index that names one of
+    those is let go of with its files, not noted twice. One without ids
+    is never one of them.
+
     Not used from several threads."""
 
-    def __init__(self, drop: Drop, shelf: Shelf, calls: SessionCalls) -> None:
+    def __init__(
+        self,
+        drop: Drop,
+        shelf: Shelf,
+        calls: SessionCalls,
+        noted: frozenset[tuple[str, str, str]] = frozenset(),
+    ) -> None:
         self._drop = drop
         self._shelf = shelf
         self._calls = calls
+        self._noted = noted
         # The requests whose answer is waited for, each with since when
         self._waiting: deque[tuple[Claimed, float]] = deque()
         # The requests that could not be taken, and why the last one was
@@ -531,6 +561,11 @@ class Keeper:
     def unkept(self) -> int:
         """The requests whose bodies had no room left."""
         return self._shelf.unkept
+
+    @property
+    def noted(self) -> int:
+        """The requests noted one by one."""
+        return self._calls.noted
 
     @property
     def unread(self) -> int:
@@ -554,6 +589,10 @@ class Keeper:
             # index is then read from where it was left
             self._drop.open_up()
         for claimed in self._drop.claimed(most):
+            ids = _ids(claimed.call)
+            if ids is not None and ids in self._noted:
+                self._drop.let_go(*claimed.files)
+                continue
             if len(self._waiting) >= MOST_WAITING:
                 self._count(claimed)
                 continue
@@ -626,6 +665,57 @@ class Keeper:
                 self._failed(problem)
 
 
+def _ids(call: Call) -> tuple[str, str, str] | None:
+    """The ids a request is known by, none when it has none, see
+    Keeper. The session's word: a line of the index can name those of a
+    request noted already, and what it names is then let go of, as a
+    session can let go of anything in its drop."""
+    ids = (call.request_id, call.message_id, call.message_uuid)
+    return ids if any(ids) else None
+
+
+@dataclass(frozen=True)
+class DropNote:
+    """What the launcher notes of the drop of a session, next to it and
+    out of the session's reach: the project the session is of, and
+    whether what the drop holds was taken. The name of a container is
+    the last part of the project's path, and one ended without its
+    launcher is taken by a later one, of any project, see
+    let_go_of_left_drops."""
+
+    project: str
+    taken: bool = False
+
+    @staticmethod
+    def path(host: Host, session: str) -> str:
+        """Where the note of the drop of a session is."""
+        return os.path.join(
+            host.state.api_drop_dir, f"{NOTE_PREFIX}{session}{NOTE_SUFFIX}"
+        )
+
+    @classmethod
+    def of(cls, path: str) -> tuple[DropNote, float] | None:
+        """As noted at a path, with when it was, by the launcher's clock:
+        none without a note, or of one that does not hold up."""
+        try:
+            with open(path, "rb") as file:
+                said = json_object(file.read(NOTE_BYTES)) or {}
+                when = os.fstat(file.fileno()).st_mtime
+        except OSError:
+            return None
+        project, taken = said.get("project"), said.get("taken", False)
+        if not isinstance(project, str) or not os.path.isabs(project):
+            return None
+        if type(taken) is not bool:
+            return None
+        return cls(project, taken), when
+
+    def write(self, path: str) -> None:
+        """Note it at a path, in the place of what was noted. Raises
+        OSError when it cannot be written."""
+        write_whole(path, json.dumps(dataclasses.asdict(self)))
+
+
 def _session_over(host: Host, name: str) -> bool:
     """Whether the session of a name is over: no launcher has it any
     more, by the claim each holds on its name while it runs (see
@@ -643,32 +733,131 @@ def _session_over(host: Host, name: str) -> bool:
     return container_gone(name)
 
 
-def let_go_of_left_drops(host: Host) -> None:
-    """Remove the drops of the sessions that ended without their
-    launcher: what such a drop still holds was the last moment of its
-    session, and nothing takes it any more."""
+def let_go_of_left_drops(host: Host, session: str | None = None) -> None:
+    """Take what the drops of the sessions that ended without their
+    launcher hold, and remove them, see _let_go_of_left: what such a
+    drop still holds was the last moment of its session. That of a
+    session whose launcher has its name now (session) is one, its
+    launcher took the name once no container had it, and so is one put
+    aside, see _fresh_drop. A note left without its drop goes once its
+    session is over."""
+    top = host.state.api_drop_dir
     try:
-        with os.scandir(host.state.api_drop_dir) as entries:
-            left = [entry.path for entry in entries]
+        with os.scandir(top) as entries:
+            names = [entry.name for entry in entries]
     except OSError:
         return
-    for drop in left:
-        if _session_over(host, os.path.basename(drop)):
-            # Tried again by the next launcher when it could not be
-            _removed(drop)
+    for name in names:
+        drop = os.path.join(top, name)
+        if name.startswith(NOTE_PREFIX):
+            of = name.removeprefix(NOTE_PREFIX).removesuffix(NOTE_SUFFIX)
+            aside = of.endswith(ASIDE_SUFFIX)
+            if of not in names and (aside or _session_over(host, of)):
+                with contextlib.suppress(OSError):
+                    os.unlink(drop)
+        elif name.endswith(ASIDE_SUFFIX):
+            _let_go_of_left(host, drop, aside=True)
+        elif name == session or _session_over(host, name):
+            _let_go_of_left(host, drop)
+
+
+def _let_go_of_left(host: Host, drop: str, aside: bool = False) -> bool:
+    """Take what the drop of a session that ended without its launcher
+    holds, see _take_left, and remove it, with its note once it is gone:
+    tried again by the next launcher when it could not be. Not removed
+    when what it holds could not be taken, it is for the next launcher
+    to take. Whether it is gone."""
+    try:
+        _take_left(host, drop, aside)
+    except OSError as problem:
+        warn(
+            f"what a session left in {drop} as its launcher ended could not"
+            f" be taken, the next launch tries again: {problem}"
+        )
+        return False
+    if not _removed(drop):
+        return False
+    with contextlib.suppress(OSError):
+        os.unlink(DropNote.path(host, os.path.basename(drop)))
+    return True
+
+
+def _take_left(host: Host, drop: str, aside: bool = False) -> None:
+    """Take what the drop of a session that ended without its launcher
+    holds, into the record of the project it was of, as its launcher
+    noted it (see DropNote), as a launcher takes it at the end of a
+    session: the requests its launcher had not taken yet, and those
+    that had no answer. Not those it noted already, from the time of its
+    note on, see Keeper. Nothing of one noted taken, its launcher was
+    killed as it removed it. What was taken is said, and so is a drop
+    that is not noted, made by a launcher before notes were kept: which
+    project it was of is not known, what it holds is not taken. Not of
+    one put aside (aside) by such a launcher, which said so then. Raises
+    OSError when it cannot be noted taken."""
+    session = os.path.basename(drop)
+    found = DropNote.of(DropNote.path(host, session))
+    if found is None:
+        if aside:
+            return
+        warn(
+            f"what a session left in {drop} as its launcher ended was not"
+            " taken, which project it was of is not noted"
+        )
+        return
+    note, since = found
+    if note.taken:
+        return
+    theirs = dataclasses.replace(host, project_dir=note.project)
+    # From a moment before the note, by the clock of the file's time,
+    # which may tick coarsely: a request of another session of that name
+    # noted then has ids of its own
+    noted = [
+        said
+        for said in call_record(theirs).read(
+            note.project, since - 1, time.time() + 60, session
+        )
+        if unrecorded(said) is None
+    ]
+    calls = SessionCalls(theirs, session)
+    calls.noted = len(noted)
+    ids = frozenset(
+        known for said in noted if (known := _ids(Call.from_note(said))) is not None
+    )
+    keeper = Keeper(Drop(drop), Shelf(theirs, session, since), calls, ids)
+    keeper.look(last=True)
+    dataclasses.replace(note, taken=True).write(DropNote.path(host, session))
+    if keeper.noted > len(noted):
+        warn(
+            f"{keeper.noted - len(noted)} requests to the model a session of"
+            f" {note.project} left in {drop} as its launcher ended were taken,"
+            " --trace shows them"
+        )
+    _say_what_is_missing(keeper)
 
 
 def _fresh_drop(host: Host, session: str) -> str:
-    """Make the drop of a session, empty: one left under its name is of
-    a session that ended without its launcher. One that cannot be
-    removed is put aside under a name no session has, and said: left in
+    """Make the drop of a session, empty, noted to be of its project
+    (see DropNote): one left under its name is of a session that ended
+    without its launcher, taken and removed first (see _let_go_of_left).
+    One that cannot be is put aside under a name no session has, with
+    its note, for a later launcher to take and remove, and said: left in
     its place, no later session of that name could have its requests
-    kept. Raises OSError when the drop cannot be made."""
+    kept. Raises OSError when the drop cannot be made or noted."""
     drop = os.path.join(private_dir(host.state.api_drop_dir), session)
-    if not _removed(drop):
+    if os.path.lexists(drop) and not _let_go_of_left(host, drop):
         aside = f"{drop}.{time.time_ns()}{ASIDE_SUFFIX}"
         os.rename(drop, aside)
-        warn(f"what a session left in {aside} cannot be removed, it is yours to")
+        with contextlib.suppress(FileNotFoundError):
+            os.replace(
+                DropNote.path(host, session),
+                DropNote.path(host, os.path.basename(aside)),
+            )
+        warn(
+            f"what a session left in {aside} cannot be removed, it is yours to,"
+            " a later launch takes what it holds and tries again"
+        )
+    # Noted before it is made: a drop is never there without its note
+    DropNote(host.project_dir).write(DropNote.path(host, session))
     os.mkdir(drop, 0o700)
     return drop
 
@@ -752,7 +941,7 @@ def api_logged(settings: Settings, host: Host, session: str) -> Iterator[list[Ru
     # Also when it is off: what was kept while it was on goes all the
     # same, a body is not kept for longer because nothing is added
     let_go_of_old_bodies(host)
-    let_go_of_left_drops(host)
+    let_go_of_left_drops(host, session)
     if not settings.api_log:
         yield []
         return
@@ -762,10 +951,34 @@ def api_logged(settings: Settings, host: Host, session: str) -> Iterator[list[Ru
         # Asked for and not to be had: not a session without it
         raise Fatal(f"the requests to the model cannot be kept: {problem}") from problem
     keeper = Keeper.of(host, session, drop, time.time())
+    taking: threading.Thread | None = None
     try:
-        with in_background(_keep_taking, keeper):
+        with in_background(_keep_taking, keeper) as taking:
             yield api_log_args(drop)
     finally:
         _say_what_is_missing(keeper)
-        if not _removed(drop):
-            warn(f"what the session left in {drop} cannot be removed, it is yours to")
+        _let_go_of_own(host, session, drop, taking)
+
+
+def _let_go_of_own(
+    host: Host, session: str, drop: str, taking: threading.Thread | None
+) -> None:
+    """Remove the drop of a session that is over, with its note, once
+    what takes from it is done: noted taken first, nothing is taken of it
+    again whether it goes or not. One that what takes from it is still
+    at is left as it is, noted not taken, for the next launch to take
+    what it holds, see let_go_of_left_drops."""
+    if taking is not None and taking.is_alive():
+        warn(
+            f"what the session left in {drop} is left there, the next launch"
+            " takes what the launcher did not"
+        )
+        return
+    note = DropNote.path(host, session)
+    with contextlib.suppress(OSError):
+        DropNote(host.project_dir, taken=True).write(note)
+    if _removed(drop):
+        with contextlib.suppress(OSError):
+            os.unlink(note)
+    else:
+        warn(f"what the session left in {drop} cannot be removed, it is yours to")
