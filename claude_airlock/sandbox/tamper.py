@@ -8,24 +8,30 @@ tampered.py."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
-from ..files import private_dir, write_whole
+from ..errors import Fatal
+from ..files import file_id, private_dir, write_whole
 from ..launcher import Launcher, session_alive
 from ..notice import warn
+from ..paths import is_within
 from ..projects import memory_dirs
 from ..settings import Host
-from .bounded import CHECK_SECONDS, check_budget
+from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget
 from .build_files import build_fingerprint
 from .fingerprint import agent_memory_dirs, host_exec_fingerprint, project_names
 from .git_config import home_git_configs
 from .history import own_names
 from .home import CONFIG, SHARED_AGENT_MEMORY
 from .tampered import (
+    Whose,
     not_all_looked_at,
     planted_projects,
     report_build_changes,
@@ -37,6 +43,10 @@ from .tampered import (
 
 # How much is said of what stopped a check that could not be run
 PROBLEM_WIDTH = 200
+# What a pending check is named with between the name of its session and
+# .json once it is set aside, followed by when: no session's name has it,
+# see container_name of session.py
+ASIDE = "."
 
 
 def _texts(value: object) -> list[str]:
@@ -79,6 +89,11 @@ class HostCheck:
     # The user's own git configs, none in a check saved by a version that
     # did not watch them
     git_configs: tuple[str, ...] = ()
+    # The sessions whose start it goes back to for what both watch, by
+    # their names, see since: those that ran next to this one, and those
+    # that ended before it without a check that could be run
+    next_to: tuple[str, ...] = ()
+    ended_before: tuple[str, ...] = ()
 
     @classmethod
     def take(
@@ -119,6 +134,8 @@ class HostCheck:
             "memory": self.memory,
             "shared_config": self.shared_config,
             "git_configs": list(self.git_configs),
+            "next_to": list(self.next_to),
+            "ended_before": list(self.ended_before),
             **(
                 {"projects": self.projects, "own_projects": list(self.own_projects)}
                 if self.projects_taken
@@ -142,6 +159,58 @@ class HostCheck:
             tuple(_texts(pending.get("own_projects", []))),
             projects_taken="projects" in pending,
             git_configs=tuple(_texts(pending.get("git_configs", []))),
+            next_to=tuple(_texts(pending.get("next_to", []))),
+            ended_before=tuple(_texts(pending.get("ended_before", []))),
+        )
+
+    def _roots(self) -> list[str]:
+        """Where what the check watches is: the mounted directories,
+        ~/.claude, the memory directories, the config the sandboxed
+        sessions share and the user's git configs."""
+        own = [self.claude_dir, self.shared_config]
+        return [*self.watched, *self.memory, *self.git_configs, *filter(None, own)]
+
+    def since(self, earlier: Sequence[Earlier]) -> HostCheck:
+        """This check, going back to the start of each earlier one for what
+        both watch (see _carried), the oldest last: a change made while
+        both sessions ran, and undone before the earlier one ended, is in
+        no check otherwise. Session A plants a git hook, B starts with it
+        there, A takes it out and ends, B puts it back and ends: as each
+        found it as it started, neither changed it. The earlier ones are
+        those of sessions still going, and those kept that could not be
+        run, see report_unchecked_sessions. Taken earlier, what they say
+        was there when that session started: what that session or the
+        user changed since is said by this check too, and that it may be
+        their doing, see Whose."""
+        before, build = dict(self.before), self.build
+        projects, own = self.projects, set(self.own_projects)
+        mine = self._roots()
+        named: dict[bool, list[str]] = {True: [], False: []}
+        for one in sorted(earlier, key=lambda one: one.taken, reverse=True):
+            theirs, roots = one.check, one.check._roots()
+            shared = [root for root in mine if root in roots]
+            apart = [root for root in [*mine, *roots] if root not in shared]
+            if not shared:
+                continue
+            was = (before, build, projects)
+            before = _carried(before, theirs.before, shared, apart)
+            if build is not None and theirs.build is not None:
+                build = _carried(build, theirs.build, shared, apart)
+            same_home = theirs.claude_dir == self.claude_dir
+            if same_home and theirs.projects_taken and projects is not None:
+                projects = theirs.projects if theirs.projects is not None else projects
+                own.update(theirs.own_projects)
+            # Named where it goes back further than this one's own start
+            if (before, build, projects) != was:
+                named[one.going].insert(0, one.session)
+        return dataclasses.replace(
+            self,
+            before=before,
+            build=build,
+            projects=projects,
+            own_projects=tuple(sorted(own)),
+            next_to=tuple(dict.fromkeys(named[True])),
+            ended_before=tuple(dict.fromkeys(named[False])),
         )
 
     def report(self, unchecked: str = "") -> None:
@@ -152,6 +221,7 @@ class HostCheck:
         check, see report_not_all_made. unchecked is the name of an
         earlier session that ended without this check, when the report
         is the late one for it."""
+        of = Whose(unchecked, self.next_to, self.ended_before)
         work = check_budget()
         after = host_exec_fingerprint(
             self.watched,
@@ -164,7 +234,7 @@ class HostCheck:
         report_tampering(
             self.before,
             after,
-            unchecked,
+            of,
             self.claude_dir,
             self.memory,
             self.shared_config,
@@ -172,17 +242,55 @@ class HostCheck:
         build: dict[str, str] = {}
         if self.build is not None:
             build = build_fingerprint(self.watched, self.git_configs, work=work)
-            report_build_changes(self.build, build, unchecked)
+            report_build_changes(self.build, build, of)
         report_not_all_made(
             not_all_looked_at(self.before, self.build or {}),
             not_all_looked_at(after, build),
-            unchecked,
+            of,
         )
         if self.projects_taken:
             planted = planted_projects(
                 self.projects, self.own_projects, self.claude_dir
             )
-            report_projects(planted, unchecked)
+            report_projects(planted, of)
+
+
+def _carried(
+    mine: dict[str, str],
+    theirs: dict[str, str],
+    shared: Sequence[str],
+    apart: Sequence[str],
+) -> dict[str, str]:
+    """A fingerprint with what one taken earlier has of what both watch,
+    in the place of its own: within the roots both have (shared), but for
+    what is within one that only one of them has (apart), as the memory
+    of one project is within the ~/.claude of both. What was there then,
+    and not what was not: a file that came since is new to it. Of an
+    earlier one whose look was cut (see NOT_ALL_LOOKED_AT), what it did
+    not get to is not known to have been absent: only what it has is
+    taken."""
+
+    def within(path: str) -> bool:
+        return any(is_within(path, root) for root in shared) and not any(
+            is_within(path, root) for root in apart
+        )
+
+    whole = NOT_ALL_LOOKED_AT not in theirs
+    kept = {path: stamp for path, stamp in mine.items() if not (whole and within(path))}
+    kept.update((path, stamp) for path, stamp in theirs.items() if within(path))
+    return kept
+
+
+class Earlier(NamedTuple):
+    """A check still pending as another session starts: of a session that
+    is still going, or one that could not be run, kept for a later launch
+    (see report_unchecked_sessions). The name of its session, when it was
+    taken, and whether its session was still going."""
+
+    session: str
+    taken: float
+    check: HostCheck
+    going: bool = True
 
 
 class PendingCheck:
@@ -190,7 +298,8 @@ class PendingCheck:
     that dies with its terminal (a killed Emacs buffer, a closed window,
     a crash) never gets to compare, the next launch finds the file and
     does it instead (see report_unchecked_sessions). The file is named
-    after the container."""
+    after the container, and holds the name too: one set aside is named
+    otherwise, see _set_aside."""
 
     def __init__(self, file: Path, check: HostCheck) -> None:
         self._file = file
@@ -199,26 +308,43 @@ class PendingCheck:
     @classmethod
     def begin(cls, host: Host, session: str, watched: list[str]) -> PendingCheck:
         """Take the check of a session about to start and keep it, once
-        the checks earlier sessions left have run. Written whole: a
-        launcher that starts meanwhile reads the checks that are there,
-        and drops one it cannot read. What is remembered is of the
-        project, and of its agents, in it and for every project in the
-        ~/.claude of the sandboxed sessions (see _report_memory)."""
-        file = Path(host.state.pending_checks_dir, session + ".json")
-        report_unchecked_sessions(file.parent)
+        the checks earlier sessions left have run, going back to the
+        start of those still pending for what it shares with them, see
+        HostCheck.since. Written whole: a launcher that starts meanwhile
+        reads the checks that are there, and drops one it cannot read.
+        Never over one kept that could not be run, which is set aside
+        (see _set_aside). What is remembered is of the project, and of
+        its agents, in it and for every project in the ~/.claude of the
+        sandboxed sessions (see _report_memory). Fatal when the check
+        cannot be taken: no session is started without one."""
+        directory = Path(host.state.pending_checks_dir)
+        earlier = report_unchecked_sessions(directory)
         shared_config = os.path.join(host.state.sandbox_claude_dir, CONFIG)
         shared_memory = os.path.join(host.state.sandbox_claude_dir, SHARED_AGENT_MEMORY)
-        check = HostCheck.take(
-            watched,
-            host.claude_dir,
-            [*memory_dirs(host), *agent_memory_dirs(watched), shared_memory],
-            shared_config,
-            sorted(own_names(host)),
-            home_git_configs(host),
-        )
+        taken = time.time()
+        try:
+            check = HostCheck.take(
+                watched,
+                host.claude_dir,
+                [*memory_dirs(host), *agent_memory_dirs(watched), shared_memory],
+                shared_config,
+                sorted(own_names(host)),
+                home_git_configs(host),
+            )
+        except Exception as problem:  # noqa: BLE001
+            # Unforeseen, as for a check that is run: a traceback would end
+            # every later launch of the project the same way
+            said = repr(problem)[:PROBLEM_WIDTH]
+            raise Fatal(
+                "the check of what this session leaves behind cannot be taken,"
+                f" so it is not started: {said}"
+            ) from None
         report_left_out(check.before, check.build or {})
-        private_dir(str(file.parent))
-        pending = {**Launcher.current().as_fields(), **check.as_fields()}
+        check = check.since(earlier)
+        file = Path(private_dir(str(directory)), session + ".json")
+        _set_aside(file)
+        launcher = Launcher.current().as_fields()
+        pending = {**launcher, "session": session, "taken": taken, **check.as_fields()}
         write_whole(str(file), json.dumps(pending))
         return cls(file, check)
 
@@ -232,13 +358,33 @@ class PendingCheck:
         _run_kept(self._check, self._file)
 
 
-def _run_kept(check: HostCheck, file: Path, unchecked: str = "") -> None:
+def _set_aside(file: Path) -> None:
+    """Move a pending check out of the way of a new one of the same name,
+    one kept that could not be run: under its session's name with ASIDE
+    and when. It is tried again by a later launch, and the new check
+    goes back to its start for what both watch (see HostCheck.since), as
+    it would to the start of a session still going."""
+    try:
+        file.rename(file.with_name(f"{file.stem}{ASIDE}{time.time_ns()}.json"))
+    except FileNotFoundError:
+        return
+
+
+def _run_kept(
+    check: HostCheck,
+    file: Path,
+    unchecked: str = "",
+    read_as: tuple[int, int] | None = None,
+) -> bool:
     """Run the check kept in a file, of the session over now or of one
     that ended without it (unchecked), and remove the file once it has
-    run. Whatever a session left that the check does not get through is
-    said, and the file kept for the next launch to try again. Passed on,
-    it would end this launch and every one after it, of any project, and
-    a session could have meant it to."""
+    run: of a check read from it, only while it is the file it was read
+    from (read_as, see file_id), another launcher that ran it as well
+    may have removed it, and a new session of that name have its own
+    there. Whatever a session left that the check does not get through
+    is said, and the file kept for the next launch to try again. Passed
+    on, it would end this launch and every one after it, of any project,
+    and a session could have meant it to. Whether it ran."""
     try:
         check.report(unchecked)
     except Exception as problem:  # noqa: BLE001
@@ -252,35 +398,74 @@ def _run_kept(check: HostCheck, file: Path, unchecked: str = "") -> None:
             " and tried again by the next launch, remove the file to be"
             " rid of it.",
         )
-        return
-    file.unlink(missing_ok=True)
+        return False
+    try:
+        if read_as is None or file_id(file.stat()) == read_as:
+            file.unlink()
+    except FileNotFoundError:
+        pass
+    return True
 
 
-def report_unchecked_sessions(directory: Path) -> None:
-    """Run the check for every session that ended without it, one still
-    going is left alone."""
+def _pending_in(file: Path) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
+    """The check kept in a file, with its session's launcher and the file
+    as it was read (see file_id). None when there is none: said, and the
+    file kept when it cannot be read now (a passing error, too many
+    files open, a disk that failed), dropped when it holds no check."""
+    try:
+        with open(file, "rb") as opened:
+            about = os.fstat(opened.fileno())
+            content = opened.read()
+    except OSError as problem:
+        warn(
+            f"a pending check cannot be read now ({problem.strerror}), it is"
+            f" kept for the next launch: {file}",
+        )
+        return None
+    try:
+        saved = json.loads(content)
+        launcher = Launcher.from_fields(saved)
+        check = HostCheck.from_fields(saved)
+        session = saved.get("session", file.stem.partition(ASIDE)[0])
+        taken = saved.get("taken", about.st_mtime)
+        if not isinstance(session, str) or isinstance(taken, bool):
+            raise TypeError("not a session")
+        earlier = Earlier(session, float(taken), check)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        # Said out loud, a check must not vanish without a word
+        warn(
+            f"dropping an unreadable pending check: {file}",
+        )
+        file.unlink(missing_ok=True)
+        return None
+    return launcher, earlier, file_id(about)
+
+
+def report_unchecked_sessions(directory: Path) -> list[Earlier]:
+    """Run the check for every session that ended without it. Returns the
+    checks still pending, the oldest first: of a session still going,
+    left alone, and of one that could not be run now, kept for a later
+    launch."""
+    pending: list[Earlier] = []
     for file in sorted(directory.glob("*.json")):
-        try:
-            pending = json.loads(file.read_text(encoding="utf-8"))
-            launcher = Launcher.from_fields(pending)
-            check = HostCheck.from_fields(pending)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            # Said out loud, a check must not vanish without a word
-            warn(
-                f"dropping an unreadable pending check: {file}",
-            )
-            file.unlink(missing_ok=True)
+        found = _pending_in(file)
+        if found is None:
             continue
-        if session_alive(launcher, file.stem):
+        launcher, earlier, read_as = found
+        session, check = earlier.session, earlier.check
+        if session_alive(launcher, session):
+            pending.append(earlier)
             continue
         # Said first: this launch waits for it, of whatever project, and
         # it is the earlier session's to make long
         warn(
-            f"checking what the session {file.stem} left behind in"
+            f"checking what the session {session} left behind in"
             f" {', '.join(check.watched)}, which its launcher did not: for no"
             f" more than {CHECK_SECONDS // 60} minutes.",
             "Should a session have made that long, Ctrl-C leaves the check for"
             f" the next launch, and removing {file} drops it: what changed there"
             " is then yours to review (git status).",
         )
-        _run_kept(check, file, file.stem)
+        if not _run_kept(check, file, session, read_as):
+            pending.append(earlier._replace(going=False))
+    return sorted(pending, key=lambda one: one.taken)

@@ -651,7 +651,21 @@ checked by the next `claude-airlock` launch instead, of whatever project.
 That launch first says whose check it is, what it looks at, and which
 file to remove to be rid of it: Ctrl-C there leaves the check for the
 launch after. If that check fails to run, the launch says so and goes on,
-and the launch after it tries again.
+and the launch after it tries again. A check that cannot be taken as a
+session starts ends the launch, saying why: no session starts without
+one.
+
+Sessions that run side by side, of one project or of several, are checked
+together for what both watch. A session's check goes back to where the
+check of each still running when it started began, and of each kept that
+could not be run: one session could plant a git hook, the second start
+with it there, the first take it out and end, and the second put it back
+and end, with neither having changed it from where it started. So a
+change one of them made, or you made meanwhile, is named when each of
+them ends, and the line says which other session it may be from (`this
+session, or the session claude-api-2 that ran next to it, changed ...`).
+What only one of them watches, the memory of its own project, is its
+own.
 
 ## The opt-in doors
 

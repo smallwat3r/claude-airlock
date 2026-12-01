@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from ..notice import warn
 from ..paths import is_within
@@ -32,10 +33,41 @@ from .shared_config import (
 MOST_NAMED = 20
 
 
-def _whose(unchecked: str) -> str:
+@dataclass(frozen=True)
+class Whose:
     """The session a report is of: this one, or by its name an earlier
-    one that ended without its check (unchecked)."""
-    return f"the session {unchecked}" if unchecked else "this session"
+    one that ended without its check (unchecked). With, by their names,
+    the other sessions whose start its check goes back to for what both
+    watch, see HostCheck.since of tamper.py: those that ran next to it
+    (next_to), and those that ended before it without a check that could
+    be run (ended_before). What changed since may be of their doing."""
+
+    unchecked: str = ""
+    next_to: tuple[str, ...] = ()
+    ended_before: tuple[str, ...] = ()
+
+    @property
+    def others(self) -> str:
+        """What a report says of the other sessions, after the one it is
+        of: empty for none."""
+        said = [
+            f"{'the session' if len(names) == 1 else 'the sessions'}"
+            f" {', '.join(names)} {what}"
+            for names, what in (
+                (self.next_to, "that ran next to it"),
+                (self.ended_before, "that ended before it without its check"),
+            )
+            if names
+        ]
+        return f", or {' or '.join(said)}," if said else ""
+
+    def __str__(self) -> str:
+        own = f"the session {self.unchecked}" if self.unchecked else "this session"
+        return own + self.others
+
+
+# Of a report, this session alone
+THIS_SESSION = Whose()
 
 
 def not_all_looked_at(*fingerprints: dict[str, str]) -> str:
@@ -70,12 +102,12 @@ def _first_named(paths: list[str]) -> list[str]:
 
 
 def report_build_changes(
-    before: dict[str, str], after: dict[str, str], unchecked: str = ""
+    before: dict[str, str], after: dict[str, str], of: Whose = THIS_SESSION
 ) -> None:
     """Name the files of build_fingerprint that differ, the first
-    MOST_NAMED of them. unchecked as for report_tampering."""
+    MOST_NAMED of them, of the session of a Whose."""
     differ = differing(before, after)
-    whose = f"{_whose(unchecked)} started"
+    whose = f"{of} started"
     own = [path for path in differ if is_launcher_file(path)]
     if own:
         warn(
@@ -126,16 +158,16 @@ def report_left_out(*fingerprints: dict[str, str]) -> None:
     )
 
 
-def report_not_all_made(started: str, ended: str, unchecked: str = "") -> None:
+def report_not_all_made(started: str, ended: str, of: Whose = THIS_SESSION) -> None:
     """Say that the check of a session did not get to all it watches,
     when the deadline of the check cut its look as the session started
     (started) or once it was over (ended), each why, empty for one that
     was not cut. Never as a change or as none: what a look did not get to
     is not compared (see differing), and the user is told to look
-    themselves. unchecked as for report_tampering."""
+    themselves. Of the session of a Whose."""
     if not (started or ended):
         return
-    whose = _whose(unchecked)
+    whose = str(of)
     if not ended:
         at = f"as {whose} started"
     elif started:
@@ -185,7 +217,7 @@ def _report_memory(changed: list[str], heading: str) -> None:
 
 
 def _report_remembered(
-    remembered: list[str], shared_memory: str, unchecked: str = ""
+    remembered: list[str], shared_memory: str, of: Whose = THIS_SESSION
 ) -> None:
     """Name the changed files of what Claude remembers of the project,
     and apart, those of what the agents remember for every project in
@@ -196,7 +228,7 @@ def _report_remembered(
     can have it leave instructions for the next ones. What the sandboxed
     sessions share is written by every one of them, of another project
     too, that ran meanwhile."""
-    whose = _whose(unchecked)
+    whose = str(of)
     shared = [
         path for path in remembered if shared_memory and is_within(path, shared_memory)
     ]
@@ -236,7 +268,9 @@ def _shared_changes(differ: list[str], config: str) -> list[str]:
     return said + [part for part, _ in SHARED_STEERING if part in parts]
 
 
-def _report_shared_config(config: str, changed: list[str], unchecked: str = "") -> None:
+def _report_shared_config(
+    config: str, changed: list[str], of: Whose = THIS_SESSION
+) -> None:
     """Say what changed of what the config the sandboxed sessions share
     has them do, see _shared_changes. Said apart from the rest: nothing
     of it runs on the host, but every later sandboxed session of every
@@ -247,7 +281,7 @@ def _report_shared_config(config: str, changed: list[str], unchecked: str = "") 
     account the session is logged in with drive it from elsewhere, and
     an API key approved there is taken without a question."""
     warn(
-        f"{_whose(unchecked)} changed what sandboxed sessions start with, of other"
+        f"{of} changed what sandboxed sessions start with, of other"
         " projects too, in the config they share:",
         f"  {config}: {', '.join(changed)}",
         "Look at it before the next session: the servers with claude mcp list"
@@ -258,7 +292,7 @@ def _report_shared_config(config: str, changed: list[str], unchecked: str = "") 
 def report_tampering(
     before: dict[str, str],
     after: dict[str, str],
-    unchecked: str = "",
+    of: Whose = THIS_SESSION,
     claude_dir: str = "",
     memory: Sequence[str] = (),
     shared_config: str = "",
@@ -267,14 +301,14 @@ def report_tampering(
     the memory directories apart (see _report_remembered), what the
     agents remember in the ~/.claude of the sandboxed sessions too, next
     to the config they share, and what steers them of that config, the
-    sandbox's own (see _report_shared_config). unchecked is the name of
-    an earlier session that ended without this check, when the report is
-    the late one for it."""
+    sandbox's own (see _report_shared_config). Of the session of a Whose:
+    of an earlier one that ended without this check (Whose.unchecked),
+    when the report is the late one for it."""
     differ = differing(before, after)
     remembered = [path for path in differ if any(is_within(path, d) for d in memory)]
     base = os.path.dirname(shared_config)
     shared_memory = os.path.join(base, SHARED_AGENT_MEMORY) if shared_config else ""
-    _report_remembered(remembered, shared_memory, unchecked)
+    _report_remembered(remembered, shared_memory, of)
     of_config = [
         path
         for path in differ
@@ -283,21 +317,22 @@ def report_tampering(
     # Not for a check saved by a version that did not watch the config
     if of_config and shared_config in before:
         _report_shared_config(
-            shared_config, _shared_changes(of_config, shared_config), unchecked
+            shared_config, _shared_changes(of_config, shared_config), of
         )
     others = set(differ).difference(remembered, of_config)
     changed = _named_changes([path for path in differ if path in others], claude_dir)
     if not changed:
         return
-    if unchecked:
+    if of.unchecked:
         heading = (
-            f"the session {unchecked} ended without its check. Since"
-            " it started, by its doing or yours, these files that can run commands"
-            " on the host, or that Claude follows there, have changed:"
+            f"the session {of.unchecked} ended without its check. Since"
+            f" it{of.others} started, by its doing or yours, these files that"
+            " can run commands on the host, or that Claude follows there, have"
+            " changed:"
         )
     else:
         heading = (
-            "this session changed files that can run commands"
+            f"{of} changed files that can run commands"
             " on the host, or that Claude follows there:"
         )
     warn(
@@ -329,12 +364,12 @@ def planted_projects(
     ]
 
 
-def report_projects(planted: list[str] | None, unchecked: str = "") -> None:
+def report_projects(planted: list[str] | None, of: Whose = THIS_SESSION) -> None:
     """Name the directories of other projects that came to be while a
     session ran, see planted_projects. Said apart from the rest: nothing
     of it is the project's own, and it is not always the session's
     doing, a project first used meanwhile has one made for it."""
-    whose = _whose(unchecked)
+    whose = str(of)
     if planted is None:
         warn(
             f"where Claude Code keeps what it remembers of each project, more"
