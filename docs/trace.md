@@ -140,6 +140,26 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
   first call's. Nor does a call under the id of one before take its
   place as what a connection was made `during:`, each keeps its own
   time.
+- The lines of a transcript are shown in the order they were written,
+  each with the time it gives: a line added at the end and dated back is
+  not told as having happened in the middle. One dated more than 3
+  seconds before a line ahead of it, more than Claude Code's own lines
+  ever are, says so in capitals (`DATED BACK, written after a line dated
+  ...`), and one dated more than an hour after now `DATED AHEAD`. The
+  header counts them, `--failed` keeps them and `--json` has
+  `dated_back` or `dated_ahead`. Neither is taken for when the session
+  ran, nor is a connection said to be made `during:` a call of one: a
+  connection made while one says it ran says so after its `during:`
+  (`(a call DATED BACK says it ran then too)`), for then either that
+  line was written later than it says, or a line ahead of it was dated
+  ahead of when it was written, and the call named may not be the one
+  that ran. What the user typed while claude worked is shown where
+  claude was given it, at the time it was typed, which Claude Code
+  writes it with: not said to be dated back.
+
+  ```
+  claude   bash     $ npm ci  DATED BACK, written after a line dated 2026-01-02 10:00:12
+  ```
 - Long commands, diffs and replies are cut to a few lines, and the output
   of a call is shown only when it failed. `--verbose` shows more.
 - The header names no more than 50 tools under `tool calls`, the most
@@ -549,6 +569,11 @@ their names: what a use of the SSH agent signed or asked for is
 - A command no process was seen of has `unseen`, see [What ran](#what-ran).
 - A request to the model whose length is not known has `unmeasured`, it
   is not looked for on the wire, see [On the wire](#on-the-wire).
+- An event of a line of the transcript dated back has `dated_back`, of
+  one dated ahead `dated_ahead`, and what happened on the network while
+  a call of one says it ran `during_dated_back`, see [Reading the
+  lines](#reading-the-lines). Its `time` is the one the line gives, the
+  objects are in the order the lines were written.
 - What was taken out of the transcript has `removed`, and what was put
   in where the launcher copied it `put_in`, see
   [The transcript](#the-transcript). A result shown apart from its call,
@@ -675,7 +700,7 @@ sandbox  dns         lookup 4a6f...3d.x.example.com TXT FLAGGED: an unusually lo
 | `asked for` | What the connection first asked a proxy to connect it to, see [What a connection is](#what-a-connection-is) |
 | `speaks` | What is spoken on a port that does not say, by the first bytes sent there |
 | `IN from` | A connection made to the session from outside, with the port of the session it was made to |
-| `during:` | The tool call that was running when the connection was made. By the clock, not proof |
+| `during:` | The tool call that was running when the connection was made. By the clock, not proof, and not a call of a line `DATED BACK` or `AHEAD` (see [Reading the lines](#reading-the-lines)) |
 | `(no call running)` | Claude Code itself (the API), or something a command left running |
 | `by:` | The process that made the connection, see [What ran](#what-ran) |
 | `FLAGGED` | A lookup that stands out: a very long name, a name with bytes no host name has (other than letters, digits, `-` and `_`), or many different names under one parent (30) or under one domain whatever is between (100). Data can be carried out that way, it is a prompt to look. Or a connection that is not what it looks, see [What a connection is](#what-a-connection-is) |
@@ -686,10 +711,14 @@ address is what was reached. Trust the address where the two differ.
 A trace looks through these records, and what the launcher noted of the
 session, for the time the launcher copied its transcripts, by its own
 clock, from when it first copied them to when it last did. The times the
-transcripts say they were written can make that longer, never move it: a
-session writes those itself. Of a session the launcher has no copy of,
-run outside the sandbox, for the time its transcripts say alone. When
-nothing says when, the header says they were `NOT LOOKED AT`.
+transcripts say they were written take no part in it: a session writes
+those itself, and two lines dated decades apart would have the trace
+look through every session of the project. Of a session the launcher
+has no copy of, run outside the sandbox, for the time its transcripts
+say alone, from the earliest to the latest of the lines in the order
+they were written (not one `DATED BACK` or `AHEAD`, see [Reading the
+lines](#reading-the-lines)). When nothing says when, the header says
+they were `NOT LOOKED AT`.
 
 - Connections are numbered in the order they were made in the trace,
   those made to the session among them. The number ties the lines of one

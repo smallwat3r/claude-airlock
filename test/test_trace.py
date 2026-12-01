@@ -32,6 +32,7 @@ from claude_airlock.report import (
     calls,
     outcomes,
     session_trace,
+    stream,
     summary,
     trace,
     transcript,
@@ -43,7 +44,13 @@ from claude_airlock.report.entries import read_entries
 from claude_airlock.report.heredocs import without_heredocs
 from claude_airlock.report.layout import Layout, event_json, folded, went_wrong
 from claude_airlock.report.session_trace import trace_budget
-from claude_airlock.report.stream import EVERYTHING, Filter, Timeline, ordered
+from claude_airlock.report.stream import (
+    EVERYTHING,
+    Filter,
+    Placing,
+    Timeline,
+    ordered,
+)
 from claude_airlock.report.transcript import Renewed, WalkOptions
 from claude_airlock.report.unseen import ran_between
 from claude_airlock.sandbox import runtime
@@ -1031,8 +1038,8 @@ class TraceTest(LauncherTest):
 
     def test_sessions_are_listed_by_when_they_last_did_something(self):
         # Started first and written last, as a session that goes on is
-        late = self.write_transcript("0d", prompts_at(1_800_000_000, 1_800_009_000))
-        between = self.write_transcript("0e", prompts_at(1_800_005_000))
+        late = self.write_transcript("0d", prompts_at(1_780_000_000, 1_780_009_000))
+        between = self.write_transcript("0e", prompts_at(1_780_005_000))
         os.utime(late, (1, 1))
         os.utime(between, (2, 2))
         listed = [
@@ -1041,7 +1048,7 @@ class TraceTest(LauncherTest):
         ]
         assert listed == ["0d", "0e", "3fa9c0de"]
         assert (
-            f"{datetime.fromtimestamp(1800009000):%Y-%m-%d %H:%M}  0d"
+            f"{datetime.fromtimestamp(1780009000):%Y-%m-%d %H:%M}  0d"
             in self.launch("--trace", "list").stdout
         )
 
@@ -1092,7 +1099,7 @@ class TraceTest(LauncherTest):
         assert "matches no session" in missing.stderr
 
     def test_sessions_are_listed_as_json_and_traced_all_at_once(self):
-        older = self.write_transcript("0d", prompts_at(1_800_000_000))
+        older = self.write_transcript("0d", prompts_at(1_780_000_000))
         os.utime(older, (1, 1))
         rows = self.launch("--trace", "list", "--json").stdout.splitlines()
         listed = {row["session"]: row for row in map(json.loads, rows)}
@@ -1104,7 +1111,7 @@ class TraceTest(LauncherTest):
             "removed": False,
             "title": "fix the build",
         }
-        stamp = datetime.fromtimestamp(1_800_000_000).astimezone()
+        stamp = datetime.fromtimestamp(1_780_000_000).astimezone()
         assert listed["0d"]["last"] == stamp.isoformat(timespec="milliseconds")
         # Every session, the one the launcher took in first first, each
         # with its record ahead of its events
@@ -1270,17 +1277,27 @@ class TraceTest(LauncherTest):
         assert "half  a pair" in shown
         assert "# cost" not in shown
 
-    def test_the_header_says_when_by_the_earliest_and_the_latest_and_the_cost(self):
-        # The order of the entries is the session's to choose
-        late = {"type": "user", "timestamp": "2026-01-02T11:30:00Z"}
-        early = {"type": "user", "timestamp": "2026-01-02T10:00:00Z"}
+    def test_the_header_says_when_by_the_lines_in_their_order_and_the_cost(self):
+        def dated(stamp: str) -> dict:
+            return {"type": "user", "timestamp": stamp}
+
+        early, late = dated("2026-01-02T10:00:00Z"), dated("2026-01-02T11:30:00Z")
         spent = {
             "type": "cost-state",
             "totalCostUSD": 1.25,
             "totalLinesAdded": 3,
             "totalLinesRemoved": 1,
         }
-        rows = overview([late, early, spent])
+        # Lines a session added last, dated back and ahead, do not make
+        # it run for longer: one dated back as Claude Code dates its lines
+        # out of order is in order all the same
+        added = [
+            dated("1970-01-03T00:00:00Z"),
+            dated("2026-01-02T09:00:00Z"),
+            dated("2026-01-02T11:29:58Z"),
+            dated("2200-01-01T00:00:00Z"),
+        ]
+        rows = overview([early, late, spent, *added])
         first, last = (
             datetime(2026, 1, 2, hour, minute, tzinfo=UTC).astimezone()
             for hour, minute in ((10, 0), (11, 30))
@@ -1314,22 +1331,63 @@ class TraceTest(LauncherTest):
         for line in shown.splitlines():
             assert re.search(r"^(#|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  \w+ +\S)", line)
 
-    def test_the_network_of_a_session_is_looked_for_over_all_of_its_time(self):
+    def looked_through(self) -> tuple[float, float]:
+        """From when to when the records are looked through for what the
+        session of the transcript did."""
         asked: list[tuple[float, float]] = []
 
         def network(recorded, _verbose):
             asked.append((recorded.start, recorded.end))
             return [], []
 
-        # An entry that says it is from long ago, written last
-        self.add({"type": "user", "timestamp": "2020-01-01T00:00:00Z"})
-        host = self.host
         file = self.transcripts / f"{self.SESSION}.jsonl"
         with unittest.mock.patch.object(session_trace, "network", network):
-            session_trace.session_events(file, host, False, trace_budget())
+            session_trace.session_events(file, self.host, False, trace_budget())
         ((start, end),) = asked
+        return start, end
+
+    def test_the_network_of_a_session_is_looked_for_over_all_of_its_time(self):
+        # Entries that say they are from long ago and far ahead, written
+        # last, are not when it ran
+        self.add(
+            {"type": "user", "timestamp": "2020-01-01T00:00:00Z"},
+            {"type": "user", "timestamp": "2200-01-01T00:00:00Z"},
+        )
+        start, end = self.looked_through()
         assert start < end
-        assert datetime.fromtimestamp(end).year == 2026
+        first, last = (datetime.fromtimestamp(when) for when in (start, end))
+        assert (first.year, first.hour, last.year, last.hour) == (2026, 10, 2026, 10)
+
+    def test_the_network_of_a_session_the_launcher_copied_is_looked_for_then(self):
+        file = self.transcripts / f"{self.SESSION}.jsonl"
+        copy = recorder.copy_path(self.host, file)
+        recorder.catch_up(file, copy)
+        os.utime(copy, (1_780_000_000, 1_780_000_000))
+        noted = Path(f"{copy}{recorder.FIRST_SUFFIX}")
+        noted.write_text(repr(1_779_000_000.0))
+        # By the launcher's clock, whatever the entries say, those it
+        # copied (of 2026-01-02) and those added since
+        self.add({"type": "user", "timestamp": "2020-01-01T00:00:00Z"})
+        assert self.looked_through() == (1_779_000_000.0, 1_780_000_000.0)
+
+    def test_a_line_added_and_dated_back_is_shown_where_it_was_written(self):
+        added = self.call("t9", "Bash", command="npm ci")
+        # Before the last of the session's own lines, 10:00:03
+        self.add({**added, "timestamp": "2026-01-02T09:59:00Z"})
+        lines = self.launch("--trace").stdout.splitlines()
+        (dated,) = [line for line in lines if "$ npm ci" in line]
+        (last,) = [line for line in lines if "file: main.go" in line]
+        assert lines.index(dated) > lines.index(last)
+        assert "  DATED BACK, written after a line dated 2026-01-02 " in dated
+        assert dated.startswith(
+            f"{datetime(2026, 1, 2, 9, 59, tzinfo=UTC).astimezone():%Y-%m-%d %H:%M:%S}"
+        )
+        said = "1 DATED BACK, each shown where it was written with the time it gives"
+        assert any(line.startswith(f"# transcript  {said}") for line in lines)
+        assert "$ npm ci" in self.launch("--trace", "--failed").stdout
+        objects = map(json.loads, self.launch("--trace", "--json").stdout.splitlines())
+        (call,) = [o for o in objects if o.get("id") == "t9"]
+        assert call["dated_back"] is True
 
     def test_tags_without_their_end_take_no_time(self):
         started = time.monotonic()
@@ -1947,18 +2005,22 @@ class ArgumentsTest:
         assert len(line) < 300
 
 
-def made_during(entries: list[dict], second: int, live: bool = False) -> list[str]:
+def made_during(entries: list[dict], second: float, live: bool = False) -> list[str]:
     """What a connection made at a second of the minute of the entries is
     said to be made during, by their events: of a transcript that is all
-    there, or live."""
+    there, placed as a trace places them, or live."""
+    when = datetime.fromisoformat(transcribed.at(0)).timestamp() + second
+    made = Event(when, Who.SANDBOX, Kind.NET, ["tcp"], {})
     if live:
         walk = transcript.Walk("/p", WalkOptions(live=True, budget=Renewed()))
         found = [event for entry in entries for event in walk.take(entry)]
-    else:
-        found = events(entries)
-    when = datetime.fromisoformat(transcribed.at(second)).timestamp()
-    made = Event(when, Who.SANDBOX, Kind.NET, ["tcp"], {})
-    ordered([*found, made], lambda event: event, Timeline(), EVERYTHING)
+        ordered([*found, made], lambda event: event, Timeline(), EVERYTHING)
+        return made.notes
+    options = WalkOptions(budget=trace_budget())
+    placing = Placing()
+    placing.written(session_trace.walked_lines(entries, [], "/p", options))
+    placing.happened([made])
+    placing.ordered(Timeline(), EVERYTHING)
     return made.notes
 
 
@@ -1983,6 +2045,60 @@ class DuringTest:
             "during: [2] read README.md (+1 more)"
         ]
         assert made_during(written, 16, live=True) == ["(no call running)"]
+
+    def test_lines_added_and_dated_back_are_where_they_were_written(self):
+        ran = [
+            prompt("hi"),
+            transcribed.call("t1", "Bash", 10, command=self.CURL),
+            transcribed.result("t1", "ok", 15),
+        ]
+        # Dated back as far as Claude Code's own lines can be, the call is
+        # placed after the result ahead of it, and runs from there
+        close = [
+            transcribed.call("t2", "Bash", 13, command="npm ci"),
+            transcribed.result("t2", "ok", 20),
+        ]
+        assert made_during([*ran, *close], 14) == [f"during: $ {self.CURL}"]
+        assert made_during([*ran, *close], 16) == ["during: $ npm ci"]
+        # Further back, it is said to be, and is no call anything ran
+        # during: a connection while it says it ran says so
+        back = [
+            transcribed.call("t2", "Bash", 11, command="npm ci"),
+            transcribed.result("t2", "ok", 20),
+        ]
+        assert made_during([*ran, *back], 14) == [
+            f"during: $ {self.CURL}",
+            stream.DURING_DATED_BACK,
+        ]
+        assert made_during([*ran, *back], 16) == [
+            "(no call running)",
+            stream.DURING_DATED_BACK,
+        ]
+        assert made_during([*ran, *back], 25) == ["(no call running)"]
+
+    def test_a_line_dated_ahead_moves_no_line_after_it(self):
+        ahead = {**prompt("later"), "timestamp": "2200-01-01T00:00:00Z"}
+        ran = [
+            prompt("hi"),
+            ahead,
+            transcribed.call("t1", "Bash", 10, command=self.CURL),
+            transcribed.result("t1", "ok", 15),
+        ]
+        assert made_during(ran, 12) == [f"during: $ {self.CURL}"]
+        placing = Placing()
+        options = WalkOptions(budget=trace_budget())
+        placing.written(session_trace.walked_lines(ran, [], "/p", options))
+        shown = placing.ordered(Timeline(), EVERYTHING)
+        assert [event.details[0] for event in shown] == [
+            "hi",
+            "later",
+            f"$ {self.CURL}",
+        ]
+        assert (placing.ahead, placing.back) == (1, 0)
+        assert shown[1].notes == [stream.DATED_AHEAD]
+        assert shown[1].fields[stream.DATED_AHEAD_FIELD] is True
+        assert went_wrong(shown[1])
+        assert not went_wrong(shown[2])
 
 
 class LatestSessionTest(LauncherTest):

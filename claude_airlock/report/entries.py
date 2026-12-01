@@ -8,10 +8,12 @@ a count is one a session could reach, a list and a text are bounded."""
 
 from __future__ import annotations
 
+import enum
 import functools
 import os
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -44,6 +46,27 @@ from ..settings import Host
 # epoch: any other is not one a session ran at, and not one every
 # platform and time zone can show as a date
 EARLIEST, LATEST = 86400.0, 2e11
+# How many seconds a line of a transcript can be dated before the latest
+# line ahead of it, and still be taken as written in that order: Claude
+# Code writes the entries of a conversation as they happen, those of the
+# transcripts here at most 1.6 s apart from that order (a subagent's
+# step written after what was attached ahead of it, the results of its
+# calls run side by side, 0.9 s for a call). One dated further back was
+# not written when it says, or what came ahead of it was not (see
+# written_order): a session can add lines to its transcript, dated as
+# it likes. Within it a line is placed where it was written all the
+# same, so this is also how far a line dated ahead of when it was
+# written moves the lines after it unsaid.
+DATED_BACK_WITHIN = 3.0
+# And how far after now: further than the clock of a container drifts
+# from the host's, as Docker Desktop's can while the Mac sleeps. A time
+# further ahead is not one the session has run at yet.
+DATED_AHEAD_WITHIN = 3600.0
+# The kinds of line Claude Code writes out of the order of their times,
+# see written_order: what the user queued while claude worked, as an
+# entry and as the attachment it is given to the model in
+QUEUE_OPERATION = "queue-operation"
+QUEUED_COMMAND = "queued_command"
 # What a step of the model read, as the API counts it: not cached, newly
 # put in the cache, and read from it
 INPUT_TOKENS = (
@@ -426,9 +449,100 @@ def local_time(entry: dict) -> datetime | None:
         return None
 
 
+class Dated(enum.Enum):
+    """How the time a line of a transcript gives stands to the lines
+    ahead of it, see written_order."""
+
+    IN_ORDER = "in order"
+    # Before the latest line ahead of it, by more than DATED_BACK_WITHIN
+    BACK = "back"
+    # After now, by more than DATED_AHEAD_WITHIN
+    AHEAD = "ahead"
+
+
+class Dating(NamedTuple):
+    """When a line of a transcript is dated, next to the lines ahead of
+    it, see written_order."""
+
+    # The time it gives, none for none
+    stamp: datetime | None
+    # That time, or that of the line before it where it gives none, as a
+    # walk of the transcript dates its events (see Walk): 0 before any
+    when: float
+    # The latest time of the lines ahead of it that are in order, none
+    # before the first
+    ahead: float | None
+    dated: Dated
+    # Whether it is what the user queued while claude worked, as it is
+    # given to the model, which Claude Code dates back itself
+    queued: bool = False
+
+
+def _queued(entry: dict) -> bool:
+    """Whether a line is what was queued while claude worked, as it is
+    given to the model with the next result, dated when it was queued: a
+    prompt the user typed, a task that ended, what came from outside
+    meanwhile, see typed_while_working of told.py."""
+    given = entry.get("attachment") if entry.get("type") == "attachment" else None
+    return isinstance(given, dict) and given.get("type") == QUEUED_COMMAND
+
+
+def written_order(
+    entries: Iterable[dict], now: float | None = None
+) -> Iterator[Dating]:
+    """How each line of a transcript is dated, in the order of its lines.
+    A transcript is the session's to add to, with lines dated as it
+    likes: two written last and dated back would pass for what was done
+    then, and one dated decades away for a session that ran all that
+    time. A line is in order where it is dated no more than
+    DATED_BACK_WITHIN before the latest of those ahead of it, and not
+    more than DATED_AHEAD_WITHIN after now, else it is dated back or
+    ahead (see Dated), and its time is not where it is in the order. One
+    without a time of its own is dated as the line before it, as a walk
+    of the transcript dates its events.
+
+    Claude Code writes two kinds of line out of the order of their times,
+    which take no part in what is ahead of the next: what the user typed
+    while claude worked, as it was queued (QUEUE_OPERATION, dated then,
+    ahead of the lines of the step being written), and as it is given to
+    the model with the next result (see _queued), dated back to when it
+    was typed. The second is said to be."""
+    after = (time.time() if now is None else now) + DATED_AHEAD_WITHIN
+    latest: float | None = None
+    before = Dating(None, 0.0, None, Dated.IN_ORDER)
+    for entry in entries:
+        stamp = local_time(entry)
+        if stamp is None:
+            # Dated as the line before it, and standing as that does
+            yield before._replace(stamp=None)
+            continue
+        when = stamp.timestamp()
+        dated = Dated.IN_ORDER
+        if when > after:
+            dated = Dated.AHEAD
+        elif latest is not None and when < latest - DATED_BACK_WITHIN:
+            dated = Dated.BACK
+        queued = _queued(entry)
+        before = Dating(stamp, when, latest, dated, queued)
+        yield before
+        takes_part = not queued and entry.get("type") != QUEUE_OPERATION
+        if dated is Dated.IN_ORDER and takes_part:
+            latest = when if latest is None else max(latest, when)
+
+
 def entry_times(entries: list[dict]) -> list[datetime]:
-    """When each entry that says so was written, in order."""
-    return [when for when in map(local_time, entries) if when]
+    """When each entry that says so was written, in order: of those of a
+    transcript in the order of its lines, not the time of one dated back
+    or ahead (see written_order). Not the first and the last either, one
+    dated within DATED_BACK_WITHIN before those ahead of it is in order.
+    Of several transcripts one after the other, one dated before the end
+    of those ahead of it is left out as well, which takes neither the
+    earliest nor the latest from them."""
+    return [
+        dating.stamp
+        for dating in written_order(entries)
+        if dating.stamp and dating.dated is Dated.IN_ORDER
+    ]
 
 
 def message_content(entry: dict) -> object:

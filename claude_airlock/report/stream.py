@@ -5,14 +5,17 @@ that ran then, and those that were asked for chosen."""
 
 from __future__ import annotations
 
+import bisect
 import itertools
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
-from ..events import Event, Kind, Stage, Who, labelled
+from ..events import Event, Kind, Stage, Who, Wrong, labelled
 from .calls import call_label
+from .entries import Dated, Dating
 from .layout import shown_what, went_wrong
 
 # Of the call a connection is said to be made during
@@ -29,9 +32,17 @@ MOST_CALLS = 10_000
 # a session can leave thousands running, and every connection is marked
 MOST_LOOKED_AT = 1000
 MOST_DURING = 100
-
-# What an event comes with, where it is not alone: the transcript it is
-# from, for what follows several sessions
+# What the events of a line of a transcript dated before a line ahead of
+# it say of themselves, and those of one dated after now, see Placing,
+# and the field each is said by in --json
+DATED_BACK = "DATED BACK, written after a line dated {}"
+DATED_AHEAD = "DATED AHEAD, later than now"
+DATED_BACK_FIELD = "dated_back"
+DATED_AHEAD_FIELD = "dated_ahead"
+# What a connection made while a call of a line dated back says it ran
+# says after the call it was made during, and the field that says so
+DURING_DATED_BACK = "(a call DATED BACK says it ran then too)"
+DURING_DATED_BACK_FIELD = "during_dated_back"
 
 
 @dataclass(frozen=True)
@@ -94,7 +105,14 @@ class Timeline:
     transcript is the session's to add to, and a line written later
     under the id of the call that made a connection is not to take that
     call's place. A result ends the calls under its id that wait for
-    one, and no other: one that ended already keeps its end."""
+    one, and no other: one that ended already keeps its end.
+
+    Nor is a call of a line dated back or ahead (see Placing): when it
+    ran is not known. What happened on the network while one dated back
+    says it ran says so after the call it is said to be made during:
+    either that line was written later than it says, or one ahead of it
+    was dated ahead of when it was written, as it can be up to now, and
+    the call named may not be the one that ran then."""
 
     def __init__(self) -> None:
         # By their ids, the id noted under last at the end, each with the
@@ -109,6 +127,32 @@ class Timeline:
         self._next_look = 0.0
         # When the container of each session was started, by its name
         self._began: dict[str, float] = {}
+        # When the calls of lines dated back say they ran, as spans that
+        # do not meet, by where each starts and where each ends, see
+        # dated_back
+        self._back_from: list[float] = []
+        self._back_to: list[float] = []
+
+    def dated_back(self, spans: Iterable[tuple[float, float]]) -> None:
+        """Note when the calls of lines of the transcripts dated back say
+        they ran, see Placing: all of them, before the events are
+        taken."""
+        starts: list[float] = []
+        ends: list[float] = []
+        noted = zip(self._back_from, self._back_to, strict=True)
+        for start, end in sorted([*noted, *spans]):
+            if ends and start <= ends[-1]:
+                ends[-1] = max(ends[-1], end)
+            else:
+                starts.append(start)
+                ends.append(end)
+        self._back_from, self._back_to = starts, ends
+
+    def _over_dated_back(self, when: float) -> bool:
+        """Whether a call dated back says it ran at a time, see
+        dated_back."""
+        at = bisect.bisect_right(self._back_from, when) - 1
+        return at >= 0 and when <= self._back_to[at]
 
     def began(self, container: str, when: float) -> None:
         """Note when the container of a session was started. A call that
@@ -129,6 +173,9 @@ class Timeline:
         network, or a file of secrets opened, with the calls running at
         its time."""
         fields = event.fields
+        if fields.get(DATED_BACK_FIELD) or fields.get(DATED_AHEAD_FIELD):
+            # Of a line whose time is not when it was written, see Placing
+            return
         # No later than it is: an entry is the session's to date, and one
         # dated ahead would have all that is read after it be too long ago
         self._now = max(self._now, min(event.when, time.time()))
@@ -227,12 +274,15 @@ class Timeline:
         event.fields["during"] = list(dict.fromkeys(call for call, _ in named))
         if not running:
             event.notes.append("(no call running)")
-            return
-        # The one started last: the others are what it runs within, a
-        # subagent for one
-        _, latest = max(running, key=lambda found: found[1].started)
-        more = f" (+{len(running) - 1} more)" if len(running) > 1 else ""
-        event.notes.append(f"during: {latest.label}{more}")
+        else:
+            # The one started last: the others are what it runs within, a
+            # subagent for one
+            _, latest = max(running, key=lambda found: found[1].started)
+            more = f" (+{len(running) - 1} more)" if len(running) > 1 else ""
+            event.notes.append(f"during: {latest.label}{more}")
+        if self._over_dated_back(event.when):
+            event.notes.append(DURING_DATED_BACK)
+            event.fields[DURING_DATED_BACK_FIELD] = True
 
 
 def ordered[Found](
@@ -240,16 +290,119 @@ def ordered[Found](
     event: Callable[[Found], Event],
     timeline: Timeline,
     chosen: Filter,
+    placed: Callable[[Found], float] | None = None,
 ) -> list[Found]:
     """What was found in the order it happened, each event of it taken by
     the timeline, and of that what is chosen. Every event goes by the
     timeline, one that is not shown may be the call another was made
-    during."""
+    during. By the time of each event, or where each is placed when
+    that is given, see Placing."""
     # Stable, so what a transcript has at the same time keeps its order
-    in_order = sorted(found, key=lambda one: event(one).when)
+    in_order = sorted(found, key=placed or (lambda one: event(one).when))
     for one in in_order:
         timeline.take(event(one))
     return [one for one in in_order if chosen.wants(event(one))]
+
+
+def _a_call(event: Event) -> bool:
+    """Whether an event is of a call as it was issued, not of a result
+    told apart from it."""
+    return event.call and event.fields.get("stage") != Stage.RESULT
+
+
+def _ran(call: Event) -> tuple[float, float]:
+    """From when to when a call of a transcript that is all there says
+    it ran, by the times of its line and of the line of its result."""
+    seconds = call.fields.get("seconds")
+    length = seconds if isinstance(seconds, (int, float)) else 0.0
+    return call.when, call.when + max(length, 0.0)
+
+
+class Placing:
+    """Where the events of a trace go among each other: those of a
+    transcript in the order its lines were written, the others at their
+    time. A session can add lines to its transcript dated as it likes:
+    two written last and dated back would be told as having happened in
+    the middle, and a connection made then said to be made during their
+    call. So the events of each line are placed at the time it gives, or
+    at the latest of the lines ahead of it where it gives one before
+    that, see written_order. Those of a line dated back by more than a
+    session's lines come out of their order, or ahead of now, say so
+    (DATED_BACK, DATED_AHEAD) and go wrong: their time is shown as the
+    line gives it, it is not taken for when the session ran (see
+    entry_times), and nothing is said to be made during their call. Not
+    those of what Claude Code dates back itself, what was queued while
+    claude worked, which are placed where it was given all the same.
+
+    What is walked apart, what was put in a transcript and what was
+    taken out of it, is placed at its time: each of it says already that
+    it is not what the launcher copied."""
+
+    def __init__(self, now: float | None = None) -> None:
+        self._now = time.time() if now is None else now
+        # Each event found with where it is placed
+        self._found: list[tuple[float, Event]] = []
+        # When the calls of lines dated back say they ran, see
+        # Timeline.dated_back
+        self._back: list[tuple[float, float]] = []
+        # How many lines are dated back, and ahead
+        self.back = 0
+        self.ahead = 0
+
+    def written(self, lines: Iterable[tuple[Dating, list[Event]]]) -> None:
+        """Place the events of the lines of a transcript, each with how
+        it is dated, in the order of its lines."""
+        # The lines dated ahead before any in order, placed with the first
+        first: list[Event] = []
+        for dating, events in lines:
+            ahead = dating.ahead
+            # Each line counted by the time it gives, not one dated as
+            # the line before it
+            dates = dating.stamp is not None
+            if dating.dated is Dated.AHEAD:
+                self._said(events, DATED_AHEAD, DATED_AHEAD_FIELD)
+                self.ahead += dates
+                if ahead is None:
+                    first += events
+                    continue
+                placed = ahead
+            elif ahead is None:
+                placed = dating.when
+            else:
+                placed = max(dating.when, ahead)
+                if dating.dated is Dated.BACK and not dating.queued:
+                    stamp = f"{datetime.fromtimestamp(ahead):%Y-%m-%d %H:%M:%S}"
+                    self._said(events, DATED_BACK.format(stamp), DATED_BACK_FIELD)
+                    self.back += dates
+                    self._back += map(_ran, filter(_a_call, events))
+            self._found += ((placed, event) for event in [*first, *events])
+            first.clear()
+        self._found += ((self._now, event) for event in first)
+
+    def happened(self, events: Iterable[Event]) -> None:
+        """Place events at their time."""
+        self._found += ((event.when, event) for event in events)
+
+    @staticmethod
+    def _said(events: list[Event], note: str, field: str) -> None:
+        """Have the events of a line say how it is dated, those of the
+        session's: not the launcher's word on a line it could not read."""
+        for event in events:
+            if event.who is Who.SANDBOX:
+                continue
+            event.notes.append(note)
+            event.fields[field] = True
+            event.alerts.add(0)
+            event.went_wrong(Wrong.PART)
+
+    def ordered(self, timeline: Timeline, chosen: Filter) -> list[Event]:
+        """The events placed in order, see ordered: the timeline told
+        first when the calls of lines dated back say they ran."""
+        timeline.dated_back(self._back)
+        found = ordered(
+            self._found, lambda one: one[1], timeline, chosen, lambda one: one[0]
+        )
+        return [event for _, event in found]
 
 
 def record_event(when: float, lines: list[str]) -> Event:

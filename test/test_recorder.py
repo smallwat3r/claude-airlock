@@ -1124,8 +1124,7 @@ class RecorderTest(LauncherTest):
         started = time.time()
         recorder.catch_up(self.transcript, self.copy)
         start, end = self.looked_through(self.transcript) or (0.0, 0.0)
-        assert start == long_ago
-        assert started - 1 <= end <= time.time() + 1
+        assert started - 1 <= start <= end <= time.time() + 1
 
     def test_what_was_recorded_is_looked_for_since_the_copy_began(self):
         first = time.time() - 3 * 86400
@@ -1138,7 +1137,7 @@ class RecorderTest(LauncherTest):
         recorder.catch_up(self.transcript, self.copy)
         start, end = self.looked_through(self.transcript) or (0.0, 0.0)
         assert start <= first
-        assert end == 4e9 + 1
+        assert end <= time.time() + 1
 
     def test_a_copied_transcript_that_says_nowhere_when_it_ran_is_looked_for(self):
         timeless = self.write_transcript("0b", [{"type": "user", "message": {}}])

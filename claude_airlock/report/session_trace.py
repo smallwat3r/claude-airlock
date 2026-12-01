@@ -16,6 +16,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from ..budget import Budget
 from ..errors import Fatal
@@ -33,12 +34,22 @@ from ..recording.secrets import session_secrets
 from ..recording.started import Start, start_summary
 from ..settings import Host, Settings, load_settings
 from .api_events import place_calls
-from .entries import Reading, entry_times, short_id, step_of, title
+from .entries import (
+    Dating,
+    Reading,
+    calls_issued,
+    entry_times,
+    short_id,
+    step_of,
+    step_usage,
+    title,
+    written_order,
+)
 from .net_events import network
 from .noted import noted_events
 from .planted import INJECTION, read_said
 from .recorded import ReadTranscript, Recorded
-from .stream import EVERYTHING, Filter, Timeline, ordered
+from .stream import EVERYTHING, Filter, Placing, Timeline
 from .summary import (
     Figures,
     Flagged,
@@ -47,7 +58,7 @@ from .summary import (
     session_figures,
     summary,
 )
-from .transcript import WalkOptions, left_events, taken_out_events
+from .transcript import OtherPart, Walk, WalkOptions, taken_out_events
 from .unseen import mark_unseen, unseen_summary
 from .wire import on_the_wire
 
@@ -204,6 +215,22 @@ def _read_within(host: Host, path: Path, reading: Reading) -> ReadTranscript | N
     return ReadTranscript(path, taken.entries, compared, taken.whole)
 
 
+def _dated_header(placing: Placing) -> list[str]:
+    """The line that says how many lines of the transcripts are dated
+    back or ahead, see Placing, none when none is: a session can add
+    lines dated as it likes."""
+    said = [f"{placing.back} DATED BACK"] if placing.back else []
+    said += [f"{placing.ahead} DATED AHEAD"] if placing.ahead else []
+    if not said:
+        return []
+    line = (
+        f"{' and '.join(said)}, each shown where it was written with the time"
+        " it gives: that is not taken for when the session ran, nor is"
+        " anything said to be made during what it called, see --failed"
+    )
+    return [labelled("transcript", line)]
+
+
 def _budget_header(reading: Reading, walked: bool) -> list[str]:
     """The lines that say what the budget of a trace left out, none when
     it left nothing: the transcripts it read in part or not at all, or,
@@ -235,22 +262,56 @@ def _budget_header(reading: Reading, walked: bool) -> list[str]:
     return lines
 
 
+class Side(NamedTuple):
+    """The events of a transcript: those of each line of what it holds as
+    the launcher copied it, with how the line is dated (see
+    written_order), of what was put in it and of what was taken out of
+    it, and of them those of what it is known to hold (see
+    ReadTranscript.known), the ones its header is about."""
+
+    lines: list[tuple[Dating, list[Event]]]
+    put_in: list[Event]
+    removed: list[Event]
+    known: list[Event]
+    # Those of what was taken out of it, while it is still there
+    taken: list[Event]
+
+    @property
+    def events(self) -> list[Event]:
+        left = [event for _, events in self.lines for event in events]
+        return [*left, *self.put_in, *self.removed]
+
+
+def walked_lines(
+    entries: list[dict], others: list[dict], project_dir: str, options: WalkOptions
+) -> list[tuple[Dating, list[Event]]]:
+    """The events of each entry of a transcript, with how its line is
+    dated, walked as left_events walks them: an entry at a time, a result
+    whose call is among the others named after it."""
+    usage = dict(found for found in map(step_usage, entries) if found)
+    walk = Walk(project_dir, options, usage, OtherPart(calls_issued(others)))
+    dated = zip(entries, written_order(entries), strict=True)
+    lines = [(dating, walk.take(entry)) for entry, dating in dated]
+    walk.end()
+    return lines
+
+
 def _transcript_side(
     read: ReadTranscript, project_dir: str, options: WalkOptions
-) -> tuple[list[Event], list[Event]]:
-    """The events of a transcript, with those of what was put in it and
-    taken out of it, and of them those of what it is known to hold (see
-    ReadTranscript.known): the ones its header is about. What was put in
-    is walked apart from what was copied, as what was taken out is: a
-    result whose call is in another part is named after it, after the
-    one taken out where a call was put in in its place, as the launcher
-    copied it."""
+) -> Side:
+    """The events of a transcript, see Side. What was put in is walked
+    apart from what was copied, as what was taken out is: a result whose
+    call is in another part is named after it, after the one taken out
+    where a call was put in in its place, as the launcher copied it."""
     gone = read.compared.gone
     copied, put_in = read.apart
-    left = left_events(copied, [*put_in, *gone], project_dir, options)
-    known = left + put_in_events(put_in, copied, project_dir, options)
+    lines = walked_lines(copied, [*put_in, *gone], project_dir, options)
+    left = [event for _, events in lines for event in events]
+    added = put_in_events(put_in, copied, project_dir, options)
     removed = removed_events(gone, read.entries, project_dir, options)
-    return known + removed, known if read.entries else removed
+    if not read.entries:
+        return Side(lines, added, removed, removed, [])
+    return Side(lines, added, removed, left + added, removed)
 
 
 def _steps_told(
@@ -303,20 +364,22 @@ def _mounted(noted: Sequence[Event]) -> list[str]:
     ]
 
 
-def _when_ran(
-    host: Host, read: Sequence[ReadTranscript], entries: list[dict]
-) -> tuple[float, float] | None:
+def _when_ran(host: Host, read: Sequence[ReadTranscript]) -> tuple[float, float] | None:
     """When a session ran, as what the launcher recorded is looked
     through for: from the earliest to the latest of when the launcher
     copied the transcripts read (see copied_between), by its own clock,
-    and of the times their entries give, with what was taken out of
-    them. Those are the session's to write, in any order: they may make
-    the span longer, never move it off the launcher's own. By them alone
+    which the session cannot move. The times their entries give are the
+    session's to write, a line dated decades back would have the trace
+    look through every session of the project: they are taken only
     where the launcher copied none, of a session run outside the
-    sandbox. None when neither says."""
-    times = [when.timestamp() for when in entry_times(entries)]
-    for of_one in read:
-        times.extend(copied_between(host, of_one.path) or ())
+    sandbox, those in the order of the lines of each, see entry_times.
+    None when neither says."""
+    copied = [
+        when for of_one in read for when in copied_between(host, of_one.path) or ()
+    ]
+    if copied:
+        return min(copied), max(copied)
+    times = [when.timestamp() for of_one in read for when in entry_times(of_one.known)]
     return (min(times), max(times)) if times else None
 
 
@@ -370,9 +433,7 @@ def traced_session(
     # in what Claude Code says
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
-    span = _when_ran(
-        host, [own, *subagents], [*own.entries, *own.compared.gone, *theirs]
-    )
+    span = _when_ran(host, [own, *subagents])
     recorded = Recorded.between(host, *span) if span else None
     if recorded is not None:
         # Over all of the sessions' stay, as the network is, see stay.
@@ -386,14 +447,18 @@ def traced_session(
     spent = budget.spent
     sides = [_transcript_side(read, project_dir, walked) for read in (own, *subagents)]
     compared_short = lines and spent is None and budget.spent is not None
-    told = [event for events, _ in sides for event in events]
+    told = [event for side in sides for event in side.events]
     # Counted from the events: what was read and called is looked
     # through once
-    about = [event for _, known in sides for event in known]
+    about = [event for side in sides for event in side.known]
     planted, flagged = planted_shown(about), flagged_shown(about)
-    # What was taken out of a transcript that is still there comes after
-    # what it is known to hold, see _transcript_side
-    taken = [event for events, known in sides for event in events[len(known) :]]
+    taken = [event for side in sides for event in side.taken]
+    # Each transcript in the order of its lines, which says what of them
+    # is dated back or ahead, for the header
+    placing = Placing()
+    for side in sides:
+        placing.written(side.lines)
+        placing.happened([*side.put_in, *side.removed])
     unread = subagents_unread(path)
     # Worked out once, for the header and for what is made of the trace
     entries = own.known + theirs
@@ -417,6 +482,7 @@ def traced_session(
         net_lines = [labelled("network", NO_TIME)]
     header = [
         *_session_header(own, subagents, named, unread, taken),
+        *_dated_header(placing),
         *_budget_header(reading, compared_short),
         *summary(entries, project_dir, planted, flagged, figures),
         *(
@@ -428,6 +494,6 @@ def traced_session(
         *(labelled(about, said) for about, said in noted_rows),
         *chosen.header(),
     ]
-    found = [*told, *net_events, *noted]
-    events = ordered(found, lambda event: event, Timeline(), chosen)
+    placing.happened([*net_events, *noted])
+    events = placing.ordered(Timeline(), chosen)
     return SessionTrace(header, events, figures, named, planted, flagged)
