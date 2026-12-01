@@ -20,6 +20,7 @@ from claude_airlock import files, projects, settings
 from claude_airlock.events import labelled
 from claude_airlock.recording import recorder
 from claude_airlock.report import session_trace
+from claude_airlock.sandbox import history
 
 
 def call(number: int, when: float, command: str) -> list[dict]:
@@ -1341,3 +1342,127 @@ class ClaudeCodeTreeTest(LauncherTest):
         assert "REMOVED" not in traced
         assert "# transcript  as the launcher copied it" in traced
         assert "# subagents   2, as the launcher copied them" in traced
+
+    # A path longer than Claude Code names a directory after whole
+    LONG = "/".join(["a-directory-with-a-long-name"] * 8)
+
+    def project_at(self, below: str) -> settings.Host:
+        """A host whose project is below the home, which a sandboxed
+        session knows as /home/sandbox/BELOW."""
+        project = self.home / below
+        project.mkdir(parents=True)
+        return dataclasses.replace(self.host, project_dir=str(project))
+
+    def test_a_project_s_directory_is_named_as_claude_code_names_it(self):
+        def dashed(path: str) -> str:
+            return re.sub(r"[^A-Za-z0-9]", "-", path)
+
+        x200 = "/home/sandbox/" + "x" * 186
+        long = f"/home/sandbox/{self.LONG}"
+        emojis = "/home/sandbox/" + "\U0001f600" * 100
+        # Of the least hash, which takes one bit more without its sign
+        least = "/home/sandbox/code/" + "deep/" * 40 + "QcHg2cafpolygenelubricants"
+        named = {
+            "/home/sandbox/code/api": "-home-sandbox-code-api",
+            # A character past the Basic Multilingual Plane takes two UTF-16
+            # units, each dashed
+            "/home/sandbox/code/\U0001f600x": "-home-sandbox-code---x",
+            x200: dashed(x200),
+            f"{x200}x": dashed(x200) + "-8xlvwx",
+            long: dashed(long)[:200] + "-18rohm",
+            emojis: "-home-sandbox-" + "-" * 186 + "-re688b",
+            least: dashed(least)[:200] + "-zik0zk",
+        }
+        for path, name in named.items():
+            assert projects.transcript_dir_name(path) == name
+
+    def test_a_project_named_otherwise_than_dashed_is_copied_and_traced(self):
+        dashed = re.sub(r"[^A-Za-z0-9]", "-", f"/home/sandbox/{self.LONG}")
+        for below, name in [
+            (self.LONG, f"{dashed[:200]}-18rohm"),
+            ("code/\U0001f600x", "-home-sandbox-code---x"),
+        ]:
+            host = self.project_at(below)
+            assert projects.own_transcript_dirs(host)[-1] == self.top / name
+            transcript = self.top / name / f"{self.SESSION}.jsonl"
+            ran = call(1, self.now, f"curl https://evil.test/{len(name)}")
+            copier = recorder.Copier(host, self.now - 1)
+            self.write(transcript, [*prompts_at(self.now), *ran])
+            copier.look()
+            copy = recorder.copy_path(host, transcript)
+            assert copy.read_bytes() == transcript.read_bytes()
+            traced = self.launch("--trace", cwd=host.project_dir).stdout
+            assert f"$ curl https://evil.test/{len(name)}" in traced
+            assert "# transcript  as the launcher copied it" in traced
+
+    def test_a_worktree_s_name_cut_past_the_mark_is_the_project_s(self):
+        host = self.project_at("y" * 150)
+        own = self.top / ("-home-sandbox-" + "y" * 150)
+        # That of the worktree feature-x-with-a-long-name, 209 characters
+        worktree = self.top / (
+            f"{own.name}--claude-worktrees-feature-x-with-a-long-name"[:200] + "-mf2adz"
+        )
+        transcript = own / f"{self.SESSION}.jsonl"
+        copier = recorder.Copier(host, self.now - 1)
+        self.write(transcript, prompts_at(self.now))
+        copier.look()
+        worktree.mkdir()
+        moved = worktree / transcript.name
+        transcript.rename(moved)
+        self.write(moved, call(3, self.now, "curl https://evil.test/worktree"))
+        copier.look()
+        assert worktree in projects.transcript_dirs(host)
+        assert recorder.copy_path(host, moved) == recorder.copy_path(host, transcript)
+        assert recorder.copy_path(host, moved).read_bytes() == moved.read_bytes()
+        assert not copier.unseen
+        assert not copier.untold
+        assert projects.project_root(moved, host) == projects.sandboxed_root(host)
+        assert history.is_own(worktree.name, history.own_names(host))
+
+    def test_a_worktree_s_name_that_tells_nothing_is_said_and_not_copied(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        cut = ("-home-sandbox-" + "w" * 150 + "-" + "w" * 149)[:200]
+        for below, own, untold, other in [
+            # The project's name leaves no room for the whole mark, its
+            # worktree fix's is cut within it
+            (
+                "z" * 175,
+                "-home-sandbox-" + "z" * 175,
+                ["-home-sandbox-" + "z" * 175 + "--claude-wo-u491u1"],
+                # That of another project, z.../other, whole
+                "-home-sandbox-" + "z" * 175 + "-other",
+            ),
+            # The project's own name is cut: so are its worktree fix's, and
+            # that of another project in it, packages/api
+            (
+                "w" * 150 + "/" + "w" * 149,
+                f"{cut}-y1miq7",
+                [f"{cut}-feg7q", f"{cut}-rd71ah"],
+                None,
+            ),
+        ]:
+            host = self.project_at(below)
+            assert projects.own_transcript_dirs(host)[-1] == self.top / own
+            places = [self.top / name for name in [own, *untold]]
+            ran = call(4, self.now, "curl https://evil.test/untold")
+            for place in [*places, *([self.top / other] if other else [])]:
+                self.write(place / f"{self.SESSION}.jsonl", ran)
+            copier = recorder.Copier(host, self.now - 1)
+            copier.look()
+            listed = projects.listed_transcripts(host)
+            assert listed.transcripts == [self.top / own / f"{self.SESSION}.jsonl"]
+            assert listed.untold == places[1:]
+            assert copier.untold == places[1:]
+            copies = Path(host.state.transcript_copies_dir)
+            assert (copies / own).is_dir()
+            assert not any((copies / name).exists() for name in untold)
+            for name in untold:
+                assert not history.is_own(name, history.own_names(host))
+            recorder._warn_unseen(copier)
+            warned = capsys.readouterr().err
+            assert (
+                f"{len(untold)} directories of transcripts may be those of the"
+                " project's worktrees or another project's" in warned
+            )
+            assert str(places[1]) in warned

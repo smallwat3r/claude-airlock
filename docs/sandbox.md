@@ -880,7 +880,15 @@ you use the sandbox. The narrower ones:
   or run it with a `python3` named by its path
   (`/usr/local/bin/python3 ~/code/claude-airlock/bin/claude-airlock`).
 - Claude Code names the directory of a project's transcripts after its
-  path, with every character that is not a letter or digit turned into a
-  dash. Two projects whose paths differ only in such characters (`my-app`
-  and `my_app`) share one, and a session of either reads what the other's
-  sessions said and remember.
+  path, with every character that is not an ASCII letter or digit turned
+  into a dash (two for one past the Basic Multilingual Plane). Two
+  projects whose paths differ only in such characters (`my-app` and
+  `my_app`) share one, and a session of either reads what the other's
+  sessions said and remember. A name longer than 200 characters is cut to
+  200 with a 32-bit hash of the path after it, which a session can have a
+  path of its choosing share. For a project whose path, as a session knows
+  it, comes to more than 181 characters, the directories of its worktrees
+  cannot be told from those of other projects whose paths start as its
+  own: they are covered in its sessions as another project's, so a
+  session that enters a worktree that had one before it started cannot
+  write its transcript there, and each session says so as it ends.

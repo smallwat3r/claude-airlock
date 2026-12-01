@@ -999,6 +999,19 @@ compares the two. The header says what came of it:
   leaves. The launcher lists those directories at each look, the first
   1000 by their names, and a transcript that moves between the two is
   the one transcript, copied and compared as one.
+- Claude Code names the directory of a project's transcripts after its
+  path, each character but ASCII letters and digits dashed, two dashes
+  for one past the Basic Multilingual Plane (an emoji). A name longer
+  than 200 characters is cut to 200, with a dash and a 32-bit hash of
+  the path after it, and the launcher looks for the project's by the
+  same name. A session can name a path to have any hash it likes. So
+  for a project whose path, as a session knows it, comes to more than
+  181 characters, where `--claude-worktrees-` no longer fits whole, the
+  directory of a worktree cannot be told from that of another project
+  whose path starts as this one's (one inside it, say): those
+  directories are not copied, nor listed by `--trace`, and the end of
+  each session names them. A transcript Claude Code moves to one reads
+  as removed.
 - The latest session, the one `--trace` shows when none is named, is the
   launcher's word: the first transcript its copier saw written while the
   latest session that wrote one ran, as noted when it was over. Not the
@@ -1845,8 +1858,10 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
 - What the launcher could not copy is said ahead of this, as it stops
   copying: transcripts it could not see at times (`--trace` says `NOT
   SEEN` of each), the directories of transcripts it could not list and
-  why, and a transcript found in the project's directory and a worktree's
-  at once, of which it copied one.
+  why, a transcript found in the project's directory and a worktree's
+  at once, of which it copied one, and for a project of a long path the
+  directories it cannot tell to be its worktrees' or another project's
+  (see [The transcript](#the-transcript)).
 
 ## What is kept
 

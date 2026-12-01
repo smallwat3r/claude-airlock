@@ -249,3 +249,26 @@ class HistoryTest(LauncherTest):
         listed = projects.listed_transcripts(self.host)
         assert later not in projects.transcript_dirs(self.host)
         assert listed.unlisted == {later: Unopened.LINK}
+
+    def test_the_directory_claude_code_names_a_project_by_is_not_covered(self):
+        below = "/".join(["a-directory-with-a-long-name"] * 8)
+        # As Claude Code names them, see test_recorder.py: cut past 200
+        # characters with a hash added, two dashes for a character past
+        # the Basic Multilingual Plane
+        dashed = "-home-sandbox-" + below.replace("/", "-")
+        for path, own, not_its in [
+            (below, f"{dashed[:200]}-18rohm", dashed),
+            ("code/\U0001f600x", "-home-sandbox-code---x", "-home-sandbox-code--x"),
+        ]:
+            project = self.home / path
+            project.mkdir(parents=True)
+            for name in (own, not_its):
+                (self.projects / name).mkdir()
+            launched = self.launch(cwd=project)
+            assert launched.status == 0, launched.stderr
+            covered = self.covered(launched.flags)
+            assert own not in covered
+            assert not_its in covered
+            assert self.own in covered
+            # The docker calls of the next launch alone
+            (self.work / "log").unlink()

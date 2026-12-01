@@ -580,12 +580,15 @@ class Copier:
         # The transcripts noted not seen at some look, the directories that
         # could not be listed at some look, each with why it last was not,
         # those found in two of the project's directories at once (one of
-        # each is followed), and the directories of worktrees past
-        # MOST_WORKTREES
+        # each is followed), the directories of worktrees past
+        # MOST_WORKTREES, and the most directories a look found that may
+        # be the project's worktrees' or another project's (see
+        # Listed.untold)
         self.unseen: set[tuple[str, ...]] = set()
         self.unlisted: dict[Path, Unopened] = {}
         self.twice: set[tuple[str, ...]] = set()
         self.passed_over = 0
+        self.untold: list[Path] = []
 
     @property
     def lengths(self) -> dict[Path, int]:
@@ -708,6 +711,8 @@ class Copier:
         listed = listed_transcripts(self._host, subagents=True, give_back=True)
         self.unlisted.update(listed.unlisted)
         self.passed_over = max(self.passed_over, listed.passed_over)
+        if len(listed.untold) > len(self.untold):
+            self.untold = listed.untold
         places: dict[tuple[str, ...], list[Path]] = {}
         for transcript in listed.transcripts:
             places.setdefault(self._key(transcript), []).append(transcript)
@@ -1105,6 +1110,19 @@ def _warn_unseen(copier: Copier) -> None:
             f"the project has {copier.passed_over} more directories of"
             f" worktrees than the {MOST_WORKTREES} a launcher lists, what the"
             " session wrote in those is not known",
+        )
+    if copier.untold:
+        named = "; ".join(
+            flat(str(path)) for path in copier.untold[:MOST_UNLISTED_SHOWN]
+        )
+        more = len(copier.untold) - MOST_UNLISTED_SHOWN
+        warn(
+            f"{len(copier.untold)} directories of transcripts may be those of"
+            " the project's worktrees or another project's, Claude Code names"
+            f" them alike for a path this long ({named}"
+            + (f"; and {more} more" if more > 0 else "")
+            + "): the launcher copies none of them, what the session wrote"
+            " there is not known",
         )
 
 

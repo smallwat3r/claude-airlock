@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,11 +41,20 @@ SUBAGENTS_DIR = "subagents"
 # are the session's to make, as deep and as many as it likes.
 MOST_SUBAGENT_DEPTH = 4
 MOST_SUBAGENT_DIRS = 1000
+# Claude Code 2.1.326 cuts the name of a directory of transcripts longer
+# than this to it, and adds a hash of the path, see transcript_dir_name
+MOST_NAME = 200
+# The digits of that hash, base 36, and how many it has at most (2**31)
+HASH_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+MOST_HASH_DIGITS = 6
 # What Claude Code names the transcripts of a worktree after: the project's
 # own name, then its path below the project (.claude/worktrees/NAME) dashed.
 # EnterWorktree moves a session's transcript and those of its subagents
 # there, ExitWorktree back, and a session started in a worktree writes
-# there from the start.
+# there from the start. A name that comes to more than MOST_NAME is cut
+# as any other, which leaves the mark whole for a project whose own name
+# leaves room for it, and cuts it or the project's own name for a longer
+# one, see untold_start.
 WORKTREE_MARK = "--claude-worktrees-"
 # The directories of the project's worktrees that are listed, in the order
 # of their names, a session can make any number
@@ -85,9 +95,74 @@ def projects_dir(host: Host) -> Path:
 
 def _transcript_dir(host: Host, root: str) -> Path:
     """Where Claude Code keeps the transcripts of the sessions that knew
-    the project as root: named after the path, everything but letters and
-    digits dashed."""
-    return projects_dir(host) / re.sub(r"[^A-Za-z0-9]", "-", root)
+    the project as root, see transcript_dir_name."""
+    return projects_dir(host) / transcript_dir_name(root)
+
+
+def transcript_dir_name(path: str) -> str:
+    """The name Claude Code gives the directory of the transcripts of the
+    sessions that knew the project as path: the path dashed (see _dashed),
+    and one longer than MOST_NAME cut to that, with a dash and the hash of
+    the whole path after it (see _path_hash). Read out of its binary, as
+    it is held in tests: a name it does not write to would have the
+    launcher copy nothing of the project, and history.py cover the one it
+    writes to as another project's."""
+    dashed = _dashed(path)
+    if len(dashed) <= MOST_NAME:
+        return dashed
+    return f"{dashed[:MOST_NAME]}-{_path_hash(path)}"
+
+
+def _dashed(path: str) -> str:
+    """A path with each of its UTF-16 units that is no ASCII letter or
+    digit dashed, as the regular expression of Claude Code counts them:
+    two dashes for a character past the Basic Multilingual Plane, which
+    takes two."""
+    return "".join(
+        char if char.isascii() and char.isalnum() else "-" * _units(char)
+        for char in path
+    )
+
+
+def _units(char: str) -> int:
+    """How many UTF-16 units a character takes."""
+    return 2 if ord(char) > 0xFFFF else 1
+
+
+def _path_hash(path: str) -> str:
+    """What Claude Code tells the names it cuts apart by: the string hash
+    of Java over the UTF-16 units of the whole path (31 times the hash so
+    far plus the unit, in 32 bits), as a signed number without its sign,
+    in base 36. Four billion values, which a path of a session's choosing
+    can be made to reach: it tells no name apart from one a session
+    chose."""
+    value = 0
+    units = path.encode("utf-16-le", "surrogatepass")
+    for (unit,) in struct.iter_unpack("<H", units):
+        value = (value * 31 + unit) & 0xFFFFFFFF
+    value = abs(value - (1 << 32) if value >> 31 else value)
+    digits = HASH_DIGITS[value % 36]
+    while value >= 36:
+        value //= 36
+        digits = HASH_DIGITS[value % 36] + digits
+    return digits
+
+
+def untold_start(root: str) -> str | None:
+    """Of a project known as root, the start of the name Claude Code gives
+    the directory of each of its worktrees when its own name leaves no
+    room for WORKTREE_MARK under MOST_NAME: the project's dashed path and
+    the mark, cut, then the dash the hash follows. None when it leaves
+    room, its worktrees' names then start with the whole mark. The rest
+    is a hash of the worktree's path, the start that of any other path
+    that begins as the project's: another project in it, or next to it
+    under the same long path, has a name of that start too, and a session
+    can name a worktree to have the hash of one of them. So a directory
+    of that start cannot be told to be the project's, see Listed.untold."""
+    dashed = _dashed(root) + WORKTREE_MARK
+    if len(dashed) <= MOST_NAME:
+        return None
+    return dashed[:MOST_NAME] + "-"
 
 
 def subagent_session(path: Path) -> Path | None:
@@ -180,6 +255,11 @@ class Listed:
     # How many directories of the project's worktrees are past
     # MOST_WORKTREES, not listed
     passed_over: int = 0
+    # The directories that may be those of the project's worktrees or
+    # another project's, which their names do not tell (see untold_start),
+    # in the order of their names: not listed, a session can write in one
+    # it made, and have another project's taken for one of them
+    untold: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -224,9 +304,11 @@ def _worktree_dirs(host: Host, listed: Listed, give_back: bool) -> list[Path]:
     """The directories of the project's worktrees, listed now, not through
     a link: no more than MOST_WORKTREES, those past it are counted in
     listed, so are a link in the place of one and a directory of projects
-    that cannot be listed."""
+    that cannot be listed. Those that may be the project's worktrees' or
+    another project's are named in listed, see untold_start."""
     top = projects_dir(host)
     owned = [directory.name for directory in own_transcript_dirs(host)]
+    untold = _untold_names(host, owned)
     entries = _entries(top, top, give_back)
     if isinstance(entries, Unopened):
         if entries is not Unopened.GONE:
@@ -234,6 +316,8 @@ def _worktree_dirs(host: Host, listed: Listed, give_back: bool) -> list[Path]:
         return []
     found = []
     for name in [*entries.directories, *entries.others]:
+        if untold is not None and untold.fullmatch(name):
+            listed.untold.append(top / name)
         if not any(worktree_of(name, own) for own in owned):
             continue
         if name in entries.directories:
@@ -241,8 +325,25 @@ def _worktree_dirs(host: Host, listed: Listed, give_back: bool) -> list[Path]:
         else:
             listed.unlisted[top / name] = _not_a_directory(top / name)
     found.sort()
+    listed.untold.sort()
     listed.passed_over += max(0, len(found) - MOST_WORKTREES)
     return found[:MOST_WORKTREES]
+
+
+def _untold_names(host: Host, owned: list[str]) -> re.Pattern[str] | None:
+    """What the name of a directory that may be that of a worktree of the
+    project or another project's is, see untold_start: of that start and a
+    hash, and none of the project's own. None for a project whose own
+    names leave room for the mark."""
+    starts = [
+        start for start in map(untold_start, project_roots(host)) if start is not None
+    ]
+    if not starts:
+        return None
+    hashed = f"[{HASH_DIGITS}]{{1,{MOST_HASH_DIGITS}}}"
+    either = "|".join(re.escape(start) for start in starts)
+    own = "|".join(re.escape(name) for name in owned)
+    return re.compile(f"(?!(?:{own})$)(?:{either}){hashed}")
 
 
 def _not_a_directory(path: Path) -> Unopened:
