@@ -363,6 +363,11 @@ What a session is given and what it is kept from.
   a debugger or a notebook one runs is out of reach of the others. The
   only other containers on its network are the proxies it is given, the
   egress filter and the Docker socket proxy.
+- What the launcher removes is its own by a label, never by a name alone:
+  the session's container by a label with the launch's name and process,
+  a network of the session's name only when a launcher that is gone left
+  it. A container or a network of yours that has the name is left as it
+  is, and a launch that would need the network refused.
 - Containers still share the host kernel, unless the session runs under
   [gVisor](#gvisor).
 

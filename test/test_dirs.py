@@ -1181,6 +1181,8 @@ class MovedMeanwhileTest(LauncherTest):
                 plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
             )
         assert [call for call in self.calls() if call[0] == "run"] == []
+        # Nor a container of its name removed, which would be another's
+        assert ["rm", "--force", "claude-proj"] not in self.calls()
 
 
 class CheckedMountsTest(LauncherTest):

@@ -484,11 +484,6 @@ def container_state(name: str) -> ContainerState | None:
     return ContainerState(running, status, out_of_memory, error, finished)
 
 
-def remove_container(name: str) -> None:
-    """Remove a container, running or not, nothing when there is none."""
-    docker_ok("rm", "--force", name)
-
-
 def container_gone(name: str) -> bool:
     """Whether no container of that name is there any more, running or
     not: only when docker answers and does not list it. Not when it does

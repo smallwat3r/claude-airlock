@@ -278,9 +278,14 @@ class InstallTest(LauncherTest):
         return self.launch()
 
     def test_no_statusline_is_mounted_unless_settings_name_one(self):
-        before = self.launched_with().flags
+        # But for the label of the session's container, each launch's own
+        def flags(command: str | None = None) -> list[str]:
+            launched = self.launched_with(command).flags
+            return [f for f in launched if not f.startswith("--label=")]
+
+        before = flags()
         assert not [f for f in before if "statusline" in f]
-        assert self.launched_with("").flags == before
+        assert flags("") == before
 
     def test_a_statusline_of_the_users_own_is_mounted_where_settings_name_it(self):
         own = self.home / "bin" / "own-statusline"

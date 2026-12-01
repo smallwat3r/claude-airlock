@@ -277,7 +277,7 @@ class OptionsTest(LauncherTest):
         # By a session of the same name whose launcher was killed, with
         # its capture yet to be collected
         left = "claude-proj.capture claude-egress-proxy"
-        result = self.launch(**networks_env(("claude-proj.net", "", left)))
+        result = self.launch(**networks_env((*made_for("claude-proj"), left)))
         assert result.status == 0, result.stderr
         calls = result.calls
         made = [
@@ -292,6 +292,18 @@ class OptionsTest(LauncherTest):
             off = ["network", "disconnect", "--force", "claude-proj.net", container]
             assert made[0] < calls.index(off) < removed
         assert "--network=claude-proj.net" in result.flags
+
+    def test_a_network_of_the_name_no_launcher_left_is_not_emptied(self):
+        # The user's, or one of a launcher of another state directory that
+        # still runs
+        alive = Launcher(os.getpid(), process_started(os.getpid()))
+        for label in ("", made_for("claude-proj", launcher=alive)[1]):
+            (self.work / "log").unlink(missing_ok=True)
+            on = "theirs"
+            result = self.launch(**networks_env(("claude-proj.net", label, on)))
+            self.assert_refused(result, "which no launcher that is gone left")
+            assert not [c for c in result.calls if c[:2] == ["network", "disconnect"]]
+            assert ["network", "rm", "claude-proj.net"] not in result.calls
 
     def test_what_a_killed_launcher_left_is_removed_once_free(self):
         alive = Launcher(os.getpid(), process_started(os.getpid()))

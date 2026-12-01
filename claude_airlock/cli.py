@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
-from .docker import RunArg, container_gone, docker_ok, remove_container
+from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
 from .notice import UserLeft, warn
 from .recording.address import session_address_recorded
@@ -82,6 +82,7 @@ from .sandbox.session import (
     mount_git_config,
     mount_own_statusline,
     permission_args,
+    remove_session_container,
     run_session,
     session_args,
 )
@@ -549,7 +550,7 @@ def recorded_session(
             # container running (a client that was killed, a daemon that
             # was restarted under it, a terminal that was detached), which
             # would go on writing with nothing looking any more
-            remove_container(name)
+            remove_session_container(name)
     # Whole once the recorders are done
     return Ran(status, hit.lines(), copier.lengths)
 

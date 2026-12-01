@@ -24,6 +24,7 @@ from ..docker import (
     bind,
     cache_volume,
     docker,
+    docker_answer,
     docker_ok,
     env_arg,
 )
@@ -34,6 +35,7 @@ from ..files import (
     try_lock_file,
     write_whole,
 )
+from ..launcher import Launcher
 from ..notice import warn
 from ..paths import docker_safe_name, is_under
 from ..settings import (
@@ -59,6 +61,9 @@ from .withheld import HostMounts
 # 255 bytes for a name, and the launcher names files after a session with
 # more put after (its sidecars, its records)
 SESSION_NAME_WIDTH = 128
+# What the launcher labels the container of a session with, see
+# session_label
+SESSION_LABEL = "claude-airlock.session"
 
 
 def _claim_name(directory: str, name: str) -> int | None:
@@ -212,6 +217,32 @@ def user_args(host: Host) -> list[RunArg]:
     return args
 
 
+def session_label(name: str) -> str:
+    """What the container of the session of a name is labelled with: the
+    name and the launcher that started it. Another container that took
+    the name does not have it: one of the user's, or of a launcher of
+    another state directory on the same daemon, whose claims on names
+    are its own."""
+    launcher = Launcher.current()
+    return f"{name} {launcher.pid} {launcher.started}"
+
+
+def remove_session_container(name: str) -> None:
+    """Remove the container of the session of a name, running or not,
+    found by its label (see session_label), never by its name: docker run
+    may never have made it (a launch refused at the last moment, a name
+    taken meanwhile), and the name is then another container's. Nothing
+    when there is none, or docker does not say."""
+    said = docker_answer(
+        "ps",
+        "--all",
+        "--quiet",
+        f"--filter=label={SESSION_LABEL}={session_label(name)}",
+    )
+    for container in (said or "").split():
+        docker_ok("rm", "--force", container)
+
+
 def base_args(
     settings: Settings,
     host: Host,
@@ -233,6 +264,7 @@ def base_args(
         # an init, zombies accumulate and count toward --pids-limit
         "--init",
         f"--name={name}",
+        f"--label={SESSION_LABEL}={session_label(name)}",
         *user_args(host),
         f"--workdir={host.project_dir}",
         # Run under the host home path (symlinked to /home/sandbox in the image)

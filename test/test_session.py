@@ -59,6 +59,17 @@ class DefaultSessionTest(LauncherTest):
         self.result = self.launch(SSH_AUTH_SOCK="/tmp/agent.sock")
         self.flags = self.result.flags
 
+    def test_its_container_is_removed_by_its_label_alone(self):
+        # Another container can have taken the name, docker run then never
+        # made the session's
+        (labelled,) = [f for f in self.flags if f.startswith("--label=")]
+        key, _, value = labelled.removeprefix("--label=").partition("=")
+        assert key == session.SESSION_LABEL
+        assert value.startswith("claude-proj ")
+        calls = self.result.calls
+        asked = ["ps", "--all", "--quiet", f"--filter=label={key}={value}"]
+        assert calls.index(asked) < calls.index(["rm", "--force", "claude-proj"])
+
     def test_project_is_mounted_read_write(self):
         assert f"--volume={self.project}:{self.project}:z" in self.flags
 

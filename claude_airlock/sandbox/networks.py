@@ -277,18 +277,38 @@ def _take_off(name: str, containers: frozenset[str]) -> None:
         docker_ok("network", "disconnect", "--force", name, container)
 
 
+def _left_by_one_gone(name: str) -> bool:
+    """Whether the network of a name is labelled as one a launcher made
+    for a session (see SessionNetwork), by a launcher that is gone."""
+    label = docker_answer(
+        "network", "inspect", f'--format={{{{index .Labels "{NETWORK_LABEL}"}}}}', name
+    )
+    made = SessionNetwork.from_label(name, label.strip()) if label else None
+    return made is not None and not made.launcher.alive
+
+
 def make_session_network(network: SessionNetwork) -> Reach:
     """Make the network of a session, labelled, internal when the session
-    is filtered, and say what it reaches. One of its name that is there was
-    left by a launcher that was killed, with the name: the name is this
-    session's now (see container_name), and what is on it is that other
-    session's capture or its proxies, so it is made anew. Fatal when docker
-    does not make it."""
+    is filtered, and say what it reaches. One of its name that is there,
+    labelled by a launcher that is gone, was left by one that was killed,
+    with the name: the name is this session's now (see container_name),
+    and what is on it is that other session's capture or its proxies, so
+    it is made anew. Any other is not the launcher's to empty: a network
+    of the user's, or of a launcher of another state directory on the
+    same daemon, whose claims on names are its own. Fatal then, and when
+    docker does not make it."""
     label = f"--label={NETWORK_LABEL}={network.label}"
     reach = internal_reach() if network.filtered else Reach.OPEN
     said = _create_network(network.name, reach, label)
     left = network_containers(network.name) if said is not None else None
     if left is not None:
+        if not _left_by_one_gone(network.name):
+            raise Fatal(
+                f"a docker network named {network.name} is there, which no"
+                " launcher that is gone left: it is not the launcher's to"
+                f" empty. Remove it (docker network rm {network.name}) once"
+                " nothing uses it, or start the session under another name"
+            )
         _take_off(network.name, left)
         docker_ok("network", "rm", network.name)
         said = _create_network(network.name, reach, label)

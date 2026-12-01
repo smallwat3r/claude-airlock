@@ -114,7 +114,8 @@ if args[:2] == ["network", "ls"]:
         print(name + "\\t" + network.get("label", ""))
     sys.exit(0)
 if args[:2] == ["network", "inspect"] and args[-1] in networks:
-    print(networks[args[-1]].get("on", ""))
+    network = networks[args[-1]]
+    print(network.get("label" if "Labels" in args[2] else "on", ""))
     sys.exit(0)
 if args[:2] == ["network", "create"]:
     refused = os.environ.get("FAKE_NETWORK_REFUSED", "")
@@ -161,6 +162,16 @@ if args[:2] == ["ps", "--all"] and args[2].startswith("--filter=name="):
     if "FAKE_DOWN" in os.environ:
         sys.exit(1)
     print(left)
+    sys.exit(0)
+if args[:3] == ["ps", "--all", "--quiet"] and args[3].startswith("--filter=label="):
+    # The containers of a label: those run with it, by their names
+    wanted = "--label=" + args[3].removeprefix("--filter=label=")
+    with open(os.environ["FAKE_LOG"]) as log:
+        fcntl.flock(log, fcntl.LOCK_SH)
+        runs = [call for call in map(json.loads, log) if call[0] == "run"]
+    for call in runs:
+        if wanted in call:
+            print(next(arg[7:] for arg in call if arg.startswith("--name=")))
     sys.exit(0)
 if args[0] == "ps":
     print(os.environ.get("FAKE_PS", ""))
