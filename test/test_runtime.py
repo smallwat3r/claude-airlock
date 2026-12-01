@@ -244,13 +244,31 @@ class LimitsTest(LauncherTest):
             yield hit, started
 
     def test_what_docker_said_is_heard_and_its_pipe_closed_after(self, monkeypatch):
-        monkeypatch.setenv("FAKE_EVENTS", "oom\noom")
+        monkeypatch.setenv("FAKE_EVENTS", "1 oom claude-proj\n2 oom claude-proj")
         with self.watched() as (hit, started):
             started[0].wait(10.0)
         assert hit.out_of_memory == 2
         assert "ran into its memory limit of 2g 2 times" in hit.lines()[0]
         assert started[0].stdout is not None
         assert started[0].stdout.closed
+
+    def test_only_the_sessions_own_container_running_out_of_memory_counts(
+        self, monkeypatch
+    ):
+        # Docker's filter of a container takes the name for the start of
+        # one: another session of the project, the session's sidecars and
+        # a project named alike are given too, and are none of its own
+        others = ("claude-proj-2", "claude-proj.procs", "claude-proj.capture")
+        events = [f"{at} oom {name}" for at, name in enumerate(others, start=1)]
+        events += ["4 oom claude-projector", "5 oom claude-proj", "6 oom other"]
+        monkeypatch.setenv("FAKE_EVENTS", "\n".join(events))
+        with self.watched() as (hit, started):
+            started[0].wait(10.0)
+        assert hit.out_of_memory == 1
+        assert hit.lines()[0].startswith("ran into its memory limit of 2g, what")
+        asked = next(call for call in self.calls() if call[0] == "events")
+        assert asked[1] == "--filter=container=claude-proj"
+        assert asked[3].endswith("{{.Actor.Attributes.name}}")
 
     def test_a_docker_that_does_not_end_when_told_is_ended_all_the_same(self):
         stubborn = self.work / "bin" / "docker"
@@ -276,7 +294,7 @@ class LimitsTest(LauncherTest):
         # Docker gave an event, then ended (killed, its daemon restarted):
         # followed again from just after the time of that event, and read
         # up to the end once more, nothing is said to be missing
-        monkeypatch.setenv("FAKE_EVENTS", "1700000000000000005 oom")
+        monkeypatch.setenv("FAKE_EVENTS", "1700000000000000005 oom claude-proj")
         monkeypatch.setattr(docker, "FOLLOW_AGAIN_AFTER", 0.1)
 
         def followed() -> list[list[str]]:

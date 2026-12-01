@@ -173,7 +173,25 @@ again = any(arg.startswith(("--since=", "--until=")) for arg in args)
 if args[0] == "events" and again and "FAKE_FOLLOW_FAILS" in os.environ:
     sys.exit(1)
 if args[0] == "events" and not again:
-    print(os.environ.get("FAKE_EVENTS", ""))
+    # The events of FAKE_EVENTS, each its time, what happened and to which
+    # container, as docker gives them: of the container a filter names, or
+    # of one whose name starts with it (FuzzyMatch of docker's filters), of
+    # the event a filter names, in the format asked for
+    filters = [arg.split("=", 2)[1:] for arg in args if arg.startswith("--filter=")]
+    form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
+    for event in os.environ.get("FAKE_EVENTS", "").splitlines():
+        when, action, name = (event.split(" ", 2) + ["", ""])[:3]
+        about = {{"container": name.startswith, "event": action.__eq__}}
+        if not all(about[key](value) for key, value in filters):
+            continue
+        said = form
+        for field, value in (
+            ("{{{{.TimeNano}}}}", when),
+            ("{{{{.Action}}}}", action),
+            ("{{{{.Actor.Attributes.name}}}}", name),
+        ):
+            said = said.replace(field, value)
+        print(said)
 if args[0] == "info":
     print(os.environ.get("FAKE_INFO", ""))
 if args[0] == "version":

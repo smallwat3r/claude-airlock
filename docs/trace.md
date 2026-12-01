@@ -1582,7 +1582,11 @@ and read once more up to the end when the session is over. When that
 cannot be done, the launcher says the calls were `NOT ALL NOTED` after
 the time it was last read to. The memory limit is listened for the same
 way, by `docker events`, and a session whose events could not be read
-again says that running into it was `NOT HEARD` after then.
+again says that running into it was `NOT HEARD` after then. Docker gives
+the events of every container whose name starts with the session's, and
+the launcher counts those of the session's own name alone: its sidecars
+(`claude-proj.procs`), another session of the project (`claude-proj-2`)
+or a project named alike running out of memory is none of its own.
 
 ## The requests to the model
 

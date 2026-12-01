@@ -2115,7 +2115,10 @@ class SidecarTest(LauncherTest):
         with open(self.record_file, "a") as record:
             record.write(json.dumps({"t": self.now + 3, "limit": "pids", "hits": 4}))
             record.write("\n")
-        ended = self.watched(FAKE_EVENTS="oom\noom", CLAUDE_AIRLOCK_MEMORY="2g")
+        # Twice its own, and once its sidecar's, which docker's filter of
+        # the session's name gives too and is none of the session's
+        events = "1 oom claude-proj\n2 oom claude-proj.procs\n3 oom claude-proj"
+        ended = self.watched(FAKE_EVENTS=events, CLAUDE_AIRLOCK_MEMORY="2g")
         assert "ran into its limit of processes 4 times" in ended.stderr
         assert "ran into its memory limit of 2g 2 times" in ended.stderr
         assert ["events", "--filter=container=claude-proj", "--filter=event=oom"] in [
