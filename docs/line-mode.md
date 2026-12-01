@@ -229,8 +229,12 @@ joins the words of a part: the time after a limit is when it resets.
   it is far from full. `...` at the end of the row says something was
   left out, and `/status` shows all of it. The network, what is open to
   the session, the model, the mode, the subagents, the tasks and a limit
-  that is nearly used up are never left out: the sandbox name is cut
-  first (`[claude-pr~]`).
+  that is nearly used up are not left out for anything else: the sandbox
+  name is cut first (`[claude-pr~]`). Only a row too narrow for them
+  ends with `...` where it is cut, never where the terminal cuts it.
+- A model's name takes 30 characters at most, cut with `~`: it is the
+  session's to say, and a long one would push the mode off the row.
+  `/status` says it whole.
 - Only the limits your plan has are shown: an account without an hourly
   limit has no `5h`. A limit that has reset since claude last reported it
   is left out until claude reports it again, with its next reply.

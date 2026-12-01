@@ -544,13 +544,23 @@ class StatusTest(LauncherTest):
             assert fitted(len(wanted)) == wanted
             assert fitted(len(wanted) - 1) == shorter
         # The model, the mode and what is nearly used up, with when it
-        # starts again, stay however little room there is
-        assert fitted(10) == steps[-1]
+        # starts again, give way to nothing else
+        assert fitted(len(steps[-1])) == steps[-1]
         # A context that is nearly full stays too
         usage.step({"message": {"usage": {"input_tokens": 950_000}}})
         used = status.used_groups(session, usage, limits, now)
         groups = [status.named_group(session), *used]
-        assert fitted(10) == f"Fable 5.2 mode:plan  ctx:95%  {week}  ..."
+        nearly = f"Fable 5.2 mode:plan  ctx:95%  {week}  ..."
+        assert fitted(len(nearly)) == nearly
+        # Where they do not fit, the row ends with the mark where it is
+        # cut, never where the terminal ends it
+        for room in range(len(nearly) - 1, 2, -1):
+            row = fitted(room)
+            assert len(row) <= room
+            assert row.endswith("...")
+        assert fitted(len("Fable 5.2 mode:plan  ctx:95%  ...")) == (
+            "Fable 5.2 mode:plan  ctx:95%  ..."
+        )
 
     def test_what_is_open_to_the_session_is_never_left_out(self):
         name = "claude-a-project-with-a-long-name"
@@ -575,7 +585,20 @@ class StatusTest(LauncherTest):
         # Then the name is cut, and nothing else: no shorter than
         # tells it from another
         assert fitted(len(left_out) - 5) == f"[{name[:27]}~] {opened}  ..."
-        assert fitted(10) == f"[claude-~] {opened}  ..."
+        assert fitted(len(f"[claude-~] {opened}  ...")) == f"[claude-~] {opened}  ..."
+        # A row too narrow for it ends with the mark where it is cut
+        assert fitted(39) == "[claude-~] net:filtered ssh-agent  ..."
+
+    def test_a_long_name_of_a_model_leaves_room_for_the_mode(self):
+        session = saying.Session()
+        session.model = "claude-opus-5-5 " + "x" * 200
+        session.mode = "bypassPermissions"
+        session.first_mode = "default"
+        (named,) = status.named_group(session)[:1]
+        assert len(named.text) == status.MODEL_WIDTH
+        assert named.text.endswith(status.CUT)
+        row = status.row_text(status.fitted([status.named_group(session)], 79))
+        assert row.endswith("mode:bypassPermissions")
 
     def test_the_status_is_made_for_the_page_as_wide_as_it_is_now(self):
         wide = [200]

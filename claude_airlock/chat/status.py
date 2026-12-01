@@ -12,7 +12,8 @@ model next to the sandbox where less is lost that way (see status_rows).
 In a row that is still too short the parts give way, the least needed
 first, and a mark says that some did (see fitted): nothing is cut where
 the row ends without a word. What is open to the session never gives
-way.
+way to anything else, only to a row too narrow for it, which ends with
+the mark where it was cut.
 
 The chat makes it of what it knows: what the launcher started the
 session with, which is the launcher's own word and comes first, and what
@@ -92,6 +93,10 @@ PART_GAP = " "
 CUT = "~"
 # No less of the name of a sandbox is shown than this, in its brackets
 NAME_LEAST = 10
+# No more of the name of a model than this: it is the session's to say,
+# and a long one would push the mode and what runs out of the row.
+# /status says it whole
+MODEL_WIDTH = 30
 # How far in /status has each of its lines under the first, and how wide
 # what the line is about: its text starts where that of the first does,
 # after the label (see labelled)
@@ -359,6 +364,8 @@ def named_group(session: Session, running: Running = NOTHING) -> Group:
     out, it changes what a prompt does, and so does what runs: claude
     goes on by itself when one of them ends."""
     model = _model_of(session)
+    if len(model) > MODEL_WIDTH:
+        model = model[: MODEL_WIDTH - len(CUT)] + CUT
     named = [Part(BOLD, model)] if model else []
     if session.effort:
         named.append(Part(DIM, f"effort:{session.effort}", rank=Rank.EFFORT))
@@ -433,7 +440,8 @@ def fitted(groups: list[Group], room: int) -> list[Group]:
     the last first, until the rest fits: a mark at the end of the row
     says that something was, and /status says all of it. What has no
     rank stays, and where that alone is too long the name of the sandbox
-    is cut."""
+    is cut. A row still too long then is ended with the mark where it is
+    cut, see _ending_marked."""
     if _columns(groups) <= room:
         return groups
     row = _tersely(groups)
@@ -458,7 +466,27 @@ def fitted(groups: list[Group], room: int) -> list[Group]:
         if _columns(kept) <= room:
             return kept
     over = _columns(kept) - room
-    return [[_cut(part, over) for part in group] for group in kept]
+    kept = [[_cut(part, over) for part in group] for group in kept]
+    return kept if _columns(kept) <= room else _ending_marked(kept, room)
+
+
+def _ending_marked(groups: list[Group], room: int) -> list[Group]:
+    """A row still too long once all that may give way did: as many of
+    its parts as fit, from its start, ahead of the mark that says the
+    rest is left out. Not cut where the terminal ends it without a word
+    (see first_row of screen.py), which can be what the mode or a door
+    open to the session is said in."""
+    parts = [part for group in groups for part in group if part is not LEFT_OUT]
+    for count in range(len(parts) - 1, 0, -1):
+        kept = parts[:count]
+        left = [
+            [part for part in group if any(part is one for one in kept)]
+            for group in groups
+        ]
+        marked = [group for group in left if group] + [[LEFT_OUT]]
+        if _columns(marked) <= room:
+            return marked
+    return [[LEFT_OUT]]
 
 
 def _left_out(groups: list[Group], room: int) -> tuple[int, bool]:
