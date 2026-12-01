@@ -572,6 +572,20 @@ def is_told(entry: dict) -> bool:
     return entry.get("type") == "user" and not origin_of(entry).users
 
 
+def given_by_call(entry: dict) -> str | None:
+    """The id of the call an entry of the user's side was given the model
+    by, besides the result of that call: what the Skill tool gives, the
+    content of the skill, which Claude Code puts in the user's name with
+    isMeta after the result and ties to the call. None for any other
+    entry, and for one whose id is no text."""
+    if entry.get("type") != "user" or not entry.get("isMeta"):
+        return None
+    if is_compact_summary(entry) or not origin_of(entry).users:
+        return None
+    call = entry.get("sourceToolUseID")
+    return call if isinstance(call, str) and call else None
+
+
 def tool_calls(entries: list[dict]) -> list[tuple[dict, dict]]:
     """Every tool call with the entry it is in, in order."""
     return [

@@ -39,6 +39,7 @@ from .entries import (
     claude_of,
     content_blocks,
     entry_times,
+    given_by_call,
     interrupt_of,
     is_compact_summary,
     is_prompt,
@@ -125,9 +126,13 @@ READ_SUBTYPES = frozenset({"local_command"})
 # tags, what it is linked to, latches and snapshots, the shape of a
 # request), those that put before the model what is Claude Code's own
 # (its environment, the date, its model, the tools and agents it lists,
-# its reminders), and what the model thought. Any other kind is counted
-# in the header of a trace, see untold_kinds: it is new, and a trace
-# that said nothing of it would read as if it were not there.
+# its reminders, what it says of a path or a name the user typed), those
+# it puts nothing before the model of, and what the model thought. Every
+# kind of attachment its binary turns into what the model is given is
+# one of these or read (see ATTACHED of told.py), and read where it holds
+# a text Claude Code did not write itself. Any other kind is counted in
+# the header of a trace, see untold_kinds: it is new, and a trace that
+# said nothing of it would read as if it were not there.
 SILENT_ENTRIES = frozenset(
     {
         "progress",
@@ -199,6 +204,85 @@ SILENT_ATTACHMENTS = frozenset(
         # The decision of a hook on a call, which the result of the call
         # says (REFUSED by hook)
         "hook_permission_decision",
+        # Of Claude Code's own words, with a path, a name or a count in
+        # them, or what the user typed
+        "advisor_tool",
+        "agent_mention",
+        "at_mention_reference",
+        "auto_mode_exit",
+        "bash_output_audience_note",
+        "batching_reminder",
+        "budget_usd",
+        "claude_app_notice",
+        "compact_file_reference",
+        "coordinator_context",
+        "date_change",
+        "elapsed_time_reminder",
+        "inlined_image_paths",
+        "instruction_files_not_loaded",
+        "linked_plugin_tools_note",
+        "opened_file_in_ide",
+        "output_limit_note",
+        "output_token_usage",
+        "pdf_reference",
+        "peer_mention",
+        "plan_mode_exit",
+        "proactivity",
+        "repl_mcp_needs_auth",
+        "secondary_reminder",
+        "skill_mention",
+        "team_context",
+        "thread_state",
+        "token_usage",
+        "tool_hosts_correction",
+        "tool_hosts_notice",
+        "total_tokens_reminder",
+        "ultra_effort_enter",
+        "ultra_effort_exit",
+        "ultrathink_effort",
+        "widget_context_hint",
+        "workflow_keyword_request",
+        "workflow_size_guideline_change",
+        # Of which Claude Code puts nothing before the model
+        "advisor_stripped",
+        "already_read_file",
+        "async_hook_response_batch",
+        "audio_transcript",
+        "autocheckpointing",
+        "background_task_status",
+        "batching_reminder_sent",
+        "compaction_reminder",
+        "companion_intro",
+        "context_tip",
+        "current_session_memory",
+        "echo_activities",
+        "edited_image_file",
+        "fold_nudge",
+        "goal_status",
+        "goals",
+        "max_turns_reached",
+        "message_pdf_reads",
+        "pen_mode_enter",
+        "pen_mode_exit",
+        "project_doc_reads",
+        "projects_thread_ask",
+        "prompt_as_file",
+        "prompt_render_point",
+        "secondary_reminder_sent",
+        "session_cron_carry",
+        "structured_output",
+        "task_progress",
+        "teammate_shutdown_batch",
+        "thinking_reminder",
+        "thinking_stripped",
+        "todo",
+        "tool_host_result_lines",
+        "tool_results_cut",
+        "ultramemory",
+        "ultrawork_request",
+        "verify_plan_reminder",
+        "whole_texts_withdrawn",
+        "withheld_memory",
     }
 )
 SILENT_SUBTYPES = frozenset({"turn_duration", "informational", "away_summary"})
@@ -348,8 +432,9 @@ def untold_kinds(entries: list[dict]) -> Counter[str]:
     """How many of each kind of what the entries hold the trace neither
     reads nor knows to tell nothing worth a line: of the entries, the
     attachments, the subtypes of the system and the blocks of content.
-    Empty for what Claude Code 2.1.326 writes: a kind it writes later is
-    counted, not let go without a word."""
+    Empty for the attachments of every kind Claude Code 2.1.326 turns
+    into what the model is given, and for the rest it was seen to write:
+    a kind it writes later is counted, not let go without a word."""
     return Counter(kind for entry in entries for kind in _untold_kind(entry))
 
 
@@ -675,14 +760,19 @@ class Walk:
 
     def _prompted(self, who: Who, entry: dict) -> list[Event]:
         """What an entry of the user's side says besides its blocks: the
-        permission mode it was given in, and a prompt the user did not
-        give, the summary of a compaction among them. Nothing for an
-        entry of the model's."""
+        permission mode it was given in, a prompt the user did not give,
+        the summary of a compaction among them, and what a call gave the
+        model in their name, the content of a skill. Nothing for an entry
+        of the model's."""
         if entry.get("type") != "user":
             return []
         events = self._beside(self._asides.prompted(entry, self._when))
         if is_compact_summary(entry) and not origin_of(entry).outside:
             return events + self._summed(who, entry)
+        if given_by_call(entry) is not None:
+            return events + self._beside(
+                self._asides.skill_given(entry, self._when, who)
+            )
         return events + self._told(who, entry) if is_told(entry) else events
 
     def _told(self, who: Who, entry: dict) -> list[Event]:

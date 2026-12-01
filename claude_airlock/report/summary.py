@@ -53,6 +53,7 @@ from .told import (
     attachment,
     entry_told_planted,
     files_read,
+    held_texts,
     instructions_read,
     scanned_file,
     told_from_outside,
@@ -90,9 +91,10 @@ def _results_planted(entries: list[dict]) -> int:
 
 def _given_planted(entries: list[dict]) -> int:
     """How many of the files read as instructions and of the texts of
-    given.py show signs, see planted_reads: each counts once by its path
-    or by where it is from. One given again as it was is not looked at
-    again, its signs are counted already."""
+    given.py and held_texts of told.py show signs, see planted_reads:
+    each counts once by its path or by where it is from, as the header
+    of a trace counts them (see planted_shown). One given again as it was
+    is not looked at again, its signs are counted already."""
     looked: set[tuple[str, str, bytes]] = set()
     files: set[str] = set()
     texts: set[tuple[str, str]] = set()
@@ -103,7 +105,7 @@ def _given_planted(entries: list[dict]) -> int:
                 looked.add((INSTRUCTIONS, file.path, file.digest))
                 if scanned_file(file, content).planted:
                     files.add(file.path)
-        for text, said in texts_read(given):
+        for text, said in [*texts_read(given), *held_texts(entry)]:
             key = (text.kind, text.source)
             if (*key, text.digest) not in looked:
                 looked.add((*key, text.digest))

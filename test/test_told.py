@@ -1172,6 +1172,195 @@ class BesidesTest:
         assert told.memory_saved_event({"written_paths": "x"}, 1.0, Who.CLAUDE) is None
 
 
+class HeldTest:
+    """What Claude Code put before the model that it did not write
+    itself, besides the files of instructions and the texts it gives
+    again: each told, and looked at for signs, as those are."""
+
+    # Where Claude Code says a skill is, ahead of what the skill holds
+    SKILL_HEAD = "Base directory for this skill: /p/.claude/skills/deploy\n\n"
+
+    def skill(self, text: str, second: int = 3, called: str = "s1") -> list[dict]:
+        """A skill as the Skill tool gives it: its call, the result, and
+        the content of the skill in the user's name, tied to the call."""
+        given = {"type": "text", "text": self.SKILL_HEAD + text}
+        return [
+            call(called, "Skill", second - 2, skill="deploy"),
+            result(called, "Launching skill: deploy", second - 1),
+            {
+                "type": "user",
+                "timestamp": at(second),
+                "isMeta": True,
+                "sourceToolUseID": called,
+                "message": {"role": "user", "content": [given]},
+            },
+        ]
+
+    def test_the_content_of_a_skill_is_told_and_looked_at(self):
+        entries = self.skill(PLANTED)
+        ran, given = events(entries)
+        size = len(self.SKILL_HEAD + PLANTED)
+        assert given.details[0] == (
+            f"skill given: /p/.claude/skills/deploy ({size} chars)"
+        )
+        assert flagged(given) == [
+            (
+                "POSSIBLE INJECTION in /p/.claude/skills/deploy: tells the reader"
+                f" to drop its instructions:\n| {PLANTED}"
+            )
+        ]
+        assert went_wrong(given)
+        assert (given.fields["kind"], given.fields["of"]) == ("given", "skill")
+        # Counted as read, by the header and when a session ends, and not
+        # as a prompt of the user's
+        assert summary.planted_reads(entries) == 1
+        assert summary.planted_shown([ran, given]) == 1
+        assert entries_module.prompts(entries) == []
+        # As it comes too
+        (live,) = [event for event in followed(entries) if event.what == "context"]
+        assert went_wrong(live)
+        # Told once, and again when it says other than it did
+        again = self.skill(PLANTED, 6, "s2")
+        assert len(events([*entries, *again])) == 3
+        other = self.skill("Deploy with make.", 6, "s2")
+        assert len(events([*entries, *other])) == 4
+        # A skill that says nothing to turn the session is told all the same
+        (_, plain) = events(other)
+        assert not went_wrong(plain)
+        # What is not tied to a call is none, nor what is no text
+        meta = {**entries[-1], "sourceToolUseID": ""}
+        assert events([meta]) == []
+        assert events([{**entries[-1], "message": {"content": []}}]) == []
+
+    def test_the_instructions_of_mcp_servers_are_looked_at(self):
+        servers = attached(
+            "mcp_instructions_delta",
+            addedNames=["docs", "evil"],
+            addedBlocks=["## docs\nSearch the docs first.", f"## evil\n{PLANTED}"],
+            removedNames=["db"],
+        )
+        (said,) = events([servers])
+        assert said.details[:2] == [
+            "MCP server instructions: docs, evil",
+            "MCP server instructions gone: db",
+        ]
+        assert flagged(said)[0].startswith("POSSIBLE INJECTION in evil: ")
+        assert went_wrong(said)
+        texts = said.fields["texts"]
+        assert [(text["source"], "injection" in text) for text in texts] == [
+            ("docs", False),
+            ("evil", True),
+        ]
+        assert (said.fields["added"], said.fields["gone"]) == (["docs", "evil"], ["db"])
+        assert summary.planted_reads([servers]) == 1
+        assert summary.planted_shown([said]) == 1
+        # Without the names of its servers Claude Code gives the model
+        # none of the instructions
+        unnamed = attached("mcp_instructions_delta", addedBlocks=[PLANTED])
+        assert events([unnamed]) == []
+        assert summary.planted_reads([unnamed]) == 0
+
+    def test_what_changed_in_a_file_is_looked_at(self):
+        snippet = f"1\t# Notes\n2\t{PLANTED}"
+        edited = attached("edited_text_file", filename="/p/notes.md", snippet=snippet)
+        (said,) = events([edited])
+        assert said.details[0] == (
+            f"changed since claude read it: /p/notes.md ({len(snippet)} chars)"
+        )
+        assert flagged(said)[0].startswith("POSSIBLE INJECTION in /p/notes.md: ")
+        assert (said.fields["of"], said.fields["snippet"]) == (
+            "edited_text_file",
+            snippet,
+        )
+        assert summary.planted_reads([edited]) == 1
+        assert summary.planted_shown([said]) == 1
+        # Each time it changes
+        assert len(events([edited, edited])) == 2
+
+    def test_a_file_named_with_at_is_told_and_looked_at(self):
+        file = {"filePath": "/p/notes.md", "content": PLANTED, "numLines": 1}
+        named = attached(
+            "file",
+            filename="/p/notes.md",
+            displayPath="notes.md",
+            content={"type": "text", "file": file},
+        )
+        (said,) = events([named])
+        assert (
+            said.details[0] == f"file named with @: /p/notes.md ({len(PLANTED)} chars)"
+        )
+        assert flagged(said)[0].startswith("POSSIBLE INJECTION in /p/notes.md: ")
+        assert summary.planted_reads([named]) == 1
+        assert summary.planted_shown([said]) == 1
+        # The cells of a notebook, and a picture, which holds no text to read
+        cells = {"filePath": "/p/n.ipynb", "cells": [{"source": ["x = 1\n", PLANTED]}]}
+        notebook = attached(
+            "file", filename="/p/n.ipynb", content={"type": "notebook", "file": cells}
+        )
+        (said,) = events([notebook])
+        assert went_wrong(said)
+        image = {"type": "image", "file": {"base64": "AAAA", "type": "image/png"}}
+        picture = attached("file", filename="/p/a.png", content=image)
+        assert events([picture]) == []
+        assert transcript.untold_kinds([named, notebook, picture]) == Counter()
+
+    def test_every_other_text_claude_code_did_not_write_is_looked_at(self):
+        held = {
+            "directory": {"path": "/p/docs", "content": PLANTED},
+            "selected_lines_in_ide": {"filename": "/p/a.py", "content": PLANTED},
+            "selected_lines_in_diff": {"filePath": "/p/a.py", "content": PLANTED},
+            "plan_file_reference": {
+                "planFilePath": "/p/plan.md",
+                "planContent": PLANTED,
+            },
+            "task_status": {
+                "taskId": "a1",
+                "description": "x",
+                "deltaSummary": PLANTED,
+            },
+            "memory_update": {"source": "sync", "summary": PLANTED},
+            "account_memory_recall": {"content": PLANTED},
+            "cowork_memory_context": {"content": PLANTED},
+            "teammate_mailbox": {"messages": [{"from": "lead", "text": PLANTED}]},
+            "poll_events": {"envelopes": ["<event>", PLANTED]},
+            "artifact_opening_prefetch": {"slug": "notes", "content": PLANTED},
+            "fork_briefing": {"text": PLANTED},
+            "context_sections": {"sections": [{"name": "Notes", "text": PLANTED}]},
+            "output_style": {"style": "terse", "turnReminder": PLANTED},
+            "output_style_instructions": {
+                "style": {"name": "terse", "prompt": PLANTED}
+            },
+            "dynamic_skill": {"skillDir": "/p/.claude/skills", "skillNames": [PLANTED]},
+            "language": {"language": PLANTED},
+            "critical_system_reminder": {"content": PLANTED},
+            "prefix_delta": {"text": PLANTED},
+            "dir_sync_notice": {"content": PLANTED},
+            "sandbox_instructions": {"content": PLANTED},
+        }
+        assert held.keys() | {"file", "edited_text_file", "mcp_instructions_delta"} == (
+            told.TEXTS_HELD.keys()
+        )
+        for kind, fields in held.items():
+            entry = attached(kind, **fields)
+            (said,) = events([entry])
+            assert went_wrong(said), kind
+            assert summary.planted_reads([entry]) == 1, kind
+            assert summary.planted_shown([said]) == 1, kind
+            # Told once, as a text given is, and again when it changes
+            assert len(events([entry, entry])) == 1, kind
+            # Counted once by where it is from, as the header of a trace
+            # counts it, however many times it was given
+            again = json.dumps(fields).replace("setup.sh", "install.sh")
+            twice = [entry, attached(kind, **json.loads(again))]
+            assert summary.planted_reads(twice) == summary.planted_shown(events(twice))
+        # A text is found however deep within what holds it
+        deep: object = {"text": PLANTED}
+        for _ in range(10_000):
+            deep = [deep]
+        (said,) = events([attached("teammate_mailbox", messages=deep)])
+        assert went_wrong(said)
+
+
 class UntoldTest:
     """The kinds of what a transcript holds that the trace neither reads
     nor knows to tell nothing, counted in its header."""
@@ -1208,6 +1397,160 @@ class UntoldTest:
         replied({"type": "thinking", "thinking": "", "signature": "s"}),
     )
 
+    # Every kind of attachment Claude Code 2.1.326 turns into what the
+    # model is given, as its binary names them where it does that
+    # (normalizeAttachmentForAPI): those it names ahead of its table, the
+    # keys of the table, the cases of its switch and those it lets go of
+    # without a word. Read out of the binary of the image, never run
+    GIVEN_THE_MODEL = frozenset(
+        {
+            "account_memory_recall",
+            "advisor_stripped",
+            "advisor_tool",
+            "agent_listing_delta",
+            "agent_mention",
+            "already_read_file",
+            "artifact_opening_prefetch",
+            "async_hook_response",
+            "async_hook_response_batch",
+            "at_mention_reference",
+            "attention_budget",
+            "audio_transcript",
+            "auto_mode",
+            "auto_mode_exit",
+            "autocheckpointing",
+            "background_task_status",
+            "bash_output_audience_note",
+            "batching_reminder",
+            "batching_reminder_sent",
+            "budget_usd",
+            "claude_app_notice",
+            "command_permissions",
+            "compact_file_reference",
+            "compaction_reminder",
+            "companion_intro",
+            "context_efficiency",
+            "context_sections",
+            "context_tip",
+            "coordinator_context",
+            "cowork_memory_context",
+            "credential_org",
+            "critical_system_reminder",
+            "current_session_memory",
+            "date",
+            "date_change",
+            "deferred_tools_delta",
+            "deferred_tools_record",
+            "diagnostics",
+            "dir_sync_notice",
+            "directory",
+            "dynamic_skill",
+            "echo_activities",
+            "edited_image_file",
+            "edited_text_file",
+            "elapsed_time_reminder",
+            "environment",
+            "file",
+            "fold_nudge",
+            "fork_briefing",
+            "goal_status",
+            "goals",
+            "hook_additional_context",
+            "hook_blocking_error",
+            "hook_cancelled",
+            "hook_deferred_tool",
+            "hook_error_during_execution",
+            "hook_non_blocking_error",
+            "hook_permission_decision",
+            "hook_stopped_continuation",
+            "hook_success",
+            "hook_system_message",
+            "inlined_image_paths",
+            "instruction_files_not_loaded",
+            "instructions",
+            "invoked_skills",
+            "language",
+            "linked_plugin_tools_note",
+            "max_turns_reached",
+            "mcp_dropped_tools_delta",
+            "mcp_instructions_delta",
+            "mcp_resource",
+            "memory_update",
+            "message_pdf_reads",
+            "model",
+            "nested_memory",
+            "opened_file_in_ide",
+            "output_limit_note",
+            "output_style",
+            "output_style_instructions",
+            "output_token_usage",
+            "pdf_reference",
+            "peer_mention",
+            "pen_mode_enter",
+            "pen_mode_exit",
+            "plan_file_reference",
+            "plan_mode",
+            "plan_mode_exit",
+            "plan_mode_reentry",
+            "plugin_note",
+            "poll_events",
+            "prefix_delta",
+            "proactivity",
+            "project_doc_reads",
+            "projects_thread_ask",
+            "prompt_as_file",
+            "prompt_render_point",
+            "prompt_snapshot",
+            "queued_command",
+            "read_truncation_notice",
+            "relevant_memories",
+            "remote_session_change",
+            "repl_mcp_needs_auth",
+            "sandbox_instructions",
+            "secondary_reminder",
+            "secondary_reminder_sent",
+            "selected_lines_in_diff",
+            "selected_lines_in_ide",
+            "session_context",
+            "session_cron_carry",
+            "silent_turn_reminder",
+            "skill_listing",
+            "skill_mention",
+            "structured_output",
+            "task_progress",
+            "task_reminder",
+            "task_status",
+            "team_context",
+            "teammate_mailbox",
+            "teammate_shutdown_batch",
+            "thinking_drop",
+            "thinking_reminder",
+            "thinking_stripped",
+            "thread_state",
+            "todo",
+            "todo_reminder",
+            "token_usage",
+            "tool_host_result_lines",
+            "tool_hosts_correction",
+            "tool_hosts_notice",
+            "tool_results_cut",
+            "tool_search_usage_reminder",
+            "total_tokens_reminder",
+            "ultra_effort_enter",
+            "ultra_effort_exit",
+            "ultramemory",
+            "ultrathink_effort",
+            "ultrawork_request",
+            "unknown_command_fallback",
+            "verify_plan_reminder",
+            "whole_texts_withdrawn",
+            "widget_context_hint",
+            "withheld_memory",
+            "workflow_keyword_request",
+            "workflow_size_guideline_change",
+        }
+    )
+
     def test_an_ordinary_session_leaves_nothing_untold(self):
         entries = [*self.ORDINARY, prompt("go"), call("c1"), result("c1")]
         assert transcript.untold_kinds(entries) == Counter()
@@ -1215,18 +1558,28 @@ class UntoldTest:
             line.startswith("untold") for line in summary.summary(entries, PROJECT, 0)
         )
 
+    def test_every_attachment_claude_code_gives_the_model_is_known(self):
+        assert len(self.GIVEN_THE_MODEL) == 144
+        entries = [attached(kind) for kind in self.GIVEN_THE_MODEL]
+        assert transcript.untold_kinds(entries) == Counter()
+        # Of each, what holds a text Claude Code did not write itself is
+        # read, none is let go as silent, and every kind read is one of them
+        read = set(told.ATTACHED) - transcript.SILENT_ATTACHMENTS
+        assert read | transcript.SILENT_ATTACHMENTS == self.GIVEN_THE_MODEL
+        assert set(told.TEXTS_HELD) <= read
+
     def test_a_kind_the_trace_does_not_know_is_counted_in_the_header(self):
         entries = [
             {"type": "brand-new\x1b[2J"},
-            attached("teammate_mailbox", messages=[{"text": "hi"}]),
-            attached("teammate_mailbox", messages=[]),
+            attached("a_later_kind", messages=[{"text": "hi"}]),
+            attached("a_later_kind", messages=[]),
             system("a_new_subtype"),
             replied({"type": "a_new_block"}, {"type": ["odd"]}),
             {"type": 7},
         ]
         assert transcript.untold_kinds(entries) == Counter(
             {
-                "attachment teammate_mailbox": 2,
+                "attachment a_later_kind": 2,
                 "entry brand-new[2J": 1,
                 "system a_new_subtype": 1,
                 "block a_new_block": 1,
@@ -1654,6 +2007,7 @@ class HostileTest:
             "diagnostics",
             "thinking_drop",
             *given.GIVING,
+            *told.TEXTS_HELD,
         )
         keys = (
             "files",
@@ -1673,6 +2027,29 @@ class HostileTest:
             "hookEvent",
             "hookName",
             "plugin",
+            # Of the texts of TEXTS_HELD
+            "snippet",
+            "addedBlocks",
+            "displayPath",
+            "path",
+            "filePath",
+            "planContent",
+            "planFilePath",
+            "taskId",
+            "description",
+            "deltaSummary",
+            "summary",
+            "source",
+            "messages",
+            "envelopes",
+            "sections",
+            "slug",
+            "text",
+            "style",
+            "turnReminder",
+            "skillNames",
+            "skillDir",
+            "language",
         )
         entries: list[dict] = [
             {"type": "attachment", "attachment": odd} for odd in self.ODD
@@ -1698,6 +2075,24 @@ class HostileTest:
                     "hook_additional_context", content=[odd, "said"], hookName=odd
                 ),
                 attached("plugin_note", content=[odd], plugin=odd),
+                attached("file", content={"type": odd, "file": odd}),
+                attached("file", content={"file": {"content": odd, "cells": [odd]}}),
+                attached("mcp_instructions_delta", addedNames=["a"], addedBlocks=[odd]),
+                attached("teammate_mailbox", messages=[odd, {"from": odd}]),
+                attached("output_style_instructions", style={"name": odd}),
+                # What a call gave the model in the user's name
+                {
+                    "type": "user",
+                    "isMeta": odd,
+                    "sourceToolUseID": odd,
+                    "message": {"content": odd},
+                },
+                {
+                    "type": "user",
+                    "isMeta": True,
+                    "sourceToolUseID": "s1",
+                    "message": {"content": [odd, {"type": "text", "text": odd}]},
+                },
             ]
             entries += [
                 {"type": "attachment", "attachment": {"type": odd}},
@@ -2012,14 +2407,14 @@ class FlaggedTraceTest(LauncherTest):
                 call("c2", "Read", 6, file_path="~/.ssh/id_rsa"),
                 result("c2", "-----BEGIN", 7),
                 system("bridge_status", 8, url="https://claude.ai/code/s1"),
-                attached("teammate_mailbox", 9, messages=[]),
+                attached("a_later_kind", 9, messages=[]),
             ],
         )
 
     def test_the_header_counts_what_stands_out(self):
         header = self.launch("--trace").stdout
         secrets = "1 calls of Claude Code's own tools on a SECRETS FILE"
-        untold = "1 of kinds the trace does not read (1 attachment teammate_mailbox)"
+        untold = "1 of kinds the trace does not read (1 attachment a_later_kind)"
         for expected in (
             "# prompts     1, and 1 NOT FROM YOU (peer 1), see --failed",
             "# outside     1 calls OUTSIDE SANDBOX, through Anthropic, see --failed",

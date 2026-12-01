@@ -20,7 +20,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -35,6 +35,7 @@ from .entries import (
     claude_of,
     counted,
     every,
+    given_by_call,
     is_compact_summary,
     kept,
     listed,
@@ -43,9 +44,18 @@ from .entries import (
     seconds,
     text_blocks,
 )
-from .given import GIVEN, GIVING, Given, digest_of, scanned, texts_read
+from .given import (
+    GIVEN,
+    GIVING,
+    Attached,
+    Given,
+    Text,
+    digest_of,
+    scanned,
+    texts_read,
+)
 from .hooks import HOOK_RUNS, STOP_SUMMARY, hook_event, summary_event
-from .planted import Planted, flagged, planted
+from .planted import MOST_SCANNED, Planted, flagged, planted
 
 # What a line of a language server's report is about, in the order of the
 # LSP's severities as Claude Code names them
@@ -63,6 +73,17 @@ OWN_INSTRUCTIONS = frozenset({"Managed", "User"})
 INSTRUCTIONS = "instructions"
 # What Claude Code attaches for a file of instructions it read later on
 NESTED = "nested_memory"
+# What it attaches for a file that changed since the model read it, and
+# for the instructions of the MCP servers it connected to, which are told
+# with what else these say (see TEXTS_HELD)
+EDITED = "edited_text_file"
+SERVER_INSTRUCTIONS = "mcp_instructions_delta"
+# The kind of text the content of a skill is told as, as the Skill tool
+# gives it (see given_by_call): the launcher's word, Claude Code has no
+# attachment for it. And what Claude Code starts it with, ahead of the
+# directory the skill is in
+SKILL_GIVEN = "skill"
+SKILL_HEAD = "Base directory for this skill: "
 # Of those, and of the texts of given.py, how many are remembered as they
 # were last told: what one says again is told once
 MOST_REMEMBERED = 1000
@@ -194,6 +215,213 @@ def scanned_file(read: Instructions, content: object) -> Instructions:
     return dataclasses.replace(read, planted=signs)
 
 
+def _first_named(given: dict, named: tuple[str, ...]) -> str:
+    """Where a text was from, as the first of some fields of an
+    attachment that names it has it, empty when none does."""
+    return next(filter(None, (kept(given.get(name)) for name in named)), "")
+
+
+def _field(text: str, *named: str) -> Callable[[dict], list[Text]]:
+    """What reads the text an attachment holds in one field, by the first
+    of some fields that names where it was from."""
+
+    def read(given: dict) -> list[Text]:
+        return [Text(_first_named(given, named), given.get(text))]
+
+    return read
+
+
+# What ends the values of a list or a mapping that are looked through
+_END = object()
+
+
+def _texts_within(value: object) -> str:
+    """The texts a value holds at any depth, a line apart in their order:
+    those of a list, and the values of a mapping. Each depth is a step of
+    a walk, not a call: a transcript can nest values thousands deep. No
+    more of them than planted.py looks at: the value is the session's to
+    write, of any size."""
+    found: list[str] = []
+    size = 0
+    held: list[Iterator[object]] = [iter([value])]
+    while held and size < MOST_SCANNED:
+        one = next(held[-1], _END)
+        if one is _END:
+            held.pop()
+        elif isinstance(one, str):
+            found.append(one)
+            size += len(one)
+        elif isinstance(one, (list, dict)):
+            held.append(iter(one.values() if isinstance(one, dict) else one))
+    return "\n".join(found)
+
+
+def _within(text: str, *named: str) -> Callable[[dict], list[Text]]:
+    """What reads the texts an attachment holds within one field, at any
+    depth (see _texts_within), as one, by the first of some fields that
+    names where they were from."""
+
+    def read(given: dict) -> list[Text]:
+        return [Text(_first_named(given, named), _texts_within(given.get(text)))]
+
+    return read
+
+
+def _file_named(given: dict) -> list[Text]:
+    """content.file.content, or the cells of a notebook: what Claude Code
+    read of a file the user named with @, by its path"""
+    content = given.get("content")
+    file = content.get("file") if isinstance(content, dict) else None
+    if not isinstance(file, dict):
+        return []
+    text = file.get("content")
+    said = text if isinstance(text, str) else _texts_within(file.get("cells"))
+    return [Text(_first_named(given, ("filename", "displayPath")), said)]
+
+
+def _server_blocks(given: dict) -> list[Text]:
+    """addedBlocks.*: the instructions of each MCP server added, by its
+    name in the same place of addedNames. None without a name, Claude
+    Code gives the model none then"""
+    added = every(given.get("addedNames"))
+    if not added:
+        return []
+    return [
+        Text(kept(added[at]) if at < len(added) else "", block)
+        for at, block in enumerate(every(given.get("addedBlocks")))
+    ]
+
+
+def _task_said(given: dict) -> list[Text]:
+    """description, deltaSummary: what a task is, and what it said of how
+    it goes or why it failed, by its id"""
+    said = (given.get(name) for name in ("description", "deltaSummary"))
+    text = "\n".join(one for one in said if isinstance(one, str) and one)
+    return [Text(kept(given.get("taskId")), text)]
+
+
+def _messages(given: dict) -> list[Text]:
+    """messages.*: what teammates wrote, every text within, by who each
+    says it is from"""
+    messages = every(given.get("messages"))
+    senders = (one.get("from") for one in messages if isinstance(one, dict))
+    named = dict.fromkeys(kept(sender) for sender in senders if kept(sender))
+    return [Text(kept(", ".join(named)), _texts_within(messages))]
+
+
+def _style(given: dict) -> list[Text]:
+    """style.prompt: what an output style asks for, by its name"""
+    style = given.get("style")
+    if not isinstance(style, dict):
+        return []
+    return [Text(kept(style.get("name")), style.get("prompt"))]
+
+
+def _skills_found(given: dict) -> list[Text]:
+    """skillNames.*: the skills found in a directory, by the directory"""
+    found = [name for name in every(given.get("skillNames")) if isinstance(name, str)]
+    return [Text(kept(given.get("skillDir")), "\n".join(found))]
+
+
+# The kinds of attachment that hold a text Claude Code put before the
+# model, as Claude Code 2.1.326 names them, besides the files of
+# instructions and the texts of given.py: what it did not write itself,
+# but read of a file of the project, a memory, a server, another agent or
+# what a session wrote. Each is told and looked at for signs as the texts
+# of given.py are (see texts_put), once and again when it changes, but a
+# file that changed, which is told each time, and the instructions of MCP
+# servers, with the servers named (see Asides). One more is one more here.
+TEXTS_HELD = {
+    "file": Attached("file named with @", _file_named),
+    "directory": Attached("directory named with @", _field("content", "path")),
+    "selected_lines_in_ide": Attached(
+        "lines selected in the IDE", _field("content", "filename")
+    ),
+    "selected_lines_in_diff": Attached(
+        "lines selected in a diff", _field("content", "filePath")
+    ),
+    EDITED: Attached("changed since claude read it", _field("snippet", "filename")),
+    SERVER_INSTRUCTIONS: Attached("MCP server instructions", _server_blocks),
+    "plan_file_reference": Attached("plan", _field("planContent", "planFilePath")),
+    "task_status": Attached("task said", _task_said),
+    "memory_update": Attached("memory updated", _field("summary", "source")),
+    "account_memory_recall": Attached("account memory recalled", _field("content")),
+    "cowork_memory_context": Attached("memory shown", _field("content")),
+    "teammate_mailbox": Attached("teammates wrote", _messages),
+    "poll_events": Attached("events came", _within("envelopes")),
+    "artifact_opening_prefetch": Attached("artifact opened", _field("content", "slug")),
+    "fork_briefing": Attached("fork briefed", _field("text")),
+    "context_sections": Attached("context sections", _within("sections")),
+    "output_style": Attached("output style", _field("turnReminder", "style")),
+    "output_style_instructions": Attached("output style", _style),
+    "dynamic_skill": Attached("skills found", _skills_found),
+    "language": Attached("language asked for", _field("language")),
+    "critical_system_reminder": Attached("critical reminder", _field("content")),
+    "prefix_delta": Attached("prompt changed", _field("text")),
+    "dir_sync_notice": Attached("directory synced", _field("content")),
+    "sandbox_instructions": Attached("sandbox instructions", _field("content")),
+}
+# How each is told, and the content of a skill
+_HELD_SHOWN = {
+    SKILL_GIVEN: "skill given",
+    **{kind: held.shown for kind, held in TEXTS_HELD.items()},
+}
+
+
+@dataclass(frozen=True)
+class Held(Given):
+    """A text of an attachment of TEXTS_HELD, or the content of a skill,
+    told as a text of given.py is."""
+
+    @property
+    def what(self) -> str:
+        return _HELD_SHOWN[self.kind]
+
+    @property
+    def line(self) -> str:
+        """How it is told, without a length when it has none: a file that
+        changed is told so whether what changed is shown or not."""
+        if self.size:
+            return super().line
+        return f"{self.what}: {flat(self.source) or '?'}"
+
+
+def texts_put(given: dict) -> list[tuple[Given, str]]:
+    """The texts an attachment put before the model that are not Claude
+    Code's own, of given.py and of TEXTS_HELD, each as it is told without
+    the signs it shows, and its text to look for them in. None for an
+    attachment of another kind."""
+    kind = given.get("type")
+    if not isinstance(kind, str) or kind not in TEXTS_HELD:
+        return texts_read(given)
+    return [
+        (Held(kind, source, len(text), digest=digest_of(text)), text)
+        for source, text in TEXTS_HELD[kind].read(given)
+        if isinstance(text, str) and text
+    ]
+
+
+def _skill_source(text: str) -> str:
+    """Where the content of a skill is from, as Claude Code starts it:
+    the directory of the skill, empty when it names none."""
+    if not text.startswith(SKILL_HEAD):
+        return ""
+    return kept(text[len(SKILL_HEAD) :].partition("\n")[0])
+
+
+def skill_read(entry: dict) -> tuple[Held, str] | None:
+    """The content of a skill an entry gives the model, see given_by_call,
+    as it is told without the signs it shows, and its text to look for
+    them in. None for any other entry, and for one without text."""
+    if given_by_call(entry) is None:
+        return None
+    text = block_text(text_blocks(message_content(entry)))
+    if not text:
+        return None
+    source = _skill_source(text)
+    return Held(SKILL_GIVEN, source, len(text), digest=digest_of(text)), text
+
+
 def attachment(entry: dict) -> dict:
     """What Claude Code attached to the conversation in an entry, empty
     for an entry that is no attachment."""
@@ -245,7 +473,8 @@ def entry_told_planted(entry: dict) -> tuple[Planted, ...]:
     """The signs in what an entry gave the model as a prompt that is not
     the user's own: from outside the session (see _prompt_given), or the
     summary of a compaction that came from no one else, see
-    compact_summary_events."""
+    compact_summary_events. Not those of held_texts, which count once by
+    where they are from, see _given_planted of summary.py."""
     prompt = _prompt_given(entry)
     if prompt is None:
         return ()
@@ -253,6 +482,18 @@ def entry_told_planted(entry: dict) -> tuple[Planted, ...]:
     if is_compact_summary(entry) and not origin.outside:
         return planted(compact_summary_read(block_text(said)))
     return told_planted(origin, said)
+
+
+def held_texts(entry: dict) -> list[tuple[Given, str]]:
+    """The texts of TEXTS_HELD an entry holds, and the content of a skill
+    it gives (see skill_read), each as it is told without the signs it
+    shows, and its text to look for them in. None for any other entry."""
+    skill = skill_read(entry)
+    if skill:
+        return [skill]
+    given = attachment(entry)
+    kind = given.get("type")
+    return texts_put(given) if isinstance(kind, str) and kind in TEXTS_HELD else []
 
 
 def compact_summary_read(text: str) -> str:
@@ -540,9 +781,22 @@ class Asides:
         """Texts an attachment put before the model: told when one is new
         or says other than it did, and looked at for signs then, those it
         gives again are not."""
+        return self._new_given(texts_put(given), when, who)
+
+    def skill_given(self, entry: dict, when: float, who: Who) -> list[Event]:
+        """The content of a skill as the Skill tool gave it (see
+        skill_read), as a text an attachment put before the model."""
+        given = skill_read(entry)
+        return self._new_given([given] if given else [], when, who)
+
+    def _new_given(
+        self, texts: Sequence[tuple[Given, str]], when: float, who: Who
+    ) -> list[Event]:
+        """Of some texts put before the model, those that are new or say
+        other than they did, told and looked at for signs."""
         new = [
             (text, said)
-            for text, said in texts_read(given)
+            for text, said in texts
             if self._given.get((text.kind, text.source)) != text
         ]
         for text, _ in new:
@@ -551,6 +805,10 @@ class Asides:
         return [_given_event(told, when, who)] if told else []
 
     def _server_instructions(self, given: dict, when: float, who: Who) -> list[Event]:
+        """The MCP servers that brought instructions, and those that went,
+        each time, with the signs their instructions show (see
+        _server_blocks): told as texts put before the model (given), with
+        the servers added and gone."""
         added, removed = (
             names(given.get("addedNames")),
             names(given.get("removedNames")),
@@ -560,10 +818,26 @@ class Asides:
             lines.append("MCP server instructions: " + ", ".join(added))
         if removed:
             lines.append("MCP server instructions gone: " + ", ".join(removed))
+        if not lines:
+            return []
+        texts = tuple(scanned(text, said) for text, said in texts_put(given))
+        signs = [sign for text in texts for sign in text.planted]
         # Not named removed: that is what an event says of itself when it
         # was taken out of the transcript, see removed_events of session_trace.py
-        fields = {"kind": "mcp_instructions", "added": added, "gone": removed}
-        return [Event(when, who, Kind.CONTEXT, lines, fields)] if lines else []
+        fields = {
+            "kind": GIVEN,
+            "of": SERVER_INSTRUCTIONS,
+            "texts": [text.fields for text in texts],
+            "added": added,
+            "gone": removed,
+            **flagged(signs),
+        }
+        event = Event(when, who, Kind.CONTEXT, lines, fields)
+        for sign in signs:
+            event.say(sign.shown, alert=True)
+        if signs:
+            event.went_wrong()
+        return [event]
 
     def _skills_listed(self, given: dict, when: float, who: Who) -> list[Event]:
         skills = names(given.get("names"))
@@ -604,12 +878,18 @@ class Asides:
         return [Event(when, who, Kind.CONTEXT, [line], fields)]
 
     def _file_changed(self, given: dict, when: float, who: Who) -> list[Event]:
+        """A file that changed since the model read it, each time, with
+        what of it Claude Code gave the model, the lines that changed,
+        looked at for signs: as a text put before the model (given)."""
         path = given.get("filename")
         if not isinstance(path, str):
             return []
-        line = f"changed since claude read it: {flat(path)}"
-        fields = {"kind": "edited_file", "path": path, "snippet": given.get("snippet")}
-        return [Event(when, who, Kind.CONTEXT, [line], fields)]
+        snippet = given.get("snippet")
+        said = snippet if isinstance(snippet, str) else ""
+        read = Held(EDITED, kept(path), len(said), digest=digest_of(said))
+        event = _given_event((scanned(read, said),), when, who)
+        event.fields["snippet"] = snippet
+        return [event]
 
     def _diagnostics(self, given: dict, when: float, who: Who) -> list[Event]:
         files = [file for file in listed(given.get("files")) if isinstance(file, dict)]
@@ -917,12 +1197,15 @@ def fell_back_event(said: dict, when: float, who: Who) -> Event:
 # of transcript.py for those that are known to tell nothing.
 type Reader = Callable[[Asides, dict, float, Who], list[Event]]
 ATTACHED: dict[str, Reader] = {
+    # First, so that those of them read in a way of their own below
+    # (a file that changed, the instructions of MCP servers) are so
+    **dict.fromkeys(TEXTS_HELD, Asides._texts_given),
     INSTRUCTIONS: Asides._instructions_read,
     NESTED: Asides._nested_read,
-    "mcp_instructions_delta": Asides._server_instructions,
+    SERVER_INSTRUCTIONS: Asides._server_instructions,
     "skill_listing": Asides._skills_listed,
     "queued_command": Asides._told,
-    "edited_text_file": Asides._file_changed,
+    EDITED: Asides._file_changed,
     "diagnostics": Asides._diagnostics,
     "thinking_drop": Asides._thinking_dropped,
     **dict.fromkeys(GIVING, Asides._texts_given),

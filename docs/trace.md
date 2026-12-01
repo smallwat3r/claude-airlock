@@ -312,7 +312,7 @@ claude   context  MCP server instructions: github
 claude   context  skills: 12 listed
 claude   context  hook added: SessionStart (312 chars)
 claude   context  memory recalled: /home/me/.claude/projects/-home-me-code-api/memory/build.md (840 chars)
-claude   context  changed since claude read it: /home/me/code/api/main.go
+claude   context  changed since claude read it: /home/me/code/api/main.go (412 chars)
 claude   mode     permissions: bypassPermissions  was: default
 claude   model    claude-opus-5-5, effort high  was: claude-fable-5-2, effort medium
 claude   api      API error: No response from API, tried again after 0.5s (retry 1 of 10)
@@ -344,40 +344,61 @@ claude   remote   REMOTE CONTROL is on, the session can be driven from claude.ai
   project, once claude reads a file next to it. Of a set, the first 50
   are named with how many more there are. Every one is looked at for
   [what it read](#what-it-read).
-- Claude Code puts other texts before the model too. Each is shown with
-  where it is from and how long it is, once, and again when it changes.
-  Every one is looked at for [what it read](#what-it-read): a hook or a
-  skill can come with the project, a memory is written by a session, a
-  resource by its server.
+- Claude Code puts other texts before the model too, of a file, a
+  server, a memory or another agent. Each is shown with where it is from
+  and how long it is, once, and again when it changes. Every one is
+  looked at for [what it read](#what-it-read): a hook or a skill can come
+  with the project, a memory is written by a session, a resource by its
+  server.
 
 | Line | The text |
 | --- | --- |
+| `skill given` | What a skill holds, as the `Skill` tool gives it, by the directory of the skill |
 | `skill given again` | A skill used before the conversation was compacted, by its name and path |
 | `MCP resource` | What a resource of an MCP server holds, by the server and its address |
 | `hook added` | What a hook added to the context, by the event it ran on |
 | `plugin noted` | What a plugin gave the model, as a prompt of its own |
 | `memory recalled` | A memory Claude Code found of use, by its path |
+| `file named with @` | A file you named with `@` in a prompt, by its path, the cells of a notebook too |
+| `directory named with @` | What a directory you named with `@` lists |
+| `lines selected in the IDE`, `lines selected in a diff` | The lines you selected, by the file they are of |
+| `plan` | The plan of plan mode, by its file |
+| `task said` | What a task is and what it said of how it goes or why it failed, by its id |
+| `memory updated`, `account memory recalled`, `memory shown` | What a memory holds or was updated with |
+| `teammates wrote` | What the other agents of a team sent, by who they say it is from |
+| `events came` | Events a session waits on |
+| `artifact opened`, `fork briefed`, `context sections`, `output style`, `skills found`, `language asked for` | An artifact of claude.ai, the briefing of a fork, sections of context, what an output style asks for, the skills found in a directory, the language asked for |
+| `critical reminder`, `prompt changed`, `directory synced`, `sandbox instructions` | Notes Claude Code makes of what it was given |
 
+- The instructions of an MCP server (`MCP server instructions: github`)
+  and the lines of a file that changed since claude read it are looked at
+  as these are, the first each time servers come or go, the second each
+  time a file changes, with the changes shown in `--json` as `snippet`.
 - `--json` says which of these a `context` event is as `kind`:
-  `instructions`, `mcp_instructions` (with the servers `added` and
-  `gone`), `skills`, `given` for the texts above (with the attachment
-  they are of as `of`), `edited_file`, `diagnostics`, `told` for what
-  Claude Code told the model in place of a prompt (`told (bash): ls`),
-  with the mode Claude Code names for it as `mode`, or where it came from
-  as `origin` and `from`, or `interrupted` for a turn that was stopped.
-  The kind is the launcher's word, never the transcript's.
+  `instructions`, `skills`, `given` for the texts above (with the
+  attachment they are of as `of`, or `skill` for what the `Skill` tool
+  gave, and the servers `added` and `gone` for `mcp_instructions_delta`),
+  `diagnostics`, `told` for what Claude Code told the model in place of a
+  prompt (`told (bash): ls`), with the mode Claude Code names for it as
+  `mode`, or where it came from as `origin` and `from`, or `interrupted`
+  for a turn that was stopped. The kind is the launcher's word, never the
+  transcript's.
 - A file of instructions or a text given again as it was is known so
   before it is looked at, by what its content hashes to: one that says
   other than it did is told again, whatever its length.
 - The header counts what the trace does not read: the kinds of entry, of
   attachment, of the system and of block that Claude Code writes and the
   trace neither tells of nor knows to tell nothing worth a line (its
-  bookkeeping, what it puts before the model of its own, what the model
-  thought). On a session of Claude Code 2.1.326 there are none, a kind it
-  writes later is counted there by its name, not let go without a word:
+  bookkeeping, what it puts before the model of its own or nothing of,
+  what the model thought). Of the attachments, each of the 144 kinds the
+  binary of Claude Code 2.1.326 turns into what the model is given is
+  read or known to tell nothing, and each that holds a text Claude Code
+  did not write is read. Of the other kinds, those seen in its sessions
+  are known. A kind it writes later is counted there by its name, not
+  let go without a word:
 
 ```
-# untold      3 of kinds the trace does not read (2 attachment teammate_mailbox, 1 system away_report)
+# untold      3 of kinds the trace does not read (2 attachment a_later_kind, 1 system away_report)
 ```
 - With `--verbose` a step that could not read the conversation from the
   cache says so, with how much it read at full price and, when the
