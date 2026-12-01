@@ -159,11 +159,14 @@ LISTING_SHARE = 10
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
 # The copies of a transcript that is no longer there go this many days
-# after a launcher last added to them, as long as Claude Code keeps a
+# after a launch first found it gone, as long as Claude Code keeps a
 # transcript by default. Those of one that is there stay, see
 # let_go_of_old_copies.
 KEPT_DAYS = 30
 ASIDE_SUFFIX = ".was"
+# Of the file next to a copy that says its transcript was found gone, by
+# its own time, see let_go_of_old_copies
+GONE_SUFFIX = ".gone"
 # Of the file that says what the copies of a transcript do not hold, next
 # to its copy, see Beyond. No more of it is read than this, which the
 # times a transcript was not seen it keeps are well within
@@ -193,7 +196,8 @@ SUBAGENTS_SUFFIX = ".subagents"
 _OF_A_COPY = re.compile(
     rf"(?P<copy>.+{re.escape(TRANSCRIPT_SUFFIX)})"
     rf"(?:\.[0-9]+{re.escape(ASIDE_SUFFIX)}"
-    rf"|(?:{re.escape(BEYOND_SUFFIX)}|{re.escape(FIRST_SUFFIX)})(?:\.[0-9]+)?)?"
+    rf"|(?:{re.escape(BEYOND_SUFFIX)}|{re.escape(FIRST_SUFFIX)}"
+    rf"|{re.escape(GONE_SUFFIX)})(?:\.[0-9]+)?)?"
 )
 # That of a copy put aside, with when it was, see _start_anew
 _PUT_ASIDE = re.compile(rf"(?P<copy>.+)\.(?P<at>[0-9]+){re.escape(ASIDE_SUFFIX)}")
@@ -886,13 +890,15 @@ def _why_unlisted(transcript: Path, unlisted: dict[Path, Unopened]) -> Unopened:
 
 def let_go_of_old_copies(host: Host) -> None:
     """Let go of the copies of the transcripts that are no longer there,
-    KEPT_DAYS after a launcher last added to them. The copies of one
+    KEPT_DAYS after a launch first found them gone. The copies of one
     transcript go together, and none while it is there: one put aside is
     never written again, and it is what says the transcript was
     rewritten as long as that can be traced. Nor those of the subagents
     of a session while its transcript is there, its trace shows what
     they did from them (see removed_subagents). Those of a transcript
-    that was removed are what says it was, see removed_transcripts. A
+    that was removed are what says it was, see removed_transcripts, and
+    what it did: not counted from when they were last added to, a
+    session can remove the transcript of one that ran long ago. A
     transcript is there in the directory of a worktree of its project
     too (see copy_path), and one that cannot be opened is not gone: a
     session can close it to the launcher."""
@@ -957,11 +963,21 @@ def _let_go_of_old(top: Path, kept: Path, there: list[Path], oldest: float) -> N
     """Let go of the copies in a directory of them whose transcripts are
     gone from each of the places they could be (there), each with those
     put aside and the notes next to it, where the latest of those was
-    last written before oldest. A file that is of no copy goes by its
-    own time."""
+    last written before oldest. The first time a transcript is found
+    gone, a note of it is made next to its copy (see GONE_SUFFIX), and
+    it is one of those: its copies stay KEPT_DAYS from then. Found there
+    again, the note goes, a transcript removed later is counted from
+    then. A file that is of no copy goes by its own time."""
     for copy, files in _copies_in(kept).items():
+        gone = Path(f"{copy}{GONE_SUFFIX}")
         try:
             if not all(_gone(top, place / copy.name) for place in there):
+                gone.unlink(missing_ok=True)
+                continue
+            if copy.name.endswith(TRANSCRIPT_SUFFIX) and gone not in files:
+                # Never in place of one that is there, it says when it
+                # was first found gone
+                write_whole(str(gone), repr(time.time()), replace=False)
                 continue
             if max(file.stat().st_mtime for file in files) >= oldest:
                 continue
@@ -1178,6 +1194,29 @@ def removed_transcripts(host: Host) -> list[Path]:
             if copy not in listed and copy.is_file():
                 removed.append(directory / copy.name)
     return removed
+
+
+def removed_since(host: Host, since: float, there: Iterable[Path]) -> list[Path]:
+    """The transcripts not listed now of those that were there as a
+    session started (there, see Copier.lengths), of sessions and of their
+    subagents, and of those of sessions a launcher added to the copies of
+    since a time: what a session removed while it ran, also of one that
+    ran before it and that it did not write to. Each once, by where it
+    was, those of there first in their order: one moved to the directory
+    of a worktree is listed there, see copy_path. Removed, moved where the
+    launcher does not look, or in a directory that cannot be listed, see
+    unread_why."""
+    listed = listed_transcripts(host, subagents=True).transcripts
+    now = {copy_path(host, path) for path in listed}
+    copied = [
+        path for path in removed_transcripts(host) if copied_at(host, path) >= since
+    ]
+    found: dict[Path, Path] = {}
+    for path in [*there, *copied]:
+        copy = copy_path(host, path)
+        if copy not in now:
+            found.setdefault(copy, path)
+    return list(found.values())
 
 
 def removed_subagents(host: Host, transcript: Path) -> list[Path]:

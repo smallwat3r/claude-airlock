@@ -253,8 +253,18 @@ def tokens_used(entries: list[dict]) -> Tokens:
 
 def _cost_state(entries: list[dict]) -> dict:
     """The last of the entries in which Claude Code says what the session
-    cost, empty when none does."""
-    return next((e for e in reversed(entries) if e.get("type") == "cost-state"), {})
+    cost, empty when none does. Of the session's own, not of a subagent's
+    (see claude_of of entries.py): a trace has the entries of its
+    subagents after the session's, and one of theirs would stand for what
+    the whole session cost."""
+    return next(
+        (
+            entry
+            for entry in reversed(entries)
+            if entry.get("type") == "cost-state" and not entry.get("isSidechain")
+        ),
+        {},
+    )
 
 
 def session_cost(entries: list[dict]) -> float | None:

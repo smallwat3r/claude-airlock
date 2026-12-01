@@ -282,6 +282,16 @@ def _connection_event(
             bytes_out=connection.sent,
             bytes_in=connection.received,
         )
+    elif outcome == Went.OPEN:
+        # What it carried by the end of the session, as its line says it:
+        # no less than that, nothing more is known of one the capture has
+        # no packet of since, and none would have it count for nothing
+        out, back = connection.so_far
+        fields.update(
+            {"at_least": True}
+            | ({"bytes_out": out} if out is not None else {})
+            | ({"bytes_in": back} if back is not None else {})
+        )
     went = _how_it_went(connection, outcome)
     uploads = _uploads_on(capture, connection) if went else 0
     if uploads:

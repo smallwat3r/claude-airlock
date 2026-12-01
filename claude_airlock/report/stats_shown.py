@@ -66,6 +66,7 @@ def stats_lines(stats: Stats) -> list[str]:
         *_calls_lines(stats),
         *_named_lines(stats),
         *_network_lines(stats.network),
+        *_whole_lines(stats),
         labelled("sessions", "the latest first"),
         *map(_session_line, stats.latest_first()),
     ]
@@ -121,6 +122,7 @@ def stats_json(stats: Stats) -> str:
         "model_requests": network.model_requests,
         "uploads": network.uploads,
         "uploaded_bytes": network.uploaded,
+        "not_whole": sum(not one.whole for one in stats.sessions),
         "inbound": network.inbound,
         "stand_out": network.stand_out,
         "processes": network.processes,
@@ -162,6 +164,21 @@ def _calls_lines(stats: Stats) -> list[str]:
         lines.append(labelled("cost", f"${stats.cost:.2f}{of_them}"))
     flagged = _flags_said(stats.flags)
     return lines + ([labelled("flagged", flagged)] if flagged else [])
+
+
+def _whole_lines(stats: Stats) -> list[str]:
+    """That the records of some sessions are not whole (see not_whole of
+    stats.py), none when they all are: sums that leave out what was no
+    longer kept, lost or could not be read must not pass for whole."""
+    short = sum(not one.whole for one in stats.sessions)
+    if not short:
+        return []
+    said = (
+        f"NOT WHOLE for {short} sessions, marked below: what is no longer kept,"
+        " was lost or could not be read is in none of these sums, see"
+        " --trace SESSION"
+    )
+    return [labelled("records", said)]
 
 
 def _tools_said(calls: Tally[str]) -> str:
@@ -245,6 +262,10 @@ def _reached_said(where: Tally[Destination]) -> str:
     more = "more than " if where.left_out else ""
     parts = [f"{' and '.join(ways)} to {more}{len(where)} destinations"]
     parts += _carried(totals)
+    if totals["left_open"]:
+        parts.append(
+            f"{totals['left_open']} left open, counted as far as they were seen"
+        )
     if totals["failed"]:
         parts.append(f"{totals['failed']} REFUSED or unanswered")
     if totals["denied"]:
@@ -313,10 +334,11 @@ def _session_line(one: SessionLine) -> str:
     when = f"{one.last:%Y-%m-%d %H:%M}" if one.last else ""
     cost = f"${one.cost:.2f}" if one.cost is not None else ""
     flagged = f"  {one.flagged} FLAGGED" if one.flagged else ""
+    short = "" if one.whole else "  NOT WHOLE"
     return (
         f"  {when:16}  {flat(one.session)[:8]:8}  {one.prompts:3d} prompts"
         f"  {one.calls:4d} calls  {one.failed:3d} failed  {cost:>8}"
-        f"{flagged}  {one.title}"
+        f"{flagged}{short}  {one.title}"
     )
 
 

@@ -782,6 +782,17 @@ class RecorderTest(LauncherTest):
         recorder.let_go_of_old_copies(self.host)
         assert all(file.exists() for file in kept)
 
+    def found_gone_long_ago(self, kept: Path) -> None:
+        """Have a launch find the transcripts of the copies in a directory
+        gone, and the next come more than KEPT_DAYS later, with all their
+        files as old: their copies are let go of then, and not before."""
+        recorder.let_go_of_old_copies(self.host)
+        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        for file in kept.iterdir():
+            if file.is_file():
+                os.utime(file, (long_ago, long_ago))
+        recorder.let_go_of_old_copies(self.host)
+
     def test_the_copies_of_a_removed_transcript_go_together_when_old(self):
         kept = self.kept_copies()
         long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
@@ -792,9 +803,36 @@ class RecorderTest(LauncherTest):
         # of them lately
         recorder.let_go_of_old_copies(self.host)
         assert all(file.exists() for file in kept)
+        gone = Path(f"{self.copy}{recorder.GONE_SUFFIX}")
         os.utime(kept[0], (long_ago, long_ago))
         recorder.let_go_of_old_copies(self.host)
-        assert not any(file.exists() for file in kept)
+        assert all(file.exists() for file in [*kept, gone])
+        # And from when a launch first found it gone
+        os.utime(gone, (long_ago, long_ago))
+        recorder.let_go_of_old_copies(self.host)
+        assert not any(file.exists() for file in [*kept, gone])
+
+    def test_the_copies_of_a_transcript_removed_long_after_it_was_copied_stay(self):
+        # Copied by a session of five weeks ago, removed by today's, which
+        # did not write to it
+        recorder.catch_up(self.transcript, self.copy)
+        long_ago = time.time() - 35 * 86400
+        for file in self.copy.parent.iterdir():
+            os.utime(file, (long_ago, long_ago))
+        recorder.let_go_of_old_copies(self.host)
+        self.transcript.unlink()
+        # The next launch: counted from now, not from when it was copied
+        recorder.let_go_of_old_copies(self.host)
+        assert self.copy.exists()
+        assert recorder.removed_transcripts(self.host) == [self.transcript]
+        gone = Path(f"{self.copy}{recorder.GONE_SUFFIX}")
+        assert gone.exists()
+        # Found there again, what says it was found gone goes with it: one
+        # removed later is counted from then
+        self.transcript.write_bytes(self.copy.read_bytes())
+        recorder.let_go_of_old_copies(self.host)
+        assert not gone.exists()
+        assert self.copy.exists()
 
     def test_the_copies_of_another_transcript_are_none_of_its_own(self):
         recorder.catch_up(self.transcript, self.copy)
@@ -808,11 +846,8 @@ class RecorderTest(LauncherTest):
         assert recorder.put_aside(self.copy) == []
         assert recorder.compare(self.host, self.transcript).gone == []
         # Nor go with them
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
-        for file in self.copy.parent.iterdir():
-            os.utime(file, (long_ago, long_ago))
         other.unlink()
-        recorder.let_go_of_old_copies(self.host)
+        self.found_gone_long_ago(self.copy.parent)
         assert self.copy.exists()
         assert not recorder.put_aside(other_copy)
 
@@ -889,7 +924,7 @@ class RecorderTest(LauncherTest):
         recorder.let_go_of_old_copies(self.host)
         assert copy.exists()
         self.transcript.unlink()
-        recorder.let_go_of_old_copies(self.host)
+        self.found_gone_long_ago(copy.parent)
         assert not copy.parent.exists()
         assert self.copy.exists()
 
@@ -1180,10 +1215,7 @@ class RecorderTest(LauncherTest):
         )
         # Its copies go with the rest once old, and the directories of them
         self.transcript.unlink()
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
-        for file in copy.parent.iterdir():
-            os.utime(file, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        self.found_gone_long_ago(copy.parent)
         assert not (self.copy.parent / "0a.subagents").exists()
 
     def test_what_is_past_the_bounds_of_the_subagents_is_counted(self):

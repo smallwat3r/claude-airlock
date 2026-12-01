@@ -14,13 +14,15 @@ from datetime import datetime
 
 import pytest
 from harness import LauncherTest, prompts_at
-from packets import sample_capture
+from packets import answer, read_parts, sample_capture, tcp
 from transcribed import call, prompt, result
 
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who, labelled
+from claude_airlock.recording.egress_log import ProxyRequest
 from claude_airlock.report import (
     api_events,
+    net_events,
     programs,
     stats,
     stats_shown,
@@ -29,6 +31,7 @@ from claude_airlock.report import (
 )
 from claude_airlock.report.door_events import use_event
 from claude_airlock.report.entries import title
+from claude_airlock.report.net_events import made_connection
 from claude_airlock.report.session_trace import SessionTrace
 
 STEP_USAGE = {
@@ -236,6 +239,84 @@ class TallyTest:
             assert event is not None
             summed.add("0a", dataclasses.replace(traced([]), events=[event]))
         assert summed.network.model_requests == 2
+
+    def test_a_connection_left_open_counts_what_it_carried_by_then(self):
+        now, there = time.time(), "203.0.113.9"
+        sent = [
+            (now + 1 + n, tcp(there, 443, 0x18, b"x" * 1000, 1 + n * 10_000_000), True)
+            for n in range(31)
+        ]
+        capture = read_parts(
+            [(now, tcp(there, 443), True), (now, answer(there, 443), False), *sent]
+        )
+        (event,) = [
+            event
+            for event in net_events.capture_events(capture, verbose=False)
+            if made_connection(event)
+        ]
+        assert "left open, at least 300 MB out" in event.details[0]
+        assert (event.fields["bytes_out"], event.fields["at_least"]) == (
+            300_001_000,
+            True,
+        )
+        network = stats.Network()
+        network.add(event)
+        assert network.destinations.totals["bytes_out"] == 300_001_000
+        assert stats_shown._reached_said(network.destinations) == (
+            "1 connections to 1 destinations, 300 MB out, 1 left open, counted as"
+            " far as they were seen"
+        )
+
+    def test_what_went_through_the_egress_proxy_is_counted_once(self):
+        # 5 MB through one tunnel: the connection to the proxy, and the
+        # request in its log
+        fields = {"transport": "tcp", "address": "172.20.0.2", "port": 3128}
+        tunnel = Event(1.0, Who.SANDBOX, Kind.NET, ["tcp/proxy"], dict(fields))
+        tunnel.fields |= {"protocol": "tcp/proxy", "bytes_out": 5_000_000}
+        request = ProxyRequest(
+            3.0, 2.0, "172.20.0.5", False, "CONNECT", "a.test:443", 9
+        )
+        proxied = net_events.proxy_event(dataclasses.replace(request, sent=5_000_000))
+        net_events.name_container([tunnel, proxied], "claude-proj", False)
+        summed = stats.Stats("/p")
+        summed.add("0a", dataclasses.replace(traced([]), events=[tunnel, proxied]))
+        reached = summed.network.destinations
+        assert (len(reached), reached.totals["bytes_out"]) == (1, 5_000_000)
+        # Not of a session the trace has no request through it of: its
+        # own proxy on that port is a destination like any other
+        own = Event(1.0, Who.SANDBOX, Kind.NET, ["tcp/proxy"], dict(fields))
+        own.fields |= {"protocol": "tcp/proxy", "bytes_out": 7, "source_port": 1}
+        net_events.name_container([own], "claude-other", False)
+        summed.add("0b", dataclasses.replace(traced([]), events=[own]))
+        assert len(summed.network.destinations) == 2
+
+    def test_records_that_are_not_whole_are_said_with_the_sums(self):
+        gone = ["network", "  its capture is NO LONGER KEPT"]
+        # What comes ahead of the network is the transcript's to write
+        written = ["session     0b  the build is INCOMPLETE", "network"]
+        summed = stats.Stats("/p")
+        for session, header in (("0a", gone), ("0b", written)):
+            summed.add(session, dataclasses.replace(traced([]), header=header))
+        shown = stats_shown.stats_lines(summed)
+        assert (
+            labelled(
+                "records",
+                "NOT WHOLE for 1 sessions, marked below: what is no longer kept, was"
+                " lost or could not be read is in none of these sums, see --trace"
+                " SESSION",
+            )
+            in shown
+        )
+        assert sum("NOT WHOLE  " in line for line in shown) == 1
+        assert [one.whole for one in summed.sessions] == [False, True]
+        said = json.loads(stats_shown.stats_json(summed))
+        assert said["not_whole"] == 1
+        assert [one["whole"] for one in said["per_session"]] == [False, True]
+
+    def test_the_cost_of_a_session_is_its_own_not_a_subagent_s(self):
+        theirs = {**cost(0.01), "isSidechain": True}
+        assert summary.session_cost([cost(41.2), theirs]) == 41.2
+        assert summary.session_cost([theirs]) is None
 
 
 class SinceTest:

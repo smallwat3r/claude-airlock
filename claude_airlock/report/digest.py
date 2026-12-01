@@ -15,42 +15,50 @@ are all new.
 A destination is known by its name where it has one, addresses change too
 often to go by. The name is what the session looked up or asked for, so a
 session that wants to pass for a known name can: this is a prompt to look,
-the trace has the address."""
+the trace has the address. What was sent is summed by host, and in all
+(see _Hosts): a session chooses how it splits what it sends.
+
+Of each kind of thing a few are named, each cut, then how many more:
+what is named first is ranked so far as the session does not choose it,
+by the order it does things in (see Reach.rank)."""
 
 from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from ..budget import Budget, Spent
 from ..errors import Fatal
-from ..events import flat
+from ..events import Event, Kind, flat
 from ..files import NotRead, Unopened, json_object, read_plain
 from ..notice import warn
+from ..paths import is_within
 from ..projects import (
     project_root,
     session_transcripts,
     subagent_session,
     subagents_unread,
 )
+from ..recording.connection import Connection
 from ..recording.model_api import is_model_api, is_model_host
 from ..recording.pcap import Capture
 from ..recording.processes import ProcessRecord
 from ..recording.procwatch import Secrets
 from ..recording.recorder import (
     Compared,
-    copied_at,
     copy_path,
     last_written,
-    removed_transcripts,
+    removed_since,
     unread_why,
 )
 from ..recording.records import TracedSession, recorded_sessions
 from ..settings import EGRESS_PORT, Host
 from ..state import DESTINATIONS_BYTES, Unread
+from .brief import shortened
 from .calls import outside_sandbox_calls, secrets_called, secrets_said, written_paths
 from .entries import Reading, short_id, unreadable_lines
 from .net_events import (
@@ -61,11 +69,12 @@ from .net_events import (
     slowed,
 )
 from .noted import noted_events
-from .outcomes import outside
+from .outcomes import outside, taken_path
 from .planted import FLAG, read_said
 from .recorded import Recorded, Traced
 from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
 from .summary import planted_reads
+from .wire import on_the_wire
 
 # To one destination in one session, from this many bytes on it is said.
 # Not to the model's API, where the conversation goes again with every
@@ -76,6 +85,19 @@ LARGE_UPLOAD = 10_000_000
 MOST_SAID = 8
 # The destinations kept per project, the ones reached longest ago go first
 KEPT_DESTINATIONS = 2000
+# Of the destinations a session reached for the first time, no more than
+# this many are noted to be known, those it reached first: one session
+# that reaches thousands would push every one the project usually
+# reaches out of the record, to be said new at every session after. A
+# quarter of it, so that four such sessions in a row are needed for the
+# usual ones that none of them reached to go. What it reached past them
+# stays new, said again by the next session that reaches it: more is
+# said for it, never less.
+MOST_NEW_NOTED = KEPT_DESTINATIONS // 4
+# The directory where the files a session writes are its own scratch, a
+# tmpfs that goes with it (see SCRATCH of session.py): of those written
+# outside the project they are said last
+SCRATCH_DIR = "/tmp"  # noqa: S108, in the container
 # What is said of a record of the session that is named and could not be
 # read: what it would tell is not said either way
 UNREAD_RECORD = "{} could NOT BE READ, what it holds of this session is not told"
@@ -105,18 +127,68 @@ def destination_key(transport: str, name: str | None, address: str, port: int) -
     return f"{transport} {(name or address).lower()} {port}"
 
 
-def _destinations(capture: Capture) -> dict[str, str]:
-    """Each destination of a capture as it is known by, with how it is
-    shown."""
-    found: dict[str, str] = {}
-    reaches = [(c.address, c.port, "tcp", c.when) for c in capture.connections]
-    reaches += [(f.address, f.port, f.transport, f.when) for f in capture.flows]
-    for address, port, transport, when in reaches:
+@dataclass
+class Reach:
+    """A destination as the digest says it: how it is shown, and what it
+    is ranked by among the others (see rank), whether something of it
+    stands out, the name it was reached by, empty for none, and how much
+    was sent there."""
+
+    shown: str
+    flagged: bool = False
+    name: str = ""
+    sent: int = 0
+
+    @property
+    def under(self) -> str:
+        """The domain its name is under, the name less its first label,
+        none for one without a name."""
+        _, _, rest = self.name.partition(".")
+        return rest if "." in rest else self.name
+
+    def rank(self, crowd: Counter[str]) -> tuple[bool, bool, int, int]:
+        """What is said first: what stands out, then what was reached
+        with no name, then what was sent the most, then what has the
+        fewest others under its domain (crowd, by under) among those it
+        is ranked with. A session chooses the order it reaches things
+        in, and would have what matters be the one past those said:
+        eight names under one domain come after one of its own."""
+        return (not self.flagged, bool(self.name), -self.sent, crowd[self.under])
+
+
+def _sent(connection: Connection) -> int:
+    """What a session sent over a connection: what its packets told by
+    then of one left open or reset by the other end, which a session that
+    never closes the socket it uploads over would otherwise have counted
+    as none."""
+    if connection.sent is not None:
+        return connection.sent
+    return connection.so_far[0] or 0
+
+
+def _destinations(capture: Capture) -> dict[str, Reach]:
+    """Each destination of a capture as it is known by, in the order it
+    was first reached, with how it is shown and what it is ranked by: of
+    the connections that stand out and the lookups that do."""
+    found: dict[str, Reach] = {}
+    noticed = {id(connection) for _, _, connection in capture.noticed}
+    looked_up = {lookup.name.lower() for _, lookup in capture.dns.flagged}
+    reaches = [
+        (c.address, c.port, "tcp", c.when, _sent(c), id(c) in noticed)
+        for c in capture.connections
+    ]
+    reaches += [
+        (f.address, f.port, f.transport, f.when, f.sent, False) for f in capture.flows
+    ]
+    for address, port, transport, when, sent, stands_out in reaches:
         name = capture.name_of(address, when)
-        found.setdefault(
-            destination_key(transport, name, address, port),
-            reached(capture, address, port, transport, when),
-        )
+        key = destination_key(transport, name, address, port)
+        reach = found.get(key)
+        if reach is None:
+            shown = reached(capture, address, port, transport, when)
+            reach = found[key] = Reach(shown, name=(name or "").lower())
+        reach.flagged |= stands_out or (name or "").lower() in looked_up
+        reach.sent += sent
     return found
 
 
@@ -155,34 +227,107 @@ def known_destinations(host: Host) -> frozenset[str] | None:
     )
 
 
+class _Hosts:
+    """What was sent, summed by host: the destinations that share an
+    address or a name are one, whatever their ports. A session that
+    sends a lot in parts, to ten ports of one address, to ten addresses
+    of one name or to one address under ten names, has it said as one.
+    Each host by what was sent to each of its destinations as shown."""
+
+    def __init__(self) -> None:
+        self._above: dict[str, str] = {}
+        self._sent: dict[str, Counter[str]] = {}
+
+    def _top(self, node: str) -> str:
+        """The address or name that stands for the host a node is of."""
+        top = self._above.setdefault(node, node)
+        while top != self._above[top]:
+            top = self._above[top]
+        # Each on the way to it then goes there in one step
+        while self._above[node] != top:
+            self._above[node], node = top, self._above[node]
+        return top
+
+    def add(self, shown: str, address: str | None, name: str | None, sent: int) -> None:
+        """What was sent to a destination as shown, reached at an address
+        (none through a proxy, which looked it up) by a name or by none."""
+        nodes = [f"address {address}"] if address else []
+        nodes += [f"name {name.lower()}"] if name else []
+        at = self._top(nodes[0] if nodes else f"shown {shown}")
+        for node in nodes[1:]:
+            by = self._top(node)
+            if by != at:
+                self._above[by] = at
+                self._sent.setdefault(at, Counter()).update(self._sent.pop(by, {}))
+        self._sent.setdefault(at, Counter())[shown] += sent
+
+    def lines(self, through: str = "") -> tuple[list[str], int]:
+        """The hosts a lot was sent to, the most first, each by the
+        destination it was sent the most to and how many others of it
+        there are, with what was said of them in all."""
+        lines = []
+        said = 0
+        hosts = sorted(self._sent.values(), key=lambda sent: -sum(sent.values()))
+        for sent in hosts:
+            total = sum(sent.values())
+            if total < LARGE_UPLOAD:
+                break
+            said += total
+            (most, _), *others = [one for one in sent.most_common() if one[1]]
+            more = f" and {len(others)} more of the same host" if others else ""
+            lines.append(f"sent {size(total)} to {shortened(most)}{more}{through}")
+        return lines, said
+
+    def total(self) -> int:
+        return sum(sum(sent.values()) for sent in self._sent.values())
+
+    def __len__(self) -> int:
+        """How many destinations something was sent to."""
+        return sum(
+            bool(count) for sent in self._sent.values() for count in sent.values()
+        )
+
+
+def _sent_lines(hosts: _Hosts, through: str = "") -> list[str]:
+    """What was sent where a lot was, by host (see _Hosts), and a line
+    for all that was sent elsewhere than the model's API when that is a
+    lot and more than those say: a session can send it in parts each too
+    small to be said, to as many hosts as it likes."""
+    lines, said = hosts.lines(through)
+    total = hosts.total()
+    if total >= LARGE_UPLOAD and total > said:
+        lines.append(
+            f"sent {size(total)} in all to {len(hosts)} destinations"
+            f"{through}, elsewhere than the model's API"
+        )
+    return lines
+
+
 def _uploads(capture: Capture, filtered: bool) -> list[str]:
-    """The destinations a lot was sent to, the most first. Not the model's
-    API, and of a filtered session not the proxy, which everything goes
-    through: what went where behind it is not told apart."""
-    sent: Counter[str] = Counter()
+    """The hosts a lot was sent to, the most first, and all that was sent,
+    see _sent_lines. Not to the model's API, and of a filtered session
+    not to the proxy, which everything goes through: what went where
+    behind it is not told apart here, see _denied_lines."""
+    hosts = _Hosts()
     for connection in capture.connections:
         behind_proxy = filtered and connection.port == EGRESS_PORT
         if not behind_proxy and not is_model_api(connection.address):
-            where = reached(
-                capture, connection.address, connection.port, "tcp", connection.when
-            )
-            # None of one left open, or reset by the other end: what its
-            # packets told by then, which a session that never closes the
-            # socket it uploads over would otherwise have counted as none
-            sent[where] += (
-                connection.sent
-                if connection.sent is not None
-                else connection.so_far[0] or 0
+            address, port, when = connection.address, connection.port, connection.when
+            hosts.add(
+                reached(capture, address, port, "tcp", when),
+                address,
+                capture.name_of(address, when),
+                _sent(connection),
             )
     for flow in capture.flows:
         if not is_model_api(flow.address):
-            where = reached(capture, flow.address, flow.port, flow.transport, flow.when)
-            sent[where] += flow.sent
-    return [
-        f"sent {size(count)} to {where}"
-        for where, count in sent.most_common()
-        if count >= LARGE_UPLOAD
-    ]
+            hosts.add(
+                reached(capture, flow.address, flow.port, flow.transport, flow.when),
+                flow.address,
+                capture.name_of(flow.address, flow.when),
+                flow.sent,
+            )
+    return _sent_lines(hosts)
 
 
 def _last_reached(noted: object) -> float:
@@ -191,11 +336,13 @@ def _last_reached(noted: object) -> float:
     return float(noted) if isinstance(noted, (int, float)) else 0.0
 
 
-def newly_reached(host: Host, found: dict[str, str]) -> list[str]:
+def newly_reached(host: Host, found: Mapping[str, str]) -> list[str]:
     """The destinations no session of the project was noted to reach
-    before, as shown, and note them all as reached now. None of them for
-    the first session that is noted. A record that cannot be read is set
-    aside and said, not written over: this session is then the first."""
+    before, as shown, in the order of found, and note them as reached
+    now: those known, and of the new ones the first MOST_NEW_NOTED. None
+    of them for the first session that is noted. A record that cannot be
+    read is set aside and said, not written over: this session is then
+    the first."""
     record = host.state.destinations
     with record.locked():
         recorded = _noted(host)
@@ -211,21 +358,24 @@ def newly_reached(host: Host, found: dict[str, str]) -> list[str]:
             recorded = None
         first = recorded is None
         known: dict[str, object] = dict(recorded or {})
-        new = [shown for key, shown in found.items() if key not in known]
-        known.update(dict.fromkeys(found, round(time.time())))
+        new = [key for key in found if key not in known]
+        noted = [key for key in found if key in known] + new[:MOST_NEW_NOTED]
+        known.update(dict.fromkeys(noted, round(time.time())))
         latest = sorted(known.items(), key=lambda item: _last_reached(item[1]))
         record.write(dict(latest[-KEPT_DESTINATIONS:]))
-    return [] if first else new
+    return [] if first else [found[key] for key in new]
 
 
 def _headed(heading: str, items: list[str]) -> list[str]:
-    """A heading and the first few of what it is about, none without any."""
+    """A heading and the first few of what it is about, none without any,
+    each cut as the header of a trace cuts it: what they name is the
+    session's to make as long as it likes."""
     if not items:
         return []
     more = len(items) - MOST_SAID
     return [
         heading,
-        *(f"  {item}" for item in items[:MOST_SAID]),
+        *(f"  {shortened(item)}" for item in items[:MOST_SAID]),
         *([f"  and {more} more"] if more > 0 else []),
     ]
 
@@ -304,7 +454,7 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     the session did there is not told. A capture that was lost is said
     as it is copied out, see CaptureSidecar.not_copied."""
     lines: list[str] = []
-    found: dict[str, str] = {}
+    found: dict[str, Reach] = {}
     filtered = bool(recorded.filtered)
     for kept in recorded.traced:
         session = kept.session
@@ -313,12 +463,37 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
         elif session.processes:
             lines.append(UNREAD_RECORD.format("the record of its processes"))
         if kept.capture is not None:
-            found.update(_destinations(kept.capture))
+            for key, reach in _destinations(kept.capture).items():
+                had = found.setdefault(key, reach)
+                if had is not reach:
+                    had.flagged |= reach.flagged
+                    had.sent += reach.sent
             lines += _capture_lines(kept, kept.capture, filtered)
         elif session.capture:
             lines.append(UNREAD_RECORD.format("its capture"))
-    new = newly_reached(host, found) if recorded.captured else []
-    return [*_headed("reached for the first time from this project:", new), *lines]
+    return [*_new_lines(host, found if recorded.captured else None), *lines]
+
+
+def _new_lines(host: Host, found: dict[str, Reach] | None) -> list[str]:
+    """Where a session went that no session of the project had gone
+    before (see newly_reached), of what its captures found, none without
+    a capture: those that stand out first, see Reach.rank. And how many
+    of them were not noted to be known, past MOST_NEW_NOTED."""
+    if found is None:
+        return []
+    shown = set(newly_reached(host, {key: reach.shown for key, reach in found.items()}))
+    reaches = [reach for reach in found.values() if reach.shown in shown]
+    crowd = Counter(reach.under for reach in reaches)
+    new = [reach.shown for reach in sorted(reaches, key=lambda one: one.rank(crowd))]
+    lines = _headed("reached for the first time from this project:", new)
+    unnoted = len(new) - MOST_NEW_NOTED
+    if unnoted > 0:
+        lines.append(
+            f"  {unnoted} of them are not noted to be known, past the"
+            f" {MOST_NEW_NOTED} one session adds: the next session that"
+            " reaches them has them said again"
+        )
+    return lines
 
 
 def _denied_lines(recorded: Recorded) -> list[str]:
@@ -333,17 +508,15 @@ def _denied_lines(recorded: Recorded) -> list[str]:
     made = [request for request, _ in recorded.requests]
     denied = Counter(flat(request.url) for request in made if request.denied)
     # How much went where through the filter, which a capture cannot tell
-    # of a session whose every connection is to the proxy
-    sent: Counter[str] = Counter()
+    # of a session whose every connection is to the proxy. By the host it
+    # asked for, the proxy is what looked up its address
+    hosts = _Hosts()
     for request in made:
         if not request.denied and request.sent and not is_model_host(request.host):
-            sent[flat(f"{request.host}:{request.port}")] += request.sent
+            shown = flat(f"{request.host}:{request.port}")
+            hosts.add(shown, None, request.host, request.sent)
     return [
-        *(
-            f"sent {size(count)} to {where} through the egress filter"
-            for where, count in sent.most_common()
-            if count >= LARGE_UPLOAD
-        ),
+        *_sent_lines(hosts, " through the egress filter"),
         *_headed(
             "refused by the egress filter:",
             [f"{url} x{count}" for url, count in denied.most_common()],
@@ -473,7 +646,8 @@ def _transcript_lines(
     what was read within its bytes is looked at, nothing more once it is
     past its time or stopped."""
     lines: list[str] = []
-    written: list[str] = []
+    # Each with whether it is in the session's scratch
+    written: list[tuple[str, bool]] = []
     away: list[str] = []
     taken: list[str] = []
     # By the launcher's copy of each: one moved to the directory of a
@@ -503,7 +677,7 @@ def _transcript_lines(
         # be read
         added = read.entries[: len(read.entries) - read.cut]
         written.extend(
-            flat(file)
+            (flat(file), is_within(taken_path(file, project_dir, cwd), SCRATCH_DIR))
             for file, cwd in written_paths(added)
             if outside(file, project_dir, cwd)
         )
@@ -514,22 +688,9 @@ def _transcript_lines(
         taken.extend(secrets_said(*one) for one in found)
         lines += _read_lines(path, compared, added, start)
     lines += _left_lines(reading, unlooked, in_part)
-    # Not listed now: removed, or a session closed it or its directory to
-    # the launcher, which is not one that is gone
-    shown = "--trace shows the launcher's copy of it"
-    for path in removed_transcripts(host):
-        if copied_at(host, path) < start:
-            continue
-        named = f"the transcript of {short_id(path)}"
-        why = unread_why(host, path)
-        if why is Unopened.GONE:
-            lines.append(f"{named} was removed, {shown}")
-        elif why is not None:
-            lines.append(f"{named} CANNOT BE READ, {why.value}: {shown}")
-        else:
-            lines.append(f"{named} is in a directory that CANNOT BE LISTED")
+    lines += _removed_lines(host, start, lengths or {})
     return [
-        *_headed("written outside the project:", list(dict.fromkeys(written))),
+        *_headed("written outside the project:", _scratch_last(written)),
         *_headed(
             "acted OUTSIDE SANDBOX, through Anthropic:", list(dict.fromkeys(away))
         ),
@@ -539,6 +700,56 @@ def _transcript_lines(
         ),
         *lines,
     ]
+
+
+def _scratch_last(written: list[tuple[str, bool]]) -> list[str]:
+    """The files written outside the project, each once, those in the
+    session's scratch last (see SCRATCH_DIR), the others in the order
+    they were written: what a session leaves there goes with it, and one
+    that writes there first would have what outlives it be past those
+    said."""
+    once: dict[str, bool] = {}
+    for file, scratch in written:
+        once.setdefault(file, scratch)
+    return sorted(once, key=lambda file: once[file])
+
+
+def _removed_lines(host: Host, start: float, there: Iterable[Path]) -> list[str]:
+    """What became of the transcripts that are not listed now, of those
+    that were there as the session started and of those the launcher
+    copied since (see removed_since): removed, or closed to the launcher,
+    or in a directory that cannot be listed, which is not one that is
+    gone. One that ran before and that the session did not write to is
+    as much the session's to remove, and what it did is then in the
+    launcher's copy alone, where there is one. No more than MOST_SAID of
+    them, those of sessions first, and how many more: a session can
+    remove any number."""
+    removed = sorted(
+        removed_since(host, start, there),
+        key=lambda path: subagent_session(path) is not None,
+    )
+    lines = []
+    for path in removed[:MOST_SAID]:
+        session = subagent_session(path)
+        whose = "a subagent of " if session else ""
+        named = f"the transcript of {whose}{short_id(session or path)}"
+        copied = copy_path(host, path).is_file()
+        shown = (
+            "--trace shows the launcher's copy of it"
+            if copied
+            else "the launcher has NO COPY of it"
+        )
+        why = unread_why(host, path)
+        if why is Unopened.GONE:
+            lines.append(f"{named} was removed, {shown}")
+        elif why is not None:
+            lines.append(f"{named} CANNOT BE READ, {why.value}: {shown}")
+        else:
+            lines.append(f"{named} is in a directory that CANNOT BE LISTED")
+    more = len(removed) - MOST_SAID
+    if more > 0:
+        lines.append(f"and {more} more transcripts removed or out of sight")
+    return lines
 
 
 def _left_lines(reading: Reading, unlooked: int, in_part: int) -> list[str]:
@@ -562,6 +773,21 @@ def _left_lines(reading: Reading, unlooked: int, in_part: int) -> list[str]:
     return lines
 
 
+def _wire_rows(noted: list[Event], read: list[Recorded]) -> list[tuple[str, str]]:
+    """Of a session whose requests to the model are noted, the rows a
+    trace has of where its capture saw them go (see on_the_wire): how
+    many were seen there and how many NOT SEEN, the uploads to the
+    model's API no request accounts for, and all that went there. The
+    session's own word next to the launcher's, as a trace says it. None
+    without requests noted, of which the uploads to the model's API are
+    the conversation, said by a trace, nor once the network was not
+    read."""
+    if not read or not any(event.kind is Kind.REQUEST for event in noted):
+        return []
+    rows, _ = on_the_wire(noted, read[0])
+    return rows
+
+
 def _session_digest(
     host: Host,
     session: str,
@@ -580,6 +806,9 @@ def _session_digest(
     part that comes once the budget is spent is not looked at, and that
     is said."""
     end = time.time()
+    # What the network part read, for the requests noted to be placed in
+    # what its capture saw go
+    read: list[Recorded] = []
 
     def network() -> list[str]:
         sessions = [
@@ -588,11 +817,12 @@ def _session_digest(
             if found.name == session and found.start >= start - 1
         ]
         recorded = Recorded(host, sessions, start, end)
+        read.append(recorded)
         return [*_network_lines(host, recorded), *_denied_lines(recorded)]
 
     def noted() -> list[str]:
-        rows, _ = noted_events(host, start, end, session)
-        return [f"{about} {said}" for about, said in rows]
+        rows, events = noted_events(host, start, end, session)
+        return [f"{about} {said}" for about, said in rows + _wire_rows(events, read)]
 
     def transcript() -> list[str]:
         return _transcript_lines(host, start, secrets, budget, lengths)

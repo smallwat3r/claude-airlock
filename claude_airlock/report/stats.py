@@ -17,8 +17,10 @@ counted in the totals and as left out."""
 from __future__ import annotations
 
 import operator
+import re
 from collections import Counter
 from collections.abc import Callable, Hashable
+from collections.abc import Set as AbstractSet
 from dataclasses import astuple, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +28,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from ..events import Event, Kind, Who, Wrong
+from ..settings import EGRESS_PORT
 from .door_events import uses_of
 from .net_events import (
     made_connection,
@@ -42,6 +45,20 @@ from .wire import is_upload, seen_on_the_wire, to_the_model
 # Of each kind of thing counted by its name (a destination, a program, a
 # path), how many names are kept
 MOST_KEPT = 10_000
+# What the header of a trace says, in capitals, of a record of the
+# launcher's that does not hold all of a session's time (see shown.py,
+# net_events.py and noted.py): a capture no longer kept or lost, a part
+# of one damaged or stopped at its limit, a sidecar that ended early, a
+# record of processes with gaps, a proxy's log or a record of notes that
+# lost its start or could not be read. Not a body of a request not kept,
+# nor a request not seen on the wire: they take nothing from the sums.
+NOT_WHOLE = re.compile(
+    r"\b(?:INCOMPLETE|NO LONGER KEPT|NOT IN THE TRACE|CANNOT BE READ"
+    r"|NOT BE READ|LOST|DAMAGED|STOPPED|GAPS)\b"
+)
+# The label the part of the header of a trace about the network starts
+# with, see network of net_events.py
+NETWORK_LABEL = "network"
 # The tool whose calls are commands, counted by the programs they run
 COMMAND_TOOL = "Bash"
 # Who what the transcripts give is of. The rest is what the launcher
@@ -116,7 +133,9 @@ class Opened(NamedTuple):
 class SessionLine:
     """A session on its own: its id, when it last did something, its
     prompts and calls, how many of them failed, what it cost when Claude
-    Code says, how much of it was flagged, and its title."""
+    Code says, how much of it was flagged, its title, and whether the
+    records of the launcher's it is counted from are whole, see
+    not_whole: what is not in them is in none of the sums."""
 
     session: str
     last: datetime | None
@@ -126,6 +145,7 @@ class SessionLine:
     cost: float | None
     flagged: int
     title: str
+    whole: bool = True
 
 
 @dataclass(frozen=True)
@@ -165,7 +185,8 @@ class Network:
     saw, of a session whose requests are noted (see on_the_wire), or an
     upload to the model's API that no request was placed in: of any
     other session, each. The upload a request was placed in is no event
-    of its own, so neither is counted twice."""
+    of its own, so neither is counted twice, but where it holds well past
+    the requests placed in it, and that one is no request."""
 
     destinations: Tally[Destination] = field(default_factory=Tally)
     secrets: Tally[Opened] = field(default_factory=Tally)
@@ -181,11 +202,15 @@ class Network:
     # would be counted again from the next trace it is in.
     _counted: set[int] = field(default_factory=set)
 
-    def add(self, event: Event) -> None:
+    def add(self, event: Event, proxied: AbstractSet[object] = frozenset()) -> None:
         """An event the launcher recorded, the first time it is seen. A
         request to the model the first time it is seen on the wire: the
         trace of another session can have it without the capture of its
-        own session, which it is placed in, see on_the_wire."""
+        own session, which it is placed in, see on_the_wire. Not the
+        connections to the egress proxy of the containers that are
+        proxied (by their names, those whose requests through it the
+        trace has): those requests are what went through them, counted
+        once, by where they asked to go."""
         if event.kind is Kind.REQUEST and not seen_on_the_wire(event):
             # Nor is one that says requests were not noted one by one:
             # they went in uploads no request was placed in, counted so
@@ -197,13 +222,7 @@ class Network:
         values = event.fields
         self.stand_out += stands_out(event)
         if made_connection(event):
-            self.destinations.add(
-                _destination(values),
-                connections=1,
-                failed=event.wrong is not Wrong.NO,
-                bytes_out=_count(values.get("bytes_out")),
-                bytes_in=_count(values.get("bytes_in")),
-            )
+            self._add_connection(event, proxied)
         elif proxy_request(event):
             # Over a connection to the proxy, which is counted as one
             self.destinations.add(
@@ -226,12 +245,47 @@ class Network:
         elif event.kind in (Kind.SSH_AGENT, Kind.DOCKER):
             self.doors[event.what] += uses_of(event)
 
+    def _add_connection(self, event: Event, proxied: AbstractSet[object]) -> None:
+        """A connection, or what was sent another way than over TCP, to
+        where it went, see add. One left open by what was known of it by
+        the end, as its line says, which is the least it carried."""
+        if _to_the_proxy(event, proxied):
+            return
+        values = event.fields
+        out, back = _count(values.get("bytes_out")), _count(values.get("bytes_in"))
+        # Only of one that carried something, the least it did: of one
+        # that carried nothing there is nothing to say
+        open_ = values.get("at_least") is True and bool(out or back)
+        self.destinations.add(
+            _destination(values),
+            connections=1,
+            failed=event.wrong is not Wrong.NO,
+            bytes_out=out,
+            bytes_in=back,
+            **({"left_open": 1} if open_ else {}),
+        )
+
     def _add_upload(self, event: Event) -> None:
         if to_the_model(event):
-            self.model_requests += 1
+            # Not one that holds past the requests placed in it, those
+            # are counted, see on_the_wire
+            self.model_requests += not event.fields.get("placed")
         else:
             self.uploads += 1
             self.uploaded += _count(event.fields.get("bytes_out"))
+
+
+def _to_the_proxy(event: Event, proxied: AbstractSet[object]) -> bool:
+    """Whether an event is of a connection a proxied container made to the
+    egress proxy, and that went through to it: one that was refused or
+    not answered asked the proxy for nothing, and is counted as what it
+    is."""
+    values = event.fields
+    return (
+        values.get("port") == EGRESS_PORT
+        and values.get("container") in proxied
+        and event.wrong is Wrong.NO
+    )
 
 
 def _marked(events: list[Event], field: str) -> int:
@@ -299,11 +353,18 @@ class Stats:
             put_in=_marked(traced.events, "put_in"),
         )
         self.flags += flags
+        # The containers that went out through the egress proxy, by its
+        # requests the trace has of them
+        proxied = {
+            event.fields.get("container")
+            for event in traced.events
+            if proxy_request(event)
+        }
         for event in traced.events:
             if event.who in FROM_TRANSCRIPTS and event.kind not in NOTED_OF_CLAUDE:
                 self._add_command(event)
             else:
-                self.network.add(event)
+                self.network.add(event, proxied)
         self.sessions.append(
             SessionLine(
                 session,
@@ -314,6 +375,7 @@ class Stats:
                 figures.cost,
                 flags.total(),
                 traced.title,
+                whole=not not_whole(traced.header),
             )
         )
 
@@ -343,6 +405,19 @@ class Stats:
             key=lambda one: one.last.timestamp() if one.last else 0.0,
             reverse=True,
         )
+
+
+def not_whole(header: list[str]) -> bool:
+    """Whether the header of a trace says a record of the launcher's that
+    the sums are taken from is not whole: no longer kept, lost, damaged,
+    stopped at a limit, cut short or not to be read. Of the part from the
+    network on, by the words the launcher says that in (see NOT_WHOLE):
+    what comes before is the transcript's, written by the session."""
+    start = next(
+        (at for at, line in enumerate(header) if line.startswith(NETWORK_LABEL)),
+        len(header),
+    )
+    return any(NOT_WHOLE.search(line) for line in header[start:])
 
 
 def session_stats(

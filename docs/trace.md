@@ -553,7 +553,8 @@ their names: what a use of the SSH agent signed or asked for is
 - What the transcripts give (prompts, calls, failures, tokens, cost,
   files written, pages fetched, what was flagged) is counted as the
   header of each session's trace counts it, and the cost is what Claude
-  Code says of each session that says it.
+  Code says of each session that says it, in the session's own
+  transcript: what a subagent's says is not the session's.
 - A command is counted by the programs it runs: the first word of each
   command of its line, past the variables set for it and the words of the
   shell (`if`, `then`, `time`, `env`). What its here-documents hold is not
@@ -562,7 +563,17 @@ their names: what a use of the SSH agent signed or asked for is
   processes, files of secrets opened, uses of the doors) is in the trace
   of every session that ran at the time, as a transcript does not say
   which container wrote it. Each is counted once. A filtered session's
-  destinations are what it asked the egress proxy for.
+  destinations are what it asked the egress proxy for: its connections
+  to the proxy are those requests, and are not counted again, but for
+  one the proxy refused or did not answer. A connection left open counts
+  what it carried by the end as far as it was seen, the network line
+  says how many (`left open, counted as far as they were seen`).
+- A session whose trace says that a record the sums are taken from is
+  not whole, a capture `NO LONGER KEPT` or `LOST`, a part of one
+  `DAMAGED` or `STOPPED`, a record `INCOMPLETE`, with `GAPS` or that
+  `CANNOT BE READ`, is marked `NOT WHOLE` on its line, and a `records`
+  line says how many: what is not in them is in none of the sums.
+  `--json` has `not_whole`, how many, and `whole` on each session's.
 - The requests to the model seen on the wire are, with
   `CLAUDE_AIRLOCK_API_LOG=1`, each request placed in an upload the
   capture saw (see [On the wire](#on-the-wire)) and each upload to the
@@ -887,7 +898,8 @@ through a proxy says what it asked for. `--json` has `stage` as
 `progress` on such a line, with `bytes_out`, `bytes_in`, `seconds` and
 when the connection was `opened`. A connection `left open` when the
 session ended says the same, as `at least`: nothing more is known of one
-the capture has no packet of since.
+the capture has no packet of since. `--json` has its `bytes_out` and
+`bytes_in` as far as they were seen, with `at_least`.
 
 ## The transcript
 
@@ -922,7 +934,10 @@ compares the two. The header says what came of it:
   the subagents of a session as long as the session's is: what says it
   was rewritten does not go while it can be traced.
 - A session that removed its transcript is still listed and traced, from
-  the launcher's copy, for 30 days from when the launcher last copied it.
+  the launcher's copy, for 30 days from when a launch first found it gone.
+  Not from when the launcher last copied it: a session can remove the
+  transcript of one that ran long ago. Found there again, it is counted
+  anew from when it is next found gone.
 - A session owns its transcripts as the launcher does. It can close one,
   or its directory, to the launcher, or move the directory and leave a
   link, and go on writing where the launcher does not see. The launcher
@@ -1631,15 +1646,31 @@ sandbox  net      [n2.11] tcp/https api.anthropic.com (160.79.104.10):443  uploa
 ```
 # requests    44 to the model, 9 MB sent, 1 without an answer
 # requests    43 seen on the wire, 1 NOT SEEN there, 2 uploads to the model's API with no request noted
+# uploads     46 to the model's API, 9 MB sent
 ```
 
 - A request is matched by when Claude Code wrote it out, which is when it
   sent it, and by its length. The candidates are the uploads that began
   about then (from a minute before, if still going, to 5 seconds after)
   and have at least half the request's length left that no earlier
-  request took. The nearest in length wins. `wire:` says how much the
-  upload sent, which should be a little more than the request: encryption
-  and the request's headers come on top.
+  request took. The one whose room is nearest to its length wins, of
+  two as near one no request took yet. `wire:` says how much the upload
+  sent, which should be a little more than the request: encryption and
+  the request's headers come on top.
+- Once all are placed, an upload that holds more than the requests in it
+  by over 16 kB and a twentieth of their length, far more than their
+  headers and encryption add, says how much of it `NO REQUEST ACCOUNTS
+  FOR`, on a line of its own, with how many requests were placed in it
+  (`unaccounted` and `placed` in `--json`), which `--failed` keeps. A
+  request of any length has room in an upload of any length: one of a
+  byte, or an honest one, placed in what went to the model's API over
+  another connection at that moment would otherwise leave that without a
+  word. Each request placed in it says so after its `wire:` (and
+  `unaccounted` in its `wire`), and the header says how much in how many
+  uploads.
+- The `uploads` row is all that went to the model's API, whatever
+  accounts for it: what the session says it sent is to be held against
+  that.
 - The upload is named by its number, which the answer to the request
   starts with too, and whose first part is the connection's number. One
   over a connection the capture did not see open says so (`on a
@@ -1675,6 +1706,7 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   reached for the first time from this project:
     tcp/https transfer.example (203.0.113.9):443
   sent 14 MB to tcp/https gist.github.com (140.82.121.4):443
+  sent 31 MB in all to 12 destinations, elsewhere than the model's API
   refused by the egress filter:
     example.org:443 x3
   ran into its memory limit of 16g, what it ran was ended for it: CLAUDE_AIRLOCK_MEMORY sets the limit
@@ -1705,13 +1737,38 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   ssh agent 4 requests, 2 signatures
   requests 44 to the model, 9 MB sent, 1 without an answer
   requests bodies kept in /home/me/.local/state/claude-airlock/api-log/claude-api-1767344531
+  requests 43 seen on the wire, 1 NOT SEEN there, 49 MB in 1 uploads to the model's API that NO REQUEST ACCOUNTS FOR
+  uploads 45 to the model's API, 58 MB sent
 ```
 
 - A destination is known by its name, which is the session's own word.
-- An upload is named from 10 MB to one destination, and never for the
-  model's API. For a filtered session it is what the proxy's log says
-  went to each host (`through the egress filter`), and a tunnel is logged
-  when it closes.
+  Of those a session reached for the first time no more than 500 are
+  noted to be known, those it reached first: one that reaches thousands
+  would push out of the record (2000 kept) the ones the project usually
+  reaches. Those past them are said again by the next session that
+  reaches them, and how many they were is said.
+- What was sent is summed by host: destinations that share an address
+  or a name are one, whatever their ports, named by the one most was
+  sent to (`and 9 more of the same host`). A host is named from 10 MB,
+  never the model's API. A line says all that went elsewhere than the
+  model's API from 10 MB, where the hosts named do not account for it: a
+  session can send it in parts, each too small to be said, to as many
+  hosts as it likes. For a filtered session it is what the proxy's log
+  says went to each host (`through the egress filter`), and a tunnel is
+  logged when it closes.
+- Each list names 8, then how many more, each cut at 200 characters as
+  in a trace. A session chooses the order it does things in: of the
+  destinations reached for the first time, those that stand out (a
+  connection or a lookup) come first, then those reached with no name,
+  then those sent the most, then those with the fewest others under
+  their domain. Of the files written outside the project, those in the
+  session's `/tmp`, which goes with it, come last.
+- With `CLAUDE_AIRLOCK_API_LOG=1`, where the capture saw the requests go
+  is said as the header of a trace says it ([On the
+  wire](#on-the-wire)): how many were seen there and `NOT SEEN`, the
+  uploads to the model's API no request accounts for, and all that went
+  there. Without it, what went to the model's API is the conversation,
+  and is not said.
 - What the transcripts say is of what they gained since the session
   started: a resumed session goes on in the transcript of the one before,
   whose writes and reads were said when that one ended, and which is not
@@ -1732,6 +1789,14 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
 - A transcript with several names (a hard link, which Claude Code does
   not make) is looked at once, and how many names were of one looked at
   already is said.
+- A transcript that was there as the session started, or that it wrote
+  to, and is no longer there is said `removed`, also one of an earlier
+  session the session never wrote to, and those of subagents: a session
+  can take what an earlier one did out of sight. One the launcher never
+  copied, of a session run outside the sandbox, has `NO COPY`, nothing
+  is left of it. Claude Code removes transcripts not written to for 30
+  days itself as it starts. The first 8, those of sessions first, then
+  how many more.
 - A record that is not whole says so here as in a trace: a capture or a
   proxy's log that is `INCOMPLETE`, a record of processes with `GAPS`,
   transcripts `NOT ALL COPIED`.
@@ -1751,14 +1816,14 @@ log:
 | `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB, more by what a session logs within 10 seconds |
 | `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule. At most 206 MB for the connections and 12 MB for the latest of them, 104 MB each for the resolver's lookups, the other DNS servers and what is not TCP, 18 MB for what went to the model and as much for the rest, 22 MB for what the model sent back and 11 MB for the sample of what came in from elsewhere: near 0.6 GB for one capture. The latest 100 |
 | `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
-| `transcripts` | The launcher's copy of each transcript, and when it began | As long as the transcript is there, then 30 days. 2 GB a session at most |
+| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then 30 days from when it was found gone. 2 GB a session at most |
 | `net-sessions.jsonl` | A line per recorded session, of every project | The latest 1000 |
 | `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
 | `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
 | `records/PROJECT/claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
 | `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | For 14 days, 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
 | `records/PROJECT/api-calls.jsonl` | A line per request to the model | The latest 5000 |
-| `records/PROJECT/destinations.json` | What the project is known to reach | 2000 destinations |
+| `records/PROJECT/destinations.json` | What the project is known to reach | 2000 destinations, no more than 500 new of one session |
 
 `PROJECT` is the last part of the project's path and a hash of all of it,
 so one project's sessions cannot push another's lines out. A record of

@@ -15,7 +15,10 @@ by when Claude Code wrote it out, which is when it sent it, and by how
 long it is: an upload is taken for it when it began about then and has
 that much in it that no request before it took. Two requests sent at
 once over one connection are one upload, which both are then said to be
-in.
+in. Once all are placed, an upload that holds well past what the
+requests in it account for says how much, on its own line: a request of
+any length has room in an upload of any length, and what went to the
+model's API at that time would otherwise go without a word.
 
 And what came back from the model's API after each upload there (see
 answers.py of recording): how long the answer took to begin, how much it
@@ -42,7 +45,7 @@ import functools
 import math
 from dataclasses import dataclass
 
-from ..events import Event, Kind, Who, flat
+from ..events import Event, Kind, Who, Wrong, flat
 from ..recording.answers import Answer
 from ..recording.capture import parts_cut_short
 from ..recording.model_api import is_model_host
@@ -64,10 +67,23 @@ LATE = 5.0
 LONGEST = 60.0
 # The share of a request's length an upload has to have left for it
 FITS = 0.5
+# What an upload may hold past the requests placed in it and still be
+# theirs: the headers of each, a few kB at most, what encryption adds,
+# some tens of bytes in 16 kB, and what keeps the connection going. As
+# bytes and as a share of what the requests took. Past that, what no
+# request accounts for is said: a request of any length is placed in an
+# upload of any length that has room for it, and what else went to the
+# model's API with it would otherwise have no line of its own.
+OVERHEAD_BYTES = 16 * 1024
+OVERHEAD_SHARE = 0.05
 # What is said of a request no upload was seen for, and of an upload no
-# request was noted for
+# request was noted for, and of what of an upload no request placed in
+# it accounts for
 NOT_SEEN = "wire: no upload of its size seen"
 UNNOTED = "no request noted for it"
+UNACCOUNTED = "NO REQUEST ACCOUNTS FOR"
+# What the note of an upload a request was placed in begins with
+WIRE_NOTE = "wire: "
 
 
 def asked_for(capture: Capture, upload: Upload) -> str:
@@ -158,17 +174,22 @@ class Wire:
     is placed in."""
 
     def __init__(self) -> None:
-        # How much of each upload the requests placed in it took. By
-        # what the upload is, a capture keeps each for as long as it is
+        # How much of each upload the requests placed in it took, and
+        # those requests. By what the upload is, a capture keeps each for
+        # as long as it is
         self._taken: dict[int, int] = {}
+        self._placed: dict[int, list[Event]] = {}
 
     def _left(self, upload: Upload) -> int:
         return upload.sent - self._taken.get(id(upload), 0)
 
     def _found(self, seen: Sent, asked: float, sent: int) -> Upload | None:
         """The upload a request written out at a time is in, none when
-        none was seen then that has room for it. One no request took of
-        before any other, and the one nearest to its length."""
+        none was seen then that has room for it: the one whose room is
+        nearest to its length, of two as near one no request took of
+        yet. Not one no request took of whatever its length: two
+        requests sent at once are one upload, and the second would be
+        placed in any other that went to the model's API meanwhile."""
         about_then = [
             upload
             for upload in seen.model_between(asked - LONGEST, asked + LATE)
@@ -179,8 +200,8 @@ class Wire:
         return min(
             about_then,
             key=lambda upload: (
-                id(upload) in self._taken,
                 abs(self._left(upload) - sent),
+                id(upload) in self._taken,
             ),
         )
 
@@ -211,13 +232,14 @@ class Wire:
             return
         shared = id(upload) in self._taken
         self._taken[id(upload)] = self._taken.get(id(upload), 0) + sent
+        self._placed.setdefault(id(upload), []).append(event)
         connection = capture.connection_of(upload.key, upload.began)
         among = "with another request in " if shared else ""
         # By the number of the upload, which its answer has too, and
         # the line of its connection the start of it
         tied = links_of(seen.links).of_upload(capture, upload)
         unseen = "" if connection else " on a connection not seen to open"
-        event.notes.append(f"wire: {among}[{tied}] {size(upload.sent)}{unseen}")
+        event.notes.append(f"{WIRE_NOTE}{among}[{tied}] {size(upload.sent)}{unseen}")
         event.fields["wire"] = {
             **_upload_fields(upload),
             "shared": shared,
@@ -232,6 +254,44 @@ class Wire:
             for upload in seen.model
             if upload.sized and id(upload) not in self._taken
         ]
+
+    def past(self, upload: Upload) -> int:
+        """How much of an upload the requests placed in it do not account
+        for, 0 within what their headers and encryption add (see
+        OVERHEAD_BYTES), and of one no request was placed in."""
+        taken = self._taken.get(id(upload))
+        if taken is None:
+            return 0
+        left = upload.sent - taken
+        return left if left > OVERHEAD_BYTES + taken * OVERHEAD_SHARE else 0
+
+    def placed(self, upload: Upload) -> list[Event]:
+        """The requests placed in an upload, in the order they were."""
+        return self._placed.get(id(upload), [])
+
+    def said_past(self, seen: Sent) -> list[tuple[Upload, int]]:
+        """The uploads to the model's API that hold well past what the
+        requests placed in them account for, see past, each with how much
+        that is, the first first. Said on each of those requests, by its
+        note of the upload and as "unaccounted" with it: once all are
+        placed, two sent at once are one upload."""
+        found = []
+        for upload in seen.model:
+            past = self.past(upload)
+            if not past:
+                continue
+            found.append((upload, past))
+            for request in self.placed(upload):
+                request.notes = [
+                    f"{note}, {size(past)} of it {UNACCOUNTED}"
+                    if note.startswith(WIRE_NOTE)
+                    else note
+                    for note in request.notes
+                ]
+                on_the_wire = request.fields.get("wire")
+                if isinstance(on_the_wire, dict):
+                    on_the_wire["unaccounted"] = past
+        return found
 
 
 def is_upload(event: Event) -> bool:
@@ -271,13 +331,18 @@ def upload_event(
     to_model: bool,
     unnoted: bool = False,
     links: Links | None = None,
+    past: tuple[int, int] = (0, 0),
 ) -> Event:
     """An upload as an event: where it went, how much and for how long,
     and whether that was the model's API. Unnoted, it is said that no
     request was noted for it, of one to the model by a session whose
     requests are: not said to be wrong, Claude Code asks that host for
-    more than the model. Tied to its connection and to what came back
-    for it by its number, with links those the capture is told by."""
+    more than the model. With past, how much of one to the model the
+    requests placed in it do not account for, and how many they are
+    (see Wire.past), which is said to be wrong: the session's own record
+    tells nothing of that much, sent at the time it says it sent
+    something else. Tied to its connection and to what came back for it
+    by its number, with links those the capture is told by."""
     source_port, address, port = upload.key
     connection = capture.connection_of(upload.key, upload.began)
     asked = connection.asked if connection else ""
@@ -287,6 +352,12 @@ def upload_event(
     detail += f"  upload of {size(upload.sent)} in {upload.seconds:.1f}s"
     if unnoted:
         detail += f", {UNNOTED}"
+    unaccounted, placed = past
+    if unaccounted:
+        detail += (
+            f", {size(unaccounted)} of it {UNACCOUNTED}, past the {placed}"
+            " requests placed in it"
+        )
     fields: dict[str, object] = {
         "protocol": over("tcp", port),
         "name": capture.name_of(address, upload.began),
@@ -301,9 +372,13 @@ def upload_event(
         # When its connection was made, which its process is known by
         **({"opened": connection.when} if connection else {}),
         **({"unnoted": True} if unnoted else {}),
+        **({"unaccounted": unaccounted, "placed": placed} if unaccounted else {}),
     }
     tied = links_of(links).of_upload(capture, upload)
-    return Event(upload.began, Who.SANDBOX, Kind.NET, [detail], fields, tied)
+    event = Event(upload.began, Who.SANDBOX, Kind.NET, [detail], fields, tied)
+    if unaccounted:
+        event.went_wrong(Wrong.THROUGHOUT)
+    return event
 
 
 def answer_event(capture: Capture, answer: Answer, links: Links | None = None) -> Event:
@@ -353,8 +428,10 @@ def on_the_wire(
     API, and those to anywhere else. Of a session whose requests are
     noted, the first are the uploads no request accounts for, and said
     to be. Of any other they are all there is to tell of its requests.
-    With what that comes to as summary rows, none when no capture took
-    what a session sends."""
+    So is an upload to the model's API that holds well past the requests
+    placed in it, said to be that, see Wire.said_past. With what that
+    comes to as summary rows, none when no capture took what a session
+    sends."""
     captured = [
         (found.session, Sent(found.capture, bool(found.session.ip), found.links))
         for found in recorded.captured
@@ -379,6 +456,10 @@ def on_the_wire(
     # The sessions whose requests are noted, by their containers
     noted = {event.fields.get("container") for event in requests}
     others: list[Event] = []
+    # Every upload to the model's API, and of those that requests were
+    # placed in how much more each holds than they account for
+    to_model: list[Upload] = []
+    past: list[int] = []
     for session, seen in captured:
         capture = seen.capture
         unnoted = session.name in noted
@@ -387,6 +468,11 @@ def on_the_wire(
             upload_event(capture, upload, True, unnoted, tied)
             for upload in wire.unaccounted(seen)
         ]
+        for upload, more in wire.said_past(seen):
+            placed = (more, len(wire.placed(upload)))
+            found.append(upload_event(capture, upload, True, links=tied, past=placed))
+            past.append(more)
+        to_model += (upload for upload in seen.model if upload.sized)
         found += [
             upload_event(capture, upload, False, links=tied)
             for upload in seen.others
@@ -399,15 +485,20 @@ def on_the_wire(
             name_processes(found, record)
         name_container(found, session.name, recorded.several)
         others += found
-    return _summary(requests, others), others
+    return _summary(requests, others, to_model, past), others
 
 
-def _summary(requests: list[Event], others: list[Event]) -> list[tuple[str, str]]:
+def _summary(
+    requests: list[Event], others: list[Event], to_model: list[Upload], past: list[int]
+) -> list[tuple[str, str]]:
     """The rows that sum up what was seen on the wire: of the requests
     that are noted how many were seen there, and how many were not looked
     for there, those of no length that is known, the uploads to the
-    model's API that are no request of those, and what was sent anywhere
-    else, each when there is any."""
+    model's API that are no request of those, and those that hold well
+    past the requests placed in them (past, how much more each). Then
+    every upload to the model's API, whatever accounts for it, which is
+    what the session's own record is to be held against, and what was
+    sent anywhere else, each when there is any."""
     rows = []
     seen = sum(bool(event.fields.get("wire")) for event in requests)
     unseen = sum(event.fields.get("wire", 0) is None for event in requests)
@@ -421,17 +512,25 @@ def _summary(requests: list[Event], others: list[Event]) -> list[tuple[str, str]
             said += f", {unmeasured} not looked for (their length is not known)"
         if unnoted:
             said += f", {unnoted} uploads to the model's API with no request noted"
+        if past:
+            said += (
+                f", {size(sum(past))} in {len(past)} uploads to the model's API"
+                f" that {UNACCOUNTED}"
+            )
         rows.append(("requests", said))
-    uploads = [event for event in others if event.fields.get("upload")]
-    for to_model, where in ((True, "to the model's API"), (False, "elsewhere")):
-        some = [
-            event
-            for event in uploads
-            if event.fields["model_api"] is to_model and not event.fields.get("unnoted")
-        ]
-        if some:
-            sent = sum(event.fields["bytes_out"] for event in some)
-            rows.append(("uploads", f"{len(some)} {where}, {size(sent)} sent"))
+    if to_model:
+        sent = sum(upload.sent for upload in to_model)
+        rows.append(
+            ("uploads", f"{len(to_model)} to the model's API, {size(sent)} sent")
+        )
+    elsewhere = [
+        event
+        for event in others
+        if event.fields.get("upload") and not event.fields["model_api"]
+    ]
+    if elsewhere:
+        sent = sum(event.fields["bytes_out"] for event in elsewhere)
+        rows.append(("uploads", f"{len(elsewhere)} elsewhere, {size(sent)} sent"))
     answers = [event for event in others if event.fields.get("answer")]
     if answers:
         came = sum(event.fields["bytes_in"] for event in answers)

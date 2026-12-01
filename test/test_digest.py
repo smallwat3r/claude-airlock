@@ -23,6 +23,7 @@ from packets import (
     ipv4,
     knock,
     pcap_file,
+    read_parts,
     taken_up,
     tcp,
     udp,
@@ -30,7 +31,8 @@ from packets import (
 
 from claude_airlock import files, paths, projects
 from claude_airlock.budget import Budget
-from claude_airlock.recording import processes, records
+from claude_airlock.recording import egress_log, processes, recorder, records
+from claude_airlock.recording.procwatch import Secrets
 from claude_airlock.recording.recorder import Compared, Unseen
 from claude_airlock.recording.secrets import session_secrets
 from claude_airlock.report import digest
@@ -40,9 +42,9 @@ from claude_airlock.settings import CONTAINER_HOME, Settings
 HEADING = "claude-airlock: of this session"
 
 
-def uploaded(address: str, port: int, megabytes: int) -> list[bytes]:
+def uploaded(address: str, port: int, megabytes: float) -> list[bytes]:
     """A connection that sent so much before it was closed."""
-    count = megabytes * 1_000_000
+    count = int(megabytes * 1_000_000)
     return [
         tcp(address, port, sequence=1000),
         answer(address, port, sequence=5000, acknowledged=1001),
@@ -183,6 +185,123 @@ class DigestTest(LauncherTest):
         self.session(*model)
         assert "sent" not in self.session(*model)
 
+    def test_what_is_sent_in_parts_to_one_host_is_said_as_one(self):
+        now = time.time()
+
+        def parts(*to: tuple[str, int, str | None]) -> list[str]:
+            packets: list = []
+            for at, (address, port, name) in enumerate(to):
+                if name:
+                    packets.append((now + at * 3, dns_response(name, address), False))
+                # 9.9 MB each, each too little to be said on its own
+                for number, packet in enumerate(uploaded(address, port, 9.9)):
+                    packets.append((now + at * 3 + 1, packet, number != 1))
+            return digest._uploads(read_parts(packets), False)
+
+        ports = parts(*(("203.0.113.9", port, None) for port in range(8000, 8010)))
+        assert ports == [
+            "sent 99 MB to tcp 203.0.113.9:8000 and 9 more of the same host"
+        ]
+        addresses = parts(*((f"203.0.113.{n}", 443, "drop.test") for n in range(1, 11)))
+        assert addresses == [
+            (
+                "sent 99 MB to tcp/https drop.test (203.0.113.1):443 and 9 more of"
+                " the same host"
+            )
+        ]
+        names = parts(*(("203.0.113.9", 443, f"a{n}.drop.test") for n in range(10)))
+        assert names == [
+            (
+                "sent 99 MB to tcp/https a0.drop.test (203.0.113.9):443 and 9 more"
+                " of the same host"
+            )
+        ]
+        # And to as many hosts, all of it
+        hosts = parts(*((f"198.51.100.{n}", 443, f"h{n}.test") for n in range(1, 11)))
+        assert hosts == [
+            "sent 99 MB in all to 10 destinations, elsewhere than the model's API"
+        ]
+
+    def test_what_is_sent_through_the_filter_in_parts_is_said_as_one(self):
+        now = time.time()
+        filtered = records.TracedSession(
+            "claude-proj", str(self.project), now - 60, ip="172.20.0.5"
+        )
+        recorded = self.recorded(filtered)
+        tunnels = [
+            egress_log.ProxyRequest(
+                now - 9,
+                1.0,
+                "172.20.0.5",
+                False,
+                "CONNECT",
+                f"drop.test:{port}",
+                0,
+                9_900_000,
+            )
+            for port in range(8000, 8010)
+        ]
+        recorded.__dict__["requests"] = [(tunnel, filtered) for tunnel in tunnels]
+        recorded.__dict__["proxy_log"] = None
+        assert digest._denied_lines(recorded) == [
+            (
+                "sent 99 MB to drop.test:8000 and 9 more of the same host through"
+                " the egress filter"
+            )
+        ]
+
+    def test_what_stands_out_among_the_new_destinations_is_said_first(self):
+        self.session(*self.known())
+        # Eight under one domain first, then one of its own, one with no
+        # name, one that a lot was sent to, and a lookup that stands out
+        packets: list = []
+        names = [*(f"cdn{n}.jsdelivr.test" for n in range(8)), "drop.evil.test"]
+        for at, name in enumerate(names):
+            address = f"198.51.100.{at + 20}"
+            packets.append((dns_response(name, address), False))
+            packets.append((tcp(address, 443), True))
+        packets.append((tcp("203.0.113.50", 443), True))
+        packets += [(dns_response("big.test", "198.51.100.60"), False)]
+        packets += [
+            (p, i != 1) for i, p in enumerate(uploaded("198.51.100.60", 443, 3))
+        ]
+        long_name = "b" * 60 + ".x.test"
+        packets += [(dns_response(long_name, "198.51.100.61"), False)]
+        packets += [(tcp("198.51.100.61", 443), True)]
+        said = self.session(*packets).splitlines()
+        heading = said.index("  reached for the first time from this project:")
+        assert said[heading + 1 : heading + 6] == [
+            f"    tcp/https {long_name} (198.51.100.61):443",
+            "    tcp/https 203.0.113.50:443",
+            "    tcp/https big.test (198.51.100.60):443",
+            "    tcp/https drop.evil.test (198.51.100.28):443",
+            "    tcp/https cdn0.jsdelivr.test (198.51.100.20):443",
+        ]
+        assert said[heading + 9] == "    and 4 more"
+
+    def test_a_session_that_reaches_thousands_does_not_push_out_the_known(self):
+        usual = {f"tcp usual{n}.test 443": f"usual{n}" for n in range(3)}
+        digest.newly_reached(self.host, usual)
+        flood = {f"tcp h{n}.flood.test 443": f"h{n}" for n in range(2000)}
+        assert len(digest.newly_reached(self.host, {**usual, **flood})) == 2000
+        assert digest.newly_reached(self.host, usual) == []
+        known = digest.known_destinations(self.host)
+        assert known is not None
+        assert len(known) == 3 + digest.MOST_NEW_NOTED
+        # What was not noted is said again
+        assert digest.newly_reached(self.host, {"tcp h1999.flood.test 443": "h"}) == [
+            "h"
+        ]
+        lines = digest._new_lines(
+            self.host,
+            {f"tcp n{n}.test 443": digest.Reach(f"n{n}") for n in range(600)},
+        )
+        assert lines[-1] == (
+            f"  {600 - digest.MOST_NEW_NOTED} of them are not noted to be known,"
+            f" past the {digest.MOST_NEW_NOTED} one session adds: the next session"
+            " that reaches them has them said again"
+        )
+
     def test_a_name_does_not_make_an_address_the_models(self):
         posing = [
             (dns_response("api.anthropic.com", "203.0.113.9"), False),
@@ -208,6 +327,28 @@ class DigestTest(LauncherTest):
         transcript = self.write_transcript("0a", [])
         said = self.session(session=f"echo '{json.dumps(entry)}' >> '{transcript}'")
         assert "  written outside the project:\n    /home/me/.bashrc\n" in said
+
+    def test_what_is_written_outside_is_cut_and_the_scratch_said_last(self):
+        start = time.time() - 60
+        stamp = prompts_at(start + 1)[0]["timestamp"]
+
+        def wrote(number: int, path: str) -> dict:
+            write: dict[str, object] = {"type": "tool_use", "id": f"c{number}"}
+            write |= {"name": "Write", "input": {"file_path": path, "content": "x"}}
+            return {
+                "type": "assistant",
+                "timestamp": stamp,
+                "message": {"content": [write]},
+            }
+
+        long_ones = [wrote(n, f"/tmp/{'A' * 100_000}{n}") for n in range(8)]
+        self.write_transcript("0a", [*long_ones, wrote(9, "/home/me/.bashrc")])
+        said = digest._transcript_lines(
+            self.host, start, Secrets(), Budget(60.0, most_bytes=1 << 30)
+        )
+        assert said[:2] == ["written outside the project:", "  /home/me/.bashrc"]
+        assert said[2] == f"  /tmp/{'A' * 195}..."
+        assert said[9] == "  and 1 more"
 
     def test_what_was_done_outside_the_sandbox_and_on_secrets_is_said(self):
         stamp = prompts_at(time.time())[0]["timestamp"]
@@ -411,6 +552,34 @@ class DigestTest(LauncherTest):
             ", a link in its place: what the session wrote and took out of it"
             " then is in no copy\n" in said
         )
+
+    def test_a_transcript_of_an_earlier_session_removed_in_this_one_is_said(self):
+        # Copied by a session of five weeks ago, one of last week's was
+        # never copied, and this one writes to neither
+        earlier = self.write_transcript("0a", prompts_at(time.time() - 35 * 86400))
+        recorder.catch_up(earlier, recorder.copy_path(self.host, earlier))
+        uncopied = self.write_transcript("0b", prompts_at(time.time() - 7 * 86400))
+        long_ago = time.time() - 35 * 86400
+        for file in [earlier, uncopied, *self.state.rglob("*.jsonl*")]:
+            os.utime(file, (long_ago, long_ago))
+        said = self.session(session=f"rm '{earlier}' '{uncopied}'")
+        assert (
+            "  the transcript of 0a was removed, --trace shows the launcher's"
+            " copy of it\n" in said
+        )
+        assert "  the transcript of 0b was removed, the launcher has NO COPY" in said
+        # And its copy is kept from now on, not let go of at the next launch
+        self.launch()
+        assert recorder.removed_transcripts(self.host) == [earlier]
+
+    def test_transcripts_removed_past_those_said_are_counted(self):
+        names = [f"0{number:x}" for number in range(digest.MOST_SAID + 3)]
+        there = [self.write_transcript(name, []) for name in names]
+        for file in there:
+            os.utime(file, (1, 1))
+        said = self.session(session=f"rm '{self.transcripts}'/*.jsonl")
+        assert said.count(" was removed, the launcher has NO COPY of it\n") == 8
+        assert "  and 3 more transcripts removed or out of sight\n" in said
 
     def test_what_could_not_be_read_or_seen_is_said_as_a_trace_says_it(self):
         long_ago = Unseen(1_000_000.0, 1_000_001.0, "gone")

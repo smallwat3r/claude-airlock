@@ -18,14 +18,17 @@ import pytest
 from harness import LauncherTest, prompts_at
 from packets import answer, ipv4, ipv6, pcap_file, tcp, tcp_header, udp
 
+from claude_airlock.budget import Budget
 from claude_airlock.events import Event, Kind
 from claude_airlock.recording import answers, api_calls, pcap, records, uploads
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording.pcap_file import PcapReader
-from claude_airlock.report import api_events, follow, tails, wire
+from claude_airlock.recording.procwatch import Secrets
+from claude_airlock.report import api_events, digest, follow, tails, wire
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.links import Links
 from claude_airlock.report.net_events import capture_events
+from claude_airlock.report.noted import noted_events
 from claude_airlock.report.recorded import Recorded
 
 API = "160.79.104.10"
@@ -59,6 +62,19 @@ def sent(when: float, length: int, sequence: int, port: int = 443) -> Frames:
 def opened(when: float, port: int = 443) -> Frames:
     """What starts a connection to the model's API, and the answer."""
     return [(when, tcp(API, port), True), (when + 0.01, answer(API, port), False)]
+
+
+def a_lot(when: float, megabytes: int, port: int) -> Frames:
+    """Much sent to the model's API in one go, as the capture counts it by
+    the sequence numbers: a packet of every 10 MB, those between missed."""
+    return [
+        (
+            when + at * 0.1,
+            tcp(API, port, 0x18, filled(10_000), sequence=1 + at * 10_000_000),
+            True,
+        )
+        for at in range(megabytes // 10 + 1)
+    ]
 
 
 def came(when: float, length: int, sequence: int, port: int = 443) -> Frames:
@@ -433,6 +449,98 @@ class WireTest(LauncherTest):
         first, second = map(json.loads, only.splitlines())
         assert first["wire"]["bytes"] == 80_000
         assert second["wire"] is None
+        # And all that went to the model's API, whatever accounts for it
+        assert "# uploads     2 to the model's API, 92 kB sent\n" in stdout
+
+    def test_an_upload_well_past_the_requests_placed_in_it_says_how_much(self):
+        now = self.now
+        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, 9443)]
+        self.traced([*opened(now - 30), *opened(now - 12, 9443)], frames)
+        # The session's request as it was, and one of a byte noted for
+        # the time of what went over the other connection
+        self.note(now - 20.1, 79_000)
+        self.note(now - 10, 1)
+        self.write_transcript("0a", prompts_at(now - 40, now + 40))
+        stdout = self.launch("--trace").stdout
+        for expected in (
+            (
+                "# requests    2 seen on the wire, 50 MB in 1 uploads to the"
+                " model's API that NO REQUEST ACCOUNTS FOR\n"
+            ),
+            "# uploads     2 to the model's API, 50 MB sent\n",
+            "bodies NOT KEPT  wire: [n1.1] 80 kB\n",
+            "wire: [n2.1] 50 MB, 50 MB of it NO REQUEST ACCOUNTS FOR\n",
+            (
+                f"sandbox  net         [n2.1] tcp {API}:9443  upload of 50 MB in"
+                " 0.5s, 50 MB of it NO REQUEST ACCOUNTS FOR, past the 1 requests"
+                " placed in it\n"
+            ),
+        ):
+            assert expected in stdout, stdout
+        failed = self.launch("--trace", "--failed").stdout
+        assert "upload of 50 MB in 0.5s, 50 MB of it NO REQUEST" in failed
+        assert "upload of 80 kB" not in failed
+        found = self.launch("--trace", "--only", "net,request", "--json").stdout
+        lines = [json.loads(line) for line in found.splitlines()]
+        (past,) = [line for line in lines if line.get("unaccounted")]
+        assert (past["placed"], past["bytes_out"]) == (1, 50_010_000)
+        assert past["unaccounted"] == 50_009_999
+        last = [line for line in lines if line.get("wire")][-1]
+        assert last["wire"]["unaccounted"] == 50_009_999
+
+    def test_two_requests_sent_at_once_are_not_placed_in_another_upload(self):
+        # As claude and a subagent send them, while much goes to the
+        # model's addresses over another connection
+        now = self.now
+        going_on = [
+            (
+                now - 25 + n * 0.4,
+                tcp(API, 9443, 0x18, filled(9000), 1 + n * 625_000),
+                True,
+            )
+            for n in range(80)
+        ]
+        frames = sorted([*going_on, *sent(now - 20, 460_000, 1)], key=lambda at: at[0])
+        self.traced([*opened(now - 30), *opened(now - 28, 9443)], frames)
+        self.note(now - 20.05, 400_000)
+        self.note(now - 20.05, 53_000)
+        recorded = Recorded.between(self.host, now - 40, now + 40)
+        _, events = noted_events(self.host, now - 40, now + 40)
+        wire_rows, left = wire.on_the_wire(events, recorded)
+        requests = [event for event in events if event.kind is Kind.REQUEST]
+        assert [event.notes for event in requests] == [
+            ["wire: [n1.1] 460 kB"],
+            ["wire: with another request in [n1.1] 460 kB"],
+        ]
+        assert wire_rows[0] == (
+            "requests",
+            "2 seen on the wire, 1 uploads to the model's API with no request noted",
+        )
+        (alone,) = [event for event in left if event.fields.get("upload")]
+        assert alone.fields["unnoted"] is True
+        assert alone.fields["port"] == 9443
+
+    def test_the_digest_says_where_the_requests_were_seen_to_go(self):
+        now = self.now
+        frames = [*sent(now - 20, 80_000, 1), *a_lot(now - 10, 50, 9443)]
+        self.traced([*opened(now - 30), *opened(now - 12, 9443)], frames)
+        self.note(now - 20.1, 79_000)
+        self.note(now - 10, 1)
+        said = digest._session_digest(
+            self.host,
+            CONTAINER,
+            self.now - 60,
+            Secrets(),
+            Budget(60.0, most_bytes=1 << 30),
+        )
+        assert (
+            "requests 2 seen on the wire, 50 MB in 1 uploads to the model's API"
+            " that NO REQUEST ACCOUNTS FOR"
+        ) in said
+        assert "uploads 2 to the model's API, 50 MB sent" in said
+        # Nothing of the kind of a session whose requests are not noted:
+        # what went to the model's API is the conversation
+        assert digest._wire_rows([], []) == []
 
     def test_stats_count_what_went_to_the_model_whichever_record_says_it(self):
         now = self.now
@@ -476,7 +584,8 @@ class WireTest(LauncherTest):
             (
                 "requests",
                 "1 seen on the wire, 1 not looked for (their length is not known)",
-            )
+            ),
+            ("uploads", "1 to the model's API, 80 kB sent"),
         ]
 
     def test_a_request_of_another_container_is_not_placed_in_this_capture(self):
