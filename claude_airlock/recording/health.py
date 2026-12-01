@@ -1,6 +1,6 @@
 """How a session was doing while it ran: what it used of its memory, CPUs,
-processes and tmpfs, how long it was stalled for want of them, and which
-of its processes was ended for want of memory.
+processes and tmpfs, how long it was stalled for want of them, which of
+its processes used the most CPU, and which was ended for want of memory.
 
 Read from what the watcher of its processes notes of that (procwatch):
 every so often, when the session comes near a limit and when the kernel
@@ -22,6 +22,9 @@ from . import procwatch
 # The percent of the time a session waited for memory from which it is
 # said to be stalled
 STALLED = 10
+# Below this many percent of one CPU a process is not worth a word among
+# the busiest
+BUSY_SHOWN = 1
 # Below this many percent a tmpfs is not worth a word in a line, nor is a
 # wait
 TMPFS_SHOWN = 50
@@ -76,6 +79,29 @@ class Sized:
         return {"pid": self.pid, "rss": self.size, "name": self.name}
 
 
+@dataclass(frozen=True)
+class Busy:
+    """A process with the CPU it used since the line before, in percent
+    of one CPU."""
+
+    pid: int
+    cpu: float
+    name: str
+
+    @classmethod
+    def read(cls, said: list) -> Busy:
+        pid, cpu, name = said
+        return cls(int(pid), float(cpu), str(name))
+
+    @property
+    def shown(self) -> str:
+        return f"[{self.pid}] {flat(self.name)} {self.cpu:.0f}%"
+
+    @property
+    def fields(self) -> dict:
+        return {"pid": self.pid, "cpu": self.cpu, "name": self.name}
+
+
 def _used_of(said: list) -> tuple[int, int | None]:
     used, most = said
     return int(used), None if most is None else int(most)
@@ -99,6 +125,7 @@ class Sample:
     throttled: float = 0.0
     stalled: dict[str, float] = field(default_factory=dict)
     largest: tuple[Sized, ...] = ()
+    busiest: tuple[Busy, ...] = ()
     # What it came nearer a limit of, which is why it was noted out of
     # turn: memory, pids or the place of a tmpfs
     rose: tuple[str, ...] = ()
@@ -124,6 +151,7 @@ class Sample:
                 for what, percent in dict(said.get("stalled", {})).items()
             },
             largest=tuple(Sized.read(process) for process in said.get("top", [])),
+            busiest=tuple(Busy.read(process) for process in said.get("busy", [])),
             rose=tuple(str(name) for name in said.get("rose", [])),
         )
 
@@ -190,6 +218,11 @@ class Sample:
             said += f", held back {self.throttled:.1f}s"
         return self._with_wait(CPU, said)
 
+    def _said_of_the_busiest(self) -> list[str]:
+        """The processes that used the most CPU, those worth a word."""
+        shown = [busy.shown for busy in self.busiest if busy.cpu >= BUSY_SHOWN]
+        return [f"busiest: {', '.join(shown)}"] if shown else []
+
     def _said_of_processes(self) -> list[str]:
         if not self.pids:
             return []
@@ -224,6 +257,7 @@ class Sample:
                 *self._said_of_limits(),
                 *self._said_of_memory(),
                 *self._said_of_cpu(),
+                *self._said_of_the_busiest(),
                 *self._said_of_processes(),
                 *self._said_of_tmpfs(),
                 *self._said_of_waits(),
@@ -253,6 +287,8 @@ class Sample:
             fields["stalled"] = dict(self.stalled)
         if self.largest:
             fields["top"] = [process.fields for process in self.largest]
+        if self.busiest:
+            fields["busiest"] = [process.fields for process in self.busiest]
         if self.rose:
             fields["rose"] = list(self.rose)
         return fields

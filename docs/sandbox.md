@@ -435,9 +435,10 @@ each launch it prints what differs from Docker's own runtime:
   Docker socket work as under Docker's own runtime.
 - **Memory and CPU use are still recorded.** The launcher reads them from
   the cgroup of the container, with the time the session waited for
-  memory, CPU or disk. The process count, the use of each tmpfs and the
-  largest process are not available. This needs the daemon to run on the
-  same host and to use cgroup version 2.
+  memory, CPU or disk. The process count, the use of each tmpfs, the
+  largest process and those that used the most CPU are not available:
+  nothing is run inside the session to read them. This needs the daemon
+  to run on the same host and to use cgroup version 2.
 - **A session that reaches its memory limit is ended as a whole.** Under
   Docker's own runtime the kernel ends one process. Under gVisor the
   host's kernel sees a single program, gVisor itself.

@@ -1625,6 +1625,26 @@ class HealthWatchTest:
         self.health.look(self.pids, 102.0 + procwatch.HEALTH_EVERY)
         assert self.said()[-1]["health"]["cpu"] == 50.0
 
+    def test_the_processes_that_used_the_most_cpu_are_named(self):
+        self.session.spend(812, 1.0)
+        self.session.spend(1, 4.0)
+        self.health.look(self.pids, 100.0)
+        # Since the look before: two seconds, of which node used three of
+        # CPU, the first process a fifth of one, and one that started
+        # since all it used. Not one whose pid another took meanwhile
+        self.session.spend(812, 4.0)
+        self.session.spend(1, 4.2)
+        self.session.spend(900, 1.0)
+        self.session.spend(901, 0.0)
+        self.health.look([*self.pids, 900, 901], 102.0)
+        busy = self.said()[-1]["health"]["busy"]
+        assert busy == [[812, 150.0, "node"], [900, 50.0, "?"], [1, 10.0, "?"]]
+        # And from that line on
+        self.session.spend(812, 4.5, started=200)
+        self.health.look(self.pids, 102.0 + procwatch.HEALTH_EVERY)
+        busy = self.said()[-1]["health"]["busy"]
+        assert busy == [[812, round(450 / procwatch.HEALTH_EVERY, 1), "node"]]
+
     def test_coming_near_a_limit_is_noted_out_of_turn_and_not_over_and_over(self):
         self.health.look(self.pids, 100.0)
         self.health.look(self.pids, 101.0)
@@ -1737,6 +1757,26 @@ class HealthShownTest:
             "limit": 16 * GIB,
         }
         assert event.fields["top"][0] == {"pid": 812, "rss": 2 * GIB, "name": "node"}
+
+    def test_the_busiest_processes_are_said_after_the_cpu(self):
+        sample = self.sample(
+            cpu=519.0,
+            seconds=30.0,
+            pids=[40, 512],
+            busy=[[34, 250.2, "python3.11"], [35, 240.0, "python3.11"], [7, 0.4, "x"]],
+        )
+        event = sample.event()
+        # Not one that used less than a word's worth
+        busiest = "busiest: [34] python3.11 250%, [35] python3.11 240%"
+        assert event.details == [f"cpu 519%  {busiest}  pids 40 of 512"]
+        assert event.fields["busiest"][0] == {
+            "pid": 34,
+            "cpu": 250.2,
+            "name": "python3.11",
+        }
+        # A name is the session's to choose
+        named = self.sample(cpu=90.0, busy=[[9, 90.0, "evil\x1b[31m\nname"]]).event()
+        assert named.details == ["cpu 90%  busiest: [9] evil[31m\\nname 90%"]
 
     def test_a_limit_that_is_near_and_one_that_is_reached_are_said(self):
         near = self.sample(mem=[12 * GIB, 16 * GIB], rose=["memory"]).event()

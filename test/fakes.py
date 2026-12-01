@@ -69,6 +69,17 @@ class FakeSession:
         pages = megabytes * 2**20 // procwatch.cgroup.PAGE
         (directory / "statm").write_text(f"{pages * 2} {pages} 10 1 0 5 0\n")
 
+    def spend(self, pid: int, cpu_seconds: float, started: int = 100) -> None:
+        """What a process has used of the CPU by now, half in user mode
+        and half in the kernel's, and when it started: its stat, with a
+        name that has what ends one in it."""
+        directory = self.proc / str(pid)
+        directory.mkdir(exist_ok=True)
+        half = int(cpu_seconds * procwatch.cgroup.TICKS / 2)
+        fields = ["S", "1", "1", "1", "0", "-1", "0", "5", "0", "0", "0"]
+        fields += [str(half), str(half), "7", "7", "20", "0", "1", "0", str(started)]
+        (directory / "stat").write_text(f"{pid} (a) b) " + " ".join(fields) + " 0\n")
+
 
 HOSTNET = ["--network=host", "--host-uds=open"]
 

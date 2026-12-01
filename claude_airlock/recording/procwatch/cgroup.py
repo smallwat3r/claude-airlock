@@ -1,7 +1,8 @@
 """How a session is doing, as its cgroup says and, from inside its process
 namespace, /proc: the memory, CPUs, processes and tmpfs it uses, how long
-it waited for them, and its largest processes. The launcher reads the
-cgroup alone from outside a session, see host_health.py."""
+it waited for them, its largest processes and those that used the most
+CPU. The launcher reads the cgroup alone from outside a session, see
+host_health.py."""
 
 from __future__ import annotations
 
@@ -25,14 +26,22 @@ HEALTH_EVERY = 30.0
 NEAR_LIMIT = (70, 90)
 WELL_BELOW = 5
 OUT_OF_TURN_EVERY = 5.0
-# The largest processes that are named, and the tmpfs that are looked at
+# The largest processes that are named, those that used the most CPU,
+# and the tmpfs that are looked at
 LARGEST = 3
+BUSIEST = 3
 MOST_TMPFS = 16
 # Where a container finds what it uses and may use, under the root of one
 # of its processes (cgroup v2)
 CGROUP = "sys/fs/cgroup"
-# The size of a page of memory, by which statm counts
+# The size of a page of memory, by which statm counts, and the ticks of
+# a second, by which stat counts the CPU a process used
 PAGE = os.sysconf("SC_PAGE_SIZE")
+TICKS = os.sysconf("SC_CLK_TCK")
+# Where the CPU a process used is in its stat, after the name of its
+# command, which can hold anything: the ticks in user and kernel mode,
+# and when it started, which tells it from a later one of its pid
+UTIME, STIME, STARTED = 11, 12, 19
 
 
 def limit_hits(pid: int, root: str = "/proc") -> int | None:
@@ -129,6 +138,7 @@ class CgroupHealth:
         if not self._counted_at:
             # Nothing to compare with yet, the first line comes next time
             self._counted, self._counted_at = counted, now
+            self._started_counting(now)
             return
         out_of_turn = rose and now - self._out_of_turn_at >= OUT_OF_TURN_EVERY
         if not out_of_turn and self._said_at and now - self._said_at < HEALTH_EVERY:
@@ -139,7 +149,7 @@ class CgroupHealth:
             said["rose"] = rose
             self._rose = []
             self._out_of_turn_at = now
-        said.update(self._seen_too())
+        said.update(self._seen_too(now))
         self._note(health=said)
 
     def _look_for_the_ended(self, cgroup: str) -> None:
@@ -159,9 +169,13 @@ class CgroupHealth:
         Empty here, because the cgroup alone does not show processes."""
         return []
 
-    def _seen_too(self) -> dict[str, object]:
-        """Extra fields for a health line, from sources other than the
-        cgroup. None here."""
+    def _started_counting(self, now: float) -> None:
+        """What counts from the first look on, besides the cgroup's
+        counters. Nothing here."""
+
+    def _seen_too(self, now: float) -> dict[str, object]:
+        """Extra fields for a health line written at now, from sources
+        other than the cgroup. None here."""
         return {}
 
     def _used(
@@ -274,6 +288,10 @@ class Health(CgroupHealth):
         self._first = ""
         # The largest processes as last seen: pid, bytes and name
         self._largest: list[tuple[int, int, str]] = []
+        # The CPU each process had used at the last line, by pid, with
+        # when it started, and when that was
+        self._used_cpu: dict[int, tuple[int, int]] = {}
+        self._used_cpu_at = 0.0
 
     def look(self, pids: list[int], now: float) -> None:
         """Read the health of the session, given its pids. The cgroup is
@@ -293,10 +311,53 @@ class Health(CgroupHealth):
         seen = set(self._pids)
         return [list(process) for process in self._largest if process[0] not in seen]
 
-    def _seen_too(self) -> dict[str, object]:
-        if not self._largest:
-            return {}
-        return {"top": [list(process) for process in self._largest]}
+    def _started_counting(self, now: float) -> None:
+        self._used_cpu, self._used_cpu_at = self._cpu_used(self._pids), now
+
+    def _seen_too(self, now: float) -> dict[str, object]:
+        said: dict[str, object] = {}
+        if self._largest:
+            said["top"] = [list(process) for process in self._largest]
+        busiest = self._busiest(now)
+        if busiest:
+            said["busy"] = busiest
+        return said
+
+    def _cpu_used(self, pids: Sequence[int]) -> dict[int, tuple[int, int]]:
+        """The ticks of CPU each process has used, with when it started,
+        by pid. One that is gone, or cannot be read, is not there."""
+        used = {}
+        for pid in pids:
+            try:
+                stat = read(f"{self._proc}/{pid}/stat").rsplit(b")", 1)[1].split()
+                ticks = int(stat[UTIME]) + int(stat[STIME])
+                used[pid] = (int(stat[STARTED]), ticks)
+            except (OSError, IndexError, ValueError):
+                continue
+        return used
+
+    def _busiest(self, now: float) -> list[list]:
+        """The processes that used the most CPU since the last line, each
+        with its pid, the percent of one CPU it used and its name: all it
+        used of one that started since. Not one that ended in between,
+        whose use the kernel counts for the session alone, and for the
+        parent that reaps it."""
+        used = self._cpu_used(self._pids)
+        seconds = now - self._used_cpu_at
+        grown = []
+        for pid, (started, ticks) in used.items():
+            before = self._used_cpu.get(pid)
+            since = ticks - before[1] if before and before[0] == started else ticks
+            if since > 0:
+                grown.append((since, pid))
+        self._used_cpu, self._used_cpu_at = used, now
+        if seconds <= 0:
+            return []
+        grown.sort(reverse=True)
+        return [
+            [pid, round(100 * since / TICKS / seconds, 1), self._name_of(pid)]
+            for since, pid in grown[:BUSIEST]
+        ]
 
     def _sized(self, pids: Sequence[int]) -> list[tuple[int, int, str]]:
         sized = []

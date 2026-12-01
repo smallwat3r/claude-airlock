@@ -1462,12 +1462,12 @@ claude   bash   processes: none seen while it ran
 
 The same sidecar notes how the session is doing (`health`) every 30
 seconds: the memory it holds, the CPU it used since the line before (100%
-is one CPU), its processes, any tmpfs half full or more, and its largest
-process. The figures are those of the container's cgroup, read from
-outside the session.
+is one CPU) and the processes that used the most of it, its processes,
+any tmpfs half full or more, and its largest process. The figures are
+those of the container's cgroup, read from outside the session.
 
 ```
-sandbox  health  mem 3.1g of 16g (19%)  cpu 240%  pids 87 of 512  top: [812] node 2g
+sandbox  health  mem 3.1g of 16g (19%)  cpu 240%  busiest: [812] node 150%, [901] python3.11 80%  pids 87 of 512  top: [812] node 2g
 sandbox  health  ALMOST OUT OF memory  mem 15g of 16g (93%), short of it 35% of the time  cpu 96%  pids 91 of 512  top: [812] node 13g
 sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] node 14g
 ```
@@ -1497,8 +1497,13 @@ runtime is registered for that, see [Under gVisor](#under-gvisor).
   now: the likely ones, not proof.
 - The header of a trace sums it up: the most memory held, the CPU used
   on average and at most, and what else came near its limit.
+- `busiest` names the three processes that used the most CPU since the
+  line before, each with its share (100% is one CPU), those that used 1%
+  or more: all it used of one that started since. One that ran and ended
+  in between is not named, its use is in the `cpu` of the session alone.
 - `--only health` shows these lines alone. `--json` has every figure,
-  each tmpfs and the three largest processes.
+  each tmpfs, the three largest processes and the three busiest
+  (`busiest`).
 - Memory is written as `CLAUDE_AIRLOCK_MEMORY` is, in units of 1024
   (`3.1g`, `512m`), so a figure can be held against the limit as set.
   Network traffic is in units of 1000 (`14 MB`), as network tools count.
