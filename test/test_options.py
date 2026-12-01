@@ -554,10 +554,45 @@ class ScratchTest(LauncherTest):
             "--tmpfs=/tmp:exec,size=4g" in self.launch(CLAUDE_AIRLOCK_MEMORY="0").flags
         )
 
-    def test_a_limit_that_is_not_read_is_left_to_docker(self):
-        launched = self.launch(CLAUDE_AIRLOCK_MEMORY="lots")
-        assert "--memory=lots" in launched.flags
-        assert "--tmpfs=/tmp:exec,size=4g" in launched.flags
+    def test_a_limit_that_is_not_one_is_refused_before_anything_runs(self):
+        memory_wanted = (
+            "a size as docker writes it (16g, 512m), 6m at least, or 0 for none"
+        )
+        for name, value, wanted in (
+            ("MEMORY", "lots", memory_wanted),
+            ("MEMORY", "-2g", memory_wanted),
+            # Less than docker gives a container
+            ("MEMORY", "5m", memory_wanted),
+            ("PIDS", "lots", "a number of processes, or -1 for none"),
+            ("PIDS", "-2", "a number of processes, or -1 for none"),
+            ("PIDS", "1e3", "a number of processes, or -1 for none"),
+            ("CPUS", "-1", "a number of CPUs (4, 1.5), or 0 for all of them"),
+            ("CPUS", "two", "a number of CPUs (4, 1.5), or 0 for all of them"),
+        ):
+            result = self.launch(**{f"CLAUDE_AIRLOCK_{name}": value})
+            said = f"CLAUDE_AIRLOCK_{name} must be {wanted}"
+            assert result.status == 1, (name, value)
+            assert said in result.stderr, (name, value)
+            assert f"got: {value}" in result.stderr
+            assert result.calls == []
+            (self.work / "log").unlink(missing_ok=True)
+
+    def test_a_limit_set_to_none_is_given_docker_and_said(self):
+        result = self.launch(
+            CLAUDE_AIRLOCK_MEMORY="0", CLAUDE_AIRLOCK_PIDS="0", CLAUDE_AIRLOCK_CPUS="0"
+        )
+        assert result.status == 0, result.stderr
+        # As docker takes none: 0 is -1 of processes, all CPUs no flag
+        assert "--memory=0" in result.flags
+        assert "--pids-limit=-1" in result.flags
+        assert not [flag for flag in result.flags if flag.startswith("--cpus")]
+        assert (
+            "this session has no memory limit (CLAUDE_AIRLOCK_MEMORY=0) and no"
+            " process limit (CLAUDE_AIRLOCK_PIDS=-1): what it runs can take all"
+            " the machine has of it"
+        ) in result.stderr
+        # Nothing said of a session with its limits
+        assert "no memory limit" not in self.launch().stderr
 
 
 class ConfigFileTest(LauncherTest):

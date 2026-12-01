@@ -5,7 +5,6 @@ withheld.py, how the launcher ends while it runs in ending.py."""
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import sys
 from collections.abc import Callable, Container, Iterator, Mapping, Sequence
@@ -45,6 +44,7 @@ from ..settings import (
     SESSION_SANDBOX,
     Host,
     Settings,
+    memory_megabytes,
     variable,
 )
 from .claude_args import is_a_command, says_option, says_permissions
@@ -386,18 +386,6 @@ CACHE = Tmpfs(f"{CONTAINER_HOME}/.cache", 2048, runs=True)
 # they get no more than this much of the limit, each less by as much as it
 # takes: a full one then says that it is full, with memory left to run in.
 SCRATCH_SHARE = 0.5
-# A memory limit as docker reads it: a number, and what it counts in
-_MEMORY = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp]?)i?b?", re.IGNORECASE)
-_MEGABYTES = {"": 2**-20, "k": 2**-10, "m": 1, "g": 2**10, "t": 2**20, "p": 2**30}
-
-
-def memory_megabytes(limit: str) -> float | None:
-    """A memory limit in megabytes, none for one that cannot be read:
-    docker says what is wrong with it."""
-    said = _MEMORY.fullmatch(limit.strip())
-    if said is None:
-        return None
-    return float(said.group(1)) * _MEGABYTES[said.group(2).lower()]
 
 
 def _scratch_args(settings: Settings, host: Host) -> list[RunArg]:

@@ -8,7 +8,7 @@ import enum
 import os
 import re
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -362,6 +362,57 @@ def detect_host(env: Mapping[str, str]) -> Host:
     )
 
 
+# A memory limit as docker reads it: a number, and what it counts in
+_MEMORY = re.compile(r"(\d+(?:\.\d+)?) ?([kmgtp]?)i?b?", re.IGNORECASE)
+_MEGABYTES = {"": 2**-20, "k": 2**-10, "m": 1, "g": 2**10, "t": 2**20, "p": 2**30}
+# The least memory docker gives a container a limit of, in megabytes
+LEAST_MEMORY = 6
+# What docker takes for no limit, of memory and of processes, as the
+# limits are read (see SETTINGS)
+NO_MEMORY_LIMIT = "0"
+NO_PROCESS_LIMIT = "-1"
+_COUNT = re.compile(r"-1|\d+")
+_CPUS = re.compile(r"\d+(?:\.\d+)?")
+
+
+def memory_megabytes(limit: str) -> float | None:
+    """A memory limit in megabytes, none for one that cannot be read."""
+    said = _MEMORY.fullmatch(limit.strip())
+    if said is None:
+        return None
+    return float(said.group(1)) * _MEGABYTES[said.group(2).lower()]
+
+
+def _memory_limit(value: str) -> str | None:
+    """A memory limit as docker takes it, NO_MEMORY_LIMIT for none (0 in
+    any unit, which docker takes so), none for what is not one."""
+    megabytes = memory_megabytes(value)
+    if megabytes is None or 0 < megabytes < LEAST_MEMORY:
+        return None
+    return value.strip() if megabytes else NO_MEMORY_LIMIT
+
+
+def _process_limit(value: str) -> str | None:
+    """A process limit as docker takes it, NO_PROCESS_LIMIT for none (0
+    too, which docker takes so), none for what is not one."""
+    value = value.strip()
+    if _COUNT.fullmatch(value) is None:
+        return None
+    count = int(value)
+    return str(count) if count > 0 else NO_PROCESS_LIMIT
+
+
+def _cpu_limit(value: str) -> str | None:
+    """A CPU limit as docker takes it, empty for all of them (0 too,
+    which docker takes so), none for what is not one."""
+    value = value.strip()
+    if not value:
+        return ""
+    if _CPUS.fullmatch(value) is None:
+        return None
+    return value if float(value) else ""
+
+
 class Kind(enum.Enum):
     """How a setting is read, see load_settings."""
 
@@ -396,6 +447,11 @@ class Setting:
     config_file: bool = True
     # For a list of globs of file names: none holds a blank, see _items
     globs: bool = False
+    # For a text, what it is read as, none for one it is not, and what it
+    # is to be, said when it is not: a value docker does not read as it
+    # was meant would lift a limit without a word, or fail a launch late
+    reads: Callable[[str], str | None] | None = None
+    wanted: str = ""
 
     @property
     def variable(self) -> str:
@@ -464,9 +520,28 @@ SETTINGS = (
         "1 starts a session where a file to hide or protect is in a directory"
         " that folds case, as macOS has them by default",
     ),
-    Setting("MEMORY", Kind.TEXT, "memory limit"),
-    Setting("PIDS", Kind.TEXT, "process limit"),
-    Setting("CPUS", Kind.TEXT, "CPU limit, e.g. 4 or 1.5, all of them when not set"),
+    Setting(
+        "MEMORY",
+        Kind.TEXT,
+        "memory limit, 0 for none",
+        reads=_memory_limit,
+        wanted=f"a size as docker writes it (16g, 512m), {LEAST_MEMORY}m at least,"
+        " or 0 for none",
+    ),
+    Setting(
+        "PIDS",
+        Kind.TEXT,
+        "process limit, -1 for none",
+        reads=_process_limit,
+        wanted="a number of processes, or -1 for none",
+    ),
+    Setting(
+        "CPUS",
+        Kind.TEXT,
+        "CPU limit, e.g. 4 or 1.5, all of them when not set",
+        reads=_cpu_limit,
+        wanted="a number of CPUs (4, 1.5), or 0 for all of them",
+    ),
     Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
     Setting("RUNTIME", Kind.TEXT, "container runtime, e.g. runsc-hostnet for gVisor"),
     Setting("ASK", Kind.SWITCH, "1 has Claude Code ask before it uses a tool"),
@@ -621,6 +696,17 @@ def _read_config_file(path: str) -> dict[str, str]:
     return values
 
 
+def _text(setting: Setting, value: str) -> str:
+    """A text as its setting reads it (see Setting.reads), as it is when
+    it says nothing of how. Fatal for one it is not."""
+    if setting.reads is None:
+        return value
+    taken = setting.reads(value)
+    if taken is None:
+        raise Fatal(f"{setting.variable} must be {setting.wanted}, got: {value}")
+    return taken
+
+
 def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     """Settings from the environment, then the config file, then the
     defaults, each read as its kind says (see Kind). A list or a name in
@@ -659,7 +745,7 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
             default = default.value
         value = env.get(key) or in_file or default
         if kind is Kind.TEXT:
-            return value
+            return _text(setting, value)
         # Not just ignored: "true" for a restriction would otherwise leave
         # it off without a word
         if value not in setting.choices:

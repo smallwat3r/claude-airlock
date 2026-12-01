@@ -24,7 +24,7 @@ from ..notice import warn
 from ..sandbox.mounts import ExtraDir
 from ..sandbox.runtime import Runtime
 from ..sandbox.socket_proxy import has_socket_proxy
-from ..settings import Host, Settings, SocketAccess
+from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Host, Settings, SocketAccess
 from .notes import LEFT_OUT, Notes
 
 # The notes kept, two per session
@@ -180,9 +180,20 @@ class Start:
 
     @property
     def limits(self) -> str:
-        """The limits of the start, as they were set."""
+        """The limits of the start, as they were set, and those set to
+        none said so, not as the value docker takes for it."""
+        memory = (
+            "no memory limit"
+            if self.memory == NO_MEMORY_LIMIT
+            else f"memory {self.memory}"
+        )
+        processes = (
+            "no process limit"
+            if self.pids == NO_PROCESS_LIMIT
+            else f"processes {self.pids}"
+        )
         cpus = f"cpus {self.cpus}" if self.cpus else "all CPUs"
-        return f"memory {self.memory}, processes {self.pids}, {cpus}"
+        return f"{memory}, {processes}, {cpus}"
 
     @property
     def network(self) -> str:

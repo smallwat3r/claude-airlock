@@ -198,9 +198,9 @@ The container and its image:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `CLAUDE_AIRLOCK_FEATURES="go typst"` | `~/.config/claude-airlock/features.txt`, else every feature | Tools to build into the image, see [The image](#the-image) |
-| `CLAUDE_AIRLOCK_MEMORY=32g` | `16g` | Memory limit. Below about 10g, `/tmp` and the other tmpfs shrink to fit in half of it |
-| `CLAUDE_AIRLOCK_PIDS=1024` | `512` | Process limit |
-| `CLAUDE_AIRLOCK_CPUS=4` | every CPU | CPU limit, fractions like `1.5` work too. At the limit a session runs slower, nothing is killed |
+| `CLAUDE_AIRLOCK_MEMORY=32g` | `16g` | Memory limit, as docker writes one (`512m`, `1.5g`). Below about 10g, `/tmp` and the other tmpfs shrink to fit in half of it. `0` for none, which the launch says |
+| `CLAUDE_AIRLOCK_PIDS=1024` | `512` | Process limit. `-1` for none, which the launch says |
+| `CLAUDE_AIRLOCK_CPUS=4` | every CPU | CPU limit, fractions like `1.5` work too. At the limit a session runs slower, nothing is killed. `0` for every CPU |
 | `CLAUDE_AIRLOCK_RUNTIME=runsc-hostnet` | Docker's own | Container runtime, as registered in Docker. For gVisor see [docs/sandbox.md](docs/sandbox.md#gvisor) |
 
 Each setting is described in detail in [docs/sandbox.md](docs/sandbox.md),
@@ -230,7 +230,9 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
   given twice. So does an item of a list in quotes or with blanks around
   it, in the file or the environment, and a blank inside a glob of
   `CLAUDE_AIRLOCK_SHADOW`, where `?` matches a blank in a name. Taken as
-  written, they would quietly hide or protect nothing.
+  written, they would quietly hide or protect nothing. So does a limit
+  docker would not read as meant (`CLAUDE_AIRLOCK_PIDS=lots`, a memory
+  limit below `6m`): it would fail late, or lift the limit.
 - **Only your config directory is read**, never the project, which a
   session can write to. An `XDG_CONFIG_HOME` that is not an absolute path
   is ignored, as the XDG spec has it, and so is such an `XDG_STATE_HOME`

@@ -51,7 +51,7 @@ from .sandbox.home import (
     protect_config_args,
 )
 from .sandbox.image import PLUGIN_DIR, Image, build_image, prepare_image, prune_images
-from .sandbox.limits import limits_watched
+from .sandbox.limits import limits_watched, say_unlimited
 from .sandbox.login import login_shared
 from .sandbox.mounts import (
     ExtraDir,
@@ -276,6 +276,7 @@ def session(plan: Plan) -> int:
     refuse_unreachable_agent(settings, os.environ, runtime)
     say_runtime_notes(runtime, settings, host.pod_init_config)
     say_without_socket(settings)
+    say_unlimited(settings)
     # The name, then the network and the proxies a session leans on, before
     # the arguments that name them
     with container_name(host, os.environ) as name, ending_passed_on(name) as ending:

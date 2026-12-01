@@ -150,6 +150,12 @@ class StartTest:
             == "claude-proj under gVisor (runsc), memory 8g, processes 256, all CPUs,"
             " network filtered"
         )
+        # A limit set to none is said so, not as the value docker takes
+        unlimited = started.start_event({**said, "memory": "0", "pids": "-1"})
+        assert (
+            unlimited.details[1]
+            == "limits: no memory limit, no process limit, all CPUs"
+        )
         # A note that holds less is still shown, one of an end is no event
         bare = started.start_event({**note(6.0, "claude-proj"), "cpus": 4, "open": "x"})
         assert bare.details[1] == "limits: memory , processes , all CPUs"

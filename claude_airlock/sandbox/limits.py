@@ -10,7 +10,10 @@ That a session ran into its limit of processes (CLAUDE_AIRLOCK_PIDS) is no
 event of docker's. The sidecar that notes the processes reads it from the
 session's own count, see the procwatch package. Under a runtime where no
 sidecar can, the launcher reads it from the cgroup of the container, see
-host_health.py."""
+host_health.py.
+
+Either limit can be set to none, which is said as a session starts, see
+say_unlimited."""
 
 from __future__ import annotations
 
@@ -21,7 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..docker import FOLLOW_ENDS_IN, Follow
-from ..settings import Settings
+from ..notice import warn
+from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Settings, variable
 
 # The event of a container that ran out of memory, as docker names it
 OUT_OF_MEMORY = "oom"
@@ -99,3 +103,23 @@ def limits_watched(settings: Settings, name: str) -> Iterator[LimitsHit]:
         follow.close(LAST_WORD)
         listener.join(FOLLOW_ENDS_IN)
         hit.unheard = follow.lost
+
+
+def say_unlimited(settings: Settings) -> None:
+    """Say before a session starts which of its limits were set to none:
+    what it runs can then take all of the machine's memory, or start
+    processes until the machine can start no more, the user's own among
+    them."""
+    unlimited = [
+        f"no {what} limit ({variable(name)}={value})"
+        for what, name, value, none in (
+            ("memory", "memory", settings.memory, NO_MEMORY_LIMIT),
+            ("process", "pids", settings.pids, NO_PROCESS_LIMIT),
+        )
+        if value == none
+    ]
+    if unlimited:
+        warn(
+            f"this session has {' and '.join(unlimited)}: what it runs can take"
+            " all the machine has of it"
+        )
