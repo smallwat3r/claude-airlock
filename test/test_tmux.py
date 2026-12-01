@@ -362,6 +362,15 @@ def test_a_window_command_is_told_by_its_parent():
     assert not tmux.window_command({})
 
 
+def test_the_session_the_launcher_runs_in_is_named_by_its_socket(tmp_path: Path):
+    host = Host(str(tmp_path), str(tmp_path / "p"), "/c", str(tmp_path / "s"))
+    socket_path = os.path.join(host.state.tmux_dir, "proj-2")
+    assert tmux.held_name(host, {"TMUX": f"{socket_path},1,0"}) == "proj-2"
+    # The user's own tmux, and none
+    assert tmux.held_name(host, {"TMUX": "/tmp/tmux-1/default,1,0"}) == ""
+    assert tmux.held_name(host, {}) == ""
+
+
 def test_a_tmux_conf_is_read_as_it_is_named():
     # source-file takes its path for a glob pattern
     told = tmux._started("/conf/a[b]*?\\x/tmux.conf")

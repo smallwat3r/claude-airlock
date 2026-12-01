@@ -136,6 +136,31 @@ class StatusTest(LauncherTest):
             "net:ask",
         ]
 
+    def test_the_tmux_the_chat_runs_in_is_shown_until_there_is_no_room(self):
+        shared = [ExtraDir(str(self.home / "shared"))]
+        start = started.Start.of(Settings(), DOCKERS_OWN, "", shared, ssh_agent=False)
+        sandbox = status.Sandbox.started("claude-x", start, str(self.home), "proj")
+        cost = status.Part(status.DIM, "$1.25", rank=status.Rank.COST)
+        row = [sandbox.parts(), [cost]]
+
+        def fitted(room: int) -> str:
+            return status.row_text(status.fitted(row, room))
+
+        whole = "[claude-x] net:open tmux:proj dirs: ~/shared  $1.25"
+        assert fitted(len(whole)) == whole
+        # Said without its name, then left out before what is mounted
+        assert fitted(len(whole) - 1) == "[claude-x] net:open tmux dirs:1  $1.25"
+        assert fitted(35) == "[claude-x] net:open dirs:1  ..."
+        # In full, with how to reach it
+        usage, limits = turn.Usage(), status.Limits()
+        said = status.said_in_full(sandbox, saying.Session(), usage, limits)
+        attach = "claude-airlock --attach proj reaches it from another terminal"
+        assert said[1:] == [
+            "  sandbox   claude-x, network open",
+            f"  tmux      proj, {attach}",
+            "  mounted   ~/shared",
+        ]
+
     def test_it_heads_the_prompt_and_is_said_in_full_when_asked_for(self):
         shown = page()
         session, usage = saying.Session(), turn.Usage()

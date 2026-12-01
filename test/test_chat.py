@@ -187,6 +187,19 @@ class ChatTest(LineModeTest):
         assert "effort" not in done.stdout
         assert "CHANGED" not in done.stdout
 
+    def test_the_status_shows_the_tmux_of_the_launchers_the_chat_runs_in(self):
+        socket = self.state / "tmux" / "proj"
+        done = self.chat("hello\n/status\n", TMUX=f"{socket},{os.getpid()},0")
+        assert done.returncode == 0, done.stderr
+        # Above the prompt, and in full with how to reach it
+        assert "\n[claude-proj] net:open tmux:proj\n> /status\n" in done.stdout
+        attach = "claude-airlock --attach proj reaches it from another terminal"
+        assert f"#   tmux      proj, {attach}\n" in done.stdout
+        # Not one of the user's own, which --attach does not reach
+        done = self.chat("hello\n/status\n", TMUX="/tmp/tmux-1/default,1,0")
+        assert "\n[claude-proj] net:open\n> /status\n" in done.stdout
+        assert "tmux" not in done.stdout
+
     def test_a_claude_that_says_no_settings_is_said_once_and_not_waited_for(self):
         done = self.chat("hello\nhello\n/status\n", FAKE_EFFORT="not known")
         assert done.returncode == 0, done.stderr

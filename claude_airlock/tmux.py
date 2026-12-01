@@ -164,6 +164,16 @@ def _in_own_tmux(host: Host, env: Mapping[str, str]) -> bool:
     return os.path.realpath(directory) == os.path.realpath(host.state.tmux_dir)
 
 
+def held_name(host: Host, env: Mapping[str, str]) -> str:
+    """The name of the session the launcher runs in, in a tmux of the
+    launcher's, which --attach takes: that of its socket. Empty outside
+    one, in the user's own tmux too, which --attach does not reach."""
+    server = _server_of(env)
+    if server is None or not _in_own_tmux(host, env):
+        return ""
+    return os.path.basename(server[0])
+
+
 def _tmux(why: str) -> str:
     """Where tmux is, Fatal when it is not on PATH. why says what it is
     run for."""

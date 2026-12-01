@@ -165,7 +165,7 @@ joins the words of a part: the time after a limit is when it resets.
 
 | Part | Says |
 | --- | --- |
-| `[claude-proj] net:open docker:ps` | The sandbox: its container, whether its network is filtered (`net:filtered`, `net:ask` when you are asked about hosts the filter does not allow, `net:open`), what is open to it, and what is mounted next to the project (`dirs: ~/shared`) |
+| `[claude-proj] net:open docker:ps` | The sandbox: its container, whether its network is filtered (`net:filtered`, `net:ask` when you are asked about hosts the filter does not allow, `net:open`), what is open to it, the tmux it runs in with `CLAUDE_AIRLOCK_TMUX=1` (`tmux:proj`, the name `claude-airlock --attach` takes, see [Reaching a session from elsewhere](../README.md#reaching-a-session-from-elsewhere)), and what is mounted next to the project (`dirs: ~/shared`) |
 | `Opus 5.5` | The model, as Claude Code names it. Shown above the first prompt too |
 | `effort:high` | The effort asked of the model, as `/effort` sets it. Not shown for a model that takes none |
 | `fast` | Fast mode is on |
@@ -182,7 +182,7 @@ joins the words of a part: the time after a limit is when it resets.
   context. The mode, the subagents and the tasks are not dimmed: they
   change what happens next, and a prompt is not acted on in `plan`.
 - It takes one row where the terminal is wide enough. Where it is not,
-  each part first takes its shorter form (`5h:40% 14:00`, `dirs:2`), then
+  each part first takes its shorter form (`5h:40% 14:00`, `tmux`, `dirs:2`), then
   the status takes two rows, the sandbox over the session:
 
   ```
@@ -192,10 +192,10 @@ joins the words of a part: the time after a limit is when it resets.
 
 - A row that is still too long leaves out the least needed parts first,
   with `...` at its end: the cost, the reset time of a limit far from
-  used up, the effort and `fast`, the directories, such a limit itself,
-  and the context while it is far from full. The network, what is open,
-  the model, the mode, the subagents, the tasks and a limit that is
-  nearly used up stay, the sandbox name is cut instead
+  used up, the effort and `fast`, the tmux, the directories, such a
+  limit itself, and the context while it is far from full. The network,
+  what is open, the model, the mode, the subagents, the tasks and a
+  limit that is nearly used up stay, the sandbox name is cut instead
   (`[claude-pr~]`). A model's name is cut at 30 characters.
 - Only the limits your plan has are shown, from the first reply of a
   session on.

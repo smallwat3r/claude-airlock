@@ -1,5 +1,6 @@
 """The status of a chat, above its prompt as the head of a shell's prompt
-is: the sandbox it runs in, then the model and the effort it is asked
+is: the sandbox it runs in, with the tmux of the launcher's the chat
+runs in when it runs in one, then the model and the effort it is asked
 for, the permission mode when it changed, the subagents of claude that
 run and the tasks it left to run, how full its context is, the limits of
 the account and what the session cost. Made again whenever what it says
@@ -55,6 +56,7 @@ from ..report.layout import (
     painted,
     together,
 )
+from ..settings import NAME
 from .drift import Drift
 from .page import Page
 from .said import Session
@@ -109,9 +111,10 @@ ABOUT_WIDTH = LABEL_WIDTH - len(INDENT)
 class Rank(enum.IntEnum):
     """How soon a part is left out of a row that has no room for it, the
     lowest first: what the session cost, when a limit that is far from
-    used up starts again, how the model is asked to work, what is mounted
-    next to the project, a limit that is far from used up, and last how
-    full the context is while it is far from full. What has no rank is
+    used up starts again, how the model is asked to work, the tmux the
+    chat runs in, what is mounted next to the project, a limit that is
+    far from used up, and last how full the context is while it is far
+    from full. What has no rank is
     never left out: the sandbox, its network and what is open to it, the
     model, the mode, the subagents and the tasks that run, and whatever
     is nearly used up."""
@@ -119,9 +122,10 @@ class Rank(enum.IntEnum):
     COST = 1
     RESET = 2
     EFFORT = 3
-    DIRS = 4
-    LIMIT = 5
-    CONTEXT = 6
+    TMUX = 4
+    DIRS = 5
+    LIMIT = 6
+    CONTEXT = 7
 
 
 @dataclass(frozen=True)
@@ -219,10 +223,10 @@ class Limits:
 @dataclass(frozen=True)
 class Sandbox:
     """What the session was started with, as the status shows it: its
-    container, whether its network is filtered, what is open to it and
-    what more than the project is mounted. Taken from how the launcher
-    started it (see started.py), which is of the session and not of the
-    settings."""
+    container, whether its network is filtered, what is open to it, what
+    more than the project is mounted, and the session of a tmux of the
+    launcher's the chat runs in. Taken from how the launcher started it
+    (see started.py), which is of the session and not of the settings."""
 
     name: str
     net_filter: bool = False
@@ -232,12 +236,17 @@ class Sandbox:
     open: tuple[str, ...] = ()
     # Each as it is shown, (ro) after one that is read-only
     dirs: tuple[str, ...] = ()
+    # The name --attach reaches the chat by, of the session of a tmux of
+    # the launcher's it runs in (see held_name of tmux.py), empty outside
+    # one
+    tmux: str = ""
 
     @classmethod
-    def started(cls, name: str, start: Start, home: str) -> Sandbox:
-        """The sandbox of a session of that name, started so."""
+    def started(cls, name: str, start: Start, home: str, tmux: str = "") -> Sandbox:
+        """The sandbox of a session of that name, started so, whose chat
+        runs in the session of tmux named so, if any."""
         dirs = tuple(_home_relative(mounted, home) for mounted in start.dirs)
-        return cls(name, start.net_filter, start.asks, start.open, dirs)
+        return cls(name, start.net_filter, start.asks, start.open, dirs, tmux)
 
     @property
     def network(self) -> str:
@@ -249,8 +258,9 @@ class Sandbox:
     def parts(self) -> Group:
         """The sandbox as the parts of the status that are said
         together, with of what is open to it what OPEN_STYLES names.
-        Where there is no room, what is mounted is said by how many
-        there are, and the name is the one part that is cut."""
+        Where there is no room, the tmux is said without its name, what
+        is mounted by how many there are, and the name of the sandbox is
+        the one part that is cut."""
         parts = [Part(NAME_STYLE, f"[{flat(self.name)}]", least=NAME_LEAST)]
         parts.append(Part(DIM if self.net_filter else YELLOW, self.network))
         parts += [
@@ -258,6 +268,9 @@ class Sandbox:
             for opened in self.open
             if opened in OPEN_STYLES
         ]
+        if self.tmux:
+            held = f"tmux:{flat(self.tmux)}"
+            parts.append(Part(DIM, held, "tmux", Rank.TMUX))
         if self.dirs:
             mounted = "dirs: " + " ".join(flat(d) for d in self.dirs)
             parts.append(Part(DIM, mounted, f"dirs:{len(self.dirs)}", Rank.DIRS))
@@ -272,6 +285,10 @@ class Sandbox:
         said = [("sandbox", f"{flat(self.name)}, network {network}")]
         if self.open:
             said.append(("open", ", ".join(flat(opened) for opened in self.open)))
+        if self.tmux:
+            held = flat(self.tmux)
+            reached = f"{NAME} --attach {held} reaches it from another terminal"
+            said.append(("tmux", f"{held}, {reached}"))
         if self.dirs:
             said.append(("mounted", ", ".join(flat(d) for d in self.dirs)))
         return said

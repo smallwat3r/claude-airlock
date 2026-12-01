@@ -105,7 +105,13 @@ from .settings import (
     settings_help,
 )
 from .state import Lock
-from .tmux import attach, held_until_read, run_in_tmux, window_command
+from .tmux import (
+    attach,
+    held_name,
+    held_until_read,
+    run_in_tmux,
+    window_command,
+)
 
 
 class ParsedArgs(NamedTuple):
@@ -547,7 +553,10 @@ def recorded_session(
         at_last.callback(lambda: note_end(host, name, *copier.first_written()))
         through: Through | None = None
         if plan.is_chat:
-            sandbox = Sandbox.started(name, start, host.home)
+            # With the session of a tmux of the launcher's it runs in,
+            # which --attach reaches from elsewhere
+            tmux = held_name(host, os.environ)
+            sandbox = Sandbox.started(name, start, host.home, tmux)
             through = partial(
                 chat,
                 host,
