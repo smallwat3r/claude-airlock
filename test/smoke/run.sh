@@ -104,7 +104,7 @@ unit_tests() {
   # SMOKE_UNIT_TESTS=0 where they run apart, as in CI
   [ "${SMOKE_UNIT_TESTS:-1}" = 1 ] || return 0
   section "Unit tests"
-  if (cd "${ROOT}" && uv run --locked pytest -q 2>&1 | tail -3); then
+  if (cd "${ROOT}" && make --no-print-directory test 2>&1 | tail -3); then
     ok "launcher tests pass"
   else
     fail "launcher tests"

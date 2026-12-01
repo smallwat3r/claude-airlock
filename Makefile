@@ -1,6 +1,6 @@
-# Shortcuts for working on the sandbox itself. The checks are the ones CI
-# runs (.github/workflows/ci.yml), keep the two in step. What ruff, mypy
-# and pytest check, and by which rules, is in pyproject.toml.
+# Shortcuts for working on the sandbox itself, and the checks CI runs
+# (.github/workflows/ci.yml calls these targets). What ruff, mypy and
+# pytest check, and by which rules, is in pyproject.toml.
 
 # The tools and the Python they run on are uv's, at the versions of uv.lock
 UV_RUN ?= uv run --locked
@@ -14,7 +14,8 @@ endif
 PYTHON ?= $(UV_RUN) python
 RUFF ?= $(UV_RUN) ruff
 MYPY ?= $(UV_RUN) mypy
-PYTEST ?= $(UV_RUN) pytest
+# The tests need their own group alone, as CI installs it
+PYTEST ?= $(UV_RUN) --no-default-groups --group test pytest
 SHELLCHECK ?= shellcheck
 
 LAUNCHER := bin/claude-airlock
