@@ -115,6 +115,11 @@ class Settings:
     # reads it (4, 1.5), "" for all of them
     cpus: str = ""
     cache: bool = True
+    # How many days the launcher's copy of a transcript stays once the
+    # transcript is gone, see let_go_of_old_copies of recording/recorder.py.
+    # As long as Claude Code keeps a transcript by default: a session can
+    # remove its own, and its trace is then the copy
+    transcript_days: int = 30
     runtime: str = ""
     # Whether Claude Code asks before it uses a tool, as outside the sandbox
     ask: bool = False
@@ -245,6 +250,9 @@ NO_MEMORY_LIMIT = "0"
 NO_PROCESS_LIMIT = "-1"
 _COUNT = re.compile(r"-1|\d+")
 _CPUS = re.compile(r"\d+(?:\.\d+)?")
+# The most days a copy of a transcript is kept for once it is gone, a
+# hundred years: what is kept that long is kept for good
+MOST_DAYS = 36500
 
 
 def memory_megabytes(limit: str) -> float | None:
@@ -285,6 +293,22 @@ def _cpu_limit(value: str) -> str | None:
     return value if float(value) else ""
 
 
+def _days(value: str) -> int | None:
+    """A number of days, from 1 to MOST_DAYS, none for what is not one:
+    no fewer, a copy of a transcript the session removed would go at the
+    next launch, before it was looked at."""
+    value = value.strip()
+    # In ASCII digits, int takes those of every script
+    if not value.isascii() or not value.isdigit():
+        return None
+    try:
+        days = int(value)
+    except ValueError:
+        # More digits than int reads from a text
+        return None
+    return days if 1 <= days <= MOST_DAYS else None
+
+
 class Kind(enum.Enum):
     """How a setting is read, see load_settings."""
 
@@ -322,7 +346,7 @@ class Setting:
     # For a text, what it is read as, none for one it is not, and what it
     # is to be, said when it is not: a value docker does not read as it
     # was meant would lift a limit without a word, or fail a launch late
-    reads: Callable[[str], str | None] | None = None
+    reads: Callable[[str], object | None] | None = None
     wanted: str = ""
 
     @property
@@ -415,6 +439,13 @@ SETTINGS = (
         wanted="a number of CPUs (4, 1.5), or 0 for all of them",
     ),
     Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
+    Setting(
+        "TRANSCRIPT_DAYS",
+        Kind.TEXT,
+        "days the launcher's copy of a transcript is kept once it is gone",
+        reads=_days,
+        wanted=f"a number of days, from 1 to {MOST_DAYS}",
+    ),
     Setting("RUNTIME", Kind.TEXT, "container runtime, e.g. runsc-hostnet for gVisor"),
     Setting("ASK", Kind.SWITCH, "1 has Claude Code ask before it uses a tool"),
     Setting(
@@ -568,7 +599,7 @@ def _read_config_file(path: str) -> dict[str, str]:
     return values
 
 
-def _text(setting: Setting, value: str) -> str:
+def _text(setting: Setting, value: str) -> object:
     """A text as its setting reads it (see Setting.reads), as it is when
     it says nothing of how. Fatal for one it is not."""
     if setting.reads is None:
@@ -615,7 +646,7 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
             default = "1" if default else "0"
         elif isinstance(default, enum.Enum):
             default = default.value
-        value = env.get(key) or in_file or default
+        value = env.get(key) or in_file or str(default)
         if kind is Kind.TEXT:
             return _text(setting, value)
         # Not just ignored: "true" for a restriction would otherwise leave

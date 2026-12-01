@@ -25,6 +25,9 @@ from claude_airlock.recording import recorder
 from claude_airlock.report import session_trace
 from claude_airlock.sandbox import history
 
+# How long the copies of a transcript that is gone are kept by default
+DAYS = settings.Settings().transcript_days
+
 
 def call(number: int, when: float, command: str) -> list[dict]:
     """The entries of a command that ran: its call and its result."""
@@ -445,7 +448,7 @@ class RecorderTest(LauncherTest):
         started = time.monotonic()
         with (
             unittest.mock.patch.object(files, "LOCK_WAIT", 0.2),
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
             open(self.transcript, "a") as transcript,
         ):
             transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
@@ -458,14 +461,14 @@ class RecorderTest(LauncherTest):
         self, capsys: pytest.CaptureFixture[str]
     ):
         with (
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
             open(self.transcript, "a") as transcript,
         ):
             transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
         assert capsys.readouterr().err == ""
         with (
             unittest.mock.patch.object(recorder, "LARGE_COPIES", 1000),
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
             open(self.transcript, "a") as transcript,
         ):
             transcript.write("x" * 5000 + "\n")
@@ -749,7 +752,7 @@ class RecorderTest(LauncherTest):
     ):
         with (
             unittest.mock.patch.object(recorder, "MOST_A_SESSION", 10),
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
             open(self.transcript, "a") as transcript,
         ):
             transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
@@ -773,7 +776,7 @@ class RecorderTest(LauncherTest):
         with (
             unittest.mock.patch.object(recorder, "MOST_A_TURN", 20),
             unittest.mock.patch.object(recorder, "LOOK_EVERY", 0.3),
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
         ):
             with open(self.transcript, "a") as transcript:
                 transcript.write(added)
@@ -923,7 +926,7 @@ class RecorderTest(LauncherTest):
     ):
         with (
             unittest.mock.patch.object(recorder, "MOST_FOLLOWED", 1),
-            recorder.transcripts_copied(self.host),
+            recorder.transcripts_copied(self.host, DAYS),
         ):
             with open(self.transcript, "a") as transcript:
                 transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
@@ -949,41 +952,54 @@ class RecorderTest(LauncherTest):
 
     def test_the_copies_of_a_transcript_stay_while_it_is_there(self):
         kept = self.kept_copies()
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         for file in kept:
             os.utime(file, (long_ago, long_ago))
         # What says it was rewritten is never written again
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert all(file.exists() for file in kept)
 
     def found_gone_long_ago(self, kept: Path) -> None:
         """Have a launch find the transcripts of the copies in a directory
-        gone, and the next come more than KEPT_DAYS later, with all their
+        gone, and the next come more than the days kept later, with all their
         files as old: their copies are let go of then, and not before."""
-        recorder.let_go_of_old_copies(self.host)
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        recorder.let_go_of_old_copies(self.host, DAYS)
+        long_ago = time.time() - (DAYS + 1) * 86400
         for file in kept.iterdir():
             if file.is_file():
                 os.utime(file, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
 
     def test_the_copies_of_a_removed_transcript_go_together_when_old(self):
         kept = self.kept_copies()
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         for file in kept[1:]:
             os.utime(file, (long_ago, long_ago))
         self.transcript.unlink()
         # They tell it was removed, as long as the launcher added to any
         # of them lately
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert all(file.exists() for file in kept)
         gone = Path(f"{self.copy}{recorder.GONE_SUFFIX}")
         os.utime(kept[0], (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert all(file.exists() for file in [*kept, gone])
         # And from when a launch first found it gone
         os.utime(gone, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
+        assert not any(file.exists() for file in [*kept, gone])
+
+    def test_the_copies_of_a_removed_transcript_stay_the_days_set(self):
+        kept = self.kept_copies()
+        self.transcript.unlink()
+        recorder.let_go_of_old_copies(self.host, DAYS)
+        gone = Path(f"{self.copy}{recorder.GONE_SUFFIX}")
+        eight_days_ago = time.time() - 8 * 86400
+        for file in [*kept, gone]:
+            os.utime(file, (eight_days_ago, eight_days_ago))
+        assert self.launch(CLAUDE_AIRLOCK_TRANSCRIPT_DAYS="9").status == 0
+        assert all(file.exists() for file in [*kept, gone])
+        assert self.launch(CLAUDE_AIRLOCK_TRANSCRIPT_DAYS="7").status == 0
         assert not any(file.exists() for file in [*kept, gone])
 
     def test_the_copies_of_a_transcript_removed_long_after_it_was_copied_stay(self):
@@ -993,10 +1009,10 @@ class RecorderTest(LauncherTest):
         long_ago = time.time() - 35 * 86400
         for file in self.copy.parent.iterdir():
             os.utime(file, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         self.transcript.unlink()
         # The next launch: counted from now, not from when it was copied
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert self.copy.exists()
         assert recorder.removed_transcripts(self.host) == [self.transcript]
         gone = Path(f"{self.copy}{recorder.GONE_SUFFIX}")
@@ -1004,7 +1020,7 @@ class RecorderTest(LauncherTest):
         # Found there again, what says it was found gone goes with it: one
         # removed later is counted from then
         self.transcript.write_bytes(self.copy.read_bytes())
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert not gone.exists()
         assert self.copy.exists()
 
@@ -1087,15 +1103,15 @@ class RecorderTest(LauncherTest):
         copy = recorder.copy_path(self.host, theirs)
         recorder.catch_up(theirs, copy)
         recorder.catch_up(self.transcript, self.copy)
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         for file in copy.parent.iterdir():
             os.utime(file, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert copy.exists()
         # Not while the transcript of their session is there, whose trace
         # shows what they did, also once theirs is removed
         theirs.unlink()
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert copy.exists()
         self.transcript.unlink()
         self.found_gone_long_ago(copy.parent)
@@ -1261,10 +1277,10 @@ class RecorderTest(LauncherTest):
         )
         assert recorder.unread_why(self.host, self.transcript) is files.Unopened.CLOSED
         # Nor are its copies let go of as those of one that is gone
-        long_ago = time.time() - (recorder.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         for file in self.copy.parent.iterdir():
             os.utime(file, (long_ago, long_ago))
-        recorder.let_go_of_old_copies(self.host)
+        recorder.let_go_of_old_copies(self.host, DAYS)
         assert self.copy.exists()
         # Its directory closed too: not listed, still traced from its copy
         self.cleanup.callback(self.transcripts.chmod, 0o700)
@@ -1345,7 +1361,7 @@ class RecorderTest(LauncherTest):
     def test_a_directory_made_for_a_session_moved_before_it_wrote_is_said(
         self, capsys: pytest.CaptureFixture[str]
     ):
-        with recorder.transcripts_copied(self.host):
+        with recorder.transcripts_copied(self.host, DAYS):
             # /cd before the first prompt: the transcript starts there
             elsewhere = self.transcripts.with_name("-home-me-elsewhere")
             elsewhere.mkdir()

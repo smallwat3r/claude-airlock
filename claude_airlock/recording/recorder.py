@@ -175,11 +175,6 @@ LISTING_SHARE = 10
 # held_size): both are a session's to make large
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
-# The copies of a transcript that is no longer there go this many days
-# after a launch first found it gone, as long as Claude Code keeps a
-# transcript by default. Those of one that is there stay, see
-# let_go_of_old_copies.
-KEPT_DAYS = 30
 ASIDE_SUFFIX = ".was"
 # Of the file next to a copy that says its transcript was found gone, by
 # its own time, see let_go_of_old_copies
@@ -1049,9 +1044,10 @@ def _why_unlisted(transcript: Path, unlisted: dict[Path, Unopened]) -> Unopened:
     return Unopened.GONE
 
 
-def let_go_of_old_copies(host: Host) -> None:
+def let_go_of_old_copies(host: Host, days: int) -> None:
     """Let go of the copies of the transcripts that are no longer there,
-    KEPT_DAYS after a launch first found them gone. The copies of one
+    so many days after a launch first found them gone (see
+    Settings.transcript_days). The copies of one
     transcript go together, and none while it is there: one put aside is
     never written again, and it is what says the transcript was
     rewritten as long as that can be traced. Nor those of the subagents
@@ -1063,7 +1059,7 @@ def let_go_of_old_copies(host: Host) -> None:
     transcript is there in the directory of a worktree of its project
     too (see copy_path), and one that cannot be opened is not gone: a
     session can close it to the launcher."""
-    oldest = time.time() - KEPT_DAYS * 86400
+    oldest = time.time() - days * 86400
     projects = projects_dir(host)
     try:
         with os.scandir(projects) as listed:
@@ -1126,7 +1122,7 @@ def _let_go_of_old(top: Path, kept: Path, there: list[Path], oldest: float) -> N
     put aside and the notes next to it, where the latest of those was
     last written before oldest. The first time a transcript is found
     gone, a note of it is made next to its copy (see GONE_SUFFIX), and
-    it is one of those: its copies stay KEPT_DAYS from then. Found there
+    it is one of those: its copies are counted from then. Found there
     again, the note goes, a transcript removed later is counted from
     then. A file that is of no copy goes by its own time."""
     for copy, files in _copies_in(kept).items():
@@ -1196,11 +1192,12 @@ def _keep_copying(copier: Copier, stop: threading.Event) -> None:
 
 
 @contextmanager
-def transcripts_copied(host: Host) -> Iterator[Copier]:
+def transcripts_copied(host: Host, days: int) -> Iterator[Copier]:
     """While a session runs, keep the launcher's copies of the project's
-    transcripts up with them. Gives what copies them, which knows how
-    long each was when the session started."""
-    let_go_of_old_copies(host)
+    transcripts up with them, those of the transcripts gone kept so many
+    days (see let_go_of_old_copies). Gives what copies them, which knows
+    how long each was when the session started."""
+    let_go_of_old_copies(host, days)
     copier = Copier(host, time.time() - 1)
     try:
         with in_background(_keep_copying, copier):
@@ -1232,14 +1229,14 @@ def transcripts_copied(host: Host) -> Iterator[Copier]:
                 " of them is not known",
             )
         _warn_unseen(copier)
-        _warn_large(copier, host)
+        _warn_large(copier, host, days)
 
 
-def _warn_large(copier: Copier, host: Host) -> None:
+def _warn_large(copier: Copier, host: Host, days: int) -> None:
     """Say how much room the copies of the transcripts written in the
     session take on the disk, where it is more than LARGE_COPIES: a
     session can make its transcripts as large as the launcher copies
-    them, and remove them, the copies then stay KEPT_DAYS."""
+    them, and remove them, the copies then stay so many days."""
     taken = copier.taken()
     if taken > LARGE_COPIES:
         warn(
@@ -1247,7 +1244,7 @@ def _warn_large(copier: Copier, host: Host) -> None:
             f" take {taken >> 20} MB on the disk, in"
             f" {host.state.transcript_copies_dir}: a session can make them that"
             " large, and they stay as long as the transcripts are there and"
-            f" {KEPT_DAYS} days after",
+            f" {days} {'day' if days == 1 else 'days'} after",
         )
 
 

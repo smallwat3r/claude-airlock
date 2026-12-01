@@ -476,7 +476,9 @@ def recorded_session(
         ):
             running.enter_context(recording)
         told = running.enter_context(_session_watched(plan, name, owner, runtime))
-        copier = running.enter_context(transcripts_copied(host))
+        copier = running.enter_context(
+            transcripts_copied(host, settings.transcript_days)
+        )
         running.enter_context(login_shared(host))
         hit = running.enter_context(limits_watched(settings, name))
         hosts = running.enter_context(

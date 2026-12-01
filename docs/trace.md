@@ -1022,7 +1022,8 @@ compares the two. The header says what came of it:
   the subagents of a session as long as the session's is: what says it
   was rewritten does not go while it can be traced.
 - A session that removed its transcript is still listed and traced, from
-  the launcher's copy, for 30 days from when a launch first found it gone.
+  the launcher's copy, for 30 days from when a launch first found it gone
+  (`CLAUDE_AIRLOCK_TRANSCRIPT_DAYS`).
   Not from when the launcher last copied it: a session can remove the
   transcript of one that ran long ago. Found there again, it is counted
   anew from when it is next found gone.
@@ -2013,7 +2014,7 @@ log:
 | `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB, more by what a session logs within 10 seconds |
 | `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule. At most 206 MB for the connections and 12 MB for the latest of them, 104 MB each for the resolver's lookups, the other DNS servers and what is not TCP, 18 MB for what went to the model and as much for the rest, 22 MB for what the model sent back and 11 MB for the sample of what came in from elsewhere: near 0.6 GB for one capture. The latest 100 |
 | `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
-| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then 30 days from when it was found gone. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |
+| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then 30 days from when it was found gone, as `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS` sets. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |
 | `net-sessions.jsonl` | A line per recorded session, of every project | The latest 1000 |
 | `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
 | `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
