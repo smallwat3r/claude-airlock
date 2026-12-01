@@ -36,6 +36,7 @@ from ..recording.processes import (
     Opened,
     Process,
     ProcessRecord,
+    shown_alike,
     shown_lineage,
     shown_others,
 )
@@ -643,8 +644,11 @@ def name_processes(
 ) -> None:
     """Say of each connection which process made it, where one was noted
     to hold it: by its ports, so this is not a guess by the clock, with
-    the other processes that held it (see holders_of). Brief, the
-    session's own Claude Code is named as that alone, see shown_holder."""
+    the other processes that held it (see holders_of). Of one told by
+    where it went alone, as gVisor tells it, the process that connected
+    there nearest in time, and the others that did about then, as one of
+    which made it (see also_connected). Brief, the session's own Claude
+    Code is named as that alone, see shown_holder."""
     for event in events:
         fields = event.fields
         if event.kind is not Kind.NET or "process" in fields:
@@ -664,8 +668,13 @@ def name_processes(
                 fields["process"] = None
                 event.notes.append(f"by: {HIDDEN_HOLDER}")
             continue
-        fields["process"] = _process_fields(lineage, others)
-        event.notes.append(f"by: {shown_holder(record, lineage, brief, others)}")
+        alike, cut = record.also_connected(*made)
+        fields["process"] = _process_fields(lineage, others, alike)
+        shown = shown_holder(record, lineage, brief, others)
+        if alike:
+            named = (lambda other: _brief_name(record, other)) if brief else None
+            shown = f"one of {shown}{flat(shown_alike(alike, cut, named))}"
+        event.notes.append(f"by: {shown}")
 
 
 def shown_holder(
@@ -731,11 +740,15 @@ class RepeatedHolders:
 
 
 def _process_fields(
-    lineage: list[Process], others: list[Process] | None = None
+    lineage: list[Process],
+    others: list[Process] | None = None,
+    alike: list[Process] | None = None,
 ) -> dict:
     """A process and those it comes from, as --json has them, with the
     others that held what it held, where there were any (see
-    holders_of)."""
+    holders_of), and the others that connected to the same place about
+    then, of a connection told by where it went alone, any of which may
+    have made it (see also_connected)."""
     made_it = lineage[0]
     fields: dict = {
         "pid": made_it.pid,
@@ -747,6 +760,11 @@ def _process_fields(
         fields["others"] = [
             {"pid": other.pid, "exe": other.program, "argv": list(other.argv)}
             for other in others
+        ]
+    if alike:
+        fields["one_of"] = [
+            {"pid": other.pid, "exe": other.program, "argv": list(other.argv)}
+            for other in alike
         ]
     return fields
 

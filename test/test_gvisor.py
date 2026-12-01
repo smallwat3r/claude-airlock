@@ -19,6 +19,7 @@ from fakes import gvisor
 from harness import LauncherTest, gvisor_socket
 
 from claude_airlock import settings
+from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording import gvisor as told
 from claude_airlock.recording import processes, procwatch, secrets
 from claude_airlock.report import net_events
@@ -113,10 +114,14 @@ def sockaddr(address: str, port: int) -> bytes:
     return b"\x02\x00" + port.to_bytes(2, "big") + packed + bytes(8)
 
 
-def connected(pid: int, to: bytes, errno: int = 0) -> bytes:
+def connected(pid: int, to: bytes, errno: int = 0, when: float = 1000.0) -> bytes:
     """Connect of syscall.proto."""
     return message(
-        context(pid), exited(0, errno), field(3, 42), field(4, 5), field(6, to)
+        context(pid, when=when),
+        exited(0, errno),
+        field(3, 42),
+        field(4, 5),
+        field(6, to),
     )
 
 
@@ -350,6 +355,30 @@ class ToldTest:
             "tcp 0.0.0.0:8080  OPEN to its network  by: [40] node server.js"
         ]
         assert loopback.details == ["tcp 127.0.0.1:9229  by: [40] node server.js"]
+
+    def test_a_connection_is_said_to_be_one_of_those_that_connected_there(self):
+        # gVisor tells neither the port a connection was made from nor the
+        # kind of its socket: git connects a socket of UDP to the proxy,
+        # which sends nothing, a moment before python's connection of TCP,
+        # the one the capture has. Neither is named alone
+        sandbox = self.told()
+        record = processes.ProcessRecord()
+        proxy = sockaddr("172.30.0.2", 3128)
+        for kind, payload in (
+            (told.SENTRY_EXEC, execed(50, "/usr/bin/python3", "python3", "x.py")),
+            (told.SENTRY_EXEC, execed(51, "/usr/bin/git", "git", "fetch", "origin")),
+            (told.SYSCALL_CONNECT, connected(51, proxy, when=1000.001)),
+            (told.SYSCALL_CONNECT, connected(50, proxy, when=1000.030)),
+        ):
+            for when, _, line in sandbox.take(kind, payload):
+                record.take(json.dumps({"t": when, **line}))
+        fields = {"source_port": 41234, "address": "172.30.0.2", "port": 3128}
+        made = Event(1000.0, Who.SANDBOX, Kind.NET, ["tcp"], fields)
+        net_events.name_processes([made], record)
+        assert made.notes == ["by: one of [51] git fetch origin, [50] python3"]
+        assert made.fields["process"]["one_of"] == [
+            {"pid": 50, "exe": "/usr/bin/python3", "argv": ["python3", "x.py"]}
+        ]
 
     def test_a_file_of_secrets_is_told_once_for_each_process(self):
         sandbox = self.told()

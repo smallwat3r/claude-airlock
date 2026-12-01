@@ -1486,8 +1486,17 @@ told`). What differs:
 - A new process is shown as its parent's program until it becomes
   another, and its parent is the one that made it.
 - A connection is told by where it went, not by the port it was made
-  from: of the capture's connections, the one to the same place nearest
-  in time is taken to be it.
+  from nor the kind of its socket: a connection of the capture is named
+  by the process that connected to the same place nearest in time, and
+  when others did within 5 seconds of it, by all of them, as one of
+  which made it: `by: one of [51] git fetch origin < bash, [50] python3`,
+  the nearest first, two after it and how many more. With the egress
+  filter every connection goes to one place, the proxy, so processes
+  that run side by side are named together, and a socket of UDP
+  connected there, which sends nothing, is among them. `--json` has the
+  others as `one_of` of `process`. Of a place connected to more than 256
+  times within those seconds, the nearest are looked through, and the
+  line ends `and more`.
 - What gVisor could not send in time is dropped and counted, the header
   says how many (`COULD NOT BE TOLD`): what ran then may be missing. A
   file opened by `openat2` and not closed is not told.

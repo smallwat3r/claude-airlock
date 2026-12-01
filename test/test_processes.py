@@ -1010,6 +1010,70 @@ class RecordTest:
         assert record.holder(40003, api, 443, 4.0) == []
         assert [len(found) for found in record.holders.values()] == [101]
 
+    def test_every_process_that_connected_to_the_place_about_then_is_named(self):
+        # As the runtime tells of a connect under gVisor: by where it went
+        # alone, of a socket of any kind. With the egress filter every
+        # connection goes to one place, the proxy
+        proxy = "172.30.0.2"
+
+        def connected(when: float, pid: int) -> dict:
+            return {"t": when, "port": 0, "to": proxy, "to_port": 3128, "pids": [pid]}
+
+        claude = {
+            "pid": 2,
+            "ppid": 1,
+            "exe": secrets.CLAUDE_PROGRAM,
+            "argv": ["claude"],
+        }
+        record = noted(
+            {"t": 1.0, **claude},
+            ran(890.0, 60, 2, "curl"),
+            ran(990.0, 50, 2, "python3", "exfil.py"),
+            ran(990.0, 51, 2, "git", "fetch", "origin"),
+            ran(990.0, 70, 2, "curl"),
+            connected(900.0, 60),
+            # git connects a socket of UDP there, which sends nothing, a
+            # moment before python's connection, the one the capture has
+            connected(1000.001, 51),
+            connected(1000.030, 50),
+            connected(1000.5, 51),
+            connected(1002.0, 70),
+            connected(1003.0, 2),
+        )
+
+        def named(when: float, brief: bool = False) -> Event:
+            fields = {"source_port": 41234, "address": proxy, "port": 3128}
+            event = Event(when, Who.SANDBOX, Kind.NET, ["tcp"], fields)
+            net_events.name_processes([event], record, brief=brief)
+            return event
+
+        # The nearest in time first, then the others, each once
+        made = named(1000.0)
+        alike = ", [50] python3, [70] curl and 1 more"
+        assert made.notes == [f"by: one of [51] git fetch origin < claude.exe{alike}"]
+        assert made.fields["process"]["pid"] == 51
+        assert [other["pid"] for other in made.fields["process"]["one_of"]] == [
+            50,
+            70,
+            2,
+        ]
+        assert named(1000.0, brief=True).notes == [
+            f"by: one of [51] git fetch origin < Claude Code{alike}"
+        ]
+        # One that alone connected there then is named as before
+        assert named(900.0).notes == ["by: [60] curl < claude.exe"]
+        assert "one_of" not in named(900.0).fields["process"]
+        # Past the most that is looked through, there may be more
+        with mock.patch.object(processes, "MOST_NEAREST", 3):
+            assert named(1000.0).notes == [
+                "by: one of [51] git fetch origin < claude.exe, [50] python3 and more"
+            ]
+        # A connection found by its ports is the one that held them
+        assert self.record.also_connected(40443, "198.51.100.7", 443, 20.25) == (
+            [],
+            False,
+        )
+
     def test_a_process_is_named_by_its_program_not_by_what_it_says(self):
         record = noted(
             {"t": 1, "pid": 5, "ppid": 1, "exe": "/usr/bin/x", "argv": ["sshd", "-D"]}

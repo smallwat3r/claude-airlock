@@ -120,6 +120,18 @@ SOON_OVER = 5.0
 # How long before a connection of the capture its process may have been
 # noted to hold it, and how long after: the two are read at their own pace
 HELD_WITHIN = 5.0
+# Of what was noted of one place, the most that is looked through for a
+# connection made there, the nearest in time first: a session can connect
+# to one place as often as it likes, where every connection goes to the
+# egress filter it does, and a trace looks for each connection of the
+# capture. Far more than the processes that connect to one place within
+# HELD_WITHIN of each other as a rule, and a few seconds for the 50,000
+# connections the part of a record kept for them holds
+MOST_NEAREST = 256
+# Of the other processes that connected to the place of a connection told
+# by where it went alone, about when it was made, how many are named after
+# the one shown
+SHOWN_ALIKE = 2
 # A watcher that said nothing for so many of its beats has ended, or hung
 SILENT_BEATS = 2.5
 # How much earlier than the time of its record a watcher may have last
@@ -495,6 +507,47 @@ class Unwritten:
     lines: int
 
 
+# When the processes that held a socket were noted, and which they were
+_Holding = tuple[float, tuple[int, ...]]
+
+
+@dataclass(frozen=True)
+class _Near:
+    """What was noted of the processes that held a connection made at a
+    time, see ProcessRecord._held: the nearest to it first, whether by
+    where it went alone, not by its ports, and whether there was more of
+    it than was looked through, see MOST_NEAREST."""
+
+    noted: list[_Holding]
+    by_place: bool = False
+    cut: bool = False
+
+
+def _nearest(held: list[_Holding], when: float) -> tuple[list[_Holding], bool]:
+    """Of what was noted of one place, in the order of its times, what is
+    within HELD_WITHIN of a time, the nearest to it first, the earlier of
+    two as near: no more than MOST_NEAREST of it, from the time outwards,
+    and whether there was more. Nothing of a time that is no number."""
+    found: list[_Holding] = []
+    if not math.isfinite(when):
+        return found, False
+    after = bisect.bisect_left(held, when, key=_held_when)
+    before = after - 1
+    while True:
+        early = when - held[before][0] if before >= 0 else math.inf
+        late = held[after][0] - when if after < len(held) else math.inf
+        if min(early, late) > HELD_WITHIN:
+            return found, False
+        if len(found) == MOST_NEAREST:
+            return found, True
+        if early <= late:
+            found.append(held[before])
+            before -= 1
+        else:
+            found.append(held[after])
+            after += 1
+
+
 @dataclass
 class ProcessRecord:
     """What a watcher noted of one session."""
@@ -505,9 +558,7 @@ class ProcessRecord:
     # and the port at the other end, with when that was noted, the
     # earliest first: what the runtime tells of a connection under gVisor
     # has no port of the session, and one address can have thousands
-    holders: dict[tuple[int, str, int], list[tuple[float, tuple[int, ...]]]] = field(
-        default_factory=dict
-    )
+    holders: dict[tuple[int, str, int], list[_Holding]] = field(default_factory=dict)
     # The sockets that waited for connections, in the order they were noted
     listeners: list[Listener] = field(default_factory=list)
     # The files of secrets that were held open, in the order they were
@@ -776,7 +827,9 @@ class ProcessRecord:
         comes from, none when no process was noted to hold it. Of several
         that hold it the one started last, the last of them as the watcher
         lists them (see started_last of procwatch): a socket is handed
-        down, the one that made it is as a rule the last of the line."""
+        down, the one that made it is as a rule the last of the line. Of
+        a connection told by where it went alone, the one noted nearest
+        in time, which others may have made as well, see also_connected."""
         return self.holders_of(source_port, address, port, when)[0]
 
     def holders_of(
@@ -788,11 +841,35 @@ class ProcessRecord:
         it did not start, which the line of the first does not name. In
         the order the watcher lists them, an id the record has no process
         of as a process of that id alone."""
-        noted = self._held(source_port, address, port, when)
+        noted = self._held(source_port, address, port, when).noted
         if not noted:
             return [], []
-        at, pids = min(noted, key=lambda found: abs(found[0] - when))
+        at, pids = noted[0]
         return self._held_by(pids, at)
+
+    def also_connected(
+        self, source_port: int, address: str, port: int, when: float
+    ) -> tuple[list[Process], bool]:
+        """Of a connection told by where it went alone (see _held), the
+        other processes that connected to the same place within
+        HELD_WITHIN of when it was made, but the one holders_of names, the
+        nearest in time first, each as the record has it then, and whether
+        there may be more than those, past MOST_NEAREST of what was noted
+        there. Any of them may have made it: what the runtime tells of a
+        connect says neither which connection of the place it made, nor
+        whether its socket was one of TCP, and where every connection goes
+        to the egress filter, the processes that run side by side connect
+        to one place. None where its ports tell which process held it."""
+        near = self._held(source_port, address, port, when)
+        if not near.by_place:
+            return [], False
+        found: dict[int, Process] = {}
+        for at, pids in near.noted:
+            if pids:
+                pid = started_last(pids)
+                if pid not in found:
+                    found[pid] = self.process(pid, at) or Process(at, pid, 0, "", ())
+        return list(found.values())[1:], near.cut
 
     def _held_by(
         self, pids: tuple[int, ...], at: float
@@ -823,23 +900,20 @@ class ProcessRecord:
         """Whether a connection made at a time was only ever noted
         without a process that holds it: the watcher saw it and could
         look into none that did, see procwatch."""
-        noted = [pids for _, pids in self._held(source_port, address, port, when)]
+        noted = [pids for _, pids in self._held(source_port, address, port, when).noted]
         return bool(noted) and not any(noted)
 
-    def _held(
-        self, source_port: int, address: str, port: int, when: float
-    ) -> list[tuple[float, tuple[int, ...]]]:
+    def _held(self, source_port: int, address: str, port: int, when: float) -> _Near:
         """What was noted of the processes that held a connection made at
         a time: by its ports, else by where it went alone, as the runtime
         tells of a connection (see gvisor.py), without the port it was
-        made from. Those within HELD_WITHIN of the time, looked up by it."""
+        made from. Those within HELD_WITHIN of the time, the nearest to it
+        first, see _nearest."""
         for key in ((source_port, address, port), (0, address, port)):
-            held = self.holders.get(key, [])
-            first = bisect.bisect_left(held, when - HELD_WITHIN, key=_held_when)
-            last = bisect.bisect_right(held, when + HELD_WITHIN, key=_held_when)
-            if first < last:
-                return held[first:last]
-        return []
+            noted, cut = _nearest(self.holders.get(key, []), when)
+            if noted:
+                return _Near(noted, by_place=key[0] == 0, cut=cut)
+        return _Near([])
 
     def sidecar_ended(self, session: TracedSession) -> None:
         """Take what the line of the record says of how the sidecar that
@@ -958,6 +1032,28 @@ def shown_others(
     )
     more = len(others) - SHOWN_OTHERS
     return shown + (f" + {more} more" if more > 0 else "")
+
+
+def shown_alike(
+    alike: list[Process],
+    cut: bool,
+    named: Callable[[Process], str] | None = None,
+) -> str:
+    """The other processes that connected to the place of a connection
+    told by where it went alone, about when it was made (see
+    ProcessRecord.also_connected), as said after the one shown, for that
+    to read as one of them: each by its id and name, or what named calls
+    it, no more than SHOWN_ALIKE of them, and how many more there were,
+    or that there were more where not all was looked through (cut).
+    Empty for none."""
+    shown = "".join(
+        f", [{other.pid}] {named(other) if named else other.name}"
+        for other in alike[:SHOWN_ALIKE]
+    )
+    more = len(alike) - SHOWN_ALIKE
+    if cut:
+        return shown + " and more"
+    return shown + (f" and {more} more" if more > 0 else "")
 
 
 def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:

@@ -30,11 +30,16 @@ not told why a point was dropped, nor which.
 
 Not told: a file opened by openat2 or by a handle, which have no point
 of their own, unless it is closed again (close is told with the file's
-path, as gVisor finds it); a connection's own port, a connection of the
-record is then found by where it went and when, see ProcessRecord.holder;
-a socket that waits for connections, under a runsc older than the point
-of listen (release-20260727.0). A process's parent is the one that made
-it, not the one that took it in once that one was gone.
+path, as gVisor finds it); a connection's own port, nor the kind of
+socket a connect is of, so a connection of the record is found by where
+it went and when, as one of the processes that connected there about
+then, see ProcessRecord.also_connected (the kind is told of the call
+that makes a socket, by its descriptor alone, which can be given another
+socket with nothing told, by close_range then a descriptor received over
+a Unix socket: a connect passed over for its kind would be the session's
+to choose); a socket that waits for connections, under a runsc older
+than the point of listen (release-20260727.0). A process's parent is the
+one that made it, not the one that took it in once that one was gone.
 
 The record is written on the host, where only the user and root reach,
 as gVisor's sinks write: a session can neither stop it nor reach it. The
@@ -411,7 +416,9 @@ class Told:
 
     def _connected(self, message: Message, context: Context) -> list[Line]:
         """A connection was made, or begun: by where it went alone, not
-        on the session's own loopback, which no capture has."""
+        on the session's own loopback, which no capture has. Of a socket
+        of any kind, which gVisor does not say: a connect of one of UDP
+        is told the same, see ProcessRecord.also_connected."""
         went = message.message(2)
         if went.number(2) not in (0, EINPROGRESS):
             return []
