@@ -14,7 +14,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
     arm64) GO_SHA256="${GO_SHA256_ARM64}" ;; \
     *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL "https://go.dev/dl/${GO_VERSION}.linux-${ARCH}.tar.gz" \
+    && curl -fsSL --retry 5 --retry-all-errors "https://go.dev/dl/${GO_VERSION}.linux-${ARCH}.tar.gz" \
     -o /tmp/go.tar.gz \
     && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
     && tar -C /usr/local -xzf /tmp/go.tar.gz \

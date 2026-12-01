@@ -35,7 +35,7 @@ FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c01
 ARG GH_KEYRING_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    && curl -fsSL --retry 5 --retry-all-errors https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
     && printf '%s  %s\n' "${GH_KEYRING_SHA256}" \
     /usr/share/keyrings/githubcli-archive-keyring.gpg | sha256sum -c - \
@@ -80,7 +80,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
     arm64) AST_GREP_ARCH=aarch64; AST_GREP_SHA256="${AST_GREP_SHA256_ARM64}" ;; \
     *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${AST_GREP_ARCH}-unknown-linux-gnu.zip" \
+    && curl -fsSL --retry 5 --retry-all-errors "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${AST_GREP_ARCH}-unknown-linux-gnu.zip" \
     -o /tmp/ast-grep.zip \
     && printf '%s  %s\n' "${AST_GREP_SHA256}" /tmp/ast-grep.zip | sha256sum -c - \
     && python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract(sys.argv[2], sys.argv[3])' \

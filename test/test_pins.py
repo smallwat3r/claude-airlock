@@ -75,8 +75,10 @@ def test_a_pin_is_set_where_it_is_and_no_other_is_written(tmp_path):
 
 
 DOCKERFILES = sorted((ROOT / "docker").glob("**/*.Dockerfile"))
-# A download, into a file
-DOWNLOAD = re.compile(r"\bcurl -fsSL \S+\s+-o (\S+) ")
+# A download, into a file, tried again on any error: GitHub's release
+# assets answer with an odd status now and then (618), which --retry alone
+# does not try again on
+DOWNLOAD = re.compile(r"\bcurl -fsSL --retry 5 --retry-all-errors \S+\s+-o (\S+) ")
 
 
 def instructions(path: Path) -> list[str]:

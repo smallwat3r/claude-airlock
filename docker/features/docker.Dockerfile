@@ -3,7 +3,7 @@
 
 # The key the Docker repository is signed with
 ARG DOCKER_KEYRING_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
-RUN curl -fsSL https://download.docker.com/linux/debian/gpg \
+RUN curl -fsSL --retry 5 --retry-all-errors https://download.docker.com/linux/debian/gpg \
     -o /usr/share/keyrings/docker-archive-keyring.asc \
     && printf '%s  %s\n' "${DOCKER_KEYRING_SHA256}" \
     /usr/share/keyrings/docker-archive-keyring.asc | sha256sum -c - \

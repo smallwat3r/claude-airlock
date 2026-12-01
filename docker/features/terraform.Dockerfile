@@ -19,9 +19,9 @@ RUN ARCH="$(dpkg --print-architecture)" \
     arm64) TF_SHA256="${TERRAFORM_SHA256_ARM64}"; TFLS_SHA256="${TERRAFORM_LS_SHA256_ARM64}" ;; \
     *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${ARCH}.zip" \
+    && curl -fsSL --retry 5 --retry-all-errors "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${ARCH}.zip" \
     -o /tmp/terraform.zip \
-    && curl -fsSL "https://releases.hashicorp.com/terraform-ls/${TERRAFORM_LS_VERSION}/terraform-ls_${TERRAFORM_LS_VERSION}_linux_${ARCH}.zip" \
+    && curl -fsSL --retry 5 --retry-all-errors "https://releases.hashicorp.com/terraform-ls/${TERRAFORM_LS_VERSION}/terraform-ls_${TERRAFORM_LS_VERSION}_linux_${ARCH}.zip" \
     -o /tmp/terraform-ls.zip \
     && printf '%s  %s\n' "${TF_SHA256}" /tmp/terraform.zip \
     "${TFLS_SHA256}" /tmp/terraform-ls.zip | sha256sum -c - \

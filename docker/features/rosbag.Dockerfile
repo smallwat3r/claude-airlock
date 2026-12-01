@@ -26,7 +26,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
     arm64) MCAP_SHA256="${MCAP_SHA256_ARM64}" ;; \
     *) echo "unsupported arch: ${ARCH}" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL "https://github.com/foxglove/mcap/releases/download/releases/mcap-cli/${MCAP_VERSION}/mcap-linux-${ARCH}" \
+    && curl -fsSL --retry 5 --retry-all-errors "https://github.com/foxglove/mcap/releases/download/releases/mcap-cli/${MCAP_VERSION}/mcap-linux-${ARCH}" \
     -o /usr/local/bin/mcap \
     && echo "${MCAP_SHA256}  /usr/local/bin/mcap" | sha256sum -c - \
     && chmod +x /usr/local/bin/mcap
