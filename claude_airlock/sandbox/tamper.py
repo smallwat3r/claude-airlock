@@ -20,7 +20,7 @@ from typing import NamedTuple
 from ..errors import Fatal
 from ..files import file_id, private_dir, write_whole
 from ..launcher import Launcher, session_alive
-from ..notice import warn
+from ..notice import UserLeft, warn
 from ..paths import is_within
 from ..projects import memory_dirs
 from ..settings import Host
@@ -387,6 +387,9 @@ def _run_kept(
     and a session could have meant it to. Whether it ran."""
     try:
         check.report(unchecked)
+    except UserLeft:
+        # Said to nobody, it is kept for the next launch to say
+        return False
     except Exception as problem:  # noqa: BLE001
         said = repr(problem)[:PROBLEM_WIDTH]
         warn(

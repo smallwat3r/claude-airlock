@@ -3,9 +3,29 @@
 from __future__ import annotations
 
 import sys
+from typing import TextIO
 
 from .events import flat
 from .settings import NAME
+
+
+class UserLeft(Exception):
+    """What the launcher says to the user cannot be written: the terminal
+    is gone (a write to it fails with EIO), or the pipe it went through
+    (EPIPE), a closed window or a killed Emacs that sent no hangup. What is
+    left to say is said to nobody: the check of what a session left
+    behind is kept for the next launch to say, see _run_kept of tamper.py.
+    No OSError, which what goes on around a write is often let to fail
+    with, for it to end what says it."""
+
+
+def said(stream: TextIO, text: str) -> None:
+    """Write to the user and flush it, or raise UserLeft."""
+    try:
+        stream.write(text)
+        stream.flush()
+    except OSError as problem:
+        raise UserLeft(str(problem)) from problem
 
 
 def warn(message: str, *more: str) -> None:
@@ -19,4 +39,4 @@ def warn(message: str, *more: str) -> None:
     the launcher's own among them. What ends a launch (Fatal) is said
     here too."""
     lines = [f"{NAME}: {flat(message)}", *map(flat, more)]
-    print(*lines, sep="\n", file=sys.stderr)
+    said(sys.stderr, "\n".join(lines) + "\n")

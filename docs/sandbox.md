@@ -709,7 +709,12 @@ Once a session is over, the launcher collects what was recorded, says
 what is worth a look of the session (see
 [When a session ends](trace.md#when-a-session-ends)) and makes the check.
 Ctrl-C then cuts short what it says, `--trace` has all of it, and never
-the check, which it says is always made.
+the check, which it says is always made. So does an error of a recorder
+on its way out, or a disk the session filled: what is said of the
+session goes, the check is made. And should what the launcher says find
+no terminal any more (a window closed, a killed Emacs that sent no
+hangup), a check with something to say is kept, for the next launch to
+say it.
 
 A session that ends without its launcher, a killed terminal say, is
 checked by the next `claude-airlock` launch instead, of whatever project.

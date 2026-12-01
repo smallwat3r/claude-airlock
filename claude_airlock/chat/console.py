@@ -63,6 +63,7 @@ from types import CodeType, FrameType
 from typing import Concatenate, TextIO
 
 from ..events import clean
+from ..notice import said
 from ..report.layout import Shown, painted, terminal_size
 from .libraries import Library, this_library
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
@@ -365,8 +366,8 @@ class Console:
         return self._given_out or sys.stdout
 
     def _say(self, text: str) -> None:
-        self._out.write(text)
-        self._out.flush()
+        """Write to the terminal, or raise UserLeft when it is gone."""
+        said(self._out, text)
 
     def _set_up(self) -> None:
         readline.set_completer(self._complete)

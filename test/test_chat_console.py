@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import io
 import os
 import sys
@@ -24,11 +25,21 @@ from claude_airlock.chat import tasks as tasking
 from claude_airlock.chat import turn as turning
 from claude_airlock.chat.page import Page
 from claude_airlock.events import Event, Who
+from claude_airlock.notice import UserLeft
 from claude_airlock.report import layout
 from claude_airlock.report.layout import Layout, Shown, columns_at_most
 
 
 class ConsoleTest(LauncherTest):
+    def test_a_terminal_that_is_gone_is_the_user_having_left(self):
+        class Gone(io.StringIO):
+            def write(self, text: str) -> int:
+                raise OSError(errno.EIO, "Input/output error")
+
+        screen = console.Console(str(self.project), out=Gone(), columns=lambda: 80)
+        with pytest.raises(UserLeft):
+            screen.write([Shown("a line")])
+
     def test_the_width_is_the_terminals_not_what_the_environment_said(self):
         # Exported once by a shell or Emacs (term, comint), the window made
         # wider since: rows counted for the old width erase what is above

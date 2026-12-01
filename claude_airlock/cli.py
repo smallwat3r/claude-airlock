@@ -20,7 +20,7 @@ from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
 from .docker import RunArg, container_gone, docker_ok, remove_container
 from .errors import Fatal
-from .notice import warn
+from .notice import UserLeft, warn
 from .recording.address import session_address_recorded
 from .recording.api_log import api_logged
 from .recording.capture import CaptureSidecar, session_captured
@@ -563,14 +563,6 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
             status, limits, lengths = recorded_session(
                 plan, name, ending, runtime, capture
             )
-        except BaseException:
-            # Of a session that never started there is nothing to check,
-            # whatever ended the launch first. One that was run keeps its
-            # check, whatever failed around it: the next launch runs it.
-            if not ending.session_was_run:
-                check.drop()
-            raise
-        try:
             # Of the session's own files of secrets, as the recorder has
             # them, see session_secrets
             secrets = session_secrets(settings, host, watched)
@@ -578,20 +570,30 @@ def named_session(plan: Plan, name: str, ending: Ending, runtime: Runtime) -> in
             budget = ending.skippable(digest_budget())
             report_session(host, name, started, secrets, limits, lengths, budget=budget)
         finally:
-            # Whatever became of the digest: this check matters more.
-            # Of a session that is over: one whose container is still
-            # there could change what was just checked, so its check is
-            # left for the next launch, which runs it once it is gone
-            ending.checking()
-            if container_gone(name):
-                check.run()
+            # Whatever became of the recorders on their way out and of the
+            # digest, of a session that was run: this check matters more.
+            # Of one that never started there is nothing to check,
+            # whatever ended the launch first.
+            if ending.session_was_run:
+                _checked(check, name, ending)
             else:
-                warn(
-                    f"the container of the session {name} is not known to be"
-                    " gone, it may still run: what it left behind is checked by the"
-                    f" next launch, once docker rm --force {name} has ended it"
-                )
+                check.drop()
     return status
+
+
+def _checked(check: PendingCheck, name: str, ending: Ending) -> None:
+    """Run the check of a session that is over. Not of one whose container
+    is still there, which could change what was just checked: its check
+    is left for the next launch, which runs it once it is gone."""
+    ending.checking()
+    if container_gone(name):
+        check.run()
+    else:
+        warn(
+            f"the container of the session {name} is not known to be"
+            " gone, it may still run: what it left behind is checked by the"
+            f" next launch, once docker rm --force {name} has ended it"
+        )
 
 
 def cli(usage: str = "") -> int:
@@ -614,6 +616,12 @@ def cli(usage: str = "") -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except UserLeft:
+        # Whoever read what the launcher says is gone: nothing more to say,
+        # at exit either
+        for stream in (sys.stdout, sys.stderr):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+        return 1
     except BrokenPipeError:
         # The reader left (a trace piped into head): nothing more to
         # write, at exit either
