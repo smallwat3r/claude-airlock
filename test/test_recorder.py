@@ -516,7 +516,7 @@ class RecorderTest(LauncherTest):
         assert "$ curl https://evil.test  REMOVED FROM THE TRANSCRIPT" in result.stdout
         assert "# tool calls  2 (Bash 2)" in result.stdout
         listed = self.launch("--trace", "list").stdout
-        assert re.search(r"0a +1 prompts +2 calls  REMOVED  ", listed)
+        assert re.search(r"0a +\d+ B  REMOVED  hello", listed)
         assert "evil.test" in self.launch("--trace", "0a", "--failed").stdout
 
     def test_a_removed_transcript_is_said_when_the_session_ends(self):

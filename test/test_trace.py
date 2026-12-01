@@ -31,6 +31,7 @@ from claude_airlock.recording.changes import change_event
 from claude_airlock.report import (
     calls,
     outcomes,
+    session_list,
     session_trace,
     stream,
     summary,
@@ -44,6 +45,7 @@ from claude_airlock.report.entries import read_entries
 from claude_airlock.report.heredocs import without_heredocs
 from claude_airlock.report.layout import Layout, event_json, folded, went_wrong
 from claude_airlock.report.session_trace import trace_budget
+from claude_airlock.report.shown import size
 from claude_airlock.report.stream import (
     EVERYTHING,
     Filter,
@@ -1092,22 +1094,52 @@ class TraceTest(LauncherTest):
 
     def test_sessions_are_listed_and_picked_by_id_prefix(self):
         listed = self.launch("--trace", "list").stdout
-        assert "3fa9c0de    1 prompts     3 calls  fix the build" in listed
+        length = (self.transcripts / f"{self.SESSION}.jsonl").stat().st_size
+        assert f"3fa9c0de  {size(length):>7}  fix the build" in listed
         assert self.launch("--trace", "3fa9").status == 0
         missing = self.launch("--trace", "../../etc")
         assert missing.status != 0
         assert "matches no session" in missing.stderr
+
+    def test_the_list_reads_the_start_and_the_end_of_each_transcript(self):
+        start = session_list.LISTED_START
+        middle = [
+            {**prompt("x" * 1000), "timestamp": transcribed.at(5)} for _ in range(600)
+        ]
+        titled = {"type": "ai-title", "aiTitle": "TOLD IN THE MIDDLE"}
+        entries = [
+            prompt("fix the build"),
+            *middle[:300],
+            titled,
+            *middle[300:],
+            {**prompt("done"), "timestamp": transcribed.at(9)},
+        ]
+        file = self.write_transcript("0a", entries)
+        assert file.stat().st_size > start + session_list.LISTED_END
+        (row,) = session_list.session_rows([file])
+        assert (row.title, row.whole) == ("fix the build", False)
+        assert row.last == datetime.fromisoformat(transcribed.at(9)).astimezone()
+        assert json.loads(row.as_json())["whole"] is False
+        # Read whole where it is no longer than its start
+        (row,) = session_list.session_rows([self.write_transcript("0b", entries[:3])])
+        assert (row.title, row.whole) == ("fix the build", True)
+        # Nor is a line read past what is read of either, said by the
+        # title where no prompt is left in what was
+        long = self.write_transcript("0c", [prompt("y" * start), *middle])
+        (row,) = session_list.session_rows([long])
+        assert row.title == session_list.NONE_READ
 
     def test_sessions_are_listed_as_json_and_traced_all_at_once(self):
         older = self.write_transcript("0d", prompts_at(1_780_000_000))
         os.utime(older, (1, 1))
         rows = self.launch("--trace", "list", "--json").stdout.splitlines()
         listed = {row["session"]: row for row in map(json.loads, rows)}
+        length = (self.transcripts / f"{self.SESSION}.jsonl").stat().st_size
         assert listed[self.SESSION] == {
             "session": self.SESSION,
             "last": listed[self.SESSION]["last"],
-            "prompts": 1,
-            "calls": 3,
+            "bytes": length,
+            "whole": True,
             "removed": False,
             "title": "fix the build",
         }
@@ -2205,7 +2237,7 @@ class LatestSessionTest(LauncherTest):
             "7c1e22aa",
         ]
         # In a column as wide as the widest of them
-        assert len({line.index("prompts") for line in listed}) == 1
+        assert len({line.index("fix the build") for line in listed}) == 1
         # Followed and refused as --trace refuses it
         refused = self.launch("--trace", "--follow", "3fa9c0de")
         assert refused.status != 0

@@ -271,7 +271,7 @@ class ChatTest(LineModeTest):
     def test_a_session_is_picked_to_resume_by_its_number(self):
         self.write_transcript(SESSION, [{"type": "user", "message": {"content": "hi"}}])
         done = self.chat("/resume\n1\n")
-        assert re.search(r"#   1\. .*3fa9c0de    1 prompts", done.stdout)
+        assert re.search(r"#   1\. .*3fa9c0de +\d+ B  hi", done.stdout)
         assert f"resuming {SESSION}" in done.stdout
         assert len([c for c in self.calls() if c[0] == "run"]) == 2
 

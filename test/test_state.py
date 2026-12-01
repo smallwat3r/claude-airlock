@@ -170,6 +170,50 @@ class LinesTest(LauncherTest):
         assert record.read() == []
         assert record.unread() == "Permission denied"
 
+    def test_a_record_as_it_was_is_read_once_and_anew_once_it_changed(self):
+        record = self.lines()
+        record.add({"n": 0, "list": [1]})
+        parsed = unittest.mock.patch.object(
+            state, "json_object", wraps=state.json_object
+        )
+        # Its stamp tells it from what is written next at once
+        with unittest.mock.patch.object(files, "STAMP_SETTLES_NS", -1), parsed as read:
+            first = record.read()
+            first[0]["n"] = 9
+            assert record.read() == [{"n": 0, "list": [1], "t": first[0]["t"]}]
+            assert read.call_count == 1
+            record.add({"n": 1})
+            assert [said["n"] for said in record.read()] == [0, 1]
+            assert read.call_count == 3
+
+    def test_a_record_that_changed_lately_is_read_again_at_each_look(self):
+        record = self.lines()
+        record.add({"n": 0})
+        with unittest.mock.patch.object(
+            state, "json_object", wraps=state.json_object
+        ) as read:
+            record.read()
+            record.read()
+        assert read.call_count == 2
+
+    def test_what_is_kept_of_records_read_is_bounded_the_least_lately_read_going(
+        self,
+    ):
+        kept = state._Read(most=10)
+        one, two, three = (((name,), 100) for name in "123")
+        stamps = ((1,),)
+        kept.keep(one, stamps, 4, [{"n": 1}])
+        kept.keep(two, stamps, 4, [{"n": 2}])
+        assert kept.get(one, stamps) == [{"n": 1}]
+        kept.keep(three, stamps, 4, [{"n": 3}])
+        assert kept.get(two, stamps) is None
+        assert kept.get(one, stamps) == [{"n": 1}]
+        assert kept.get(one, ((2,),)) is None
+        # Past the bound alone, it is not kept, nor what was of it before
+        kept.keep(one, stamps, 11, [{"n": 1}])
+        assert kept.get(one, stamps) is None
+        assert kept.get(three, stamps) == [{"n": 3}]
+
 
 class ProjectRecordsTest(LauncherTest):
     def test_one_projects_sessions_push_out_none_of_anothers(self):

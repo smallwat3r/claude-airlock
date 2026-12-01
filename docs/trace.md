@@ -51,7 +51,7 @@ put in it.
 
 | Option | Shows |
 | --- | --- |
-| `list` | The project's sessions, the latest first, each by as much of its id as tells it apart from the others. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `prompts` and `calls`, whether its transcript was `removed`, and its `title` |
+| `list` | The project's sessions, the latest first, each by as much of its id as tells it apart from the others, how long its transcript is and its title: Claude's latest, else the start of the first prompt. Of a transcript longer than 256 kB, the list reads its first 256 kB, for the first prompt, and its last 256 kB, for when it last did something and the title, no line longer than that: a session can make its transcript as long as the launcher reads one. Where no prompt is in its start, the title says so (`(no prompt in its first 256 kB)`). `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
 | `all` | Every session of the project, the one the launcher took in first first, each with its header. With `--json`, all of them in one stream, see [As JSON](#as-json) |
 | `stats` | The project's sessions summed up, see [Stats](#stats) |
 | `3fa9` | The session whose id starts so, instead of the latest. A name that is the whole name of one transcript and the start of another names neither, and both are said: a session can leave a transcript named as the start of another's id. A whole session id as Claude Code makes them names its session alone |
