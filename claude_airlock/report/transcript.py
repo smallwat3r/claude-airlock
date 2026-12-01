@@ -856,6 +856,13 @@ class Walk:
             events.append(_let_go_event(self._when, self._kept.most))
         return events
 
+    @property
+    def agent(self) -> str:
+        """What the events of a subagent's transcript are tied by (a3)
+        once its first event came, see _of_agent: empty before that, and
+        for a walk of no subagent."""
+        return "" if self._agent is None else f"a{self._agent}"
+
     def _of_agent(self) -> str:
         """What the events of a subagent's transcript are tied by: the
         number of the subagent, taken when its first event comes."""
@@ -863,7 +870,7 @@ class Walk:
             return ""
         if self._agent is None:
             self._agent = next(self._agents)
-        return f"a{self._agent}"
+        return self.agent
 
     def _link(self) -> str:
         """What the call a live walk saw last and its result are tied

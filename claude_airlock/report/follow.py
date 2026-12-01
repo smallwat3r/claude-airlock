@@ -68,6 +68,7 @@ from ..projects import (
     project_root,
     session_transcripts,
     subagent_files,
+    subagent_id,
     subagents_unread,
     transcript_files,
 )
@@ -251,6 +252,16 @@ class TranscriptFollower:
         """Whether of a transcript followed, not all that it held when it
         was begun to be followed was looked at, see TranscriptTail.cut."""
         return any(tail.cut for tail in self.tails.values())
+
+    @property
+    def agents(self) -> dict[str, str]:
+        """What the events of each subagent followed are tied by (a3), by
+        the id Claude Code gives it (see subagent_id), of those that did
+        something since they were begun to be followed. Those let go of
+        for being quiet too: they keep it, and may still run."""
+        tails = [tail for _, tail in self._subagents.values()]
+        tails += [resting.tail for resting in self._resting_subagents.values()]
+        return {subagent_id(tail.path): tail.agent for tail in tails if tail.agent}
 
     def follow_only(self, path: Path) -> bool:
         """Follow the session of another transcript from here on, and no
@@ -1146,6 +1157,12 @@ class Follower:
 
     def title(self, path: Path) -> str:
         return self.transcripts.title(path)
+
+    @property
+    def agents(self) -> dict[str, str]:
+        """What the events of each subagent are tied by, by its id, see
+        TranscriptFollower.agents."""
+        return self.transcripts.agents
 
     def follow_only(self, path: Path) -> None:
         """Follow the session of another transcript from here on, and no

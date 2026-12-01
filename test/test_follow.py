@@ -342,6 +342,25 @@ class FollowTest(LauncherTest):
         ):
             assert expected in said, said
         assert "echo before" not in said
+        # By the id of each, which names its transcript as it names its
+        # task, see Tasks.numbered of the chat
+        assert follower.agents == {"a1": "a1", "a2": "a2"}
+
+    def test_a_subagent_is_known_by_its_number_once_it_did_something(self):
+        theirs = self.file.with_suffix("") / "subagents"
+        (theirs / "wf_1").mkdir(parents=True)
+        (theirs / "agent-a9e.jsonl").touch()
+        follower = follow.Follower(self.host, verbose=False)
+        with mock.patch.object(tails.CaptureSidecar, "running", return_value=[]):
+            follower.poll()
+            add(theirs / "wf_1" / "agent-a3c.jsonl", call("s1", "Bash", command="make"))
+            for _ in range(follow.LOOK_EVERY + 1):
+                follower.poll()
+            assert follower.agents == {"a3c": "a1"}
+            add(theirs / "agent-a9e.jsonl", call("s1", "Bash", command="pytest"))
+            for _ in range(follow.LOOK_EVERY + 1):
+                follower.poll()
+        assert follower.agents == {"a3c": "a1", "a9e": "a2"}
 
     def test_subagents_past_those_that_are_followed_are_said_once(self):
         theirs = self.file.with_suffix("") / "subagents"
@@ -2236,6 +2255,8 @@ class TranscriptTailTest:
             looked(follow.QUIET)
             assert follower.transcripts.tails == {}
             assert follower.transcripts._subagents == {}
+            # Known by its number all the same, by its id
+            assert follower.agents == {"a1": "a1"}
             looked(0, (self.file, prompt("go on")), (agent, result("s2", "ok", 3)))
         # Taken up as they were: the subagent keeps its number, its call
         # its own

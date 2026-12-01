@@ -290,14 +290,16 @@ its own lines.
   ```
   # working     65s, waiting for agent
   # agents      2 running: 15 calls, 42.6k tokens
-  #   Map the auth module: 12 calls, 34.5k tokens, Reading src/auth.py
-  #   Review the tests: 3 calls, 8.1k tokens, Running the tests
+  #   [a1] Map the auth module: 12 calls, 34.5k tokens, Reading src/auth.py
+  #   [a2] Review the tests: 3 calls, 8.1k tokens, Running the tests
   [claude-proj] net:open  Opus 5.5 effort:high agents:2  ctx:12%  5h:40% used 14:00
   ```
 
   The first row counts them and adds up what all of them used, those that
   ended too. A lone subagent has a single row
-  (`# agent       Map the auth module: 12 calls, ...`).
+  (`# agent       [a1] Map the auth module: 12 calls, ...`). Each row
+  starts with the number the subagent's lines start with (`[a1]`), once
+  it has done something.
 - At a terminal these rows sit above the status, and are redrawn in place
   whenever a subagent gets further, not as time passes: the line above
   them says how long the turn has waited. They go when the last subagent

@@ -17,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from ..events import flat, labelled
@@ -83,6 +83,9 @@ class Task:
     doing: str = ""
     # The seconds it ran, once it has ended
     took: float | None = None
+    # Of a subagent, what its lines are tied by in what is followed of
+    # the session (a3, see Walk), once its transcript said something
+    link: str = ""
 
     @property
     def named(self) -> str:
@@ -135,9 +138,11 @@ def _of_a_subagent(message: dict) -> bool:
 class Tasks:
     """The tasks claude started, from what it says of them over the pipe
     (the system messages task_started, task_progress and
-    task_notification). Taken in by the thread that listens to claude
-    and asked for by the one that reads the user too (/status): under a
-    lock, and given out as they are at one moment, see Running.
+    task_notification), and of a subagent what its lines are tied by in
+    what is followed of the session, see numbered. Taken in by the
+    thread that listens to claude and asked for by the one that reads
+    the user too (/status): under a lock, and given out as they are at
+    one moment, see Running.
 
     Claude Code says the same of what a subagent started for itself, a
     command of its that runs for a while. That is no task of claude's:
@@ -284,6 +289,19 @@ class Tasks:
                 self._ended[task_id] = over
         return over
 
+    def numbered(self, links: Mapping[str, str]) -> None:
+        """Take in what the lines of each subagent are tied by in what
+        is followed of the session (a3, see Walk), by its id, which
+        Claude Code names the task of a subagent by. One that has none
+        there keeps the one it had: its transcript may no longer be
+        followed, and it is still the one its lines were tied by."""
+        with self._lock:
+            for kept in (self._running, self._ended):
+                for task_id, task in list(kept.items()):
+                    link = links.get(task_id, task.link)
+                    if task.agent and link != task.link:
+                        kept[task_id] = dataclasses.replace(task, link=link)
+
 
 def counted(running: Running) -> str:
     """How many of the subagents of a lot run, and how many of it have
@@ -336,9 +354,10 @@ def _cut(text: str, width: int) -> str:
 
 
 def agent_row(task: Task, ran: float | None, whole: bool = False) -> str:
-    """A subagent that runs, in a row: what it is to do, how far it is,
-    for how many seconds it has run when that is said, and what it is
-    at. Whole, with the kind of subagent it is and nothing cut, as
+    """A subagent that runs, in a row: what its lines are tied by once
+    it has that, as they start with it ([a3]), what it is to do, how far
+    it is, for how many seconds it has run when that is said, and what
+    it is at. Whole, with the kind of subagent it is and nothing cut, as
     /status says it. Else what it is to do and what it is at are cut,
     they share a row of the terminal with the figures."""
     if whole:
@@ -348,7 +367,8 @@ def agent_row(task: Task, ran: float | None, whole: bool = False) -> str:
         doing = _cut(task.doing, ROW_DOING)
     figures = _figures(task.calls, task.tokens, ran)
     said = ": ".join(filter(None, (about, figures)))
-    return ", ".join(filter(None, (said, doing)))
+    row = ", ".join(filter(None, (said, doing)))
+    return f"[{task.link}] {row}".rstrip() if task.link else row
 
 
 def _ran(task: Task, now: float | None) -> float | None:

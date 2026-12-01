@@ -68,7 +68,7 @@ class Parts:
         usage = Usage(drift)
         tasks = Tasks(drift)
         replies = ReplyStream(page, lambda: followed.show(now=True))
-        followed = Followed(host, sandbox.name, page, turns, replies)
+        followed = Followed(host, sandbox.name, page, turns, replies, tasks.numbered)
         wake = threading.Event()
         # The paths claude asks about are those of the sandbox: the project
         # is the one the session knows, not where it is on the host

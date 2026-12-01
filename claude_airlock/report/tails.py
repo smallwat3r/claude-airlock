@@ -275,6 +275,13 @@ class TranscriptTail:
         return self._title
 
     @property
+    def agent(self) -> str:
+        """Of a subagent's transcript, what its events are tied by (a3)
+        once the first came, see Walk.agent: of the walk it is read by
+        now, which one written anew has anew."""
+        return self._walk.agent
+
+    @property
     def polled(self) -> int:
         """How many bytes of it the last look took in."""
         return self._lines.taken

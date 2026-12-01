@@ -571,6 +571,15 @@ def _of_subagent(name: str) -> bool:
     return name.startswith(SUBAGENT_PREFIX) and name.endswith(TRANSCRIPT_SUFFIX)
 
 
+def subagent_id(transcript: Path) -> str:
+    """The id Claude Code gives a subagent, by the name of its transcript
+    (agent-ID.jsonl): what it names the task of the subagent by when it
+    says over the pipe that one started, how far it is and how it
+    ended."""
+    name = transcript.name.removeprefix(SUBAGENT_PREFIX)
+    return name.removesuffix(TRANSCRIPT_SUFFIX)
+
+
 def subagent_files(transcript: Path) -> list[Path]:
     """The transcripts of the subagents of a session, by that of the
     session: Claude Code keeps one of each next to it, in

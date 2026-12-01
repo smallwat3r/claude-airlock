@@ -6,7 +6,7 @@ which the chat writes as it comes, see told_over_the_pipe."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from ..events import Event, Kind, Stage, Who
@@ -87,7 +87,9 @@ class Writing(Protocol):
 class Followed:
     """The session of a chat as it is followed, and what it did written
     to the page. With reply, the reply that is being written, which what
-    is found is not written into while it holds that back."""
+    is found is not written into while it holds that back. Numbered is
+    told after each look what the lines of each subagent are tied by, by
+    its id, see Follower.agents."""
 
     def __init__(
         self,
@@ -96,8 +98,10 @@ class Followed:
         page: Page,
         turns: Turns,
         reply: Writing,
+        numbered: Callable[[Mapping[str, str]], None] = lambda _links: None,
     ):
         self._host = host
+        self._numbered = numbered
         # Of the session's container
         self._name = name
         self._page = page
@@ -139,6 +143,7 @@ class Followed:
             return
         found = self._follower.poll()
         self._looked = time.monotonic()
+        self._numbered(self._follower.agents)
         lines: list[Shown] = []
         # The events since the last one that is shown whole
         together: list[Event] = []

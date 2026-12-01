@@ -4,6 +4,7 @@ how far they are."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import unittest.mock
 
@@ -420,6 +421,36 @@ class TasksTest:
         started.progressed(without)
         assert changed.told(without, {"system"}) is None
 
+    def test_a_subagent_has_the_number_its_lines_have_once_they_have_one(self):
+        started = tasking.Tasks()
+        started.started(agent_started("a5e", "Map the code"))
+        started.started(agent_started("a6f", "Read the docs"))
+        started.started(agent_started("a7a", "Run the tests"))
+        bash = {"task_type": "local_bash", "description": "make"}
+        started.started(system("task_started", task_id="b1", **bash))
+
+        def links() -> list[str]:
+            running = started.running
+            return [task.link for task in (*running.agents, *running.ended)]
+
+        # By the id Claude Code names its task by. One whose transcript
+        # said nothing yet has none, nor has a task that is no subagent
+        started.numbered({"a6f": "a1", "a5e": "a2", "b1": "a9"})
+        assert links() == ["a2", "a1", ""]
+        assert started.running.others == 1
+        assert started._running["b1"].link == ""
+        # Kept as it gets further and once it has ended
+        started.progressed(got_on("a6f", 2, 1500, "Reading main.py"))
+        over = started.ended(task_over("a5e", usage=USED))
+        assert over is not None
+        assert over.link == "a2"
+        assert links() == ["a1", "", "a2"]
+        # And where its transcript is no longer followed. A transcript
+        # written anew is numbered anew
+        started.numbered({"a6f": "a4", "a7a": "a3"})
+        assert links() == ["a4", "a3", "a2"]
+        assert started.running.agents[0].calls == 2
+
     def test_what_still_runs_is_said_in_words(self):
         agent = tasking.Task("Map the code", agent=True)
 
@@ -514,6 +545,14 @@ class ProgressTest:
         assert tasking.agent_row(tasking.Task("", True), 3.0) == "3s"
         colon = tasking.Task(": odd", True, calls=1.4)
         assert tasking.agent_row(colon, None) == ": odd: 1 call"
+        # First what its lines are tied by once they are, as they start
+        # with it
+        tied = dataclasses.replace(long, link="a3")
+        assert tasking.agent_row(tied, 12.0) == f"[a3] {row}"
+        assert tasking.rows_in_full(tasking.Running((tied,)), 112.4) == [
+            f"[a3] {whole}"
+        ]
+        assert tasking.agent_row(tasking.Task("", True, link="a3"), None) == "[a3]"
         # No more of them than can be read, and how many more there are
         many = tasking.Running((long,) * (tasking.MOST_IN_FULL + 3))
         said = tasking.rows_in_full(many, 112.4)

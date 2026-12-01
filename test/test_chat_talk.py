@@ -725,6 +725,35 @@ class FollowedTest(LauncherTest):
         assert follower.network.ours("claude-test")
         assert not follower.network.ours("claude-test-2")
 
+    def test_the_row_of_a_subagent_starts_with_the_number_of_its_lines(self):
+        self.write_transcript(SESSION, [])
+        subagents = self.transcripts / SESSION / "subagents"
+        subagents.mkdir(parents=True)
+        chat = a_chat(self.host)
+        parts = chat._parts
+        reply = {
+            "type": "assistant",
+            "isSidechain": True,
+            "message": {"content": [{"type": "text", "text": "reading"}]},
+        }
+        with written() as lines:
+            chat._listener.heard(agent_started("a5e", "Map the code"))
+            chat._listener.heard(agent_started("a6f", "Read the docs"))
+            parts.followed.follow(SESSION)
+            parts.followed.show(now=True)
+            (subagents / "agent-a6f.jsonl").write_text(json.dumps(reply) + "\n")
+            for _ in range(4):
+                parts.followed.show(now=True)
+        # Numbered when it first does something
+        assert lines[-1].endswith("  agent    reply       [a1] reading")
+        # Its row starts with that number, found by its id. One that did
+        # nothing has none
+        assert tasking.progress_rows(parts.tasks.running, None, 7) == [
+            "agents      2 running",
+            "  Map the code",
+            "  [a1] Read the docs",
+        ]
+
     def test_a_reply_left_open_holds_back_what_the_session_did_for_a_while(self):
         # Its end never told, a reply that kept the launcher's own lines
         # back until it is over would hide them for as long as it likes
