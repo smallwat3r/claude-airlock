@@ -316,7 +316,7 @@ class Told:
     """What gVisor tells of one sandbox, as the lines of the record: it
     keeps track of the processes, for each process made to be the
     program the one that made it was, and for a file to be told of once
-    for each process."""
+    for each process, or program, see OpenedOnce."""
 
     def __init__(self, secrets: Secrets) -> None:
         self._secrets = secrets
@@ -329,8 +329,9 @@ class Told:
         self.container = ""
 
     @property
-    def too_many_opened(self) -> bool:
-        """Whether more files of secrets were opened than are told of."""
+    def too_many_opened(self) -> frozenset[str]:
+        """The kinds of secrets more files of which were opened than are
+        told of."""
         return self._opened.too_many
 
     def take(self, kind: int, payload: bytes, cut: bool = False) -> list[Line]:
@@ -455,12 +456,18 @@ class Told:
         return self._secret(context, message.text(5))
 
     def _secret(self, context: Context, path: str) -> list[Line]:
-        kind = self._secrets.of(path)
-        if kind is None:
+        """A file of secrets opened or closed, once for each process, or
+        for each program of one of a name hidden from the session, and no
+        more than so many of each kind, see OpenedOnce."""
+        found = self._secrets.found(path)
+        if found is None:
             return []
-        telling = self._opened.take(context.process, path)
+        kind, named = found
+        program = self._known.get(context.process, ("", [], 0))[0] if named else ""
+        telling = self._opened.take(context.process, path, kind, program)
         if telling is Telling.TOO_MANY:
-            return [(context.when, True, {"note": Note.TOO_MANY_OPENED})]
+            said_too_many = {"note": Note.TOO_MANY_OPENED, "secret": kind}
+            return [(context.when, True, said_too_many)]
         if telling is Telling.KNOWN:
             return []
         said = {

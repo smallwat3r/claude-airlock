@@ -511,9 +511,11 @@ class ProcessRecord:
     # The sockets that waited for connections, in the order they were noted
     listeners: list[Listener] = field(default_factory=list)
     # The files of secrets that were held open, in the order they were
-    # noted, and whether there were more than the watcher notes
+    # noted, and the kinds of secrets there were more files of than the
+    # watcher notes (see MOST_OPENED of procwatch), each as the record
+    # says it, an empty one where the record does not say which
     opened: list[Opened] = field(default_factory=list)
-    too_many_opened: bool = False
+    too_many_opened: set[str] = field(default_factory=set)
     # How often the session could not start a process for its limit of
     # them, as last noted
     process_limit: int = 0
@@ -628,7 +630,8 @@ class ProcessRecord:
             self.full_at = when
         if note == Note.HUSHED and self.hushed_at is None:
             self.hushed_at = when
-        self.too_many_opened |= note == Note.TOO_MANY_OPENED
+        if note == Note.TOO_MANY_OPENED:
+            self.too_many_opened.add(str(said.get("secret", "")))
         if note == Note.TOO_MANY_DESCRIPTORS and self.too_many_descriptors is None:
             self.too_many_descriptors = int(said.get("pid", 0))
         if note == Note.MONITORED and self.monitored_from is None:

@@ -47,7 +47,9 @@ since it was last said, how long after the look before them in all, and
 the longest of those. What lived shorter than that, then, was not seen.
 The eighth when a process is seen to hold a file of secrets open (see
 Secrets of rules.py), with the kind of secrets it holds, once for each
-process and file, and said aloud with the process as a connection is: by
+process and file, or program and file of one of a name hidden from the
+session, and no more than so many of each kind (see OpenedOnce there),
+and said aloud with the process as a connection is: by
 its name, or by what the kernel knows it by, held under another name (see
 linked.py). A file a process opened and closed again between two looks is
 not seen. The last, a note of the watcher's own: among them that it

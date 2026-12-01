@@ -1250,11 +1250,16 @@ sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [81
   each directory of them (`~/.ssh`), the first 256 of what is in it.
   Nothing links to a file of a name hidden from the session, it is a
   file mounted over the one of that name.
-- Each file is noted once per process, and no more than 1000 in all: the
-  header says when there were more (`NOT NOTED`). The header counts them
-  (`files of secrets OPENED`), the launcher names them when the session
-  is over, and `--json` has `path`, `secret` (its kind), `own` and
-  `process`.
+- Each file is noted once per process, and a file of a name hidden from
+  the session once per program: it reads as empty, what tells is which
+  programs went for it, and a test runner that reads the project's
+  `.env` each time it runs is one program. No more than 500 of each kind
+  are noted, so what opens files of one kind does not keep a login
+  opened after them from being noted. The record notes each kind there
+  were more of as it gets there, and the header says when there were
+  (`NOT NOTED`). The header counts them (`files of secrets OPENED`), the
+  launcher names them when the session is over, and `--json` has `path`,
+  `secret` (its kind), `own` and `process`.
 
 Claude Code's own file tools run in its own process: a `Read` of
 `~/.ssh/id_ed25519` the model asked for is, to the sidecar, Claude Code

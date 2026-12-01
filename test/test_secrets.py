@@ -324,16 +324,19 @@ class HiddenTest(LauncherTest):
 class OpenedOnceTest:
     def test_a_file_is_noted_once_for_each_process_until_it_is_another(self):
         opened = procwatch.OpenedOnce()
-        assert opened.take(40, "/a") is procwatch.Telling.NEW
-        assert opened.take(40, "/a") is procwatch.Telling.KNOWN
-        assert opened.take(41, "/a") is procwatch.Telling.NEW
+        assert opened.take(40, "/a", "ssh") is procwatch.Telling.NEW
+        assert opened.take(40, "/a", "ssh") is procwatch.Telling.KNOWN
+        assert opened.take(41, "/a", "ssh") is procwatch.Telling.NEW
         opened.forget(40)
-        assert opened.take(40, "/a") is procwatch.Telling.NEW
+        assert opened.take(40, "/a", "ssh") is procwatch.Telling.NEW
 
-    def test_past_the_most_it_is_said_once_and_nothing_after(self):
+    def test_past_the_most_of_a_kind_it_is_said_once_and_others_are_noted(self):
         opened = procwatch.OpenedOnce()
         with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
-            told = [opened.take(pid, "/a") for pid in range(5)]
+            told = [opened.take(pid, "/p/.env", "hidden") for pid in range(5)]
+            # What was opened of one kind keeps none of another from
+            # being noted, up to its own bound
+            other = [opened.take(pid, "/h/gh/hosts.yml", "gh") for pid in range(4)]
         assert told == [
             procwatch.Telling.NEW,
             procwatch.Telling.NEW,
@@ -341,7 +344,24 @@ class OpenedOnceTest:
             procwatch.Telling.KNOWN,
             procwatch.Telling.KNOWN,
         ]
-        assert opened.too_many
+        assert other == told[:4]
+        assert opened.too_many == {"hidden", "gh"}
+
+    def test_a_file_of_a_hidden_name_is_noted_once_for_each_program(self):
+        # It reads as empty: which programs went for it is what is told,
+        # and a test runner that reads it each time it runs is one
+        opened = procwatch.OpenedOnce()
+        env, pytest_program = "/p/.env", "/usr/bin/python3"
+        with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
+            runs = [opened.take(pid, env, "hidden", pytest_program) for pid in range(9)]
+            assert runs == [procwatch.Telling.NEW] + [procwatch.Telling.KNOWN] * 8
+            # As the same file however it is named
+            again = opened.take(9, "/p/./.env", "hidden", pytest_program)
+            assert again is procwatch.Telling.KNOWN
+            # Another program, or one that is not known, is noted
+            assert opened.take(10, env, "hidden", "/tmp/x") is procwatch.Telling.NEW
+            assert opened.take(11, env, "hidden") is procwatch.Telling.TOO_MANY
+        assert opened.too_many == {"hidden"}
 
 
 class WatcherTest(LauncherTest):
@@ -435,16 +455,40 @@ class WatcherTest(LauncherTest):
         kept = [line.get("exe") or line.get("opened") for line in said]
         assert kept[-4:] == ["/bin/bash", key, "/usr/bin/scp", key]
 
-    def test_no_more_files_are_noted_than_are_kept(self):
-        proc = self.holding(812, *(f"{PROJECT}/{n}/.env" for n in range(5)))
+    def test_no_more_files_of_a_kind_are_noted_than_are_kept(self):
+        # Files of a name hidden from the session, more than are kept,
+        # then gh's login, which is noted all the same
+        login = "/home/me/.config/gh/hosts.yml"
+        self.holding(812, *(f"{PROJECT}/{n}/.env" for n in range(5)))
+        proc = self.holding(813, login)
         out = io.StringIO()
         watch = self.watch(proc, out)
         with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
-            watch._look_at_processes([812], 0.0)
+            watch._look_at_processes([812, 813], 0.0)
+            watch._look_at_processes([812, 813], 0.1)
         said = [json.loads(line) for line in out.getvalue().splitlines()]
-        assert len([line for line in said if "opened" in line]) == 2
-        assert said[-1]["note"] == procwatch.Note.TOO_MANY_OPENED
-        assert noted(*said).too_many_opened
+        files = [line["secret"] for line in said if "opened" in line]
+        assert files == ["hidden", "hidden", "gh"]
+        # Said once, of the kind there were more of
+        notes = [line for line in said if "note" in line]
+        assert notes == [
+            {"t": notes[0]["t"], "note": "too many opened", "secret": "hidden"}
+        ]
+        assert noted(*said).too_many_opened == {"hidden"}
+
+    def test_a_file_of_a_hidden_name_is_noted_once_for_each_program(self):
+        # A test runner that reads the project's .env each time it runs:
+        # each run is the same program, and the file reads as empty. A
+        # login is noted of each process that holds it
+        env, login = f"{PROJECT}/.env", "/home/me/.config/gh/hosts.yml"
+        for pid in (812, 813, 814):
+            proc = self.holding(pid, env, login)
+        out = io.StringIO()
+        watch = self.watch(proc, out)
+        watch._look_at_processes([812, 813, 814], 0.0)
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        opened = [(line["opened"], *line["pids"]) for line in said if "opened" in line]
+        assert sorted(opened) == [(login, 812), (login, 813), (login, 814), (env, 812)]
 
     def test_no_more_descriptors_are_looked_through_than_so_many(self):
         # A process can hold as many as its limit lets it: those past the
@@ -655,6 +699,26 @@ class ShownTest:
         ]
         summary = net_events.watched_summary(record, verbose=False)
         assert "  1 files of secrets OPENED by its processes" in summary
+
+    def test_the_header_names_the_kinds_of_secrets_past_their_bound(self):
+        too_many = procwatch.Note.TOO_MANY_OPENED
+        record = noted(
+            {"t": 1.0, "note": too_many, "secret": "hidden"},
+            {"t": 2.0, "note": too_many, "secret": "ssh"},
+        )
+        summary = net_events.watched_summary(record, verbose=False)
+        assert (
+            "  more files of secrets were opened than are noted (a file hidden as"
+            " one of secrets, a file of SSH), those past them were NOT NOTED"
+        ) in summary
+        # Of a record older than a bound for each kind, which says none
+        summary = net_events.watched_summary(
+            noted({"t": 1.0, "note": too_many}), verbose=False
+        )
+        assert (
+            "  more files of secrets were opened than are noted, those past them"
+            " were NOT NOTED"
+        ) in summary
 
     def test_only_the_sessions_own_claude_code_opens_its_login_as_its_own(self):
         # A command can start another run of the image's program, and

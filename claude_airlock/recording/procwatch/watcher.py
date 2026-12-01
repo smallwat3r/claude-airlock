@@ -456,24 +456,27 @@ class Watch:
         """Note each file of secrets a process holds open that it was not
         seen to hold before, said aloud with the process as a connection
         is. As often as the process is looked at: a file opened and
-        closed between two looks is not seen. No more than MOST_OPENED in
-        all, then a word that there were more. Of its descriptors, no
-        more than MOST_DESCRIPTORS of proc.py, then a word that there
-        were more."""
+        closed between two looks is not seen. Once for each program, of
+        a file of a name hidden from the session (see OpenedOnce). No
+        more than MOST_OPENED of each kind, then a word that there were
+        more of it. Of its descriptors, no more than MOST_DESCRIPTORS of
+        proc.py, then a word that there were more."""
         known = self._processes.get(pid)
-        if self._secrets is None or known is None or self._opened.too_many:
+        if self._secrets is None or known is None:
             return
         descriptors = Descriptors(self._proc, pid)
-        process = (pid, known[0][0])
+        started, program, _ = known[0]
         for descriptor in descriptors:
             held = self._held(descriptor)
             if held is None:
                 continue
-            path, kind = held
-            telling = self._opened.take(process, path)
+            path, kind, named = held
+            telling = self._opened.take(
+                (pid, started), path, kind, program if named else ""
+            )
             if telling is Telling.TOO_MANY:
-                self.note(reserved=True, note=Note.TOO_MANY_OPENED)
-                return
+                self.note(reserved=True, note=Note.TOO_MANY_OPENED, secret=kind)
+                continue
             if telling is Telling.KNOWN:
                 continue
             self._say_who([pid])
@@ -495,26 +498,28 @@ class Watch:
             self._said_too_many_descriptors = True
             self.note(reserved=True, note=Note.TOO_MANY_DESCRIPTORS, pid=pid)
 
-    def _held(self, descriptor: str) -> tuple[str, str] | None:
+    def _held(self, descriptor: str) -> tuple[str, str, bool] | None:
         """The file of secrets a descriptor holds, by the link of /proc it
-        is, with its kind: by the path the kernel names it by, else of a
-        file held under another name, by what the kernel knows it by (see
-        Linked), as the path it has among the files of secrets. None for
-        what is none."""
+        is, with its kind and whether it is one by its name alone (see
+        Secrets.found): by the path the kernel names it by, else of a file
+        held under another name, by what the kernel knows it by (see
+        Linked), as the path it has among the files of secrets, none of
+        which is one by its name. None for what is none."""
         try:
             path = os.readlink(descriptor)
         except OSError:
             return None
-        kind = self._secrets.of(path) if self._secrets else None
-        if kind:
-            return path, kind
+        found = self._secrets.found(path) if self._secrets else None
+        if found:
+            return path, *found
         linked = self._linked
         if linked is None or not linked.known or not path.startswith("/"):
             return None
         try:
-            return linked.of(identity(os.stat(descriptor)))
+            held = linked.of(identity(os.stat(descriptor)))
         except OSError:
             return None
+        return None if held is None else (*held, False)
 
     def _look_at_process(self, pid: int, now: float) -> None:
         """Note a process when it is new, or has become another program

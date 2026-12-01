@@ -15,10 +15,18 @@ import re
 import unicodedata
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 
-# The files of secrets seen open that are noted, one for each process and
-# file: a session can open them in as many processes as it likes, and
-# must not fill the part of the record kept for its connections that way
-MOST_OPENED = 1000
+# The files of secrets seen open that are noted of each kind, one for each
+# process and file: a session can open them in as many processes as it
+# likes, and must not fill the part of the record kept for its
+# connections that way, nor have what opens files of one kind keep those
+# of another from being noted (a test runner that reads the project's
+# .env each time it runs, then gh's login). More than the runs of gh or
+# ssh of a long session as a rule. The launcher names eight kinds (see
+# secrets.py): 4000 lines at most, a few hundred kB, and less than 2.5 MB
+# of the part of the record kept for connections (RESERVED of record.py)
+# even where every path is as long as one that is kept (MOST_ARGUMENT of
+# proc.py)
+MOST_OPENED = 500
 # What the kernel puts after the path of a file that was removed while
 # it was open
 DELETED = " (deleted)"
@@ -231,28 +239,36 @@ class Secrets:
 
     def of(self, path: str) -> str | None:
         """The kind of secrets a file holds, none for one that is not
-        taken to hold any. Of an absolute path only: what a descriptor
-        links to otherwise (a socket, a pipe) is no file. A name in a
-        root in any case, see matched. A name passed over in a directory
-        only as it is written: in another case it is another file where
-        case tells names apart, and held for one, a key named CONFIG in
-        ~/.ssh would go unsaid. The names are the session's to choose,
-        each pattern is the launcher's."""
+        taken to hold any, see found."""
+        found = self.found(path)
+        return None if found is None else found[0]
+
+    def found(self, path: str) -> tuple[str, bool] | None:
+        """The kind of secrets a file holds, and whether it is taken to
+        by its name alone, as one of a name hidden from a session in one
+        of the roots: none for one that is not taken to hold any. Of an
+        absolute path only: what a descriptor links to otherwise (a
+        socket, a pipe) is no file. A name in a root in any case, see
+        matched. A name passed over in a directory only as it is written:
+        in another case it is another file where case tells names apart,
+        and held for one, a key named CONFIG in ~/.ssh would go unsaid.
+        The names are the session's to choose, each pattern is the
+        launcher's."""
         if not path.startswith("/"):
             return None
         path = normal(path.removesuffix(DELETED))
         kind = self._files.get(path)
         if kind:
-            return kind
+            return kind, False
         name = os.path.basename(path)
         for directory, kind in self._dirs.items():
             if path.startswith(directory):
                 passed = any(fnmatch.fnmatchcase(name, one) for one in self._passed)
-                return None if passed else kind
+                return None if passed else (kind, False)
         if not path.startswith(self._roots) or folded(name) in self._exempt_folded:
             return None
         pattern = matched(name, self._names)
-        return None if pattern is None else self._names[pattern]
+        return None if pattern is None else (self._names[pattern], True)
 
 
 class Telling(enum.Enum):
@@ -261,31 +277,61 @@ class Telling(enum.Enum):
 
     # Note it
     NEW = enum.auto()
-    # Nothing: it was noted already, or there were too many
+    # Nothing: it was noted already, or there were too many of its kind
     KNOWN = enum.auto()
-    # Note that there were more than are noted, this once
+    # Note that there were more of its kind than are noted, this once
     TOO_MANY = enum.auto()
 
 
 class OpenedOnce:
     """The files of secrets noted of each process, for one to be noted
-    once for each process and file, and no more than MOST_OPENED in all:
-    a session can open them in as many processes as it likes. A process
-    is known by what the caller gives, its id and when it started say."""
+    once for each process and file, and no more than MOST_OPENED of each
+    kind: a session can open them in as many processes as it likes, and
+    what it opens of one kind is not to keep another from being noted. A
+    process is known by what the caller gives, its id and when it started
+    say.
+
+    A file taken to hold secrets by its name alone (see Secrets.found) is
+    noted once for each program and file instead, of a process whose
+    program is known: it is hidden from the session and reads as empty,
+    what is told by it is which programs went for it, and a test runner
+    that reads the project's .env each time it runs is one program."""
 
     def __init__(self) -> None:
         self._noted: dict[Hashable, set[str]] = {}
-        self._count = 0
-        self.too_many = False
+        # Of the files of a name hidden from the session, each noted with
+        # the program that opened it
+        self._named: set[tuple[str, str]] = set()
+        # How many were noted of each kind, and the kinds there were more
+        # of than are noted
+        self._counts: dict[str, int] = {}
+        self._too_many: set[str] = set()
 
-    def take(self, process: Hashable, path: str) -> Telling:
-        if self.too_many or path in self._noted.get(process, ()):
+    @property
+    def too_many(self) -> frozenset[str]:
+        """The kinds of secrets more files of which were opened than are
+        noted, none while there were not."""
+        return frozenset(self._too_many)
+
+    def take(
+        self, process: Hashable, path: str, kind: str, program: str = ""
+    ) -> Telling:
+        """What to do of a file of a kind of secrets a process holds:
+        program is what the process runs where the file is taken to hold
+        them by its name alone, empty for any other file, or where that
+        is not known. The kinds are those the launcher's rules name."""
+        if kind in self._too_many or path in self._noted.get(process, ()):
             return Telling.KNOWN
-        if self._count >= MOST_OPENED:
-            self.too_many = True
+        named = (program, normal(path))
+        if program and named in self._named:
+            return Telling.KNOWN
+        if self._counts.get(kind, 0) >= MOST_OPENED:
+            self._too_many.add(kind)
             return Telling.TOO_MANY
-        self._count += 1
+        self._counts[kind] = self._counts.get(kind, 0) + 1
         self._noted.setdefault(process, set()).add(path)
+        if program:
+            self._named.add(named)
         return Telling.NEW
 
     def forget(self, process: Hashable) -> None:

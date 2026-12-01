@@ -47,8 +47,9 @@ class Note(enum.StrEnum):
     # session can bring about), said once one can again: how many, from
     # when and until when, see Watch._write of watcher.py
     UNWRITTEN = "unwritten"
-    # More files of secrets were seen open than are noted, see
-    # MOST_OPENED: those past them were not
+    # More files of a kind of secrets ("secret") were seen open than are
+    # noted, see MOST_OPENED of rules.py: those past them were not. Said
+    # once for each kind, as its bound is reached
     TOO_MANY_OPENED = "too many opened"
     # A process had more descriptors than are looked through, see
     # MOST_DESCRIPTORS of proc.py, with the first that did ("pid"): a

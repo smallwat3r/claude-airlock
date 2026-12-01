@@ -426,7 +426,7 @@ class ToldTest:
             sandbox.take(told.SYSCALL_OPEN, opened(40, "/home/me/proj/.ENV"))
         ) == [{"opened": "/home/me/proj/.ENV", "secret": "hidden", "pids": [40]}]
 
-    def test_no_more_files_are_told_than_are_kept(self):
+    def test_no_more_files_of_a_kind_are_told_than_are_kept(self):
         sandbox = self.told()
         with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
             lines = [
@@ -436,18 +436,48 @@ class ToldTest:
                     told.SYSCALL_OPEN, opened(pid, "/home/me/proj/.netrc")
                 )
             ]
-        assert said(lines)[-1] == {"note": procwatch.Note.TOO_MANY_OPENED}
+        assert said(lines)[-1] == {
+            "note": procwatch.Note.TOO_MANY_OPENED,
+            "secret": "hidden",
+        }
         assert len(lines) == 3
         # Of processes that become others too, which are told of again
         sandbox = self.told()
+        key = f"{HOME}/.ssh/id_ed25519"
         with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
             for _ in range(4):
                 sandbox.take(told.SENTRY_EXEC, execed(9, "/bin/cat", "cat"))
-                lines = sandbox.take(
-                    told.SYSCALL_OPEN, opened(9, "/home/me/proj/.netrc")
-                )
+                lines = sandbox.take(told.SYSCALL_OPEN, opened(9, key))
         assert said(lines) == []
-        assert sandbox.too_many_opened
+        assert sandbox.too_many_opened == {"ssh"}
+
+    def test_a_test_runner_that_reads_the_env_leaves_the_logins_told(self):
+        # Every open is told: a test runner that reads the project's .env
+        # (hidden, it reads as empty) each time it runs is one program, it
+        # is told once, and what opens a file of another kind after it is
+        # told, as the files of each kind are up to their own bound
+        sandbox = self.told()
+        env = "/home/me/proj/.env"
+        lines = []
+        for pid in range(100, 110):
+            run = execed(pid, "/usr/bin/python3", "python3", "-m", "pytest", parent=2)
+            sandbox.take(told.SENTRY_EXEC, run)
+            lines += sandbox.take(told.SYSCALL_OPEN, opened(pid, env))
+        assert said(lines) == [{"opened": env, "secret": "hidden", "pids": [100]}]
+        with mock.patch.object(procwatch.rules, "MOST_OPENED", 2):
+            for pid in range(200, 210):
+                sandbox.take(told.SENTRY_EXEC, execed(pid, f"/tmp/{pid}", "x"))
+                lines += sandbox.take(told.SYSCALL_OPEN, opened(pid, env))
+            login = opened(300, "/home/me/.config/gh/hosts.yml")
+            lines += sandbox.take(told.SYSCALL_OPEN, login)
+        assert [line.get("secret") for line in said(lines)] == [
+            "hidden",
+            "hidden",
+            "hidden",
+            "gh",
+        ]
+        assert said(lines)[-2]["note"] == procwatch.Note.TOO_MANY_OPENED
+        assert sandbox.too_many_opened == {"hidden"}
 
 
 class PodInitConfigTest:

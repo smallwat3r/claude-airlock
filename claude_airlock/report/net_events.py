@@ -862,9 +862,13 @@ def _opened_lines(record: ProcessRecord) -> list[str]:
     if files:
         lines.append(f"  {len(files)} files of secrets OPENED by its processes")
     if record.too_many_opened:
+        # Each kind has a bound of its own, "" is one of a record older
+        # than that, which does not say which
+        kinds = sorted(clean(said(kind)) for kind in record.too_many_opened if kind)
+        which = f" ({', '.join(kinds[:MOST_HEADED])})" if kinds else ""
         lines.append(
-            "  more files of secrets were opened than are noted, those past"
-            " them were NOT NOTED"
+            f"  more files of secrets were opened than are noted{which}, those"
+            " past them were NOT NOTED"
         )
     return lines
 
