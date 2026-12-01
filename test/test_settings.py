@@ -10,13 +10,14 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 from harness import LAUNCHER, ROOT, LauncherTest, Result
 
-from claude_airlock import errors, settings
+from claude_airlock import __version__, errors, settings
 
 NAMED = re.compile(r"CLAUDE_AIRLOCK_[A-Z_]+")
 # What a session is told that is not a setting: its container's name, the
@@ -136,6 +137,12 @@ class SettingsListTest(LauncherTest):
     def test_the_config_file_takes_all_but_the_per_project_ones(self):
         left_out = {s.name for s in settings.SETTINGS} - settings.CONFIG_FILE_SETTINGS
         assert left_out == {"EXTRA_DIRS", "EXTRA_DIRS_RO"}
+
+    def test_help_says_the_version_pyproject_has(self):
+        with open(ROOT / "pyproject.toml", "rb") as pyproject:
+            assert tomllib.load(pyproject)["project"]["version"] == __version__
+        first = self.launch("--help").stdout.splitlines()[0]
+        assert first.startswith(f"claude-airlock {__version__} - Run Claude Code")
 
     def test_help_names_every_setting(self):
         said = self.launch("--help").stdout

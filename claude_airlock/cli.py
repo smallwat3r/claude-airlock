@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
+from . import __version__
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
 from .docker import RunArg, container_gone, docker_ok
@@ -162,8 +163,11 @@ def _main(argv: list[str], usage: str = "") -> int:
     action, claude_args, added = _parse_args(argv)
     if action is Action.HELP:
         # Ahead of the settings: a config file that is refused is one of
-        # the things the text is asked about
-        print(usage.strip() + "\n\n" + settings_help())
+        # the things the text is asked about. Its first line names the
+        # launcher, with its version
+        name, _, rest = usage.strip().partition(" - ")
+        said = f"{name} {__version__} - {rest}" if rest else usage.strip()
+        print(said + "\n\n" + settings_help())
         return 0
     env = os.environ
     host = detect_host(env)
