@@ -19,7 +19,9 @@ from ..files import expand_home
 from ..notice import warn
 from ..paths import nearest, resolved_within
 from ..settings import SESSION_DIRS, Host, Settings, variable
-from .hidden import MOST_HELD, NO_SECRETS, Hidden
+from .hidden import MOST_HELD, NO_SECRETS, Hidden, say_more_names
+from .history import PER_PROJECT_DIRS, PROMPT_HISTORY
+from .home import PROTECTED_CONFIG, WRITABLE_TREES
 from .remembered import WrittenDir
 from .withheld import Rule, Unresolved, Written, links_on_the_way, withheld
 
@@ -44,15 +46,50 @@ def writable_dirs(dirs: list[ExtraDir], host: Host) -> list[str]:
     return [host.project_dir, *(each.path for each in dirs if not each.read_only)]
 
 
+def claude_written(
+    settings: Settings,
+    host: Host,
+    dirs: list[ExtraDir],
+    written_before: Sequence[WrittenDir] = (),
+) -> list[WrittenDir]:
+    """What a session writes of the host's ~/.claude, each by its path
+    there and where it leads now (see WrittenDir): what is mounted of it
+    writable, the plugins and the transcripts (see home.py), the history
+    of every project with CLAUDE_AIRLOCK_SHARED_HISTORY (see history.py),
+    the configuration with CLAUDE_AIRLOCK_RW_CONFIG. Each to be taken as a
+    directory a session could write at an earlier launch is (see Written
+    of withheld.py), as what it wrote there at one is: a link it leaves
+    there is its doing, at this launch and the later ones. Not one that
+    withheld keeps back by what a session can write otherwise, the
+    directories it is given (dirs) and those of earlier launches
+    (written_before): that is mounted nowhere, and leads where a session
+    may have pointed it. The launch ends for it, with why, as it is
+    mounted, see HostMounts.claude_part."""
+    names = list(WRITABLE_TREES)
+    if settings.shared_history:
+        names += [*PER_PROJECT_DIRS, PROMPT_HISTORY]
+    if settings.rw_config:
+        names += PROTECTED_CONFIG
+    written = Written.of(writable_dirs(dirs, host), written_before)
+    but = (host.claude_dir,)
+    paths = (os.path.join(host.claude_dir, name) for name in names)
+    return [
+        WrittenDir.given(path)
+        for path in paths
+        if withheld(path, host, written, settings.shadow, but) is None
+    ]
+
+
 def refuse_withheld_dirs(
     dirs: list[ExtraDir], host: Host, written_before: Sequence[WrittenDir] = ()
 ) -> None:
     """Refuse a directory to mount that withheld keeps back: one that is
     never to be mounted, see _unsafe_dir, and one that is, or goes
     through, a link in the project, or in another directory a session can
-    write, or could at an earlier launch (written_before), and leads out
-    of there, see link_out. A session could have left the link for this,
-    to be given the next time what it points to, named from there or from
+    write, or could at an earlier launch (written_before, what it writes
+    of ~/.claude among them, see claude_written), and leads out of there,
+    see link_out. A session could have left the link for this, to be
+    given the next time what it points to, named from there or from
     anywhere else. One the user keeps such a link to is named by where it
     is. The project too, started from such a link: a session of the
     project it is in could have left it, for ~/.aws to be the next
@@ -203,7 +240,9 @@ def protected_dirs(
     whatever the path around it is said to be.
 
     And a directory mounted read-only, each place it is found in one
-    mounted writable, see _read_only_found."""
+    mounted writable, see _read_only_found. A file protected that has
+    more than one name is said, see say_more_names: under another, a
+    session writes it."""
     dirs = list(dirs)
     inside: list[str] = []
     for raw in settings.protect:
@@ -239,6 +278,7 @@ def protected_dirs(
         for mounted in found:
             if mounted not in roots and mounted not in inside:
                 inside.append(mounted)
+    say_more_names(inside, "read-only", "writes")
     return dirs, inside + _read_only_found(dirs, host, inside)
 
 

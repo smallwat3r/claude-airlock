@@ -63,7 +63,9 @@ class Placed:
     through HostMounts, each as it was when withheld was asked of it
     (seen, see Seen), with what is hidden or held in place below it as
     it was when that was found, and where each is mounted (mounted).
-    With what refuse_withheld_dirs asks of the directories again."""
+    With what refuse_withheld_dirs asks of the directories again, by what
+    a session writes of ~/.claude and could write at an earlier launch
+    (written_before, see claude_written of mounts.py)."""
 
     host: Host
     dirs: tuple[ExtraDir, ...]

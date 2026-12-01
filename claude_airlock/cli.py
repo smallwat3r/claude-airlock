@@ -56,6 +56,7 @@ from .sandbox.login import login_shared
 from .sandbox.mounts import (
     ExtraDir,
     add_extra_dir,
+    claude_written,
     configured_extra_dirs,
     extra_dir_args,
     mounted_dirs,
@@ -209,14 +210,18 @@ def _main(argv: list[str], usage: str = "") -> int:
     dirs = configured_extra_dirs(settings, host)
     for raw, read_only in added:
         add_extra_dir(dirs, raw, host, read_only)
-    refuse_withheld_dirs(dirs, host, remembered.written)
+    # What the session writes of ~/.claude, as what one wrote there at an
+    # earlier launch
+    claude = claude_written(settings, host, dirs, remembered.written)
+    written_before = [*remembered.written, *claude]
+    refuse_withheld_dirs(dirs, host, written_before)
     dirs, protected = protected_dirs(dirs, settings, host)
     written = writable_dirs(dirs, host)
     # Before the session starts, which could write what the next launch
     # reads
-    own.again(Written.of(written, remembered.written))
+    own.again(Written.of(written, written_before))
     # A link this session leaves in them is its doing at later launches
-    remember(host, written=written)
+    remember(host, written=[*written, *(each.path for each in claude)])
     plan = Plan(settings, host, image, action, dirs, protected, claude_args)
     return _chats(plan) if plan.is_chat else session(plan)
 
@@ -351,12 +356,16 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     remembered = Remembered.load(host)
     hidden = _hidden(plan, remembered)
     mounted = mounted_dirs(dirs, host)
+    # What it writes of ~/.claude, as what one wrote there at an earlier
+    # launch
+    claude = claude_written(settings, host, dirs, remembered.written)
+    written_before = [*remembered.written, *claude]
     # Every path of the host that is no directory the session is given
     # goes through this, and is looked at again before docker run, see
     # HostMounts. Resolved once, for every path of the host asked about.
     from_host = HostMounts(
         host,
-        Written.of(writable_dirs(dirs, host), remembered.written),
+        Written.of(writable_dirs(dirs, host), written_before),
         settings.shadow,
         roots=tuple(mounted),
         read_only=tuple(read_only_paths(dirs, settings, host, protected)),
@@ -392,7 +401,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         [*hidden.files, *(below.path for below in from_host.placed_under)],
         protected,
     )
-    placed = Placed.of(protected, host, dirs, hidden, remembered.written, from_host)
+    placed = Placed.of(protected, host, dirs, hidden, written_before, from_host)
     return RunArgs(args, placed, folding)
 
 

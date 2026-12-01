@@ -10,7 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..docker import Mount, covering, hiding, refuse_past_most
@@ -402,6 +402,7 @@ class _Found:
                 " see into them.",
             )
         files = [path for path in self.files if not _in_covered(path, covered)]
+        say_more_names(files, "hidden", "reads")
         return Hidden(
             files,
             covered,
@@ -409,6 +410,37 @@ class _Found:
             [path for path in self.again if not _in_covered(path, covered)],
             {path: link for path, link in self.linked.items() if link},
         )
+
+
+def say_more_names(paths: Iterable[str], kept: str, done: str) -> None:
+    """Say which of some files have more than one name (hard links), a
+    stat each: a mount holds a name, not a file, so what it keeps a
+    session from (kept, hidden or read-only) holds under that name alone,
+    and a session that is given another does there what it is kept from
+    (done, reads or writes). Where the others are cannot be told, in what
+    a session is given for all the launcher knows. Nothing when none has
+    more, nor of what is no plain file."""
+    more: dict[str, int] = {}
+    for path in dict.fromkeys(paths):
+        try:
+            about = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(about.st_mode) and about.st_nlink > 1:
+            more[path] = about.st_nlink
+    if not more:
+        return
+    one = len(more) == 1
+    warn(
+        f"{'this file is' if one else 'these files are'} {kept} in this session"
+        f" under the {'name' if one else 'names'} below alone,"
+        f" {'a file' if one else 'each a file'} of more than one name (a hard"
+        f" link): a session given another name of {'it' if one else 'one'}"
+        f" {done} it there",
+        *(f"  {path}, {names} names" for path, names in more.items()),
+        f"Copy {'it' if one else 'each'} and move the copy over it, for it to"
+        " have a name of its own.",
+    )
 
 
 def _covered_line(directory: str, found: str) -> str:

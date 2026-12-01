@@ -272,6 +272,32 @@ class HiddenTest(LauncherTest):
         for name in left:
             assert f"--volume=/dev/null:{self.project / name}:ro" in flags
 
+    def test_a_file_hidden_or_read_only_with_another_name_is_said(self):
+        # A mount holds a name, not a file: under another name of it, a
+        # hard link, a session reads what is hidden and writes what is
+        # read-only. Where the others are cannot be told.
+        env = self.project / ".env"
+        env.write_text("TOKEN=1\n")
+        os.link(env, self.project / "notes.txt")
+        rules = self.project / "rules.md"
+        rules.write_text("# Rules\n")
+        os.link(rules, self.project / "copy.md")
+        config = self.home / ".claude" / "settings.json"
+        os.link(config, self.project / "settings.json")
+        result = self.launch(CLAUDE_AIRLOCK_PROTECT=str(rules))
+        assert result.status == 0, result.stderr
+        assert f"--volume=/dev/null:{env}:ro" in result.flags
+        lines = result.stderr.splitlines()
+        hidden = "this file is hidden in this session under the name below alone"
+        written = "a session given another name of it writes it there"
+        said = [line.removeprefix("claude-airlock: ") for line in lines]
+        assert said[said.index(f"  {env}, 2 names") - 1].startswith(hidden)
+        for path in (rules, config):
+            assert said[said.index(f"  {path}, 2 names") - 1].endswith(written)
+        # Nothing of a file of one name
+        assert not [line for line in lines if "CLAUDE.md" in line]
+        assert len([line for line in lines if line.endswith(" names")]) == 3
+
     def test_a_file_of_secrets_below_a_name_that_is_not_utf8_ends_the_launch(self):
         # docker sends a mount to the daemon as JSON, where what is not
         # UTF-8 becomes another character: the .env would be hidden at a

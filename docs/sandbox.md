@@ -55,6 +55,15 @@ What a session is given and what it is kept from.
   such a link (`cd ~/code/app/docs`, where a session of `app` made
   `docs` a link to `~/.aws`) is refused. Start from the directory it
   leads to.
+- What a session writes of your `~/.claude` is such a directory too,
+  remembered as the others: `plugins`, `projects`, the history with
+  `CLAUDE_AIRLOCK_SHARED_HISTORY=1` and the configuration with
+  `CLAUDE_AIRLOCK_RW_CONFIG=1`. A link a session left in `plugins`, or in
+  `hooks` at a launch with `CLAUDE_AIRLOCK_RW_CONFIG=1`, that leads out
+  of it is refused as one in the project is, wherever the path is named
+  from: `~/.claude/skills` as your link into a plugin's skills has an
+  empty stand-in in its place then. A part that leads where it should
+  not is mounted nowhere, see below, and not remembered.
 - A path to mount whose way goes through a directory the launcher
   cannot look into is refused, with that directory named: the project,
   an extra directory, a path `CLAUDE_AIRLOCK_PROTECT` protects, and each
@@ -855,6 +864,14 @@ you use the sandbox. The narrower ones:
   Each directory is asked whether it folds by another case of a name in
   it, not by the system it is on, and is taken to fold when that cannot
   be told.
+- Nor does it cover the other names of a file that has more than one
+  (a hard link). Under another a session is given, it reads a file
+  hidden under the one, and writes a file read-only under the one,
+  wherever that other is, which cannot be told. So the launch names each
+  file it hides, protects with `CLAUDE_AIRLOCK_PROTECT` or mounts
+  read-only of the host (the configuration of `~/.claude`, the git
+  config) that has more than one name, with how many: copy it and move
+  the copy over it, for it to have a name of its own.
 - `~/.claude/plugins` stays writable, as Claude updates plugins itself,
   so a plugin's hook scripts are not protected the way `settings.json`
   is. A change to them is reported when the session ends, not prevented.

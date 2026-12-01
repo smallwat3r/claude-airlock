@@ -47,6 +47,7 @@ from .hidden import (
     Hidden,
     hidden_files_in,
     names_secrets,
+    say_more_names,
 )
 from .remembered import WrittenDir, hidden_in
 
@@ -783,7 +784,9 @@ class HostMounts:
         hidden is: a session that writes the path can swap one for a
         link, which docker follows from where the path is mounted, for
         the cover to go anywhere in the session, or remove it, for docker
-        to make it as root."""
+        to make it as root. A file mounted read-only that has more than
+        one name is said, see say_more_names: under another, a session
+        writes it."""
         try:
             seen = Seen.of(path, self.written)
         except Unresolved as unresolved:
@@ -797,6 +800,8 @@ class HostMounts:
         if "ro" not in options.split(","):
             options = self._read_only_wins(path, options)
         writable = "ro" not in options.split(",")
+        if not writable:
+            say_more_names([path], "read-only", "writes")
         self.args.append(bind(path, target, Origin.HOST, options))
         self.args += self._hide(path, target, hidden, writable=writable)
         self.placed_under += [

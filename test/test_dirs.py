@@ -1644,6 +1644,68 @@ class AcrossLaunchesTest(LauncherTest):
         result = self.launch("--add-dir", str(other), "--add-dir", str(docs))
         assert result.status == 0, result.stderr
 
+    def test_a_link_left_in_what_a_session_writes_of_claude_is_its_doing(self):
+        # The plugins, and with CLAUDE_AIRLOCK_RW_CONFIG the configuration,
+        # are the host's, written by every session: a link one leaves
+        # there is as much its doing as one in the project
+        claude = self.home / ".claude"
+        market = claude / "plugins" / "market"
+        market.mkdir(parents=True)
+        (market / "kit").symlink_to(self.outside)
+        kit = self.home / "kit"
+        kit.symlink_to(market / "kit")
+        out = f"it is, or goes through, a link out of {claude / 'plugins'}"
+        self.assert_refused(self.launch("--add-dir", str(kit)), out)
+        # The user's skills are a plugin's, which a session pointed out
+        (market / "skills").symlink_to(self.outside)
+        (claude / "skills").rmdir()
+        (claude / "skills").symlink_to(market / "skills")
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        assert f"{claude / 'skills'} is not mounted" in result.stderr
+        assert out in result.stderr
+        assert not [f for f in result.flags if f.startswith(f"--volume={claude}/skil")]
+        (claude / "skills").unlink()
+        (claude / "skills").mkdir()
+        # Written at one launch, the link left in hooks is the doing of a
+        # session at the next, which does not write them
+        launched = self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1")
+        assert launched.status == 0, launched.stderr
+        (claude / "hooks" / "kit").symlink_to(self.outside)
+        (self.home / "hooks-kit").symlink_to(claude / "hooks" / "kit")
+        out = f"it is, or goes through, a link out of {claude / 'hooks'}"
+        self.assert_refused(self.launch("--add-dir", "~/hooks-kit"), out)
+        # Each kept as written, with where it led
+        kept = remembered.Remembered.load(self.host).written
+        led = {each.path: each.led for each in kept}
+        for name in ("plugins", "projects", "hooks", "settings.json"):
+            assert led[str(claude / name)] == str(claude / name), name
+
+    def test_a_part_a_session_pointed_elsewhere_is_not_kept_as_written(self):
+        # The plugins kept in a repository of dotfiles, which a session
+        # pointed at the home: refused for that, and not remembered as
+        # leading there, for every later launch to take the home for a
+        # session's
+        claude = self.home / ".claude"
+        dotfiles = self.home / "dotfiles"
+        (dotfiles / "plugins").mkdir(parents=True)
+        (claude / "plugins").symlink_to(dotfiles / "plugins")
+        assert self.launch("--add-dir", str(dotfiles)).status == 0
+        (dotfiles / "plugins").rmdir()
+        (dotfiles / "plugins").symlink_to(self.home)
+        self.assert_refused(
+            self.launch(),
+            f"refusing to mount {claude / 'plugins'}: it is, or goes through, a"
+            f" link out of {dotfiles}",
+        )
+        led = [each.led for each in remembered.Remembered.load(self.host).written]
+        assert str(self.home) not in led
+        # Put back, the next launch goes ahead
+        (dotfiles / "plugins").unlink()
+        (dotfiles / "plugins").mkdir()
+        result = self.launch()
+        assert result.status == 0, result.stderr
+
     def remembered_made_a_link(self) -> tuple[Path, Path]:
         """A monorepo and a directory in it, both written at earlier
         launches, where a session of the monorepo made the directory a
