@@ -106,6 +106,15 @@ class TmuxTest(LauncherTest):
         server.listen(8)
         return server
 
+    def gone(self, name: str) -> None:
+        """The socket a server that is gone leaves: there, with nothing
+        listening at it. A file that is no socket would not do, macOS
+        refuses to connect to one with ENOTSOCK, which is taken for a
+        server that cannot be told."""
+        self.sockets.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(str(self.sockets / name))
+
     def runs(self) -> list[list[str]]:
         return [call for call in self.calls() if call[0] == "run"]
 
@@ -156,8 +165,7 @@ class RunInTmuxTest(TmuxTest):
 
     def test_a_name_a_server_answers_at_is_passed_over(self):
         self.listening("proj")
-        # One nothing answers at is a server that is gone
-        (self.sockets / "proj-2").touch()
+        self.gone("proj-2")
         self.at_a_terminal()
         (call,) = self.tmux_calls()
         assert call["args"][:2] == ["-S", str(self.sockets / "proj-2")]
