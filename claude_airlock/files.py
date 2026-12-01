@@ -701,7 +701,12 @@ class LineTail:
     of how each look went: readable, behind, taken.
 
     Without held, what it holds is bounded by longest alone: for one
-    tail of its own, of a file no more of which is followed."""
+    tail of its own, of a file no more of which is followed.
+
+    With top, one of the user's own directories the file is below, it is
+    opened from there through no link on the way (see plain_below): a
+    session can put a link in the place of a directory of the path once
+    it is listed, to have another file of that name read for it."""
 
     def __init__(
         self,
@@ -712,8 +717,10 @@ class LineTail:
         file: tuple[int, int] | None = None,
         *,
         held: Held | None = None,
+        top: str | Path | None = None,
     ) -> None:
         self._path = path
+        self._top = top
         self._longest = longest
         self._anew = anew
         self._held = held
@@ -772,12 +779,13 @@ class LineTail:
         self._hold(0)
         return said
 
-    def moved(self, path: str | Path) -> None:
-        """Read it on at another path, from where it was read to: the same
-        file moved there. Whether it is the same one is told as ever, by
-        which file it is and what it holds where it was read last, see
-        _written_anew."""
+    def moved(self, path: str | Path, top: str | Path | None = None) -> None:
+        """Read it on at another path, below top as for __init__, from
+        where it was read to: the same file moved there. Whether it is the
+        same one is told as ever, by which file it is and what it holds
+        where it was read last, see _written_anew."""
         self._path = path
+        self._top = top
 
     def new_lines(self, most: int | None) -> Iterator[bytes | None]:
         """The lines completed since the last look, each without its end,
@@ -790,7 +798,11 @@ class LineTail:
         cannot be read."""
         self.taken = 0
         self.behind = False
-        file = open_plain(self._path)
+        if self._top is None:
+            file = open_plain(self._path)
+        else:
+            below = plain_below(self._top, self._path)
+            file = None if isinstance(below, Unopened) else below
         self.readable = file is not None
         if file is None:
             return

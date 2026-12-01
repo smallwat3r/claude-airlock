@@ -180,6 +180,25 @@ class FilesTest(LauncherTest):
                 b"third\n",
             ]
 
+    def test_a_tail_below_a_directory_of_its_own_follows_no_link_there(self):
+        # A link left in the place of the project's directory once it was
+        # listed would have another file of that name read for it
+        top = self.work / "projects"
+        own, other = top / "own", top / "other"
+        for directory in (own, other):
+            directory.mkdir(parents=True)
+        (own / "s.jsonl").write_text("mine\n")
+        (other / "s.jsonl").write_text("theirs\nand more\n")
+        tail = files.LineTail(own / "s.jsonl", 100, lambda size: 0, top=top)
+        assert list(tail.new_lines(None)) == [b"mine"]
+        own.rename(top / "aside")
+        own.symlink_to(other.name)
+        assert list(tail.new_lines(None)) == []
+        assert not tail.readable
+        # Without a directory of its own, as before: by its path
+        bare = files.LineTail(own / "s.jsonl", 100, lambda size: 0)
+        assert list(bare.new_lines(None)) == [b"theirs", b"and more"]
+
     def test_a_record_given_anothers_place_is_not_the_one_locked(self):
         record = self.work / "record.jsonl"
         record.write_text("0\n")

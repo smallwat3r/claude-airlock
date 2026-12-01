@@ -28,6 +28,7 @@ from ..files import (
     line_entry,
     replaced,
 )
+from ..projects import projects_dir_of
 from ..recording.answers import OVER, Answer
 from ..recording.capture import (
     PARTS,
@@ -225,7 +226,15 @@ class TranscriptTail:
         # Its lines from offset on, of the file it was when that was
         # taken, with file, else of the one first opened. And whether it
         # was found written anew since that was said, see newly_rewritten
-        self._lines = LineTail(path, LIVE_LINE, self._anew, offset, file, held=held)
+        self._lines = LineTail(
+            path,
+            LIVE_LINE,
+            self._anew,
+            offset,
+            file,
+            held=held,
+            top=projects_dir_of(path),
+        )
         self._rewritten = False
         # When a look last took in some of it, or it began to be followed
         self._grown = time.monotonic()
@@ -305,7 +314,7 @@ class TranscriptTail:
         worktree of the project and back. Another file found there is read
         as one written anew, as ever, see newly_rewritten."""
         self.path = path
-        self._lines.moved(path)
+        self._lines.moved(path, projects_dir_of(path))
 
     def let_go(self) -> None:
         """It is no longer followed: what it holds of a line whose end has

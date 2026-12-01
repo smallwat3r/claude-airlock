@@ -182,6 +182,19 @@ def subagent_session(path: Path) -> Path | None:
     return None
 
 
+def projects_dir_of(path: Path) -> Path | None:
+    """The directory of projects a transcript listed_transcripts gives is
+    in, by where it is below it (PROJECT/SESSION.jsonl, or a subagent's,
+    see subagent_session): what it is opened from to be read, never
+    through a link from there on, see opened_below of files.py. A session
+    can leave a link in the place of a directory of it once it is listed,
+    which would have another transcript of that name read for it, of
+    another project or none at all (~/.claude/history.jsonl). None for a
+    file elsewhere."""
+    above = (subagent_session(path) or path).parent.parent
+    return above if above.name == PROJECTS_DIR else None
+
+
 def worktree_of(name: str, own: str) -> bool:
     """Whether a directory of projects is that of a worktree of a project
     whose own directory has the name own, see WORKTREE_MARK."""

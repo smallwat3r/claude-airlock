@@ -20,14 +20,16 @@ from ..budget import Budget
 from ..errors import Fatal
 from ..events import Who, clean, flat
 from ..files import (
+    Unopened,
     Unreadable,
     bounded_lines,
     file_id,
     held_object,
     line_read,
-    open_plain,
+    plain_below,
+    plain_or_why,
 )
-from ..projects import listed_transcripts, transcript_dirs
+from ..projects import listed_transcripts, projects_dir_of, transcript_dirs
 from ..recording.recorder import (
     Compared,
     compare,
@@ -209,12 +211,22 @@ def read_transcript(path: Path, most: int | None = None) -> TranscriptRead:
     and no word of the rest, for what only asks how it starts. Of one
     of the transcripts of a whole, a trace or what is said as a session
     ends, see Reading: what bounds one does not bound them all."""
-    file = open_plain(path)
+    file = _opened(path)
     if file is None:
         return TranscriptRead([], True)
     with file:
         read, _ = _entries_in(file, most)
     return read
+
+
+def _opened(path: Path) -> BinaryIO | None:
+    """A transcript opened to be read, none for one that cannot be: by
+    each directory from the directory of projects it was listed in on,
+    never through a link (see projects_dir_of), one elsewhere as
+    open_plain opens it."""
+    top = projects_dir_of(path)
+    opened = plain_or_why(path) if top is None else plain_below(top, path)
+    return None if isinstance(opened, Unopened) else opened
 
 
 def read_entries(path: Path, most: int | None = None) -> list[dict]:
@@ -342,7 +354,7 @@ class Reading:
         without), within the budget. No entries of a name of a file read
         already, which are told under the name it was read by (see
         again), and that is all there is of it."""
-        file = open_plain(path)
+        file = _opened(path)
         if file is None:
             return Taken([], True)
         with file:

@@ -1250,15 +1250,81 @@ class RecorderTest(LauncherTest):
         assert projects.subagents_unread(self.transcript) == projects.Unread(0, 0, 1)
         assert not projects.Unread()
 
+    def another_project(self) -> Path:
+        """The directory of another project's transcripts, with a session
+        of the same id as the project's own, and a subagent of it: what a
+        link a session leaves would have the launcher take for its own."""
+        theirs = self.transcripts.with_name("-home-sandbox-work-secret")
+        flows = theirs / "0a" / "subagents" / "workflows"
+        flows.mkdir(parents=True)
+        secret = [*prompts_at(self.now), *call(7, self.now, "echo hunter2")]
+        for file in (theirs / "0a.jsonl", flows / "agent-a1.jsonl"):
+            file.write_text("".join(json.dumps(e) + "\n" for e in secret))
+        return theirs
+
+    def copied_bytes(self) -> bytes:
+        """All the launcher holds in its copies of transcripts."""
+        top = Path(self.host.state.transcript_copies_dir)
+        return b"".join(
+            path.read_bytes() for path in sorted(top.rglob("*")) if path.is_file()
+        )
+
+    def test_a_link_to_another_project_s_transcripts_is_not_followed(self):
+        theirs = self.another_project()
+        copier = recorder.Copier(self.host, time.time() - 60)
+        copier.look()
+        # The project's directory aside, a link to the other's in its place,
+        # as a session can leave in ~/.claude/projects, which it can write
+        self.transcripts.rename(self.work / "aside")
+        self.transcripts.symlink_to(theirs.name)
+        copier.look(whole=True)
+        assert b"hunter2" not in self.copied_bytes()
+        assert copier.unlisted == {self.transcripts: files.Unopened.LINK}
+        assert projects.session_transcripts(self.host) == []
+        traced = self.launch("--trace")
+        assert "hunter2" not in traced.stdout + traced.stderr
+        assert (
+            "# transcript  CANNOT BE READ, a link in its place: the 5 lines the"
+            " launcher copied are shown as REMOVED" in traced.stdout
+        )
+
+    def test_a_link_left_while_the_subagents_are_walked_is_not_followed(self):
+        theirs = self.another_project()
+        flows = self.transcripts / "0a" / "subagents" / "workflows"
+        flows.mkdir(parents=True)
+        entries = projects._entries
+
+        def swapping(top: Path, directory: Path, give_back: bool):
+            # Once the directory of the session's subagents is listed, its
+            # workflows are put aside and a link to the other project's
+            # left in their place, before the walk goes into them
+            found = entries(top, directory, give_back)
+            if directory == flows.parent and not flows.is_symlink():
+                flows.rename(self.work / "workflows")
+                flows.symlink_to(theirs / "0a" / "subagents" / "workflows")
+            return found
+
+        with unittest.mock.patch.object(projects, "_entries", swapping):
+            walked = projects._subagents_walked(self.transcript)
+        assert walked.files == []
+        assert walked.unlisted == {flows: files.Unopened.LINK}
+        assert walked.unread == projects.Unread(0, 0, 1)
+        recorder.Copier(self.host, time.time() - 60).look(whole=True)
+        assert b"hunter2" not in self.copied_bytes()
+
 
 class ClaudeCodeTreeTest(LauncherTest):
     """The transcripts of a session laid out as Claude Code 2.1.326 lays
     them out, taken from its source bundled in its binary and held
     against the trees in ~/.claude/projects where it ran:
 
-    - PROJECT is the project directory as the session knows it, every
-      character but letters and digits dashed (the function that names a
-      project's directory), here as a sandboxed session knows it.
+    - PROJECT is the project directory as the session knows it, here as a
+      sandboxed session knows it, each UTF-16 unit but ASCII letters and
+      digits dashed, and a name of more than 200 characters cut to 200,
+      with a dash and the Java string hash of the path in base 36 after
+      it (tH, the function that names a project's directory, and k and
+      IQ, which it calls). The names below are those its own functions,
+      taken out of the binary and run under node, give.
     - PROJECT/SESSION.jsonl, the session's transcript (sessionFilePath).
     - PROJECT/SESSION/subagents/agent-ID.jsonl, a subagent's, with
       agent-ID.meta.json next to it, and PROJECT/SESSION/tool-results/,
