@@ -156,10 +156,15 @@ def lock_file(path: str, *, shared: bool = False) -> int:
 
 
 @contextmanager
-def locked(path: str) -> Iterator[None]:
+def locked(path: str, waiting: Callable[[], None] | None = None) -> Iterator[None]:
     """Hold the lock of lock_file on a file, alone, for as long as the
-    block lasts."""
-    lock = lock_file(path)
+    block lasts. waiting is called first when another holds it, for the
+    launcher to say why it waits."""
+    lock = try_lock_file(path) if waiting else None
+    if lock is None:
+        if waiting:
+            waiting()
+        lock = lock_file(path)
     try:
         yield
     finally:

@@ -32,7 +32,7 @@ import json
 import math
 import os
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -351,10 +351,13 @@ class State:
         return private_dir(self.top)
 
     @contextmanager
-    def locked(self, lock: Lock) -> Iterator[None]:
+    def locked(
+        self, lock: Lock, waiting: Callable[[], None] | None = None
+    ) -> Iterator[None]:
         """Hold a Lock, once whoever holds it lets go, for as long as the
-        block lasts."""
-        with locked(os.path.join(self.made(), lock.value)):
+        block lasts. waiting is called first when another holds it, for
+        the launcher to say why it waits."""
+        with locked(os.path.join(self.made(), lock.value), waiting):
             yield
 
     def _of_project(self, name: str, kept: Kept) -> Lines:

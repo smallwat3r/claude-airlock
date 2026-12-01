@@ -11,6 +11,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest.mock
 from datetime import UTC, datetime
@@ -42,7 +43,7 @@ from packets import (
     udp,
 )
 
-from claude_airlock import launcher, settings, state
+from claude_airlock import cli, launcher, settings, state
 from claude_airlock.reader import NotThis
 from claude_airlock.recording import (
     address,
@@ -2470,6 +2471,59 @@ class CaptureSessionTest(LauncherTest):
             capture_module.CaptureSidecar.collect_left_behind(self.host)
         (session,) = records.read_traced_sessions(self.host)
         assert (session.name, session.end) == ("claude-old", ended)
+
+    def test_two_launchers_started_together_collect_a_sidecar_once(self):
+        # N4: both find the sidecar of a session that ended without its
+        # launcher, as sessions restored after a killed editor do
+        about = {"project": str(self.project), "start": 5, "pid": 2**22 - 7}
+        removed: list[str] = []
+        docker_ok = sidecar.docker_ok
+        listed = capture_module.CaptureSidecar.listed.__func__
+
+        def slow(*args: str) -> bool:
+            if args[0] == "stop":
+                time.sleep(0.3)
+            if args[0] == "rm":
+                removed.append(args[-1])
+            return docker_ok(*args)
+
+        def still_there(
+            cls: type[capture_module.CaptureSidecar], ended_too: bool = False
+        ) -> list[capture_module.CaptureSidecar]:
+            # As docker lists them: not one that was removed
+            found = listed(cls, ended_too) or []
+            return [one for one in found if one.name not in removed]
+
+        environment = {
+            "FAKE_PS": f"claude-old.capture\t{json.dumps(about)}",
+            "FAKE_CAPTURE": str(self.capture_file),
+        }
+        both = [
+            threading.Thread(target=cli.collect_all_left_behind, args=(self.host,))
+            for _ in range(2)
+        ]
+        with (
+            unittest.mock.patch.dict(os.environ, environment),
+            unittest.mock.patch.object(sidecar, "docker_ok", slow),
+            unittest.mock.patch.object(
+                capture_module.CaptureSidecar, "listed", classmethod(still_there)
+            ),
+            unittest.mock.patch.object(cli, "warn") as warned,
+        ):
+            for each in both:
+                each.start()
+            for each in both:
+                each.join(30)
+        (session,) = records.read_traced_sessions(self.host)
+        assert session.name == "claude-old"
+        assert removed == ["claude-old.capture"]
+        (said,) = warned.call_args_list
+        assert "waiting for another launcher to collect" in said.args[0]
+        captures = self.state / "captures"
+        assert [file.name for file in captures.glob("*.pcap")] == [
+            "claude-old.capture-5.pcap"
+        ]
+        assert not list(captures.glob(f"*{sidecar.COPYING}"))
 
     def test_only_the_latest_sessions_stay_in_the_record(self):
         host = settings.detect_host({"HOME": str(self.home)})

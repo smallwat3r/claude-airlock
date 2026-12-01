@@ -43,6 +43,9 @@ KILLED = 128 + signal.SIGKILL
 # What is said of a sidecar docker could not be asked about before it was
 # stopped: whether it ran until then is not known
 NOT_ASKED = "docker could not be asked how it ended"
+# What the copy of a sidecar's file is named with until it is whole, after
+# its name, see Sidecar.copy_out: no reader looks for it
+COPYING = ".copying"
 
 
 @dataclass(frozen=True)
@@ -286,15 +289,19 @@ class Sidecar:
 
     def copy_out(self, directory: str) -> Path | None:
         """Copy the sidecar's file into a directory of the launcher's
-        records, named after the sidecar and its start. None when there
-        was nothing to copy, with nothing left of a copy that failed part
-        way. Raises OSError when the directory cannot be made."""
+        records, named after the sidecar and its start. Under another
+        name first (COPYING), then given its own: a copy that fails part
+        way is never one that was made, and removing what is left of it
+        removes nothing else. None when there was nothing to copy.
+        Raises OSError when the directory cannot be made."""
         target = Path(
             private_dir(directory), f"{self.name}-{int(self.start)}.{self.EXTENSION}"
         )
-        if docker_ok("cp", f"{self.name}:{self.FILE}", str(target)):
+        copying = target.with_name(target.name + COPYING)
+        if docker_ok("cp", f"{self.name}:{self.FILE}", str(copying)):
+            copying.replace(target)
             return target
-        target.unlink(missing_ok=True)
+        copying.unlink(missing_ok=True)
         return None
 
     def last_wrote(self, copied: Path) -> float:

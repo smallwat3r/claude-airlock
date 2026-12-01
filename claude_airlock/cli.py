@@ -100,6 +100,7 @@ from .settings import (
     load_settings,
     settings_help,
 )
+from .state import Lock
 
 
 class ParsedArgs(NamedTuple):
@@ -416,10 +417,22 @@ def _command_args(plan: Plan) -> list[str]:
 
 
 def collect_all_left_behind(host: Host) -> None:
-    """What sessions that ended without their launcher left behind."""
-    CaptureSidecar.collect_left_behind(host)
-    Watcher.collect_left_behind(host)
-    collect_left_behind(host)
+    """What sessions that ended without their launcher left behind. One
+    launcher at a time, under Lock.LEFT_BEHIND: two started together
+    (sessions restored after a killed editor) would each stop, copy and
+    note the same sidecar, and a trace show every connection twice, or
+    one remove what the other copies. The second finds nothing left."""
+
+    def waiting() -> None:
+        warn(
+            "waiting for another launcher to collect what sessions that ended"
+            " without their launcher left behind"
+        )
+
+    with host.state.locked(Lock.LEFT_BEHIND, waiting):
+        CaptureSidecar.collect_left_behind(host)
+        Watcher.collect_left_behind(host)
+        collect_left_behind(host)
 
 
 class Ran(NamedTuple):
