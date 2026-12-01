@@ -47,8 +47,10 @@ from ..report.layout import (
     BOLD,
     DIM,
     GREEN,
+    PLAIN,
     RED,
     YELLOW,
+    Style,
     columns_at_most,
     painted,
     together,
@@ -130,7 +132,7 @@ class Part:
     the name of a sandbox in its brackets, is cut to no less than so
     many columns (least), none for not at all."""
 
-    style: str
+    style: Style
     text: str
     terse: str = ""
     rank: Rank | None = None
@@ -281,7 +283,7 @@ def _home_relative(path: str, home: str) -> str:
     return "~" + path[len(home) :] if is_under(path, home) else path
 
 
-def _used_style(percent: float) -> str:
+def _used_style(percent: float) -> Style:
     """How much of a limit or of the context is used, as its colour."""
     if percent >= ALARM_AT:
         return RED
@@ -374,9 +376,9 @@ def named_group(session: Session, running: Running = NOTHING) -> Group:
     if _mode_shown(session):
         named.append(Part(BOLD, f"mode:{session.mode}"))
     if running.agents:
-        named.append(Part("", f"agents:{len(running.agents)}"))
+        named.append(Part(PLAIN, f"agents:{len(running.agents)}"))
     if running.others:
-        named.append(Part("", f"tasks:{running.others}"))
+        named.append(Part(PLAIN, f"tasks:{running.others}"))
     return named
 
 

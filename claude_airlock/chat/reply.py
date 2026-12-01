@@ -37,7 +37,16 @@ from typing import NamedTuple
 
 from ..events import Event, Kind, Who, clean
 from ..report.entries import content_blocks
-from ..report.layout import BLANK, BOLD, GREEN, Shown, Styled, painted
+from ..report.layout import (
+    BLANK,
+    BOLD,
+    GREEN,
+    Shown,
+    Style,
+    Styled,
+    painted,
+    together,
+)
 from .page import Page
 from .plain import Window
 
@@ -229,13 +238,13 @@ def _styled(lines: list[str]) -> list[Styled]:
     """The lines one marked line was wrapped to, in the styles of their
     spans. A span that is open at the end of a line goes on in the next."""
     styled = []
-    styles: list[str] = []
+    styles: list[Style] = []
     for line in lines:
         parts = []
         for part in _MARKS.split(line):
             style = _STYLE_OF.get(part)
             if style is None:
-                parts.append(painted(";".join(styles), part))
+                parts.append(painted(together(*styles), part))
             elif style in styles:
                 styles.remove(style)
             else:

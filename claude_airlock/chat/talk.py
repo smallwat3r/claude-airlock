@@ -40,6 +40,7 @@ from ..report.layout import (
     BRIGHT_CYAN,
     BRIGHT_MAGENTA,
     ITALIC,
+    PLAIN,
     STYLES,
     Layout,
     together,
@@ -694,7 +695,7 @@ def chat(
     With hosts, the user is asked about those the egress filter does not
     allow, see hosts.py. on_started is told once docker was started."""
     # What is said is dimmed in a trace, where it was read before. Not here.
-    styles = {**STYLES, Kind.REPLY: "", Kind.COMMAND: ""}
+    styles = {**STYLES, Kind.REPLY: PLAIN, Kind.COMMAND: PLAIN}
     layout = dataclasses.replace(
         Layout.for_output(os.environ),
         styles=styles,
@@ -704,7 +705,7 @@ def chat(
     # The lines typed, kept for the next chat of the project
     history = host.state.line_mode_history
     private_dir(os.path.dirname(history))
-    sent = SENT_STYLE if layout.colour else ""
+    sent = SENT_STYLE if layout.colour else PLAIN
     console = Console(host.project_dir, history, sent)
 
     def connect(on_end: Callable[[], None], page: Page) -> Agent:

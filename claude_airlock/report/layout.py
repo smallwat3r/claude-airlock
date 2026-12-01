@@ -40,21 +40,26 @@ from .planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
 WHAT_WIDTH = 10
-# What a text on a terminal is styled with, each the parameter of an SGR
-# escape. A style is one of them or several, see together, and none is "".
-# The one place they are named, whatever writes in colour takes them here.
-BOLD = "1"
-DIM = "2"
-ITALIC = "3"
-RED = "31"
-GREEN = "32"
-YELLOW = "33"
-BLUE = "34"
-MAGENTA = "35"
-CYAN = "36"
-BRIGHT_GREEN = "92"
-BRIGHT_MAGENTA = "95"
-BRIGHT_CYAN = "96"
+# What a text on a terminal is styled with, the parameters of an SGR
+# escape: one of those below or several, see together. Its own type, so
+# that a text given where a style is asked for, or the other way round,
+# fails the type check, the two being strings alike.
+Style = NewType("Style", str)
+# The style of a text as it is, with no escape
+PLAIN = Style("")
+# The one place they are named, whatever writes in colour takes them here
+BOLD = Style("1")
+DIM = Style("2")
+ITALIC = Style("3")
+RED = Style("31")
+GREEN = Style("32")
+YELLOW = Style("33")
+BLUE = Style("34")
+MAGENTA = Style("35")
+CYAN = Style("36")
+BRIGHT_GREEN = Style("92")
+BRIGHT_MAGENTA = Style("95")
+BRIGHT_CYAN = Style("96")
 # What a header line starts with, which is no event
 HEADER_START = "# "
 # A line laid out to be written, see what the module says of itself
@@ -193,9 +198,9 @@ def terminal_width() -> int | None:
     return max(NARROWEST, terminal_size().columns - 1)
 
 
-def together(*styles: str) -> str:
+def together(*styles: Style) -> Style:
     """Several styles as one, those that are none left out."""
-    return ";".join(filter(None, styles))
+    return Style(";".join(filter(None, styles)))
 
 
 ALERT = together(BOLD, RED)
@@ -204,7 +209,7 @@ ALERT = together(BOLD, RED)
 # its user saw anyway, and the lines about the trace itself are dimmed,
 # the other tools are left as they are.
 KINDS = frozenset(kind.value for kind in Kind)
-STYLES = {
+STYLES: Mapping[str, Style] = {
     Kind.PROMPT: DIM,
     Kind.REPLY: DIM,
     Kind.COMMAND: DIM,
@@ -327,7 +332,7 @@ def prefixed(start: str, texts: list[str]) -> list[str]:
     ]
 
 
-def _header_lines(texts: list[str], style: str = "") -> list[Shown]:
+def _header_lines(texts: list[str], style: Style = PLAIN) -> list[Shown]:
     """Texts of the launcher's own as header lines, in a style when
     given one. Each is one line and is cleaned here, whatever was done
     to it before: a text of the launcher's is as a rule said about
@@ -348,7 +353,7 @@ def _use_colour(env: Mapping[str, str]) -> bool:
     return bool(env.get("FORCE_COLOR")) or sys.stdout.isatty()
 
 
-def painted(style: str, text: str) -> str:
+def painted(style: Style, text: str) -> str:
     """Text in a style, as it is without one. What is painted has been
     through clean, it holds no escape of its own to end the style early."""
     return f"\x1b[{style}m{text}\x1b[0m" if style and text else text
@@ -381,13 +386,13 @@ class Layout:
     colour: bool = False
     compact: bool = False
     # The style of each kind of event, when in colour
-    styles: Mapping[str, str] = dataclasses.field(default_factory=lambda: STYLES)
+    styles: Mapping[str, Style] = dataclasses.field(default_factory=lambda: STYLES)
     # The style of who and what of each kind of event, when in colour,
     # over that of the event
-    heads: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    heads: Mapping[str, Style] = dataclasses.field(default_factory=dict)
     # The style of the details under each of these labels (why: Build),
     # when in colour, over that of the event, with the label bold
-    labels: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    labels: Mapping[str, Style] = dataclasses.field(default_factory=dict)
     # How many columns a row may take where the output goes, asked each
     # time: a terminal can be made wider or narrower meanwhile
     width: Callable[[], int | None] = _no_width
@@ -407,10 +412,10 @@ class Layout:
         when = "time    " if self.compact else "time               "
         return f"{when}  {'who':<7}  {'what':<{WHAT_WIDTH}}  details"
 
-    def header(self, header: list[str], style: str = DIM) -> list[Shown]:
+    def header(self, header: list[str], style: Style = DIM) -> list[Shown]:
         """Lines about what is shown itself, dimmed in colour unless
         they are to stand out in a style of their own."""
-        return _header_lines(header, style if self.colour else "")
+        return _header_lines(header, style if self.colour else PLAIN)
 
     def events(self, events: Iterable[Event]) -> list[Shown]:
         """The lines of events that follow each other, see folded."""
@@ -428,8 +433,8 @@ class Layout:
                 lines += self.header([labelled("day", day)])
         about = f"{event.who.value:<7}  {shown_what(event.what):<{WHAT_WIDTH}}  "
         styled = _styled_as(event)
-        style = self.styles.get(styled, "")
-        head = self.heads.get(styled, "")
+        style = self.styles.get(styled, PLAIN)
+        head = self.heads.get(styled, PLAIN)
         # Each line with the detail it is of, a detail can hold several,
         # the first after what the event is tied to others by
         texts = [
@@ -457,7 +462,8 @@ class Layout:
             if alerting(event, index):
                 rest = painted(ALERT, rest)
             else:
-                rest = self._painted(style, head if about.strip() else "", rest, about)
+                headed = head if about.strip() else PLAIN
+                rest = self._painted(style, headed, rest, about)
             when = painted(DIM, clock) if clock.strip() else clock
             lines.append(Shown(f"{when}  {rest}"))
         return lines
@@ -470,7 +476,7 @@ class Layout:
         width = self.width() if self.compact else None
         return [text] if width is None else rows(text, width - indent)
 
-    def _painted(self, style: str, head: str, rest: str, about: str) -> str:
+    def _painted(self, style: Style, head: Style, rest: str, about: str) -> str:
         """A line that is not an alert in colour: who and what in the
         style of their head if they have one, and a detail under a label
         that has a style of its own with its label bold."""
@@ -487,7 +493,7 @@ class Layout:
         return start + painted(style, said)
 
 
-def _headed(style: str, about: str) -> str:
+def _headed(style: Style, about: str) -> str:
     """Who and what in a style, the columns after them left as they are."""
     name = about.rstrip()
     return painted(style, name) + about[len(name) :]

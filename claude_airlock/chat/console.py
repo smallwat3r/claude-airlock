@@ -64,7 +64,7 @@ from typing import Concatenate, TextIO
 
 from ..events import clean
 from ..notice import said
-from ..report.layout import Shown, painted, terminal_size
+from ..report.layout import PLAIN, Shown, Style, painted, terminal_size
 from .libraries import Library, this_library
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
 
@@ -235,7 +235,7 @@ class Console:
         self,
         root: str,
         history: str | None = None,
-        sent: str = "",
+        sent: Style = PLAIN,
         out: TextIO | None = None,
         columns: Callable[[], int] | None = None,
     ):

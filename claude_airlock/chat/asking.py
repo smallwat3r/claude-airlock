@@ -43,10 +43,12 @@ from ..report.layout import (
     BOLD,
     CYAN,
     GREEN,
+    PLAIN,
     RED,
     WHAT_WIDTH,
     YELLOW,
     Shown,
+    Style,
     together,
 )
 from ..report.outcomes import FILE_TOOLS, outside_flag
@@ -594,7 +596,7 @@ class Asker:
         return not self._gone() and not self._withdrawn() and attended
 
     def ask(
-        self, prompt: str, style: str = "", typed_since: bool = False
+        self, prompt: str, style: Style = PLAIN, typed_since: bool = False
     ) -> str | None:
         """Put a question to the user and wait for what they say, none
         for no answer. In a style where there is colour, for a question
@@ -614,11 +616,11 @@ class Asker:
                 self._page.note("chat", NOT_SINCE)
         return self._put(prompt, style)
 
-    def _put(self, prompt: str, style: str) -> str | None:
+    def _put(self, prompt: str, style: Style) -> str | None:
         """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
             return None
-        shown = as_prompt(prompt, style if self._page.layout.colour else "")
+        shown = as_prompt(prompt, style if self._page.layout.colour else PLAIN)
         question = Question(stale=self._console.typed())
         earlier = False
         with self._putting:
@@ -690,7 +692,7 @@ class Asker:
         # diff, a line that is taken out for one that is put in
         diffed, plain = (details, rest) if tool == "Edit" else ([], details + rest)
         diff = self._page.said(
-            diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], "")
+            diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], PLAIN)
         )
         said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
         return self._shown(name, label, "the call whole:", said)

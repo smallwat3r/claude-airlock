@@ -9,7 +9,7 @@ import unicodedata
 from typing import NewType
 
 from ..events import clean, flat
-from ..report.layout import MAYBE_WIDE, SGR, TAB_COLUMNS, painted, rows
+from ..report.layout import MAYBE_WIDE, PLAIN, SGR, TAB_COLUMNS, Style, painted, rows
 
 # The control characters readline shows as a caret and a letter, ^[ for
 # an escape, and that a terminal would act on as they are
@@ -100,7 +100,7 @@ def first_row(line: str, columns: int) -> str:
 Prompt = NewType("Prompt", str)
 
 
-def as_prompt(text: str, style: str = "") -> Prompt:
+def as_prompt(text: str, style: Style = PLAIN) -> Prompt:
     """A text as the prompt of a line: cleaned, on one line, each tab
     written as a space, in a style when given one. The rows it takes are
     counted from it (see erased), and what the count does not know of,

@@ -14,8 +14,10 @@ from ..report.layout import (
     GUTTER,
     HEADER_START,
     NARROWEST,
+    PLAIN,
     Layout,
     Shown,
+    Style,
     Styled,
     painted,
     prefixed,
@@ -104,7 +106,7 @@ class Page:
         return None if width is None else width - len(GUTTER)
 
     def said(
-        self, texts: list[str], style: Callable[[str], str] | None = None
+        self, texts: list[str], style: Callable[[str], Style] | None = None
     ) -> list[Shown]:
         """Texts of the session's own word as the rows they are written
         as, each under the gutter (see the class): cleaned here, whatever
@@ -216,7 +218,7 @@ class Page:
         of the head itself, see head."""
         return [self._row(line) for line in self.layout.header(texts)]
 
-    def header(self, texts: list[str], style: str = DIM) -> list[Shown]:
+    def header(self, texts: list[str], style: Style = DIM) -> list[Shown]:
         """Texts of the launcher's own as header lines (see Layout.header),
         in a style of their own when given one. At a terminal a line longer
         than a row goes on in the rows under it, as far in as its text, as a
@@ -228,10 +230,10 @@ class Page:
         if width is None:
             return self.layout.header(texts, style)
         room = max(NARROWEST, width - len(HEADER_INDENT))
-        style = style if self.layout.colour else ""
+        style = style if self.layout.colour else PLAIN
         shown: list[Shown] = []
         # Laid out as they are, then each row in the style of the line
-        for line in self.layout.header(texts, ""):
+        for line in self.layout.header(texts, PLAIN):
             first = rows(line, width)[0]
             rest = rows(line[len(first) :], room) if len(first) < len(line) else []
             laid = [first, *(HEADER_INDENT + row for row in rest)]
