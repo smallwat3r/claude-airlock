@@ -210,9 +210,20 @@ def test_every_python_package_of_a_feature_is_installed_by_hash():
         assert len(requirements) == len(re.findall(r"(?m)^\S+==", lock))
 
 
-def test_the_npm_packages_of_the_features_are_locked_and_run_without_scripts():
-    manifests = sorted(FEATURES.glob("*/package.json"))
-    assert {path.parent.name for path in manifests} >= {"docx", "excalidraw"}
+def test_every_npm_package_is_locked_and_runs_no_script_but_claude_codes():
+    manifests = sorted(
+        [
+            *FEATURES.glob("*/package.json"),
+            ROOT / "docker" / "claude-code" / "package.json",
+        ]
+    )
+    assert {path.parent.name for path in manifests} >= {
+        "claude-code",
+        "docx",
+        "excalidraw",
+        "python",
+        "typescript",
+    }
     for path in manifests:
         manifest = json.loads(path.read_text())
         lock = json.loads(path.with_name("package-lock.json").read_text())
@@ -227,16 +238,17 @@ def test_the_npm_packages_of_the_features_are_locked_and_run_without_scripts():
             assert version[0].isdigit()
     for path in DOCKERFILES:
         for instruction in instructions(path):
-            # A package of its own, pinned by an ARG, or what a lock names
-            for npm in re.findall(r"npm (?:install|ci)\b[^&]*", instruction):
-                if npm.startswith("npm ci"):
-                    assert "--ignore-scripts" in npm
-                else:
-                    assert npm.startswith("npm install -g "), npm
-                    for package in npm.split()[3:]:
-                        assert re.fullmatch(
-                            r'"?[@\w/.-]+@(\$\{\w+\}|[\d.]+)"?', package
-                        )
+            if instruction.lstrip().startswith("#"):
+                continue
+            # What a lock names, never a package of its own: npm install -g
+            # takes no lock, and runs every script
+            assert not re.search(r"npm (?:install|i|add)\b", instruction), path
+            for npm in re.findall(r"npm ci\b[^&]*", instruction):
+                assert "--ignore-scripts" in npm, path
+            # The one script run, by name, Claude Code's own: it puts the
+            # program of the machine in place of the stand-in it ships
+            for npm in re.findall(r"npm (?:rebuild|run|exec)\b[^&]*", instruction):
+                assert npm.split() == ["npm", "rebuild", "@anthropic-ai/claude-code"]
 
 
 def test_the_packages_of_a_manifest_are_refreshed_but_those_held(
@@ -305,6 +317,8 @@ def test_what_the_locks_are_made_from_is_among_the_files_of_a_run(
     assert mine / "requirements.in" in paths
     assert FEATURES / "python" / "requirements.in" in paths
     assert FEATURES / "excalidraw" / "package.json" in paths
+    # Claude Code's own, refreshed and locked as those of a feature
+    assert ROOT / "docker" / "claude-code" / "package.json" in paths
     assert not [path for path in paths if path.name.endswith((".txt", "lock.json"))]
 
 

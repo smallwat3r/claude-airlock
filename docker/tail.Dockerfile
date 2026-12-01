@@ -35,11 +35,25 @@ ENV PATH="${PATH}:${HOST_HOME}/.local/bin"
 # in PATH (see base.Dockerfile), not in ~/.local/bin, which is read-only
 ENV UV_PYTHON_BIN_DIR=/home/sandbox/.cache/bin
 
-# Claude Code: exact version from npm. Declared here and not further up, a
-# new version then rebuilds from this layer on only. The cache npm fills is
-# cleaned in the same layer, removed in a later one it would stay in the image.
-ARG CLAUDE_CODE_VERSION=2.1.326
-RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+# Claude Code, named in claude-code/package.json and locked with the native
+# program of each platform in claude-code/package-lock.json, by version and
+# checksum. Installed without the scripts of the packages, then its own
+# alone, which copies the native program of this machine over the stand-in
+# the package ships: what every session runs, the build fails without it.
+# Then put where npm install -g puts it, which the record of a session's
+# processes knows it by (CLAUDE_PROGRAM of recording/secrets.py), with its
+# command next to npm's. Copied here and not further up, a new version then
+# rebuilds from this layer on only. The cache npm fills is cleaned in the
+# same layer, removed in a later one it would stay in the image.
+COPY claude.code/package.json claude.code/package-lock.json /opt/claude-code/
+RUN cd /opt/claude-code \
+    && npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+    && npm rebuild @anthropic-ai/claude-code \
+    && [ "$(head -c 4 node_modules/@anthropic-ai/claude-code/bin/claude.exe)" = "$(printf '\177ELF')" ] \
+    && mv node_modules/@anthropic-ai /usr/local/lib/node_modules/ \
+    && ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe \
+    /usr/local/bin/claude \
+    && cd / && rm -rf /opt/claude-code \
     && npm cache clean --force
 
 # ~/.cache is mounted as a named volume (see _scratch_args in

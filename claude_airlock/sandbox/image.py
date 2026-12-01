@@ -36,6 +36,11 @@ LSP_MARKER = "# claude-feat-lsp: "
 # into the context by that name.
 PLUGIN_CONTEXT = "claude.plugin"
 PLUGIN_DIR = "/opt/claude-airlock-plugin"
+# What tail.Dockerfile installs Claude Code from, its package and the lock
+# of it, a directory of the checkout's docker directory, and its name in the
+# build context, with a dot as the plugin's has
+CLAUDE_CODE_DIR = "claude-code"
+CLAUDE_CODE_CONTEXT = "claude.code"
 # What a directory of a feature can come to hold that is not the feature's:
 # left by Finder on macOS, by Python and by an editor. Not copied into the
 # build context and not in the tag, where one would have the image built
@@ -291,9 +296,12 @@ def prepare_image(settings: Settings, host: Host, own: OwnFiles) -> Image:
         Path(DOCKERFILE_DIR, "tail.Dockerfile"),
     ]
     context_dirs = {
-        name: directory
-        for name, file in features.items()
-        if (directory := _context_dir(file, host, own)) is not None
+        CLAUDE_CODE_CONTEXT: Path(DOCKERFILE_DIR, CLAUDE_CODE_DIR),
+        **{
+            name: directory
+            for name, file in features.items()
+            if (directory := _context_dir(file, host, own)) is not None
+        },
     }
     texts = [part.read_text(encoding="utf-8") for part in parts]
     dockerfile = "".join(text.rstrip("\n") + "\n\n" for text in texts)

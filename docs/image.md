@@ -87,8 +87,8 @@ without a plugin enabled on the host. The `python`, `go`, `cpp`,
 ## Rebuilds and pins
 
 - The image tag is a hash of what the image is built from: the generated
-  Dockerfile, the CLAUDE.md, the files of the feature directories and
-  your home path. Changing any of them rebuilds on the next start, and
+  Dockerfile, the CLAUDE.md, the files of the feature directories and of
+  `docker/claude-code`, and your home path. Changing any of them rebuilds on the next start, and
   each feature set keeps its own image.
 - Old images pile up, several GB each. `claude-airlock --prune` removes
   all but the one your settings ask for now. One a container still uses
@@ -106,13 +106,15 @@ docker/update-pins.py
   hash. The lock is for the image's Python (Debian's), and installed with
   `--require-hashes`. `update-pins.py` only moves a package to a version
   that runs on that Python, and makes the lock anew with uv.
-- The npm packages of a feature are locked the same way, in the
-  `package-lock.json` of its directory (`excalidraw`, `docx`). They are
-  installed with `npm ci` without running their scripts, and the lock is
-  made anew with npm.
-- The npm packages installed on their own (Claude Code, pyright, the
-  TypeScript language server, TypeScript) depend on nothing that is not
-  pinned with them, and are pinned by version. TypeScript stays on 6,
+- Every npm package is locked the same way, with what it depends on, by
+  version and checksum, in a `package-lock.json`: those of a feature in
+  its directory (`excalidraw`, `docx`, pyright in `python`, the TypeScript
+  language server and TypeScript in `typescript`), Claude Code in
+  `docker/claude-code`. They are installed with `npm ci` without running
+  their scripts, and the lock is made anew with npm. But for one: Claude
+  Code's own, run by name after, which puts the native program of the
+  machine, locked with it, in the place of the stand-in the package
+  ships. The build fails when that is not done. TypeScript stays on 6,
   which the language server needs, so `update-pins.py` leaves it alone.
 - Go modules, gopls among them, are checked against the Go checksum
   database.

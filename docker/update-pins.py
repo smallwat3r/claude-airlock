@@ -72,8 +72,10 @@ COMPILE_COMMAND = "docker/update-pins.py"
 NO_BUILD = "--no-build"
 # The packages of a package.json that are not refreshed. React is a peer
 # dependency of Excalidraw that the export never renders with, it follows
-# the major Excalidraw was built for.
-NPM_HELD = frozenset(("react", "react-dom"))
+# the major Excalidraw was built for. TypeScript stays on 6, the last that
+# ships the tsserver typescript-language-server drives, see
+# features/typescript.Dockerfile.
+NPM_HELD = frozenset(("react", "react-dom", "typescript"))
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -348,18 +350,6 @@ def npm_latest(package: str) -> str:
     return fetch_json(f"https://registry.npmjs.org/{package}/latest")["version"]
 
 
-def pin_npm(packages: dict[str, str]) -> Callable[[Pins], None]:
-    """A pinner that sets each ARG to the latest version of its package."""
-
-    def pin(pins: Pins) -> None:
-        for arg, package in packages.items():
-            version = npm_latest(package)
-            pins.set_arg(arg, version)
-            print(package, version)
-
-    return pin
-
-
 def refreshed_manifest(text: str) -> str:
     """A package.json with each package it depends on at its latest
     version, but those held (see NPM_HELD)."""
@@ -545,16 +535,6 @@ def arg_marker(arg: str) -> str:
     return rf"(?m)^ARG {arg}="
 
 
-# The npm packages pinned by ARGs, by the ARG that marks them. Each
-# depends on nothing that is not pinned with it.
-NPM_PINS = {
-    "CLAUDE_CODE_VERSION": {"CLAUDE_CODE_VERSION": "@anthropic-ai/claude-code"},
-    "PYRIGHT_VERSION": {"PYRIGHT_VERSION": "pyright"},
-    "TYPESCRIPT_LANGUAGE_SERVER_VERSION": {
-        "TYPESCRIPT_LANGUAGE_SERVER_VERSION": "typescript-language-server"
-    },
-}
-
 # Each pin runs only when its marker appears in one of the files
 PINNERS: list[tuple[str, Callable[[Pins], None]]] = [
     (r"node:\d+-[a-z]+-slim", pin_node),
@@ -565,7 +545,6 @@ PINNERS: list[tuple[str, Callable[[Pins], None]]] = [
     (arg_marker("TERRAFORM_VERSION"), pin_terraform),
     (arg_marker("TERRAFORM_LS_VERSION"), pin_terraform_ls),
     ("|".join(pattern for pattern, _ in UV_PINS), pin_uv),
-    *((arg_marker(arg), pin_npm(packages)) for arg, packages in NPM_PINS.items()),
     (arg_marker("GOPLS_VERSION"), pin_gopls),
     *((arg_marker(arg), pin_keyring(arg)) for arg in KEYRINGS),
     (PYPI_PIN, pin_pypi),
@@ -577,6 +556,8 @@ PINNERS: list[tuple[str, Callable[[Pins], None]]] = [
 def default_paths() -> list[Path]:
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     features = (HERE / "features", config / "claude-airlock" / "features")
+    # Claude Code's own, a directory of its own next to the features
+    places = (*features, HERE)
     return [
         HERE / "base.Dockerfile",
         HERE / "tail.Dockerfile",
@@ -584,7 +565,7 @@ def default_paths() -> list[Path]:
         # What the locks of the features are made from
         *(
             path
-            for place in features
+            for place in places
             for lock in LOCKS
             for path in sorted(place.glob(f"*/{lock.source}"))
         ),

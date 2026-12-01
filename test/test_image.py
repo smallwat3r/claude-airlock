@@ -110,6 +110,21 @@ class ImageTest(LauncherTest):
         built = {call[1] for call in self.calls() if call[0] == "build"}
         assert len(built) == 2
 
+    def test_claude_code_is_built_from_its_lock(self):
+        # Whatever the features: what the tail installs it from, by version
+        # and checksum, in the context under a name no feature can have
+        self.launch(CLAUDE_AIRLOCK_FEATURES="")
+        out = self.work / "out" / image.CLAUDE_CODE_CONTEXT
+        assert sorted(path.name for path in out.iterdir()) == [
+            "package-lock.json",
+            "package.json",
+        ]
+        own = Path(settings.DOCKERFILE_DIR, image.CLAUDE_CODE_DIR)
+        assert (out / "package-lock.json").read_bytes() == (
+            own / "package-lock.json"
+        ).read_bytes()
+        assert "." in image.CLAUDE_CODE_CONTEXT
+
     def test_what_is_left_in_a_features_directory_is_not_the_features(self):
         tool = self.write_feature("mine", "COPY mine/ /opt/mine/") / "mine"
         (tool / "lib").mkdir(parents=True)

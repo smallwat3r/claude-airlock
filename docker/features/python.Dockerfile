@@ -13,7 +13,13 @@ RUN uv pip install --system --break-system-packages --no-cache \
 
 # pyright, the language server behind Claude Code's pyright-lsp plugin. From
 # npm, the PyPI package of the same name only downloads this one on first
-# run, which the read-only container cannot do.
-ARG PYRIGHT_VERSION=1.1.414
-RUN npm install -g "pyright@${PYRIGHT_VERSION}" \
+# run, which the read-only container cannot do. Named in python/package.json
+# and locked in python/package-lock.json, by version and checksum,
+# installed without the scripts of the packages, its commands put where npm
+# install -g puts them.
+COPY python/package.json python/package-lock.json /opt/pyright/
+RUN cd /opt/pyright \
+    && npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+    && ln -s /opt/pyright/node_modules/.bin/pyright \
+    /opt/pyright/node_modules/.bin/pyright-langserver /usr/local/bin/ \
     && npm cache clean --force
