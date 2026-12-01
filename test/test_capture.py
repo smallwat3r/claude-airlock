@@ -704,6 +704,28 @@ class ToldOfConnectionsTest:
             at += len(payload)
         return packets
 
+    def test_the_header_names_the_busiest_with_what_stands_out_first(self):
+        # A few hundred kB of packets to distinct places would have it
+        # thousands of lines long, what stands out after all of them
+        many = net_events.MOST_HEADED + 70
+        places = [f"198.51.{n // 250}.{n % 250 + 1}" for n in range(many)]
+        packets = [(1.0, tcp(there, UNNAMED), True) for there in places]
+        packets += [
+            (1.5, ipv4(17, "172.20.0.5", there, udp(UNNAMED)), True)
+            for there in places[: net_events.MOST_HEADED + 10]
+        ]
+        shut = "203.0.113.9"
+        packets += [(2.0, tcp(shut, 443), True), (2.0, answer(shut, 443, 0x14), False)]
+        lines = net_events.capture_summary(read_parts(packets), verbose=False)
+        assert lines[0] == "  1 connections REFUSED or without an answer"
+        listed = [line for line in lines if line.endswith(" x1")]
+        assert len(listed) == net_events.MOST_HEADED
+        assert "  and 71 more destinations connected to, each in the trace" in lines
+        assert (
+            "  and 10 more destinations sent to otherwise, each in the trace" in lines
+        )
+        assert len(lines) < 2 * net_events.MOST_HEADED + 10
+
     def test_a_count_that_does_not_tell_all_says_so_on_its_line(self):
         there, giga, space = self.THERE, 1 << 30, 1 << 32
         reset = (3.0, answer(there, 443, 0x04, 9999), False)
@@ -3143,6 +3165,25 @@ class EgressLogTest(LauncherTest):
             "six.test",
             "six-written-long.test",
         ]
+
+
+class ProxySummaryTest:
+    def test_what_was_asked_of_the_proxy_is_named_the_refused_first(self):
+        def logged(name: str, denied: bool) -> egress_log.ProxyRequest:
+            how = "TCP_DENIED/403" if denied else "TCP_TUNNEL/200"
+            line = f"1.000 0 172.20.0.5 {how} 9 CONNECT {name}:443 - -"
+            request = egress_log.parse_proxy_request(line.encode())
+            assert request is not None
+            return request
+
+        refused = [logged(f"r{n}.test", denied=True) for n in range(55)]
+        let_through = [logged(f"a{n}.test", denied=False) for n in range(10)]
+        lines = net_events._proxy_summary([*let_through, *refused], [])
+        named = [line for line in lines if line.startswith("  DENIED")]
+        assert len(named) == net_events.MOST_HEADED
+        assert lines[-1] == (
+            "  and 15 more asked for, 5 of them refused, each in the trace"
+        )
 
 
 class CaptureSidecarEndedTest(LauncherTest):

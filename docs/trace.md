@@ -145,6 +145,12 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
 - The header names no more than 50 tools under `tool calls`, the most
   called first, and 50 hosts under `pages fetched`, with how many more
   there are: a session can call any number, each named as it likes.
+  Under `network` the same: no more than 50 of the destinations
+  connected to, of those sent to otherwise and of what connected to the
+  session, the busiest first, and of what was asked of the egress proxy,
+  the refused first, each list with how many more there are (`and 1950
+  more destinations sent to otherwise`), and what stands out (`REFUSED`,
+  `FLAGGED`, `STOPPED`) ahead of them. The trace has each one.
 - What a command feeds a program in a here-document is shown as a count
   (`... here-document of 12 lines, see --verbose`), but only where bash
   surely reads those lines as that and only hands them on. The lines are

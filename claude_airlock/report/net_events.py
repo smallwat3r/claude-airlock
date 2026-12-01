@@ -69,6 +69,13 @@ PROCESS_WIDTH = 200
 HIDDEN_HOLDER = "a process that cannot be looked into"
 # How the session's own Claude Code is named next to its connections
 SESSIONS_CLAUDE = "Claude Code"
+# Of each list of the header, the destinations a capture has, what else
+# was sent, what reached the session and what was asked of the egress
+# proxy, as many are named, the busiest, then how many more: a session can
+# reach tens of thousands, a few hundred kB of packets. As many as a list
+# of the transcript names (MOST_LISTED of entries.py). What stands out is
+# said ahead of them, the trace has each one.
+MOST_HEADED = 50
 # What is said of a capture that could not be copied out of its sidecar
 CAPTURE_LOST = (
     "was LOST as the session ended, it could not be copied out of its sidecar"
@@ -95,10 +102,20 @@ def _proxy_summary(
         asked = (request.denied, clean(request.url))
         count[asked] += 1
         volume[asked] += request.size
-    for denied, url in sorted(count, key=lambda to: (not to[0], -count[to], to[1])):
+    ranked = sorted(count, key=lambda to: (not to[0], -count[to], to[1]))
+    for denied, url in ranked[:MOST_HEADED]:
         total = size(volume[(denied, url)])
         lines.append(f"  {verdict(denied):<7}  {url} x{count[(denied, url)]}  {total}")
-    return lines
+    refused = sum(denied for denied, _ in ranked[MOST_HEADED:])
+    of_them = f", {refused} of them refused" if refused else ""
+    return lines + _more(len(ranked), "asked for", of_them)
+
+
+def _more(listed: int, what: str, said: str = "") -> list[str]:
+    """The line that says how many of a list of the header are past those
+    it names (MOST_HEADED), none when it names them all."""
+    more = listed - MOST_HEADED
+    return [f"  and {more} more {what}{said}, each in the trace"] if more > 0 else []
 
 
 def proxy_event(request: ProxyRequest) -> Event:
@@ -474,35 +491,38 @@ def capture_summary(capture: Capture, verbose: bool) -> list[str]:
         reached(capture, connection.address, connection.port, "tcp", connection.when)
         for connection in capture.connections
     )
-    lines = [
-        f"  {destination} x{count[destination]}"
-        for destination in sorted(count, key=lambda to: (-count[to], to))
-    ]
-    lines += [
-        f"  {reached(capture, flow.address, flow.port, flow.transport, flow.when)}"
-        f"  {_sent_by(flow)}"
-        for flow in sorted(capture.flows, key=lambda flow: -flow.sent)
-    ]
-    if not count and not capture.flows and FIRST_PART not in capture.unread:
-        lines.append("  no connection")
+    busiest = sorted(count, key=lambda to: (-count[to], to))
+    flows = sorted(capture.flows, key=lambda flow: -flow.sent)
+    made = Counter(reached_from(capture, connection) for connection in capture.inbound)
+    reaching = sorted(made, key=lambda who: (-made[who], who))
+    # What stands out first, then the busiest of each list (MOST_HEADED)
+    lines = []
     failed = sum(connection.failed for connection in capture.connections)
     if failed:
         lines.append(f"  {failed} connections REFUSED or without an answer")
+    if capture.dns.flagged:
+        lines.append(f"  dns {len(capture.dns.flagged)} lookups FLAGGED, see --failed")
+    if capture.noticed:
+        lines.append(f"  {len(capture.noticed)} connections FLAGGED, see --failed")
+    lines += [f"  {line}" for line in capture_incomplete(capture)]
+    lines += [f"  {to} x{count[to]}" for to in busiest[:MOST_HEADED]]
+    lines += _more(len(busiest), "destinations connected to")
+    lines += [
+        f"  {reached(capture, flow.address, flow.port, flow.transport, flow.when)}"
+        f"  {_sent_by(flow)}"
+        for flow in flows[:MOST_HEADED]
+    ]
+    lines += _more(len(flows), "destinations sent to otherwise")
+    if not count and not capture.flows and FIRST_PART not in capture.unread:
+        lines.append("  no connection")
     if capture.requests:
         lines.append(f"  http {len(capture.requests)} requests in the clear")
     names = {lookup.name for lookup in capture.dns.lookups}
     if names:
         hint = "" if verbose else ", each one shown with --verbose"
         lines.append(f"  dns {len(names)} names looked up{hint}")
-    if capture.dns.flagged:
-        lines.append(f"  dns {len(capture.dns.flagged)} lookups FLAGGED, see --failed")
-    if capture.noticed:
-        lines.append(f"  {len(capture.noticed)} connections FLAGGED, see --failed")
-    made = Counter(reached_from(capture, connection) for connection in capture.inbound)
-    lines += [
-        f"  {who} x{made[who]}"
-        for who in sorted(made, key=lambda who: (-made[who], who))
-    ]
+    lines += [f"  {who} x{made[who]}" for who in reaching[:MOST_HEADED]]
+    lines += _more(len(reaching), "that connected to the session")
     if capture.dns.unread:
         lines.append(
             f"  dns {capture.dns.unread} more messages NOT READ, past the"
@@ -514,7 +534,7 @@ def capture_summary(capture: Capture, verbose: bool) -> list[str]:
             " was NOT READ to its end, too long for the capture: a lookup may"
             " be missing each time"
         )
-    return lines + [f"  {line}" for line in capture_incomplete(capture)]
+    return lines
 
 
 def capture_incomplete(capture: Capture) -> list[str]:
