@@ -11,10 +11,12 @@ import json
 import os
 import threading
 import time
+import tracemalloc
 import unittest.mock
 from pathlib import Path
-from typing import Self
+from typing import BinaryIO, Self, cast
 
+import pytest
 from harness import LauncherTest
 
 from claude_airlock import background, files, paths
@@ -58,6 +60,38 @@ class Sparse(Pieces):
             if offset >= size:
                 raise OSError(errno.ENXIO, "No such device or address")
         return super().seek(offset)
+
+
+class ReadSparse(Sparse):
+    """A file with holes that keeps how much each read gave."""
+
+    def __init__(self, content: bytes, *holes: tuple[int, int]) -> None:
+        super().__init__(content, *holes)
+        self.read_sizes: list[int] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = super().read(size)
+        self.read_sizes.append(len(data))
+        return data
+
+
+class Written:
+    """A file of the launcher's to add to, that keeps how much each write
+    gave."""
+
+    def __init__(self, file: BinaryIO) -> None:
+        self._file = file
+        self.written: list[int] = []
+
+    def write(self, data: bytes) -> int:
+        self.written.append(len(data))
+        return self._file.write(data)
+
+    def flush(self) -> None:
+        self._file.flush()
+
+    def fileno(self) -> int:
+        return self._file.fileno()
 
 
 class FilesTest(LauncherTest):
@@ -231,6 +265,50 @@ class FilesTest(LauncherTest):
         assert "ValueError('odd')" in said
         assert "kept up" not in said
 
+    def test_a_record_another_holds_locked_is_waited_for_no_longer_than_so_long(
+        self,
+    ):
+        record = self.work / "record.jsonl"
+        holder = files.try_lock_file(str(record))
+        assert holder is not None
+        # As a launcher stopped as it adds to it, until it goes on
+        threading.Timer(2, os.close, (holder,)).start()
+        started = time.monotonic()
+        with (
+            unittest.mock.patch.object(files, "LOCK_WAIT", 0.3),
+            pytest.raises(TimeoutError, match="held locked by another launcher"),
+            files.open_locked(record),
+        ):
+            pass
+        assert time.monotonic() - started < 1.5
+        # And had once it is let go of
+        with files.open_locked(record, most=10) as adding:
+            adding.write(b"1\n")
+        assert record.read_text() == "1\n"
+
+    def test_work_that_does_not_end_next_to_a_session_is_left_and_said(self, capsys):
+        let_go = threading.Event()
+        self.cleanup.callback(let_go.set)
+
+        def keep_copying(_stop: threading.Event) -> None:
+            # As one that waits on a lock another launcher holds
+            let_go.wait(2)
+
+        started = time.monotonic()
+        with (
+            unittest.mock.patch.object(background, "ENDING_WAIT", 0.3),
+            background.in_background(keep_copying) as thread,
+        ):
+            pass
+        assert time.monotonic() - started < 1.5
+        assert thread.is_alive()
+        said = capsys.readouterr().err
+        assert "did NOT END (keep copying) within 0.3 seconds" in said
+        assert "what it had still to do may not be done" in said
+        let_go.set()
+        thread.join(5)
+        assert not thread.is_alive()
+
     def test_a_lock_is_held_until_it_is_let_go_of(self):
         path = str(self.work / "lock")
         held = files.try_lock_file(path)
@@ -352,6 +430,15 @@ class FilesTest(LauncherTest):
         ]
         # Never more of a line at a time than may be held of one
         assert max(read.taken) == 1001
+        # The last one too when asked, standing for what it would with
+        # its end, held or not
+        for last, held in ((lines[4], None), (b'{"a": 1}', b'{"a": 1}')):
+            read = Pieces(b"".join([*lines[:4], last]))
+            found = list(files.digested_lines(read, 1000, last=True))
+            assert found[4] == (hashlib.sha256(last + b"\n").digest(), held)
+        assert list(files.digested_lines(Pieces(b"a\n"), last=True)) == [
+            (hashlib.sha256(b"a\n").digest(), b"a\n")
+        ]
 
     def test_what_stands_for_a_line_is_had_without_reading_its_holes(self):
         # A line then a hole to the end, as truncate -s 16T leaves it
@@ -379,6 +466,65 @@ class FilesTest(LauncherTest):
                 (hashlib.sha256(holed).digest(), holed),
                 (hashlib.sha256(line).digest(), line),
             ]
+
+    def test_a_hole_is_added_as_a_hole_and_not_read(self):
+        # Data, a hole of a megabyte, data, then a hole to the end, as
+        # truncate leaves it
+        content = b"a" * 100 + bytes(1 << 20) + b"b" * 100 + bytes(5000)
+        holes = ((100, 100 + (1 << 20)), (len(content) - 5000, len(content)))
+        copy = self.home / "copy"
+
+        def added(start: int, most: int) -> tuple[int, list[int], list[int]]:
+            source = ReadSparse(content, *holes)
+            copy.write_bytes(b"x")
+            with files.open_locked(copy) as kept:
+                target = Written(kept)
+                count = files.add_from(cast(BinaryIO, target), source, start, most)
+            return count, source.read_sizes, target.written
+
+        count, read, written = added(0, len(content))
+        assert count == len(content)
+        assert copy.read_bytes() == b"x" + content
+        assert (sum(read), sum(written)) == (200, 200)
+        # From a place on, and no more than asked, a hole as data is
+        count, read, written = added(50, 1000)
+        assert (count, sum(read), sum(written)) == (1000, 50, 50)
+        assert copy.read_bytes() == b"x" + content[50:1050]
+        count, _, written = added(len(content) - 100, 1000)
+        assert (count, sum(written)) == (100, 0)
+        assert copy.read_bytes() == b"x" + bytes(100)
+        # Where the system cannot tell, read and written as it is
+        with (
+            unittest.mock.patch.object(files, "SEEK_DATA", -1),
+            unittest.mock.patch.object(files, "SEEK_HOLE", -1),
+        ):
+            count, read, written = added(0, len(content))
+        assert count == sum(read) == sum(written) == len(content)
+        assert copy.read_bytes() == b"x" + content
+
+    def test_what_a_line_takes_is_counted_without_holding_its_pieces(self):
+        # A string of two values between each quote, a million of them
+        line = b'"::' * 1_000_000
+        tracemalloc.start()
+        try:
+            held = files.held_size(line)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # Those between the strings count, those within them none
+        assert held == 2 * len(line) + files.HELD_BY_LINE + files.HELD_BY_VALUE * (
+            2 * 500_000
+        )
+        assert peak < 3 * len(line)
+        # Within a string or not, from one piece to the next
+        with unittest.mock.patch.object(files, "HELD_PIECE", 2):
+            assert files.held_size(b'{"a,b": [1, "c:d"], "e": {}}') == (
+                2 * 28 + files.HELD_BY_LINE + files.HELD_BY_VALUE * 7
+            )
+            # And those of a string a half written line leaves open
+            assert files.held_size(b'{"a": "b,c') == (
+                2 * 10 + files.HELD_BY_LINE + files.HELD_BY_VALUE * 3
+            )
 
     def test_a_line_past_ascii_is_held_at_four_bytes_a_byte(self):
         # One character past the first 65536 has Python keep the whole

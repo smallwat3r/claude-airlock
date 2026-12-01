@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -508,6 +509,61 @@ def _subagents_walked(transcript: Path, give_back: bool = False) -> _Walked:
     past = max(0, len(found) - MOST_SUBAGENTS)
     walked.unread = Unread(past, not_plain, directories)
     return walked
+
+
+def moved_session(host: Host, transcript: Path, give_back: bool = False) -> Listed:
+    """The transcript of a session in a directory of projects that is not
+    the project's, where a copier found it moved to (see Copier of
+    recorder.py), with those of its subagents, as listed_transcripts
+    lists them: of that one session, the rest of the directory is
+    another's. None of it where it is no plain file."""
+    top = projects_dir(host)
+    listed = Listed()
+    opened = opened_below(top, transcript.parent, give_back=give_back)
+    if isinstance(opened, Unopened):
+        if opened is not Unopened.GONE:
+            listed.unlisted[transcript.parent] = opened
+        return listed
+    try:
+        about = os.stat(transcript.name, dir_fd=opened, follow_symlinks=False)
+    except OSError:
+        return listed
+    finally:
+        os.close(opened)
+    if not stat.S_ISREG(about.st_mode):
+        return listed
+    walked = _subagents_walked(transcript, give_back)
+    listed.transcripts += [transcript, *walked.files]
+    listed.unlisted.update(walked.unlisted)
+    return listed
+
+
+def directory_names(host: Host) -> set[str] | Unopened:
+    """The names of the directories in the directory of projects, of
+    every project, not through a link: or why it could not be listed,
+    nothing for one that is not there."""
+    top = projects_dir(host)
+    entries = _entries(top, top, False)
+    if isinstance(entries, Unopened):
+        return set() if entries is Unopened.GONE else entries
+    return entries.directories
+
+
+def same_file(top: Path, path: Path, identity: tuple[int, int]) -> bool:
+    """Whether a file below a directory of projects (top) is a plain file
+    that is the file of identity (its device and inode, see file_id of
+    files.py), each directory on the way opened through no link, see
+    opened_below: what a session put in its place is another file."""
+    parent = opened_below(top, path.parent)
+    if isinstance(parent, Unopened):
+        return False
+    try:
+        about = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    except OSError:
+        return False
+    finally:
+        os.close(parent)
+    return stat.S_ISREG(about.st_mode) and (about.st_dev, about.st_ino) == identity
 
 
 def _of_subagent(name: str) -> bool:

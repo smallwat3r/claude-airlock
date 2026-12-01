@@ -45,6 +45,11 @@ KEPT_END = 64
 # from what is written next, see stat_stamp: a clock that ticks coarsely
 # gives two writes the same time
 STAMP_SETTLES_NS = 2 * 10**9
+# How many seconds open_locked waits for a file another launcher holds
+# locked, at the most, and how often it asks again meanwhile: one holds it
+# as long as it adds to it, the whole of a copy of a transcript at the most
+LOCK_WAIT = 30.0
+LOCK_ASKED_EVERY = 0.05
 # The errors of what is gone since it was listed, by a build or a session,
 # and of what is in a directory closed to the launcher
 GONE = frozenset((errno.ENOENT, errno.ENOTDIR))
@@ -65,8 +70,9 @@ HELD_BY_LINE = 200
 HELD_BY_VALUE = 80
 # Of a line of JSON, what held_size looks at: the quotes of its strings and
 # what sets its values apart, all else is dropped before it is counted
-_SET_APART = (b"{", b"[", b",", b":")
 _NOT_COUNTED = bytes(set(range(256)) - set(b'"{[,:'))
+# And how much of what is left of it is taken apart at a time
+HELD_PIECE = 64 * 1024
 MOST_LINE_HELD = 256 << 20
 # A settings file of Claude Code past this is not read, the project's
 # ones are a session's to write
@@ -172,17 +178,23 @@ def locked(path: str, waiting: Callable[[], None] | None = None) -> Iterator[Non
 
 
 @contextmanager
-def open_locked(path: str | Path) -> Iterator[BinaryIO]:
+def open_locked(path: str | Path, most: float | None = None) -> Iterator[BinaryIO]:
     """Open a file of the launcher's to add to, made for the user alone as
     needed, and lock it alone until it is closed: launchers of other
     sessions write there too. The file locked is the one of that name:
     one that was given another's place while this waited (see
-    write_whole) is let go of, and the one there now is asked for."""
+    write_whole) is let go of, and the one there now is asked for. Waits
+    for it no longer than most seconds, LOCK_WAIT unless told: a
+    launcher that holds it can be stopped there, and one that waits for
+    it at a session's end does so with Ctrl-C held. Raises TimeoutError
+    past that, an OSError as any other that keeps it from being
+    written."""
+    until = time.monotonic() + (LOCK_WAIT if most is None else most)
     while True:
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
         file = os.fdopen(os.open(path, flags, 0o600), "ab")
         try:
-            fcntl.flock(file, fcntl.LOCK_EX)
+            _locked_until(file, until, path)
             if _still_named(file, path):
                 break
         except BaseException:
@@ -191,6 +203,23 @@ def open_locked(path: str | Path) -> Iterator[BinaryIO]:
         file.close()
     with file:
         yield file
+
+
+def _locked_until(file: IO[Any], until: float, path: str | Path) -> None:
+    """Lock an open file alone, asking again every LOCK_ASKED_EVERY
+    seconds until a time of the monotonic clock. Raises TimeoutError when
+    another held it all that time."""
+    while True:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise TimeoutError(
+                    f"{path} was held locked by another launcher for longer than"
+                    " the launcher waits"
+                ) from None
+            time.sleep(LOCK_ASKED_EVERY)
 
 
 def _still_named(file: IO[Any], path: str | Path) -> bool:
@@ -924,6 +953,61 @@ def _hole_from(file: IO[bytes], offset: int) -> int | None:
         return None
 
 
+def data_from(file: IO[bytes], offset: int) -> int:
+    """Where a file that is read has data from an offset on: that offset
+    where it has data there, or where the system cannot tell (a pipe,
+    gVisor), the end of the hole it is in where it is in one, the end of
+    the file for one that is a hole to its end. Where the file is read
+    from is left to be set again."""
+    if SEEK_DATA < 0:
+        return offset
+    try:
+        return file.seek(offset, SEEK_DATA)
+    except OSError as error:
+        if error.errno != errno.ENXIO:
+            return offset
+    except ValueError:
+        return offset
+    # No data from there on: a hole to the end, or at the end already
+    try:
+        return max(offset, file.seek(0, os.SEEK_END))
+    except (OSError, ValueError):
+        return offset
+
+
+def add_from(target: BinaryIO, source: BinaryIO, start: int, most: int) -> int:
+    """Add to the end of a file of the launcher's, open to be added to,
+    what a file a session can write holds from a place on (start), no
+    more than most bytes, and return how many that was. A hole of a
+    sparse file as a hole, which takes no room on the disk, where the
+    system tells where one is (see data_from): a session can make one as
+    large as the disk takes at no cost of its own, written out it would
+    take all of its length on the launcher's. As it reads where the
+    system does not tell, zeros that take the room."""
+    added = 0
+    while added < most:
+        at = start + added
+        data = data_from(source, at)
+        if data > at:
+            hole = min(data - at, most - added)
+            target.flush()
+            end = os.fstat(target.fileno()).st_size
+            os.ftruncate(target.fileno(), end + hole)
+            added += hole
+            continue
+        want = min(READ_SIZE, most - added)
+        hole_at = _hole_from(source, at)
+        if hole_at is not None and hole_at > at:
+            want = min(want, hole_at - at)
+        source.seek(at)
+        piece = source.read(want)
+        if not piece:
+            break
+        target.write(piece)
+        added += len(piece)
+    return added
+
+
 def _past_a_hole(file: IO[bytes]) -> None:
     """Move a file that is read past the hole of a sparse file it is in,
     if any, see _UpToAHole: a hole holds no line break, and a session can
@@ -1000,23 +1084,29 @@ class _UpToAHole:
 
 
 def digested_lines(
-    file: BinaryIO, longest: int = LINE_LIMIT
+    file: BinaryIO, longest: int = LINE_LIMIT, *, last: bool = False
 ) -> Iterator[tuple[bytes, bytes | None]]:
     """The whole lines of a file a session can write, each as what stands
     for it, its SHA-256, and the line itself. None in the place of a line
     longer than longest, as bounded_lines has it: that one is taken in a
     piece at a time for what stands for it and never held, so what
-    compares two files line by line still tells it from any other. Not a
-    last line without its end. A hole of a sparse file is not read (see
-    _UpToAHole): a line with one is none Claude Code writes, it is taken
-    in as how long each hole is (HOLE_TAKEN_AS) and passed on as None, as
-    a line too long is. What stands for it is then not what would for
-    the same line written out in zeros, which only a session makes."""
+    compares two files line by line still tells it from any other. A last
+    line without its end only when told so (last), standing for what it
+    would with its end: what reads a transcript takes it for an entry,
+    and of a file no longer written to it is a line like the others. A
+    hole of a sparse file is not read (see _UpToAHole): a line with one
+    is none Claude Code writes, it is taken in as how long each hole is
+    (HOLE_TAKEN_AS) and passed on as None, as a line too long is. What
+    stands for it is then not what would for the same line written out
+    in zeros, which only a session makes."""
     data = _UpToAHole(file)
     while True:
         digest = hashlib.sha256()
-        line, whole, _ = _next_line(data, longest, digest.update)
+        line, whole, found = _next_line(data, longest, digest.update)
         if not whole:
+            if last and found:
+                digest.update(b"\n")
+                yield digest.digest(), line
             return
         yield digest.digest(), line
 
@@ -1067,15 +1157,28 @@ def held_size(line: bytes) -> int:
     open is not one, what is in it counts as if it were outside. An
     escaped quote or backslash is taken out before the quotes are
     paired, then all but the quotes and what sets values apart, which
-    leaves the strings in every other piece between quotes. Its bytes
+    leaves the strings in every other piece between quotes. Those are
+    taken HELD_PIECE at a time, with whether one starts within a string:
+    a line of nothing but small strings is as many pieces as it has
+    quotes, which held at once take dozens of times its length. Its bytes
     count for more where one of them is past ASCII, see
     HELD_BY_WIDE_BYTE."""
     bare = line.replace(b"\\\\", b"").replace(b'\\"', b"")
-    pieces = bare.translate(None, _NOT_COUNTED).split(b'"')
-    outside = pieces[0::2]
-    if len(pieces) % 2 == 0:
-        outside.append(pieces[-1])
-    values = sum(piece.count(mark) for piece in outside for mark in _SET_APART)
+    marks = bare.translate(None, _NOT_COUNTED)
+    del bare
+    values = 0
+    within = False
+    # The marks since the last quote, of a string a half written line
+    # leaves open
+    since_quote = 0
+    for start in range(0, len(marks), HELD_PIECE):
+        pieces = marks[start : start + HELD_PIECE].split(b'"')
+        values += sum(map(len, pieces[1 if within else 0 :: 2]))
+        quotes = len(pieces) - 1
+        since_quote = len(pieces[-1]) + (since_quote if not quotes else 0)
+        within ^= quotes % 2 == 1
+    if within:
+        values += since_quote
     return held_by(line) * len(line) + HELD_BY_LINE + HELD_BY_VALUE * values
 
 

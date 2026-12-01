@@ -49,7 +49,10 @@ noted next to its copy as not seen from when to when (see Unseen), which
 can, it gives the read right back first, never through a link. A
 transcript moved to a directory of a worktree of the project, as Claude
 Code does for a session in one, is followed there against the same copy,
-see copy_path.
+see copy_path. So is that of a session moved to another working
+directory (/cd), which Claude Code moves to the directory of projects
+named after that one: found there by which file it is, see Copier._seek,
+and said when the session is over.
 
 What this does not give: a line a session takes back within the moment
 before it is copied, what is written once a launcher has no room left or
@@ -58,6 +61,8 @@ without the launcher."""
 
 from __future__ import annotations
 
+import array
+import bisect
 import contextlib
 import dataclasses
 import glob
@@ -68,7 +73,7 @@ import re
 import stat
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -81,6 +86,7 @@ from ..files import (
     LINE_LIMIT,
     READ_FILE,
     Unopened,
+    add_from,
     digested_lines,
     json_object,
     line_read,
@@ -99,10 +105,14 @@ from ..projects import (
     SUBAGENT_PREFIX,
     SUBAGENTS_DIR,
     TRANSCRIPT_SUFFIX,
+    Listed,
+    directory_names,
     listed_transcripts,
+    moved_session,
     own_dir_name,
     own_transcript_dirs,
     projects_dir,
+    same_file,
     subagent_files,
     subagent_session,
     transcript_files,
@@ -132,6 +142,12 @@ MOST_PUT_ASIDE = 5
 # launcher's. Far more than the transcripts of a session come to, those
 # of its subagents with them.
 MOST_A_SESSION = 2 * 1024 * 1024 * 1024
+# The copies of the transcripts written in one session, with those put
+# aside, are said when it is over where they take more than this on the
+# disk, which is the session's to make: more than a hundred times what
+# the largest session here wrote, and of each the copies stay as long as
+# its transcript is there, see let_go_of_old_copies
+LARGE_COPIES = 256 * 1024 * 1024
 # And no more than this to one copy before the others have their turn: a
 # transcript that gained a lot at once, or was made to, does not keep the
 # next one waiting for all of it
@@ -152,9 +168,10 @@ MOST_CHECKED = 2000
 # meanwhile is found that much later. And no more once as many are
 # followed as can be, nothing more is taken in then.
 LISTING_SHARE = 10
-# A transcript of more different lines than this is not compared with its
-# copies, and of the lines found gone or put in no more is held than this,
-# all of them together, as the entries they are once read (see
+# A transcript of more lines than this, of those that are not blank, is
+# not compared with its copies: each has its place held, to be compared
+# in order. And of the lines found gone or put in no more is held than
+# this, all of them together, as the entries they are once read (see
 # held_size): both are a session's to make large
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
@@ -182,6 +199,13 @@ MOST_WRITTEN_NAMED = 10
 # Of the directories of transcripts that could not be listed, as many as
 # are named when the session is over
 MOST_UNLISTED_SHOWN = 5
+# Of the transcripts of sessions gone from where they were followed, as
+# many as are looked for at once in the other directories of projects,
+# and in no more of those than this, those made while the session ran
+# first: each is a look at a file in each, and a session can make any
+# number of either, see Copier._seek
+MOST_SOUGHT = 16
+MOST_SEARCHED = 2000
 # Of the file that says when a launcher first added to the copies of a
 # transcript, by its own clock, next to its copy, see copied_between. No
 # more of it is read than this
@@ -359,19 +383,19 @@ class Beyond:
 def _keep_with_last(copy: Path, last: Path) -> int:
     """Add what a copy holds to the last copy that was put aside, as far
     as that has room (see MOST_COPIED). From a line of its own on: a
-    copy can end within a line. How many bytes had no room."""
-    with open(copy, "rb") as held, open(last, "ab") as aside:
+    copy can end within a line. A hole as a hole, see add_from. How
+    many bytes had no room. The last one made anew for the user alone
+    where it is gone meanwhile, as every file of the copies is."""
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+    with (
+        open(copy, "rb") as held,
+        os.fdopen(os.open(last, flags, 0o600), "ab") as aside,
+    ):
         left = os.fstat(held.fileno()).st_size
         room = MOST_COPIED - aside.tell()
         if left and room > 0:
             aside.write(b"\n")
-            room -= 1
-        while left and room > 0:
-            data = held.read(min(CHUNK, left, room))
-            if not data:
-                break
-            aside.write(data)
-            left, room = left - len(data), room - len(data)
+            left -= add_from(aside, held, 0, min(left, room - 1))
     return left
 
 
@@ -445,7 +469,10 @@ def catch_up(
     could not be opened. Under a lock, the launchers of other sessions of
     the project copy it too. With top, the directory of projects it is
     in, by each directory from there (see plain_below), and the read
-    right given back where a session took it away, as a copier does."""
+    right given back where a session took it away, as a copier does. A
+    hole of a sparse transcript is kept as a hole, see add_from: it is
+    counted in what was added all the same, the copy is as long as the
+    transcript was."""
     if top is None:
         source = plain_or_why(transcript)
     else:
@@ -453,7 +480,6 @@ def catch_up(
     if isinstance(source, Unopened):
         return source
     private_dir(str(copy.parent))
-    added = 0
     # The copy that is there once locked: one put aside by the launcher
     # that had the lock is let go of, see open_locked
     with source, open_locked(copy) as kept:
@@ -463,13 +489,7 @@ def catch_up(
             # the next look, however often that has happened.
             _start_anew(copy, kept.fileno())
             return 0
-        source.seek(have)
-        while have + added < MOST_COPIED and added < most:
-            data = source.read(min(CHUNK, most - added, MOST_COPIED - have - added))
-            if not data:
-                break
-            kept.write(data)
-            added += len(data)
+        added = add_from(kept, source, have, max(0, min(most, MOST_COPIED - have)))
         if added and not have:
             _note_first(copy)
     return added
@@ -589,6 +609,23 @@ class Copier:
         self.twice: set[tuple[str, ...]] = set()
         self.passed_over = 0
         self.untold: list[Path] = []
+        # Of each transcript of a session followed, which file it was when
+        # last seen, by its device and inode: what tells it where it was
+        # moved to, see _seek
+        self._identity: dict[tuple[str, ...], tuple[int, int]] = {}
+        # Of each session whose transcript was found moved to a directory
+        # of projects that is not the project's, by that directory and the
+        # session's id, the project's own directory it is kept as
+        self._homes: dict[tuple[str, str], str] = {}
+        # Those looked for since they were last seen
+        self._sought: set[tuple[str, ...]] = set()
+        # The directories of projects there as the session started, none
+        # when they could not be listed: one Claude Code makes for a
+        # session moved elsewhere is made while it runs. And how many
+        # there were past MOST_SEARCHED at the most, not looked through.
+        there_then = directory_names(host)
+        self._dirs_at_start = there_then if isinstance(there_then, set) else None
+        self.unsearched = 0
 
     @property
     def lengths(self) -> dict[Path, int]:
@@ -599,6 +636,31 @@ class Copier:
             path: length for path, length in self._lengths.items() if length is not None
         }
 
+    def taken(self) -> int:
+        """How much room on the disk the copies of the transcripts
+        followed take, those put aside and the notes next to them too: a
+        hole takes none where the system keeps it as one, see add_from.
+        Each directory of copies listed once."""
+        named: dict[Path, set[str]] = {}
+        # As they are now, of a copier still at its last look, see
+        # in_background
+        for transcript in list(self._followed.values()):
+            copy = self._copy_of(transcript)
+            named.setdefault(copy.parent, set()).add(copy.name)
+        taken = 0
+        for directory, names in named.items():
+            try:
+                with os.scandir(directory) as listed:
+                    entries = list(listed)
+            except OSError:
+                continue
+            for entry in entries:
+                of = _OF_A_COPY.fullmatch(entry.name)
+                if of and of["copy"] in names and _plain_entry(entry):
+                    with contextlib.suppress(OSError):
+                        taken += entry.stat(follow_symlinks=False).st_blocks * 512
+        return taken
+
     def first_written(self) -> tuple[list[str], int]:
         """The transcripts of sessions seen to be written to, in the order
         they first were, each by where it then was below the directory of
@@ -606,7 +668,10 @@ class Copier:
         they were. The first is the session's own, unless another session
         of the project wrote to its own first: nothing a session runs can
         write before Claude Code does, see note_end of started.py."""
-        named = [str(path.relative_to(self._top)) for path in self._first.values()]
+        # As they are now, of a copier still at its last look, see
+        # in_background
+        first = list(self._first.values())
+        named = [str(path.relative_to(self._top)) for path in first]
         return named[:MOST_WRITTEN_NAMED], len(named)
 
     def written_to(self, transcript: Path) -> bool:
@@ -632,14 +697,21 @@ class Copier:
     def _copy_of(self, transcript: Path) -> Path:
         copy = self._copies.get(transcript)
         if copy is None:
-            copy = self._copies[transcript] = copy_path(self._host, transcript)
+            directory, *below = self._key(transcript)
+            kept_as = self._top.joinpath(directory, *below)
+            copy = self._copies[transcript] = copy_path(self._host, kept_as)
         return copy
 
     def _key(self, transcript: Path) -> tuple[str, ...]:
         """Which transcript it is, wherever it is: by its path below its
         directory, and the project's own directory that is or that it is
-        of a worktree of, as its copy is kept, see copy_path."""
+        of a worktree of, as its copy is kept, see copy_path. Of a session
+        found moved to another directory of projects (see _seek), and of
+        its subagents there, the project's own it was moved from."""
         directory, *below = transcript.relative_to(self._top).parts
+        home = self._homes.get((directory, below[0].removesuffix(TRANSCRIPT_SUFFIX)))
+        if home is not None:
+            return (home, *below)
         own = self._owned.get(directory)
         if own is None:
             own = self._owned[directory] = own_dir_name(self._host, directory)
@@ -685,21 +757,102 @@ class Copier:
         """List the transcripts again, once, when a turn found one gone,
         and give a turn to each of those found elsewhere: Claude Code
         moves a session's transcript to the directory of a worktree, and
-        one moved since the listing is not one out of sight. Whether a
-        turn left more to copy."""
-        gone = [
-            key
-            for key, why in self._looked.items()
-            if why is Unopened.GONE and self._followed[key] in self._written
-        ]
+        one moved since the listing is not one out of sight. Those of
+        sessions still not found are looked for elsewhere, see _seek:
+        each once as it goes out of sight, and at the last look. Whether
+        a turn left more to copy."""
+        gone = [key for key, why in self._looked.items() if why is Unopened.GONE]
         if not gone or self.unfollowed:
             return False
         before = {key: self._followed[key] for key in gone}
-        self._list()
+        if any(path in self._written for path in before.values()):
+            self._list()
+        unsought = [
+            key
+            for key in gone
+            if self._followed[key] == before[key] and (whole or key not in self._sought)
+        ]
+        if self._seek(unsought):
+            self._list()
         found = [
             self._followed[key] for key in gone if self._followed[key] != before[key]
         ]
         return self._turns(found, whole)
+
+    def _seek(self, keys: list[tuple[str, ...]]) -> bool:
+        """Look for the transcripts of sessions not found where they were
+        followed in the other directories of projects, by their names:
+        one there that is the same file as it was when last seen (see
+        same_file) was moved there, as Claude Code moves a session's
+        transcript to the directory of the one the session is moved to
+        (/cd, set_cwd of the SDK), and is followed there from then on,
+        with those of its subagents (see moved_session), against the same
+        copies. Of no more than MOST_SOUGHT at once, in no more than
+        MOST_SEARCHED of them, those not there as the session started
+        first: under covers (see history.py) the others are not the
+        session's to move to. Whether one was found."""
+        sought = [
+            (key, self._identity[key])
+            for key in keys
+            if len(key) == 2 and key in self._identity
+        ][:MOST_SOUGHT]
+        self._sought.update(key for key, _ in sought)
+        names = directory_names(self._host) if sought else set()
+        if not sought or not isinstance(names, set):
+            return False
+        owned = {directory.name for directory in own_transcript_dirs(self._host)}
+        at_start = self._dirs_at_start or set()
+        others = sorted(
+            (name in at_start, name)
+            for name in names
+            if not any(name == own or worktree_of(name, own) for own in owned)
+        )
+        self.unsearched = max(self.unsearched, len(others) - MOST_SEARCHED)
+        found = False
+        for (own, name), identity in sought:
+            for _, directory in others[:MOST_SEARCHED]:
+                if same_file(self._top, self._top / directory / name, identity):
+                    session = name.removesuffix(TRANSCRIPT_SUFFIX)
+                    self._homes[(directory, session)] = own
+                    found = True
+                    break
+        return found
+
+    def _listed(self) -> Listed:
+        """The project's transcripts, see listed_transcripts, with those
+        of the sessions found moved elsewhere where they are now, see
+        _seek."""
+        listed = listed_transcripts(self._host, subagents=True, give_back=True)
+        for directory, session in list(self._homes):
+            transcript = self._top / directory / f"{session}{TRANSCRIPT_SUFFIX}"
+            theirs = moved_session(self._host, transcript, give_back=True)
+            listed.transcripts += theirs.transcripts
+            listed.unlisted.update(theirs.unlisted)
+        return listed
+
+    @property
+    def away(self) -> list[str]:
+        """The directories of projects transcripts of sessions were found
+        moved to and followed in, see _seek. As they are now, of a copier
+        still at its last look, see in_background."""
+        return sorted({directory for directory, _ in list(self._homes)})
+
+    def made(self) -> list[str] | None:
+        """The directories of projects made while the session ran that
+        are not the project's and that no transcript was followed in,
+        none where that cannot be told: Claude Code makes one as a session
+        is moved to another working directory, and writes there what
+        follows, which is not copied. Another session can have made it
+        too."""
+        now = directory_names(self._host)
+        if self._dirs_at_start is None or not isinstance(now, set):
+            return None
+        owned = {directory.name for directory in own_transcript_dirs(self._host)}
+        return sorted(
+            name
+            for name in now - self._dirs_at_start - set(self.away)
+            if not any(name == own or worktree_of(name, own) for own in owned)
+        )
 
     def _list(self) -> None:
         """List the transcripts that are there, follow each that is
@@ -708,7 +861,7 @@ class Copier:
         its directory could not be listed or as gone. Those that are gone
         are let go of, a session can make any number, but for those that
         are followed: one that is back is seen again."""
-        listed = listed_transcripts(self._host, subagents=True, give_back=True)
+        listed = self._listed()
         self.unlisted.update(listed.unlisted)
         self.passed_over = max(self.passed_over, listed.passed_over)
         if len(listed.untold) > len(self.untold):
@@ -797,6 +950,9 @@ class Copier:
             link = stat.S_ISLNK(about.st_mode)
             self._looked[key] = Unopened.LINK if link else Unopened.OTHER
             return False
+        if len(key) == 2:
+            self._identity[key] = (about.st_dev, about.st_ino)
+            self._sought.discard(key)
         there, have = about.st_size, length(copy) or 0
         closed = not about.st_mode & READ_FILE
         if not closed and (there == have or MOST_COPIED <= have < there):
@@ -1076,6 +1232,62 @@ def transcripts_copied(host: Host) -> Iterator[Copier]:
                 " of them is not known",
             )
         _warn_unseen(copier)
+        _warn_large(copier, host)
+
+
+def _warn_large(copier: Copier, host: Host) -> None:
+    """Say how much room the copies of the transcripts written in the
+    session take on the disk, where it is more than LARGE_COPIES: a
+    session can make its transcripts as large as the launcher copies
+    them, and remove them, the copies then stay KEPT_DAYS."""
+    taken = copier.taken()
+    if taken > LARGE_COPIES:
+        warn(
+            "the launcher's copies of the transcripts written in this session"
+            f" take {taken >> 20} MB on the disk, in"
+            f" {host.state.transcript_copies_dir}: a session can make them that"
+            " large, and they stay as long as the transcripts are there and"
+            f" {KEPT_DAYS} days after",
+        )
+
+
+def _named(names: list[str]) -> str:
+    """Names of directories as the end of a session says them, the first
+    MOST_UNLISTED_SHOWN and how many more."""
+    named = ", ".join(flat(name) for name in names[:MOST_UNLISTED_SHOWN])
+    more = len(names) - MOST_UNLISTED_SHOWN
+    return named + (f", and {more} more" if more > 0 else "")
+
+
+def _warn_moved(copier: Copier) -> None:
+    """Say where the transcripts of sessions were found moved to, out of
+    the project's directories, and the directories of projects made
+    while the session ran that no transcript was followed in: what
+    Claude Code writes after a session is moved to another working
+    directory (/cd) is there."""
+    if copier.away:
+        warn(
+            "transcripts of sessions were moved to other directories of"
+            f" projects ({_named(copier.away)}), as Claude Code moves one to"
+            " that of the directory a session is moved to (/cd): the launcher"
+            " followed them there by which file each is, --trace shows them"
+            " from its copies as REMOVED",
+        )
+    made = copier.made()
+    if made:
+        warn(
+            f"{len(made)} directories of projects that are not the project's"
+            f" were made while the session ran ({_named(made)}), as Claude Code"
+            " makes one for a session moved to another working directory"
+            " (/cd): what was written there is not copied, nor known",
+        )
+    if copier.unsearched:
+        warn(
+            f"{copier.unsearched} directories of projects were not looked"
+            " through for the transcripts that were gone, past the"
+            f" {MOST_SEARCHED} a launcher looks through: one moved to them is"
+            " not copied from then on",
+        )
 
 
 def _warn_unseen(copier: Copier) -> None:
@@ -1111,6 +1323,7 @@ def _warn_unseen(copier: Copier) -> None:
             f" worktrees than the {MOST_WORKTREES} a launcher lists, what the"
             " session wrote in those is not known",
         )
+    _warn_moved(copier)
     if copier.untold:
         named = "; ".join(
             flat(str(path)) for path in copier.untold[:MOST_UNLISTED_SHOWN]
@@ -1126,52 +1339,180 @@ def _warn_unseen(copier: Copier) -> None:
         )
 
 
-def _lines_of(
-    path: Path, end: int | None = None
-) -> Iterator[tuple[bytes, bytes | None]]:
-    """The whole lines of a transcript or of a copy, one at a time, each
-    as what stands for it and the line itself, none for a file that
-    cannot be read: those that end within its first end bytes when told
-    so. A last line without its end is still being written, or was when
-    the copy was made. Of a line too long to be held there is what stands
-    for it alone, see digested_lines: it is compared like any other, by
-    that."""
+def _lines_of(path: Path) -> Iterator[tuple[bytes, bytes | None]]:
+    """The lines of a copy, one at a time, each as what stands for it and
+    the line itself, none for a file that cannot be read. A last line
+    without its end too, as it would stand with its end (see
+    digested_lines): what reads the transcript takes it for an entry,
+    and a copy put aside, or that of a transcript that is gone, is never
+    added to again. Of a line too long to be held there is what stands
+    for it alone: it is compared like any other, by that."""
     file = open_plain(path)
     if file is None:
         return
     with file:
-        yield from _lines_in(file, end)
+        yield from digested_lines(file, LINE_LIMIT, last=True)
 
 
-def _lines_in(
-    file: BinaryIO, end: int | None = None
-) -> Iterator[tuple[bytes, bytes | None]]:
-    """The whole lines of an open file, from where it is, as _lines_of
-    gives them."""
-    if end is None:
-        yield from digested_lines(file, LINE_LIMIT)
-        return
+def _lines_within(file: BinaryIO, end: int) -> Iterator[tuple[bytes, bytes | None]]:
+    """The lines of an open transcript from where it is, as _lines_of has
+    them, that end within its first end bytes."""
     # Where each line ends, by its length: asked of the file only for one
     # that is not held, too long or with a hole that was not read
     ends = file.tell()
-    for digest, line in digested_lines(file, LINE_LIMIT):
+    for digest, line in digested_lines(file, LINE_LIMIT, last=True):
         ends = file.tell() if line is None else ends + len(line)
         if ends > end:
             return
         yield digest, line
 
 
-def line_digests(file: BinaryIO, most: int) -> dict[bytes, bool] | None:
-    """What stands for each line of an open transcript, each with whether
-    a copy has that line too, not yet. None for one of more than so many
-    different lines: they are not all held to be compared with, a
-    transcript can be made of lines of a byte each."""
-    digests: dict[bytes, bool] = {}
-    for digest, _ in _lines_in(file):
-        digests[digest] = False
-        if len(digests) > most:
+def _blank(line: bytes | None) -> bool:
+    """Whether a line holds nothing but blanks, and so no entry (see
+    line_read): such lines are counted and not compared, a session can
+    write any number of them at a byte each, and none is shown."""
+    return line is not None and not line.strip()
+
+
+class _Placed:
+    """The lines of a transcript, each by what stands for it (see
+    digested_lines), with its places among them, the first first: as
+    many as it has of that line. Of those that are not blank, see
+    _blank."""
+
+    def __init__(self) -> None:
+        self._places: dict[bytes, int | list[int]] = {}
+        self.count = 0
+
+    @classmethod
+    def of(cls, file: BinaryIO, most: int) -> _Placed | None:
+        """Those of an open transcript, from where it is. None for one of
+        more than so many: they are not all held to be compared with, a
+        transcript can be made of lines of a few bytes each."""
+        placed = cls()
+        for digest, line in digested_lines(file, LINE_LIMIT, last=True):
+            if _blank(line):
+                continue
+            if placed.count >= most:
+                return None
+            had = placed._places.get(digest)
+            if had is None:
+                placed._places[digest] = placed.count
+            elif isinstance(had, int):
+                placed._places[digest] = [had, placed.count]
+            else:
+                had.append(placed.count)
+            placed.count += 1
+        return placed
+
+    def __contains__(self, digest: bytes) -> bool:
+        return digest in self._places
+
+    def take(self, digest: bytes, taken: dict[bytes, int]) -> int | None:
+        """The place of the first line that stands as digest and is not
+        taken yet, by how many of them are (taken), which this takes.
+        None when there is no such line left: a line a copy has twice is
+        one the transcript must have twice."""
+        had = self._places.get(digest)
+        if had is None:
             return None
-    return digests
+        used = taken.get(digest, 0)
+        if isinstance(had, int):
+            if used:
+                return None
+            taken[digest] = 1
+            return had
+        if used >= len(had):
+            return None
+        taken[digest] = used + 1
+        return had[used]
+
+
+class _Current:
+    """The copy a transcript is copied to now, read to be compared with
+    it in order: the transcript's bytes from its first one on, as far as
+    they were copied. Its last line without its end is the start of the
+    transcript's line there where the transcript has the same bytes
+    there and more after them, written as the copy was made, or cut by
+    the copy's limit: no line of the copy, the transcript's is compared
+    once it is copied. Otherwise it is one, as _lines_of has it."""
+
+    def __init__(self, copy: Path, transcript: BinaryIO) -> None:
+        self._copy = copy
+        self._transcript = transcript
+        # How far into the transcript the lines read go: each line of the
+        # transcript that ends within it, the copy had where it has it
+        self.covered = 0
+
+    def lines(self) -> Iterator[tuple[bytes, bytes | None]]:
+        """Its lines, one at a time, as _lines_of gives them."""
+        file = open_plain(self._copy)
+        if file is None:
+            return
+        with file:
+            for digest, line in digested_lines(file, LINE_LIMIT, last=True):
+                end = file.tell()
+                if not _ended(file, line, end) and _goes_on(
+                    file, self._transcript, self.covered, end
+                ):
+                    return
+                self.covered = end
+                yield digest, line
+
+
+def _ended(file: BinaryIO, line: bytes | None, end: int) -> bool:
+    """Whether a line of an open file, read up to end, has its end: by
+    the byte before end for one that is not held."""
+    if line is not None:
+        return line.endswith(b"\n")
+    return end > 0 and os.pread(file.fileno(), 1, end - 1) == b"\n"
+
+
+def _goes_on(copy: BinaryIO, transcript: BinaryIO, start: int, end: int) -> bool:
+    """Whether a transcript goes on past end, with the bytes a copy has
+    from start to end where it has them."""
+    if os.fstat(transcript.fileno()).st_size <= end:
+        return False
+    while start < end:
+        size = min(CHUNK, end - start)
+        ours = os.pread(copy.fileno(), size, start)
+        if not ours or ours != os.pread(transcript.fileno(), size, start):
+            return False
+        start += len(ours)
+    return True
+
+
+def _rising(places: Sequence[int]) -> bytearray:
+    """Which of the places, each a different one, are those of the
+    longest run of them that rises, one for each in their order: of the
+    lines of a copy the transcript has (see _Placed.take), those it has
+    in the same order. At once where they all rise, as they do in a
+    transcript as it was copied, else by patience sorting (n log n)."""
+    count = len(places)
+    if all(one < next_one for one, next_one in itertools.pairwise(places)):
+        return bytearray(b"\x01") * count
+    # Of each length of a run found so far, which place ends the one that
+    # ends lowest, and that end; of each place, the one before it in its
+    # run
+    ends: list[int] = []
+    lowest: list[int] = []
+    before = array.array("q", [-1]) * count
+    for at, place in enumerate(places):
+        run = bisect.bisect_left(lowest, place)
+        if run:
+            before[at] = ends[run - 1]
+        if run == len(ends):
+            ends.append(at)
+            lowest.append(place)
+        else:
+            ends[run] = at
+            lowest[run] = place
+    kept = bytearray(count)
+    at = ends[-1] if ends else -1
+    while at >= 0:
+        kept[at] = 1
+        at = before[at]
+    return kept
 
 
 def opened_transcript(host: Host, transcript: Path) -> BinaryIO | Unopened:
@@ -1366,8 +1707,8 @@ class Compared:
     copied: bool = False
     # How many lines the copies hold
     lines: int = 0
-    # The entries the copies have and the transcript no longer does, in
-    # the order they were copied
+    # The entries the copies have and the transcript no longer does where
+    # they had them, in the order they were copied
     gone: list[dict] = field(default_factory=list)
     # How often it was rewritten shorter while a launcher watched
     rewritten: int = 0
@@ -1380,8 +1721,9 @@ class Compared:
     # no more than MOST_GONE_HELD of them
     more_gone: int = 0
     # The entries of the lines the transcript has, where its copy holds
-    # what it had, that no copy has: put in later, in the place of what
-    # was copied or between, in the order they are in it
+    # what it had, that its copy does not have there: put in later, in
+    # the place of what was copied or between, or moved from where they
+    # were, in the order they are in it
     put_in: list[dict] = field(default_factory=list)
     # How many more lines were put in than the entries of put_in, which
     # holds no more than MOST_GONE_HELD leaves of them after gone
@@ -1413,8 +1755,8 @@ class Compared:
 
     @property
     def uncopied(self) -> int:
-        """How many lines the transcript has that no copy has, where its
-        copy holds what it had."""
+        """How many lines the transcript has that its copy does not have
+        there, where it holds what it had."""
         return len(self.put_in) + self.more_put_in
 
     def header(self, subagents: int = 0) -> list[str]:
@@ -1489,7 +1831,8 @@ class Compared:
         if self.uncopied:
             changed.append(
                 f"{name}CHANGED: {self.uncopied} lines in the part the launcher"
-                f" copied are in no copy of {it}, they are shown as PUT IN"
+                f" copied are not in the copy of {it}, or not in that order,"
+                " they are shown as PUT IN"
             )
         return changed
 
@@ -1541,96 +1884,195 @@ def compare(host: Host, transcript: Path) -> Compared:
     does, line by line, and what it has that they never did where its
     copy holds what it had: a session that edits its transcript can do
     so in place, without making it shorter, and can put a line in among
-    those that were copied. One that cannot be read is not one that is
-    gone, see opened_transcript: what the copies hold of it is all that
-    is known of it, as of one that was removed."""
+    those that were copied, or write the same lines back in another
+    order. The copy it is copied to now is compared in order, see
+    _gone_from_current, those put aside line by line, see
+    _gone_from_aside. One that cannot be read is not one that is gone,
+    see opened_transcript: what the copies hold of it is all that is
+    known of it, as of one that was removed."""
     copy = copy_path(host, transcript)
-    copies = [*put_aside(copy), copy]
+    aside = put_aside(copy)
     beyond = Beyond.of(copy)
     found = Compared(
-        rewritten=len(copies) - 1 + beyond.rewrites,
+        rewritten=len(aside) + beyond.rewrites,
         dropped=beyond.dropped,
         no_room=beyond.no_room,
         unseen=beyond.unseen,
         more_unseen=beyond.more_unseen,
     )
-    copied = (line for path in copies for line in _lines_of(path))
-    first = next(copied, None)
-    if first is None:
+    if not any(length(path) for path in [*aside, copy]):
         # Nothing to compare with, the transcript is not read for it: a
         # session can make any number that were never copied
         return found
-    found.copied = True
     opened = opened_transcript(host, transcript)
     room = _Room(MOST_GONE_HELD)
+    # The lines found gone of those put aside, each once
+    seen: set[bytes] = set()
     if isinstance(opened, Unopened):
         found.removed = opened is Unopened.GONE
         found.unread = "" if found.removed else opened.value
-        _find_gone(found, itertools.chain([first], copied), {}, room)
+        for path in [*aside, copy]:
+            _gone_from_aside(found, _lines_of(path), _Placed(), seen, room)
+        found.copied = found.lines > 0
         return found
     with opened:
         # Neither side is held whole: the copies are read a line at a
         # time, against what stands for each line of the transcript, then
-        # the transcript against what of it the copies were found to have
-        current = line_digests(opened, MOST_COMPARED)
-        _find_gone(found, itertools.chain([first], copied), current, room)
-        if current is not None:
+        # the transcript against what of it its copy was found to have
+        placed = _Placed.of(opened, MOST_COMPARED)
+        for path in aside:
+            _gone_from_aside(found, _lines_of(path), placed, seen, room)
+        had, covered = _gone_from_current(found, copy, opened, placed, seen, room)
+        if had is not None:
             opened.seek(0)
-            _find_put_in(found, opened, current, length(copy) or 0, room)
+            _find_put_in(found, opened, had, covered, room)
         size = os.fstat(opened.fileno()).st_size
-    found.uncompared = current is None
+    found.copied = found.lines > 0
+    found.uncompared = placed is None
     found.cut_short = (length(copy) or 0) >= MOST_COPIED and size > (length(copy) or 0)
     return found
 
 
-def _find_gone(
+def _gone_from_aside(
     found: Compared,
-    copied: Iterable[tuple[bytes, bytes | None]],
-    current: dict[bytes, bool] | None,
+    lines: Iterable[tuple[bytes, bytes | None]],
+    placed: _Placed | None,
+    seen: set[bytes],
     room: _Room,
 ) -> None:
-    """Count the lines of the copies, and add to what was found the
-    entries of those the transcript no longer has (current, none when it
-    is not compared), each once, as far as there is room. Of those it
-    still has, note that a copy has them."""
-    seen: set[bytes] = set()
-    for digest, line in copied:
+    """Count the lines of a copy put aside, and add to what was found the
+    entries of those the transcript has nowhere (placed, none when it is
+    not compared), each once of all the copies (seen), as far as there is
+    room. One put aside holds what the transcript held before it was
+    rewritten, which is said, and the last one may hold what several
+    copies did, one after the other: what it has is looked for anywhere
+    in the transcript, not in its order."""
+    for digest, line in lines:
         found.lines += 1
-        if current is None or digest in seen:
-            continue
-        if digest in current:
-            current[digest] = True
+        if placed is None or _blank(line) or digest in placed or digest in seen:
             continue
         if len(seen) < MOST_COMPARED:
             seen.add(digest)
-        entry, held = room.held(line)
-        if not held:
-            found.more_gone += 1
-        elif entry:
-            found.gone.append(entry)
+        _add_gone(found, line, room)
+
+
+def _gone_from_current(
+    found: Compared,
+    copy: Path,
+    transcript: BinaryIO,
+    placed: _Placed | None,
+    seen: set[bytes],
+    room: _Room,
+) -> tuple[bytearray | None, int]:
+    """Count the lines of the copy a transcript is copied to now (see
+    _Current), and add to what was found the entries of those that are
+    not where the transcript has them, as far as there is room: all but
+    the longest run of them it has in the same order, see _rising. Claude
+    Code only adds to a transcript, the same lines in another order are
+    not what was copied. Not one a copy put aside was found to have that
+    the transcript has nowhere (seen), it is the same line. Returns which
+    lines of the transcript the copy has where it has them, by their
+    place, none when it is not compared (placed), and how far into it
+    the copy's lines go."""
+    current = _Current(copy, transcript)
+    if placed is None:
+        found.lines += sum(1 for _ in current.lines())
+        return None, current.covered
+    taken: dict[bytes, int] = {}
+    places = array.array("q")
+    read = compared = 0
+    for digest, line in current.lines():
+        read += 1
+        if _blank(line):
+            continue
+        compared += 1
+        place = placed.take(digest, taken)
+        if place is not None:
+            places.append(place)
+    found.lines += read
+    kept = _rising(places)
+    if len(places) == compared and 0 not in kept:
+        had = bytearray(placed.count)
+        for place in places:
+            had[place] = 1
+        return had, current.covered
+    # Read again for the entries of those that are not, none is held
+    # meanwhile: no further than before, a launcher may be adding to it
+    again = itertools.islice(_Current(copy, transcript).lines(), read)
+    return _gone_out_of_order(found, again, placed, kept, seen, room), current.covered
+
+
+def _gone_out_of_order(
+    found: Compared,
+    lines: Iterable[tuple[bytes, bytes | None]],
+    placed: _Placed,
+    kept: bytearray,
+    seen: set[bytes],
+    room: _Room,
+) -> bytearray:
+    """Add to what was found the entries of the lines of the copy a
+    transcript is copied to now that are not where it has them, as far as
+    there is room: those it has no place left for, but for one found gone
+    of a copy put aside (seen), and those whose place is not kept, see
+    _rising. Which lines of the transcript the copy has where it has
+    them, by their place."""
+    had = bytearray(placed.count)
+    taken: dict[bytes, int] = {}
+    matched = 0
+    for digest, line in lines:
+        if _blank(line):
+            continue
+        place = placed.take(digest, taken)
+        if place is None:
+            if digest in seen:
+                continue
+        else:
+            matched += 1
+            if matched <= len(kept) and kept[matched - 1]:
+                had[place] = 1
+                continue
+        _add_gone(found, line, room)
+    return had
+
+
+def _add_gone(found: Compared, line: bytes | None, room: _Room) -> None:
+    """Add a line found gone to what was found, as its entry where there
+    is room for it, else counted."""
+    entry, held = room.held(line)
+    if not held:
+        found.more_gone += 1
+    elif entry:
+        found.gone.append(entry)
 
 
 def _find_put_in(
     found: Compared,
     transcript: BinaryIO,
-    current: dict[bytes, bool],
+    had: bytearray,
     covered: int,
     room: _Room,
 ) -> None:
     """Add to what was found the entries of the lines of a transcript
-    that no copy has (see current), of those within its first so many
-    bytes (covered), as far as there is room: its copy holds what it had
+    that its copy does not have where it has them (had, by their place,
+    see _gone_from_current), of those within its first so many bytes
+    (covered), as far as there is room: its copy holds what it had
     there. What it has past those was written after the copy stopped,
     which is said otherwise (see Beyond and cut_short), or is still to be
-    copied. Not read again when a copy has every line it has."""
-    if all(current.values()):
+    copied. Not read again when the copy has every line it has where it
+    has it."""
+    if 0 not in had:
         return
-    for digest, line in _lines_in(transcript, covered):
-        # One it did not have when it was first read is none of those
-        if current.get(digest, True):
+    place = 0
+    for _, line in _lines_within(transcript, covered):
+        if _blank(line):
             continue
-        entry, held = room.held(line)
-        if not held:
-            found.more_put_in += 1
-        elif entry:
-            found.put_in.append(entry)
+        if place >= len(had):
+            # Written since it was first read
+            return
+        if not had[place]:
+            entry, held = room.held(line)
+            if not held:
+                found.more_put_in += 1
+            elif entry:
+                found.put_in.append(entry)
+        place += 1

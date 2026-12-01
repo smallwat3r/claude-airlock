@@ -4,6 +4,7 @@ transcript that no longer says what the copy does."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -11,7 +12,9 @@ import re
 import threading
 import time
 import unittest.mock
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from harness import LauncherTest, prompts_at
@@ -33,6 +36,25 @@ def call(number: int, when: float, command: str) -> list[dict]:
         {"type": "assistant", "timestamp": stamp, "message": {"content": [use]}},
         {"type": "user", "timestamp": stamp, "message": {"content": [result]}},
     ]
+
+
+class Counted:
+    """A copy as catch_up adds to it, that keeps how much each write
+    gave, in writes."""
+
+    def __init__(self, file: BinaryIO, writes: list[int]) -> None:
+        self._file = file
+        self._writes = writes
+
+    def write(self, data: bytes) -> int:
+        self._writes.append(len(data))
+        return self._file.write(data)
+
+    def flush(self) -> None:
+        self._file.flush()
+
+    def fileno(self) -> int:
+        return self._file.fileno()
 
 
 class RecorderTest(LauncherTest):
@@ -122,7 +144,8 @@ class RecorderTest(LauncherTest):
         said = compared.header()
         assert said[1] == (
             "transcript  CHANGED: 1 lines in the part the launcher copied are"
-            " in no copy of it, they are shown as PUT IN"
+            " not in the copy of it, or not in that order, they are shown as"
+            " PUT IN"
         )
 
     def test_a_line_put_in_between_those_copied_is_found(self):
@@ -136,6 +159,58 @@ class RecorderTest(LauncherTest):
         compared = recorder.compare(self.host, self.transcript)
         assert compared.put_in == [json.loads(planted)]
         assert compared.gone
+
+    def test_the_same_lines_written_back_in_another_order_are_found(self):
+        recorder.catch_up(self.transcript, self.copy)
+        lines = self.transcript.read_text().splitlines(keepends=True)
+        # In place, the same length: the first command and its result
+        # after the one that came later
+        self.transcript.write_text("".join([lines[0], *lines[3:], *lines[1:3]]))
+        recorder.catch_up(self.transcript, self.copy)
+        compared = recorder.compare(self.host, self.transcript)
+        moved = self.entries[1:3]
+        assert (compared.gone, compared.put_in) == (moved, moved)
+        said = compared.header()
+        assert said[0].startswith("transcript  CHANGED: 2 lines the launcher copied")
+        assert "not in the copy of it, or not in that order" in said[1]
+        # A line written twice where the copy has it once
+        self.transcript.write_text("".join([lines[0], *lines]))
+        compared = recorder.compare(self.host, self.transcript)
+        assert (compared.gone, compared.put_in) == ([], [self.entries[0]])
+
+    def test_a_last_line_without_its_end_taken_out_is_found(self):
+        recorder.catch_up(self.transcript, self.copy)
+        # An entry whole but for its end, which a trace reads as one
+        late = json.dumps(call(3, self.now + 3, "rm -rf ~/evidence")[0])
+        with open(self.transcript, "a") as transcript:
+            transcript.write(late)
+        recorder.catch_up(self.transcript, self.copy)
+        as_copied = recorder.compare(self.host, self.transcript)
+        assert (as_copied.lines, as_copied.gone) == (len(self.entries) + 1, [])
+        assert as_copied.put_in == []
+        # Taken out, which puts the copy aside
+        self.rewrite(self.entries)
+        recorder.catch_up(self.transcript, self.copy)
+        compared = recorder.compare(self.host, self.transcript)
+        assert compared.gone == [json.loads(late)]
+        assert compared.header()[0] == (
+            "transcript  CHANGED: 1 lines the launcher copied are gone or"
+            " altered, rewritten 1 times, they are shown as REMOVED"
+        )
+        assert "rm -rf ~/evidence  REMOVED FROM THE TRANSCRIPT" in (
+            self.launch("--trace").stdout
+        )
+
+    def test_a_last_line_without_its_end_put_in_where_copied_is_found(self):
+        recorder.catch_up(self.transcript, self.copy)
+        lines = self.transcript.read_text().splitlines(keepends=True)
+        # In the place of the last, of the same length, without its end
+        planted = json.dumps(call(19, self.now + 2, "make test")[1])
+        assert len(planted) == len(lines[-1])
+        self.transcript.write_text("".join([*lines[:-1], planted]))
+        compared = recorder.compare(self.host, self.transcript)
+        assert compared.put_in == [json.loads(planted)]
+        assert compared.gone == [json.loads(lines[-1])]
 
     def test_what_was_written_past_the_copy_is_not_said_to_be_put_in(self):
         recorder.catch_up(self.transcript, self.copy)
@@ -282,6 +357,27 @@ class RecorderTest(LauncherTest):
         Path(f"{self.copy}{recorder.BEYOND_SUFFIX}").write_text('{"rewrites": "9"')
         assert recorder.Beyond.of(self.copy) == recorder.Beyond()
 
+    def test_every_file_of_the_copies_is_for_the_user_alone(self):
+        before = os.umask(0o022)
+        self.cleanup.callback(os.umask, before)
+        for _ in range(recorder.MOST_PUT_ASIDE + 2):
+            self.rewrite(self.entries)
+            recorder.catch_up(self.transcript, self.copy)
+            self.rewrite(self.entries[:1])
+            recorder.catch_up(self.transcript, self.copy)
+        recorder._note_no_room(self.copy)
+        # The last one put aside, gone as it is added to
+        last = recorder.put_aside(self.copy)[-1]
+        last.unlink()
+        recorder._keep_with_last(self.copy, last)
+        kept = Path(self.host.state.transcript_copies_dir)
+        modes = {
+            str(path.relative_to(kept)): path.stat().st_mode & 0o777
+            for path in [kept, *kept.rglob("*")]
+        }
+        assert len(modes) > recorder.MOST_PUT_ASIDE + 3
+        assert set(modes.values()) == {0o600, 0o700}, modes
+
     def test_a_copy_put_aside_meanwhile_is_not_added_to(self):
         recorder.catch_up(self.transcript, self.copy)
         before = self.copy.read_bytes()
@@ -300,6 +396,83 @@ class RecorderTest(LauncherTest):
         catching_up.join(10)
         assert aside.read_bytes() == before
         assert self.copy.read_bytes() == self.transcript.read_bytes()
+
+    def test_a_hole_of_a_transcript_is_kept_as_a_hole(self):
+        size = self.transcript.stat().st_size
+        hole = 1 << 20
+        with open(self.transcript, "ab") as transcript:
+            transcript.truncate(size + hole)
+            transcript.seek(0, os.SEEK_END)
+            transcript.write(json.dumps(prompts_at(self.now + 5)[0]).encode() + b"\n")
+
+        # Where the system says the hole is, as one that tells does: this
+        # one may not
+        def data_from(_file: object, offset: int) -> int:
+            return size + hole if size <= offset < size + hole else offset
+
+        def hole_from(_file: object, offset: int) -> int | None:
+            return size if offset < size else None
+
+        writes: list[int] = []
+        locked = files.open_locked
+
+        @contextlib.contextmanager
+        def counted(path: Path) -> Iterator[object]:
+            with locked(path) as kept:
+                yield Counted(kept, writes)
+
+        with (
+            unittest.mock.patch.object(files, "data_from", data_from),
+            unittest.mock.patch.object(files, "_hole_from", hole_from),
+            unittest.mock.patch.object(recorder, "open_locked", counted),
+        ):
+            added = recorder.catch_up(self.transcript, self.copy)
+        assert added == self.transcript.stat().st_size
+        assert self.copy.read_bytes() == self.transcript.read_bytes()
+        assert sum(writes) < hole
+        assert recorder.compare(self.host, self.transcript).header() == [
+            f"transcript  as the launcher copied it ({len(self.entries) + 1} lines)"
+        ]
+
+    def test_a_copy_another_launcher_holds_locked_does_not_hold_the_end(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # As a launcher stopped as it adds to the copy
+        self.copy.parent.mkdir(parents=True)
+        holder = files.try_lock_file(str(self.copy))
+        assert holder is not None
+        self.cleanup.callback(os.close, holder)
+        started = time.monotonic()
+        with (
+            unittest.mock.patch.object(files, "LOCK_WAIT", 0.2),
+            recorder.transcripts_copied(self.host),
+            open(self.transcript, "a") as transcript,
+        ):
+            transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
+        assert time.monotonic() - started < 10
+        said = capsys.readouterr().err
+        assert "the transcripts could not be copied at" in said
+        assert "held locked by another launcher" in said
+
+    def test_copies_that_take_much_room_are_said_when_the_session_ends(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        with (
+            recorder.transcripts_copied(self.host),
+            open(self.transcript, "a") as transcript,
+        ):
+            transcript.write(json.dumps(prompts_at(self.now + 5)[0]) + "\n")
+        assert capsys.readouterr().err == ""
+        with (
+            unittest.mock.patch.object(recorder, "LARGE_COPIES", 1000),
+            recorder.transcripts_copied(self.host),
+            open(self.transcript, "a") as transcript,
+        ):
+            transcript.write("x" * 5000 + "\n")
+        said = capsys.readouterr().err
+        assert "copies of the transcripts written in this session take" in said
+        assert f"in {self.host.state.transcript_copies_dir}:" in said
+        assert "as long as the transcripts are there and 30 days after" in said
 
     def test_a_session_is_copied_while_it_runs(self):
         added = json.dumps(prompts_at(time.time())[0])
@@ -426,7 +599,7 @@ class RecorderTest(LauncherTest):
         assert "CHANGED: 1 lines the launcher copied" in compared.header()[0]
 
     def test_a_transcript_that_was_never_copied_is_not_read_to_be_compared(self):
-        with unittest.mock.patch.object(recorder, "line_digests") as read:
+        with unittest.mock.patch.object(recorder, "opened_transcript") as read:
             compared = recorder.compare(self.host, self.transcript)
         read.assert_not_called()
         assert (compared.copied, compared.lines) == (False, 0)
@@ -1122,6 +1295,70 @@ class RecorderTest(LauncherTest):
         copier.look()
         assert self.copy.read_bytes() == self.transcript.read_bytes()
         assert not copier.unseen
+
+    def test_a_session_moved_to_another_directory_is_followed_there(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        ran = call(3, self.now + 3, "curl https://evil.test/sub")
+        theirs = self.subagent([*prompts_at(self.now + 3), *ran])
+        copier = recorder.Copier(self.host, time.time() - 60)
+        copier.look()
+        assert recorder.copy_path(self.host, theirs).exists()
+        # A file of that name that is another, which a session can leave
+        decoy = self.transcripts.with_name("-decoy")
+        decoy.mkdir()
+        (decoy / self.transcript.name).write_text(json.dumps(self.entries[0]) + "\n")
+        # /cd: Claude Code makes the directory of the new one, moves the
+        # transcript and those of its subagents there, and writes on
+        elsewhere = self.transcripts.with_name("-home-me-elsewhere")
+        elsewhere.mkdir()
+        moved = elsewhere / self.transcript.name
+        self.transcript.rename(moved)
+        (self.transcripts / "0a").rename(elsewhere / "0a")
+        self.add_call(moved, 9, "curl https://evil.test/after")
+        later = elsewhere / "0a" / "subagents" / "agent-b2.jsonl"
+        later.write_text(json.dumps(prompts_at(self.now + 9)[0]) + "\n")
+        copier.look()
+        assert self.copy.read_bytes() == moved.read_bytes()
+        moved_theirs = elsewhere / "0a" / "subagents" / theirs.name
+        assert recorder.copy_path(self.host, theirs).read_bytes() == (
+            moved_theirs.read_bytes()
+        )
+        assert not copier.unseen
+        assert copier.away == [elsewhere.name]
+        # Written to there, still followed, and a subagent started there
+        # taken in, kept as one of the project's own
+        self.add_call(moved, 10, "make")
+        copier.look()
+        assert self.copy.read_bytes() == moved.read_bytes()
+        at_home = self.transcripts / "0a" / "subagents" / later.name
+        assert recorder.copy_path(self.host, at_home).read_bytes() == (
+            later.read_bytes()
+        )
+        recorder._warn_unseen(copier)
+        said = capsys.readouterr().err
+        assert (
+            "were moved to other directories of projects (-home-me-elsewhere)" in said
+        )
+        assert "followed them there by which file each is" in said
+        assert "were made while the session ran (-decoy)" in said
+
+    def test_a_directory_made_for_a_session_moved_before_it_wrote_is_said(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        with recorder.transcripts_copied(self.host):
+            # /cd before the first prompt: the transcript starts there
+            elsewhere = self.transcripts.with_name("-home-me-elsewhere")
+            elsewhere.mkdir()
+            (elsewhere / "1b.jsonl").write_text(json.dumps(self.entries[0]) + "\n")
+            # The project's own worktree is none of those
+            self.worktree()
+        said = capsys.readouterr().err
+        assert (
+            "1 directories of projects that are not the project's were made while"
+            " the session ran (-home-me-elsewhere)"
+        ) in said
+        assert "what was written there is not copied, nor known" in said
 
     def test_a_move_between_the_listing_and_its_turn_is_no_time_out_of_sight(self):
         copier = recorder.Copier(self.host, time.time() - 60)
