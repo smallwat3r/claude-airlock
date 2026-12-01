@@ -24,11 +24,13 @@ sandbox's own.
   claude-airlock --dockerfile    print the generated Dockerfile, then exit
   claude-airlock --net-log       domains the egress filter denied, then exit
   claude-airlock --net-reload    restart the egress filter, then exit
-  claude-airlock --trace [list | SESSION] [--follow] [--verbose | --json]
-                [--only KIND,...] [--failed]
+  claude-airlock --trace [list | all | stats | SESSION] [--since WHEN]
+                [--follow] [--verbose | --json] [--only KIND,...] [--failed]
                                  what the latest session of this project
                                  did, or the one whose id starts with
-                                 SESSION, list lists them, --json gives
+                                 SESSION, list lists them, all traces each,
+                                 stats sums them up, --since keeps those
+                                 of a span (7d, 2026-11-20), --json gives
                                  JSON Lines, --follow shows what the
                                  sessions do as they do it, --only shows
                                  the kinds of event named (bash, net),
