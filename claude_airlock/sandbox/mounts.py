@@ -200,7 +200,10 @@ def protected_dirs(
     directory is not in the session at all, and passed over. A directory
     that is mounted from inside a protected path is a part of it, and is
     read-only with it: mounted writable it would be written to there,
-    whatever the path around it is said to be."""
+    whatever the path around it is said to be.
+
+    And a directory mounted read-only, each place it is found in one
+    mounted writable, see _read_only_found."""
     dirs = list(dirs)
     inside: list[str] = []
     for raw in settings.protect:
@@ -236,7 +239,34 @@ def protected_dirs(
         for mounted in found:
             if mounted not in roots and mounted not in inside:
                 inside.append(mounted)
-    return dirs, inside
+    return dirs, inside + _read_only_found(dirs, host, inside)
+
+
+def _read_only_found(dirs: list[ExtraDir], host: Host, inside: list[str]) -> list[str]:
+    """Where each directory mounted read-only is found in a directory
+    mounted writable, the project or one next to it, by where the two
+    lead, when that is not where it is mounted, and not protected there
+    already (inside): ~/ref as a link to the project's vendor, or into
+    the shared directory. Mounted at its own path alone, it would be
+    read-only there and writable at the other, the same files under
+    another name. So it is protected there, as a path
+    CLAUDE_AIRLOCK_PROTECT names is in every directory it is found in,
+    held in place, and said. Not where it is one of the mounted
+    directories itself, which is mounted as it is asked for, nor in one
+    mounted read-only, where it is read-only already."""
+    roots = mounted_dirs(dirs, host)
+    found: dict[str, None] = {}
+    for extra in dirs:
+        if not extra.read_only:
+            continue
+        for root in writable_dirs(dirs, host):
+            at = resolved_within(extra.path, root)
+            if at and at not in roots and at not in inside and at not in found:
+                found[at] = None
+                warn(
+                    f"{at} is mounted read-only: it is {extra.path}, mounted read-only"
+                )
+    return list(found)
 
 
 def _held_in_place(

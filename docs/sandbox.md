@@ -75,29 +75,46 @@ What a session is given and what it is kept from.
   planned: its way has to go through no directory the launcher cannot
   look into, and through the same links to the same place, and what is
   hidden or held in place below it has to be as it was when it was
-  found. One that leads into a directory a session can write, or could
-  at an earlier launch, has to be the same file or directory there as
-  well. A session that runs meanwhile and can write there could
-  otherwise swap a directory to be held in place for a link to your
-  home, for docker to mount that writable, or `~/.gitconfig` or
-  `~/.claude/CLAUDE.md` kept in a dotfiles repository for a link to a
-  key, at any time after the rules were asked. Such a change ends the
-  launch, with the path named. Docker resolves the paths itself after
-  that, so a moment remains in which one can still be moved.
+  found, as each directory of another project's transcripts covered in
+  `~/.claude/projects` has to be: swapped for a link, the cover would go
+  where the link leads in the session. One that leads into a directory
+  a session can write, or could at an earlier launch, has to be the
+  same file or directory there as well. A session that runs meanwhile
+  and can write there could otherwise swap a directory to be held in
+  place for a link to your home, for docker to mount that writable, or
+  `~/.gitconfig` or `~/.claude/CLAUDE.md` kept in a dotfiles repository
+  for a link to a key, at any time after the rules were asked. Such a
+  change ends the launch, with the path named. Docker resolves the
+  paths itself after that, so a moment remains in which one can still
+  be moved.
 - Every mount of the session is checked as one at that moment against
   what makes it the session's to have: a directory it is given, at its
   own path and read-only when given so, a path in one of those or in a
   path of the host mounted on its own, never writable in what is
   read-only there, a path of the host that went through the checks
   above, nothing over a hidden file, or what the launcher gives of its
-  own (the base of `~/.claude`, the history, the drop of
-  `CLAUDE_AIRLOCK_API_LOG`, the door of the SSH agent). A mount that is
-  none of these ends the launch before `docker run`, with the path
-  named.
+  own, each of the project or of the session and in its mode: the base
+  of `~/.claude`, the history it keeps of the project, never another
+  project's, the empty directory that covers and the stand-ins of the
+  configuration, read-only, and the session's own drop of
+  `CLAUDE_AIRLOCK_API_LOG` and door of the SSH agent, never another
+  session's. A mount that is none of these ends the launch before
+  `docker run`, with the path named.
+- A mount from or to a path that is not UTF-8 ends the launch, with the
+  path named, each byte that is not UTF-8 by its number (`M\xfcller`).
+  The docker CLI sends the mounts to the daemon as JSON, which changes
+  such a name: a `.env` below one would be hidden at a path that is not
+  there, and read at its own. A session can make such a name in what it
+  is given. Rename or remove it for a session to start.
 - Read-only wins. A directory asked for both ways, by `--add-dir` and
   `--add-dir-ro` or their settings, the shared directory too, is mounted
   read-only, whichever came first. The project itself is always
-  writable: asking for it read-only is refused. A part of your
+  writable: asking for it read-only is refused. A directory asked for
+  read-only that leads into one mounted writable, `~/vendored` as a link
+  to a directory of the project or of the shared directory, is
+  read-only where it is too, as a path `CLAUDE_AIRLOCK_PROTECT` protects
+  is, and the launch says so: the same files would be writable there
+  under their own name. A part of your
   `~/.claude` a session would write (`plugins`, `projects`, the shared
   history, the configuration with `CLAUDE_AIRLOCK_RW_CONFIG=1`) that
   leads into, or holds, a directory mounted read-only or a path

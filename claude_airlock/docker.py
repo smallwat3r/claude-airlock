@@ -569,8 +569,44 @@ def _refuse_unmountable(source: str, target: str, *, daemons: bool = False) -> N
         )
 
 
+def _refuse_not_utf8(source: str, target: str) -> None:
+    """Fatal for a mount whose source or target is not UTF-8, by what is
+    not, as the mounts of every container are written, see _volume_arg
+    and _long_mount_arg. The docker CLI sends a mount to the daemon as
+    JSON, where each byte that is not UTF-8 becomes another character:
+    the mount would go from or to a path that is not there, which docker
+    makes, and what it was to hide or hold in place at the path that is
+    would stay the session's. A session can make such a name above a
+    file of secrets in what it is given."""
+    for path, where in ((source, ""), (target, "at ")):
+        try:
+            path.encode()
+        except UnicodeEncodeError:
+            raise Fatal(
+                f"cannot mount {where}{_bytes_shown(path)}: the path is not UTF-8,"
+                " which docker changes on its way to the daemon, for the mount to"
+                " go elsewhere. A session may have made it so: rename or remove"
+                " it for a session to start"
+            ) from None
+
+
+def _bytes_shown(path: str) -> str:
+    """A path that is not UTF-8 by its bytes, those that are not UTF-8
+    by their number, as it is named on the host. One that holds what no
+    name on the host does (half a surrogate pair read from JSON) by the
+    numbers of that."""
+    try:
+        raw = os.fsencode(path)
+    except UnicodeEncodeError:
+        raw = path.encode(errors="backslashreplace")
+    return flat(raw.decode(errors="backslashreplace"))
+
+
 def _volume_arg(source: str, target: str, options: str) -> str:
-    """A --volume of its three parts, but for what is empty of them."""
+    """A --volume of its three parts, but for what is empty of them.
+    Fatal for a source or a target that is not UTF-8, see
+    _refuse_not_utf8."""
+    _refuse_not_utf8(source, target)
     return "--volume=" + ":".join(part for part in (source, target, options) if part)
 
 
@@ -726,7 +762,8 @@ def _long_mount_arg(source: str, path: str, read_only: bool = True) -> str:
     none is told from the next by a colon. Each part is a field as CSV
     writes them, in quotes when it holds a comma or a quote. Never with
     a line break in it, which that reader changes, see
-    _refuse_line_break."""
+    _refuse_line_break, nor one that is not UTF-8, see _refuse_not_utf8."""
+    _refuse_not_utf8(source, path)
     fields = [f"source={source}", f"target={path}"]
     quoted = [
         '"' + field.replace('"', '""') + '"' if "," in field or '"' in field else field

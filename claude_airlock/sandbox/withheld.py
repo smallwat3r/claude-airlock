@@ -778,7 +778,12 @@ class HostMounts:
         leads to what is read-only in the session, read-only wins as it
         does for a directory asked for both ways, and said. With what is
         hidden in it, see _hidden_below, but in the directories passed
-        over, by their names in it, which whoever asks covers itself."""
+        over, by their names in it, which whoever asks covers itself.
+        Each of those kept in placed_under as it is now, as what is
+        hidden is: a session that writes the path can swap one for a
+        link, which docker follows from where the path is mounted, for
+        the cover to go anywhere in the session, or remove it, for docker
+        to make it as root."""
         try:
             seen = Seen.of(path, self.written)
         except Unresolved as unresolved:
@@ -794,6 +799,9 @@ class HostMounts:
         writable = "ro" not in options.split(",")
         self.args.append(bind(path, target, Origin.HOST, options))
         self.args += self._hide(path, target, hidden, writable=writable)
+        self.placed_under += [
+            Below.of(path, os.path.join(path, name)) for name in passed_over
+        ]
         self.mounted.append((path, target))
         self.seen.append(seen)
         return None

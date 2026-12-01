@@ -23,7 +23,7 @@ from claude_airlock.errors import Fatal
 from claude_airlock.sandbox import home, mounts, remembered, withheld
 from claude_airlock.sandbox.ending import Ending
 from claude_airlock.sandbox.hidden import Hidden, hidden_files, to_cover
-from claude_airlock.sandbox.placed import Placed
+from claude_airlock.sandbox.placed import Placed, _agent_socket
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
 # The bound of the files to hide, by its name for a patch: hidden is what
@@ -564,6 +564,34 @@ class ExtraDirsTest(LauncherTest):
         refused = self.launch_anew("--add-dir-ro", "~/project-link")
         self.assert_refused(refused, "it is the project of this session")
 
+    def test_a_read_only_directory_inside_a_writable_one_is_read_only_there(self):
+        # ~/vendored as a link to a directory of the project, or of the
+        # shared directory: read-only at its own path alone, it would be
+        # writable where it is, the same files under another name
+        vendor = self.project / "deep" / "vendor"
+        kit = self.shared / "kit"
+        for directory in (vendor, kit):
+            directory.mkdir(parents=True)
+        (self.home / "vendored").symlink_to(vendor)
+        (self.home / "kit").symlink_to(kit)
+        vendored, linked_kit = self.home / "vendored", self.home / "kit"
+        result = self.launch("--add-dir-ro", "~/vendored", "--add-dir-ro", "~/kit")
+        assert result.status == 0, result.stderr
+        flags = result.flags
+        for named, real in ((vendored, vendor), (linked_kit, kit)):
+            assert f"--volume={named}:{named}:ro,z" in flags
+            assert f"--volume={real}:{real}:ro,z" in flags
+            assert f"{real} is mounted read-only: it is {named}" in result.stderr
+        # Held in place where it is, it cannot be moved aside and made again
+        held = self.project / "deep"
+        assert f"--volume={held}:{held}:z" in flags
+        protected = f"--env=CLAUDE_AIRLOCK_PROTECT={vendor}:{kit}"
+        assert protected in flags
+        # Named where it is, it is the directory mounted read-only itself
+        flags = self.launch_anew("--add-dir-ro", str(vendor)).flags
+        assert f"--volume={vendor}:{vendor}:ro,z" in flags
+        assert not [flag for flag in flags if "CLAUDE_AIRLOCK_PROTECT" in flag]
+
     def test_the_project_asked_for_read_only_is_refused(self):
         result = self.launch("--add-dir-ro", ".")
         self.assert_refused(result, "cannot mount . read-only: it is the project")
@@ -630,6 +658,22 @@ class MountArgTest:
         )
         # A named volume has no path to be missing
         assert mount_arg("a-volume", "/data") == "--volume=a-volume:/data"
+
+    def test_a_mount_that_is_not_utf8_is_refused_by_what_is_not(self):
+        # docker sends mounts to the daemon as JSON, where what is not
+        # UTF-8 becomes another character, for the mount to go elsewhere
+        refusals = (
+            (lambda: mount_arg(os.fsdecode(b"vol\xfc"), "/data"), "vol\\xfc"),
+            (lambda: mount_arg("vol", os.fsdecode(b"/M\xfcller")), "at /M\\xfcller"),
+            # Half a surrogate pair, as JSON can hold, by its number
+            (lambda: mount_arg("vol", "/p/\ud800"), "at /p/\\ud800"),
+            # The long way, for a colon
+            (lambda: covering("/", os.fsdecode(b"/a:\xfc")).arg, "at /a:\\xfc"),
+        )
+        for made, named in refusals:
+            with pytest.raises(Fatal) as refused:
+                made()
+            assert f"cannot mount {named}: the path is not UTF-8" in str(refused.value)
 
 
 class TooManyMountsTest(LauncherTest):
@@ -1040,6 +1084,38 @@ class MovedMeanwhileTest(LauncherTest):
         with pytest.raises(Fatal, match="it is another than was planned"):
             placed.refuse_moved()
 
+    def test_a_cover_over_another_projects_transcripts_moved_ends_it(self):
+        # A directory a session that runs meanwhile made in the projects:
+        # swapped for a link, docker would follow it from where the
+        # projects are mounted, for the empty directory to cover what the
+        # link leads to in the new session, the project for one. Gone,
+        # docker would make it as root.
+        other = self.home / ".claude" / "projects" / "-made-by-a-session"
+        other.mkdir(parents=True)
+        home.prepare_home(self.host)
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        plan = cli.Plan(planned_settings(), self.host, image, Action.RUN, [], [], [])
+        planned = cli.session_run_args(plan, "claude-proj", DOCKERS_OWN, "")
+        empty = self.state / "history" / "empty"
+        target = f"/home/sandbox/.claude/projects/{other.name}"
+        assert f"--volume={empty}:{target}:ro,z" in rendered(planned.args)
+        planned.placed.refuse_moved()
+        other.rename(other.parent / "moved")
+        other.symlink_to("/home/sandbox/proj")
+        with pytest.raises(
+            Fatal, match=f"cannot mount at {other}: it goes through {other}, a link"
+        ):
+            planned.placed.refuse_moved()
+        other.unlink()
+        with pytest.raises(Fatal, match=f"cannot mount at {other}: No such file"):
+            planned.placed.refuse_moved()
+        other.mkdir()
+        with pytest.raises(Fatal, match="it is another than was planned"):
+            planned.placed.refuse_moved()
+        other.rmdir()
+        (other.parent / "moved").rename(other)
+        planned.placed.refuse_moved()
+
     def test_every_path_of_the_home_mounted_is_looked_at_again(self):
         # Whatever mounts it: each part of ~/.claude, the shared history,
         # the git config and the statusline, all kept in a repository of
@@ -1158,11 +1234,58 @@ class CheckedMountsTest(LauncherTest):
         escape = os.path.join(self.host.state.history_dir, "..", "transcripts")
         for source in (copies, escape, self.host.state.top):
             mount = Mount(source, "/x", Origin.LAUNCHER)
-            assert "in no part of it a session is given" in self.refused(planned, mount)
+            said = self.refused(planned, mount)
+            assert "in no part of it this session is given" in said
         # What it is given of them is
         drop = os.path.join(self.host.state.api_drop_dir, "claude-proj")
         mount = Mount(drop, "/x", Origin.LAUNCHER)
-        planned.placed.checked_args([mount])
+        planned.placed.checked_args([*planned.args, mount])
+
+    def test_of_the_launchers_own_a_session_is_given_its_own_alone(self):
+        # Of the project, of the session, in the mode it is given in: not
+        # another project's history, nor another session's drop or socket,
+        # nor what covers or stands in for every session, writable
+        planned = self.planned()
+        state = self.host.state
+        socket = f"0123456789ab-{os.getpid()}.sock"
+        for source in (
+            os.path.join(state.history_dir, "other-0123abcd"),
+            os.path.join(state.api_drop_dir, "claude-other"),
+            os.path.join(state.agent_sockets_dir, socket),
+            state.history_dir,
+            state.api_drop_dir,
+            state.agent_sockets_dir,
+        ):
+            mount = Mount(source, "/x", Origin.LAUNCHER)
+            said = self.refused(planned, mount)
+            assert "in no part of it this session is given" in said
+        stand_in = os.path.join(state.history_dir, home.STAND_INS, "settings.json")
+        for source in (state.empty_dir, stand_in, state.users_file):
+            writable = Mount(source, "/x", Origin.LAUNCHER)
+            assert "and is given read-only" in self.refused(planned, writable)
+            read_only = Mount(source, "/x", Origin.LAUNCHER, read_only=True)
+            planned.placed.checked_args([*planned.args, read_only])
+        # Its own, by the name its container is given
+        drop = os.path.join(state.api_drop_dir, "claude-proj")
+        own = (
+            drop,
+            _agent_socket(self.host, "claude-proj"),
+            os.path.join(state.history_store, "paste-cache"),
+        )
+        for source in own:
+            mount = Mount(source, "/x", Origin.LAUNCHER)
+            planned.placed.checked_args([*planned.args, mount])
+        # None without a name, or with more than one
+        unnamed = [
+            arg
+            for arg in planned.args
+            if not (isinstance(arg, str) and arg.startswith("--name="))
+        ]
+        for named in ([], ["--name=claude-proj", "--name=claude-other"]):
+            with pytest.raises(Fatal, match="in no part of it this session is given"):
+                planned.placed.checked_args(
+                    [*unnamed, *named, Mount(drop, "/x", Origin.LAUNCHER)]
+                )
 
     def test_a_directory_given_read_only_stays_so(self):
         (self.home / "ro").mkdir()

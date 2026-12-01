@@ -272,6 +272,28 @@ class HiddenTest(LauncherTest):
         for name in left:
             assert f"--volume=/dev/null:{self.project / name}:ro" in flags
 
+    def test_a_file_of_secrets_below_a_name_that_is_not_utf8_ends_the_launch(self):
+        # docker sends a mount to the daemon as JSON, where what is not
+        # UTF-8 becomes another character: the .env would be hidden at a
+        # path that is not there, and read at the one that is
+        below = os.path.join(os.fsencode(self.project), b"M\xfcller")
+        try:
+            os.mkdir(below)
+        except OSError:
+            pytest.skip("the file system takes names in UTF-8 alone")
+        with open(os.path.join(below, b".env"), "w") as file:
+            file.write("TOKEN=1\n")
+        self.assert_refused(
+            self.launch(),
+            f"cannot mount {self.project}/M\\xfcller: the path is not UTF-8",
+        )
+        # Nor is a mount at such a path made the long way, for a colon
+        os.rename(below, os.path.join(os.fsencode(self.project), b"a:M\xfcller"))
+        self.assert_refused(
+            self.launch(),
+            f"cannot mount {self.project}/a:M\\xfcller: the path is not UTF-8",
+        )
+
 
 class OpenedOnceTest:
     def test_a_file_is_noted_once_for_each_process_until_it_is_another(self):

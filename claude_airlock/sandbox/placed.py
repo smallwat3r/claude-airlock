@@ -6,10 +6,12 @@ have, all of them at once, see Placed.checked_args."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from typing import NamedTuple
 
 from ..docker import (
     DESKTOP_AGENT,
@@ -24,6 +26,7 @@ from ..events import flat
 from ..paths import is_within, nearest
 from ..settings import Host
 from .hidden import NO_SECRETS, Hidden
+from .home import STAND_INS
 from .mounts import (
     ExtraDir,
     mount_points,
@@ -38,6 +41,9 @@ from .withheld import Below, HostMounts, Identity, Seen, identity_of, moved
 # the session's spelt as it is may: each is a Mount, see
 # Placed.checked_args. --volume holds --volumes-from.
 MOUNT_OPTIONS = ("--volume", "--mount", "-v")
+# How the option of docker run that names the session's container starts,
+# see _session_named
+NAME_OPTION = "--name="
 # What a mount that hides goes from, see hiding of docker.py
 NOTHING = "/dev/null"
 
@@ -125,10 +131,13 @@ class Placed:
         own. Fatal for a mount that does not, and for one spelt as an
         option, which nothing checks: what the launcher would mount
         without accounting for it, a path of the user's that went past
-        withheld for one, is not given to a session."""
+        withheld for one, is not given to a session. The session is the
+        container the options name, see _session_named: of the
+        launcher's own, it is given what is that session's alone."""
+        session = _session_named(args)
         for arg in args:
             if isinstance(arg, Mount):
-                said = self._unplaced(arg)
+                said = self._unplaced(arg, session)
                 if said:
                     raise Fatal(
                         f"refusing to mount {flat(arg.source)} at"
@@ -142,7 +151,7 @@ class Placed:
                 )
         return rendered(args)
 
-    def _unplaced(self, mount: Mount) -> str:
+    def _unplaced(self, mount: Mount, session: str) -> str:
         """Why a mount of the session does not go from what its origin
         says, empty when it does. A directory the session is given goes
         to its own path, read-only when it is given so. A path in one of
@@ -150,19 +159,19 @@ class Placed:
         mounted through HostMounts to where it is under where that is
         mounted. A path of the host goes where HostMounts mounted it,
         which asked withheld of it. What hides is nothing or the
-        launcher's empty directory, read-only. Of the launcher's own, a
-        path in what a session is given of it, see _launchers_own. Of
-        the daemon's, the SSH agent of Docker Desktop alone, and of the
-        volumes, the project's cache. A path in another is compared once
-        both are made normal: a .. in one is no way out of where it is
-        checked to be."""
+        launcher's empty directory, read-only. Of the launcher's own,
+        what the session of that name is given of it, in the mode it is
+        given in, see _launchers_own. Of the daemon's, the SSH agent of
+        Docker Desktop alone, and of the volumes, the project's cache. A
+        path in another is compared once both are made normal: a .. in
+        one is no way out of where it is checked to be."""
         checks: dict[Origin, Callable[[Mount], str]] = {
             Origin.GIVEN: self._given,
             Origin.INSIDE: self._inside,
             Origin.HOST: self._from_host,
             Origin.HIDES: partial(_hides, NOTHING),
             Origin.COVERS: partial(_hides, self.host.state.empty_dir),
-            Origin.LAUNCHER: partial(_launchers, self.host),
+            Origin.LAUNCHER: partial(_launchers, self.host, session),
             Origin.DAEMON: _daemons,
             Origin.VOLUME: partial(_volume, self.host),
         }
@@ -250,20 +259,64 @@ class Placed:
             below.refuse_moved()
 
 
-def _launchers_own(host: Host) -> tuple[str, ...]:
-    """What a session is given of the launcher's own: the base of its
-    ~/.claude, the history the launcher keeps (with the stand-ins and the
-    empty directory), the passwd of a user who is not the image's, the
-    drop of what is sent to the model and the socket of the SSH agent.
-    None of the records the launcher keeps of the sessions, which a
-    session could then edit."""
-    return (
-        host.state.sandbox_claude_dir,
-        host.state.history_dir,
-        host.state.users_file,
-        host.state.api_drop_dir,
-        host.state.agent_sockets_dir,
-    )
+class _Own(NamedTuple):
+    """A part of the launcher's own that a session is given: its path,
+    whether what is in it is given with it (within), and whether it may
+    be given writable."""
+
+    path: str
+    within: bool
+    writable: bool
+
+
+def _launchers_own(host: Host, session: str) -> tuple[_Own, ...]:
+    """What a session is given of the launcher's own, each held to the
+    project, the session and the mode it is given in: the base of its
+    ~/.claude, and the history the launcher keeps of the project, with
+    what is in it, never another project's. The empty directory and the
+    stand-ins, read-only: every session is given them, one that could
+    write there would fill what covers what is kept from the next. The
+    passwd of a user who is not the image's, read-only. And of the
+    session named (session, see _session_named), its own drop of what is
+    sent to the model and its own socket of the SSH agent, never another
+    session's: none without a name. None of the records the launcher
+    keeps of the sessions, which a session could then edit."""
+    state = host.state
+    own = [
+        _Own(state.sandbox_claude_dir, within=False, writable=True),
+        _Own(state.history_store, within=True, writable=True),
+        _Own(state.empty_dir, within=False, writable=False),
+        _Own(os.path.join(state.history_dir, STAND_INS), within=True, writable=False),
+        _Own(state.users_file, within=False, writable=False),
+    ]
+    if session:
+        drop = os.path.join(state.api_drop_dir, session)
+        own += [
+            _Own(drop, within=False, writable=True),
+            _Own(_agent_socket(host, session), within=False, writable=True),
+        ]
+    return tuple(own)
+
+
+def _agent_socket(host: Host, session: str) -> str:
+    """Where the socket of the SSH agent of a session is, as PrivateSocket
+    of unix_socket.py names it: by the session and the launcher's
+    process, which runs one session at a time."""
+    name = hashlib.sha256(session.encode()).hexdigest()[:12]
+    return os.path.join(host.state.agent_sockets_dir, f"{name}-{os.getpid()}.sock")
+
+
+def _session_named(args: Sequence[RunArg]) -> str:
+    """The name docker run gives the session's container (NAME_OPTION),
+    which its drop and its socket are named by. Empty for options that
+    name none, or more than one, of which docker takes the last: the
+    session's own cannot be told then, none is given."""
+    named = [
+        arg.removeprefix(NAME_OPTION)
+        for arg in args
+        if isinstance(arg, str) and arg.startswith(NAME_OPTION)
+    ]
+    return named[0] if len(named) == 1 else ""
 
 
 def _within_any(path: str, directories: Iterable[str]) -> bool:
@@ -280,12 +333,18 @@ def _hides(hides: str, mount: Mount) -> str:
     return f"and is not {flat(hides)}, read-only"
 
 
-def _launchers(host: Host, mount: Mount) -> str:
-    """Why a mount of the launcher's own is in no part of it that a
-    session is given, see _launchers_own."""
-    if _within_any(mount.source, _launchers_own(host)):
-        return ""
-    return "and is in no part of it a session is given"
+def _launchers(host: Host, session: str, mount: Mount) -> str:
+    """Why a mount of the launcher's own is in no part of it that the
+    session named is given, or is writable where it is given read-only,
+    see _launchers_own."""
+    source = os.path.normpath(mount.source)
+    for own in _launchers_own(host, session):
+        path = os.path.normpath(own.path)
+        if source == path or (own.within and is_within(source, path)):
+            if own.writable or mount.read_only:
+                return ""
+            return "and is given read-only"
+    return "and is in no part of it this session is given"
 
 
 def _daemons(mount: Mount) -> str:
