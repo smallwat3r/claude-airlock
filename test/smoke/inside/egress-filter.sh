@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # A session with the egress filter (CLAUDE_AIRLOCK_NET_FILTER=1).
 
-check "an allowed domain is reachable" curl -fsS -m 15 -o /dev/null https://api.github.com
+check "an allowed domain is reachable" through https://api.github.com
 # The proxy itself must refuse it. A proxy that is down would also make the
 # request fail, but not with a 403.
 check "another domain is blocked with a 403" \

@@ -26,6 +26,16 @@ check_fails() { # description, command...
 denied() { # curl arguments...
   [ "$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null)" = 403 ]
 }
+# Whether the egress proxy lets a request through to what is behind it,
+# whatever that answers: the proxy made the tunnel, and an answer came
+# through it. Not by curl -f, which fails on an answer of 400 or more:
+# GitHub's API gives a 403 of its own past 60 requests an hour from one
+# address, and a CI runner shares its address with others
+through() { # URL
+  local codes
+  codes="$(curl -sS -m 15 -o /dev/null -w '%{http_connect} %{http_code}' "$1" 2>/dev/null)"
+  [[ "${codes}" =~ ^200\ [1-5][0-9][0-9]$ ]]
+}
 
 # The containers of the Docker API, straight to the socket proxy as a
 # session can go, and one that is not there: should the proxy let a
