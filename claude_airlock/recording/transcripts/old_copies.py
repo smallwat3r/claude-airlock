@@ -6,14 +6,18 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import time
 from pathlib import Path
 
+from ...events import flat
 from ...files import (
     write_whole,
 )
+from ...notice import warn
 from ...projects import (
     MOST_SUBAGENT_DEPTH,
+    MOST_WORKTREES,
     SUBAGENTS_DIR,
     TRANSCRIPT_SUFFIX,
     projects_dir,
@@ -45,12 +49,15 @@ def let_go_of_old_copies(host: Host, days: int) -> None:
     that ran long ago. A transcript is there in the directory of a
     worktree of its project too (see copy_path there), and one that
     cannot be opened is not gone: a session can close it to the
-    launcher."""
+    launcher. Of a project with more directories named as its worktrees'
+    than MOST_WORKTREES, which a session can make, nothing is let go of,
+    and that is said: each copy is looked for in each place, at every
+    launch of any project."""
     oldest = time.time() - days * 86400
     projects = projects_dir(host)
     try:
         with os.scandir(projects) as listed:
-            names = [entry.name for entry in listed]
+            names = sorted(entry.name for entry in listed)
     except FileNotFoundError:
         names = []
     except OSError:
@@ -64,18 +71,61 @@ def let_go_of_old_copies(host: Host, days: int) -> None:
             for name in names
             if name == kept.name or worktree_of(name, kept.name)
         ]
-        _let_go_of_old(projects, kept, there, oldest)
+        if len(there) > MOST_WORKTREES + 1:
+            warn(
+                f"the project of {flat(kept.name)} has more than {MOST_WORKTREES}"
+                " directories of transcripts named as its worktrees', which a"
+                " session can make: none of the launcher's copies of its"
+                " transcripts is let go of while they are there"
+            )
+            continue
+        found = Places(projects, there)
+        _let_go_of_old(projects, kept, found, oldest)
         for theirs in kept.glob(f"*{SUBAGENTS_SUFFIX}"):
             session = theirs.name.removesuffix(SUBAGENTS_SUFFIX)
-            if all(
-                transcript_gone(projects, place / f"{session}{TRANSCRIPT_SUFFIX}")
-                for place in there
-            ):
+            if found.gone(f"{session}{TRANSCRIPT_SUFFIX}"):
                 places = [place / session / SUBAGENTS_DIR for place in there]
                 _let_go_of_old_subagents(projects, theirs, places, oldest)
             with contextlib.suppress(OSError):
                 # Once it is empty
                 theirs.rmdir()
+
+
+class Places:
+    """The places a transcript could be, under a directory of projects
+    (top), each listed once, for a name to be looked for in all of them
+    at the cost of one look at each, not of one open: a session can make
+    many, and a launch looks for each copy kept."""
+
+    def __init__(self, top: Path, places: list[Path]) -> None:
+        self._top = top
+        self._listed = [(place, _names_in(place)) for place in places]
+
+    def gone(self, name: str) -> bool:
+        """Whether a transcript of that name is gone from each place, see
+        transcript_gone: not from one that cannot be listed, nor through
+        a link, which it is not opened through either, and one that is
+        listed is looked at, as one that cannot be opened is not gone."""
+        return all(
+            listed is not None
+            and (name not in listed or transcript_gone(self._top, place / name))
+            for place, listed in self._listed
+        )
+
+
+def _names_in(place: Path) -> set[str] | None:
+    """The names in a directory, none of one that is not there, none
+    known of one that is no plain directory or cannot be listed: nothing
+    in it is then known to be gone."""
+    try:
+        if not stat.S_ISDIR(place.lstat().st_mode):
+            return None
+        with os.scandir(place) as listed:
+            return {entry.name for entry in listed}
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
 
 
 def _let_go_of_old_subagents(
@@ -85,7 +135,7 @@ def _let_go_of_old_subagents(
     a directory of them (kept), and in those below it, see copy_path of
     copies.py, down to MOST_SUBAGENT_DEPTH: those whose transcripts are in
     none of the places they could be (there), see _let_go_of_old."""
-    _let_go_of_old(top, kept, there, oldest)
+    _let_go_of_old(top, kept, Places(top, there), oldest)
     if depth >= MOST_SUBAGENT_DEPTH:
         return
     try:
@@ -103,7 +153,7 @@ def _let_go_of_old_subagents(
             (kept / name).rmdir()
 
 
-def _let_go_of_old(top: Path, kept: Path, there: list[Path], oldest: float) -> None:
+def _let_go_of_old(top: Path, kept: Path, there: Places, oldest: float) -> None:
     """Let go of the copies in a directory of them whose transcripts are
     gone from each of the places they could be (there), each with those
     put aside and the notes next to it, where the latest of those was
@@ -115,7 +165,7 @@ def _let_go_of_old(top: Path, kept: Path, there: list[Path], oldest: float) -> N
     for copy, files in _copies_in(kept).items():
         gone = Path(f"{copy}{GONE_SUFFIX}")
         try:
-            if not all(transcript_gone(top, place / copy.name) for place in there):
+            if not there.gone(copy.name):
                 gone.unlink(missing_ok=True)
                 continue
             if copy.name.endswith(TRANSCRIPT_SUFFIX) and gone not in files:

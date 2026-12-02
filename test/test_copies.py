@@ -25,6 +25,7 @@ from claude_airlock.recording import started
 from claude_airlock.recording.transcripts import compared as compared_module
 from claude_airlock.recording.transcripts import copier as copier_module
 from claude_airlock.recording.transcripts import copies as copies_module
+from claude_airlock.recording.transcripts import old_copies as old_copies_module
 from claude_airlock.recording.transcripts.copier import Copier, transcripts_copied
 from claude_airlock.recording.transcripts.copies import (
     Beyond,
@@ -1013,6 +1014,40 @@ class RecorderTest(LauncherTest):
         os.utime(gone, (long_ago, long_ago))
         let_go_of_old_copies(self.host, DAYS)
         assert not any(file.exists() for file in [*kept, gone])
+
+    def test_old_copies_are_looked_for_in_no_more_places_than_are_listed(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # A session can make any number of directories named as the
+        # project's worktrees', each copy kept would be looked for in each
+        kept = self.kept_copies()
+        self.transcript.unlink()
+        long_ago = time.time() - (DAYS + 1) * 86400
+        moved = self.transcripts.with_name(
+            self.transcripts.name + projects.WORKTREE_MARK + "a"
+        )
+        moved.mkdir()
+        (moved / self.transcript.name).write_bytes(self.copy.read_bytes())
+        for name in ("b", "c", "d"):
+            moved.with_name(
+                f"{self.transcripts.name}{projects.WORKTREE_MARK}{name}"
+            ).mkdir()
+        with unittest.mock.patch.object(old_copies_module, "MOST_WORKTREES", 2):
+            let_go_of_old_copies(self.host, DAYS)
+            for file in kept:
+                os.utime(file, (long_ago, long_ago))
+            let_go_of_old_copies(self.host, DAYS)
+        # Past them nothing is let go of, which is said
+        assert all(file.exists() for file in kept)
+        assert "named as its worktrees'" in capsys.readouterr().err
+        # Within them, one in a worktree's directory is there
+        let_go_of_old_copies(self.host, DAYS)
+        assert all(file.exists() for file in kept)
+        assert not Path(f"{self.copy}{copies_module.GONE_SUFFIX}").exists()
+        # And gone from all of them, it is found so
+        (moved / self.transcript.name).unlink()
+        let_go_of_old_copies(self.host, DAYS)
+        assert Path(f"{self.copy}{copies_module.GONE_SUFFIX}").exists()
 
     def test_the_copies_of_a_removed_transcript_stay_the_days_set(self):
         kept = self.kept_copies()
