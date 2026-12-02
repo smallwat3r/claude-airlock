@@ -475,12 +475,14 @@ _held_when = operator.itemgetter(0)
 @dataclass(frozen=True)
 class Listener:
     """A socket that was noted to wait for connections: when, on which
-    port and address, and the processes that held it."""
+    port and address, the processes that held it, and how many more did
+    than the watcher named, see MOST_HOLDERS of procwatch."""
 
     when: float
     port: int
     address: str
     pids: tuple[int, ...]
+    unnamed: int = 0
 
     @property
     def open(self) -> bool:
@@ -550,6 +552,16 @@ class _Near:
     cut: bool = False
 
 
+def _more(said: dict) -> int:
+    """How many more processes held a socket than a line of the watcher
+    names, none of a line that says nothing of it, or nothing that is a
+    count."""
+    more = said.get("more", 0)
+    return (
+        more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
+    )
+
+
 def _nearest(held: list[_Holding], when: float) -> tuple[list[_Holding], bool]:
     """Of what was noted of one place, in the order of its times, what is
     within HELD_WITHIN of a time, the nearest to it first, the earlier of
@@ -586,6 +598,10 @@ class ProcessRecord:
     # earliest first: what the runtime tells of a connection under gVisor
     # has no port of the session, and one address can have thousands
     holders: dict[tuple[int, str, int], list[_Holding]] = field(default_factory=dict)
+    # How many more processes held a connection than the watcher named, by
+    # what it is known by and when that was noted, of those it named fewer
+    # of, see MOST_HOLDERS of procwatch
+    unnamed: dict[tuple[tuple[int, str, int], float], int] = field(default_factory=dict)
     # The sockets that waited for connections, in the order they were noted
     listeners: list[Listener] = field(default_factory=list)
     # The files of secrets that were held open, in the order they were
@@ -761,8 +777,9 @@ class ProcessRecord:
 
     def _listener(self, when: float, said: dict) -> None:
         pids = tuple(int(pid) for pid in said["pids"])
+        more = _more(said)
         self.listeners.append(
-            Listener(when, int(said["listen"]), str(said["on"]), pids)
+            Listener(when, int(said["listen"]), str(said["on"]), pids, more)
         )
 
     def _opened(self, when: float, said: dict) -> None:
@@ -782,6 +799,9 @@ class ProcessRecord:
             bisect.insort(
                 self.holders.setdefault(key, []), (when, pids), key=_held_when
             )
+            more = _more(said)
+            if more:
+                self.unnamed[(key, when)] = more
 
     def _process(self, when: float, said: dict) -> None:
         argv = tuple(str(argument) for argument in said["argv"])
@@ -902,6 +922,17 @@ class ProcessRecord:
                 if pid not in found:
                     found[pid] = self.process(pid, at) or Process(at, pid, 0, "", ())
         return list(found.values())[1:], near.cut
+
+    def unnamed_holders(
+        self, source_port: int, address: str, port: int, when: float
+    ) -> int:
+        """How many more processes held a connection made at a time than
+        the watcher named, see MOST_HOLDERS of procwatch: the one that
+        made it can be among them."""
+        near = self._held(source_port, address, port, when)
+        if not near.noted or near.by_place:
+            return 0
+        return self.unnamed.get(((source_port, address, port), near.noted[0][0]), 0)
 
     def told_by_place(
         self, source_port: int, address: str, port: int, when: float

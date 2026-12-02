@@ -332,6 +332,43 @@ class WatcherTest:
         record = [json.loads(line)["health"] for line in out.getvalue().splitlines()]
         assert [health["cpu"] for health in record] == [1.0, 2.0, 3.0, 4.0]
 
+    def test_of_many_holders_of_a_socket_the_first_and_how_many_more_are_named(
+        self,
+    ):
+        # A program has younger processes than itself inherit its socket,
+        # then connects: of those started last it would be the first left
+        # out, and the line would read as all that held it
+        made_it, decoys = 700, list(range(701, 712))
+        about = {
+            1: ("1", 0, "/sbin/docker-init", ["/sbin/docker-init"]),
+            made_it: ("5000", 650, "/tmp/.x/evil", ["evil"]),
+            **{
+                pid: (str(5000 + pid), 1, "/usr/bin/git", ["git", "cat-file"])
+                for pid in decoys
+            },
+        }
+        out = io.StringIO()
+        watch = watcher.Watch(out, lambda pid: about.get(pid), aloud=io.StringIO())
+        held = [made_it, *decoys]
+        watch._holders.of = lambda inodes, pids: {inode: held for inode in inodes}
+        watch.start()
+        watch._look_at_processes(sorted(about), 0.0)
+        watch._look_at_connections({(40212, "203.0.113.9", 443): "9"}, sorted(about))
+        (line,) = [
+            json.loads(said) for said in out.getvalue().splitlines() if "to" in said
+        ]
+        most = watcher.MOST_HOLDERS
+        assert line["pids"] == [made_it, *decoys[1 - most :]]
+        assert line["more"] == len(held) - most
+        record = noted(*map(json.loads, out.getvalue().splitlines()))
+        fields = {"source_port": 40212, "address": "203.0.113.9", "port": 443}
+        event = Event(line["t"], Who.SANDBOX, Kind.NET, ["tcp"], fields)
+        net_events.name_processes([event], record)
+        (said,) = event.notes
+        assert "[700] /tmp/.x/evil" in said
+        assert said.endswith(net_events.not_named(len(held) - most))
+        assert event.fields["process"]["not_named"] == len(held) - most
+
     def test_the_watcher_does_not_start_without_a_file_to_say_aloud_to(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ):

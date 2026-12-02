@@ -71,6 +71,15 @@ HIDDEN_HOLDER = "a process that cannot be looked into"
 # What is said after the process of a connection told by where it went
 # alone, where no other connected there about then (see told_by_place)
 BY_PLACE = "the one that connected there about then"
+
+
+def not_named(count: int) -> str:
+    """What is said after the processes that held a socket, of so many
+    more the watcher did not name (see unnamed_holders): the one that
+    made it can be among them."""
+    return f", and {count} more that held it NOT NAMED" if count else ""
+
+
 # How the session's own Claude Code is named next to its connections
 SESSIONS_CLAUDE = "Claude Code"
 # Of each list of the header, the destinations a capture has, what else
@@ -683,7 +692,10 @@ def name_processes(
             continue
         alike, cut = record.also_connected(*made)
         fields["process"] = _process_fields(lineage, others, alike)
-        shown = shown_holder(record, lineage, brief, others)
+        unnamed = record.unnamed_holders(*made)
+        if unnamed:
+            fields["process"]["not_named"] = unnamed
+        shown = shown_holder(record, lineage, brief, others) + not_named(unnamed)
         if alike:
             named = (lambda other: _brief_name(record, other)) if brief else None
             shown = f"one of {shown}{flat(shown_alike(alike, cut, named))}"
@@ -819,12 +831,14 @@ def listener_events(record: ProcessRecord, past: int = 0) -> list[Event]:
             detail += "  OPEN to its network"
         lineage, others = record.listener_holders(listener)
         if lineage:
-            detail += f"  by: {shown_holder(record, lineage, False, others)}"
+            shown = shown_holder(record, lineage, False, others)
+            detail += f"  by: {shown}{not_named(listener.unnamed)}"
         fields = {
             "port": listener.port,
             "address": listener.address,
             "open": listener.open,
             "pids": list(listener.pids),
+            **({"not_named": listener.unnamed} if listener.unnamed else {}),
         }
         events.append(Event(listener.when, Who.SANDBOX, Kind.LISTEN, [detail], fields))
     return events

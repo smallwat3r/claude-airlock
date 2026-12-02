@@ -62,7 +62,11 @@ TOUCH_EVERY = 1.0
 # root's, to read and write, the group's to write alone, which a change of
 # its time to now takes of whoever is not its owner, see _take_identity
 TOUCHED_MODE = 0o620
-# The processes that hold a socket that are named, the ones started last
+# The processes that hold a socket that are named: the one started first,
+# and the ones started last. How many more there were is said with them
+# ("more"): a program can have any number of processes it starts inherit
+# its socket before it connects, and the one that made it was the first
+# left out of those started last.
 MOST_HOLDERS = 8
 # Of the process that holds a socket, how many of those it comes from are
 # said aloud with it: as many as are shown next to a connection
@@ -295,12 +299,14 @@ class Watch:
         image = self._images.get(pid)
         return {} if image is None else {"image": image}
 
-    def _by_start(self, pids: list[int]) -> list[int]:
+    def _by_start(self, pids: list[int]) -> tuple[list[int], int]:
         """Processes in the order they started, by when the kernel says
-        each did, the last MOST_HOLDERS of them: the one started last is
-        the last. Not by their ids, which start over once they reach the
-        most there can be, and a long session gets there. One that was
-        not read comes first."""
+        each did, no more than MOST_HOLDERS of them, and how many more
+        there were: the one started first, the socket is as a rule its
+        own, and the last of the others, the one started last the last.
+        Not by their ids, which start over once they reach the most there
+        can be, and a long session gets there. One that was not read
+        comes first."""
 
         def started(pid: int) -> tuple[int, int]:
             known = self._processes.get(pid)
@@ -309,7 +315,11 @@ class Watch:
             except ValueError:
                 return -1, pid
 
-        return sorted(pids, key=started)[-MOST_HOLDERS:]
+        ordered = sorted(pids, key=started)
+        if len(ordered) <= MOST_HOLDERS:
+            return ordered, 0
+        kept = [ordered[0], *ordered[1 - MOST_HOLDERS :]]
+        return kept, len(ordered) - len(kept)
 
     def say(self, **said: object) -> None:
         """Write a line to the record and say it aloud, see note. The
@@ -567,7 +577,7 @@ class Watch:
             self._connections.add(found)
             port, to, to_port = key
             self._looked_at_again(held_by)
-            held_by = self._by_start(held_by)
+            held_by, more = self._by_start(held_by)
             self._say_who(held_by)
             self.note(
                 reserved=True,
@@ -577,6 +587,7 @@ class Watch:
                 to=to,
                 to_port=to_port,
                 pids=held_by,
+                **({"more": more} if more else {}),
             )
         if not self._holders.readable and not self._said_unreadable:
             self._said_unreadable = True
@@ -609,7 +620,7 @@ class Watch:
             held_by = holders.get(inode, [])
             reachable = not is_loopback(on)
             self._looked_at_again(held_by)
-            held_by = self._by_start(held_by)
+            held_by, more = self._by_start(held_by)
             if reachable:
                 self._say_who(held_by)
             self.note(
@@ -619,6 +630,7 @@ class Watch:
                 listen=port,
                 on=on,
                 pids=held_by,
+                **({"more": more} if more else {}),
             )
 
 

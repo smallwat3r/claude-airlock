@@ -505,10 +505,10 @@ The values of each kind of event, besides those above:
 | `hook` | `hook_event`, `hook_name`, `command`, or `commands` and `count`, `ended`, `exit_code`, `seconds`, `stdout`, `stderr`, `reason`, `said`, `given`, `of`, `stopped`, `errors` |
 | `request` | `asked_at`, `answered`, `model`, `source`, `container`, `claude_session`, `request_id`, `message_id`, `message_uuid` (the ids the transcript knows the step by), `sent`, `tools`, `system`, `messages`, `tool_count`, `message_count`, `received`, the tokens as a `step` has them, `stop`, `kept`, `bodies_gone`, `no_step`, `unmeasured`, `wire` (the upload that carried it, see [On the wire](#on-the-wire)) |
 | `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers` |
-| `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
+| `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`, `not_named`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
 | `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
 | `exec` | `pid`, `ppid`, `exe`, `argv`, `container` |
-| `listen` | `address`, `port`, `open`, `pids`, `process` |
+| `listen` | `address`, `port`, `open`, `pids`, `not_named`, `process` |
 | `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
 | `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `busiest_unread`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
 | `ssh-agent` | `did` (`sign`, `list` or `other`), `key`, `comment`, `keys`, `request`, `error` |
@@ -1008,7 +1008,9 @@ header:
 Of several processes that hold a socket, the one named started last,
 as a rule the one that made it, and the others are named after it:
 `by: [813] sleep 600 < bash + [700] python3` (`others` of `process` in
-`--json`).
+`--json`). Of more than 8, the one started first and the 7 started last
+are named, and how many more held it is said: `and 3 more that held it
+NOT NAMED` (`not_named`).
 
 A command in whose time no process at all was seen says so, and the
 header counts them:
