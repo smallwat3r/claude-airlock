@@ -24,10 +24,19 @@ from ..events import flat
 # How deep the shape of a message is said, and how long it may be
 SHAPE_DEPTH = 3
 SHAPE_WIDTH = 400
-# How much of a name claude gives is said, and how many changes in a chat:
-# what a session writes is not to fill the screen or the memory with them
+# How much of a name claude gives is said, and how many kinds of message
+# a chat does not know are said in a chat: what a session writes is not to
+# fill the screen or the memory with them, and it can make up any number
+# of kinds. What is missed of the kinds a chat knows is said each time it
+# is new, as many as the fields a chat reads of them: no kind the session
+# makes up takes their room
 NAME_WIDTH = 60
 MOST_SAID = 20
+# Said once, in the place of the kinds past MOST_SAID
+MORE_KINDS = (
+    f"more than {MOST_SAID} kinds of message line mode does not know, the rest"
+    " not said: a session can make them up"
+)
 # How much is kept as missed of one message, and by a reader nobody asks
 # what it missed
 MOST_MISSED = 50
@@ -70,9 +79,12 @@ class Drift:
     """What a chat did not find of what claude says where it reads it."""
 
     def __init__(self) -> None:
-        # What was said in this chat, and what was missed of the message
+        # What was said in this chat: the kinds of message it does not
+        # know, and what was missed of those it knows, each by the kind
+        # it is of and what it is. And what was missed of the message
         # being taken in
-        self._said: set[str] = set()
+        self._kinds: set[str] = set()
+        self._fields: set[tuple[str, str]] = set()
         self._missed: list[str] = []
 
     def field[Kind](self, holder: object, name: str, kind: type[Kind]) -> Kind | None:
@@ -100,26 +112,41 @@ class Drift:
         """What to say of a message once it was taken in, given the
         kinds of message a chat knows, and the subtypes of what claude
         says of the session (system) it knows: nothing when it was all
-        there, or when the same was said before."""
+        there, or when the same was said before. Of kinds it does not
+        know no more than MOST_SAID, then that there are more, once."""
         missed, self._missed = self._missed, []
-        if len(self._said) >= MOST_SAID:
-            return None
         kind = message.get("type")
         subtype = message.get("subtype")
         if not isinstance(kind, str):
-            differs = ["a message without a type"]
+            new = self._new_kind("a message without a type")
         elif kind not in known:
-            differs = [f"a message line mode does not know, {flat(kind)[:NAME_WIDTH]}"]
+            new = self._new_kind(
+                f"a message line mode does not know, {flat(kind)[:NAME_WIDTH]}"
+            )
         elif kind == SYSTEM and system and subtype not in system:
             unknown = flat(subtype)[:NAME_WIDTH] if isinstance(subtype, str) else "none"
-            differs = [f"a system message line mode does not know, {unknown}"]
+            new = self._new_kind(f"a system message line mode does not know, {unknown}")
         else:
             subtype = flat(subtype or "")[:NAME_WIDTH]
             name = f"{kind} {subtype}".rstrip()
-            differs = [f"no {what} in {name}" for what in dict.fromkeys(missed)]
-        new = [what for what in differs if what not in self._said]
+            fields = [
+                what
+                for what in dict.fromkeys(missed)
+                if (kind, what) not in self._fields
+            ]
+            self._fields.update((kind, what) for what in fields)
+            new = [f"no {what} in {name}" for what in fields]
         if not new:
             return None
-        self._said.update(new)
         said = flat(message.get("claude_code_version") or version)[:NAME_WIDTH]
         return Change(tuple(new), said, _shape(message)[:SHAPE_WIDTH])
+
+    def _new_kind(self, differs: str) -> list[str]:
+        """A kind of message a chat does not know, as what is new to say
+        of it: nothing when it was said, or when MOST_SAID were, past
+        which MORE_KINDS is said once."""
+        if differs in self._kinds or MORE_KINDS in self._kinds:
+            return []
+        said = differs if len(self._kinds) < MOST_SAID else MORE_KINDS
+        self._kinds.add(said)
+        return [said]

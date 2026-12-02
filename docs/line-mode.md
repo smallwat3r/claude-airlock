@@ -440,4 +440,6 @@ A new version of Claude Code may move or rename what it says. Line mode
 checks each message against what it expects, and says once when
 something is missing or new (`CHANGED in what Claude Code says`), with
 the fields of the message but none of their values. `--trace` shows it
-too.
+too. A session can write such messages itself, so kinds of message line
+mode does not know are said 20 at most, then that there are more, and
+take no room from what is missing of the kinds it knows.

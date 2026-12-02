@@ -258,11 +258,23 @@ class StatusTest(LauncherTest):
         said = seen.told(deep, ()).said
         assert "a: {b: {c: dict}}" in said
         assert len(said) < 700
-        # Nor are changes without end
+        # Nor are kinds without end, which a session can make up: that
+        # there are more is said once
         many = [seen.told({"type": f"kind{n}"}, ()) for n in range(100)]
-        assert len(list(filter(None, many))) < drift.MOST_SAID
-        assert len(seen._said) == drift.MOST_SAID
+        said = [change.differs for change in many if change]
+        assert len(said) < drift.MOST_SAID
+        assert said[-1] == (drift.MORE_KINDS,)
         assert seen.told({"type": "one_more"}, ()) is None
+        # And they take no room of what is missed of a kind a chat knows,
+        # nor do subtypes made up: a field of a kind is said once
+        seen.missed("usage")
+        change = seen.told({"type": "result", "subtype": "success"}, {"result"})
+        assert change.differs == ("no usage in result success",)
+        seen.missed("usage")
+        assert seen.told({"type": "result", "subtype": "made_up"}, {"result"}) is None
+        seen.missed("modelUsage")
+        change = seen.told({"type": "result", "subtype": "made_up"}, {"result"})
+        assert change.differs == ("no modelUsage in result made_up",)
 
     def test_no_limit_claude_tells_of_stops_the_status(self):
         limits = status.Limits()
