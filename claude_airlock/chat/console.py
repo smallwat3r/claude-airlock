@@ -282,6 +282,10 @@ class Console:
         self._waiting = False
         self._interrupted = False
         self._ended_for_interrupt = False
+        # The line mode of the terminal, where a signal had it set back to
+        # that while a line is read, to be set again once it ends, see
+        # signalled
+        self._cooked: list | None = None
         self.interactive = sys.stdin.isatty()
         # Whatever is typed or sent in, reading it is not what fails
         _read_whatever_comes(sys.stdin)
@@ -407,6 +411,41 @@ class Console:
         comes with the next line."""
         if self._interrupted and self._library.end_line():
             self._ended_for_interrupt = True
+
+    def signalled(self) -> None:
+        """For the handler of a signal, Ctrl-C, ahead of what it does: of
+        a library that sets the terminal back to its line mode as one
+        comes (see Library.cooks_on_signal), have the terminal give each
+        key as it comes and show none, as it reads them, for as long as
+        the line is still read. Else what is typed is held by the
+        terminal until Enter: it is shown as typed, written over by the
+        lines above it, and the console has none of it, a y typed for a
+        question that comes then taken for its answer. The line mode is
+        set again once the line ends, see _typed."""
+        if not (self._waiting and self._library.cooks_on_signal):
+            return
+        with contextlib.suppress(termios.error, OSError, ValueError):
+            fd = sys.stdin.fileno()
+            cooked = termios.tcgetattr(fd)
+            if not cooked[3] & termios.ICANON:
+                return
+            keyed = list(cooked)
+            keyed[3] &= ~(termios.ICANON | termios.ECHO | termios.ECHONL)
+            keyed[6] = list(cooked[6])
+            keyed[6][termios.VMIN] = 1
+            keyed[6][termios.VTIME] = 0
+            termios.tcsetattr(fd, termios.TCSANOW, keyed)
+            self._cooked = cooked
+
+    def _cooked_again(self) -> None:
+        """Set the line mode of the terminal again where signalled had it
+        give each key: the library believes it is so, and leaves it. At
+        once, not once what was written has gone out, which waits for
+        good at a terminal that is full."""
+        cooked, self._cooked = self._cooked, None
+        if cooked is not None:
+            with contextlib.suppress(termios.error, OSError, ValueError):
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, cooked)
 
     def interrupt(self, frame: FrameType | None = None) -> None:
         """End the wait for the line being read as KeyboardInterrupt. For
@@ -562,6 +601,7 @@ class Console:
         finally:
             self._waiting = False
             self._ended_for_interrupt = False
+            self._cooked_again()
 
     def _with_paste(self, line: str, prompt: str, headed: bool) -> str:
         """A line with what came with it: what was pasted without the

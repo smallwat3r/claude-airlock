@@ -100,6 +100,10 @@ class Library(abc.ABC):
     # Whether the start of a line it cannot be given is kept by the
     # console and written after the prompt, see written_before
     keeps_start: ClassVar[bool]
+    # Whether a Ctrl-C while it reads a line puts the terminal back in
+    # its line mode, and leaves it so while the line is still read, see
+    # Console.signalled
+    cooks_on_signal: ClassVar[bool] = False
 
     @abc.abstractmethod
     def bindings(self) -> list[str]:
@@ -215,6 +219,11 @@ class Editline(Library):
 
     calls_pre_input_hook: ClassVar[bool] = False
     keeps_start: ClassVar[bool] = True
+    # It catches the signal itself for as long as it reads, sets the
+    # terminal as it found it, and sends the signal again to Python's
+    # handler, which leaves the line be: it reads on, in a terminal that
+    # holds each key until Enter and shows it as typed
+    cooks_on_signal: ClassVar[bool] = True
 
     def bindings(self) -> list[str]:
         # Told its keys in a way of its own

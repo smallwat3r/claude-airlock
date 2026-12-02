@@ -88,6 +88,19 @@ class TerminalTest(LineModeTest):
         assert turns(said) == 2
         assert re.search(r"user     prompt      yes, and also\n", said)
 
+    def test_a_line_typed_after_ctrl_c_interrupted_a_turn_is_seen_as_typed(self):
+        # Editline sets the terminal back to its line mode as Ctrl-C comes,
+        # which leaves the line be: a y typed then would be held by the
+        # terminal, unseen, and taken for the answer to the next question
+        said = self.at_a_terminal(
+            ("> ", "later\r"),
+            ("prompt      later", "\x03"),
+            ("interrupting", "y"),
+            ("allow this call of bash", Paused("\r")),
+            ("enter the answer again", "\x04"),
+        )
+        assert "was told: allow" not in said
+
     def test_at_a_terminal_a_line_being_typed_that_is_an_answer_is_neither(self):
         said = self.at_a_terminal(
             ("> ", "later\r"),

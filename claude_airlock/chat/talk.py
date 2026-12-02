@@ -304,6 +304,9 @@ class Chat:
         drops what was typed, and leaves a question that waits without
         an answer (see _converse). Given the frame it came in, see
         Console.interrupt."""
+        # The terminal as the line read is to have it, whatever comes of
+        # the line, see Console.signalled
+        self._parts.console.signalled()
         if self._read_ended_for_stop:
             # Sent by _stopped_by_brake, for the line alone: one read
             # since was entered, and this is no Ctrl-C of the user's
