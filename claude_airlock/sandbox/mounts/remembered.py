@@ -21,7 +21,10 @@ turned to its use since, for later launches to go by:
   directory is the same whichever project's session had it, the latest
   MOST_REMEMBERED of them.
 
-None that is gone.
+What is gone is not forgotten for that alone: a volume can be away at one
+launch, a directory moved aside for a while, and be back at the next, its
+links with it. Past MOST_REMEMBERED the gone are let go of first, see
+_within_most.
 
 A record that cannot be read is set aside, and no launch starts while one
 is: what it kept would not be gone by, and a session could have had a
@@ -150,13 +153,30 @@ def _led_there(written: WrittenDir) -> bool:
 def _latest[T](
     kept: Sequence[T], added: Iterable[T], there: Callable[[T], bool]
 ) -> tuple[T, ...]:
-    """What was kept and what is added, the added last, each once, none
-    that is not there any more, no more than MOST_REMEMBERED of the
-    latest."""
+    """What was kept and what is added, the added last, each once, no
+    more than MOST_REMEMBERED of them, see _within_most."""
     new = list(dict.fromkeys(added))
     again = set(new)
     latest = [each for each in kept if each not in again] + new
-    return tuple(each for each in latest if there(each))[-MOST_REMEMBERED:]
+    return tuple(_within_most(latest, there))
+
+
+def _within_most[T](latest: Sequence[T], there: Callable[[T], bool]) -> list[T]:
+    """No more than MOST_REMEMBERED of what is kept, in the order kept,
+    the latest last: past that, those not there any more (there) are let
+    go of first, the oldest first, then the oldest. Only then is any
+    looked at for being there."""
+    surplus = len(latest) - MOST_REMEMBERED
+    if surplus <= 0:
+        return list(latest)
+    gone: set[int] = set()
+    for at, each in enumerate(latest):
+        if len(gone) == surplus:
+            break
+        if not there(each):
+            gone.add(at)
+    left = [each for at, each in enumerate(latest) if at not in gone]
+    return left[-MOST_REMEMBERED:]
 
 
 def _hidden_kept(
@@ -168,8 +188,9 @@ def _hidden_kept(
     is in none: out of any other list it was in, and the latest of its
     own. Of each list a directory searched reaches, in it or holding it,
     and of each added to, none that is not there any more, see _not_gone.
-    None of a directory that is gone. The rest as they were: a launch
-    spends no look on what it does not search."""
+    The rest as they were, those of a directory that is gone too: a
+    launch spends no look on what it does not search. No more lists than
+    MOST_REMEMBERED, see _within_most."""
     placed: dict[str, list[str]] = {}
     for path in dict.fromkeys(added):
         directory = nearest(path, searched, is_within) or os.path.dirname(path)
@@ -177,15 +198,13 @@ def _hidden_kept(
     moved = {path for paths in placed.values() for path in paths}
     lists = {}
     for directory in dict.fromkeys([*kept, *placed]):
-        if not _not_gone(directory):
-            continue
         files = [path for path in kept.get(directory, ()) if path not in moved]
         files += placed.get(directory, [])
         if directory in placed or any(overlap(directory, d) for d in searched):
             files = [path for path in files if _not_gone(path)]
         if files:
             lists[directory] = tuple(files)
-    return lists
+    return {each: lists[each] for each in _within_most(list(lists), _not_gone)}
 
 
 def hidden_in(

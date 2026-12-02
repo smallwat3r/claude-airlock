@@ -33,8 +33,9 @@ class RememberedTest(LauncherTest):
         remember(self.host, written=[project, str(self.home / "gone")])
         kept = Remembered.load(self.host)
         assert kept.hidden_through_links == {project: tuple(map(str, files[:2]))}
-        # A directory that is not there holds no link
-        assert kept.written == (WrittenDir(project, project),)
+        # Kept while it is not there: a volume can be away for a launch
+        gone = str(self.home / "gone")
+        assert kept.written == (WrittenDir(project, project), WrittenDir(gone, gone))
         # Said again, it is the latest, and what is gone is forgotten
         files[3].unlink()
         remember(
@@ -172,11 +173,44 @@ class RememberedTest(LauncherTest):
             WrittenDir(str(self.project), str(self.project)),
             WrittenDir(str(named), str(aws)),
         )
-        # Forgotten once nothing is where it led
+        # Kept while nothing is where it led, the first to go once more
+        # than are kept would be
         front.unlink()
         remember(self.host)
-        assert WrittenDir(str(named), str(front)) not in (
-            Remembered.load(self.host).written
+        assert WrittenDir(str(named), str(front)) in Remembered.load(self.host).written
+        other = self.home / "other"
+        other.mkdir()
+        with mock.patch.object(remembered, "MOST_REMEMBERED", 3):
+            remember(self.host, written=[str(other)])
+        assert Remembered.load(self.host).written == (
+            WrittenDir(str(self.project), str(self.project)),
+            WrittenDir(str(named), str(aws)),
+            WrittenDir(str(other), str(other)),
+        )
+
+    def test_files_hidden_in_a_directory_that_is_away_are_kept(self):
+        # On a volume that is not mounted at one launch, of another
+        # project: the files are hidden again once it is back
+        away = self.home / "dotfiles"
+        away.mkdir()
+        hidden = away / "dev.env"
+        hidden.touch()
+        remember(self.host, hidden_through_links=[str(hidden)], searched=[str(away)])
+        away.rename(self.home / "unmounted")
+        remember(self.host, written=[str(self.project)], searched=[str(self.project)])
+        kept = Remembered.load(self.host).hidden_through_links
+        assert kept == {str(away): (str(hidden),)}
+        # Past the most lists kept, those of what is gone go first
+        others = [self.home / f"o{n}" for n in range(2)]
+        for other in others:
+            other.mkdir()
+            (other / "x.env").touch()
+        with mock.patch.object(remembered, "MOST_REMEMBERED", 2):
+            for other in others:
+                found = [str(other / "x.env")]
+                remember(self.host, hidden_through_links=found, searched=[str(other)])
+        assert list(Remembered.load(self.host).hidden_through_links) == list(
+            map(str, others)
         )
 
     def test_a_directory_an_earlier_version_kept_stays_without_where_it_led(self):
