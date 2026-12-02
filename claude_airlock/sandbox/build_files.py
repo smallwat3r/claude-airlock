@@ -24,6 +24,7 @@ from .bounded import (
     Look,
     closed_entry,
     hash_files,
+    stamp_files,
     tree_files,
 )
 from .fingerprint import (
@@ -35,6 +36,7 @@ from .fingerprint import (
     repository_files,
     user_hooks_paths,
 )
+from .hidden import ENVIRONMENT_MARK, ENVIRONMENT_NAMES, names_secrets
 
 
 def _js_configs(*stems: str) -> tuple[str, ...]:
@@ -63,10 +65,8 @@ def _data_configs(*stems: str) -> tuple[str, ...]:
 # them, no one reads them, and what they name runs on an install typed,
 # not as the project is worked in. Nor what a watched file runs by a name
 # of the project's own, a file a Makefile includes or a module conftest.py
-# imports: that is the project's code, read as such. Nor the .env files
-# of a project: those there are hidden from a session (see hidden.py),
-# and none runs of itself, a tool loads one when a file watched here tells
-# it to (an .envrc, a compose file).
+# imports: that is the project's code, read as such. The files of dotenv
+# and direnv are watched too, by their stamp, see is_environment_file.
 BUILD_FILES = frozenset(
     (
         *("Makefile", "makefile", "GNUmakefile", "justfile", "Justfile", ".justfile"),
@@ -224,19 +224,42 @@ PACKAGE_FILES = tuple("__init__" + ending for ending in MODULE_ENDINGS)
 COMPILED = "__pycache__"
 
 
+def is_environment_file(path: str) -> bool:
+    """Whether a file is one a tool on the host loads into the environment
+    of what it runs, by its name in any case, see names_secrets: of dotenv
+    (.env, .env.local), which direnv's dotenv_if_exists, docker compose
+    and the dev servers of frameworks load, or of direnv (.envrc, and an
+    .envrc.local that one sources). A session is kept from those that are
+    there as it starts, see hidden.py, and can make one where there was
+    none, which an .envrc or a compose file that did not change then
+    loads. Git is often told to leave them out, so no git status shows
+    one. Watched where build files are, by their stamp: the check has no
+    need to read them, see stamp_files."""
+    name = os.path.basename(path)
+    # A name of ASCII alone folds to its lower case: one without the mark
+    # every glob has is none, as most names of a project are, told so
+    # without the globs, which would take the walk of a large project
+    # four times as long
+    if name.isascii() and ENVIRONMENT_MARK not in name.lower():
+        return False
+    return names_secrets(name, ENVIRONMENT_NAMES)
+
+
 def build_fingerprint(
     directories: list[str], git_configs: Sequence[str] = (), *, work: Budget
 ) -> dict[str, str]:
     """Hashes, by path, of what a session can write that the tools of a
     project run on the host, see BUILD_FILES, anywhere in the mounted
-    directories. With what the check of host_exec_fingerprint watches at
-    the top of each, found below it: the instructions and settings Claude
-    follows in a directory it works in, and the config and hooks of a
-    repository that is there, or that a session planted there, those a
-    relative core.hooksPath of the user's own git configs (git_configs)
-    names in it too, see user_hooks_paths. Those trees and git
-    directories within one Look, see _build_files, all of it within the
-    work of the check it is a part of, see check_budget of bounded.py."""
+    directories, and the stamps of the files of dotenv and direnv there,
+    see is_environment_file. With what the check of host_exec_fingerprint
+    watches at the top of each, found below it: the instructions and
+    settings Claude follows in a directory it works in, and the config
+    and hooks of a repository that is there, or that a session planted
+    there, those a relative core.hooksPath of the user's own git configs
+    (git_configs) names in it too, see user_hooks_paths. Those trees and
+    git directories within one Look, see _build_files, all of it within
+    the work of the check it is a part of, see check_budget of
+    bounded.py."""
     fingerprint: dict[str, str] = {}
     look = Look.of_a_fingerprint(work)
     watched: list[str] = []
@@ -245,7 +268,14 @@ def build_fingerprint(
     user_hooks = user_hooks_paths(git_configs, look)
     for root in directories:
         watched += _build_files(root, fingerprint, directories, look, user_hooks)
-    hash_files(watched[:MOST_BUILD_FILES], fingerprint, look)
+    stamped: list[str] = []
+    hashed: list[str] = []
+    for path in watched[:MOST_BUILD_FILES]:
+        (stamped if is_environment_file(path) else hashed).append(path)
+    # First, as they are not read: the deadline of the look is less likely
+    # to come before them
+    stamp_files(stamped, fingerprint, look)
+    hash_files(hashed, fingerprint, look)
     if len(watched) > MOST_BUILD_FILES:
         fingerprint[f"more than {MOST_BUILD_FILES} such files, the rest"] = UNWATCHED
     look.into(fingerprint)
@@ -427,10 +457,19 @@ def _build_files_in(
 ) -> list[str]:
     """What is watched of one directory for its tools, whatever the case
     of the names (see _named): its build files, by their names and how
-    they end, the trees that are all such files, and those of
-    NESTED_TREES and NESTED_FILES. Through a link into a directory
-    within, see tree_files."""
-    found = sorted({*_named(names, BUILD_FILES), *_ending(names, BUILD_ENDINGS)})
+    they end, its files of dotenv and direnv (see is_environment_file),
+    the trees that are all such files, and those of NESTED_TREES and
+    NESTED_FILES. Through a link into a directory within, see
+    tree_files. Of dotenv and direnv no directory: a virtualenv is often
+    named .env, and none is hidden as their files are."""
+    environment = filter(is_environment_file, names.difference(subdirs))
+    found = sorted(
+        {
+            *_named(names, BUILD_FILES),
+            *_ending(names, BUILD_ENDINGS),
+            *environment,
+        }
+    )
     watched = [os.path.join(directory, name) for name in found]
     trees = [os.path.join(directory, name) for name in _named(subdirs, BUILD_TREES)]
     for tree in trees + _nested(directory, subdirs, NESTED_TREES):

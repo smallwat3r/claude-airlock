@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import islice
@@ -78,6 +79,10 @@ CHECK_SECONDS = 300
 # What a fingerprint has in the place of a hash for what it does not
 # watch, by a name that says what that is
 UNWATCHED = "unwatched"
+# What a fingerprint has ahead of the stamp of a file, see file_stamp, in
+# the place of its hash, for a file it tells from one written since
+# without reading it
+NOT_READ = "not read: "
 # What a fingerprint has by this name, with why, when its look was cut
 # by the deadline of the check: what it did not get to is not in it, and
 # a clock cuts the look at the start of a session and the one at its end
@@ -360,10 +365,28 @@ def hash_files(paths: list[str], fingerprint: dict[str, str], look: Look) -> Non
             # A link to nothing, hashed as where it points
             size = 0
         if size > left:
-            fingerprint[path] = "not read: " + file_stamp(path)
+            fingerprint[path] = NOT_READ + file_stamp(path)
             continue
         left -= size
         fingerprint[path] = file_hash(path)
+
+
+def stamp_files(paths: list[str], fingerprint: dict[str, str], look: Look) -> None:
+    """Add what tells each file or link among the paths from one written
+    since to a fingerprint, without reading it, see file_stamp: for files
+    of secrets, which the check need not read to see that one was made or
+    written. What is neither is passed over, as hash_files passes it
+    over. As many as were found within the work of the look, and none
+    once its deadline is past, see Look.in_time."""
+    for path in paths:
+        if not look.in_time():
+            return
+        try:
+            about = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
+            fingerprint[path] = NOT_READ + _stamp(about)
 
 
 def file_stamp(path: str) -> str:

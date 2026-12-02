@@ -27,6 +27,7 @@ from ..paths import is_under, is_within
 from ..settings import CLAUDE_TREES, CONFIG_FILES, CONFIG_TREES
 from .bounded import (
     MOST_STAMPED_FILES,
+    NOT_READ,
     UNWATCHED,
     Look,
     closed_entry,
@@ -214,7 +215,7 @@ def hash_git_config(config: str, fingerprint: dict[str, str], look: Look) -> Non
         elif file == config:
             fingerprint[file] = file_hash(file)
         else:
-            fingerprint[file] = "not read: " + file_stamp(file)
+            fingerprint[file] = NOT_READ + file_stamp(file)
     if read.more:
         rest = f"{config}: more than {read.most} configs included, the rest"
         fingerprint[rest] = UNWATCHED

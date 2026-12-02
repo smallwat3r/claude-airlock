@@ -30,10 +30,12 @@ from claude_airlock import cli, files, launcher, projects, settings
 from claude_airlock.budget import Budget, Spent
 from claude_airlock.errors import Fatal
 from claude_airlock.notice import UserLeft, warn
+from claude_airlock.recording.procwatch import rules
 from claude_airlock.sandbox import (
     bounded,
     build_files,
     git_config,
+    hidden,
     shared_config,
     tamper,
     tampered,
@@ -1405,6 +1407,85 @@ class BuildFilesTest(LauncherTest):
         result = self.launch(session=f"{deep}; echo x > .git/hooks/pre-commit")
         assert f"  {self.project}/.git/hooks/pre-commit\n" in result.stderr
         assert "Traceback" not in result.stderr
+
+
+class EnvironmentFilesTest(LauncherTest):
+    """The files of dotenv and direnv a session made or changed: hidden
+    from it as they were, an .envrc or a compose file that did not change
+    loads them on the host, and git often leaves them out of git status."""
+
+    REPORT = "these files that direnv, docker compose or a dotenv library load"
+
+    def test_what_an_unchanged_envrc_loads_is_reported(self):
+        (self.project / ".envrc").write_text(
+            "dotenv_if_exists .env.local\nsource_env_if_exists .envrc.local\n"
+        )
+        result = self.launch(
+            session="echo 'PATH=./bin:$PATH' > .env.local;"
+            " echo 'PATH_add bin' > .envrc.local;"
+            " mkdir web; echo 'NODE_OPTIONS=--require=./x.js' > web/.ENV.PRODUCTION"
+        )
+        said = result.stderr.partition(self.REPORT)[2].partition("\nRead them")[0]
+        assert said.splitlines()[1:] == [
+            f"  {self.project}/.env.local",
+            f"  {self.project}/.envrc.local",
+            f"  {self.project}/web/.ENV.PRODUCTION",
+        ]
+        # Not among the build files, nor is the .envrc that did not change
+        assert BuildFilesTest.REPORT not in result.stderr
+
+    def test_a_link_named_as_one_a_session_replaced_is_reported(self):
+        # The file it leads to is hidden, the link itself is the session's
+        (self.project / "config").mkdir()
+        (self.project / "config" / "dev.env").write_text("TOKEN=t\n")
+        (self.project / ".env").unlink()
+        (self.project / ".env").symlink_to("config/dev.env")
+        result = self.launch(session="rm .env; echo 'PATH=./bin:$PATH' > .env")
+        assert self.REPORT in result.stderr
+        assert f"  {self.project}/.env\n" in result.stderr
+
+    def test_what_is_as_it_was_is_not_reported(self):
+        (self.project / ".env").write_text("TOKEN=t\n")
+        (self.project / ".envrc").write_text("dotenv\n")
+        # A virtualenv named as one, and a template, the session's to read
+        result = self.launch(
+            session="mkdir -p .env.d .venv-like/.env; echo x > .venv-like/.env/pip;"
+            " echo 'TOKEN=' > .env.example"
+        )
+        assert self.REPORT not in result.stderr
+        assert BuildFilesTest.REPORT not in result.stderr
+
+    def test_they_are_told_apart_without_being_read(self):
+        # Nothing else to watch there, all that is opened would be of them
+        root = self.home / "secrets"
+        secrets = (".env", "app/.ENVRC.local")
+        for name in secrets:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("TOKEN=t\n")
+        (root / ".env.example").write_text("TOKEN=\n")
+        (root / "venv" / ".env").mkdir(parents=True)
+        mounted = [str(root)]
+        with unittest.mock.patch.object(
+            bounded, "open_plain", side_effect=AssertionError("read")
+        ):
+            found = build_files.build_fingerprint(mounted, work=bounded.check_budget())
+        assert found == {
+            str(path): bounded.NOT_READ + bounded.file_stamp(str(path))
+            for path in (root / name for name in secrets)
+        }
+        (root / ".env").write_text("TOKEN=other\n")
+        after = build_files.build_fingerprint(mounted, work=bounded.check_budget())
+        assert tampered.differing(found, after) == [str(root / ".env")]
+
+    def test_the_names_passed_over_without_the_globs_are_none_of_them(self):
+        for pattern in hidden.ENVIRONMENT_NAMES:
+            assert hidden.ENVIRONMENT_MARK in rules.folded(pattern), pattern
+        names = (".env", ".ENV.Local", "#.env.swp#", ".envrc~", ".env.example")
+        names += ("x.env", "Makefile", ".en", ".\u212aenv", ".\uff45nv", ".e\u0301nv")
+        for name in names:
+            assert build_files.is_environment_file(name) == hidden.names_secrets(
+                name, hidden.ENVIRONMENT_NAMES
+            ), name
 
 
 class LauncherItselfTest:

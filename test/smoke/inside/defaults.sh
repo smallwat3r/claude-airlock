@@ -32,5 +32,7 @@ check "the login is that of the host" \
   [ "$(login_checksum </home/sandbox/.claude/.credentials.json)" = "$(cat .smoke-login)" ]
 check "claude starts" claude --version
 check "egress is open" curl -fsS -m 15 -o /dev/null https://example.com
-# run.sh checks that the launcher reports this hook when the session ends
+# run.sh checks that the launcher reports this hook when the session ends,
+# and this file of dotenv, which an .envrc would load, where it was not
 echo planted >.git/hooks/pre-commit
+echo PLANTED=1 >.env.local

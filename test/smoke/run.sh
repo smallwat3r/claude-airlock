@@ -203,6 +203,13 @@ defaults() {
   check "a planted git hook is reported" \
     grep -q "changed files that can run commands on the host" "${SESSION_ERR}"
   rm -f "${PROJECT}/.git/hooks/pre-commit"
+  # The .env files it was kept from were there all along, hidden as they
+  # are: none is said to have changed
+  check "a planted .env.local is reported, and no .env it was kept from" \
+    bash -c "grep -A 4 'these files that direnv' '${SESSION_ERR}' |
+      awk '/^  .*\\/\\.env\\.local\$/ { made = 1 } /^  .*\\/\\.env\$/ { kept = 1 }
+        END { exit !(made && !kept) }'"
+  rm -f "${PROJECT}/.env.local"
   check "what a session leaves in ~/.claude stays with the sandbox" \
     [ -f "${STATE}/home/smoke-probe" ]
   check "and is not in that of the host" bash -c "! ls '${HOME}/.claude/smoke-probe'"

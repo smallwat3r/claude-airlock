@@ -457,7 +457,7 @@ Listed apart, to read before you build, test or commit there:
   - the configuration of a hook manager (`.pre-commit-config.yaml`,
     `.husky`, `lefthook.yml`), and what its hooks have lint-staged and
     commitlint run
-  - `.envrc` and the Nix files direnv can evaluate for it (`flake.nix`,
+  - the Nix files direnv can evaluate for an `.envrc` (`flake.nix`,
     `shell.nix`, `devenv.nix`), and those of mise (`mise.toml`,
     `.mise/config.toml`)
   - the files a tool takes unasked with one it is given, often kept out of
@@ -491,6 +491,16 @@ Listed apart, to read before you build, test or commit there:
   session planted there), with its submodules, as at the top. Also what
   is left to do of a rebase or a cherry-pick: an `exec` line of it runs
   on `git rebase --continue`.
+
+Listed apart, to read before direnv loads them or you run the project:
+the files of dotenv and direnv anywhere in the project or an extra
+directory, by the names hidden as theirs (`.env`, `.env.local`, `.envrc`,
+`.envrc.local`). A session cannot read those there as it starts, and can
+make one where there was none: an `.envrc` that did not change loads it
+(`dotenv_if_exists .env.local`, `source_env_if_exists .envrc.local`), as
+docker compose and the dev servers of frameworks do, and git often
+ignores it, so `git status` does not show it. The check never reads
+them, it tells one written since by its size and times.
 
 Listed apart too, to read before the next session here:
 

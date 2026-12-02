@@ -9,7 +9,7 @@ import json
 from collections.abc import Iterator
 
 from ..files import NotRead, json_object, read_plain
-from .bounded import file_stamp, sha256_hex
+from .bounded import NOT_READ, file_stamp, sha256_hex
 
 # The servers of the config the sandboxed sessions share, by this name
 # wherever in it they are: those of every project, and those of each
@@ -73,12 +73,12 @@ def shared_config_hashes(config: str) -> dict[str, str]:
         return {config: "unreadable"}
     held = None if isinstance(content, NotRead) else json_object(content)
     if held is None:
-        return {config: "not read: " + file_stamp(config)}
+        return {config: NOT_READ + file_stamp(config)}
     try:
         said = sorted(_servers_in(held))
         steering = _steering_hashes(held)
     except (ValueError, RecursionError):
-        return {config: "not read: " + file_stamp(config)}
+        return {config: NOT_READ + file_stamp(config)}
     hashes = {config: sha256_hex(json.dumps(said).encode())}
     return hashes | {
         _shared_entry(config, part): hashed for part, hashed in steering.items()

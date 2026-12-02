@@ -13,7 +13,7 @@ from ..notice import warn
 from ..paths import is_within
 from ..settings import CHECKOUT_DIR, NAME
 from .bounded import NOT_ALL_LOOKED_AT, UNWATCHED, left_out
-from .build_files import is_launcher_file
+from .build_files import is_environment_file, is_launcher_file
 from .fingerprint import (
     CONFIG_WATCHED_TREES,
     MOST_PROJECTS,
@@ -225,7 +225,8 @@ def report_build_changes(
     before: dict[str, str], after: dict[str, str], of: Whose = THIS_SESSION
 ) -> None:
     """Name the files of build_fingerprint that differ, see _named for
-    how, of the session of a Whose."""
+    how, of the session of a Whose: the launcher's own, then those of
+    dotenv and direnv (see is_environment_file), then the rest."""
     differ = differing(before, after)
     whose = f"{of} started"
     own = [path for path in differ if is_launcher_file(path)]
@@ -237,7 +238,20 @@ def report_build_changes(
             f"Review them (git diff in {CHECKOUT_DIR}) before you start"
             " another session.",
         )
-    changed = [path for path in differ if path not in own]
+    rest = [path for path in differ if path not in own]
+    environment = [path for path in rest if is_environment_file(path)]
+    if environment:
+        warn(
+            f"since {whose}, these files that direnv, docker compose or a"
+            " dotenv library load on the host into the environment of what"
+            " they run have changed or are new, and git often leaves such"
+            " files out of git status:",
+            *_named(before, after, environment),
+            "Read them, or remove those you did not make, before you enter"
+            " the directory with direnv on, or run the project outside the"
+            " sandbox.",
+        )
+    changed = [path for path in rest if path not in environment]
     if not changed:
         return
     warn(
