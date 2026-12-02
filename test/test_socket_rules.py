@@ -45,6 +45,12 @@ NEVER = (
     "/v1.47/containers/web_1%2Fattach%2Fws/json",
     "/v1.47/containers/web_1/logs/",
     "/v1.47/containers/a/b/logs",
+    # Not a container's id nor its name, which starts with a letter or a
+    # digit: what the daemon takes for a step up the path
+    "/v1.47/containers/../logs",
+    "/v1.47/containers/./json",
+    "/containers/..json/json",
+    "/containers/-x/logs",
     "/v1.47/images/json",
     "/v1.47/volumes",
     "/v1.47/networks",
