@@ -487,6 +487,62 @@ class TamperingTest(LauncherTest):
         result = self.launch(session="echo x > .githooks/pre-commit")
         assert f"  {self.project}/.githooks/pre-commit\n" in result.stderr
 
+    def test_a_hook_a_working_tree_or_a_submodule_runs_by_its_config_is_reported(
+        self,
+    ):
+        # A relative core.hooksPath of a repository's config has git run
+        # the hooks of each working tree made of it from that one's top,
+        # and that of a submodule's git directory those of the submodule
+        environment = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "a",
+            "GIT_AUTHOR_EMAIL": "a@b",
+            "GIT_COMMITTER_NAME": "a",
+            "GIT_COMMITTER_EMAIL": "a@b",
+        }
+
+        def git(where: Path, *args: str) -> None:
+            subprocess.run(
+                ["git", "-c", "protocol.file.allow=always", "-C", str(where), *args],
+                env=environment,
+                check=True,
+                capture_output=True,
+            )
+
+        git(self.project, "init", "-q")
+        git(self.project, "commit", "-q", "--allow-empty", "-m", "first")
+        git(self.project, "config", "core.hooksPath", ".githooks")
+        # Inside the project, its hooks changed by the session
+        git(self.project, "worktree", "add", "-q", "trees/second")
+        result = self.launch(
+            session="mkdir -p trees/second/.githooks"
+            " && echo x > trees/second/.githooks/pre-commit"
+        )
+        assert f"  {self.project}/trees/second/.githooks/pre-commit\n" in result.stderr
+        # Elsewhere, given to a session without the repository
+        alone = self.work / "alone"
+        git(self.project, "worktree", "add", "-q", str(alone))
+        (alone / ".githooks").mkdir()
+        (alone / ".githooks" / "pre-commit").write_text("x\n")
+        git_dir, top = str(alone / ".git"), str(alone)
+        found = watched.git_dir_files(git_dir, top, {}, [top], a_look())
+        assert str(alone / ".githooks" / "pre-commit") in found
+        # A submodule, by the config of its git directory
+        library = self.work / "library"
+        library.mkdir()
+        git(library, "init", "-q")
+        git(library, "commit", "-q", "--allow-empty", "-m", "first")
+        git(self.project, "submodule", "add", "-q", str(library), "sub")
+        sub = self.project / "sub"
+        git(sub, "config", "core.hooksPath", ".githooks")
+        (sub / ".githooks").mkdir()
+        (sub / ".githooks" / "pre-commit").write_text("x\n")
+        git_dir, top = str(sub / ".git"), str(sub)
+        found = watched.git_dir_files(git_dir, top, {}, [str(self.project)], a_look())
+        assert str(sub / ".githooks" / "pre-commit") in found
+
     def test_a_git_directory_told_to_read_another_is_reported(self):
         # With a commondir, git takes its config and hooks from where
         # that says, whatever the name: the fsmonitor of that config is

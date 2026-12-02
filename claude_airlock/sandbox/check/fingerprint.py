@@ -142,6 +142,9 @@ COMMON_DIR_BYTES = 4096
 # Of a working tree a git directory keeps, the file that names the .git
 # of the working tree, as a path no longer than COMMON_DIR_BYTES
 GIT_DIR_FILE = "gitdir"
+# What a .git that is a file starts with, ahead of the git directory it
+# names, see linked_git_dir
+GIT_FILE_PREFIX = b"gitdir: "
 # The entry of a git config that has git take the hooks from another
 # directory than the hooks of the git directory, as git lists it
 HOOKS_PATH = b"core.hookspath"
@@ -384,7 +387,11 @@ def git_dir_files(
     """What is watched of a git directory: the files to hash, the git
     configs hashed as those are. Its config and hooks, those of its
     submodules, and those of the directory its core.hooksPath names, a
-    relative one from top. With those that a relative core.hooksPath of
+    relative one from top: of a .git that is a file, in a working tree or
+    a submodule, the core.hooksPath of the git directory it names and of
+    the one that shares its config with it, see linked_git_dir, which is
+    seldom within what a session is given while the hooks it names from
+    top are. With those that a relative core.hooksPath of
     the user's own git configs names from top (user_hooks, see
     user_hooks_paths): git takes such a one from the top of every
     repository. Top is the working tree of a .git, and the git directory
@@ -396,9 +403,12 @@ def git_dir_files(
     watched: list[str] = []
     for each in (git_dir, *modules.into(fingerprint)):
         watched += git_files(each, fingerprint, within, look)
+    # Of a .git that is a file, in a working tree or a submodule, git
+    # reads the configs of the git directory it names
+    linked = linked_git_dir(git_dir)
     moved = [
         hooks
-        for source in git_sources(git_dir)
+        for source in git_sources(linked or git_dir)
         for hooks in moved_hooks_dirs(top, source, within, look=look)
     ]
     moved += _worktree_hooks_dirs(git_dir, within, look)
@@ -476,39 +486,66 @@ def moved_hooks_dirs(
     return _hooks_dirs(directory, values, (directory, *within), look)
 
 
+def _named_path(file: str, prefix: bytes = b"") -> str | None:
+    """The path a file of git names after a prefix, from the directory
+    of the file, none where it names none git could follow, or is no
+    plain file: gitdir of a working tree a git directory keeps, and the
+    .git of a working tree or a submodule, "gitdir: " and the path."""
+    named = read_plain(file, COMMON_DIR_BYTES + len(prefix) + 2, links=True)
+    if isinstance(named, NotRead) or not named.startswith(prefix):
+        return None
+    named = named.removeprefix(prefix).rstrip(b"\r\n")
+    if not named or len(named) > COMMON_DIR_BYTES or b"\0" in named:
+        return None
+    return os.path.normpath(os.path.join(os.path.dirname(file), os.fsdecode(named)))
+
+
+def linked_git_dir(git: str) -> str | None:
+    """The git directory a .git that is a file names (gitdir: PATH), of a
+    working tree made of a repository (git worktree add) or of a
+    submodule, none for a .git that is none such. git reads the config
+    there, and of the git directory its commondir names (see
+    git_sources), which a working tree shares with the repository's own:
+    a relative core.hooksPath of the repository has git run the hooks of
+    each working tree from its top, and that of a submodule's git
+    directory those of the submodule."""
+    if not os.path.isfile(git):
+        return None
+    return _named_path(git, GIT_FILE_PREFIX)
+
+
 def _worktree_top(directory: str) -> str:
     """Where git runs the hooks of a working tree a git directory keeps:
     its top, the directory of the .git its gitdir file names. The
     directory of the working tree itself when that cannot be read, from
     which a relative core.hooksPath leads nowhere a session was given."""
-    named = read_plain(
-        os.path.join(directory, GIT_DIR_FILE), COMMON_DIR_BYTES + 2, links=True
-    )
-    if isinstance(named, NotRead):
-        return directory
-    named = named.rstrip(b"\r\n")
-    if not named or len(named) > COMMON_DIR_BYTES or b"\0" in named:
-        return directory
-    return os.path.dirname(
-        os.path.normpath(os.path.join(directory, os.fsdecode(named)))
-    )
+    named = _named_path(os.path.join(directory, GIT_DIR_FILE))
+    return directory if named is None else os.path.dirname(named)
 
 
 def _worktree_hooks_dirs(git_dir: str, within: Sequence[str], look: Look) -> list[str]:
     """The directories core.hooksPath has git take the hooks from in the
-    working trees a git directory keeps (git worktree add), as each one's
-    own config.worktree says it: a relative one from the top of that
-    working tree, see _worktree_top. Only those that lead into a
-    directory within, or to one, as for the git directory's own, see
-    _hooks_dirs: a working tree is often elsewhere. No more of them than
-    MOST_WORKTREES, as _worktree_sources has them."""
+    working trees a git directory keeps (git worktree add), as its own
+    config, which they share, and each one's config.worktree say it: a
+    relative one from the top of that working tree, see _worktree_top.
+    Only those that lead into a directory within, or to one, as for the
+    git directory's own, see _hooks_dirs: a working tree is often
+    elsewhere. No more of them than MOST_WORKTREES, as _worktree_sources
+    has them."""
     listing = look.listing(os.path.join(git_dir, GIT_WORKTREES), MOST_WORKTREES)
+    if not listing or not listing.entries:
+        return []
+    shared = [
+        value
+        for source in git_sources(git_dir)
+        for value in _config_values(os.path.join(source, "config"), HOOKS_PATH, look)
+    ]
     found: list[str] = []
-    for entry in listing.entries[:MOST_WORKTREES] if listing else ():
+    for entry in listing.entries[:MOST_WORKTREES]:
         if not entry.is_dir(follow_symlinks=False):
             continue
         config = os.path.join(entry.path, "config.worktree")
-        values = _config_values(config, HOOKS_PATH, look)
+        values = [*shared, *_config_values(config, HOOKS_PATH, look)]
         if values:
             found += _hooks_dirs(_worktree_top(entry.path), values, within, look)
     return found
