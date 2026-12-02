@@ -406,6 +406,9 @@ it is answered.
   (`clear the conversation, and what claude read with it? [y/N]`): `y`
   sends `/clear` once the turn is over, which cannot be undone, anything
   else keeps it, and the same text stops the next turn that reads it.
+  Should the turn not end within 10 seconds, or claude not say within 10
+  more that it cleared the conversation, the chat says `NOT cleared`:
+  what claude read is still in it.
 - A `y` is remembered until the session ends, for that source (the file,
   the page, or the whole call of a command), that sign and that text:
   reading it again is flagged and stops no turn.

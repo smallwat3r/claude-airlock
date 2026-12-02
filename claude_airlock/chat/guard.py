@@ -75,8 +75,13 @@ OWN_TURN = (
     " it waits for you"
 )
 # Seconds a turn that was stopped is given to end, before the
-# conversation is cleared
+# conversation is cleared, and claude is given to say that it cleared it
+# once asked: /clear is a command of Claude Code's own, done at once
 STOP_QUIET = 10.0
+CLEAR_WAIT = 10.0
+# What is said where the conversation is not cleared though the user said
+# to: what claude read is still in it
+NOT_CLEARED = "NOT cleared, what claude read is still in the conversation"
 # The texts found that are shown with why a turn was stopped, the rest
 # counted: the question is about all of them, and each is shown again with
 # the result it was found in, once the transcript has that
@@ -336,6 +341,8 @@ class Brake:
         # prompt, see stopped: by the thread that listens to claude, the
         # one that reads the user and the one that asks them
         self._stopped = threading.Event()
+        # Set once claude says it cleared the conversation, see cleared
+        self._cleared = threading.Event()
 
     @property
     def stopped(self) -> bool:
@@ -345,6 +352,10 @@ class Brake:
     def sent(self) -> None:
         """The user sent claude a prompt: what comes of it is theirs."""
         self._stopped.clear()
+
+    def cleared(self) -> None:
+        """Claude said that it cleared the conversation, see _start_anew."""
+        self._cleared.set()
 
     def heard(self, message: dict) -> None:
         """Take in what claude or a subagent of its said, or was given,
@@ -468,16 +479,37 @@ class Brake:
 
     def _start_anew(self) -> None:
         """Clear the conversation, once the turn that was stopped is
-        over: what claude read goes with it."""
-        patience = time.monotonic() + STOP_QUIET
-        while self._parts.turns.running and time.monotonic() < patience:
-            if self._gone():
-                return
-            time.sleep(0.05)
-        self._parts.page.note(
-            "chat", "clearing the conversation, what claude read with it"
-        )
+        over: what claude read goes with it. Not into a turn that has not
+        ended, which would take /clear for a prompt. Said to be cleared
+        once claude says it is, and NOT_CLEARED when it does not within
+        CLEAR_WAIT: the user said to because of what claude read, and is
+        not to believe it gone when it is not."""
+        if not self._waited(lambda: self._parts.turns.running, STOP_QUIET):
+            return
+        page = self._parts.page
+        if self._parts.turns.running:
+            why = "the turn that was stopped has not ended: /clear once it has"
+            page.put(page.header([labelled("chat", f"{NOT_CLEARED}, {why}")], ALERT))
+            return
+        page.note("chat", "clearing the conversation, what claude read with it")
+        self._cleared.clear()
         self._send("/clear")
+        if not self._waited(lambda: not self._cleared.is_set(), CLEAR_WAIT):
+            return
+        if not self._cleared.is_set():
+            why = f"claude did not say it cleared it within {CLEAR_WAIT:.0f}s"
+            said = [labelled("chat", f"{NOT_CLEARED}: {why}, /clear again or leave")]
+            page.put(page.header(said, ALERT))
+
+    def _waited(self, until_not: Callable[[], bool], seconds: float) -> bool:
+        """Wait while until_not holds, no longer than so many seconds.
+        Whether there is still someone to say anything to, see gone."""
+        patience = time.monotonic() + seconds
+        while until_not() and time.monotonic() < patience:
+            if self._gone():
+                return False
+            time.sleep(0.05)
+        return not self._gone()
 
 
 def waiting_line(layout: Layout, running: Running | None = None) -> Shown:

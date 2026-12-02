@@ -332,6 +332,53 @@ class GuardTest(LauncherTest):
         given = turn(chat, self.called("c1"), self.given("c1", "fine"))
         assert "no result of a call" not in given + turn(chat, self.called("c2"))
 
+    def test_a_clear_the_user_asked_for_is_said_only_once_claude_did_it(self):
+        sent: list[str] = []
+
+        def cleared(chat: talk.Chat, reset: bool) -> list[str]:
+            # No to going on, yes to clearing, claude saying it cleared
+            # the conversation as it takes the prompt, or not
+            answers = iter(["n", "y"])
+
+            def prompt(text: str) -> bool:
+                sent.append(text)
+                if reset:
+                    chat._listener.heard({"type": "conversation_reset"})
+                return True
+
+            with (
+                unittest.mock.patch.object(guarding, "STOP_QUIET", 0.2),
+                unittest.mock.patch.object(guarding, "CLEAR_WAIT", 0.2),
+                unittest.mock.patch.object(
+                    chat._parts.asker, "ask", lambda *_a, **_k: next(answers)
+                ),
+                unittest.mock.patch.object(claude, "prompt", prompt),
+                written() as lines,
+            ):
+                chat._brake._ask_to_go_on()
+            # The turn of /clear, which claude ends
+            chat._parts.turns.end()
+            return lines
+
+        chat, claude = self.chat(guarding.Guard())
+        chat._parts.turns.end()
+        lines = cleared(chat, reset=True)
+        assert (
+            lines[-1] == "# chat        a new conversation, the one before is cleared"
+        )
+        assert not any(guarding.NOT_CLEARED in line for line in lines)
+        # Claude that does not say it cleared it
+        lines = cleared(chat, reset=False)
+        assert lines[-1].startswith(f"# chat        {guarding.NOT_CLEARED}: claude did")
+        assert sent == ["/clear", "/clear"]
+        # Nor is it sent into the turn that was stopped, which would take it
+        # for a prompt, while that turn has not ended
+        chat._parts.turns.begin()
+        lines = cleared(chat, reset=True)
+        why = "the turn that was stopped has not ended: /clear once it has"
+        assert lines == [f"# chat        {guarding.NOT_CLEARED}, {why}"]
+        assert sent == ["/clear", "/clear"]
+
     def test_a_guarded_chat_stops_claude_between_turns(self):
         # A subagent in the background reads on once the turn is over,
         # and the end of a turn is said over the pipe, which a process of

@@ -181,6 +181,8 @@ class Listener:
 
     def _reset(self, _message: dict) -> None:
         self._notices.cleared()
+        if self._brake:
+            self._brake.cleared()
 
     def _limited(self, message: dict) -> None:
         self._notices.limit(message.get("rate_limit_info"))
