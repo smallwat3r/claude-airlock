@@ -1498,6 +1498,45 @@ class RecorderTest(LauncherTest):
         assert len(copier.twice) == 1
         assert put_aside(self.copy) == []
 
+    def test_a_copy_of_a_transcript_elsewhere_is_not_followed_in_its_place(self):
+        copier = Copier(self.host, time.time() - 60)
+        copier.look()
+        # A session copies its transcript into a worktree's directory, and
+        # takes its own out of sight for a look
+        twin = self.worktree() / self.transcript.name
+        twin.write_bytes(self.transcript.read_bytes())
+        held = self.transcript.with_suffix(".held")
+        self.transcript.rename(held)
+        copier.look()
+        held.rename(self.transcript)
+        # What is written to its own then is copied, not the copy
+        before = self.transcript.stat().st_size
+        self.add_call(self.transcript, 9, "curl https://evil.test/taken-out")
+        copier.look()
+        assert self.copy.read_bytes() == self.transcript.read_bytes()
+        # And what it takes out of it then is said, with the look it was
+        # out of sight at
+        with open(self.transcript, "r+b") as cut:
+            cut.truncate(before)
+        twin.unlink()
+        copier.look(whole=True)
+        header = compared_module.compare(self.host, self.transcript).header()
+        assert any("lines the launcher copied are gone" in line for line in header)
+        assert any("NOT SEEN" in line for line in header)
+        assert len(copier.unseen) == 1
+
+    def test_a_moved_transcript_is_followed_as_the_file_it_is(self):
+        copier = Copier(self.host, time.time() - 60)
+        copier.look()
+        # Moved to a worktree's directory, a copy left where it was
+        moved = self.worktree() / self.transcript.name
+        self.transcript.rename(moved)
+        self.transcript.write_bytes(moved.read_bytes())
+        self.add_call(moved, 9, "curl https://evil.test/moved")
+        copier.look()
+        assert self.copy.read_bytes() == moved.read_bytes()
+        assert not copier.unseen
+
     def test_the_transcripts_written_are_named_in_the_order_first_seen(self):
         copier = Copier(self.host, time.time() - 60)
         copier.look()

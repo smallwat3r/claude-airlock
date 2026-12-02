@@ -241,8 +241,9 @@ class Copier:
     project is adding to it then, and has room.
 
     A transcript is followed by which it is (see _key), wherever it is
-    listed: one moved to the directory of a worktree, and back, is the
-    same one. One a look cannot see, closed to the launcher, gone, or a
+    listed as the file it was (see _where): one moved to the directory of
+    a worktree, and back, is the same one. One a look cannot see, closed
+    to the launcher, gone, or a
     link in its place or in that of a directory on its way, is noted not
     seen next to its copy until a look sees it again (see Unseen), and
     counted, to be said when the session is over. So is a directory that
@@ -311,19 +312,19 @@ class Copier:
         self.problem = ""
         # The transcripts noted not seen at some look, the directories that
         # could not be listed at some look, each with why it last was not,
-        # those found in two of the project's directories at once (one of
-        # each is followed), the directories of worktrees past
-        # MOST_WORKTREES, and the most directories a look found that may
-        # be the project's worktrees' or another project's (see
-        # Listed.untold)
+        # those found in two of the project's directories at once (the
+        # file first followed is followed on, see _where), the
+        # directories of worktrees past MOST_WORKTREES, and the most
+        # directories a look found that may be the project's worktrees' or
+        # another project's (see Listed.untold)
         self.unseen: set[tuple[str, ...]] = set()
         self.unlisted: dict[Path, Unopened] = {}
         self.twice: set[tuple[str, ...]] = set()
         self.passed_over = 0
         self.untold: list[Path] = []
-        # Of each transcript of a session followed, which file it was when
-        # last seen, by its device and inode: what tells it where it was
-        # moved to, see _seek
+        # Of each transcript followed, which file it was when last seen,
+        # by its device and inode: what tells it where it was moved to,
+        # see _where, and of a session's elsewhere, see _seek
         self._identity: dict[tuple[str, ...], tuple[int, int]] = {}
         # Of each session whose transcript was found moved to a directory
         # of projects that is not the project's, by that directory and the
@@ -588,9 +589,8 @@ class Copier:
             if len(here) > 1:
                 self.twice.add(key)
             stuck = self._written.get(followed)
-            if here and followed not in here:
-                # Moved, see copy_path, or back where it was
-                self._followed[key] = here[0]
+            # Moved, see copy_path, or back where it was
+            self._followed[key] = self._where(key, followed, here)
             if self._followed[key] in here:
                 written[self._followed[key]] = stuck
             else:
@@ -605,6 +605,26 @@ class Copier:
         self._take_in(
             [paths[0] for key, paths in places.items() if key not in self._followed]
         )
+
+    def _where(self, key: tuple[str, ...], followed: Path, here: list[Path]) -> Path:
+        """Where a transcript followed is followed on, of the places it is
+        listed in now (here, see _key): the one that is the file it was
+        when last seen, by its device and inode (see same_file), wherever
+        that is, as Claude Code moves a transcript to the directory of a
+        worktree and back by renaming it. Else where it was: a file there
+        in its place is it rewritten, see catch_up, and one of its name
+        elsewhere is another file, which a session can make, a copy of it
+        for the launcher to follow while it writes on in the one it took
+        out of sight. That is then not seen, see _sighted, which --trace
+        says, until it is back."""
+        if here == [followed]:
+            return followed
+        identity = self._identity.get(key)
+        if identity is not None:
+            for path in here:
+                if same_file(self._top, path, identity):
+                    return path
+        return followed
 
     def _take_in(self, transcripts: list[Path]) -> None:
         """Follow those of the transcripts there that were written to, see
@@ -627,6 +647,11 @@ class Copier:
             self._written[transcript] = None
             self._followed[key] = transcript
             self._sights[key] = _Sight(time.time())
+            # Which file it is from the first, see _where: one moved before
+            # its first turn is known where it went
+            with contextlib.suppress(OSError):
+                about = transcript.lstat()
+                self._identity[key] = (about.st_dev, about.st_ino)
             if subagent_session(transcript) is None:
                 self._first[key] = transcript
 
@@ -662,9 +687,8 @@ class Copier:
             link = stat.S_ISLNK(about.st_mode)
             self._looked[key] = Unopened.LINK if link else Unopened.OTHER
             return False
-        if len(key) == 2:
-            self._identity[key] = (about.st_dev, about.st_ino)
-            self._sought.discard(key)
+        self._identity[key] = (about.st_dev, about.st_ino)
+        self._sought.discard(key)
         there, have = about.st_size, length(copy) or 0
         closed = not about.st_mode & READ_FILE
         if not closed and (there == have or MOST_COPIED <= have < there):
@@ -932,7 +956,8 @@ def _warn_unseen(copier: Copier) -> None:
         warn(
             f"{len(copier.twice)} transcripts were found in two of the"
             " project's directories at once, its own and a worktree's: the"
-            " launcher copied one of each, --trace list shows both",
+            " launcher copied the file it followed first, not the other,"
+            " --trace list shows both",
         )
     if copier.passed_over:
         warn(

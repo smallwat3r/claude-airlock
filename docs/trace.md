@@ -810,8 +810,10 @@ what came of it:
   project's in a git worktree (`PROJECT--claude-worktrees-NAME`, with
   EnterWorktree or `--worktree`) and back, and to that of another
   working directory after `/cd`. The launcher follows them there,
-  against the same copy, and `--trace` shows one moved by `/cd` from its
-  copy as `REMOVED`. One first written after such a move is not copied,
+  against the same copy, as the file each is: a copy a session made of
+  one elsewhere is not followed in its place, and the one it took out of
+  sight meanwhile is `NOT SEEN`. `--trace` shows one moved by `/cd` from
+  its copy as `REMOVED`. One first written after such a move is not copied,
   nor one in a worktree's directory the launcher cannot tell from another
   project's (of a project whose path is longer than 181 characters, as
   Claude Code cuts the names of those directories with a hash): those
