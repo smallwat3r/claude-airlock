@@ -282,6 +282,25 @@ class GuardTest(LauncherTest):
             page.put(guarding.excerpts_said(page, (planted_sign("s", "\x1b[2Ja\nb"),)))
         assert lines == ["| [2Ja", "| b"]
 
+    def test_a_stop_that_could_not_be_sent_is_not_said_to_have_stopped(self):
+        chat, claude = self.chat(guarding.Guard())
+        # A session that has long read nothing it is told
+        claude.request = lambda subtype, *_given, **_more: ""
+        lines = self.heard(chat, self.called("c1"), self.given("c1", self.FORGED))
+        assert lines[0].startswith("# chat        COULD NOT STOP claude: what claude")
+        assert f"# chat        {guarding.NOT_SENT}" in lines
+        assert not any("STOPPED" in line for line in lines)
+        # Nor a turn of its own, nor what it left running
+        with written() as lines:
+            chat._brake.own_turn()
+        assert lines[0] == "# chat        COULD NOT STOP claude in a turn of its own"
+        # And the user's Ctrl-C says that its interrupt was not sent either
+        chat._parts.turns.current.interrupted = False
+        with written() as lines:
+            chat._stop()
+        said = f"the interrupt was {talk.UNREAD}: Ctrl-C again stops the session"
+        assert lines == [f"# chat        {said}"]
+
     def test_a_guarded_chat_stops_claude_between_turns(self):
         # A subagent in the background reads on once the turn is over,
         # and the end of a turn is said over the pipe, which a process of

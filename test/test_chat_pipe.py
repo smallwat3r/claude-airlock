@@ -112,6 +112,19 @@ class PipeTest:
                 time.sleep(0.05)
             assert stdin.closed
 
+    def test_what_is_told_once_nothing_more_is_written_is_said_unsent(self):
+        # Its input gone with it, a session that ended is said nothing,
+        # and nothing waits for the answer to what it was not asked
+        with played(sys.executable, "-c", "pass") as agent:
+            agent._process.wait(PATIENCE)
+            agent.prompt("x" * 100_000)
+            agent._writer.join(PATIENCE)
+            assert not agent.prompt("hello")
+            assert agent.request("interrupt") == ""
+            assert agent.request("get_settings", lambda _answer: None) == ""
+            assert not agent.pending
+            assert not agent.refuse("r1", "no")
+
     def test_what_waits_to_be_taken_in_is_bounded_by_its_size_too(self):
         backlog = pipe.Backlog(most=3, most_bytes=100)
         backlog.put("a", 60)

@@ -124,7 +124,11 @@ class Listener:
         if self._settings_asked:
             return
         self._settings_asked = True
-        self._claude().request("get_settings", self._settings_said, waited=False)
+        if not self._claude().request("get_settings", self._settings_said, False):
+            # Not asked, nothing comes: asked again after the next turn,
+            # and the first prompt waits no longer
+            self._settings_asked = False
+            self.settled.set()
 
     def _changed(self, message: dict) -> None:
         """Say what of a message was not as a chat reads it, and note it

@@ -200,6 +200,9 @@ class Agent:
             SAID_BACKLOG + ANSWERS_ROOM
         )
         self._saying = threading.Lock()
+        # Set once nothing more is written to claude: its input was closed
+        # or could not be written to, see _write
+        self._unwritten = threading.Event()
         self._requests = itertools.count(1)
         # What waits for the answer to a request of the chat's, by the id
         # it was asked under
@@ -255,21 +258,25 @@ class Agent:
         answers it on a pipe that is full, the thread that listens and
         acts on Ctrl-C, and with it the chat."""
         pipe = self._process.stdin
-        while pipe:
-            line = self._to_say.get()
-            try:
-                if line is None:
-                    pipe.close()
+        try:
+            while pipe:
+                line = self._to_say.get()
+                try:
+                    if line is None:
+                        pipe.close()
+                        return
+                    pipe.write(line)
+                    pipe.flush()
+                except (OSError, ValueError):
+                    # One that has ended: nothing more is said to it. Closed
+                    # here, what is left in its buffer with it: else written
+                    # when the chat ends, and said to have failed then
+                    with contextlib.suppress(OSError, ValueError):
+                        pipe.close()
                     return
-                pipe.write(line)
-                pipe.flush()
-            except (OSError, ValueError):
-                # One that has ended: nothing more is said to it. Closed
-                # here, what is left in its buffer with it: else written
-                # when the chat ends, and said to have failed then
-                with contextlib.suppress(OSError, ValueError):
-                    pipe.close()
-                return
+        finally:
+            # What is given from here on is not said, and is told so
+            self._unwritten.set()
 
     def _read(self) -> None:
         """Take in what claude says, a line each, until it has ended. A
@@ -340,15 +347,16 @@ class Agent:
         """Say something to claude, nothing to one that has ended. It is
         said in its turn, see _write. Whether it is: not once as much
         waits to be said as SAID_BACKLOG, to a session that does not
-        read it, nor what cannot be written as JSON, see _line."""
+        read it, nor once nothing more is written to it (see _write),
+        nor what cannot be written as JSON, see _line."""
         line = _line(message)
         return line is not None and self._say(line, SAID_BACKLOG)
 
     def _say(self, line: bytes, most: int) -> bool:
         """Have a line said in its turn, unless as many wait to be said
-        as most. Whether it is."""
+        as most, or nothing more is written to claude. Whether it is."""
         with self._saying:
-            if self._to_say.qsize() >= most:
+            if self._unwritten.is_set() or self._to_say.qsize() >= most:
                 return False
             try:
                 self._to_say.put_nowait(line)
@@ -372,9 +380,10 @@ class Agent:
         **more: object,
     ) -> str:
         """Ask claude for something of its own doing. The id its answer
-        will name, which on_answer is given when it comes, see answered.
-        Not waited for when the chat goes on the same without the
-        answer, see pending."""
+        will name, which on_answer is given when it comes, see answered,
+        empty when it could not be asked (see send): nothing then waits
+        for an answer. Not waited for when the chat goes on the same
+        without the answer, see pending."""
         asked = f"chat-{next(self._requests)}"
         request = {"subtype": subtype, **more}
         if on_answer:
@@ -383,8 +392,13 @@ class Agent:
                 self._answers[asked] = on_answer
                 if not waited:
                     self._unwaited.add(asked)
-        self.send({"type": "control_request", "request_id": asked, "request": request})
-        return asked
+        said = {"type": "control_request", "request_id": asked, "request": request}
+        if self.send(said):
+            return asked
+        with self._asking:
+            self._answers.pop(asked, None)
+            self._unwaited.discard(asked)
+        return ""
 
     def answered(self, message: dict) -> None:
         """Take in what claude answers to a request of the chat's, for

@@ -49,7 +49,7 @@ from ..settings import Host
 from .commands import LOCAL, Commands, Did, Handover, Resume, Taken
 from .console import Console
 from .followed import ASK_SETTLE, POLL
-from .guard import Brake, Guard
+from .guard import Brake, Guard, Interrupt
 from .hosts import HostQuestions, Hosts
 from .listener import Listener
 from .page import Page
@@ -76,6 +76,8 @@ REPLY_HEAD_STYLE = together(BOLD, BRIGHT_CYAN)
 SENT_STYLE = together(BOLD, BRIGHT_MAGENTA)
 # Why claude says it makes a call, in italics under its bold label
 REASON_STYLE = ITALIC
+# What is said of what the chat could not say to claude
+UNREAD = "not sent, the session does not read what it is told"
 # Seconds within which a second Ctrl-C at the prompt leaves, as it does in
 # Claude Code's own UI. One that comes later drops the line again.
 LEAVE_WITHIN = 3.0
@@ -486,7 +488,10 @@ class Chat:
         for, and the next prompt gives it a moment to come, see
         _wait_for_answer."""
         self._requested = time.monotonic()
-        return self._agent.request(subtype, on_answer, True, **more)
+        asked = self._agent.request(subtype, on_answer, True, **more)
+        if not asked:
+            self._parts.page.note("chat", f"{UNREAD}: /exit, then Ctrl-C stops it")
+        return asked
 
     def _wait_for_answer(self) -> None:
         """Give claude a moment to answer what the chat just asked of
@@ -516,7 +521,7 @@ class Chat:
         if not self._agent.prompt(text):
             if started:
                 self._listener.not_begun()
-            unread = "not sent, the session does not read what it is told"
+            unread = UNREAD
             # Where no turn runs, Ctrl-C is for the line, see _on_interrupt,
             # and once the user leaves for the session, see _leave
             running = self._parts.turns.running
@@ -619,23 +624,26 @@ class Chat:
         self._heartbeat.beat()
         self._plain.say_left_out()
 
-    def _interrupt_turn(self) -> bool:
+    def _interrupt_turn(self) -> str:
         """Ask claude to end the turn that runs, for the user's Ctrl-C.
-        Whether it was asked: not without a turn, and not twice for one,
-        the next Ctrl-C stops the session. A turn the brake stopped is
-        asked once more, see _stop_claude."""
+        What is said of it, empty when it was not asked: not without a
+        turn, and not twice for one, the next Ctrl-C stops the session,
+        as it does after an interrupt that could not be sent. A turn the
+        brake stopped is asked once more, see _stop_claude."""
         turns = self._parts.turns
         turn = turns.current
         if not turns.running or turn.interrupted:
-            return False
+            return ""
         turn.interrupted = True
-        self._agent.request("interrupt")
-        return True
+        if not self._agent.request("interrupt"):
+            return f"the interrupt was {UNREAD}: Ctrl-C again stops the session"
+        return "interrupting, Ctrl-C again stops the session"
 
-    def _stop_claude(self) -> bool:
+    def _stop_claude(self) -> Interrupt:
         """Ask claude to stop for what it was given to read (see Brake),
         whether a turn is known to run or not, and again in one it was
-        asked to end. Whether a turn was known to run. The end of a turn
+        asked to end. Whether a turn was known to run, or that claude
+        could not be asked, see Agent.request. The end of a turn
         comes over the pipe, which a process of the session can write
         to as well (/proc/1/fd/1): a turn said to be over may not be.
         And a subagent in the background reads on after the turn is
@@ -644,16 +652,17 @@ class Chat:
         _interrupt_turn): a Ctrl-C at the question of the stop is their
         first, which stops no session."""
         in_turn = self._parts.turns.running
-        self._agent.request("interrupt")
-        return in_turn
+        if not self._agent.request("interrupt"):
+            return Interrupt.NOT_SENT
+        return Interrupt.IN_TURN if in_turn else Interrupt.BETWEEN_TURNS
 
     def _stop(self) -> None:
         """Ctrl-C: claude is asked to end the turn that runs, and the
         second time the session is stopped. So is one that is slow to
         leave."""
-        page = self._parts.page
-        if not self._life.leaving and self._interrupt_turn():
-            page.note("chat", "interrupting, Ctrl-C again stops the session")
+        said = "" if self._life.leaving else self._interrupt_turn()
+        if said:
+            self._parts.page.note("chat", said)
         elif self._life.leaving or self._parts.turns.running:
             self._stop_session()
 

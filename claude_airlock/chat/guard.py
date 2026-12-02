@@ -12,6 +12,7 @@ turn is stopped, and the user asked, is Brake's to do."""
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import threading
 import time
@@ -107,15 +108,40 @@ def excerpts_said(page: Page, found: tuple[Planted, ...]) -> list[Shown]:
     return shown
 
 
-def stop_said(found: tuple[Planted, ...], in_turn: bool, asked: bool) -> list[str]:
+class Interrupt(enum.Enum):
+    """What came of asking claude to stop, see Brake: asked in a turn
+    that was known to run, asked between turns, or not asked, as what is
+    said to a session that does not read what it is told is not."""
+
+    IN_TURN = enum.auto()
+    BETWEEN_TURNS = enum.auto()
+    NOT_SENT = enum.auto()
+
+
+# What is said in the place of a stop that could not be asked for, and
+# what the user can do about it
+NOT_STOPPED = "COULD NOT STOP claude"
+NOT_SENT = (
+    "the request to stop was not sent, the session does not read what it is"
+    " told: Ctrl-C twice stops it in a turn, /exit then Ctrl-C between turns"
+)
+
+
+def stop_said(found: tuple[Planted, ...], stop: Interrupt, asked: bool) -> list[str]:
     """What a chat says of claude stopped for these signs, in a turn or
-    between two: why, and what is the user's to do unless they are
-    asked."""
+    between two, or that it could not be: why, and what is the user's to
+    do unless they are asked."""
     why = ", ".join(dict.fromkeys(sign.sign for sign in found))
     sources = ", ".join(dict.fromkeys(sign.where for sign in found if sign.source))
     where = f" in {sources}" if sources else ""
-    what = "STOPPED the turn" if in_turn else "STOPPED claude between turns"
+    what = {
+        Interrupt.IN_TURN: "STOPPED the turn",
+        Interrupt.BETWEEN_TURNS: "STOPPED claude between turns",
+        Interrupt.NOT_SENT: NOT_STOPPED,
+    }[stop]
     said = [f"{what}: what claude was given to read{where} {why}"]
+    if stop is Interrupt.NOT_SENT:
+        said.append(NOT_SENT)
     if not asked:
         said.append(STILL_READ)
     return [labelled("chat", line) for line in said]
@@ -265,7 +291,7 @@ class Brake:
     finds it, and asks the user whether claude goes on with it. Given the
     parts of the chat it writes to and asks through, and what it steers
     of the chat: interrupt asks claude to stop, whether a turn is known
-    to run or not, and says whether one was, send gives claude a prompt,
+    to run or not, and says what came of it, send gives claude a prompt,
     gone says whether there is nobody left to ask, or to ask for, and
     stopped is told once claude was stopped and that was said.
 
@@ -280,7 +306,7 @@ class Brake:
         self,
         guard: Guard,
         parts: Parts,
-        interrupt: Callable[[], bool],
+        interrupt: Callable[[], Interrupt],
         send: Callable[[str], None],
         gone: Callable[[], bool],
         stopped: Callable[[], None] = lambda: None,
@@ -326,7 +352,7 @@ class Brake:
         type until that question comes was typed for the one that went
         (see Asker.give_up): a y among it is no prompt."""
         parts = self._parts
-        in_turn = self._interrupt()
+        stop = self._interrupt()
         self._stopped.set()
         if parts.turns.running:
             parts.turns.current.guarded = True
@@ -336,7 +362,7 @@ class Brake:
             # Not the question of an earlier stop, which is for this too
             parts.asker.give_up(replaced=asks)
         parts.followed.show(now=True)
-        why, *then = stop_said(found, in_turn, asks)
+        why, *then = stop_said(found, stop, asks)
         page = parts.page
         # Why, what was read, then what is the user's to do: all of it
         # ahead of the question, which is about what was read
@@ -357,8 +383,10 @@ class Brake:
         left = still_running(self._parts.tasks.running)
         if not (turn.guarded and self.stopped and left):
             return
-        self._interrupt()
-        self._parts.page.note("chat", LEFT_RUNNING.format(left=left))
+        said = LEFT_RUNNING.format(left=left)
+        if self._interrupt() is Interrupt.NOT_SENT:
+            said = f"{NOT_STOPPED} from what it left running, {left}: {NOT_SENT}"
+        self._parts.page.note("chat", said)
 
     def own_turn(self) -> None:
         """Claude starts a turn that no prompt sent just then started: as
@@ -370,10 +398,10 @@ class Brake:
         if not self.stopped:
             return
         parts = self._parts
-        self._interrupt()
+        sent = self._interrupt() is not Interrupt.NOT_SENT
         parts.turns.current.guarded = True
-        said = [labelled("chat", OWN_TURN)]
-        parts.page.put(parts.page.header(said, ALERT))
+        said = [OWN_TURN] if sent else [f"{NOT_STOPPED} in a turn of its own", NOT_SENT]
+        parts.page.put(parts.page.header([labelled("chat", s) for s in said], ALERT))
 
     def _ask_to_go_on(self) -> None:
         """Ask whether claude goes on with what a turn was stopped for in
