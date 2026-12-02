@@ -21,12 +21,11 @@ from ...errors import Fatal
 from ...files import file_id, private_dir, write_whole
 from ...launcher import Launcher, session_alive
 from ...notice import UserLeft, warn
-from ...paths import is_within
 from ...projects import memory_dirs
 from ...settings import Host
 from ..mounts.history import own_names
 from ..mounts.home import CONFIG, SHARED_AGENT_MEMORY
-from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget
+from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget, entry_within
 from .build_files import build_fingerprint
 from .fingerprint import agent_memory_dirs, host_exec_fingerprint, project_names
 from .git_config import home_git_configs
@@ -268,11 +267,13 @@ def _carried(
     and not what was not: a file that came since is new to it. Of an
     earlier one whose look was cut (see NOT_ALL_LOOKED_AT), what it did
     not get to is not known to have been absent: only what it has is
-    taken."""
+    taken. What is said of a root by its path is within it, see
+    entry_within: the environment of the config the sessions share
+    among it."""
 
     def within(path: str) -> bool:
-        return any(is_within(path, root) for root in shared) and not any(
-            is_within(path, root) for root in apart
+        return any(entry_within(path, root) for root in shared) and not any(
+            entry_within(path, root) for root in apart
         )
 
     whole = NOT_ALL_LOOKED_AT not in theirs

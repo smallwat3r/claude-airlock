@@ -30,7 +30,7 @@ from typing import NamedTuple
 
 from ...budget import Budget, Spent
 from ...files import GONE, open_plain
-from ...paths import is_under
+from ...paths import is_under, is_within
 
 # No more of a file than this is read. Which files are hashed is partly up
 # to the session, and one could be made as large as the disk.
@@ -102,6 +102,19 @@ def check_budget() -> Budget:
 
 # How the entry of what a count left out ends, see Bounded
 LEFT_OUT = ", the rest"
+# What comes between a path and what is said of it, in the entry of a
+# fingerprint for what of the path is no file of its own: a part of the
+# config the sandboxed sessions share (see shared_part of
+# shared_config.py), a directory that cannot be looked into (see
+# closed_entry), what of a tree is past a count
+SAID_OF = ": "
+
+
+def entry_within(entry: str, root: str) -> bool:
+    """Whether an entry of a fingerprint is of what is within a root: a
+    path within it, or what is said of the root itself by its path, see
+    SAID_OF."""
+    return is_within(entry, root) or entry.startswith(root + SAID_OF)
 
 
 def left_out(fingerprint: dict[str, str]) -> list[str]:
@@ -121,7 +134,7 @@ def closed_entry(directory: str) -> str:
     away, and what it left there is found by its name all the same, by
     make, git and Claude. Said where it is, so one it closed shows as a
     change, and one that was so already does not."""
-    return f"{directory}: cannot be looked into, what is in it"
+    return f"{directory}{SAID_OF}cannot be looked into, what is in it"
 
 
 @dataclass(frozen=True)

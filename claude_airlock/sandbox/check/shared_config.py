@@ -9,7 +9,7 @@ import json
 from collections.abc import Iterator
 
 from ...files import NotRead, json_object, read_plain
-from .bounded import NOT_READ, file_stamp, sha256_hex
+from .bounded import NOT_READ, SAID_OF, file_stamp, sha256_hex
 
 # The servers of the config the sandboxed sessions share, by this name
 # wherever in it they are: those of every project, and those of each
@@ -38,7 +38,7 @@ ENVIRONMENT_NAMED = "the environment, "
 ENVIRONMENT_REST = "the rest of the environment"
 # What comes between the config and what each is in the name of such an
 # entry, see shared_part
-_SHARED_PART = ": "
+_SHARED_PART = SAID_OF
 MOST_ENVIRONMENT_NAMED = 100
 LONGEST_ENVIRONMENT_NAME = 200
 

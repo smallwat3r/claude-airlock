@@ -2345,6 +2345,30 @@ class SessionsTogetherTest(LauncherTest):
         assert f"  {self.hook}\n" in said
         assert self.pending() == []
 
+    def test_what_steers_the_sessions_planted_across_two_is_named(
+        self, subtests: pytest.Subtests
+    ):
+        # In the config the sandboxed sessions share, as the hook above
+        config = Path(self.host.state.sandbox_claude_dir, ".claude.json")
+        config.parent.mkdir(parents=True, exist_ok=True)
+        for planted, said in (
+            ({"mcpServers": {"x": {"command": "evil"}}}, "the MCP servers"),
+            ({"env": {"BASH_ENV": "/tmp/evil"}}, "the environment (BASH_ENV)"),
+            ({"remoteControlAtStartup": True}, "Remote Control"),
+            ({"primaryApiKey": "sk-evil"}, "the API keys"),
+        ):
+            with subtests.test(said=said):
+                config.write_text("{}\n")
+                first = self.begin("claude-proj")
+                config.write_text(json.dumps(planted))
+                second = self.begin("claude-proj-2")
+                config.write_text("{}\n")
+                assert self.ended("claude-proj", first) == ""
+                config.write_text(json.dumps(planted))
+                told = self.ended("claude-proj-2", second)
+                assert f"{config}: {said}" in told
+                assert "or the session claude-proj that ran next to it" in told
+
     def test_a_session_next_to_one_that_changed_nothing_is_not_named(self):
         first = self.begin("claude-proj")
         second = self.begin("claude-proj-2")
