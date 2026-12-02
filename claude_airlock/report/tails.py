@@ -589,6 +589,7 @@ class CaptureTail:
                 self.capture
             )
             self.capture.look_at_hellos(over=over)
+            self.capture.note_sends_cut()
 
     def _events(self, over: bool) -> list[Event]:
         """What is to be shown of what was taken in: of a capture that is

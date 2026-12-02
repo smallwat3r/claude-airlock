@@ -34,7 +34,8 @@ from ..procwatch import is_loopback
 from ..reader import NotThis
 from .answers import ANSWERS_PART, DOWNLOADS_PART, Answers
 from .connection import ASKED_LENGTH, Connection, Went
-from .lookups import Lookups
+from .lookups import DNS_PORT, Lookups
+from .model_api import is_model_api
 from .packets import (
     ICMP_ECHO,
     TRANSPORT_NAMES,
@@ -346,6 +347,31 @@ class Capture:
         end, as far as it was read. Infinity while it has it all."""
         stopped = self.part_packets.get(part, 0) >= PACKET_LIMIT or part in self.unread
         return self.part_last.get(part, -math.inf) if stopped else math.inf
+
+    def note_sends_cut(self) -> None:
+        """Say of each connection that was open once the part of the
+        capture that has what the session sent on it stopped (see
+        known_until) that it carried more than is counted, see
+        Connection.sends_cut: what it sent is told by its own packets
+        alone (see sends_known), and the other end's word is not taken
+        for it. A session can fill that part to have an upload past it
+        counted as none. Not of one the session ended itself, whose end
+        says how far it got, nor of one never answered, which sent
+        nothing, nor of what DNS carries, which no such part has."""
+        if not self.sends_known:
+            return
+        cut = {part: self.known_until(part) for part in (UPLOADS_PART, ELSEWHERE_PART)}
+        if all(until == math.inf for until in cut.values()):
+            return
+        for connection in (*self.connections, *self.inbound):
+            if connection.own_end or not connection.answered:
+                continue
+            if DNS_PORT in (connection.port, connection.source_port):
+                continue
+            part = UPLOADS_PART if is_model_api(connection.address) else ELSEWHERE_PART
+            ended = connection.ended
+            if ended is None or ended > cut[part]:
+                connection.sends_cut()
 
     def connection_at(self, key: Key, when: float) -> Connection | None:
         """The connection a packet of a time is of, by the session's
@@ -856,6 +882,7 @@ def read_capture(path: Path, others: Iterable[Path] = ()) -> Capture:
         with suppress(FileNotFoundError):
             _read_part(capture, other, other.suffix.lstrip("."))
     capture.dns.finish()
+    capture.note_sends_cut()
     return capture
 
 

@@ -294,6 +294,9 @@ class Connection:
     # Whether how far the session got on it is told by its own packets
     # alone: the capture has all it sends, see count
     own_told: bool = field(default=False, repr=False)
+    # Whether the session ended it, by a FIN or a RST of its own, which
+    # says how far it got whatever else the capture has of what it sent
+    own_end: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         first = Stream(self.sequence)
@@ -349,6 +352,22 @@ class Connection:
             self._sent_after(packet.when)
         if TcpFlag.RST in flags:
             self.was_reset(packet.when)
+        if packet.sent and flags & (TcpFlag.FIN | TcpFlag.RST):
+            self.own_end = True
+        if self.ended is not None:
+            self.sent, self.received = self.so_far
+
+    def sends_cut(self) -> None:
+        """Have what the session sent on it said to be more than its
+        count, how much more not known (see Stream.uncounted): the part
+        of the capture that has its sends stopped while it was open, and
+        the session did not end it, whose last packet would have said how
+        far it got. Its count is then what the packets before told, none
+        of which may be there."""
+        if self.outgoing is None:
+            return
+        self.outgoing.uncounted = True
+        self.outgoing.known = True
         if self.ended is not None:
             self.sent, self.received = self.so_far
 

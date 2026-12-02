@@ -1990,6 +1990,41 @@ class DnsTrustTest:
             == ""
         )
 
+    def test_an_upload_past_where_its_part_stopped_is_said_not_known(self):
+        # A session fills the part of what it sends elsewhere, then
+        # uploads to a server of its own that resets the connection: the
+        # session's packets are all that tell what it sent
+        server, flooded = "203.0.113.9", "198.51.100.7"
+        main = [
+            (1.0, tcp(flooded, 443, 0x02), True),
+            (1.0, answer(flooded, 443, 0x12, 0, 1), False),
+            (20.0, tcp(server, 8443, 0x02, sequence=70_000), True),
+            (20.0, answer(server, 8443, 0x12, 0, 70_001), False),
+            (60.0, answer(server, 8443, 0x04, sequence=1), False),
+        ]
+        flood = [
+            (1 + n / 100, tcp(flooded, 443, 0x18, b"x", 1 + n), True) for n in range(5)
+        ]
+        upload = [(30.0, tcp(server, 8443, 0x18, b"y" * 60, 70_001, 1), True)]
+
+        def to_the_server(capture: pcap.Capture):
+            (found,) = [c for c in capture.connections if c.address == server]
+            return found
+
+        with unittest.mock.patch.object(pcap, "PACKET_LIMIT", 5):
+            whole = to_the_server(read_parts(main, elsewhere=flood[:3] + upload))
+            cut = to_the_server(read_parts(main, elsewhere=flood))
+        assert (whole.sent, whole.uncounted) == (60, (False, False))
+        assert (cut.sent, cut.uncounted) == (0, (True, False))
+        line = net_events._how_it_went(cut, cut.outcome)
+        assert "at least 0 B out" in line
+        assert "how much more NOT KNOWN" in line
+        # One the session ended itself says how far it got by its end
+        closed = [*main[:-1], (60.0, tcp(server, 8443, 0x11, b"", 70_061, 1), True)]
+        with unittest.mock.patch.object(pcap, "PACKET_LIMIT", 5):
+            ended = to_the_server(read_parts(closed, elsewhere=flood))
+        assert (ended.sent, ended.uncounted) == (60, (False, False))
+
     def test_each_part_of_a_capture_counts_its_own_packets(self):
         capture = pcap.Capture()
         frames = list(PcapReader().feed(sample_capture(1000.0)))
