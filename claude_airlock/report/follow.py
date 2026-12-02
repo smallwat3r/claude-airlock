@@ -41,6 +41,9 @@ the disk.
 
 The transcripts are followed by a TranscriptFollower, the other records
 by a NetworkFollower, and a Follower puts what the two give together.
+What is read by docker is read less often while nothing comes of what
+is followed (see Pace), and docker that fails is said, and asked again
+later, see NetworkFollower.
 
 What is said in transcript.py of whom to trust holds here too: the transcript is
 the session's own word, the capture and the proxy's log are the launcher's."""
@@ -59,7 +62,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from ..docker import running_containers
+from ..docker import DOCKER_SECONDS, docker_answer
 from ..errors import Fatal
 from ..events import Event, Kind, clean, flat, labelled
 from ..files import Held
@@ -130,8 +133,30 @@ from .transcript import Renewed, WalkOptions
 # Seconds between two looks at what is followed
 INTERVAL = 1.0
 # Every so many of those, a look for what else there is to follow: new
-# transcripts, sessions that started or ended
+# transcripts, and of every so many reads of the network (see Pace), the
+# sessions that started or ended
 LOOK_EVERY = 3
+# Seconds between two reads of the network while nothing comes of what
+# is followed, at first and at the most. A read is a docker command for
+# each capture followed and one more into the egress proxy when a session
+# is filtered, and every LOOK_EVERY reads a docker ps or two, each a trip
+# into the virtual machine of Docker Desktop, at every look of a follow
+# or a chat for as long as either lasts: some a second while a turn runs.
+# Twice as long after each read that found nothing, and at every look
+# again once something comes, of the network or of a transcript: what a
+# session that was quiet for a while does on the network is shown that
+# much later at the most, a turn that runs has it read at every look
+QUIET_FIRST = 1.0
+QUIET_MOST = 5.0
+# Seconds the network is left unread once a docker command of a read did
+# not end in its time (DOCKER_SECONDS of docker.py), the daemon hanging:
+# each read would wait as long again, on the thread a chat listens to
+# claude on. Five times that time, for the reads to hold that thread a
+# sixth of the time at the most while it hangs
+UNANSWERED_WAIT = 5 * DOCKER_SECONDS
+# The most of why docker failed that is said, its own words: they hold
+# what it was given, names a session chose
+SAID_MOST = 200
 # The events from before the start that are shown, as tail -f would
 HISTORY = 10
 # Of the transcripts that are written to, how many are followed: those of
@@ -706,6 +731,38 @@ def _seen_now(path: Path, stat: Callable[[Path], os.stat_result]) -> Seen:
         return UNSEEN
 
 
+class Pace:
+    """When the network is read next, by docker: at every look while
+    something comes, then at waits twice as long after each read that
+    found nothing, from QUIET_FIRST up to QUIET_MOST, and at every look
+    again as soon as something comes, see stir. Or after a wait of its
+    own, see hold."""
+
+    def __init__(self) -> None:
+        self._wait = 0.0
+        # When it is read next, by the monotonic clock
+        self._next = 0.0
+
+    def due(self) -> bool:
+        return time.monotonic() >= self._next
+
+    def read(self, came: bool) -> None:
+        """It was read, and something came of it or not."""
+        wait = min(max(2 * self._wait, QUIET_FIRST), QUIET_MOST)
+        self.hold(0.0 if came else wait)
+
+    def hold(self, seconds: float) -> None:
+        """Leave it unread for so many seconds, and from QUIET_MOST on
+        after that while nothing comes."""
+        self._wait = seconds
+        self._next = time.monotonic() + seconds
+
+    def stir(self) -> None:
+        """Something came of what else is followed: it is read at the
+        next look, and at every one while something comes."""
+        self.hold(0.0)
+
+
 class NetworkFollower:
     """Follows what the running sessions of a project do on the network
     and how they are doing: the capture of each, until a last look at the
@@ -714,7 +771,12 @@ class NetworkFollower:
     the egress proxy's log for those that are filtered, and what the
     launchers note of them. With container, only what the session in the
     container of that name does. Where a session starts in timeline, no
-    call from before it runs in it."""
+    call from before it runs in it.
+
+    What is read by docker is read as often as the pace says, see paced.
+    Docker that fails is said once while it does, with its own words,
+    and asked again at later reads: one source it fails for does not end
+    the read of the others, nor the follow or the chat, see _asked."""
 
     def __init__(
         self,
@@ -754,7 +816,16 @@ class NetworkFollower:
         # Of the project's filtered sessions that are running, with the
         # name of the container each is of
         self._addresses: dict[str, str] = {}
-        self._docker = True
+        # When the network is read next, and how many reads there were,
+        # see paced
+        self._pace = Pace()
+        self._reads = 0
+        # Why docker failed at this read, empty when it did not, whether
+        # a command of it did not end in its time, and whether that it
+        # fails was said, see _say_failed
+        self._failing = ""
+        self._unanswered = False
+        self._said_failed = False
         # What the launchers note of the sessions, shown from now: how
         # the sandbox of one was started, the uses of the SSH agent and
         # the Docker socket, and what a chat found changed in what Claude
@@ -770,26 +841,109 @@ class NetworkFollower:
         doors is followed, by the name of its container."""
         return self._container in (None, session)
 
+    def paced(self, found: Round, first: bool, stirred: bool) -> None:
+        """Read what is followed of the network when its pace says (see
+        Pace), with a look for the sessions that started or ended every
+        LOOK_EVERY reads, and at each while docker fails, for it to be
+        known when it no longer does. With stirred, something came of
+        what else is followed, which has it read now, unless a docker
+        command of the read before did not end in its time: each would
+        wait as long again. What is read without docker, of the watchers
+        and of the records of sessions, is read at every look, and has
+        the network read at the next once something comes of it."""
+        if stirred and not self._unanswered:
+            self._pace.stir()
+        before = len(found.events)
+        if not self._pace.due():
+            self.poll(found, read=False)
+            if len(found.events) > before and not self._unanswered:
+                self._pace.stir()
+            return
+        looked = self._reads % LOOK_EVERY == 0 or self._said_failed
+        self._reads += 1
+        self._failing, self._unanswered = "", False
+        if looked:
+            self.look(found, first)
+        took = self.poll(found)
+        self._say_failed(found, looked)
+        if self._unanswered:
+            self._pace.hold(UNANSWERED_WAIT)
+        else:
+            self._pace.read(took or len(found.events) > before)
+
+    def _asked[Given](self, ask: Callable[[], Given], otherwise: Given) -> Given:
+        """What a docker command of a read of the network gives, otherwise
+        when docker could not be started (see unstartable of docker.py):
+        not found, not to be run, or a process it could not be given. And
+        otherwise without asking, once a command of the read did not end
+        in its time, the daemon hanging: each would wait as long again.
+        Either is noted to be said, see _say_failed, and one source of
+        what is followed that fails does not end the read of the others."""
+        if self._unanswered:
+            return otherwise
+        began = time.monotonic()
+        try:
+            return ask()
+        except Fatal as problem:
+            self._failed(flat(str(problem))[:SAID_MOST])
+            return otherwise
+        finally:
+            if time.monotonic() - began >= DOCKER_SECONDS:
+                self._unanswered = True
+                self._failed(
+                    f"docker did not answer within {DOCKER_SECONDS:.0f} seconds"
+                )
+
+    def _failed(self, why: str) -> None:
+        """Note why docker failed at this read, the first reason of it."""
+        self._failing = self._failing or why
+
+    def _listed[Listed](self, ask: Callable[[], Listed | None]) -> Listed | None:
+        """What a docker ps of a look lists, none when docker did not say,
+        which is no list of nothing running: noted as failed."""
+        listed = self._asked(ask, None)
+        if listed is None:
+            self._failed("docker ps failed")
+        return listed
+
+    def _running(self) -> set[str] | None:
+        """The names of the containers running now, none when docker did
+        not say, see _listed."""
+        said = self._listed(lambda: docker_answer("ps", "--format={{.Names}}"))
+        return None if said is None else set(said.split())
+
+    def _say_failed(self, found: Round, looked: bool) -> None:
+        """Say that docker failed at this read, and why, once while it
+        does: it is asked again at later reads. And once a look had all it
+        asked answered again: what the captures and the proxy's log hold
+        is read on from where it was read to, of a session that ended
+        meanwhile from the copy its launcher made."""
+        if self._failing:
+            if not self._said_failed:
+                self._said_failed = True
+                said = (
+                    f"{NOT_ALL_FOLLOWED} while docker fails ({self._failing}),"
+                    " it is asked again later"
+                )
+                found.notes.append(labelled("network", said))
+        elif looked and self._said_failed:
+            self._said_failed = False
+            again = "all followed again, from where it was: docker answers"
+            found.notes.append(labelled("network", again))
+
     def look(self, found: Round, first: bool) -> None:
         """Start to follow the captures and the watchers of the project's
         sessions that started, let go of those that ended, and note the
         addresses of its filtered sessions that run. At the first look,
-        say so when none is recorded."""
-        if not self._docker:
-            return
-        try:
-            listed = CaptureSidecar.running(self._host.project_dir)
-            self._addresses = self._filtered_addresses()
-            watched = self._health_sources()
-        except Fatal:
-            self._docker = False
-            found.notes.append(
-                labelled("network", "not followed, docker was not found")
-            )
-            return
+        say so when none is recorded. What docker did not say of is kept
+        as it was, see _asked."""
+        project_dir = self._host.project_dir
+        listed = self._listed(lambda: CaptureSidecar.running(project_dir))
+        self._addresses = self._filtered_addresses()
+        watched = self._health_sources()
         running = self._follow_captures(listed, found)
         self._follow_health(watched, found)
-        if first and not running and not self._addresses:
+        if first and not self._failing and not running and not self._addresses:
             found.notes.append(
                 labelled(
                     "network",
@@ -850,9 +1004,9 @@ class NetworkFollower:
         """Start to follow how each of the sessions watched is doing, and
         let go of those no longer watched: without a word on the
         following of it, unless what said so is gone and the session is
-        not."""
+        not, as far as docker says."""
         gone = [self._health.pop(key) for key in set(self._health) - set(watched)]
-        left = running_containers() if gone else set()
+        left = (self._running() if gone else None) or set()
         for health in gone:
             if health.session in left:
                 found.notes.append(
@@ -922,7 +1076,8 @@ class NetworkFollower:
         watcher's name or the record's path, with the start time. Each
         value is the session's name and the function that reads it."""
         sources: dict[Started, tuple[str, SaidSince]] = {}
-        listed = Watcher.running(self._host.project_dir)
+        project_dir = self._host.project_dir
+        listed = self._listed(lambda: Watcher.running(project_dir))
         # As for the captures, see _follow_captures
         running = (
             set(self._watchers)
@@ -955,7 +1110,8 @@ class NetworkFollower:
     def _filtered_addresses(self) -> dict[str, str]:
         """The addresses of the project's filtered sessions that are
         running, the proxy's log tells its requests apart by them, each
-        with the name of its session's container."""
+        with the name of its session's container. As they were when
+        docker did not say which run."""
         now = time.time()
         recorded = [
             session for session in recorded_sessions(self._host, now, now) if session.ip
@@ -964,7 +1120,9 @@ class NetworkFollower:
             return {}
         # A filtered session has the address of its sidecar when it is
         # captured, either way it runs while a container of its name does
-        running = running_containers()
+        running = self._running()
+        if running is None:
+            return self._addresses
         filtered = [
             session
             for session in recorded
@@ -982,21 +1140,27 @@ class NetworkFollower:
         names.update(health.session for health in self._health.values())
         return len(names.union(self._addresses.values())) > 1
 
-    def poll(self, found: Round) -> None:
+    def poll(self, found: Round, read: bool = True) -> bool:
         """What the sessions followed did on the network since the last
-        look, and how they are doing."""
-        if not self._docker:
-            return
+        look, and how they are doing. Without read, only what is read
+        without docker: what the watchers said, and the launchers wrote of
+        the sessions they record from outside. Whether a capture took in
+        anything, which may be shown at a later look only (see SETTLE of
+        tails.py)."""
         several = self._several()
         # What the watchers said first: which process made a connection
         # is said with the connection
         records = self._poll_processes(several, found)
-        self._poll_captures(records, several, found)
-        if self._addresses:
-            requests = self._proxy.poll(self._addresses, several)
+        took = read and self._poll_captures(records, several, found)
+        if read and self._addresses:
+            addresses = self._addresses
+            requests: list[Event] = self._asked(
+                lambda: self._proxy.poll(addresses, several), []
+            )
             self._denied += sum(bool(event.fields["denied"]) for event in requests)
             found.events += [(None, event) for event in requests]
         self._poll_health(several, found)
+        return took
 
     def _poll_processes(self, several: bool, found: Round) -> dict[str, ProcessRecord]:
         """What was said of the processes of the sessions since the last
@@ -1022,15 +1186,18 @@ class NetworkFollower:
 
     def _poll_captures(
         self, records: dict[str, ProcessRecord], several: bool, found: Round
-    ) -> None:
+    ) -> bool:
         """What the captures of the running sessions took since the last
         look, each connection with the process its record says made it,
-        and that one is INCOMPLETE or STOPPED, once it is found so."""
+        and that one is INCOMPLETE or STOPPED, once it is found so.
+        Whether any took in anything."""
+        took = False
         for key, capture in self._captures.items():
             if key in self._ending:
                 # Stopped, its copy is waited for
                 continue
-            events = capture.poll()
+            events: list[Event] = self._asked(capture.poll, [])
+            took = took or capture.taken > 0
             brief = not self._verbose
             if capture.session in records:
                 name_processes(events, records[capture.session], brief=brief)
@@ -1038,7 +1205,7 @@ class NetworkFollower:
                 self._holders.drop(capture.session, events)
             name_container(events, capture.session, several)
             found.events += [(None, event) for event in events]
-            dead = capture.newly_died()
+            dead = self._asked(capture.newly_died, "")
             if dead:
                 found.notes.append(
                     labelled(
@@ -1049,6 +1216,7 @@ class NetworkFollower:
                 )
             if capture.newly_cut_short():
                 found.notes.append(labelled("network", _cut_short(capture)))
+        return took
 
     def _poll_health(self, several: bool, found: Round) -> None:
         """How the sessions are doing, as far as was said since the last
@@ -1135,6 +1303,8 @@ class Follower:
         # began, of the network
         self._timeline = Timeline()
         self._rounds = 0
+        # Whether the launchers noted something at the last look
+        self._noted = False
         # How the transcripts are walked. With events left out a result
         # may come without its call, so it names it. The files of secrets
         # are made once for every transcript followed, those of the
@@ -1172,14 +1342,18 @@ class Follower:
             self._timeline.let_go()
 
     def poll(self) -> Round:
+        """What was done since the last look, of the transcripts first:
+        what they gave at this look, and what the launchers noted at the
+        one before, has the network read now, see NetworkFollower.paced."""
         found = Round()
         first = self._rounds == 0
         if self._rounds % LOOK_EVERY == 0:
             self.transcripts.look(found, first)
-            self.network.look(found, first)
         self.transcripts.poll(found, first)
-        self.network.poll(found)
+        self.network.paced(found, first, bool(found.events) or self._noted)
+        before = len(found.events)
         self.network.poll_notes(found)
+        self._noted = len(found.events) > before
         found.events = ordered(
             found.events, lambda shown: shown[1], self._timeline, self._chosen
         )

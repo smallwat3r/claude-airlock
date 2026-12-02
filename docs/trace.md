@@ -1447,6 +1447,17 @@ it, so it can be started and stopped at any time.
   when it ended, with what the session did last, the `GAP` of its
   capture and a sidecar that ended early. A capture that could not be
   copied out is `LOST` as soon as its launcher notes it.
+- The captures and the proxy's log are read through docker, a command
+  for each, as often as the transcripts (every second, in line mode half
+  a second while a turn runs) while something comes of what is followed,
+  on the network or in a transcript. While nothing does, they are read
+  less and less often, every 5 seconds at the most: what a session that
+  was quiet does next on the network can show that much later.
+- Docker that fails, one that cannot be started or a daemon that does
+  not answer, is said once with why (`NOT ALL FOLLOWED while docker
+  fails`), and asked again later, 5 minutes later when a command of it
+  did not end within its 60 seconds. Once it answers again a line says
+  so, and what came meanwhile is read from where it was.
 - At the start, a project with no transcript yet says it waits for one,
   and one with no session whose network is recorded says so. Of what
   happened before, the last 10 events are shown.

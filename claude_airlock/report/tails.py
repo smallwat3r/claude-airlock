@@ -523,6 +523,9 @@ class CaptureTail:
         # The parts already said to have died, and when that was last asked
         self._said_died = ""
         self._asked_died = 0.0
+        # How many bytes the last look took in, of all the parts, for
+        # whoever reads it to know how often to (see Pace of follow.py)
+        self.taken = 0
 
     @property
     def seen(self) -> Sent:
@@ -544,9 +547,12 @@ class CaptureTail:
         """What the capture has since the last time: the connections that
         opened, what became of the open ones, the plain HTTP requests, and
         with --verbose the lookups. Nothing while it cannot be read: it can
-        again later, or its session has ended."""
+        again later, or its session has ended. Docker that cannot be
+        started is Fatal, see unstartable of docker.py."""
         offsets = {part.file: self._offsets[part.name] for part in PARTS}
+        self.taken = 0
         read, whole = captured_since(self.sidecar, offsets)
+        self.taken = sum(map(len, read.values()))
         self._take(read, whole)
         return self._events(over=False)
 

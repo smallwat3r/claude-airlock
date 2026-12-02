@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import re
@@ -37,6 +38,7 @@ from packets import (
 )
 from transcribed import at, call, prompt, result
 
+from claude_airlock import docker as docker_module
 from claude_airlock import files, projects
 from claude_airlock.events import Event, Kind, Stage, Who, labelled
 from claude_airlock.recording import capture as capture_module
@@ -78,6 +80,12 @@ def followed_alone(
     """A transcript followed alone, with the room of a follower, see room."""
     options = options or WalkOptions(live=True, budget=Renewed())
     return tails.TranscriptTail(path, "/proj", options, held=room(), **given)
+
+
+def network_off(follower: follow.Follower) -> None:
+    """Have a follower read the transcripts alone: docker is never asked,
+    these checks have no fake one first on PATH."""
+    follower.network = mock.Mock(spec=follow.NetworkFollower)
 
 
 @pytest.fixture
@@ -1161,6 +1169,201 @@ class FollowNetworkTest(LauncherTest):
             "sandbox  net         [n1] tcp IN from 172.20.0.9 to its port 8080" in shown
         )
 
+    def followed_here(
+        self, monkeypatch: pytest.MonkeyPatch, **env: str
+    ) -> tuple[follow.Follower, list[float]]:
+        """The session followed in this process, as a chat follows it,
+        against the fake docker, with what more it is run with, and the
+        clock the follower goes by, moved on by hand. What its capture
+        holds was made a while ago, and is all shown at the first look."""
+        captured = self.work / "capture.pcap"
+        captured.write_bytes(sample_capture(self.now - 60))
+        for name, value in {"FAKE_PS": self.ps, "FAKE_CAPTURE": str(captured)}.items():
+            monkeypatch.setenv(name, value)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        clock = [time.monotonic()]
+        monkeypatch.setattr(follow.time, "monotonic", lambda: clock[0])
+        return follow.Follower(self.host, verbose=False), clock
+
+    @staticmethod
+    def network_notes(found: follow.Round) -> list[str]:
+        return [
+            note.split(maxsplit=1)[1] for note in found.notes if note.startswith("net")
+        ]
+
+    def capture_reads(self) -> int:
+        """How many times the capture was read so far."""
+        script = capture_module.READ_SCRIPT
+        return sum(
+            c[:2] == ["exec", self.SIDECAR] and script in c for c in self.calls()
+        )
+
+    def test_docker_that_cannot_be_started_is_said_once_and_asked_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A process docker could not be given: said in its own words, not
+        # as docker that was not found, and asked again later rather than
+        # given up on for good
+        follower, clock = self.followed_here(monkeypatch)
+        unforked = BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        said = []
+        with mock.patch.object(docker_module.subprocess, "run", side_effect=unforked):
+            for _ in range(follow.LOOK_EVERY + 2):
+                said += self.network_notes(follower.poll())
+                clock[0] += follow.QUIET_MOST
+        # Nor is it said that no session is recorded: that is not known
+        assert said == [
+            (
+                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker ps cannot be"
+                " started: Resource temporarily unavailable), it is asked again later"
+            )
+        ]
+        # Once it answers, the next read looks at what runs, and says so
+        assert self.network_notes(follower.poll()) == [
+            "following the capture of claude-proj",
+            "all followed again, from where it was: docker answers",
+        ]
+        clock[0] += follow.QUIET_MOST
+        assert self.network_notes(follower.poll()) == []
+
+    def test_a_source_docker_fails_for_does_not_end_the_read_of_the_others(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The capture of a filtered session cannot be read, docker
+        # failing for it alone: the proxy's log of it still is, and the
+        # follow or the chat goes on
+        mine = "172.20.0.5"
+        self.state.mkdir(parents=True)
+        (self.state / "net-sessions.jsonl").write_text(
+            json.dumps(
+                {
+                    "name": "claude-proj",
+                    "project": str(self.project),
+                    "ip": mine,
+                    "start": self.now,
+                }
+            )
+            + "\n"
+        )
+        log = self.work / "access.log"
+        log.touch()
+        follower, clock = self.followed_here(
+            monkeypatch,
+            FAKE_PS=f"{self.ps}\nclaude-proj",
+            FAKE_ACCESS_LOG=str(log),
+        )
+        follower.poll()
+        with open(log, "a") as logged:
+            logged.write(
+                f"{self.now + 5:.3f} 0 {mine} TCP_DENIED/403 300 CONNECT evil.test:443"
+                " - -\n"
+            )
+        add(self.file, prompt("more"))
+        ran = subprocess.run
+
+        def run(command: list[str], *args: Any, **options: Any) -> Any:
+            if command[1:3] == ["exec", self.SIDECAR]:
+                raise OSError(errno.ENOMEM, "Cannot \x1b[31mallocate\nmemory")
+            return ran(command, *args, **options)
+
+        clock[0] += 1
+        with mock.patch.object(docker_module.subprocess, "run", run):
+            found = follower.poll()
+        requests = [
+            event.fields["url"] for _, event in found.events if event.kind is Kind.NET
+        ]
+        assert requests == ["evil.test:443"]
+        # What docker said is shown made safe, on the line of the note
+        assert self.network_notes(found) == [
+            (
+                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker exec cannot be"
+                " started: Cannot [31mallocate\\nmemory), it is asked again later"
+            )
+        ]
+
+    def test_a_daemon_that_does_not_answer_is_not_asked_again_for_a_while(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Each docker command waits for its time to run out while the
+        # daemon hangs, on the thread a chat listens to claude on: the
+        # first of a read that does not answer ends the read, and the
+        # network is left unread for a while, what the transcripts give
+        # meanwhile too
+        follower, clock = self.followed_here(monkeypatch)
+        follower.poll()
+        ran = subprocess.run
+
+        def hanging(command: list[str], *args: Any, **options: Any) -> Any:
+            if command[1:2] == ["exec"]:
+                clock[0] += follow.DOCKER_SECONDS
+                return subprocess.CompletedProcess(command, docker_module.TIMED_OUT)
+            return ran(command, *args, **options)
+
+        clock[0] += follow.QUIET_MOST
+        with mock.patch.object(docker_module.subprocess, "run", hanging):
+            started = len(self.calls())
+            hung = follower.poll()
+            # Neither the status of the capture nor anything after it
+            assert self.calls()[started:] == []
+            for _ in range(10):
+                add(self.file, prompt("more"))
+                clock[0] += 1
+                follower.poll()
+        assert self.network_notes(hung) == [
+            (
+                f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker did not answer"
+                f" within {follow.DOCKER_SECONDS:.0f} seconds), it is asked again later"
+            )
+        ]
+        assert len(self.calls()) == started
+        clock[0] += follow.UNANSWERED_WAIT
+        assert "docker answers" in self.network_notes(follower.poll())[-1]
+
+    def test_docker_is_asked_less_often_while_nothing_comes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A read of the network is a docker command for each capture, and
+        # a docker ps or two at every few: some a second for as long as a
+        # chat lasts, each a trip into the virtual machine of Docker
+        # Desktop. While nothing comes there are fewer and fewer of them,
+        # and one at every look again as soon as something comes
+        follower, clock = self.followed_here(monkeypatch)
+        # As a chat looks while a turn runs
+        pace = 0.5
+
+        def looks(count: int, grow: bool = False) -> tuple[int, int]:
+            """How many reads of the capture so many looks made, and how
+            many docker commands."""
+            reads, started = self.capture_reads(), len(self.calls())
+            for _ in range(count):
+                if grow:
+                    add(self.file, prompt("more"))
+                follower.poll()
+                clock[0] += pace
+            return self.capture_reads() - reads, len(self.calls()) - started
+
+        looks(4)
+        # A minute in which nothing comes: a read every QUIET_MOST seconds
+        # once the waits grew to that, where there was one at every look
+        minute = 60 / pace
+        reads, quiet = looks(int(minute))
+        assert 60 / follow.QUIET_MOST <= reads <= 60 / follow.QUIET_MOST + 4
+        # With each the status of the capture at the most, and the docker
+        # ps of the two kinds of sidecar every LOOK_EVERY reads: there were
+        # nearly two docker commands at every look
+        assert quiet <= reads * (2 + 2 / follow.LOOK_EVERY) + 2
+        assert quiet < minute / 3
+        # What a transcript gives has the network read at every look
+        assert looks(10, grow=True)[0] == 10
+        # And so has what the capture takes in, at the look after it
+        looks(int(2 * follow.QUIET_MOST / pace))
+        more = pcap_file([(time.time() - 1, tcp("192.0.2.44", 6379), True)])
+        with open(self.work / "capture.pcap", "ab") as growing:
+            growing.write(more[24:])
+        read = [looks(1)[0] for _ in range(int(follow.QUIET_MOST / pace) + 1)]
+        assert read[read.index(1) + 1] == 1
+
 
 @pytest.mark.usefixtures("no_secrets")
 class CaptureTailTest:
@@ -1799,7 +2002,7 @@ class TranscriptTailTest:
     def test_a_follower_says_when_a_transcript_is_written_faster_than_read(self):
         host = mock.Mock(project_dir="/proj")
         follower = follow.Follower(host, False, only=self.file)
-        follower.network._docker = False
+        network_off(follower)
         add(self.file, *(prompt(f"before {number}") for number in range(30)))
         with (
             mock.patch.object(follow, "project_root", return_value="/proj"),
@@ -1840,7 +2043,7 @@ class TranscriptTailTest:
             mock.patch.object(follow, "MOST_HELD", 1000),
         ):
             follower = follow.Follower(host, False, only=self.file)
-            follower.network._docker = False
+            network_off(follower)
             follower.poll()
             for path in agents:
                 with open(path, "a") as transcript:
@@ -1874,7 +2077,7 @@ class TranscriptTailTest:
         # are read: the one followed is read first, the others in turn
         host = mock.Mock(project_dir="/proj")
         follower = follow.Follower(host, False, only=self.file)
-        follower.network._docker = False
+        network_off(follower)
         agents = [self.file.with_name(f"agent-a{number}.jsonl") for number in range(3)]
         for path in agents:
             path.touch()
@@ -1904,7 +2107,7 @@ class TranscriptTailTest:
     def test_a_follower_says_when_a_transcript_was_written_anew(self):
         host = mock.Mock(project_dir="/proj")
         follower = follow.Follower(host, False, only=self.file)
-        follower.network._docker = False
+        network_off(follower)
         with (
             mock.patch.object(follow, "project_root", return_value="/proj"),
             mock.patch.object(follow, "subagent_files", return_value=[]),
@@ -1932,7 +2135,7 @@ class TranscriptTailTest:
     def test_a_follower_says_when_a_transcript_can_no_longer_be_read(self):
         host = mock.Mock(project_dir="/proj")
         follower = follow.Follower(host, False, only=self.file)
-        follower.network._docker = False
+        network_off(follower)
         with (
             mock.patch.object(follow, "project_root", return_value="/proj"),
             mock.patch.object(follow, "subagent_files", return_value=[]),
@@ -2007,7 +2210,7 @@ class TranscriptTailTest:
             mock.patch.object(tails, "MOST_HISTORY", 3 << 10),
         ):
             follower = follow.Follower(host, False, only=self.file)
-            follower.network._docker = False
+            network_off(follower)
             first = follower.poll()
         assert first.events[-1][1].details == ["before 299"]
         assert len(first.events) == follow.HISTORY
@@ -2135,7 +2338,7 @@ class TranscriptTailTest:
         os.utime(other, (1, 1))
         clock = [1000.0]
         follower = follow.Follower(self.host(), verbose=False)
-        follower.network._docker = False
+        network_off(follower)
         with (
             self.looked_at([self.file, other], clock, subagent_files=lambda _: []),
             mock.patch.object(files, "open_plain", wraps=files.open_plain) as opened,
@@ -2167,7 +2370,7 @@ class TranscriptTailTest:
         # A chat's: claude may say nothing for hours
         clock = [1000.0]
         follower = follow.Follower(self.host(), False, only=self.file)
-        follower.network._docker = False
+        network_off(follower)
         with self.looked_at([self.file], clock, subagent_files=lambda _: []):
             follower.poll()
             clock[0] += 2 * follow.QUIET
@@ -2185,7 +2388,7 @@ class TranscriptTailTest:
             os.utime(path, (1, 1))
         clock = [1000.0]
         follower = follow.Follower(self.host(), verbose=False)
-        follower.network._docker = False
+        network_off(follower)
         listed = [self.file, busy, waiting]
         notes: list[str] = []
         shown: list[str] = []
@@ -2238,7 +2441,7 @@ class TranscriptTailTest:
         agent.touch()
         clock = [1000.0]
         follower = follow.Follower(self.host(), verbose=False)
-        follower.network._docker = False
+        network_off(follower)
         shown: list[tuple[str, str]] = []
 
         def looked(later: float, *written: tuple[Path, dict]) -> None:
@@ -2325,7 +2528,7 @@ class TranscriptTailTest:
         host = mock.Mock(project_dir="/proj")
         host.state.transcript_copies_dir = str(self.copies)
         follower = follow.Follower(host, verbose=False)
-        follower.network._docker = False
+        network_off(follower)
         listed = [self.file, longer, alike]
         with (
             mock.patch.object(follow, "transcript_files", return_value=listed),
