@@ -22,22 +22,36 @@ so what the packages need is refreshed with them. The versions a
 requirements.in names are those uv takes for its packages on the Python
 of the image, so a package is only moved to one that runs there.
 
-Usage: update-pins.py [file]...   (defaults to all of the above)
+Every pin the run moves is printed with its old and its new value. Some
+moves are what a pin is there to catch: a checksum or a digest that moved
+while the version it is of stayed, the key an apt repository is signed
+with, a version that went down. A run that finds one writes nothing and
+names each. Once you have checked one where it is published, run again
+with --take NAME=VALUE as the run names it, and it is written.
+
+A download that fails, or an answer that is not what was asked for, ends
+the run in one line naming what was fetched, with nothing written.
+
+Usage: update-pins.py [--take NAME=VALUE]... [file]...
+       (the files default to all of the above)
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.request
-from collections.abc import Callable
-from functools import cache
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from functools import cache, partial
 from http.client import HTTPMessage
 from pathlib import Path
 from typing import IO, NamedTuple
@@ -99,6 +113,66 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_HttpsOnly)
 
+# What fetching a URL and reading its answer fail with: urllib's errors
+# and a timeout, while connecting or reading, are OSErrors, a redirect away
+# from HTTPS and an answer that is not JSON are ValueErrors, a connection
+# cut mid-answer is an HTTPException
+FETCH_FAILURES = (OSError, ValueError, http.client.HTTPException)
+# What a pinner fails with when an answer is not of the shape it reads: a
+# key or an item it lacks, a value of another type, a list of nothing
+READ_FAILURES = (
+    KeyError,
+    IndexError,
+    TypeError,
+    AttributeError,
+    StopIteration,
+    ValueError,
+)
+# How much of what an error or upstream said a message of the run quotes,
+# enough for a URL and the reason
+QUOTED = 300
+
+
+class _Fetched:
+    """The URL fetched last. A pinner reads the answer of the URL it
+    fetched last, so that is the one named when the answer is not what
+    the pinner reads."""
+
+    url = "nothing yet"
+
+
+def one_line(said: object) -> str:
+    """What an error or upstream said, as one line that puts nothing on
+    the terminal but itself, cut to QUOTED."""
+    text = "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(said))
+    return text if len(text) <= QUOTED else text[:QUOTED] + "..."
+
+
+@contextmanager
+def fetching(url: str) -> Iterator[None]:
+    """Fetch and read url, or end the run in one line that names it. The
+    run writes nothing before every pin is resolved, so nothing is
+    written then."""
+    _Fetched.url = url
+    try:
+        yield
+    except FETCH_FAILURES as err:
+        reason = one_line(err) or type(err).__name__
+        sys.exit(f"failed to fetch {one_line(url)}: {reason}")
+
+
+@contextmanager
+def reading(label: str) -> Iterator[None]:
+    """Run what reads the answers fetched for label, or end the run in one
+    line that names the answer it could not read."""
+    try:
+        yield
+    except READ_FAILURES as err:
+        sys.exit(
+            f"failed to read what {label} fetched, the answer of"
+            f" {one_line(_Fetched.url)}: {type(err).__name__} {one_line(err)}"
+        )
+
 
 def fetch(url: str, headers: dict | None = None, method: str = "GET"):
     # Pins are only as good as where they are from: nothing but HTTPS,
@@ -111,12 +185,12 @@ def fetch(url: str, headers: dict | None = None, method: str = "GET"):
 
 
 def fetch_json(url: str, headers: dict | None = None):
-    with fetch(url, headers) as resp:
+    with fetching(url), fetch(url, headers) as resp:
         return json.load(resp)
 
 
 def fetch_sha256(url: str) -> str:
-    with fetch(url) as resp:
+    with fetching(url), fetch(url) as resp:
         return hashlib.sha256(resp.read()).hexdigest()
 
 
@@ -158,11 +232,9 @@ def image_digest(image: str, tag: str) -> str:
             f"?service=registry.docker.io&scope=repository:{repo}:pull"
         )
     token = fetch_json(token_url)["token"]
-    with fetch(
-        f"https://{host}/v2/{repo}/manifests/{tag}",
-        headers={"Authorization": f"Bearer {token}", "Accept": REGISTRY_ACCEPT},
-        method="HEAD",
-    ) as resp:
+    manifest = f"https://{host}/v2/{repo}/manifests/{tag}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": REGISTRY_ACCEPT}
+    with fetching(manifest), fetch(manifest, headers, method="HEAD") as resp:
         digest = resp.headers["Docker-Content-Digest"]
     if not digest or not DIGEST.fullmatch(digest):
         sys.exit(f"failed to resolve digest of {image}:{tag}, got {digest!r}")
@@ -326,6 +398,8 @@ def pin_keyring(arg: str) -> Callable[[Pins], None]:
         pins.set_arg(arg, sha)
         print(arg, sha)
 
+    # By the ARG, which a message of the run names it by
+    pin.__name__ = f"pin_{arg}"
     return pin
 
 
@@ -451,16 +525,50 @@ def npm_lock(manifest: str) -> str:
         return Path(work, "package-lock.json").read_text()
 
 
+# The checksums of what a lock names, by package and version
+type Locked = dict[tuple[str, str], frozenset[str]]
+# A package of a requirements.txt with what follows it, its markers and
+# its hashes, one for each file of the version
+LOCKED_PYTHON = re.compile(
+    r"(?m)^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)((?:[^\n]*\\\n)+[^\n]*)"
+)
+LOCKED_HASH = re.compile(r"--hash=(\S+)")
+
+
+def python_locked(text: str) -> Locked:
+    """The hashes of the files of each package and version a
+    requirements.txt locks, by its name as PEP 503 writes it."""
+    locked: Locked = {}
+    for name, version, rest in LOCKED_PYTHON.findall(text):
+        key = (normalised(name), version)
+        locked[key] = locked.get(key, frozenset()) | set(LOCKED_HASH.findall(rest))
+    return locked
+
+
+def npm_locked(text: str) -> Locked:
+    """The integrity of each package and version a package-lock.json
+    locks, by the name it is installed under."""
+    locked: Locked = {}
+    for place, package in json.loads(text).get("packages", {}).items():
+        version, integrity = package.get("version"), package.get("integrity")
+        if place and isinstance(version, str) and isinstance(integrity, str):
+            key = (place.rpartition("node_modules/")[2], version)
+            locked[key] = locked.get(key, frozenset()) | {integrity}
+    return locked
+
+
 class Lock(NamedTuple):
     """A kind of lock of the features: the file it is made from, in the
     directory of a feature, the one it is written to next to it, what
-    moves the packages the first names to their latest versions, and
-    what locks them with all they need."""
+    moves the packages the first names to their latest versions, what
+    locks them with all they need, and what reads the checksums of each
+    package and version back out of a lock."""
 
     source: str
     name: str
     refresh: Callable[[str], str]
     make: Callable[[str], str]
+    locked: Callable[[str], Locked]
 
     def lock(self, pins: Pins) -> None:
         """Refresh each file of this kind among the pins, and make its
@@ -472,8 +580,14 @@ class Lock(NamedTuple):
 
 
 LOCKS = (
-    Lock("requirements.in", "requirements.txt", refreshed_pins, python_lock),
-    Lock("package.json", "package-lock.json", refreshed_manifest, npm_lock),
+    Lock(
+        "requirements.in",
+        "requirements.txt",
+        refreshed_pins,
+        python_lock,
+        python_locked,
+    ),
+    Lock("package.json", "package-lock.json", refreshed_manifest, npm_lock, npm_locked),
 )
 
 
@@ -553,6 +667,302 @@ PINNERS: list[tuple[str, Callable[[Pins], None]]] = [
 ]
 
 
+# A version as releases are numbered: letters before it (go1.27.4,
+# v0.4.0), dotted numbers, and what may follow them (a pre-release, a
+# build, the rest of an image tag such as -bookworm-slim)
+RELEASE = re.compile(r"[A-Za-z]*(\d+(?:\.\d+)*)(.*)", re.DOTALL)
+# An image tag that names one release (0.13.8, v1.2.3), where a digest
+# that moves is what was published as that release changing. Any other
+# tag names a line that moves as it gets new releases (latest,
+# 26-bookworm-slim, 1.22), its digest with it.
+RELEASE_TAG = re.compile(r"v?\d+(?:\.\d+){2,}")
+# The pins the review reads back out of the files, old and new, with what
+# they are pinned by: an ARG of a Dockerfile, an image by its tag and
+# digest, an action by its commit and the tag named after it, and a
+# version alone, of a Python package or of the uv CI runs
+ARG_PIN = re.compile(r"(?m)^ARG ([A-Za-z0-9_]+)=(.*)$")
+IMAGE_PIN = re.compile(
+    r"(?<![\w./-])([a-z0-9][a-z0-9._/-]*):([\w.-]+)@(sha256:[0-9a-f]{64})"
+)
+ACTION_USE = re.compile(r"uses: ([\w.-]+/[\w.-]+)@([0-9a-f]{40}) # ([\w.+-]+)")
+VERSION_PINS = (re.compile(PYPI_PIN), re.compile(r"(UV_VERSION): ([0-9.]+)"))
+
+
+def release(version: str) -> tuple[tuple[int, ...], str] | None:
+    """The numbers of a version, with no zero at the end (2.0 is 2), and
+    what follows them."""
+    found = RELEASE.fullmatch(version)
+    if found is None:
+        return None
+    numbers = [int(number) for number in found[1].split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers), found[2]
+
+
+def not_later(old: str, new: str) -> str:
+    """Why a version is not to be written over old without a word: it is
+    lower, or its order cannot be told here (the same numbers with
+    another ending, 1.0rc1 and 1.0). Empty for a later one."""
+    was, now = release(old), release(new)
+    if was is None or now is None or (now[0] == was[0] and now[1] != was[1]):
+        return f"cannot be told later than {old}"
+    if now[0] < was[0]:
+        return "went down"
+    return ""
+
+
+class Change(NamedTuple):
+    """A pin the run moves: its name, the file it is in, its value there
+    and the one fetched. why says what makes it one to check before it is
+    written, empty for one that is not."""
+
+    name: str
+    path: Path
+    old: str
+    new: str
+    why: str = ""
+
+    def taken_as(self) -> tuple[str, str]:
+        """What --take names it by once checked: its name and new value."""
+        return self.name, self.new
+
+
+def paired(
+    pattern: re.Pattern[str], old: str, new: str, path: Path
+) -> Iterator[tuple[tuple[str, ...], tuple[str, ...]]]:
+    """The pins of a kind in a file before and after the run, side by
+    side. The run moves pins, it never adds or removes one, so a file
+    whose count changed is not one the review can read: the run ends."""
+    was, now = pattern.findall(old), pattern.findall(new)
+    if len(was) != len(now):
+        sys.exit(f"{path}: the run changed how many pins it has, nothing was written")
+    return zip(was, now, strict=True)
+
+
+def arg_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    was, now = dict(ARG_PIN.findall(old)), dict(ARG_PIN.findall(new))
+    for name, value in now.items():
+        before = was.get(name)
+        if before is not None and before != value:
+            yield Change(name, path, before, value, arg_why(name, was, now))
+
+
+def arg_why(name: str, was: dict[str, str], now: dict[str, str]) -> str:
+    """Why an ARG that moved is one to check: a version that is not
+    later, a checksum whose version stayed, a key."""
+    if name.endswith("_VERSION"):
+        return not_later(was[name], now[name])
+    if "_SHA256" not in name:
+        return ""
+    if name in KEYRINGS:
+        return "moved, the key the packages of its apt repository are signed with"
+    # GO_SHA256_AMD64 is of the release GO_VERSION names
+    version = name.partition("_SHA256")[0] + "_VERSION"
+    if version not in now:
+        return "moved, a checksum of no version"
+    if was.get(version) == now[version]:
+        return f"moved while {version} stayed at {now[version]}"
+    return ""
+
+
+def image_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    for (image, was_tag, was_digest), (_, tag, digest) in paired(
+        IMAGE_PIN, old, new, path
+    ):
+        if tag != was_tag:
+            yield Change(image, path, was_tag, tag, not_later(was_tag, tag))
+            yield Change(f"{image}:{tag}", path, was_digest, digest)
+        elif digest != was_digest:
+            why = "moved while its tag, one release, stayed"
+            fixed = RELEASE_TAG.fullmatch(tag)
+            yield Change(
+                f"{image}:{tag}", path, was_digest, digest, why if fixed else ""
+            )
+
+
+def action_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    for (repo, was_commit, was_tag), (_, commit, tag) in paired(
+        ACTION_USE, old, new, path
+    ):
+        if tag != was_tag:
+            yield Change(repo, path, was_tag, tag, not_later(was_tag, tag))
+            yield Change(f"{repo}@{tag}", path, was_commit, commit)
+        elif commit != was_commit:
+            why = "moved to another commit while its tag stayed"
+            yield Change(f"{repo}@{tag}", path, was_commit, commit, why)
+
+
+def version_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    for pattern in VERSION_PINS:
+        for (name, was), (_, now) in paired(pattern, old, new, path):
+            if now != was:
+                yield Change(name, path, was, now, not_later(was, now))
+
+
+def text_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    """The pins a Dockerfile, a requirements.in or the launcher's own
+    code moved."""
+    for kind in (arg_changes, image_changes, action_changes, version_changes):
+        yield from kind(path, old, new)
+
+
+def manifest_changes(path: Path, old: str, new: str) -> Iterator[Change]:
+    was = json.loads(old).get("dependencies", {})
+    for name, version in json.loads(new).get("dependencies", {}).items():
+        before = was.get(name)
+        if before is not None and before != version:
+            yield Change(name, path, before, version, not_later(before, version))
+
+
+def checksums(said: frozenset[str]) -> str:
+    """The checksums of a package and version as one value: the one an npm
+    package has, or a digest of the hashes of the files of a Python one."""
+    if len(said) == 1:
+        return next(iter(said))
+    joined = "\n".join(sorted(said)).encode()
+    return "files-" + hashlib.sha256(joined).hexdigest()[:32]
+
+
+def lock_changes(
+    path: Path, old: str, new: str, locked: Callable[[str], Locked]
+) -> Iterator[Change]:
+    """The packages a lock made anew moved: a version moved is said, the
+    checksums of a version that stayed moving are to be checked. A file
+    added to a release is held too, as one a package manager may prefer
+    to those that were locked."""
+    was, now = locked(old), locked(new)
+    for key in sorted(was.keys() & now.keys()):
+        if was[key] != now[key]:
+            gone, come = len(was[key] - now[key]), len(now[key] - was[key])
+            why = f"moved while its version stayed, {gone} checksums gone, {come} new"
+            name, version = key
+            yield Change(
+                f"{name}@{version}", path, checksums(was[key]), checksums(now[key]), why
+            )
+    versions_was, versions_now = versions_by_name(was), versions_by_name(now)
+    for name in sorted(versions_was.keys() | versions_now.keys()):
+        before, after = versions_was.get(name, "none"), versions_now.get(name, "none")
+        if before != after:
+            yield Change(name, path, before, after)
+
+
+def versions_by_name(locked: Locked) -> dict[str, str]:
+    versions: dict[str, list[str]] = {}
+    for name, version in sorted(locked):
+        versions.setdefault(name, []).append(version)
+    return {name: ", ".join(said) for name, said in versions.items()}
+
+
+# How the pins of a file are read back, by its name: a lock and the
+# package.json it is made from, any other as text
+CHANGES_BY_NAME: dict[str, Callable[[Path, str, str], Iterable[Change]]] = {
+    "package.json": manifest_changes,
+    **{lock.name: partial(lock_changes, locked=lock.locked) for lock in LOCKS},
+}
+
+
+def changes(pins: Pins) -> list[Change]:
+    """Every pin the run moved, in the order of the files, once each."""
+    found: list[Change] = []
+    for path, new in pins.texts.items():
+        old = pins.original[path]
+        if old is not None and old != new:
+            found.extend(CHANGES_BY_NAME.get(path.name, text_changes)(path, old, new))
+    return list(dict.fromkeys(found))
+
+
+def shown(path: Path) -> str:
+    """A path as a message of the run names it, from the checkout or the
+    home directory where it is in one."""
+    for top, said in ((HERE.parent, ""), (Path.home(), "~/")):
+        if path.is_relative_to(top):
+            return said + str(path.relative_to(top))
+    return str(path)
+
+
+def review(
+    pins: Pins, taken: set[tuple[str, str]]
+) -> tuple[list[Change], set[tuple[str, str]]]:
+    """Print every pin the run moved, old and new, and return those to be
+    checked before they are written but those taken, with the takes that
+    were of one."""
+    moved = changes(pins)
+    held = [change for change in moved if change.why and change.taken_as() not in taken]
+    if moved:
+        print()
+    for change in moved:
+        mark = " (taken)" if change.why and change not in held else ""
+        print(
+            f"{shown(change.path)}: {change.name}"
+            f" {one_line(change.old)} -> {one_line(change.new)}{mark}"
+        )
+    used = taken & {change.taken_as() for change in moved if change.why}
+    for name, value in sorted(taken - used):
+        print(
+            f"--take {one_line(name)}={one_line(value)} is none of what this"
+            " run moved, nothing was taken by it",
+            file=sys.stderr,
+        )
+    return held, used
+
+
+def held_back(held: list[Change], taken: set[tuple[str, str]]) -> str:
+    """The message that ends a run that moved pins to check, with how to
+    take them once checked, along with those taken already."""
+    lines = ["nothing was written, these moved as a pin is there to catch:"]
+    for change in held:
+        lines += [
+            f"  {shown(change.path)}: {change.name} {change.why}",
+            f"    was {one_line(change.old)}",
+            f"    now {one_line(change.new)}",
+        ]
+    # Quoted for the shell they are pasted into, as what upstream said
+    takes = [
+        one_line(f"{name}={value}")
+        for name, value in sorted(taken | {change.taken_as() for change in held})
+    ]
+    # In single quotes for make's command line, each of its own closed
+    joined = " ".join(takes).replace("'", "'\\''")
+    lines += [
+        (
+            "Check each where it is published (its release, the vendor's word"
+            " on a new key), then run again taking them:"
+        ),
+        "  docker/update-pins.py"
+        + "".join(f" --take {shlex.quote(said)}" for said in takes),
+        f"  or make pins TAKE='{joined}'",
+    ]
+    return "\n".join(lines)
+
+
+def take(said: str) -> tuple[str, str]:
+    """A pin to take, NAME=VALUE as the run names it."""
+    name, sep, value = said.partition("=")
+    if not (name and sep and value) or any(c.isspace() for c in said):
+        raise argparse.ArgumentTypeError(f"not NAME=VALUE: {said!r}")
+    return name, value
+
+
+def arguments(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="update-pins.py",
+        description="Refresh every pinned version, checksum and image digest.",
+    )
+    parser.add_argument(
+        "--take",
+        type=take,
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="write a pin the run holds back, once you checked it, as the run names it",
+    )
+    parser.add_argument(
+        "files", type=Path, nargs="*", help="the files to refresh, all by default"
+    )
+    return parser.parse_args(argv)
+
+
 def default_paths() -> list[Path]:
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     features = (HERE / "features", config / "claude-airlock" / "features")
@@ -575,21 +985,25 @@ def default_paths() -> list[Path]:
     ]
 
 
-def main() -> None:
-    pins = Pins([Path(arg) for arg in sys.argv[1:]] or default_paths())
+def main(argv: list[str] | None = None) -> None:
+    args = arguments(argv)
+    taken = set(args.take)
+    pins = Pins(args.files or default_paths())
     for marker, pin in PINNERS:
         if pins.has(marker):
-            pin(pins)
+            with reading(pin.__name__.removeprefix("pin_")):
+                pin(pins)
     # Each lock with what it is made from
     for lock in LOCKS:
-        lock.lock(pins)
+        with reading(f"the packages of each {lock.source}"):
+            lock.lock(pins)
+    held, used = review(pins, taken)
+    if held:
+        sys.exit(held_back(held, used))
     changed = pins.write()
     print(f"\nDone, {len(changed)} file(s) changed. Review with git diff, then")
     print("start claude-airlock, the image rebuilds itself when its parts change.")
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except urllib.error.URLError as err:
-        sys.exit(f"download failed: {err}")
+    main()

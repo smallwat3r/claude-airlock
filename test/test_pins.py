@@ -4,12 +4,14 @@ into the Dockerfiles and the launcher's own code."""
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import importlib.util
 import io
 import json
 import re
 import stat
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -282,8 +284,15 @@ def test_a_lock_is_made_of_its_source_refreshed_and_written_with_the_pins(
             "requirements.txt",
             lambda text: text.replace("2.0", "2.8.0"),
             lambda text: f"locked {text}",
+            pins.python_locked,
         ),
-        pins.Lock("package.json", "package-lock.json", str, lambda text: f"npm {text}"),
+        pins.Lock(
+            "package.json",
+            "package-lock.json",
+            str,
+            lambda text: f"npm {text}",
+            pins.npm_locked,
+        ),
     )
     for lock in locks:
         lock.lock(held)
@@ -352,3 +361,325 @@ def test_uv_is_refreshed_wherever_it_is_pinned(tmp_path, monkeypatch):
     alone = pins.Pins([image])
     pins.pin_uv(alone)
     assert alone.texts[image] == "FROM ghcr.io/astral-sh/uv:0.99.0 AS uv\n"
+
+
+class Answer(io.BytesIO):
+    """What a server answers, as fetch gives it."""
+
+    def __init__(self, body: bytes = b"", headers: dict | None = None) -> None:
+        super().__init__(body)
+        self.headers = headers or {}
+
+
+def serving(monkeypatch: pytest.MonkeyPatch, answers: dict[str, object]) -> None:
+    """The network stood in for: each URL answered from answers, with
+    bytes, JSON, an Answer, or an exception raised as it is opened."""
+
+    def fetch(url: str, headers: dict | None = None, method: str = "GET") -> Answer:
+        said = answers[url]
+        if isinstance(said, BaseException):
+            raise said
+        if isinstance(said, Answer):
+            return said
+        return Answer(said if isinstance(said, bytes) else json.dumps(said).encode())
+
+    monkeypatch.setattr(pins, "fetch", fetch)
+
+
+GO = "https://go.dev/dl/?mode=json"
+A, B, C, D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
+GO_PINS = f"ARG GO_VERSION=go1.27.4\nARG GO_SHA256_AMD64={A}\nARG GO_SHA256_ARM64={B}\n"
+
+
+def go_release(version: str, amd64: str, arm64: str) -> list[dict]:
+    """The answer of go.dev for its latest release."""
+    files = [
+        {"filename": f"{version}.linux-{arch}.tar.gz", "sha256": sha}
+        for arch, sha in (("amd64", amd64), ("arm64", arm64))
+    ]
+    return [{"version": version, "files": files}]
+
+
+def held_back(argv: list[str]) -> str:
+    """What a run that holds a pin back ends with."""
+    with pytest.raises(SystemExit) as ended:
+        pins.main(argv)
+    assert isinstance(ended.value.code, str)
+    return ended.value.code
+
+
+def test_a_checksum_that_moved_while_its_version_stayed_is_written_once_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    file = tmp_path / "go.Dockerfile"
+    file.write_text(GO_PINS)
+    serving(monkeypatch, {GO: go_release("go1.27.4", C, B)})
+    said = held_back([str(file)])
+    assert file.read_text() == GO_PINS
+    assert said.startswith("nothing was written")
+    assert "GO_SHA256_AMD64 moved while GO_VERSION stayed at go1.27.4" in said
+    assert f"was {A}\n" in said
+    assert f"now {C}\n" in said
+    # How to take it, by its name and new value, the other as it was
+    assert f"docker/update-pins.py --take GO_SHA256_AMD64={C}\n" in said
+    assert f"make pins TAKE='GO_SHA256_AMD64={C}'" in said
+    assert "ARM64" not in said
+    # Old and new, as for every change
+    assert f"GO_SHA256_AMD64 {A} -> {C}" in capsys.readouterr().out
+    # A take of another value is not that one
+    said = held_back(["--take", f"GO_SHA256_AMD64={D}", str(file)])
+    assert file.read_text() == GO_PINS
+    assert f"docker/update-pins.py --take GO_SHA256_AMD64={C}\n" in said
+    assert f"GO_SHA256_AMD64={D} is none of what this run moved" in (
+        capsys.readouterr().err
+    )
+    pins.main(["--take", f"GO_SHA256_AMD64={C}", str(file)])
+    assert file.read_text() == GO_PINS.replace(A, C)
+    assert f"GO_SHA256_AMD64 {A} -> {C} (taken)" in capsys.readouterr().out
+
+
+def test_the_takes_said_again_are_those_a_run_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    file = tmp_path / "go.Dockerfile"
+    file.write_text(GO_PINS)
+    serving(monkeypatch, {GO: go_release("go1.27.4", C, D)})
+    said = held_back(["--take", f"GO_SHA256_AMD64={C}", "--take", "X=1", str(file)])
+    assert "GO_SHA256_AMD64 moved" not in said
+    assert "GO_SHA256_ARM64 moved" in said
+    both = f"--take GO_SHA256_AMD64={C} --take GO_SHA256_ARM64={D}\n"
+    assert f"docker/update-pins.py {both}" in said
+    assert f"make pins TAKE='GO_SHA256_AMD64={C} GO_SHA256_ARM64={D}'" in said
+    assert file.read_text() == GO_PINS
+
+
+def test_a_key_that_moved_is_held_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    url = pins.KEYRINGS["GH_KEYRING_SHA256"]
+    key = hashlib.sha256(b"the key").hexdigest()
+    file = tmp_path / "base.Dockerfile"
+    file.write_text(f"ARG GH_KEYRING_SHA256={key}\n")
+    serving(monkeypatch, {url: b"the key"})
+    pins.main([str(file)])
+    serving(monkeypatch, {url: b"another key"})
+    said = held_back([str(file)])
+    assert "GH_KEYRING_SHA256 moved, the key the packages of its apt" in said
+    assert file.read_text() == f"ARG GH_KEYRING_SHA256={key}\n"
+
+
+def test_a_version_that_went_down_is_held_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    file = tmp_path / "go.Dockerfile"
+    file.write_text(GO_PINS)
+    serving(monkeypatch, {GO: go_release("go1.27.3", C, D)})
+    said = held_back([str(file)])
+    assert "GO_VERSION went down\n    was go1.27.4\n    now go1.27.3\n" in said
+    # Its checksums are of another release, written with it once it is taken
+    assert "SHA256" not in said
+    assert file.read_text() == GO_PINS
+    serving(monkeypatch, {GO: go_release("go1.28.0", C, D)})
+    pins.main([str(file)])
+    out = capsys.readouterr().out
+    for change in ("GO_VERSION go1.27.4 -> go1.28.0", f"{A} -> {C}", f"{B} -> {D}"):
+        assert change in out
+    assert "\nDone, 1 file(s) changed." in out
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "why"),
+    [
+        ("go1.27.4", "go1.27.5", ""),
+        ("v0.4.0", "v0.10.0", ""),
+        ("26-bookworm-slim", "28-bookworm-slim", ""),
+        ("2.0", "2.0.0", ""),
+        ("go1.27.4", "go1.27.3", "went down"),
+        ("26-bookworm-slim", "24-bookworm-slim", "went down"),
+        ("1.0rc1", "1.0", "cannot be told later than 1.0rc1"),
+        ("latest", "stable", "cannot be told later than latest"),
+    ],
+)
+def test_a_version_is_written_over_another_when_it_is_later(old, new, why):
+    assert pins.not_later(old, new) == why
+
+
+def moved(tmp_path: Path, old: str, new: str, name: str = "x.Dockerfile") -> list:
+    """The changes of a run that turned a file's text from old to new."""
+    file = tmp_path / name
+    file.write_text(old)
+    held = pins.Pins([file])
+    held.texts[file] = new
+    return [
+        (change.name, change.old, change.new, change.why)
+        for change in pins.changes(held)
+    ]
+
+
+def test_a_digest_is_held_back_under_a_tag_of_one_release_alone(tmp_path: Path):
+    uv, node = "ghcr.io/astral-sh/uv", "node"
+    old = (
+        f"FROM {uv}:0.13.8@sha256:{A} AS uv\nFROM {node}:26-bookworm-slim@sha256:{A}\n"
+    )
+    # The digest of a release that moved, and of a line that moves with its releases
+    new = old.replace(f"0.13.8@sha256:{A}", f"0.13.8@sha256:{B}").replace(
+        f"slim@sha256:{A}", f"slim@sha256:{B}"
+    )
+    assert moved(tmp_path, old, new) == [
+        (
+            f"{uv}:0.13.8",
+            f"sha256:{A}",
+            f"sha256:{B}",
+            "moved while its tag, one release, stayed",
+        ),
+        (f"{node}:26-bookworm-slim", f"sha256:{A}", f"sha256:{B}", ""),
+    ]
+    # A tag that moved up brings its own digest
+    new = old.replace(f"0.13.8@sha256:{A}", f"0.14.0@sha256:{B}")
+    assert moved(tmp_path, old, new) == [
+        (uv, "0.13.8", "0.14.0", ""),
+        (f"{uv}:0.14.0", f"sha256:{A}", f"sha256:{B}", ""),
+    ]
+    new = old.replace("26-bookworm", "24-bookworm")
+    assert moved(tmp_path, old, new)[0] == (
+        node,
+        "26-bookworm-slim",
+        "24-bookworm-slim",
+        "went down",
+    )
+
+
+def test_an_action_whose_tag_moved_to_another_commit_is_held_back(tmp_path: Path):
+    old = f"    - uses: actions/checkout@{'1' * 40} # v6.0.1\n"
+    new = old.replace("1" * 40, "2" * 40)
+    assert moved(tmp_path, old, new, "ci.yml") == [
+        (
+            "actions/checkout@v6.0.1",
+            "1" * 40,
+            "2" * 40,
+            "moved to another commit while its tag stayed",
+        )
+    ]
+    new = new.replace("v6.0.1", "v6.0.0")
+    assert moved(tmp_path, old, new, "ci.yml")[0] == (
+        "actions/checkout",
+        "v6.0.1",
+        "v6.0.0",
+        "went down",
+    )
+
+
+def test_the_version_of_a_package_that_went_down_is_held_back(tmp_path: Path):
+    assert moved(tmp_path, "scapy==2.6.1\n", "scapy==2.5.0\n", "requirements.in") == [
+        ("scapy", "2.6.1", "2.5.0", "went down")
+    ]
+    old = json.dumps({"dependencies": {"docx": "9.1.0", "react": "19.0.0"}})
+    new = json.dumps({"dependencies": {"docx": "9.0.0", "react": "19.0.0"}})
+    assert moved(tmp_path, old, new, "package.json") == [
+        ("docx", "9.1.0", "9.0.0", "went down")
+    ]
+
+
+def npm_lock(*packages: tuple[str, str, str]) -> str:
+    """A package-lock.json of packages by name, version and integrity."""
+    locked = {
+        f"node_modules/{name}": {"version": version, "integrity": integrity}
+        for name, version, integrity in packages
+    }
+    return json.dumps({"packages": {"": {}, **locked}})
+
+
+def test_a_locked_package_whose_checksums_moved_at_its_version_is_held_back(
+    tmp_path: Path,
+):
+    old = npm_lock(("docx", "9.1.0", "sha512-old"), ("jszip", "3.10.1", "sha512-j"))
+    new = npm_lock(("docx", "9.1.0", "sha512-new"), ("jszip", "3.10.2", "sha512-k"))
+    assert moved(tmp_path, old, new, "package-lock.json") == [
+        (
+            "docx@9.1.0",
+            "sha512-old",
+            "sha512-new",
+            "moved while its version stayed, 1 checksums gone, 1 new",
+        ),
+        ("jszip", "3.10.1", "3.10.2", ""),
+    ]
+    # A file added to a Python release is one more it may be installed from
+    old = f"scapy==2.6.1 \\\n    --hash=sha256:{A}\n"
+    new = f"scapy==2.6.1 \\\n    --hash=sha256:{A} \\\n    --hash=sha256:{B}\n"
+    ((name, was, now, why),) = moved(tmp_path, old, new, "requirements.txt")
+    assert (name, was, why) == (
+        "scapy@2.6.1",
+        f"sha256:{A}",
+        "moved while its version stayed, 0 checksums gone, 1 new",
+    )
+    assert re.fullmatch(r"files-[0-9a-f]{32}", now)
+    # Packages that moved, came or went are said, and none held
+    new = f"scapy==2.7.0 \\\n    --hash=sha256:{B}\nlxml==6.0.0 \\\n    --hash=sha256:{C}\n"
+    assert moved(tmp_path, old, new, "requirements.txt") == [
+        ("lxml", "none", "6.0.0", ""),
+        ("scapy", "2.6.1", "2.7.0", ""),
+    ]
+
+
+class Slow(Answer):
+    """An answer that times out as it is read."""
+
+    def read(self, *_args: object) -> bytes:
+        raise TimeoutError("The read operation timed out")
+
+
+class Cut(Answer):
+    """An answer whose connection is cut as it is read."""
+
+    def read(self, *_args: object) -> bytes:
+        raise http.client.IncompleteRead(b"par", 100)
+
+
+TYPST = "https://api.github.com/repos/typst/typst/releases/latest"
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (
+            ValueError("redirected to what is not HTTPS: http://objects.example/x"),
+            f"failed to fetch {TYPST}: redirected to what is not HTTPS",
+        ),
+        (urllib.error.URLError("refused"), f"failed to fetch {TYPST}: <urlopen error"),
+        (Slow(), f"failed to fetch {TYPST}: The read operation timed out"),
+        (Cut(), f"failed to fetch {TYPST}: IncompleteRead"),
+        (b"<html>", f"failed to fetch {TYPST}: Expecting value"),
+        ({}, f"failed to read what typst fetched, the answer of {TYPST}: KeyError"),
+        ([], f"failed to read what typst fetched, the answer of {TYPST}: TypeError"),
+        (
+            OSError("\x1b[2Jcleared"),
+            f"failed to fetch {TYPST}: \\x1b[2Jcleared",
+        ),
+    ],
+)
+def test_a_failed_fetch_ends_the_run_in_one_line_naming_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: object,
+    reason: str,
+):
+    text = f"ARG TYPST_VERSION=v0.15.1\nARG TYPST_SHA256_AMD64={A}\n"
+    file = tmp_path / "typst.Dockerfile"
+    file.write_text(text)
+    serving(monkeypatch, {TYPST: answer})
+    said = held_back([str(file)])
+    assert said.startswith(reason)
+    assert "\n" not in said
+    assert "\x1b" not in said
+    assert file.read_text() == text
+
+
+def test_a_take_is_a_name_and_a_value(capsys: pytest.CaptureFixture):
+    assert pins.take("node:26-bookworm-slim=sha256:ab") == (
+        "node:26-bookworm-slim",
+        "sha256:ab",
+    )
+    # An integrity is base64, with its = kept
+    assert pins.take("docx@9.1.0=sha512-x+y/z==") == ("docx@9.1.0", "sha512-x+y/z==")
+    for said in ("GO_VERSION", "=x", "GO_VERSION=", "GO_VERSION=go1 2"):
+        with pytest.raises(SystemExit):
+            pins.main(["--take", said, "nothing.Dockerfile"])
+    assert "NAME=VALUE" in capsys.readouterr().err

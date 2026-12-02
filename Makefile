@@ -67,9 +67,12 @@ prune: ## Delete all sandbox images but the current one
 dockerfile: ## Print the generated Dockerfile
 	@$(LAUNCHER) --dockerfile
 
+# A pin that moved as a pin is there to catch stops update-pins.py with
+# nothing written. Once checked, it is taken by its name and new value as
+# the run says them: make pins TAKE='NAME=VALUE ...'
 .PHONY: pins
-pins: ## Refresh every pinned version, checksum and image digest
-	docker/update-pins.py
+pins: ## Refresh every pinned version, checksum and image digest. One held back, once checked: make pins TAKE='NAME=VALUE ...'
+	docker/update-pins.py $(foreach take,$(TAKE),--take '$(subst ','\'',$(take))')
 	uv lock --upgrade
 
 .PHONY: upgrade

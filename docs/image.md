@@ -110,6 +110,19 @@ without a plugin enabled on the host. The `python`, `go`, `cpp`,
 docker/update-pins.py
 ```
 
+- A run prints each pin it moves, with its old and new value. It writes
+  nothing when one moved as a pin is there to catch: a checksum or a
+  digest that moved while its version stayed, the key of an apt
+  repository, a version that went down, a locked package whose checksums
+  moved at the same version (a file added to a release among them). An
+  image's digest counts under a tag of one release, such as `0.13.8`,
+  not under one that moves with each release, such as `latest` or
+  `26-bookworm-slim`. The run names each with its old and new value.
+  Check it where it is published, then take it as the run says:
+  `docker/update-pins.py --take NAME=VALUE`, or
+  `make pins TAKE='NAME=VALUE ...'`, which `make upgrade` passes on too.
+- A download that fails, or an answer that is not what was asked for,
+  ends the run in one line naming the URL, with nothing written.
 - The Python packages of a feature are locked in the `requirements.txt`
   of its directory, with everything they depend on, by version and file
   hash, for the image's Python (Debian's), and installed with
