@@ -317,6 +317,22 @@ class AgentDoorTest(LauncherTest):
         flags = self.launch(CLAUDE_AIRLOCK_SSH_AGENT="1").flags
         assert not [flag for flag in flags if "ssh-agent" in flag]
 
+    def test_an_agent_asked_for_and_not_there_is_said(self, capsys):
+        asked = settings.Settings(ssh_agent=True)
+        with mock.patch.object(ssh_agent, "agent_socket", return_value=None):
+            ssh_agent.say_without_agent(asked, {})
+        said = capsys.readouterr().err
+        assert "CLAUDE_AIRLOCK_SSH_AGENT=1 gives this session no SSH agent" in said
+        # Not of one there, nor of one not asked for
+        with mock.patch.object(ssh_agent, "agent_socket", return_value=("/a", True)):
+            ssh_agent.say_without_agent(asked, {})
+        ssh_agent.say_without_agent(settings.Settings(), {})
+        assert capsys.readouterr().err == ""
+        # And at a launch, where SSH_AUTH_SOCK is not set
+        if sys.platform != "darwin":
+            launched = self.launch(CLAUDE_AIRLOCK_SSH_AGENT="1")
+            assert "gives this session no SSH agent" in launched.stderr
+
     def test_only_the_latest_uses_stay_in_the_record(self):
         # Past a quarter more than are kept, the oldest go
         with mock.patch.object(state, "DOOR_USES", state.Kept(4)):

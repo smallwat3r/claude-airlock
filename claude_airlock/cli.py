@@ -32,7 +32,11 @@ from .recording.processes import Watcher, processes_recorded
 from .recording.recorder import transcripts_copied
 from .recording.secrets import session_secrets
 from .recording.socket_watch import socket_proxy_watched
-from .recording.ssh_agent import refuse_unreachable_agent, ssh_agent_door
+from .recording.ssh_agent import (
+    refuse_unreachable_agent,
+    say_without_agent,
+    ssh_agent_door,
+)
 from .recording.started import Start, note_end, note_start
 from .report.digest import digest_budget, report_session
 from .report.follow import follow
@@ -318,6 +322,7 @@ def session(plan: Plan) -> int:
     # Whether there is a Docker socket, decided once for all of the session
     with socket_decided():
         say_without_socket(settings)
+        say_without_agent(settings, os.environ)
         say_unlimited(settings)
         # The name, then the network and the proxies a session leans on,
         # before the arguments that name them

@@ -634,6 +634,8 @@ Each is off until you switch it on, and each use is noted for `--trace`.
 - On macOS the session gets the agent Docker Desktop exposes, with no
   socket of the launcher's in front of it: its use is not noted, and
   nothing is refused.
+- Elsewhere the agent is the one `SSH_AUTH_SOCK` names where the
+  launcher runs. Without one, the launch says the session gets no agent.
 
 **The Docker socket**, with `CLAUDE_AIRLOCK_DOCKER_SOCKET` (and the `docker`
 feature for the CLI), through

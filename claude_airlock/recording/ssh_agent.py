@@ -358,6 +358,20 @@ def agent_socket(
     return None
 
 
+def say_without_agent(settings: Settings, env: Mapping[str, str]) -> None:
+    """Say that a session that asks for the SSH agent goes without it,
+    when the launcher was started with none to give it (SSH_AUTH_SOCK).
+    Not said, the session would only find that ssh is denied."""
+    if not settings.ssh_agent or agent_socket(env) is not None:
+        return
+    warn(
+        f"{variable('ssh_agent')}=1 gives this session no SSH agent: the"
+        " setting needs the agent of the environment the launcher runs in"
+        " (SSH_AUTH_SOCK), and there is none there (ssh-agent starts one,"
+        " ssh-add gives it your keys)"
+    )
+
+
 def refuse_unreachable_agent(
     settings: Settings, env: Mapping[str, str], runtime: Runtime
 ) -> None:
