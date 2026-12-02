@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -431,6 +431,11 @@ class CpuReaderTest:
         assert quiet.ended is None
 
 
+def noted_as(noted: list[dict]) -> Callable[..., None]:
+    """A note of a record that keeps each line it is given in noted."""
+    return lambda **said: noted.append(said)
+
+
 class HostHealthTest(LauncherTest):
     @pytest.fixture(autouse=True)
     def cgroups_made(self, sandbox: None) -> None:
@@ -683,8 +688,8 @@ class HostHealthTest(LauncherTest):
         noted: list[dict] = []
         stop = threading.Event()
         watcher = threading.Thread(
-            target=host_health.watch_process_limit,
-            args=(str(self.cgroup), lambda **said: noted.append(said), stop),
+            target=host_health.watch_limits,
+            args=(str(self.cgroup), noted_as(noted), self.out_of_memory(noted), stop),
             daemon=True,
         )
         watcher.start()
@@ -721,17 +726,87 @@ class HostHealthTest(LauncherTest):
             mock.patch.object(host_health, "_process_limit_hits", then_stopped),
             mock.patch.object(host_health, "ASK_EVERY", 0.01),
         ):
-            host_health.watch_process_limit(
-                str(self.cgroup), lambda **said: noted.append(said["hits"]), stop
+            host_health.watch_limits(
+                str(self.cgroup),
+                lambda **said: noted.append(said["hits"]),
+                cgroup.OutOfMemory(self.fail, since=0),
+                stop,
             )
         assert noted == [1, 2]
 
     def test_a_cgroup_that_does_not_count_them_is_not_waited_on(self):
         never = threading.Event()
-        # No pids.events, as without the controller: returns at once
-        host_health.watch_process_limit(str(self.cgroup), self.fail, never)
-        self.session.set("pids.events", "nothing of use")
-        host_health.watch_process_limit(str(self.cgroup), self.fail, never)
+        ended = cgroup.OutOfMemory(self.fail, since=0)
+        # No pids.events nor memory.events, as without the controllers:
+        # returns at once
+        (self.cgroup / "memory.events").unlink()
+        host_health.watch_limits(str(self.cgroup), self.fail, ended, never)
+        for name in ("pids.events", "memory.events"):
+            self.session.set(name, "nothing of use")
+        host_health.watch_limits(str(self.cgroup), self.fail, ended, never)
+
+    def out_of_memory(self, noted: list[dict]) -> cgroup.OutOfMemory:
+        """What notes the processes ended for want of memory, from none
+        on as the launcher's own does, to noted."""
+        return cgroup.OutOfMemory(noted_as(noted), since=0)
+
+    def count_kills(self, kills: int) -> None:
+        """The kernel's count of the processes it ended for want of
+        memory, in one write over what was there, as the kernel changes
+        it: the file is never seen empty."""
+        with open(self.cgroup / "memory.events", "r+b", buffering=0) as file:
+            file.write(b"low 0\nhigh 0\nmax %d\noom %d\noom_kill %d\n" % ((kills,) * 3))
+
+    def test_an_out_of_memory_is_noted_as_soon_as_the_kernel_counts_it(self):
+        noted: list[dict] = []
+        stop = threading.Event()
+        watcher = threading.Thread(
+            target=host_health.watch_limits,
+            args=(str(self.cgroup), self.fail, self.out_of_memory(noted), stop),
+            daemon=True,
+        )
+        watcher.start()
+        self.count_kills(1)
+        for _ in range(100):
+            if noted:
+                break
+            time.sleep(0.05)
+        # Noted before the cgroup goes, a moment after the kill: no look
+        # at the health came in between
+        assert noted == [{"oom": 1, "gone": []}]
+        # Once more as the session ends, and nothing new after that
+        self.count_kills(2)
+        stop.set()
+        watcher.join(5)
+        assert not watcher.is_alive()
+        assert noted == [{"oom": 1, "gone": []}, {"oom": 2, "gone": []}]
+
+    def test_an_out_of_memory_is_noted_once_whoever_reads_it_first(self):
+        noted: list[dict] = []
+        ended = self.out_of_memory(noted)
+        health = cgroup.CgroupHealth(noted_as(noted), ended)
+        stopped = threading.Event()
+        stopped.set()
+        self.count_kills(1)
+        # The look at the health reads it first, the wait reads the same
+        health.look_at(str(self.cgroup), 1.0)
+        host_health.watch_limits(str(self.cgroup), self.fail, ended, stopped)
+        self.count_kills(2)
+        # And the other way round
+        host_health.watch_limits(str(self.cgroup), self.fail, ended, stopped)
+        health.look_at(str(self.cgroup), 2.0)
+        ooms = [said for said in noted if "oom" in said]
+        assert ooms == [{"oom": 1, "gone": []}, {"oom": 2, "gone": []}]
+
+    def test_an_out_of_memory_is_in_the_record_once(self):
+        # A kill as the session starts, before any look: the cgroup is the
+        # container's own, its count is of this session
+        self.count_kills(1)
+        record = self.watched(looks=2).path
+        lines = [json.loads(line) for line in record.read_text().splitlines()]
+        assert [line["oom"] for line in lines if "oom" in line] == [1]
+        (ended,) = processes.read_record(record).ended
+        assert ended.times == 1
 
     @staticmethod
     def fail(**said: object) -> None:

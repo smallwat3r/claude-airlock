@@ -19,11 +19,13 @@ session, where gVisor tells what runs (see SessionMonitor): by a reader that
 the session can end or sway, which is there to inform, see cpu_inside.py.
 What the session used in all is still the cgroup's word.
 
-The cgroup also says when the session ran into its process limit, which
-under gVisor ends the session as a whole. The cgroup is removed with the
-container, about a tenth of a second later, so a look every second would
-miss it: the launcher waits for the kernel to say that the count changed
-and reads it at once (see watch_process_limit).
+The cgroup also says when the session ran into its process limit, and when
+the kernel ended a process of it for want of memory. Under gVisor either
+ends the session as a whole. The cgroup is removed with the container,
+about a tenth of a second later, so a look every second would miss it:
+the launcher waits for the kernel to say that a count changed and reads it
+at once (see watch_limits). The look reads the count of the memory too,
+and each kill is noted once, by whichever reads it first.
 
 What runs in the session is not in the cgroup. gVisor can tell it, and
 what it tells goes to the same record, see gvisor.py.
@@ -48,7 +50,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from ..background import ASK_EVERY, in_background, wait_for
 from ..docker import docker_output
@@ -69,7 +71,7 @@ from .procwatch import (
     lined,
     stamped,
 )
-from .procwatch.cgroup import busiest_of
+from .procwatch.cgroup import OutOfMemory, busiest_of
 from .records import TracedSession, record_traced_session
 from .sidecar import keep_latest
 
@@ -81,7 +83,11 @@ EXTENSION = Watcher.EXTENSION
 # The file of a cgroup that counts how often its process limit kept a
 # process or thread from starting, on its line max
 PIDS_EVENTS = "pids.events"
-# The most that is read of it, it holds a line or two
+# The file of a cgroup that counts how often the kernel ended a process of
+# it for want of memory, on its line oom_kill
+MEMORY_EVENTS = "memory.events"
+# The most that is read of one, pids.events holds a line or two,
+# memory.events six
 EVENTS_BYTES = 4096
 
 
@@ -141,9 +147,13 @@ class ReadHealth(CgroupHealth):
     the reader ends with the session, a moment before its cgroup goes."""
 
     def __init__(
-        self, note: Callable[..., None], reader: Reader, name_of: Callable[[int], str]
+        self,
+        note: Callable[..., None],
+        reader: Reader,
+        name_of: Callable[[int], str],
+        ended: OutOfMemory | None = None,
     ) -> None:
-        super().__init__(note)
+        super().__init__(note, ended)
         self._reader = reader
         self._name_of = name_of
         self._before: Reading | None = None
@@ -327,51 +337,99 @@ def collect_left_behind(host: Host) -> None:
         record.keep(host, end)
 
 
-def _process_limit_hits(events: int) -> int | None:
-    """How often the process limit of a cgroup was run into, read from
-    its open pids.events file. None when the count cannot be read, which
-    is the case once the cgroup is removed."""
+def _counted(events: int, key: bytes) -> int | None:
+    """The count on the line of key of an open events file of a cgroup.
+    None when it cannot be read, which is the case once the cgroup is
+    removed."""
     try:
         said = os.pread(events, EVENTS_BYTES, 0).split()
-        return int(said[said.index(b"max") + 1])
+        return int(said[said.index(key) + 1])
     except (OSError, ValueError, IndexError):
         return None
 
 
-def watch_process_limit(
-    cgroup: str, note: Callable[..., None], stop: threading.Event
+def _process_limit_hits(events: int) -> int | None:
+    """How often the process limit of a cgroup was run into, read from
+    its open pids.events file, see _counted."""
+    return _counted(events, b"max")
+
+
+def _oom_kills(events: int) -> int | None:
+    """How often the kernel ended a process of a cgroup for want of
+    memory, read from its open memory.events file, see _counted."""
+    return _counted(events, b"oom_kill")
+
+
+class _Waited(NamedTuple):
+    """An events file of a cgroup that is waited on, open, with what reads
+    its count and what notes it."""
+
+    events: int
+    read: Callable[[int], int | None]
+    noted: Callable[[int], None]
+
+
+def watch_limits(
+    cgroup: str,
+    note: Callable[..., None],
+    ended: OutOfMemory,
+    stop: threading.Event,
 ) -> None:
     """Note each time the cgroup in the given directory runs into its
-    process limit, as soon as it happens, in the watcher's format. The
-    kernel reports a change of pids.events to whoever waits on the file,
-    so the count is read before the cgroup of a session that was ended by
-    its limit is removed. Returns when the cgroup is gone, or soon after
-    stop is set."""
+    process limit, and each process the kernel ends there for want of
+    memory (through ended, which the look at the health reads too), as
+    soon as it happens, in the watcher's format. The kernel reports a
+    change of pids.events and of memory.events to whoever waits on the
+    file, so each count is read before the cgroup of a session ended by
+    either is removed. Returns when no file is left to count, as once
+    the cgroup is gone, or soon after stop is set."""
+    noted = 0
+
+    def hit(hits: int) -> None:
+        nonlocal noted
+        if hits > noted:
+            noted = hits
+            note(limit="pids", hits=hits)
+
+    opened: list[_Waited] = []
     try:
-        events = os.open(f"{cgroup}/{PIDS_EVENTS}", os.O_RDONLY | os.O_CLOEXEC)
-    except OSError:
-        return
-    try:
-        changed = select.poll()
-        changed.register(events, select.POLLPRI)
-        noted = 0
-        while True:
-            # Asked before the read, and acted on after it: what was
-            # counted last, before it was set, is then noted too. Asked
-            # after, a count that came between the read and the stop
-            # would go with it
-            over = stop.is_set()
-            hits = _process_limit_hits(events)
-            if hits is None:
-                return
-            if hits > noted:
-                noted = hits
-                note(limit="pids", hits=hits)
-            if over:
-                return
-            changed.poll(ASK_EVERY * 1000)
+        for name, read, noted_by in (
+            (PIDS_EVENTS, _process_limit_hits, hit),
+            (MEMORY_EVENTS, _oom_kills, ended.counted),
+        ):
+            with suppress(OSError):
+                events = os.open(f"{cgroup}/{name}", os.O_RDONLY | os.O_CLOEXEC)
+                opened.append(_Waited(events, read, noted_by))
+        _wait_on(list(opened), stop)
     finally:
-        os.close(events)
+        for waited in opened:
+            os.close(waited.events)
+
+
+def _wait_on(waited: list[_Waited], stop: threading.Event) -> None:
+    """Read and note the count of each file as it changes, until none is
+    left that can be counted or stop is set, see watch_limits."""
+    changed = select.poll()
+    for each in waited:
+        changed.register(each.events, select.POLLPRI)
+    while waited:
+        # Asked before the reads, and acted on after them: what was
+        # counted last, before it was set, is then noted too. Asked
+        # after, a count that came between a read and the stop would go
+        # with it
+        over = stop.is_set()
+        for each in tuple(waited):
+            count = each.read(each.events)
+            if count is None:
+                # Gone with its cgroup, or a file of no count to wait on
+                changed.unregister(each.events)
+                waited.remove(each)
+            else:
+                each.noted(count)
+        if over:
+            return
+        if waited:
+            changed.poll(ASK_EVERY * 1000)
 
 
 @dataclass
@@ -426,13 +484,16 @@ def watch(
         monitor.attach(record, found[1])
     if not cgroup:
         return
+    # From none on: the cgroup is the container's own, made with it, and
+    # a kill before the first look or wait is of this session too
+    ended = OutOfMemory(record.note, since=0)
     if not monitor:
-        _measure(cgroup, CgroupHealth(record.note), record, stop)
+        _measure(cgroup, CgroupHealth(record.note, ended), record, stop)
         return
     # The busiest, named by what the monitor is told: without one there
     # is nothing to name them by, and no reader
     with cpu_read(found[1], stop) as reader:
-        health = ReadHealth(record.note, reader, monitor.name_of)
+        health = ReadHealth(record.note, reader, monitor.name_of, ended)
         _measure(cgroup, health, record, stop)
 
 
@@ -440,9 +501,9 @@ def _measure(
     cgroup: str, health: CgroupHealth, record: HealthRecord, stop: threading.Event
 ) -> None:
     """Record the memory and CPU use of a cgroup for as long as it
-    exists, and each time it runs into its process limit, until stop is
-    set."""
-    with in_background(watch_process_limit, cgroup, record.note):
+    exists, and each time it runs into its process limit or the kernel
+    ends a process of it for want of memory, until stop is set."""
+    with in_background(watch_limits, cgroup, record.note, health.ended):
         while os.path.isdir(cgroup):
             health.look_at(cgroup, time.monotonic())
             if stop.wait(LIMITS_EVERY):

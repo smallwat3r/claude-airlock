@@ -7,6 +7,7 @@ host_health.py."""
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Callable, Mapping, Sequence
 
 from .proc import read
@@ -133,15 +134,42 @@ def busiest_of(
     ]
 
 
+class OutOfMemory:
+    """How often the kernel ended a process of the session for want of
+    memory, as noted last. More than one thread can read the count (on
+    the host, the look at the health and what waits on memory.events, see
+    host_health.py): each kill is noted once, by whichever reads its
+    count first. Noted from since on, or with none from the first count
+    read, which is taken as it is."""
+
+    def __init__(self, note: Callable[..., None], since: int | None = None) -> None:
+        self._note = note
+        self._noted = since
+        self._lock = threading.Lock()
+
+    def counted(self, count: int, gone: Callable[[], list[list]] = list) -> None:
+        """Note the count read, when it grew since the one noted last,
+        with the processes gone gives, see CgroupHealth._gone."""
+        with self._lock:
+            if self._noted is not None and count > self._noted:
+                self._note(oom=count, gone=gone())
+            if self._noted is None or count > self._noted:
+                self._noted = count
+
+
 class CgroupHealth:
     """Reads the health of a session from the cgroup of its container
     alone: memory, CPU, and the time it waited for memory, CPU or disk.
     This is all that can be read from outside the session (see
     host_health.py). Each figure is read independently, so one that cannot
     be read (another kernel, cgroup v1) is left out and the others are
-    still reported. note is the function that writes a line."""
+    still reported. note is the function that writes a line, ended what
+    notes the processes ended for want of memory, one of its own unless
+    it is shared."""
 
-    def __init__(self, note: Callable[..., None]) -> None:
+    def __init__(
+        self, note: Callable[..., None], ended: OutOfMemory | None = None
+    ) -> None:
         self._note = note
         # What the counters that only grow said at the last line, and when
         self._counted: dict[str, int] = {}
@@ -151,8 +179,8 @@ class CgroupHealth:
         # How near each limit the session was last found: 0, 1 (near) or
         # 2 (at it), see NEAR_LIMIT
         self._levels: dict[str, int] = {}
-        # How often a process was ended for want of memory, as last read
-        self._ended: int | None = None
+        # How often a process was ended for want of memory
+        self.ended = ended or OutOfMemory(note)
         # What came nearer a limit and is still to be said
         self._rose: list[str] = []
 
@@ -189,9 +217,7 @@ class CgroupHealth:
             ended = _keyed(f"{cgroup}/memory.events").get("oom_kill", 0)
         except OSError:
             return
-        if self._ended is not None and ended > self._ended:
-            self._note(oom=ended, gone=self._gone())
-        self._ended = ended
+        self.ended.counted(ended, self._gone)
 
     def _gone(self) -> list[list]:
         """The large processes that have gone since the previous look.

@@ -1024,7 +1024,11 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 
 Under [gVisor](sandbox.md#gvisor) there is no such sidecar: the launcher
 reads the memory and CPU use from the cgroup itself, with the time the
-session waited for memory, CPU or disk. While gVisor tells it what runs
+session waited for memory, CPU or disk. Running out of memory, or into
+the process limit, ends a gVisor session as a whole, and its cgroup goes
+a moment later: the launcher waits on the cgroup for the kernel's word
+of either and notes it at once, `OUT OF MEMORY` once for each process
+the kernel ended. While gVisor tells it what runs
 (see [Under gVisor](#under-gvisor)), `busiest` is there too, read by a
 Python reader the launcher runs inside the session with `docker exec`,
 each process named by what gVisor told of it. The session can end that

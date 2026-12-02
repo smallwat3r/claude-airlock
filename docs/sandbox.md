@@ -333,7 +333,8 @@ Each launch prints what differs from Docker's own runtime:
   needs the daemon on the same host, with cgroup version 2.
 - **A session that reaches its memory limit is ended as a whole.** The
   host's kernel sees a single program, gVisor itself, where under
-  Docker's own runtime it ends one process.
+  Docker's own runtime it ends one process. `--trace` says `OUT OF
+  MEMORY`.
 - **The process limit is an estimate.** The host counts gVisor's own
   threads: a few dozen, plus two to three for each process of the
   session, kept once a process has ended, so the count grows to what the
