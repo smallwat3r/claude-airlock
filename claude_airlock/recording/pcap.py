@@ -60,6 +60,14 @@ from .uploads import ELSEWHERE_PART, UPLOADS_PART, Uploads
 # the last packet of the first is new
 FIRST_PART = "tcp"
 LATEST_PART = "latest"
+# tcpdump stops after this many packets of a part, of at most SNAP_LENGTH
+# bytes each (see capture.py), which bounds what a session can make the
+# sidecar write. --trace says so when a capture ran into it. The limit is
+# each part's own, this one that of a part without one of its own (see
+# Part of capture.py), as the part of what is sent to the model's API is:
+# what comes back is told as answers no further than that part has all
+# there was, see Capture.known_until.
+PACKET_LIMIT = 100_000
 
 # What is spoken on the ports whose use is not in doubt, as spoken of
 # payloads.py tells it: a connection there that begins as something else
@@ -336,6 +344,14 @@ class Capture:
             out += (sent if found.sent is None else found.sent) or 0
             back += (received if found.received is None else found.received) or 0
         return out, back
+
+    def known_until(self, part: str) -> float:
+        """The time past which a part of the capture whose limit is
+        PACKET_LIMIT does not have all there was: that of its last
+        packet, once it stopped at that limit or could not be read to its
+        end, as far as it was read. Infinity while it has it all."""
+        stopped = self.part_packets.get(part, 0) >= PACKET_LIMIT or part in self.unread
+        return self.part_last.get(part, -math.inf) if stopped else math.inf
 
     def connection_at(self, key: Key, when: float) -> Connection | None:
         """The connection a packet of a time is of, by the session's
@@ -774,10 +790,12 @@ def _taken_by(capture: Capture, part: str) -> Callable[[Packet], None]:
         def answered(packet: Packet) -> None:
             # Of the connection it came in on, by when that was made: a
             # port is used again, and what went over the one before it
-            # is not what this is the answer to
+            # is not what this is the answer to. Read once the part of
+            # what was sent to the model is, as far as it goes
             found = capture.connection_at(packet.key, packet.when)
             since = found.when if found else -math.inf
-            capture.answers.add(packet, capture.uploads, since)
+            sent = capture.known_until(UPLOADS_PART)
+            capture.answers.add(packet, capture.uploads, since, sent)
             capture.received_too(packet)
 
         return answered

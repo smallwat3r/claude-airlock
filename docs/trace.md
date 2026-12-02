@@ -1278,6 +1278,11 @@ sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  answer
   makes it. Quiet for more than 10 seconds, it is over, and what comes
   after is `the rest of its answer`. Two requests sent over one
   connection at once have one answer.
+- Once `uploads` is `STOPPED at its packet limit`, or could not be read
+  to its end, nothing that comes back after its last packet is an answer:
+  the requests sent then are not in it, and what came back would read as
+  more of the answer to the last one it has. The header says how much
+  came back from when (`NOT TIED to an upload`).
 - `--json` has `answer`, with `bytes_in`, `seconds`, how long it
   `waited`, and when its upload began as `upload_at`.
 - Line mode and `--trace --follow` show an answer once another upload

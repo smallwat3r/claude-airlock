@@ -42,7 +42,7 @@ from claude_airlock.recording import (
 from claude_airlock.recording import capture as capture_module
 from claude_airlock.recording.pcap_file import PcapReader
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.report import api_events, digest, follow, tails, wire
+from claude_airlock.report import api_events, digest, follow, net_events, tails, wire
 from claude_airlock.report.layout import Layout, json_time
 from claude_airlock.report.links import Links
 from claude_airlock.report.net_events import capture_events
@@ -151,10 +151,12 @@ class WireTest(LauncherTest):
         sent_to_the_model: Frames | None,
         sent_elsewhere: Frames | None = None,
         came_back: Frames | None = None,
+        cut: bool = False,
     ) -> pcap.Capture:
         """What a capture of those packets says, with the part of what
         was sent to the model, that of what was sent anywhere else and
-        that of what the model sent back, unless there is none."""
+        that of what the model sent back, unless there is none. With cut,
+        the first of those without the end of its last packet."""
         directory = Path(self.cleanup.enter_context(tempfile.TemporaryDirectory()))
         file = directory / "c.pcap"
         file.write_bytes(pcap_file(main, asked=False))
@@ -166,7 +168,9 @@ class WireTest(LauncherTest):
         for name, frames in parts:
             if frames is not None:
                 part = directory / f"c.pcap.{name}"
-                part.write_bytes(pcap_file(frames, asked=False))
+                written = pcap_file(frames, asked=False)
+                part.write_bytes(written[:-5] if cut else written)
+                cut = False
         return capture_module.read_parts(file)
 
     def test_what_is_sent_without_a_pause_is_one_upload(self):
@@ -903,6 +907,48 @@ class WireTest(LauncherTest):
         (upload,) = capture.uploads.all
         sent_then = wire.upload_event(capture, upload, True, links=links)
         assert [sent_then.link, began.link, went_on.link] == ["n1.1"] * 3
+
+    def test_what_comes_back_once_the_uploads_stopped_is_the_answer_to_none(self):
+        now = self.now
+        # The limit the reader takes that part to stop at is its own
+        (part,) = (p for p in capture_module.PARTS if p.name == uploads.UPLOADS_PART)
+        assert part.most == pcap.PACKET_LIMIT
+        # Two requests, then the part of what is sent to the model stops:
+        # what is sent after the second is not in it
+        frames = [*sent(now, 80_000, 1), *sent(now + 5, 80_000, 80_001)]
+        replies = [
+            *came(now + 1, 2_000, 1),
+            *came(now + 30, 3_000, 2_001),
+            *came(now + 60, 4_000, 5_001),
+        ]
+        whole = self.captured(opened(now - 30), frames, None, replies)
+        assert [answer.rest for answer in whole.answers.all] == [False, False, True]
+        assert whole.answers.untied == 0
+        limit = len(frames)
+        with (
+            mock.patch.object(pcap, "PACKET_LIMIT", limit),
+            mock.patch.object(capture_module, "PACKET_LIMIT", limit),
+        ):
+            stopped = self.captured(opened(now - 30), frames, None, replies)
+            assert capture_module.parts_cut_short(stopped) == [uploads.UPLOADS_PART]
+        # Not as cut short, of a part that could not be read to its end
+        cut = self.captured(opened(now - 30), frames, None, replies, cut=True)
+        assert uploads.UPLOADS_PART in cut.unread
+        for capture in (stopped, cut):
+            # What came back before its last packet is the answer it was,
+            # what came after is the answer to none that is known
+            (first,) = capture.answers.all
+            assert (first.received, first.rest) == (2_000, False)
+            assert first.upload is capture.uploads.all[0]
+            assert capture.answers.untied == 7_000
+            assert capture.answers.untied_since == now + 30
+            # And the trace says so of the capture
+            (said,) = [
+                line
+                for line in net_events.capture_incomplete(capture)
+                if line.startswith("NOT TIED")
+            ]
+            assert "what came back from" in said
 
     def test_only_what_comes_in_is_an_answer(self):
         now = self.now

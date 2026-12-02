@@ -544,7 +544,9 @@ def capture_incomplete(capture: Capture) -> list[str]:
     when, the span neither part of what starts and ends connections kept
     (see Capture.gap), and the parts that were not read to their end. Of
     the TCP part what came later of the hellos and requests of plain HTTP
-    alone is missing, the latest of the rest is kept as a ring."""
+    alone is missing, the latest of the rest is kept as a ring. And what
+    the model's API sent back once the part of what was sent to it
+    stopped, which is the answer to no upload known (see Answers.add)."""
     lines = []
     cut = parts_cut_short(capture)
     stopped = [
@@ -567,6 +569,14 @@ def capture_incomplete(capture: Capture) -> list[str]:
     if capture.gap:
         since, until = map(datetime.fromtimestamp, capture.gap)
         lines.append(GAP.format("its capture", since, until))
+    untied = capture.answers.untied
+    if untied:
+        at = datetime.fromtimestamp(capture.answers.untied_since)
+        lines.append(
+            f"NOT TIED to an upload: what came back from {at:%H:%M:%S} on,"
+            f" {size(untied)}, the part of what was sent to the model's API"
+            " having stopped before it"
+        )
     return lines + unread_parts(capture)
 
 

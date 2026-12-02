@@ -16,7 +16,10 @@ that was just made it is the other end's side of the handshake, which
 the first request is sent right after. Two requests sent over one
 connection at the same time have their answers come back together:
 nothing on the wire tells them apart, they are one answer, to the later
-of the two.
+of the two. Once the part of what was sent stopped at its packet limit,
+what comes in after its last packet is the answer to no upload that is
+known, the requests sent then are not in it: that is counted apart, and
+never told as the rest of an answer to an upload before.
 
 From the second, how far a connection that brings in a lot has got is
 known while it is still open, to within the 16 MB: a download shows
@@ -27,6 +30,7 @@ comes back to it all comes from the proxy."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from .packets import Key, Packet
@@ -81,18 +85,34 @@ class Answers:
     """The answers of one capture, in the order they began."""
 
     all: list[Answer] = field(default_factory=list)
+    # What came back past the time what the session sent is known to (see
+    # add): how much, and from when, infinity for none. It is the answer
+    # to no upload that is known.
+    untied: int = 0
+    untied_since: float = math.inf
     # The one each connection got last, and how far what came in on it
     # has got
     _last: dict[Key, Answer] = field(default_factory=dict, repr=False)
     _reached: Reached = field(default_factory=Reached, repr=False)
 
-    def add(self, packet: Packet, uploads: Uploads, since: float) -> None:
+    def add(
+        self,
+        packet: Packet,
+        uploads: Uploads,
+        since: float,
+        known_until: float = math.inf,
+    ) -> None:
         """Take in a packet that came back to a session and carries
         something, given what the session sent and when the connection
         it came in on was made: it is of the answer to the last request
         sent on that connection by then. Nothing of what comes in before
         a request was sent whole: the handshake of the connection, and
-        what the other end says while it is still being sent to."""
+        what the other end says while it is still being sent to. Nor of
+        what comes in after known_until, past which what the session sent
+        is not all known (its part stopped at its limit): a request sent
+        then would be missing, and its answer told as more of the one
+        before it. That is counted as untied, and the answer that was
+        coming in then ends there."""
         if packet.sent or not packet.length:
             return
         key = packet.key
@@ -101,6 +121,10 @@ class Answers:
             return
         if another:
             self._last.pop(key, None)
+        if packet.when > known_until:
+            self.untied += ahead
+            self.untied_since = min(self.untied_since, packet.when)
+            return
         upload = uploads.asked_by(key, packet.when, since)
         if upload is None or packet.when <= upload.ended:
             return

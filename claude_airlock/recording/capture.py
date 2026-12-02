@@ -60,7 +60,7 @@ from ..settings import Host, Settings
 from .answers import ANSWERS_PART, DOWNLOADS_PART
 from .model_api import MODEL_API
 from .payloads import HTTP_METHODS, TLS_CLIENT_HELLO, TLS_HANDSHAKE, TLS_MAJOR
-from .pcap import FIRST_PART, LATEST_PART, Capture, read_capture
+from .pcap import FIRST_PART, LATEST_PART, PACKET_LIMIT, Capture, read_capture
 from .pcap_file import ring_joined
 from .procwatch import RESOLVER
 from .records import TracedSession
@@ -70,10 +70,8 @@ from .uploads import ELSEWHERE_PART, UPLOADS_PART
 CAPTURE_SUFFIX = "capture"
 CAPTURE_LABEL = "claude-airlock.capture"
 CAPTURE_FILE = "/capture.pcap"
-# tcpdump stops after this many packets, of at most SNAP_LENGTH bytes each,
-# which bounds what a session can make the sidecar write. --trace says so
-# when a capture ran into it. The limit is each part's own.
-PACKET_LIMIT = 100_000
+# Of at most so many bytes each are the packets tcpdump takes, PACKET_LIMIT
+# of them in a part unless it has a limit of its own
 SNAP_LENGTH = 1024
 # The part kept as a ring has no limit of packets: its tcpdump writes a
 # file of so many million bytes, then the next, and the first again once
