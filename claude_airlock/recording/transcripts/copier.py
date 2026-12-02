@@ -56,6 +56,7 @@ from .copies import (
     OF_A_COPY,
     Beyond,
     Unseen,
+    copied_at,
     copy_path,
     length,
     plain_entry,
@@ -273,6 +274,11 @@ class Copier:
         there = listed_transcripts(host, subagents=True, give_back=True).transcripts
         # How long each transcript was when the session started
         self._lengths = {path: length(path) for path in there}
+        # Of those, the order they are looked at in when not followed, see
+        # _in_turn: those a launcher added to the copy of last first, by
+        # its own clock, a resumed session adds to one of those as a rule
+        recent = sorted(there, key=lambda path: copied_at(host, path), reverse=True)
+        self._turn_of = {path: at for at, path in enumerate(recent)}
         # Those an earlier launcher had no room to copy all of, left as
         # they are until they change length: taken up again for being
         # behind, what one session left would use up the room of every
@@ -442,7 +448,7 @@ class Copier:
         self._looked = {}
         if not self.unfollowed and (whole or time.monotonic() >= self._list_at):
             started = time.monotonic()
-            self._list()
+            self._list(whole)
             took = time.monotonic() - started
             # One that is quick at every look
             slow = took * LISTING_SHARE > LOOK_EVERY
@@ -567,7 +573,7 @@ class Copier:
             if not any(name == own or worktree_of(name, own) for own in owned)
         )
 
-    def _list(self) -> None:
+    def _list(self, whole: bool = False) -> None:
         """List the transcripts that are there, follow each that is
         followed where it is now, and take in those that were written to,
         see _take_in. One followed that is not listed is not seen, by why
@@ -603,7 +609,8 @@ class Copier:
             if transcript in kept
         }
         self._take_in(
-            [paths[0] for key, paths in places.items() if key not in self._followed]
+            [paths[0] for key, paths in places.items() if key not in self._followed],
+            whole,
         )
 
     def _where(self, key: tuple[str, ...], followed: Path, here: list[Path]) -> Path:
@@ -626,7 +633,7 @@ class Copier:
                     return path
         return followed
 
-    def _take_in(self, transcripts: list[Path]) -> None:
+    def _take_in(self, transcripts: list[Path], whole: bool = False) -> None:
         """Follow those of the transcripts there that were written to, see
         written_to, as long as fewer than MOST_FOLLOWED are. Of those that
         are not followed yet, no more are looked at than MOST_CHECKED:
@@ -638,8 +645,14 @@ class Copier:
         which is then said (see unfollowed): nothing more is listed then,
         see look."""
         new = [path for path in transcripts if path not in self._lengths][:MOST_CHECKED]
-        old = [path for path in transcripts if path in self._lengths]
-        for transcript in filter(self.written_to, [*new, *self._in_turn(old, new)]):
+        old = sorted(
+            (path for path in transcripts if path in self._lengths),
+            key=self._turn_of.__getitem__,
+        )
+        # All of them at the last look, which sees no more: one written
+        # to in its turn after it would not be copied at all
+        later = old if whole else self._in_turn(old, new)
+        for transcript in filter(self.written_to, [*new, *later]):
             if len(self._followed) >= MOST_FOLLOWED:
                 self.unfollowed = True
                 return

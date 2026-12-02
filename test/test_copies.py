@@ -910,6 +910,27 @@ class RecorderTest(LauncherTest):
         # The third or the fourth, in the second look
         assert looks == 2
 
+    def test_the_one_copied_last_is_looked_at_first_and_all_at_the_end(self):
+        older = [self.decoy(f"d{number}", 10) for number in range(6)]
+        for number, path in enumerate(older):
+            copier_module.catch_up(path, self.host_copy(path))
+            then = time.time() - 3600 + number
+            os.utime(self.host_copy(path), (then, then))
+        # A session resumed in the one a launcher added to the copy of
+        # last, wherever the directory lists it
+        resumed, other = older[-1], older[0]
+        with unittest.mock.patch.object(copier_module, "MOST_CHECKED", 2):
+            copier = Copier(self.host, time.time() + 60)
+            with open(resumed, "ab") as adding:
+                adding.write(b"x")
+            copier.look()
+            assert self.host_copy(resumed).read_bytes() == resumed.read_bytes()
+            # And one past the turns of the looks, at the last
+            with open(other, "ab") as adding:
+                adding.write(b"y")
+            copier.look(whole=True)
+        assert self.host_copy(other).read_bytes() == other.read_bytes()
+
     def test_one_resumed_once_as_many_are_followed_as_can_be_is_said(self):
         older = [self.decoy(f"o{number}", 10) for number in range(4)]
         with (
