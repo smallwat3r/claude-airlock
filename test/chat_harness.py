@@ -9,7 +9,6 @@ import io
 import re
 import subprocess
 import sys
-import time
 from typing import Any
 
 import pytest
@@ -476,12 +475,13 @@ class LineModeTest(LauncherTest):
                 place = terminal.read_until(wanted, place)
                 bunches = (typed,) if isinstance(typed, str) else typed
                 # Not before the chat reads again, nor sooner than a
-                # question that came or went is seen to have
+                # question that came or went is seen to have. Reading
+                # meanwhile, as a terminal does, see read_for
                 reads = asking.TOO_SOON if term == "dumb" else asking.SEEN_TOO_SOON
-                time.sleep(0.2 + reads * isinstance(bunches[0], Paused))
+                terminal.read_for(0.2 + reads * isinstance(bunches[0], Paused))
                 for i, bunch in enumerate(bunches):
                     if i:
-                        time.sleep(BUNCH_GAP)
+                        terminal.read_for(BUNCH_GAP)
                     terminal.type(bunch)
             terminal.read_to_the_end()
             return terminal.text

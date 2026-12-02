@@ -556,12 +556,24 @@ class Terminal:
         while self._read():
             pass
 
-    def _read(self) -> bool:
+    def read_for(self, seconds: float) -> None:
+        """Read what comes for so long, as a terminal does while its user
+        waits to type: a command that writes is never held in a write
+        for want of a reader when a key comes. A terminal of Linux holds
+        some 12 kB unread, and a Ctrl-C typed then has the kernel drop
+        what is on its way and wake no writer, which then waits for
+        good. Not past the patience, nor once the command has left."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            if not self._read(left):
+                return
+
+    def _read(self, within: float = 0.2) -> bool:
         """Read what is there within a moment. Not when the command has
         left or the patience is over."""
         if time.monotonic() > self._deadline:
             return False
-        if select.select([self._terminal], [], [], 0.2)[0]:
+        if select.select([self._terminal], [], [], within)[0]:
             # A terminal its command has left fails the read on Linux
             # and reads as empty on macOS
             try:
