@@ -106,6 +106,16 @@ class ImageTest(LauncherTest):
         pruned = self.launch("--prune")
         assert f"0 images removed, kept as current: {current}" in pruned.stdout
 
+    def test_a_rebuild_says_nothing_of_an_image_the_daemon_kept_nothing_of(self):
+        # Some keep no image a build moved the tag off
+        self.launch("--rebuild")
+        current = self.built_tag()
+        replaced = self.image_id(current)
+        result = self.launch("--rebuild", FAKE_BUILD_DROPS="1")
+        assert result.status == 0, result.stderr
+        assert ["rmi", replaced] in result.calls
+        assert replaced[7:19] not in result.stderr
+
     def test_a_rebuild_keeps_the_image_it_replaces_where_a_container_uses_it(self):
         current = self.launch().image
         used = self.image_id(current)

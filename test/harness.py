@@ -220,6 +220,9 @@ if args[0] in ("images", "rmi"):
             tag = next(arg[6:] for arg in call if arg.startswith("--tag="))
             for image in images:
                 image["tags"] = [kept for kept in image["tags"] if kept != tag]
+            # A daemon that keeps nothing of an image the tag moved off
+            if "FAKE_BUILD_DROPS" in os.environ:
+                images[:] = [image for image in images if image["tags"]]
             labels = [arg[8:] for arg in call if arg.startswith("--label=")]
             images.append({{
                 "id": "sha256:" + ("%012x" % number) * 5 + "0000",

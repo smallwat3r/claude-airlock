@@ -31,6 +31,8 @@ IMAGE_NAME = "claude-airlock"
 IMAGE_LABEL = "claude-airlock.image"
 # How docker images names an image that has no tag
 UNTAGGED = "<none>:<none>"
+# What docker says of an image it does not have
+NO_SUCH_IMAGE = "No such image"
 # What the launcher lists of an image, its whole id and its reference
 LISTED = "--format={{.ID}}\t{{.Repository}}:{{.Tag}}"
 # The lines of a part that the launcher reads. One of the first kind is a
@@ -399,7 +401,8 @@ def rebuild_image(image: Image, host: Host) -> int:
 
 def remove_replaced(tag: str, before: str | None) -> None:
     """Remove the image tag named before a rebuild moved it, before its
-    id, and say so, or why it is kept."""
+    id, and say so, or why it is kept. Nothing of one docker no longer
+    has."""
     after = id_of(tag)
     if before is not None and after == before:
         return
@@ -415,7 +418,9 @@ def remove_replaced(tag: str, before: str | None) -> None:
     reason = _removed(before)
     if reason is None:
         print(f"Removed {_short(before)}, the image {tag} was before", file=sys.stderr)
-    else:
+    elif NO_SUCH_IMAGE not in reason:
+        # Not of one that is gone: a daemon can keep nothing of an image a
+        # build moved the tag off
         print(
             f"Kept {_short(before)}, the image {tag} was before: {reason}."
             " claude-airlock --prune removes it once no container uses it",
