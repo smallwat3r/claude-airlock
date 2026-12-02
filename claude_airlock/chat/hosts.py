@@ -11,9 +11,11 @@ tool, and the session chooses when a host is asked about and what stands
 above the question, claude asking in words as a turn ends whether it
 should go on. A host is let through by the letter a alone (LET_THROUGH),
 and a y refuses it as anything else does. The host and port are on the
-rows above the question, whose prompt names nothing the session chose,
-and a line that could have been typed before the question came is not
-its answer, where typing is not seen too (see Asker.ask).
+rows above the question and in its prompt: what the session writes while
+it waits can push those rows out of sight, or end with rows that read as
+the same question about another host. A line that could have been typed
+before the question came is not its answer, where typing is not seen
+too (see Asker.ask).
 
 An answer holds for that host at that port until the session ends, so
 what is tried again is not asked about again, and another port of the
@@ -52,8 +54,11 @@ ANSWERED_BY = (
     f"{LET_THROUGH} lets it through until the session ends, anything else"
     " refuses it, y too"
 )
-# The question, a fixed text: the host is on the rows above it
-QUESTION = f"let the session reach that host? [{LET_THROUGH}/N] "
+# The question, with the host and port it is about (see question): a
+# name the filter asks about is of letters, digits, dots and dashes, a
+# port of digits (see HOST_PATTERN of sandbox/net/asked_hosts.py), so
+# nothing in it reads as more than the name it is
+QUESTION = f"let the session reach {{reached}}? [{LET_THROUGH}/N] "
 # What is said with a host refused by a yes, which was the answer once
 NOT_BY_YES = f", {LET_THROUGH} lets a host through and y does not"
 # The command that lists the answers, the word that takes one back, and
@@ -71,6 +76,11 @@ def reached(asked: Destination) -> str:
     port, so that they know what a yes opens."""
     use = PORT_USES.get(asked.port)
     return f"{asked.host} on port {asked.port}" + (f" ({use})" if use else "")
+
+
+def question(asked: Destination) -> str:
+    """The question about a host at a port, see QUESTION."""
+    return QUESTION.format(reached=reached(asked))
 
 
 class Hosts(Protocol):
@@ -148,7 +158,7 @@ class HostQuestions:
         try:
             page.put_about(LABEL, WAITS, page.said([shown]))
             page.note(LABEL, ANSWERED_BY)
-            typed = self._asker.ask(QUESTION, ASKED_STYLE, typed_since=True)
+            typed = self._asker.ask(question(host), ASKED_STYLE, typed_since=True)
             allowed = let_through(typed)
             self._hosts.answer(host, allowed)
             if allowed is None:

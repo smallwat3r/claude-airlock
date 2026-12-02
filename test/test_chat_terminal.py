@@ -28,6 +28,7 @@ from harness import ROOT, Terminal
 from claude_airlock.chat import asking, console, hosts, pipe, plain
 from claude_airlock.chat import screen as screens
 from claude_airlock.chat.page import HEADER_INDENT
+from claude_airlock.sandbox.net.asked_hosts import Destination
 
 # Where a header line goes on in the row under it, see unwrapped
 NEW_ROW_OF_HEADER = "\n" + HEADER_INDENT
@@ -38,6 +39,10 @@ def unwrapped(said: str) -> str:
     terminal one longer than a row goes on in the rows under it, as far
     in as its text, cut where a space was."""
     return said.replace(NEW_ROW_OF_HEADER, " ")
+
+
+# The question about the host the tests' proxy asks about
+ASKED_ABOUT = hosts.question(Destination("example.com", 443))
 
 
 class TerminalTest(LineModeTest):
@@ -410,7 +415,7 @@ class TerminalTest(LineModeTest):
     def test_a_host_the_filter_does_not_allow_goes_through_with_a_alone(self):
         said = self.at_a_terminal(
             ("> ", "reach\r"),
-            (hosts.QUESTION, Paused("a\r")),
+            (ASKED_ABOUT, Paused("a\r")),
             ("was let through", "\x04"),
             **self.asking(),
         )
@@ -430,7 +435,7 @@ class TerminalTest(LineModeTest):
     def test_a_host_the_filter_does_not_allow_is_refused_by_a_yes(self):
         said = self.at_a_terminal(
             ("> ", "reach\r"),
-            (hosts.QUESTION, Paused("yes\r")),
+            (ASKED_ABOUT, Paused("yes\r")),
             ("was refused", "\x04"),
             **self.asking(),
         )
@@ -445,14 +450,14 @@ class TerminalTest(LineModeTest):
         said = self.at_a_terminal(
             ("> ", "reach\n"),
             (asking.ENTER_FIRST, Paused("a\n")),
-            (hosts.QUESTION, Paused("a\n")),
+            (ASKED_ABOUT, Paused("a\n")),
             ("was let through", "\x04"),
             term="dumb",
             **self.asking(),
         )
         said = unwrapped(said)
         assert asking.UNSEEN in said
-        assert said.index(asking.NOT_SINCE) < said.index(hosts.QUESTION)
+        assert said.index(asking.NOT_SINCE) < said.index(ASKED_ABOUT)
         assert (
             "# net         allowed example.com on port 443 (https) until the session ends"
             in said
@@ -496,7 +501,7 @@ class TerminalTest(LineModeTest):
         self.reaching()
         said = self.at_a_terminal(
             ("> ", "!sh reach.sh\r"),
-            (hosts.QUESTION, Paused("a\r")),
+            (ASKED_ABOUT, Paused("a\r")),
             ("was let through", "\x04"),
             **self.asking(),
         )
@@ -509,7 +514,7 @@ class TerminalTest(LineModeTest):
 
     def test_ctrl_c_at_a_host_that_is_asked_about_refuses_the_request(self):
         self.reaching()
-        question = hosts.QUESTION
+        question = ASKED_ABOUT
         said = self.at_a_terminal(
             # Asked for by what the command left running: no turn runs,
             # and no command of the user's

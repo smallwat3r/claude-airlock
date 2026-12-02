@@ -352,7 +352,7 @@ at the port of the request:
 # net         a request waits for a host the egress filter does not allow:
 | example.org on port 443 (https)
 # net         a lets it through until the session ends, anything else refuses it, y too
-let the session reach that host? [a/N]
+let the session reach example.org on port 443 (https)? [a/N]
 ```
 
 `a` alone lets it through, anything else refuses it, `y` too: `y` is

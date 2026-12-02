@@ -835,10 +835,13 @@ class HostQuestionsTest:
                 questions._ask(com)
             assert hosts.answers == [(com, allowed)]
             # The host is on the rows above the question, as the session's
-            # word, and its prompt names none of it. A line that could have
-            # been typed before the question is no answer to it
+            # word, and in its prompt: rows the session writes meanwhile can
+            # push those out of sight. A line that could have been typed
+            # before the question is no answer to it
             asker.ask.assert_called_once_with(
-                asking_hosts.QUESTION, asking.ASKED_STYLE, typed_since=True
+                "let the session reach example.com on port 443 (https)? [a/N] ",
+                asking.ASKED_STYLE,
+                typed_since=True,
             )
             assert lines[:3] == [
                 f"# net         {asking_hosts.WAITS}",
@@ -851,8 +854,6 @@ class HostQuestionsTest:
             assert (asking_hosts.NOT_BY_YES in lines[-1]) == by_yes
             taken_back = "/hosts forget example.com:443 takes it back"
             assert lines[-1].endswith(taken_back) == (allowed is False)
-        assert "example" not in asking_hosts.QUESTION
-        assert asking_hosts.QUESTION.endswith("? [a/N] ")
 
 
 def comes(
