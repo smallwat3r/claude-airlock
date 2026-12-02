@@ -651,6 +651,22 @@ def read_plain(path: str | Path, most: int, *, links: bool = False) -> bytes | N
     return NotRead.TOO_LARGE if len(content) > most else content
 
 
+def keep_latest(directory: Path, pattern: str, kept: int) -> None:
+    """Let go of the oldest files of a directory once there are more than
+    kept. Launchers of other sessions do the same, a file that has gone
+    in the meantime is passed over."""
+
+    def written(file: Path) -> float:
+        try:
+            return file.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    files = sorted(directory.glob(pattern), key=written)
+    for old in files[: max(len(files) - kept, 0)]:
+        old.unlink(missing_ok=True)
+
+
 def file_id(about: os.stat_result) -> tuple[int, int]:
     """Which file it is, whatever its name and however it changed: its
     device and its inode."""

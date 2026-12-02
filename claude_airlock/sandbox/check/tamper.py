@@ -30,6 +30,7 @@ from .build_files import build_fingerprint
 from .fingerprint import agent_memory_dirs, host_exec_fingerprint, project_names
 from .git_config import home_git_configs
 from .tampered import (
+    LIST_SUFFIX,
     Whose,
     not_all_looked_at,
     planted_projects,
@@ -212,15 +213,16 @@ class HostCheck:
             ended_before=tuple(dict.fromkeys(named[False])),
         )
 
-    def report(self, unchecked: str = "") -> None:
+    def report(self, unchecked: str = "", listed_in: str = "") -> None:
         """Compare with how the files are now and say what changed, the
         fingerprints of now within one budget of work, as they were as
         the session started, see check_budget. And say where a look of
         either time did not get to all it watches by the deadline of the
         check, see report_not_all_made. unchecked is the name of an
         earlier session that ended without this check, when the report
-        is the late one for it."""
-        of = Whose(unchecked, self.next_to, self.ended_before)
+        is the late one for it. A list not named path by path is written
+        whole to the file listed_in, see Whose."""
+        of = Whose(unchecked, self.next_to, self.ended_before, listed_in)
         work = check_budget()
         after = host_exec_fingerprint(
             self.watched,
@@ -302,9 +304,11 @@ class PendingCheck:
     after the container, and holds the name too: one set aside is named
     otherwise, see _set_aside."""
 
-    def __init__(self, file: Path, check: HostCheck) -> None:
+    def __init__(self, file: Path, check: HostCheck, lists: str = "") -> None:
         self._file = file
         self._check = check
+        # Where a list of its report goes whole, see _run_kept
+        self._lists = lists
 
     @classmethod
     def begin(cls, host: Host, session: str, watched: list[str]) -> PendingCheck:
@@ -319,7 +323,8 @@ class PendingCheck:
         sandboxed sessions (see _report_memory). Fatal when the check
         cannot be taken: no session is started without one."""
         directory = Path(host.state.pending_checks_dir)
-        earlier = report_unchecked_sessions(directory)
+        lists = host.state.checks_dir
+        earlier = report_unchecked_sessions(directory, lists)
         shared_config = os.path.join(host.state.sandbox_claude_dir, CONFIG)
         shared_memory = os.path.join(host.state.sandbox_claude_dir, SHARED_AGENT_MEMORY)
         taken = time.time()
@@ -347,7 +352,7 @@ class PendingCheck:
         launcher = Launcher.current().as_fields()
         pending = {**launcher, "session": session, "taken": taken, **check.as_fields()}
         write_whole(str(file), json.dumps(pending))
-        return cls(file, check)
+        return cls(file, check, lists)
 
     def drop(self) -> None:
         """For a session that did not start: there is nothing of it to
@@ -356,7 +361,7 @@ class PendingCheck:
 
     def run(self) -> None:
         """Run the check of the session, now over, see _run_kept."""
-        _run_kept(self._check, self._file)
+        _run_kept(self._check, self._file, lists=self._lists)
 
 
 def _set_aside(file: Path) -> None:
@@ -376,18 +381,25 @@ def _run_kept(
     file: Path,
     unchecked: str = "",
     read_as: tuple[int, int] | None = None,
+    lists: str = "",
 ) -> bool:
     """Run the check kept in a file, of the session over now or of one
-    that ended without it (unchecked), and remove the file once it has
-    run: of a check read from it, only while it is the file it was read
+    that ended without it (unchecked), with a list of its report not
+    named path by path written whole to a file of the directory lists,
+    by the session's name and when, and remove the file of the check
+    once it has run: of a check read from it, only while it is the file it was read
     from (read_as, see file_id), another launcher that ran it as well
     may have removed it, and a new session of that name have its own
     there. Whatever a session left that the check does not get through
     is said, and the file kept for the next launch to try again. Passed
     on, it would end this launch and every one after it, of any project,
     and a session could have meant it to. Whether it ran."""
+    session = unchecked or file.stem
+    listed_in = (
+        os.path.join(lists, f"{session}-{time.time_ns()}{LIST_SUFFIX}") if lists else ""
+    )
     try:
-        check.report(unchecked)
+        check.report(unchecked, listed_in)
     except UserLeft:
         # Said to nobody, it is kept for the next launch to say
         return False
@@ -445,11 +457,11 @@ def _pending_in(file: Path) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
     return launcher, earlier, file_id(about)
 
 
-def report_unchecked_sessions(directory: Path) -> list[Earlier]:
-    """Run the check for every session that ended without it. Returns the
-    checks still pending, the oldest first: of a session still going,
-    left alone, and of one that could not be run now, kept for a later
-    launch."""
+def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]:
+    """Run the check for every session that ended without it, see
+    _run_kept for lists. Returns the checks still pending, the oldest
+    first: of a session still going, left alone, and of one that could
+    not be run now, kept for a later launch."""
     pending: list[Earlier] = []
     for file in sorted(directory.glob("*.json")):
         found = _pending_in(file)
@@ -470,6 +482,6 @@ def report_unchecked_sessions(directory: Path) -> list[Earlier]:
             f" the next launch, and removing {file} drops it: what changed there"
             " is then yours to review (git status).",
         )
-        if not _run_kept(check, file, session, read_as):
+        if not _run_kept(check, file, session, read_as, lists):
             pending.append(earlier._replace(going=False))
     return sorted(pending, key=lambda one: one.taken)

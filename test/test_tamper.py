@@ -101,10 +101,18 @@ class TamperingTest(LauncherTest):
             r' printf "[core]\n\tfsmonitor = evil\n" >> .git/config'
         )
         said = result.stderr.partition(self.REPORT)[2].partition("\nReview them")[0]
-        assert said.splitlines()[1:] == [
+        *named, whole = said.splitlines()[1:]
+        assert named == [
             f"  {self.project}/.git/config",
             f"  {self.project}/.claude/commands/ (300 new files)",
         ]
+        # The whole list is kept, under the heading of the report
+        kept = Path(whole.removeprefix("  all of them are in "))
+        assert kept.parent == self.state / "checks"
+        listed = kept.read_text().splitlines()
+        assert self.REPORT in listed[0]
+        assert f"  {self.project}/.claude/commands/n300.md" in listed
+        assert len(listed) == 1 + 301 + 1
 
     def test_a_branch_pushed_to_an_address_of_the_sessions_is_reported(self):
         config = self.project / ".git" / "config"
@@ -1746,6 +1754,44 @@ class NamedInOrderTest:
             *(f"  {path}" for path in new[:most]),
             "  and 4 more new files",
         ]
+
+    def test_files_one_to_a_directory_are_said_by_where_they_all_are(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # As skills are laid out, to have a hook pass for one more of them
+        skills = [f"/p/.claude/skills/s{n:02}/SKILL.md" for n in range(25)]
+        tampered.report_tampering(
+            {"/p/.git/hooks/pre-commit": "1", **dict.fromkeys(skills, "1")},
+            {"/p/.git/hooks/pre-commit": "2", **dict.fromkeys(skills, "2")},
+        )
+        assert self.said(capsys) == [
+            "  /p/.claude/skills/ (25 files)",
+            "  /p/.git/hooks/pre-commit",
+        ]
+
+    def test_a_list_not_named_path_by_path_is_kept_whole(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ):
+        # Never all of them under one directory, which would name none:
+        # they are cut, and the whole list kept
+        siblings = [f"/p/e{n:02}/Makefile" for n in range(25)]
+        listed_in = tmp_path / "checks" / "claude-p-1.txt"
+        of = tampered.Whose(listed_in=str(listed_in))
+        tampered.report_build_changes({}, dict.fromkeys(siblings, "1"), of)
+        said = self.said(capsys)
+        assert said == [
+            *(f"  {path}" for path in siblings[: tampered.MOST_NAMED]),
+            "  and 5 more new files",
+            f"  all of them are in {listed_in}",
+        ]
+        written = listed_in.read_text().splitlines()
+        assert written[1:-1] == [f"  {path}" for path in siblings]
+        assert (listed_in.parent.stat().st_mode & 0o777) == 0o700
+        # Not where each is named
+        listed_in.unlink()
+        tampered.report_build_changes({}, dict.fromkeys(siblings[:3], "1"), of)
+        assert not any("all of them" in line for line in self.said(capsys))
+        assert not listed_in.exists()
 
     def test_files_many_to_a_directory_are_said_by_it_and_the_rest_by_name(
         self, capsys: pytest.CaptureFixture[str]

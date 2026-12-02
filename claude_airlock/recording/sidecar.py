@@ -26,7 +26,7 @@ from ..docker import (
     docker_answer,
     docker_ok,
 )
-from ..files import json_object, private_dir, write_whole
+from ..files import json_object, keep_latest, private_dir, write_whole
 from ..launcher import Launcher, session_alive
 from ..notice import warn
 from ..settings import Host
@@ -474,19 +474,3 @@ class Sidecar:
         when the directory cannot be made."""
         directory = private_dir(self.directory(host))
         return Path(directory, f"{self.name}-{int(self.start)}{LEFT}")
-
-
-def keep_latest(directory: Path, pattern: str, kept: int) -> None:
-    """Let go of the oldest files of a directory once there are more than
-    kept. Launchers of other sessions do the same, a file that has gone
-    in the meantime is passed over."""
-
-    def written(file: Path) -> float:
-        try:
-            return file.stat().st_mtime
-        except OSError:
-            return 0.0
-
-    files = sorted(directory.glob(pattern), key=written)
-    for old in files[: max(len(files) - kept, 0)]:
-        old.unlink(missing_ok=True)

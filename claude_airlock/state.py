@@ -611,6 +611,11 @@ class State:
         return os.path.join(self.top, "pending-checks")
 
     @property
+    def checks_dir(self) -> str:
+        # The whole of what a check named in part, see tampered.py
+        return os.path.join(self.top, "checks")
+
+    @property
     def names_dir(self) -> str:
         # The names the running launchers have claimed for their sessions,
         # see container_name in session.py

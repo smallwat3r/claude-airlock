@@ -7,8 +7,11 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
+from ...events import flat
+from ...files import keep_latest, private_dir
 from ...notice import warn
 from ...paths import is_within
 from ...settings import CHECKOUT_DIR, NAME
@@ -36,6 +39,15 @@ from .shared_config import (
 # a count does. Each part of a list has as many (see _named), so that
 # what a session can make any number of does not push out the rest.
 MOST_NAMED = 20
+# How many times files are gathered under the directory above theirs, at
+# the most, for a part of a list to fit in its lines, see _gathered
+MOST_FOLDS = 4 * MOST_NAMED
+# What a list that is not named path by path is written to whole, as many
+# of those files kept: no list of a bounded length holds against a session
+# that can make any number of directories, for a file to be lost among
+# them. See Whose.listed_in.
+LIST_SUFFIX = ".txt"
+KEPT_LISTS = 100
 
 
 @dataclass(frozen=True)
@@ -45,11 +57,14 @@ class Whose:
     the other sessions whose start its check goes back to for what both
     watch, see HostCheck.since of tamper.py: those that ran next to it
     (next_to), and those that ended before it without a check that could
-    be run (ended_before). What changed since may be of their doing."""
+    be run (ended_before). What changed since may be of their doing.
+    And the file a list of its report is written to whole where it is
+    not named path by path (listed_in), none for nowhere, see _whole."""
 
     unchecked: str = ""
     next_to: tuple[str, ...] = ()
     ended_before: tuple[str, ...] = ()
+    listed_in: str = ""
 
     @property
     def others(self) -> str:
@@ -127,6 +142,43 @@ class _Entry(NamedTuple):
     files: int = 1
 
 
+def _parent(directory: str) -> str:
+    """The directory above one, as _gathered names them, with a slash."""
+    return os.path.dirname(directory.rstrip(os.sep)) + os.sep
+
+
+def _gathered(paths: list[str], room: int) -> dict[str, list[str]]:
+    """The paths of a part of a list by the directory each is said under,
+    see _entries: the one it is in, where those fit in room lines. Where
+    they do not, the directories of the largest family under one
+    directory are gathered under it, and again, no more than MOST_FOLDS
+    times: files one to a directory, as skills are laid out, are then
+    said by where they all are, and the one that matters elsewhere is
+    still named by its path. Never all of them under one, which would
+    name none: they are cut then, see _first_lines, and the whole list
+    kept, see _whole."""
+    where: dict[str, list[str]] = {}
+    for path in paths:
+        where.setdefault(os.path.dirname(path) + os.sep, []).append(path)
+    room = max(room, 1)
+    for _ in range(MOST_FOLDS):
+        if len(where) <= room:
+            break
+        families: dict[str, list[str]] = {}
+        for directory in where:
+            parent = _parent(directory)
+            if parent != directory:
+                families.setdefault(parent, []).append(directory)
+        if not families:
+            break
+        parent, children = max(families.items(), key=lambda one: (len(one[1]), one[0]))
+        if len(children) < 2 or len(children) == len(where):
+            break
+        gathered = [path for child in children for path in where.pop(child)]
+        where.setdefault(parent, []).extend(gathered)
+    return where
+
+
 def _entries(
     paths: list[str], always: dict[str, list[str]], kind: str = ""
 ) -> list[_Entry]:
@@ -135,12 +187,11 @@ def _entries(
     Where they do not, the directories with the most files are said by
     their path and how many of the kind they hold (see _files), as few of
     them as leaves the rest named file by file within those lines: a
-    session can put any number of files in one directory, and the one
-    that matters elsewhere is still named by its path. Those of always by
-    the directory each is gathered under."""
-    where: dict[str, list[str]] = {}
-    for path in paths:
-        where.setdefault(os.path.dirname(path) + os.sep, []).append(path)
+    session can put any number of files in one directory, or one file in
+    each of any number, see _gathered, and the one that matters
+    elsewhere is still named by its path. Those of always by the
+    directory each is gathered under."""
+    where = _gathered(paths, MOST_NAMED - len(always))
     lines = len(where) + len(always)
     opened: set[str] = set()
     for directory, files in sorted(where.items(), key=lambda one: len(one[1])):
@@ -168,6 +219,35 @@ def _first_lines(entries: list[_Entry], more: Callable[[int], str]) -> list[str]
     rest = sum(entry.files for entry in entries[MOST_NAMED:])
     lines = [entry.line for entry in entries[:MOST_NAMED]]
     return lines + ([f"  and {more(rest)}"] if rest else [])
+
+
+def _whole(lines: list[str], paths: list[str], heading: str, of: Whose) -> list[str]:
+    """The lines of a list of a report, see _named, and where they do not
+    name each of its paths, one that says where the whole list is: it is
+    written to the file of the Whose (listed_in), under its heading, as
+    are the others of the report so. Said when it could not be."""
+    named = set(lines)
+    if not of.listed_in or all(f"  {path}" in named for path in paths):
+        return lines
+    try:
+        _write_list(of.listed_in, heading, paths)
+    except OSError as problem:
+        return [*lines, f"  the whole list could not be kept: {problem.strerror}"]
+    return [*lines, f"  all of them are in {of.listed_in}"]
+
+
+def _write_list(file: str, heading: str, paths: list[str]) -> None:
+    """Add a list to the file of the lists of a check, see _whole, made
+    for the user alone, the oldest of those let go of past KEPT_LISTS.
+    Each path cleaned as a line of a report is: the file is for a
+    terminal too. Raises OSError."""
+    directory = private_dir(os.path.dirname(file))
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    with os.fdopen(os.open(file, flags, 0o600), "w", encoding="utf-8") as listed:
+        listed.write(flat(heading) + "\n")
+        listed.writelines(f"  {flat(path)}\n" for path in paths)
+        listed.write("\n")
+    keep_latest(Path(directory), f"*{LIST_SUFFIX}", KEPT_LISTS)
 
 
 def _named(
@@ -231,22 +311,28 @@ def report_build_changes(
     whose = f"{of} started"
     own = [path for path in differ if is_launcher_file(path)]
     if own:
-        warn(
+        heading = (
             f"since {whose}, files of {NAME} itself have changed,"
-            " which the next session is started and sandboxed by:",
-            *_named(before, after, own),
+            " which the next session is started and sandboxed by:"
+        )
+        warn(
+            heading,
+            *_whole(_named(before, after, own), own, heading, of),
             f"Review them (git diff in {CHECKOUT_DIR}) before you start"
             " another session.",
         )
     rest = [path for path in differ if path not in own]
     environment = [path for path in rest if is_environment_file(path)]
     if environment:
-        warn(
+        heading = (
             f"since {whose}, these files that direnv, docker compose or a"
             " dotenv library load on the host into the environment of what"
             " they run have changed or are new, and git often leaves such"
-            " files out of git status:",
-            *_named(before, after, environment),
+            " files out of git status:"
+        )
+        warn(
+            heading,
+            *_whole(_named(before, after, environment), environment, heading, of),
             "Read them, or remove those you did not make, before you enter"
             " the directory with direnv on, or run the project outside the"
             " sandbox.",
@@ -254,12 +340,15 @@ def report_build_changes(
     changed = [path for path in rest if path not in environment]
     if not changed:
         return
-    warn(
+    heading = (
         f"since {whose}, these files that your tools run on the"
         " host (make, a package manager, a test runner, a hook manager, an"
         " editor, a debugger, another agent), or that git and Claude follow"
-        " below the top of the project, have changed:",
-        *_named(before, after, changed),
+        " below the top of the project, have changed:"
+    )
+    warn(
+        heading,
+        *_whole(_named(before, after, changed), changed, heading, of),
         "Read them before you build, test or commit there outside the sandbox.",
     )
 
@@ -337,14 +426,20 @@ def _in_watched_trees(claude_dir: str) -> Callable[[str], str]:
     return gathered
 
 
-def _report_memory(named: list[str], heading: str) -> None:
-    """Name the changed files of a memory, by the lines of _named, under
-    the heading given, see _report_remembered."""
-    if not named:
+def _report_memory(
+    before: dict[str, str],
+    after: dict[str, str],
+    paths: list[str],
+    heading: str,
+    of: Whose,
+) -> None:
+    """Name the changed files of a memory, see _named, under the heading
+    given, see _report_remembered."""
+    if not paths:
         return
     warn(
         heading,
-        *named,
+        *_whole(_named(before, after, paths), paths, heading, of),
         "Read them, a later session follows what they say.",
     )
 
@@ -370,15 +465,21 @@ def _report_remembered(
         path for path in remembered if shared_memory and is_within(path, shared_memory)
     ]
     _report_memory(
-        _named(before, after, [path for path in remembered if path not in shared]),
+        before,
+        after,
+        [path for path in remembered if path not in shared],
         f"{whose} changed what Claude remembers of this project,"
         " which every later session here is told:",
+        of,
     )
     _report_memory(
-        _named(before, after, shared),
+        before,
+        after,
+        shared,
         f"since {whose} started, by its doing or that of another sandboxed"
         " session, what the agents remember for every project has changed,"
         " which every later sandboxed session is told:",
+        of,
     )
 
 
@@ -472,9 +573,10 @@ def report_tampering(
             f"{of} changed files that can run commands"
             " on the host, or that Claude follows there:"
         )
+    named = _named(before, after, changed, _in_watched_trees(claude_dir))
     warn(
         heading,
-        *_named(before, after, changed, _in_watched_trees(claude_dir)),
+        *_whole(named, changed, heading, of),
         "Review them before using git or claude there outside the sandbox.",
     )
 
@@ -515,11 +617,14 @@ def report_projects(planted: list[str] | None, of: Whose = THIS_SESSION) -> None
             " told"
         )
     elif planted:
-        warn(
+        heading = (
             f"since {whose} started, Claude Code has a directory for"
             " other projects that had none, by its doing or that of a project"
-            " first used meanwhile:",
-            *_first_named(planted),
+            " first used meanwhile:"
+        )
+        warn(
+            heading,
+            *_whole(_first_named(planted), planted, heading, of),
             "A session can make one for a project that has none yet. What is"
             " there is told to the next session of that project, on the host too:"
             " look into them, and remove what is not yours.",

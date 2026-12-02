@@ -54,7 +54,7 @@ from typing import NamedTuple, Protocol
 
 from ...background import ASK_EVERY, in_background, wait_for
 from ...docker import docker_output
-from ...files import json_object, private_dir
+from ...files import json_object, keep_latest, private_dir
 from ...launcher import Launcher, session_alive
 from ...notice import warn
 from ...paths import is_under
@@ -71,7 +71,6 @@ from ..procwatch import (
 )
 from ..procwatch.cgroup import OutOfMemory, busiest_of
 from ..records import TracedSession, record_traced_session
-from ..sidecar import keep_latest
 from .cpu_inside import READ_EVERY, Reader, Reading, cpu_read
 from .processes import KEPT_RECORDS, SOON_OVER, Watcher
 
