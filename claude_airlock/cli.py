@@ -51,7 +51,14 @@ from .sandbox.home import (
     prepare_home,
     protect_config_args,
 )
-from .sandbox.image import PLUGIN_DIR, Image, build_image, prepare_image, prune_images
+from .sandbox.image import (
+    PLUGIN_DIR,
+    Image,
+    build_image,
+    prepare_image,
+    prune_images,
+    rebuild_image,
+)
 from .sandbox.limits import limits_watched, say_unlimited
 from .sandbox.login import login_shared
 from .sandbox.mounts import (
@@ -203,7 +210,7 @@ def _main(argv: list[str], usage: str = "") -> int:
         print(image.dockerfile)
         return 0
     if action is Action.REBUILD:
-        return build_image(image, host, "--no-cache")
+        return rebuild_image(image, host)
     if action is Action.PRUNE:
         return prune_images(image.tag)
 

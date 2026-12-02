@@ -18,22 +18,121 @@ from claude_airlock.sandbox import image
 from claude_airlock.sandbox.withheld import OwnFiles
 
 
+def an_image(number: int, *tags: str, built_as: str | None = None) -> dict:
+    """An image of the fake docker, by its id, its tags and the label the
+    launcher gives what it builds, none without built_as."""
+    labels = {} if built_as is None else {image.IMAGE_LABEL: built_as}
+    return {"id": "sha256:" + str(number) * 64, "tags": list(tags), "labels": labels}
+
+
+# What docker says of an image a container uses, as the fake has it
+IN_USE = "Error response from daemon: conflict: unable to remove repository reference"
+
+
 class ImageTest(LauncherTest):
+    def image_id(self, tag: str) -> str:
+        """The id of the image of a tag, as the fake docker has it now."""
+        listed = subprocess.run(
+            [
+                self.work / "bin" / "docker",
+                "images",
+                "--no-trunc",
+                "--format={{.ID}}",
+                tag,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return listed.stdout.strip()
+
     def test_prune_removes_the_images_of_before(self):
         current = self.launch().image
-        old, used = "claude-airlock:0ld", "claude-airlock:u5ed"
+        # Of the launcher's: one built before images were labelled, one a
+        # rebuild left untagged, one a container uses. And another
+        # program's, left untagged, and one of the launcher's the user
+        # tagged in a repository of their own
+        old = an_image(1, "claude-airlock:0ld")
+        left = an_image(2, built_as=current)
+        used = an_image(3, "claude-airlock:u5ed", built_as="claude-airlock:u5ed")
+        theirs = an_image(4)
+        mine = an_image(5, "mine:kept", built_as="claude-airlock:k3pt")
         result = self.launch(
             "--prune",
-            FAKE_IMAGES=f"{old}\n{current}\n{used}",
-            FAKE_RUNNING_IMAGES=used,
+            FAKE_IMAGES=json.dumps([old, left, used, theirs, mine]),
+            FAKE_RUNNING_IMAGES=used["id"],
         )
         assert result.status == 0, result.stderr
         removed = [call[1] for call in result.calls if call[0] == "rmi"]
-        # Never the one the settings ask for now, never by force
-        assert removed == [old, used]
-        assert f"removed  {old}" in result.stdout
-        assert f"kept     {used}, a container uses it" in result.stdout
-        assert f"1 images removed, kept as current: {current}" in result.stdout
+        # Never the one the settings ask for now, never by force, those
+        # with a tag by it, the others by their id
+        assert removed == ["claude-airlock:0ld", "claude-airlock:u5ed", left["id"]]
+        assert "removed  claude-airlock:0ld" in result.stdout
+        assert "removed  222222222222, untagged" in result.stdout
+        # Why one is kept, in docker's words
+        assert f"kept     claude-airlock:u5ed: {IN_USE}" in result.stdout
+        assert f"2 images removed, kept as current: {current}" in result.stdout
+        assert "docker builder prune, docker image prune" in result.stdout
+
+    def built_tag(self) -> str:
+        """The tag of the image the launcher built last."""
+        build = [call for call in self.calls() if call[0] == "build"][-1]
+        return next(arg[6:] for arg in build if arg.startswith("--tag="))
+
+    def test_every_image_is_built_with_the_launchers_label(self):
+        current = self.launch().image
+        (build,) = [call for call in self.calls() if call[0] == "build"]
+        assert f"--label={image.IMAGE_LABEL}={current}" in build
+
+    def test_a_rebuild_removes_the_image_it_replaces(self):
+        first = self.launch("--rebuild")
+        assert first.status == 0, first.stderr
+        # Nothing was there before the first
+        assert not [call for call in first.calls if call[0] == "rmi"]
+        current = self.built_tag()
+        replaced = self.image_id(current)
+        result = self.launch("--rebuild")
+        assert result.status == 0, result.stderr
+        build = [call for call in result.calls if call[0] == "build"][-1]
+        assert "--no-cache" in build
+        assert [call for call in result.calls if call[0] == "rmi"] == [
+            ["rmi", replaced]
+        ]
+        assert f"Removed {replaced[7:19]}, the image {current} was before" in (
+            result.stderr
+        )
+        assert self.image_id(current) not in ("", replaced)
+        # Nothing of it is left to prune
+        pruned = self.launch("--prune")
+        assert f"0 images removed, kept as current: {current}" in pruned.stdout
+
+    def test_a_rebuild_keeps_the_image_it_replaces_where_a_container_uses_it(self):
+        current = self.launch().image
+        used = self.image_id(current)
+        result = self.launch("--rebuild", FAKE_RUNNING_IMAGES=used)
+        assert result.status == 0, result.stderr
+        said = f"Kept {used[7:19]}, the image {current} was before: {IN_USE}"
+        assert said in result.stderr
+        assert "claude-airlock --prune removes it once no container uses it" in (
+            result.stderr
+        )
+        # Untagged, prune finds it by its label, and says why it stays
+        pruned = self.launch("--prune", FAKE_RUNNING_IMAGES=used)
+        assert ["rmi", used] in pruned.calls[-2:]
+        assert f"kept     {used[7:19]}, untagged: {IN_USE}" in pruned.stdout
+
+    def test_images_docker_cannot_list_are_neither_removed_nor_guessed_at(self):
+        pruned = self.launch("--prune", FAKE_IMAGES_FAIL="1")
+        self.assert_refused(
+            pruned, "docker could not list the images, none was removed"
+        )
+        assert not [call for call in pruned.calls if call[0] == "rmi"]
+        self.launch("--rebuild")
+        result = self.launch("--rebuild", FAKE_IMAGES_FAIL="1")
+        assert result.status == 0, result.stderr
+        assert not [call for call in result.calls if call[0] == "rmi"]
+        said = f"Whether the rebuild left the image {self.built_tag()} was before"
+        assert said in result.stderr
 
     def test_feature_names_cannot_escape_the_directory(self):
         result = self.launch(CLAUDE_AIRLOCK_FEATURES="../../etc/passwd")

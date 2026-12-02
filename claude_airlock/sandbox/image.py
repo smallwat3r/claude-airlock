@@ -9,20 +9,30 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..docker import docker, docker_ok, docker_output
+from ..docker import docker, docker_answer
 from ..errors import Fatal
+from ..events import flat
 from ..files import file_id
 from ..paths import is_within
 from ..settings import DOCKERFILE_DIR, Host, Settings
 from .withheld import Identity, OwnFiles
 
 IMAGE_NAME = "claude-airlock"
+# The label of every image the launcher builds, the tag it was built as
+# its value: what finds an image of the launcher's whatever became of its
+# tag, one a rebuild moved the tag off among them
+IMAGE_LABEL = "claude-airlock.image"
+# How docker images names an image that has no tag
+UNTAGGED = "<none>:<none>"
+# What the launcher lists of an image, its whole id and its reference
+LISTED = "--format={{.ID}}\t{{.Repository}}:{{.Tag}}"
 # The lines of a part that the launcher reads. One of the first kind is a
 # bullet of the image's CLAUDE.md, one of the second names the features a
 # fragment cannot do without.
@@ -343,6 +353,7 @@ def build_image(image: Image, host: Host, *build_options: str) -> int:
             "build",
             *build_options,
             f"--tag={image.tag}",
+            f"--label={IMAGE_LABEL}={image.tag}",
             f"--build-arg=HOST_HOME={host.home}",
             context,
             stdout=sys.stderr,
@@ -351,27 +362,121 @@ def build_image(image: Image, host: Host, *build_options: str) -> int:
         ).returncode
 
 
+def _short(image_id: str) -> str:
+    """An image's id as docker shows it."""
+    return image_id.removeprefix("sha256:")[:12]
+
+
+def id_of(tag: str) -> str | None:
+    """The id of the image a tag names, empty when none has it, None when
+    docker could not say."""
+    said = docker_answer("images", "--no-trunc", "--format={{.ID}}", tag)
+    return None if said is None else next(iter(said.split()), "")
+
+
+def _removed(target: str) -> str | None:
+    """Remove an image by its id, or a tag of one, never by force: docker
+    refuses one a container uses, stopped too. None once it is gone, else
+    why not, in docker's words."""
+    ran = docker("rmi", target, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if ran.returncode == 0:
+        return None
+    said = ran.stderr.strip().splitlines()
+    return flat(said[0]) if said else f"docker rmi failed ({ran.returncode})"
+
+
+def rebuild_image(image: Image, host: Host) -> int:
+    """Build the image of the settings again, without the layer cache. The
+    tag moves to the new image and leaves the one before it untagged,
+    several GB: that one is removed where no container uses it, said
+    either way."""
+    before = id_of(image.tag)
+    status = build_image(image, host, "--no-cache")
+    if status == 0 and before != "":
+        remove_replaced(image.tag, before)
+    return status
+
+
+def remove_replaced(tag: str, before: str | None) -> None:
+    """Remove the image tag named before a rebuild moved it, before its
+    id, and say so, or why it is kept."""
+    after = id_of(tag)
+    if before is not None and after == before:
+        return
+    if before is None or after is None:
+        # Not removed by a guess: an id that is still the tag's is the
+        # image the settings ask for
+        print(
+            f"Whether the rebuild left the image {tag} was before could not be"
+            " asked of docker, claude-airlock --prune removes it if it did",
+            file=sys.stderr,
+        )
+        return
+    reason = _removed(before)
+    if reason is None:
+        print(f"Removed {_short(before)}, the image {tag} was before", file=sys.stderr)
+    else:
+        print(
+            f"Kept {_short(before)}, the image {tag} was before: {reason}."
+            " claude-airlock --prune removes it once no container uses it",
+            file=sys.stderr,
+        )
+
+
+def _listed(*which: str) -> set[tuple[str, str]]:
+    """The images docker lists for which, each by its id and its reference,
+    UNTAGGED for one without a tag. Fatal when docker cannot list them:
+    nothing is removed on a listing that may be short."""
+    said = docker_answer("images", "--no-trunc", LISTED, *which)
+    if said is None:
+        raise Fatal("docker could not list the images, none was removed")
+    return {
+        (image_id, reference)
+        for image_id, _, reference in (
+            line.partition("\t") for line in said.split("\n")
+        )
+        if image_id and reference
+    }
+
+
+def launcher_images() -> set[tuple[str, str]]:
+    """The images of the launcher's, by their id and reference: those of
+    its repository, built before it labelled them too, and those it
+    labelled that have no tag left. A tag of another repository on one of
+    them is someone's own, left alone."""
+    labelled = _listed(f"--filter=label={IMAGE_LABEL}")
+    untagged = {listed for listed in labelled if listed[1] == UNTAGGED}
+    return untagged | _listed(IMAGE_NAME)
+
+
 def prune_images(current: str) -> int:
     """Remove the sandbox images that are not the one the settings ask for
     now, current being its tag. Every edit of a part, change of the
     selection or refreshed pin makes a new image and leaves the one
-    before, several GB each. One that
-    a container still uses is kept, docker refuses to remove it. Another
-    project's image, of other features, goes too: it is built again from
-    the layers the build cache has, the next time it is asked for."""
-    listed = docker_output(
-        "images", "--format={{.Repository}}:{{.Tag}}", IMAGE_NAME
-    ).split()
+    before, several GB each. An image without a tag is removed by its id.
+    One that a container still uses is kept, docker refuses to remove it,
+    and why it is kept is said in docker's words. Another project's
+    image, of other features, goes too: it is built again from the layers
+    the build cache has, the next time it is asked for."""
     removed = 0
-    for tag in sorted(set(listed).difference([current])):
-        if docker_ok("rmi", tag):
+    # Those with a tag first, by it, then those without, by their id
+    for image_id, reference in sorted(
+        launcher_images(), key=lambda listed: (listed[1] == UNTAGGED, listed[1], listed)
+    ):
+        if reference == current:
+            continue
+        untagged = reference == UNTAGGED
+        shown = f"{_short(image_id)}, untagged" if untagged else reference
+        reason = _removed(image_id if untagged else reference)
+        if reason is None:
             removed += 1
-            print(f"removed  {tag}")
+            print(f"removed  {shown}")
         else:
-            print(f"kept     {tag}, a container uses it")
+            print(f"kept     {shown}: {reason}")
     print(f"{removed} images removed, kept as current: {current}")
     print(
-        "What the builds left in docker's cache is not the launcher's alone"
-        " to remove: docker builder prune"
+        "Docker's build cache, and untagged images without the launcher's"
+        " label, are not the launcher's alone to remove: docker builder prune,"
+        " docker image prune"
     )
     return 0

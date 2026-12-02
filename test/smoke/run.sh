@@ -222,6 +222,13 @@ defaults() {
     bash -c "! ls '${HOME}/.claude/file-history/smoke-probe'"
 }
 
+# With two small images of its own, none of the launcher's
+images() {
+  section "Images"
+  check "an image a rebuild left untagged is found by its label, and removed" \
+    python_check images
+}
+
 egress_filter() {
   section "Session with the egress filter"
   session egress-filter CLAUDE_AIRLOCK_NET_FILTER=1
@@ -337,6 +344,7 @@ main() {
   replace_sidecars
   prepare
   defaults
+  images
   egress_filter
   capture_and_processes
   socket_proxy

@@ -90,9 +90,18 @@ without a plugin enabled on the host. The `python`, `go`, `cpp`,
   Dockerfile, the CLAUDE.md, the files of the feature directories and of
   `docker/claude-code`, and your home path. Changing any of them rebuilds on the next start, and
   each feature set keeps its own image.
+- Every image the launcher builds has the label `claude-airlock.image`,
+  the tag it was built as its value.
 - Old images pile up, several GB each. `claude-airlock --prune` removes
-  all but the one your settings ask for now. One a container still uses
-  is kept.
+  all of the launcher's but the one your settings ask for now: those of
+  its repository, and those with its label that have no tag left. A tag
+  you gave one in a repository of your own is left alone. One a
+  container still uses is kept, and docker's reason said. Docker's build
+  cache, and untagged images without the label, are for
+  `docker builder prune` and `docker image prune`.
+- `claude-airlock --rebuild` builds the image again without the layer
+  cache. The tag moves to the new image, and the one before it is
+  removed where no container uses it, said either way.
 - Images and downloads are pinned by digest or checksum. Claude Code's
   auto-updater is off, so to upgrade you refresh the pins. This needs uv
   and npm on the host, and covers your own features too:

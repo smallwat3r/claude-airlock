@@ -175,10 +175,80 @@ if args[:3] == ["ps", "--all", "--quiet"] and args[3].startswith("--filter=label
     sys.exit(0)
 if args[0] == "ps":
     print(os.environ.get("FAKE_PS", ""))
-if args[0] == "images":
-    print(os.environ.get("FAKE_IMAGES", ""))
-if args[0] == "rmi" and args[1] in os.environ.get("FAKE_RUNNING_IMAGES", ""):
+def removing(images, reference):
+    # What an rmi of a tag or an id does to the images, never by force,
+    # and what docker says when it refuses, empty when it does not. An
+    # image FAKE_RUNNING_IMAGES names by its id or a tag is one a container
+    # uses: it keeps its last tag, and is not removed
+    used = set(os.environ.get("FAKE_RUNNING_IMAGES", "").split())
+    image = next(
+        (each for each in images if reference in (each["id"], *each["tags"])), None
+    )
+    if image is None:
+        return "Error response from daemon: No such image: " + reference
+    if reference in image["tags"] and len(image["tags"]) > 1:
+        image["tags"].remove(reference)
+        return ""
+    if len(image["tags"]) > 1:
+        return (
+            "Error response from daemon: conflict: unable to delete "
+            + image["id"][7:19] + " (must be forced) - image is referenced in"
+            + " multiple repositories"
+        )
+    if used & {{image["id"], *image["tags"]}}:
+        return (
+            "Error response from daemon: conflict: unable to remove repository"
+            + " reference " + reference + " (must force) - container"
+            + " 0123456789ab is using its referenced image " + image["id"][7:19]
+        )
+    images.remove(image)
+    return ""
+# The images: those of FAKE_IMAGES (a JSON list of each one's id, tags and
+# labels) as the builds and the rmi calls before this one left them, under
+# the FAKE_RUNNING_IMAGES of this one. A build gives its tag to a new
+# image, with the labels it was given, and takes the tag off any other
+if args[0] in ("images", "rmi"):
+    with open(os.environ["FAKE_LOG"]) as log:
+        fcntl.flock(log, fcntl.LOCK_SH)
+        before = [json.loads(line) for line in log]
+    before = before[: len(before) - before[::-1].index(args) - 1]
+    images = json.loads(os.environ.get("FAKE_IMAGES", "[]"))
+    for number, call in enumerate(before, 1):
+        if call[0] == "rmi":
+            removing(images, call[1])
+        elif call[0] == "build":
+            tag = next(arg[6:] for arg in call if arg.startswith("--tag="))
+            for image in images:
+                image["tags"] = [kept for kept in image["tags"] if kept != tag]
+            labels = [arg[8:] for arg in call if arg.startswith("--label=")]
+            images.append({{
+                "id": "sha256:" + ("%012x" % number) * 5 + "0000",
+                "tags": [tag],
+                "labels": dict(label.split("=", 1) for label in labels),
+            }})
+if args[0] == "images" and "FAKE_IMAGES_FAIL" in os.environ:
     sys.exit(1)
+if args[0] == "images":
+    # In the format asked for, one line for each tag, an image without one
+    # as <none>:<none>, of the label and the repository or tag asked for
+    form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
+    wanted = [arg[15:] for arg in args if arg.startswith("--filter=label=")]
+    named = [arg for arg in args[1:] if not arg.startswith("-")]
+    for image in images:
+        if any(label not in image["labels"] for label in wanted):
+            continue
+        for reference in image["tags"] or ["<none>:<none>"]:
+            repository, _, tag = reference.rpartition(":")
+            if named and named[0] not in (reference, repository):
+                continue
+            shown = image["id"] if "--no-trunc" in args else image["id"][7:19]
+            said = form.replace("{{{{.ID}}}}", shown).replace("{{{{.Tag}}}}", tag)
+            print(said.replace("{{{{.Repository}}}}", repository))
+if args[0] == "rmi":
+    refused = removing(images, args[1])
+    if refused:
+        print(refused, file=sys.stderr)
+        sys.exit(1)
 # What is followed (docker events, docker logs --follow) and read again
 # from a time, which fails with FAKE_FOLLOW_FAILS, a daemon that is gone
 again = any(arg.startswith(("--since=", "--until=")) for arg in args)
