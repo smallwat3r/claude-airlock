@@ -773,6 +773,25 @@ class TamperingTest(LauncherTest):
         noted = "mkdir -p .claude/routines/.state && date > .claude/routines/.state/ran"
         assert ".state" not in self.launch(session=noted).stderr
 
+    def test_a_link_where_claude_code_notes_its_routines_hides_nothing(
+        self, subtests: pytest.Subtests
+    ):
+        # Into a directory mounted next to the project, whose commands are
+        # then listed where they are
+        extra = self.home / "extra"
+        commands = extra / ".claude" / "commands"
+        commands.mkdir(parents=True)
+        state = ".claude/routines/.state"
+        for number, linked in enumerate((f"{state}/a", state)):
+            with subtests.test(linked=linked):
+                written = commands / f"deploy-{number}.md"
+                made = (
+                    f"rm -rf {state} && mkdir -p {state} && rm -rf {linked}"
+                    f' && ln -s "{commands}" {linked} && echo x > "{written}"'
+                )
+                result = self.launch("--add-dir", str(extra), session=made)
+                assert f"  {written}\n" in result.stderr
+
     def test_what_else_claude_runs_or_follows_of_its_own_config_is_reported(
         self, subtests: pytest.Subtests
     ):

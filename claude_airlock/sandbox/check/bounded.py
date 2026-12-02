@@ -420,6 +420,7 @@ def tree_files(
     within: Sequence[str] = (),
     *,
     look: Look,
+    passed_over: Sequence[str] = (),
 ) -> Bounded:
     """The files under a directory, no more than most of them: of a tree
     with more the rest is said to be left out, see Bounded. A link to a
@@ -440,8 +441,14 @@ def tree_files(
     both have the rest said to be left out as well. And each file and
     directory is one of what the look may still take, past which the
     rest is said by the look, see Look.into, as is the end of its work,
-    when no more of the tree is listed."""
+    when no more of the tree is listed. Nothing of the paths of
+    passed_over, as they are named in the tree, neither listed nor
+    looked into: what is left out once found would have had where it
+    leads taken for listed, and left out of the other trees of the look
+    with it, a link there leading to the hooks of a repository given to
+    the session among them."""
     roots = [os.path.realpath(directory) for directory in within]
+    passed = frozenset(passed_over)
     found: list[str] = []
     closed: list[str] = []
     if os.path.islink(root):
@@ -468,7 +475,7 @@ def tree_files(
         cut |= listing.more
         if listing.closed:
             closed.append(directory)
-        below = _entries_below(listing, roots, look, found)
+        below = _entries_below(listing, roots, look, found, passed)
         if below is None:
             return Bounded(found[:most], closed=tuple(closed))
         # The first by its name is the next looked into
@@ -480,15 +487,21 @@ def tree_files(
 
 
 def _entries_below(
-    listing: Listing, roots: Sequence[str], look: Look, found: list[str]
+    listing: Listing,
+    roots: Sequence[str],
+    look: Look,
+    found: list[str],
+    passed: frozenset[str],
 ) -> list[str] | None:
     """What of the listing of a directory of tree_files is looked into
     next, in the order of the names: the directories in it, and the links
     that lead into one of the roots. Its files and links are added to
-    found, each one of what the look may still take. None once the look
-    takes no more."""
+    found, each one of what the look may still take. Not what is passed
+    over, by its path. None once the look takes no more."""
     below = []
     for entry in listing.entries:
+        if entry.path in passed:
+            continue
         if entry.is_dir(follow_symlinks=False):
             below.append(entry.path)
             continue

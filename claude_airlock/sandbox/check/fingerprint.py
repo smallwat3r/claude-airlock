@@ -701,13 +701,16 @@ def claude_files(
     commands of its settings name, $CLAUDE_PROJECT_DIR in them each of
     the projects (see _named_files), root when none are given, and
     without what Claude Code notes for itself of its routines, see
-    _noted_in."""
+    _noted_in, which is not looked into at all: a link there is the
+    session's to point at a directory of another tree."""
     watched = [os.path.join(root, name) for name in files]
     for name in trees:
         tree = os.path.join(root, name)
-        found = tree_files(tree, within=within, look=look).into(fingerprint)
         noted = _noted_in(tree)
-        watched += [path for path in found if not (noted and is_under(path, noted))]
+        found = tree_files(
+            tree, within=within, look=look, passed_over=[noted] if noted else []
+        )
+        watched += found.into(fingerprint)
     for name in command_files:
         settings = os.path.join(root, name)
         watched += _named_files(settings, root, projects or (root,), look)
