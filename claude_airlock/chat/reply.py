@@ -47,6 +47,7 @@ from ..report.layout import (
     painted,
     together,
 )
+from ..report.transcript import bounded_id
 from .page import Page
 from .plain import Window
 
@@ -466,6 +467,15 @@ def styled_replies(page: Page) -> bool:
     return page.layout.colour and page.layout.compact
 
 
+def _message_id(said: dict) -> str | None:
+    """The id of the message a message_start of claude's or a whole one
+    is told with, as an id is kept (see bounded_id): none for one told
+    without, which pairs only with another told without."""
+    message = said.get("message")
+    told = message.get("id") if isinstance(message, dict) else None
+    return bounded_id(told) if isinstance(told, str) and told else None
+
+
 def said_whole(page: Page, said: Event) -> list[Shown]:
     """What was said with all of its lines, where a trace has a few: a
     chat is where it is read. At a terminal a line says when and who, and
@@ -496,10 +506,17 @@ class ReplyStream:
     every line of it saying when. Either way no more of it than the
     window of what is shown has room for, see windowed.
 
-    The whole of a reply comes while its pieces still do, or after them:
-    a reply written from its pieces is owed one whole that is passed
-    over. What a command of Claude Code's said comes whole too, and is
-    left to the transcript, which has it for all of them."""
+    The whole of a reply comes while its pieces still do, or after them,
+    and before the next message starts: of a message whose replies were
+    written from their pieces, as many wholes are passed over, paired by
+    the id of the message both are told with (that of its message_start
+    for the pieces). Not by counting alone: a process of the session can
+    write claude's output, and a reply started and stopped that never
+    comes whole would have the next one claude says whole passed over,
+    an error of the API Claude Code makes itself. Pieces told without an
+    id are paired with a whole told without one. What a command of Claude
+    Code's said comes whole too, and is left to the transcript, which has
+    it for all of them."""
 
     def __init__(self, page: Page, before: Callable[[], None]):
         self._page = page
@@ -516,11 +533,14 @@ class ReplyStream:
         # characters they have
         self._lines: list[Styled] = []
         self._kept = 0
-        # Whether its first line is out, and whether its whole was told
+        # Whether its first line is out
         self._headed = False
-        self._met = False
-        # The replies written from their pieces whose whole has not come
-        self._owed = 0
+        # The id of the message whose pieces come now, none outside one
+        # or of one told without, and of the messages replies were written
+        # from the pieces of, by that id, how many whose whole has not
+        # come: those of the message before, once another starts, will not
+        self._message: str | None = None
+        self._owed: dict[str | None, int] = {}
 
     @property
     def writing(self) -> bool:
@@ -552,13 +572,19 @@ class ReplyStream:
     def piece(self, event: dict) -> None:
         """Take in a piece of what claude is making."""
         kind = event.get("type")
-        if kind == "content_block_start":
+        if kind == "message_start":
+            self._message = _message_id(event)
+            self._owed.clear()
+        elif kind == "message_stop":
+            self._message = None
+        elif kind == "content_block_start":
             given = event.get("content_block")
             if isinstance(given, dict) and given.get("type") == "text":
                 self.finish()
-                # The whole of a reply comes before its last piece: one
-                # that has not come by now will not
-                self._owed = 0
+                # Its whole is owed, whether it comes while its pieces do
+                # or after them
+                owed = self._owed.get(self._message, 0)
+                self._owed[self._message] = owed + 1
                 self._writer = ReplyWriter(
                     self._page.said_width, styled_replies(self._page)
                 )
@@ -576,17 +602,16 @@ class ReplyStream:
 
     def whole(self, message: dict) -> None:
         """Take in what claude said once it had made it: written when its
-        pieces were not."""
+        pieces were not, by the id of its message, see ReplyStream."""
         if "local_command_run" in message:
             return
+        of = _message_id(message)
         for block in content_blocks(message):
             text = block.get("text")
             if block.get("type") != "text" or not isinstance(text, str):
                 continue
-            if self._writer is not None and not self._met:
-                self._met = True
-            elif self._owed:
-                self._owed -= 1
+            if self._owed.get(of):
+                self._owed[of] -= 1
             elif text.strip():
                 self._before()
                 said = Event(time.time(), Who.CLAUDE, Kind.REPLY, [], {"text": text})
@@ -603,14 +628,14 @@ class ReplyStream:
         if self._lines:
             self._before()
         self._let_out()
-        self._owed += not self._met
         self._writer = None
-        self._headed = self._met = False
+        self._headed = False
 
     def turn_over(self) -> None:
         """A turn ended: what was owed of it will not come."""
         self.finish()
-        self._owed = 0
+        self._message = None
+        self._owed.clear()
 
     def _take(self, writer: ReplyWriter) -> None:
         """Write the lines of the reply that wait in its writer, as many

@@ -623,3 +623,55 @@ class ReplyTest:
             pieces = [line for char in text for line in writer.feed(char)]
             assert pieces + writer.end() == whole
         assert replying.reply_lines(text, None, False)[0] == "First."
+
+    def test_a_whole_is_passed_over_for_the_pieces_of_its_own_message_alone(self):
+        # A process of the session can write claude's output: a reply it
+        # starts and stops that never comes whole does not have the next
+        # one claude says whole passed over, an error of the API that
+        # Claude Code makes itself, under an id of its own
+        def said(text: str, of: str | None) -> dict:
+            told = message("assistant", {"type": "text", "text": text})
+            if of is not None:
+                told["message"]["id"] = of
+            return told
+
+        def streamed(*texts: str) -> None:
+            for text in texts:
+                replies.piece(
+                    piece("content_block_start", content_block={"type": "text"})
+                )
+                replies.piece(piece("content_block_delta", delta={"text": text}))
+                replies.piece(piece("content_block_stop"))
+                replies.whole(said(text, "msg_1"))
+
+        def forged() -> None:
+            replies.piece(piece("content_block_start", content_block={"type": "text"}))
+            replies.piece(piece("content_block_stop"))
+
+        replies, _ = self.stream(Layout(compact=True))
+        with written() as lines:
+            # Each text of a message has a whole of its own, all of them
+            # with the id its message_start gave
+            replies.piece(piece("message_start", message={"id": "msg_1"}))
+            streamed("one", "two")
+            replies.piece(piece("message_stop"))
+            forged()
+            replies.whole(said("API Error: overloaded", "4f0c-uuid"))
+            # Under a message of its own, or of the message that is told
+            replies.piece(piece("message_start", message={"id": "msg_x"}))
+            forged()
+            replies.whole(said("Prompt is too long", "7a1e-uuid"))
+            replies.piece(piece("message_start", message={"id": "msg_2"}))
+            forged()
+            replies.whole(said("Credit balance is too low", None))
+            # The whole of a message that came before is no longer owed
+            replies.whole(said("one", "msg_1"))
+        replied = [l for l in lines if l and "claude " not in l and l[0] != "#"]
+        assert replied == [
+            "| one",
+            "| two",
+            "| API Error: overloaded",
+            "| Prompt is too long",
+            "| Credit balance is too low",
+            "| one",
+        ]

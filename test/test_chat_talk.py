@@ -695,6 +695,43 @@ class TalkTest(LauncherTest):
         assert [event.what for event in followed(mine)] == ["changed"] * 2
         assert followed(mine) + followed(others) == []
 
+    def test_what_claude_says_whole_is_not_passed_over_for_pieces_forged(self):
+        # As Claude Code says them over the pipe: the pieces of a reply,
+        # after the message_start of its message, then the reply whole
+        # under the id of that message. A reply a process of the session
+        # starts and stops, and that never comes whole, does not have
+        # what claude says whole next passed over
+        chat = a_chat(self.host)
+
+        def streamed(event: dict) -> dict:
+            return {"type": "stream_event", "event": event, "parent_tool_use_id": None}
+
+        def whole(text: str, of: str) -> dict:
+            told = {"id": of, "content": [{"type": "text", "text": text}]}
+            return {"type": "assistant", "message": told, "parent_tool_use_id": None}
+
+        block = {"type": "text", "text": ""}
+        start = {"type": "content_block_start", "index": 0, "content_block": block}
+        delta = {"type": "text_delta", "text": "Done."}
+        heard = [
+            streamed({"type": "message_start", "message": {"id": "msg_01"}}),
+            streamed(start),
+            streamed({"type": "content_block_delta", "index": 0, "delta": delta}),
+            streamed({"type": "content_block_stop", "index": 0}),
+            whole("Done.", "msg_01"),
+            streamed({"type": "message_stop"}),
+            streamed(start),
+            streamed({"type": "content_block_stop", "index": 0}),
+            whole("API Error: 500 Internal server error", "0b6c3e1a-uuid"),
+        ]
+        with written() as lines:
+            for said in heard:
+                chat._listener.heard(said)
+        replied = [
+            line.split(" reply ", 1)[1].strip() for line in lines if " reply " in line
+        ]
+        assert replied == ["Done.", "API Error: 500 Internal server error"]
+
 
 class FollowedTest(LauncherTest):
     def test_what_a_subagent_does_is_followed_with_its_session(self):
