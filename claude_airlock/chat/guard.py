@@ -32,6 +32,7 @@ from ..report.outcomes import (
 from ..report.planted import Planted
 from .asking import ASKED_STYLE, said_yes
 from .followed import ASK_SETTLE
+from .page import Page
 from .parts import Parts
 from .said import NAME_KEPT, keep_open, kept_id
 from .tasks import Running, still_running
@@ -75,6 +76,35 @@ OWN_TURN = (
 # Seconds a turn that was stopped is given to end, before the
 # conversation is cleared
 STOP_QUIET = 10.0
+# The texts found that are shown with why a turn was stopped, the rest
+# counted: the question is about all of them, and each is shown again with
+# the result it was found in, once the transcript has that
+MOST_EXCERPTS = 3
+
+
+def excerpts_said(page: Page, found: tuple[Planted, ...]) -> list[Shown]:
+    """What was read where the signs a turn is stopped for were found,
+    as the session's word (see Page.said): the user is asked about it
+    before the transcript has the result it is in, which a look of what
+    is followed shows later. Each text once, under where it was read and
+    what was found when there are several, no more than MOST_EXCERPTS
+    of them, the rest counted."""
+    first: dict[str, Planted] = {}
+    for sign in found:
+        if sign.excerpt:
+            first.setdefault(sign.excerpt, sign)
+    signs = list(first.values())
+    several = len(signs) > 1
+    shown: list[Shown] = []
+    for sign in signs[:MOST_EXCERPTS]:
+        if several:
+            where = f" in {sign.where}" if sign.source else ""
+            shown += page.header([labelled("chat", f"read{where}, {sign.sign}:")])
+        shown += page.said([sign.excerpt])
+    more = len(signs) - MOST_EXCERPTS
+    if more > 0:
+        shown += page.header([labelled("chat", f"and {more} more, --trace has them")])
+    return shown
 
 
 def stop_said(found: tuple[Planted, ...], in_turn: bool, asked: bool) -> list[str]:
@@ -285,11 +315,13 @@ class Brake:
         text, so whether it goes on with it is the user's to say, and
         what it asked meanwhile is refused: the question before the user
         goes at once. Then why is said, under the call it is of as far as
-        it is shown by then, waiting for no more of it. The user is asked
-        where there is one to answer, once for all that is found until
-        they did, under the rest of what the turn did, and what they type
-        until that question comes was typed for the one that went (see
-        Asker.give_up): a y among it is no prompt."""
+        it is shown by then, waiting for no more of it, with what was read
+        (see excerpts_said): the result it is in may not be in the
+        transcript yet, which the question would come before. The user is
+        asked where there is one to answer, once for all that is found
+        until they did, under the rest of what the turn did, and what they
+        type until that question comes was typed for the one that went
+        (see Asker.give_up): a y among it is no prompt."""
         parts = self._parts
         in_turn = self._interrupt()
         self._stopped.set()
@@ -301,8 +333,12 @@ class Brake:
             # Not the question of an earlier stop, which is for this too
             parts.asker.give_up(replaced=asks)
         parts.followed.show(now=True)
-        said = stop_said(found, in_turn, asks)
-        parts.page.put(parts.page.header(said, ALERT))
+        why, *then = stop_said(found, in_turn, asks)
+        page = parts.page
+        # Why, what was read, then what is the user's to do: all of it
+        # ahead of the question, which is about what was read
+        excerpts = excerpts_said(page, found)
+        page.put([*page.header([why], ALERT), *excerpts, *page.header(then, ALERT)])
         parts.console.bell()
         if asks and first:
             parts.followed.settle(ASK_SETTLE)
