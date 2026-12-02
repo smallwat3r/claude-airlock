@@ -339,13 +339,15 @@ class Written:
         return list(dict.fromkeys(root for each in self.places for root in each.reach))
 
     def holds(self, path: str) -> bool:
-        """Whether a path is in one of them as it is written, or by where
-        it leads, as leads_under of paths.py has it with where what a
-        session wrote is (see Place): what is there is a session's to
-        write."""
+        """Whether a path is one of them or in one, as it is written or by
+        where it leads, with where what a session wrote is (see Place):
+        what is there is a session's to write. One of them can be a file,
+        a part of ~/.claude written with CLAUDE_AIRLOCK_RW_CONFIG, see
+        claude_written of extra_dirs.py."""
         real = os.path.realpath(path)
         return any(
-            is_under(path, place.path) or _under_any(real, place.reach)
+            is_within(path, place.path)
+            or any(is_within(real, reach) for reach in place.reach)
             for place in self.places
         )
 

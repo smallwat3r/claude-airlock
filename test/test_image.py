@@ -366,15 +366,16 @@ class InstallTest(LauncherTest):
             assert "CLAUDE_AIRLOCK_NET_FILTER" in result.stdout
             assert result.calls == []
 
-    def launched_with(self, command: str | None = None):
+    def launched_with(self, command: str | None = None, **env: str):
         """A launch with that command as the statusline of the settings,
-        or as they are, and the calls of that launch alone."""
+        or as they are, and the calls of that launch alone. Keyword
+        arguments are its environment."""
         if command is not None:
             settings_json = {"statusLine": {"type": "command", "command": command}}
             settings_file = self.home / ".claude" / "settings.json"
             settings_file.write_text(json.dumps(settings_json))
         (self.work / "log").unlink(missing_ok=True)
-        return self.launch()
+        return self.launch(**env)
 
     def test_no_statusline_is_mounted_unless_settings_name_one(self):
         # But for the label of the session's container, each launch's own
@@ -515,3 +516,68 @@ class InstallTest(LauncherTest):
         (self.project / "status.sh").write_text("#!/bin/sh\n")
         flags = self.launched_with(str(line)).flags
         assert f"--volume={line}:/home/sandbox/bin/status.sh:ro,z" in flags
+
+    def test_no_statusline_is_mounted_that_settings_a_session_writes_name(self):
+        # Kept as a link into a directory a session is given, a repository
+        # of dotfiles: a session there names the file, for the next launch
+        # of any project to mount, the user's own script or any other
+        credentials = self.home / ".aws" / "credentials"
+        credentials.parent.mkdir()
+        credentials.write_text("aws_secret_access_key = k\n")
+        own = self.home / "bin" / "own-statusline"
+        own.parent.mkdir()
+        own.touch()
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.unlink(missing_ok=True)
+        settings_file.symlink_to(self.project / "settings.json")
+        for named in (credentials, own):
+            (self.project / "settings.json").write_text(
+                json.dumps({"statusLine": {"type": "command", "command": str(named)}})
+            )
+            result = self.launched_with()
+            assert result.status == 0, result.stderr
+            assert not [f for f in result.flags if str(named) in f], named
+            assert (
+                f"the statusline {named} is not mounted: {settings_file}, which names"
+                f" it, is a session's to write (it leads to"
+                f" {self.project}/settings.json)"
+            ) in result.stderr
+
+    def test_settings_a_session_wrote_once_name_no_statusline_to_mount(self):
+        # With CLAUDE_AIRLOCK_RW_CONFIG the settings are the session's to
+        # write, and what it named stays named at later launches without
+        own = self.home / "bin" / "own-statusline"
+        own.parent.mkdir()
+        own.touch()
+        mounted = f"--volume={own}:/home/sandbox/bin/own-statusline:ro,z"
+        assert mounted in self.launched_with(str(own)).flags
+        for rw_config in ("1", "0"):
+            result = self.launched_with(CLAUDE_AIRLOCK_RW_CONFIG=rw_config)
+            assert result.status == 0, result.stderr
+            assert mounted not in result.flags, rw_config
+            assert (
+                f"the statusline {own} is not mounted: {self.home}/.claude/settings.json,"
+                " which names it, is a session's to write"
+            ) in result.stderr
+
+    def test_settings_that_are_not_mounted_name_no_statusline_to_mount(self):
+        # A link out of the project, which a session could point at settings
+        # of its own: the session has an empty stand-in for them
+        own = self.home / "bin" / "own-statusline"
+        own.parent.mkdir()
+        own.touch()
+        kept = self.work / "settings.json"
+        kept.write_text(
+            json.dumps({"statusLine": {"type": "command", "command": str(own)}})
+        )
+        (self.project / "settings.json").symlink_to(kept)
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.unlink(missing_ok=True)
+        settings_file.symlink_to(self.project / "settings.json")
+        result = self.launched_with()
+        assert result.status == 0, result.stderr
+        assert not [f for f in result.flags if "own-statusline" in f]
+        assert (
+            f"the statusline {own} is not mounted: {settings_file}, which names it, is"
+            " not mounted either: it is, or goes through, a link out of"
+        ) in result.stderr

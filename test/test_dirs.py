@@ -1132,6 +1132,10 @@ class MovedMeanwhileTest(LauncherTest):
         home.prepare_home(self.host)
         trees = (*settings.CONFIG_TREES, "plugins", "projects", "file-history")
         for name in (*trees, *settings.CONFIG_FILES, "paste-cache", "history.jsonl"):
+            # But the settings, the user's own: where a session writes
+            # them they name no statusline to mount
+            if name == "settings.json":
+                continue
             kept = dotfiles / name.replace("/", "-")
             if name.endswith((".json", ".md", ".jsonl")):
                 kept.write_text("{}\n")
@@ -1144,7 +1148,7 @@ class MovedMeanwhileTest(LauncherTest):
         (self.home / ".gitconfig").symlink_to(dotfiles / "gitconfig")
         (dotfiles / "line.sh").write_text("#!/bin/sh\n")
         (self.home / "line.sh").symlink_to(dotfiles / "line.sh")
-        (dotfiles / "settings.json").write_text(
+        (claude / "settings.json").write_text(
             '{"statusLine": {"type": "command", "command": "~/line.sh"}}\n'
         )
         shared = {"CLAUDE_AIRLOCK_SHARED_HISTORY": "1"}
@@ -1161,7 +1165,8 @@ class MovedMeanwhileTest(LauncherTest):
         from_home = {source for source in sources if not source.startswith(own)}
         assert len(from_home) == len(trees) + len(settings.CONFIG_FILES) + 4
         held = {seen.path for seen in planned.placed.seen if seen.below is not None}
-        assert from_home == held
+        # Each that leads into the repository, all but the settings
+        assert from_home - {str(claude / "settings.json")} == held
 
     def test_what_moves_between_the_plan_and_docker_run_ends_the_launch(self):
         planned = cli.session_run_args

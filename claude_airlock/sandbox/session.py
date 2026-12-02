@@ -351,24 +351,53 @@ def base_args(
     ]
 
 
+def _settings_path(host: Host) -> str:
+    """The host's ~/.claude/settings.json, which names the statusline."""
+    return os.path.join(host.claude_dir, "settings.json")
+
+
 def _configured_statusline(host: Host) -> list[str]:
     """The files ~/.claude/settings.json may run as its statusline: the
     program of the command, and the first thing that program is given,
     its script when it is an interpreter ("bash ~/.claude/statusline.sh").
     Those that are named by their whole path.
 
-    Of the host's settings alone, which a session cannot write unless
-    CLAUDE_AIRLOCK_RW_CONFIG is on: never of a project's, where a session
+    Of the host's settings alone, never of a project's, where a session
     could name any file of the home directory to have it mounted next
-    time."""
+    time. Whether a session could write these is _settings_kept's to
+    say."""
     try:
-        settings = settings_object(Path(host.claude_dir, "settings.json"))
+        settings = settings_object(Path(_settings_path(host)))
         words = shlex.split(statusline_of(settings))
     except ValueError:
         return []
     given = [word for word in words[1:] if not word.startswith("-")]
     named = [expand_home(word, host.home) for word in words[:1] + given[:1]]
     return [os.path.normpath(path) for path in named if os.path.isabs(path)]
+
+
+def _settings_kept(host: Host, from_host: HostMounts) -> str:
+    """Why the statusline ~/.claude/settings.json names is not to be
+    mounted for what the settings are, empty when it may be. Not where
+    a session can write them, or could at an earlier launch: they are,
+    or lead into, what it writes (from_host.written), settings kept as a
+    link into a repository of dotfiles it is given, or the settings
+    themselves with CLAUDE_AIRLOCK_RW_CONFIG. The file they name is then
+    the session's to choose, for the next launch of any project to
+    mount: ~/.aws/credentials as well as a script. Nor where the
+    settings are not mounted, see withheld: a session has an empty
+    stand-in in their place then, which names no statusline, and they
+    can go through a link a session could point at settings of its
+    own."""
+    path = _settings_path(host)
+    if from_host.written.holds(path):
+        real = os.path.realpath(path)
+        leads = f" (it leads to {real})" if real != path else ""
+        return f"{path}, which names it, is a session's to write{leads}"
+    refused = from_host.refused(path, (host.claude_dir,))
+    if refused is not None:
+        return f"{path}, which names it, is not mounted either: {refused.said}"
+    return ""
 
 
 def mount_own_statusline(
@@ -388,20 +417,27 @@ def mount_own_statusline(
     can write or could, which the session could have pointed anywhere,
     a file whose name says it holds secrets, and one in a directory that
     is never a session's to have, the user's keys, the launcher's
-    settings and records. Where a session can write the settings
-    (CLAUDE_AIRLOCK_RW_CONFIG, or settings kept as a link into a
-    directory it is given), it names the file, and would be given any of
-    the home it named. What the script needs besides itself has to be in
-    the image, or in a directory mounted next to the project
+    settings and records. Nor any where a session can write the
+    settings, or could, see _settings_kept: it names the file, and would
+    be given any of the home it named. Said when one is not mounted.
+    What the script needs besides itself has to be in the image, or in a
+    directory mounted next to the project
     (CLAUDE_AIRLOCK_EXTRA_DIRS_RO)."""
     # Claude's own directory is the one where a statusline is kept as a
     # rule, and what of it a session has is the launcher's to say
     but = (host.claude_dir,)
-    for path in _configured_statusline(host):
-        if not is_under(path, host.home) or not os.path.isfile(path):
-            continue
-        if any(is_under(path, root) for root in mounted):
-            continue
+    named = [
+        path
+        for path in _configured_statusline(host)
+        if is_under(path, host.home)
+        and os.path.isfile(path)
+        and not any(is_under(path, root) for root in mounted)
+    ]
+    kept = _settings_kept(host, from_host) if named else ""
+    if kept:
+        warn(f"the statusline {named[0]} is not mounted: {kept}")
+        return
+    for path in named:
         refused = from_host.refused(path, but)
         if refused:
             warn(f"the statusline {path} is not mounted: {refused.said}")

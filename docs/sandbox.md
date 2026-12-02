@@ -399,6 +399,10 @@ to an interpreter (`bash ~/bin/statusline.sh`).
   [the rules on links](#links-a-session-could-have-left). A script kept
   in a project and linked to from `~/bin` is mounted while it is there,
   not once a session has made it a link to `~/.aws/credentials`.
+- Nor when a session can write your `settings.json`, or could at an
+  earlier launch: kept as a link into a directory a session is given,
+  or after a session with `CLAUDE_AIRLOCK_RW_CONFIG=1`. A session could
+  name any file of your home there.
 - Only the statusline of `~/.claude/settings.json` on the host is
   mounted, not one a project's settings name.
 - It can show the sandbox from the variables a session is started with
