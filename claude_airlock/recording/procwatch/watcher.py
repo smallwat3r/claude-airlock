@@ -27,7 +27,7 @@ from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
 from .proc import NAME_LENGTH, Descriptors, ProcessRead, Root, kept_path, process
-from .record import LineFile, Made, Note, Room, stamped
+from .record import LineFile, Made, Note, Room, Unwritten, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
 
@@ -132,9 +132,8 @@ class Watch:
         self._aloud = aloud
         self._proc = proc
         self._room = Room()
-        # Of the lines that could not be written since the last that was,
-        # how many, and the times of the first and of the last of them
-        self._unwritten: tuple[int, float, float] | None = None
+        # The lines that could not be written, see _write
+        self._unwritten = Unwritten()
         # Not itself, nor what started it
         self._own = {os.getpid(), os.getppid()}
         # What reads a process, see process of proc.py
@@ -224,31 +223,9 @@ class Watch:
             self._speak(line, counted)
 
     def _write(self, line: str) -> None:
-        """Write a line to the record. One that cannot be written (a full
-        disk, which a session can bring about) is counted, with when, and
-        the watcher goes on: once one can be again, a line says how many
-        were not and between which times (see Note.UNWRITTEN), ahead of
-        it. A record that would stop at the first is one a session could
-        have the watcher write no more of, for as long as it runs, by
-        filling the disk for a moment."""
-        try:
-            if self._unwritten:
-                lines, since, until = self._unwritten
-                gap = stamped(
-                    note=Note.UNWRITTEN, lines=lines, since=since, until=until
-                )
-                self._out.write(gap)
-                self._out.flush()
-                self._room.took(gap)
-                self._unwritten = None
-            self._out.write(line)
-            self._out.flush()
-        except OSError:
-            now = round(time.time(), 3)
-            lines, since, _ = self._unwritten or (0, now, now)
-            self._unwritten = (lines + 1, since, now)
-            return
-        self._room.took(line)
+        """Write a line to the record, one that cannot be written counted
+        and said once one can be, see Unwritten."""
+        self._unwritten.write(self._out, self._room, line)
 
     def _speak(self, line: str, counted: bool = False) -> None:
         """Say a line aloud, for what follows the session as it runs: to

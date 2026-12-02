@@ -25,6 +25,7 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
+from claude_airlock.recording import procwatch
 from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
 from claude_airlock.recording.procwatch import cgroup
 from claude_airlock.report import tails
@@ -876,6 +877,33 @@ class HostHealthTest(LauncherTest):
         kept = Path(self.host.state.process_records_dir, noted["processes"])
         assert kept.name.endswith(".jsonl")
         assert processes.read_record(kept).outside == "gVisor (gv)"
+
+    def test_lines_that_could_not_be_written_are_said_once_one_can_be(self):
+        # A session can fill the disk the record is on for a moment, to
+        # have what ran then go without a word
+        record = self.watched(looks=1)
+        kept = record._file
+        assert kept is not None
+        record._file = procwatch.LineFile("/dev/full")
+        record.note_at(
+            record.start + 2, False, {"pid": 60, "ppid": 2, "exe": "/c", "argv": ["c"]}
+        )
+        record.note(health={"mem": [1, 2]})
+        record._file.close()
+        record._file = kept
+        record.note_at(
+            record.start + 4,
+            False,
+            {"pid": 70, "ppid": 2, "exe": "/ls", "argv": ["ls"]},
+        )
+        record.keep(self.host, record.start + 9)
+        (noted,) = self.sessions_noted()
+        read = processes.read_record(
+            Path(self.host.state.process_records_dir, noted["processes"])
+        )
+        (gap,) = read.unwritten
+        assert gap.lines == 2
+        assert [process.pid for process in read.processes] == [70]
 
     def test_readings_after_a_time_are_read_from_a_growing_record(self):
         record = self.watched(looks=2)

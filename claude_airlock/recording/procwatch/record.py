@@ -8,6 +8,7 @@ import enum
 import json
 import os
 import time
+from typing import Protocol
 
 # The record stops at this size, which bounds what a session can make the
 # sidecar write
@@ -111,6 +112,52 @@ class Room:
     def took(self, line: str) -> None:
         """Count a line that was written."""
         self._written += len(line)
+
+
+class Lines(Protocol):
+    """Where the lines of a record go: a LineFile, or a file of text."""
+
+    def write(self, line: str, /) -> object: ...
+
+    def flush(self) -> None: ...
+
+
+class Unwritten:
+    """The lines of a record that could not be written, see write."""
+
+    def __init__(self) -> None:
+        # How many since the last that was, and the times of the first and
+        # of the last of them
+        self._gap: tuple[int, float, float] | None = None
+
+    def write(self, out: Lines, room: Room, line: str) -> None:
+        """Write a line to a record with the room it has. One that cannot
+        be written (a full disk, which a session can bring about) is
+        counted, with when, and what writes goes on: once one can be
+        again, a line says how many were not and between which times
+        (see Note.UNWRITTEN), ahead of it. A record that would stop at
+        the first is one a session could have written no more of, for as
+        long as it runs, by filling the disk for a moment. The watcher's
+        and the launcher's of a session from outside alike, see
+        host_health.py."""
+        try:
+            if self._gap:
+                lines, since, until = self._gap
+                gap = stamped(
+                    note=Note.UNWRITTEN, lines=lines, since=since, until=until
+                )
+                out.write(gap)
+                out.flush()
+                room.took(gap)
+                self._gap = None
+            out.write(line)
+            out.flush()
+        except OSError:
+            now = round(time.time(), 3)
+            lines, since, _ = self._gap or (0, now, now)
+            self._gap = (lines + 1, since, now)
+            return
+        room.took(line)
 
 
 class Made(enum.Enum):

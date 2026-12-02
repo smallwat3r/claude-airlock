@@ -70,7 +70,7 @@ from .proc import (
     command_line,
     kept_path,
 )
-from .record import LineFile, Made, Note, Room, lined, stamped
+from .record import LineFile, Made, Note, Room, Unwritten, lined, stamped
 from .rules import OpenedOnce, Secrets, Telling, normal
 from .tables import started_last
 
@@ -91,6 +91,7 @@ __all__ = [
     "Room",
     "Secrets",
     "Telling",
+    "Unwritten",
     "addresses",
     "cgroup",
     "command_line",

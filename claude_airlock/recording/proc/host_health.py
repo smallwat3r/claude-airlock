@@ -66,6 +66,7 @@ from ..procwatch import (
     Made,
     Note,
     Room,
+    Unwritten,
     lined,
     stamped,
 )
@@ -210,6 +211,8 @@ class HealthRecord:
     _writing: threading.Lock = field(
         default_factory=threading.Lock, repr=False, compare=False
     )
+    # The lines that could not be written, see note_at
+    _unwritten: Unwritten = field(default_factory=Unwritten, repr=False, compare=False)
 
     @classmethod
     def begin(cls, host: Host, session: str, runtime: str) -> HealthRecord:
@@ -256,9 +259,10 @@ class HealthRecord:
         gvisor.py), leaves room for what is, a session that starts
         processes without end must not be rid of its connections and of
         how it was doing that way. A line that cannot be written is
-        dropped, one written in part is ended by the next, see LineFile.
-        Not through the path: a line that comes once the record is kept
-        would make the file again, see keep."""
+        counted and said once one can be, as the watcher does (see
+        Unwritten), one written in part is ended by the next, see
+        LineFile. Not through the path: a line that comes once the record
+        is kept would make the file again, see keep."""
         line = stamped(**said) if when is None else lined(when, said)
         with self._writing:
             if self._file is None:
@@ -266,9 +270,7 @@ class HealthRecord:
             fitted = self._room.fitted(line, reserved)
             if fitted is None:
                 return
-            with suppress(OSError):
-                self._file.write(fitted)
-                self._room.took(fitted)
+            self._unwritten.write(self._file, self._room, fitted)
 
     def keep(self, host: Host, end: float) -> None:
         """Finish the record: remove the .part suffix, add the session
