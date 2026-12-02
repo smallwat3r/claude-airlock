@@ -215,6 +215,14 @@ def _prompt_project(line: bytes) -> str | None:
     return project if isinstance(project, str) else None
 
 
+def prompt_history(host: Host) -> Path:
+    """The project's own prompt history, which Claude Code adds a line to
+    for each prompt typed in its own UI, mounted over the session's (see
+    _prepare_store). Its path alone, nothing made: with the history shared
+    there is none, the host's has the prompts of every project."""
+    return Path(host.state.history_store, PROMPT_HISTORY)
+
+
 def _prepare_store(host: Host) -> Path:
     """The project's store with what is mounted from it in place. What
     each is mounted over is made with the session's ~/.claude, see

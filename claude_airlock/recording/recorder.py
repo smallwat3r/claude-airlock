@@ -118,6 +118,7 @@ from ..projects import (
     transcript_files,
     worktree_of,
 )
+from ..sandbox.history import prompt_history
 from ..settings import Host
 from .records import moment
 
@@ -1196,8 +1197,12 @@ def transcripts_copied(host: Host, days: int) -> Iterator[Copier]:
     """While a session runs, keep the launcher's copies of the project's
     transcripts up with them, those of the transcripts gone kept so many
     days (see let_go_of_old_copies). Gives what copies them, which knows
-    how long each was when the session started."""
+    how long each was when the session started. A prompt typed in the
+    session with no transcript seen written is said, see
+    _warn_none_written."""
     let_go_of_old_copies(host, days)
+    prompts = prompt_history(host)
+    typed_before = _size(prompts)
     copier = Copier(host, time.time() - 1)
     try:
         with in_background(_keep_copying, copier):
@@ -1229,7 +1234,39 @@ def transcripts_copied(host: Host, days: int) -> Iterator[Copier]:
                 " of them is not known",
             )
         _warn_unseen(copier)
+        if _size(prompts) > typed_before:
+            _warn_none_written(copier)
         _warn_large(copier, host, days)
+
+
+def _size(path: Path) -> int:
+    """How long a file is, none when it is not there or cannot be told."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _warn_none_written(copier: Copier) -> None:
+    """Say that the launcher saw no transcript of a session written while
+    the session ran, though a prompt was typed in it (the project's prompt
+    history grew): --trace has nothing of it but what the launcher recorded
+    itself. Claude Code writes one once something is said, and none where
+    it cannot write: a session it moved (/cd, set_cwd of the SDK) before it
+    wrote into the directory of another project, which is covered
+    read-only in a session (see history.py), keeps none at all. Not of a
+    session in which nothing was typed, which keeps none either, nor of
+    line mode, whose prompts are not in that history. One moved into a
+    directory of projects made meanwhile writes there, which is said of
+    those (see _warn_moved)."""
+    if copier.first_written()[1]:
+        return
+    warn(
+        "a prompt was typed in this session and the launcher saw no transcript"
+        " of it written, --trace has none of it: Claude Code keeps none of a"
+        " session moved (/cd) into the directory of another project, which is"
+        " read-only in a session",
+    )
 
 
 def _warn_large(copier: Copier, host: Host, days: int) -> None:

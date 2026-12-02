@@ -205,7 +205,10 @@ which one can still be moved.
     is left as it is.
 - **The history of other projects.** Their transcripts are covered by
   empty directories, not those of the project's git worktrees, which are
-  its own. The prompt history, the paste cache and the file history are
+  its own. Read-only, a cover is no place for a transcript: a session
+  that `/cd` moves into one before it wrote keeps none, which its end and
+  `--trace` say (see [The transcript](trace.md#the-transcript)). The
+  prompt history, the paste cache and the file history are
   kept per project, so `claude` on the host cannot rewind the files of a
   session run in the sandbox. A project's prompt history starts from the
   host's latest lines of it, those in its last 64 MB.

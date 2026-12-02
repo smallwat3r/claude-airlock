@@ -21,9 +21,9 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import files, projects, settings
 from claude_airlock.events import labelled
-from claude_airlock.recording import recorder
+from claude_airlock.recording import recorder, started
 from claude_airlock.report import session_trace
-from claude_airlock.sandbox import history
+from claude_airlock.sandbox import history, runtime
 
 # How long the copies of a transcript that is gone are kept by default
 DAYS = settings.Settings().transcript_days
@@ -1374,6 +1374,63 @@ class RecorderTest(LauncherTest):
             " the session ran (-home-me-elsewhere)"
         ) in said
         assert "what was written there is not copied, nor known" in said
+
+    def test_a_session_that_kept_no_transcript_is_said_at_its_end_and_traced(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        top = projects.projects_dir(self.host)
+        # The session before, which kept its transcript
+        long_ago = self.now - 100
+        os.utime(self.transcript, (long_ago, long_ago))
+        recorder.catch_up(self.transcript, self.copy)
+        start = started.Start.of(
+            settings.Settings(), runtime.DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        started.note_start(self.host, "claude-proj", start)
+        started.note_end(
+            self.host, "claude-proj", [str(self.transcript.relative_to(top))]
+        )
+        # A sibling project, whose directory a directory of this one
+        # dashes to: covered read-only in a session (see history.py)
+        theirs = self.transcripts.with_name(self.transcripts.name + "-sub")
+        theirs.mkdir()
+        (theirs / "1b.jsonl").write_text(json.dumps(self.entries[0]) + "\n")
+        os.utime(theirs / "1b.jsonl", (long_ago, long_ago))
+        assert theirs.name in history._other_projects(self.host)
+        # Moved there with /cd before it wrote, Claude Code writes nothing,
+        # though the prompt typed is in the project's history
+        prompts = history.prompt_history(self.host)
+        prompts.parent.mkdir(parents=True, exist_ok=True)
+        prompts.write_text("")
+        started.note_start(self.host, "claude-proj", start)
+        with recorder.transcripts_copied(self.host, DAYS) as copier:
+            prompts.write_text(prompts.read_text() + '{"display": "hi"}\n')
+        started.note_end(self.host, "claude-proj", *copier.first_written())
+        said = capsys.readouterr().err
+        assert (
+            "a prompt was typed in this session and the launcher saw no"
+            " transcript of it written, --trace has none of it"
+        ) in said
+        # A plain --trace shows the session before, and says it is not the
+        # latest, with --json too
+        traced = self.launch("--trace").stdout
+        assert "$ curl https://evil.test" in traced
+        not_latest = labelled(
+            "picked", "not the latest session: the one in claude-proj begun"
+        )
+        assert f"# {not_latest}" in traced
+        assert "kept NO TRANSCRIPT the launcher saw written" in traced
+        header = json.loads(self.launch("--trace", "--json").stdout.splitlines()[0])
+        assert "kept NO TRANSCRIPT" in json.dumps(header)
+        # Of a session in which nothing was typed, which keeps none, a
+        # --shell one among them, nothing is said as it ends
+        with recorder.transcripts_copied(self.host, DAYS):
+            pass
+        assert "saw no transcript" not in capsys.readouterr().err
+        # Nor of one that wrote its transcript
+        with recorder.transcripts_copied(self.host, DAYS):
+            self.add_call(self.transcript, 9, "make")
+        assert "saw no transcript" not in capsys.readouterr().err
 
     def test_a_move_between_the_listing_and_its_turn_is_no_time_out_of_sight(self):
         copier = recorder.Copier(self.host, time.time() - 60)

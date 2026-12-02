@@ -36,6 +36,7 @@ import pydoc
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
 
 from ..budget import Budget
@@ -273,31 +274,64 @@ def _latest(host: Host, files: list[Path]) -> tuple[Path, list[str]]:
     (see copy_rank), which a command left running in the session can
     choose, and the header says so. The same without a note, of a
     project whose sessions ran before the launcher noted them, or
-    without it."""
+    without it. The sessions noted over that kept none of their own are
+    passed over, and said, see _none_kept."""
     top = projects_dir(host)
     # The latest of the same copy, a transcript in two of the project's
     # directories at once
     copied = {copy_path(host, path): path for path in reversed(files)}
     stays = noted_stays(host)
+    # Those passed over that kept none, the latest first
+    none_kept: list[NotedStay] = []
     for at in range(len(stays) - 1, -1, -1):
         stay = stays[at]
         if stay.over is None or stay.written is None:
-            return files[0], [labelled("picked", _copied_last(stay))]
+            picked = labelled("picked", _copied_last(stay))
+            return files[0], [*_none_kept(none_kept), picked]
         theirs = _first_of_others(host, stays[:at], stay)
         for named in stay.written:
             copy = copy_path(host, top / named)
             if copy in copied and copy not in theirs:
-                return copied[copy], _picked_lines(host, stay, copy)
+                return copied[copy], [
+                    *_none_kept(none_kept),
+                    *_picked_lines(host, stay, copy),
+                ]
+        if all(copy_path(host, top / named) in theirs for named in stay.written):
+            none_kept.append(stay)
     if not copy_rank(host, files[0])[0]:
         # Of sessions run without the launcher, which copied none
-        return files[0], []
+        return files[0], _none_kept(none_kept)
     # The record of starts keeps the latest lines of every project
     said = (
         "the transcript the launcher copied last: no session noted in the"
         " record of starts names one that is here, and a command it ran"
         " could choose which that is, see --trace list"
     )
-    return files[0], [labelled("picked", said)]
+    return files[0], [*_none_kept(none_kept), labelled("picked", said)]
+
+
+def _none_kept(stays: list[NotedStay]) -> list[str]:
+    """The line of the header that says the sessions that ran after the
+    one shown kept no transcript of their own the launcher saw written
+    (see note_end), by the latest of them, none where none did: the trace
+    of an earlier session would read as the latest otherwise. A --shell
+    session keeps none, nor does one in which nothing was said, and
+    neither does Claude Code moved (/cd, set_cwd of the SDK) before it
+    wrote into the directory of another project, which is read-only in a
+    session (see history.py): nothing the launcher has tells which."""
+    if not stays:
+        return []
+    latest = stays[0]
+    more = len(stays) - 1
+    others = f" (and {more} before it)" if more else ""
+    said = (
+        f"not the latest session: the one in {flat(latest.container)} begun"
+        f" {datetime.fromtimestamp(latest.start):%Y-%m-%d %H:%M}{others} kept NO"
+        " TRANSCRIPT the launcher saw written, as a --shell session, one in which"
+        " nothing was said, or Claude Code moved (/cd) before it wrote into the"
+        " directory of another project, read-only in a session"
+    )
+    return [labelled("picked", said)]
 
 
 def _copied_last(stay: NotedStay) -> str:

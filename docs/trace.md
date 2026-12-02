@@ -816,13 +816,23 @@ what came of it:
   project's (of a project whose path is longer than 181 characters, as
   Claude Code cuts the names of those directories with a hash): those
   directories are named when the session ends.
+- A session moved by `/cd` before it wrote into the directory of another
+  project, which is read-only in a session, keeps no transcript at all:
+  Claude Code has nowhere to write it. The end of the session says so
+  where a prompt was typed in Claude Code's own UI (the project's prompt
+  history grew) and no transcript was written, and `--trace` that the
+  latest session kept `NO TRANSCRIPT`, which a session in which nothing
+  was said, or a `--shell` one, also keeps.
 - The latest session, the one `--trace` shows when none is named, is the
   launcher's word: the first transcript its copier saw written while the
   latest session ran, not the one written to last, which a command left
   running could choose. A `# picked` line names the others written
   meanwhile. Of a session not noted to be over (it runs, or its launcher
   was killed), it is the one the launcher added to last, and `# picked`
-  says so.
+  says so. Sessions after it that kept no transcript of their own are
+  passed over, and `# picked` says so: `not the latest session: the one
+  in claude-proj begun 2026-01-02 10:05 kept NO TRANSCRIPT the launcher
+  saw written`.
 - A line that holds no entry is `UNREADABLE`, kept by `--failed`: half a
   line written ahead of an entry, which Claude Code does not do.
 - The transcripts of subagents are copied and compared the same way,
@@ -1404,7 +1414,8 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
 - Ahead of this, as it stops copying, the launcher says what it could
   not: transcripts `NOT SEEN` at times, directories of transcripts it
   could not list, the directories it cannot tell to be its worktrees' and
-  those made while the session ran (see [The transcript](#the-transcript)).
+  those made while the session ran, and that a prompt was typed and no
+  transcript of it written (see [The transcript](#the-transcript)).
 
 ## Following a session
 
