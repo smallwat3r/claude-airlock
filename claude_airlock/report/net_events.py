@@ -32,7 +32,6 @@ from ..recording.pcap import (
 )
 from ..recording.processes import (
     SHOWN_PARENTS,
-    UNREADABLE_PROGRAM,
     Opened,
     Process,
     ProcessRecord,
@@ -41,6 +40,7 @@ from ..recording.processes import (
     shown_others,
 )
 from ..recording.procwatch import MOST_DESCRIPTORS
+from ..recording.procwatch.linked import MOST_LINKED
 from ..recording.records import TracedSession, read_traced_sessions
 from ..recording.secrets import own_login, said
 from ..recording.started import stays_between
@@ -786,7 +786,7 @@ def _process_events(record: ProcessRecord) -> list[Event]:
     for process in record.processes:
         parent = record.process(process.parent, process.when)
         details = [flat(f"[{process.pid}] {process.command}")[:PROCESS_WIDTH]]
-        details.append("exe: " + (flat(process.program) or UNREADABLE_PROGRAM))
+        details.append("exe: " + (flat(process.program) or process.unknown_program))
         if parent:
             details.append(flat(f"parent: [{parent.pid}] {parent.name}"))
         fields = {
@@ -981,6 +981,16 @@ def watched_summary(
         lines.append(f"  {slowed(record)}")
     if record.unreadable:
         lines.append("  which process made a connection could not be seen")
+    lines += _not_looked_for(record)
+    return lines + health_summary(record.samples, record.ended)
+
+
+def _not_looked_for(record: ProcessRecord) -> list[str]:
+    """The lines of the header on what the watcher of a session did not
+    look for past one of its bounds: the sockets it keeps, the
+    descriptors it looks through and the files of secrets it knows by
+    their inode."""
+    lines = []
     if record.too_many_sockets:
         lines.append(
             "  more sockets were open at once than the watcher keeps: which"
@@ -993,7 +1003,13 @@ def watched_summary(
             " a connection or a file of secrets it held past those was NOT"
             " LOOKED FOR"
         )
-    return lines + health_summary(record.samples, record.ended)
+    if record.too_many_found:
+        lines.append(
+            "  more files of secrets were found than the watcher knows by"
+            f" their inode, {MOST_LINKED}: one held under another name past"
+            " them was NOT LOOKED FOR"
+        )
+    return lines
 
 
 def _captured_connections(

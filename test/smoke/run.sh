@@ -272,8 +272,9 @@ capture_and_processes() {
   recorder="$(python_check processes_recorded_by)"
   if [ "${recorder}" != watcher ]; then inside=no-watcher; fi
   # Where the runtime tells the launcher what runs, the launcher reads the
-  # CPU each process used inside the session
-  if [ "${recorder}" = runtime ]; then inside+=" cpu-reader"; fi
+  # CPU each process used inside the session, and a process is told of
+  # until the last of its threads ends
+  if [ "${recorder}" = runtime ]; then inside+=" cpu-reader first-thread"; fi
   rm -f "${captured}"* "${watched}"*
   session "${inside} capture" CLAUDE_AIRLOCK_NET_LOG=1 CLAUDE_AIRLOCK_PROC_LOG=1
   # The session joins the capture once every tcpdump of it writes the

@@ -12,6 +12,7 @@ import math
 import signal
 import subprocess
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Self
@@ -25,11 +26,11 @@ from ..docker import (
     docker_answer,
     docker_ok,
 )
-from ..files import json_object, private_dir
+from ..files import json_object, private_dir, write_whole
 from ..launcher import Launcher, session_alive
 from ..notice import warn
 from ..settings import Host
-from .records import TracedSession, record_traced_session
+from .records import TracedSession, moment, record_traced_session
 
 # The processes a sidecar can have at once, it runs one program
 SIDECAR_PIDS = 16
@@ -46,6 +47,15 @@ NOT_ASKED = "docker could not be asked how it ended"
 # What the copy of a sidecar's file is named with until it is whole, after
 # its name, see Sidecar.copy_out: no reader looks for it
 COPYING = ".copying"
+# What the note of a sidecar left for a later launcher to collect is named
+# with, after its name and its start, next to its copies, see Sidecar.leave
+LEFT = ".left"
+
+
+class Unanswered(Exception):
+    """Docker did not answer as what a sidecar recorded was copied out of
+    it: a daemon that hangs, or is down for now, which may pass. See
+    Sidecar.leave."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,34 @@ class Ending:
             how_ended=self.how,
             ended_with_session=self.with_session,
         )
+
+
+@dataclass(frozen=True)
+class Left:
+    """What the launcher of a sidecar it could not collect knew of it then
+    (see Sidecar.leave), which docker cannot tell once it was stopped: how
+    it ended, and when its session did, none where that was not known."""
+
+    ending: Ending
+    end: float | None
+
+    def as_json(self) -> str:
+        how = self.ending
+        said = {"early": how.early, "how": how.how, "with_session": how.with_session}
+        return json.dumps({**said, "end": self.end})
+
+    @classmethod
+    def read(cls, said: str) -> Left | None:
+        """What as_json wrote, none for anything else."""
+        about = json_object(said)
+        if about is None or not isinstance(about.get("how", ""), str):
+            return None
+        ending = Ending(
+            moment(about.get("early")),
+            about.get("how", "")[:200],
+            moment(about.get("with_session")),
+        )
+        return cls(ending, moment(about.get("end")))
 
 
 @dataclass(frozen=True)
@@ -251,9 +289,11 @@ class Sidecar:
         """Called once the oldest copies have gone, for a kind that keeps
         more than one file of each."""
 
-    def nothing_recorded(self) -> None:
+    def nothing_recorded(self, left_behind: bool = False) -> None:
         """Called when what was copied out of the sidecar holds no record,
-        see recorded, while the sidecar is still there to say why."""
+        see recorded, while the sidecar is still there to say why.
+        left_behind as for collect: said of a session that is not this
+        launcher's."""
 
     def not_copied(self, host: Host, left_behind: bool) -> TracedSession | None:
         """Called when nothing could be copied out of the sidecar, while
@@ -261,7 +301,7 @@ class Sidecar:
         record, but for a kind that tells the two apart. Gives the line to
         note of that, with how the sidecar ended added to it, none for
         none. left_behind as for collect."""
-        self.nothing_recorded()
+        self.nothing_recorded(left_behind)
         return None
 
     def ending(self) -> Ending:
@@ -293,16 +333,41 @@ class Sidecar:
         name first (COPYING), then given its own: a copy that fails part
         way is never one that was made, and removing what is left of it
         removes nothing else. None when there was nothing to copy.
-        Raises OSError when the directory cannot be made."""
+        Raises OSError when the directory cannot be made, and Unanswered
+        when docker did not answer: the copy failed, and docker could not
+        say then whether the sidecar is there. A copy that failed while
+        docker answers is made once more, one that failed for want of an
+        answer (it did not end in its time) is made then."""
         target = Path(
             private_dir(directory), f"{self.name}-{int(self.start)}.{self.EXTENSION}"
         )
         copying = target.with_name(target.name + COPYING)
-        if docker_ok("cp", f"{self.name}:{self.FILE}", str(copying)):
+        if self._copied_to(copying):
             copying.replace(target)
             return target
-        copying.unlink(missing_ok=True)
+        if not self._answered():
+            raise Unanswered
+        if self._copied_to(copying):
+            copying.replace(target)
+            return target
         return None
+
+    def _copied_to(self, copying: Path) -> bool:
+        """Copy the sidecar's file to a path, whether it could be: what is
+        left of one that failed is removed."""
+        if docker_ok("cp", f"{self.name}:{self.FILE}", str(copying)):
+            return True
+        copying.unlink(missing_ok=True)
+        return False
+
+    def _answered(self) -> bool:
+        """Whether docker answers whether the sidecar is there, whichever
+        way: a daemon that does not answer that does not answer a copy
+        either."""
+        listed = docker_answer(
+            "ps", "--all", f"--filter=name={self.name}", "--format={{.Names}}"
+        )
+        return listed is not None
 
     def last_wrote(self, copied: Path) -> float:
         """When the sidecar last wrote to a file that was copied out of
@@ -318,12 +383,16 @@ class Sidecar:
         now, with the session. Not that of a sidecar that was left
         behind, which is collected when a launcher next runs, hours or a
         reboot later: its time ends when it last wrote, there is nothing
-        of its session after that. Each line noted says how the sidecar
+        of its session after that, but where its launcher noted when as
+        it left it, see leave. Each line noted says how the sidecar
         ended, see ending: a sidecar that ended before its session reads
-        as one that recorded all there was otherwise."""
-        ending = self.ending()
+        as one that recorded all there was otherwise. One docker did not
+        answer for as it was copied out is left, see leave."""
+        left = self.left(host) if left_behind else None
+        ending = left.ending if left else self.ending()
         patience = [] if self.STOP_SECONDS is None else [f"--time={self.STOP_SECONDS}"]
         docker_ok("stop", *patience, self.name)
+        kept = True
         try:
             directory = self.directory(host)
             copied = self.copy_out(directory)
@@ -332,14 +401,17 @@ class Sidecar:
                 if lost is not None:
                     record_traced_session(host, ending.told(lost))
             elif self.recorded(copied):
-                end = self.last_wrote(copied) if left_behind else time.time()
+                end = self._ended(copied, left_behind, left)
                 line = self.noted(copied.name, end)
                 record_traced_session(host, ending.told(line))
             else:
                 copied.unlink(missing_ok=True)
-                self.nothing_recorded()
+                self.nothing_recorded(left_behind)
             keep_latest(Path(directory), f"*.{self.EXTENSION}", self.KEPT)
             self.pruned(Path(directory))
+        except Unanswered:
+            kept = False
+            self.leave(host, left or Left(ending, None if left_behind else time.time()))
         except OSError as problem:
             # Said and passed over: this runs as a session ends, and what
             # is left to do then (the check of tamper.py) matters more
@@ -347,10 +419,61 @@ class Sidecar:
                 f"the {self.RECORD} was not kept: {problem}",
             )
         finally:
-            self.remove()
+            if kept:
+                self.remove()
+                with suppress(OSError):
+                    self._left_note(host).unlink()
+
+    def _ended(self, copied: Path, left_behind: bool, left: Left | None) -> float:
+        """When the session ended whose record was copied out: now, else
+        when its launcher noted it did as it left the sidecar (see leave),
+        else when the sidecar last wrote."""
+        if not left_behind:
+            return time.time()
+        if left is not None and left.end is not None:
+            return left.end
+        return self.last_wrote(copied)
 
     def remove(self) -> None:
         docker_ok("rm", "--force", self.name)
+
+    def leave(self, host: Host, left: Left) -> None:
+        """Leave the sidecar for a later launcher to collect as one left
+        behind (see collect_left_behind), docker not answering as what it
+        recorded was copied out: removed, it would take that along. With
+        a note of what this launcher knew of it, which docker cannot tell
+        once it was stopped (see Left), unless an earlier launcher left
+        one. No more of those notes are kept than of the copies, one of a
+        sidecar removed by hand is collected by no launcher. Said, and
+        that the note could not be written where it could not."""
+        try:
+            note = self._left_note(host)
+            write_whole(str(note), left.as_json(), replace=False)
+            keep_latest(note.parent, f"*{LEFT}", self.KEPT)
+            unnoted = ""
+        except OSError as problem:
+            unnoted = f", and how it ended could not be noted: {problem}"
+        warn(
+            f"the {self.RECORD} of {self.session} was not copied out of its"
+            f" sidecar, docker did not answer: {self.name} is left for the"
+            f" next launch to collect{unnoted}"
+        )
+
+    def left(self, host: Host) -> Left | None:
+        """What the launcher of the sidecar noted as it left it, see leave,
+        none where it noted nothing that holds up."""
+        try:
+            said = self._left_note(host).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        return Left.read(said)
+
+    def _left_note(self, host: Host) -> Path:
+        """Where the note of the sidecar left is, see leave: next to the
+        copies of its kind, after its name and its start. Raises OSError
+        when the directory cannot be made."""
+        directory = private_dir(self.directory(host))
+        return Path(directory, f"{self.name}-{int(self.start)}{LEFT}")
 
 
 def keep_latest(directory: Path, pattern: str, kept: int) -> None:

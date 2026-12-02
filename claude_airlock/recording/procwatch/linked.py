@@ -12,9 +12,11 @@ from .rules import Secrets
 
 # The files of secrets are known by their device and inode too, see
 # Linked: found again every so many seconds, no more than so many of
-# them, nor more of what is in each of their directories looked at,
-# which a session can fill. And no more links followed on the way to
-# one than the kernel follows.
+# them at a look, nor kept known for the session, nor more of what is in
+# each of their directories looked at, which a session can fill. Far
+# more than a session holds of its own, its logins renewed a few times
+# a day and the keys of ~/.ssh and ~/.gnupg, and little to keep. And no
+# more links followed on the way to one than the kernel follows.
 LINKED_EVERY = 5.0
 MOST_LINKED = 1000
 MOST_IN_DIRECTORY = 256
@@ -30,23 +32,39 @@ def identity(about: os.stat_result) -> Identity:
 class Linked:
     """The files of secrets by what the kernel knows a file by, each with
     its path and its kind: a hard link to one is another name of the same
-    file, which a process can hold open by that name, ln ~/.ssh/id_rsa x;
-    cat x. Found under the root of a process of the session (see within),
-    no more often than LINKED_EVERY seconds: a file of secrets is written
-    anew under its name as another file, as a login is renewed. One that
-    had a link to it when it was last found is known after that too, the
-    link is still to it. No more than MOST_LINKED of either, a session
-    can fill the directories of secrets with as many as it likes.
+    file, and so is the name one was moved to, which a process can hold
+    it open by, ln ~/.ssh/id_rsa x; cat x, mv hosts.yml h; cat h. Found
+    under the root of a process of the session (see within), no more
+    often than LINKED_EVERY seconds: a file of secrets is written anew
+    under its name as another file, as a login is renewed. Each is known
+    from when it was first found until the session is over, by the path
+    and the kind it had then, wherever it is since: a move is no open,
+    and the next look finds nothing at its name. No more than MOST_LINKED
+    found at a look nor kept known, a session can fill the directories of
+    secrets with as many as it likes: whether there were more is said,
+    see too_many. Those found at the last look are known as they were
+    found then all the same, a link to one is seen through while it is
+    there.
+
+    The kernel can give a file made after one of them was removed (a
+    login written anew) the inode that one had, and it is then taken to
+    be that file of secrets. That errs on the side of telling: all a
+    session can bring about that way is to be told of as holding one,
+    which it can by opening one.
 
     Not of the names hidden from the session (see Secrets of rules.py):
     each is a file mounted over one of the name, which nothing links to,
-    a link is made within a mount alone."""
+    a link is made within a mount alone, nor can it be moved."""
 
     def __init__(self, secrets: Secrets) -> None:
         self._secrets = secrets
+        # Those found at the last look, and every one found since the
+        # session began, as first found
         self._found: dict[Identity, tuple[str, str]] = {}
-        self._linked: dict[Identity, tuple[str, str]] = {}
+        self._kept: dict[Identity, tuple[str, str]] = {}
         self._looked = -math.inf
+        # Whether more were found than are known, see MOST_LINKED
+        self.too_many = False
 
     def look(self, root: str, now: float) -> None:
         """Find the files of secrets under root, a root of the session as
@@ -56,25 +74,37 @@ class Linked:
         self._looked = now
         found: dict[Identity, tuple[str, str]] = {}
         for path, kind, about in self._kept_in(root):
-            if len(found) >= MOST_LINKED:
-                break
+            held = identity(about)
             # By the first of its paths, that of the container's home
-            known = found.setdefault(identity(about), (path, kind))
-            room = len(self._linked) < MOST_LINKED
-            if about.st_nlink > 1 and (room or identity(about) in self._linked):
-                self._linked[identity(about)] = known
+            if held not in found:
+                if len(found) >= MOST_LINKED:
+                    self.too_many = True
+                    break
+                found[held] = (path, kind)
+            self._keep(held, found[held])
         self._found = found
+
+    def _keep(self, held: Identity, known: tuple[str, str]) -> None:
+        """Know a file of secrets until the session is over, as it was
+        first found, while there is room for it."""
+        if held in self._kept:
+            return
+        if len(self._kept) >= MOST_LINKED:
+            self.too_many = True
+            return
+        self._kept[held] = known
 
     @property
     def known(self) -> bool:
         """Whether any file of secrets is known by what the kernel knows
         it by."""
-        return bool(self._found or self._linked)
+        return bool(self._found or self._kept)
 
     def of(self, held: Identity) -> tuple[str, str] | None:
         """The path and the kind of the file of secrets a file is, by what
-        the kernel knows it by, none for one that is none."""
-        return self._found.get(held) or self._linked.get(held)
+        the kernel knows it by, none for one that is none: as found at the
+        last look, else as first found."""
+        return self._found.get(held) or self._kept.get(held)
 
     def _kept_in(self, root: str) -> Iterator[tuple[str, str, os.stat_result]]:
         """The files of secrets under root: each file of the rules there

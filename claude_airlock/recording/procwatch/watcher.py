@@ -159,9 +159,11 @@ class Watch:
         self._holders = Holders(proc)
         self._said_unreadable = False
         # Whether it was said that the sockets were more than are kept,
-        # and that a process had more descriptors than are looked through
+        # that a process had more descriptors than are looked through, and
+        # that more files of secrets were found than are known, see Linked
         self._said_too_many = False
         self._said_too_many_descriptors = False
+        self._said_too_many_found = False
         # The root of the session's processes, once its mounts were read,
         # and of each process, whether its program is the image's, of
         # those where that could be told, see Root of proc.py
@@ -445,9 +447,15 @@ class Watch:
     def _look_for_links(self, pids: list[int], now: float) -> None:
         """Find the files of secrets by what the kernel knows them by, see
         Linked, under the root of the first process of the session: that
-        of its container, whose init docker runs."""
-        if self._linked is not None and pids:
-            self._linked.look(f"{self._proc}/{min(pids)}/root", now)
+        of its container, whose init docker runs. Note once that there
+        were more of them than are known."""
+        linked = self._linked
+        if linked is None or not pids:
+            return
+        linked.look(f"{self._proc}/{min(pids)}/root", now)
+        if linked.too_many and not self._said_too_many_found:
+            self._said_too_many_found = True
+            self.note(reserved=True, note=Note.TOO_MANY_FOUND)
 
     def _look_at_files(self, pid: int) -> None:
         """Note each file of secrets a process holds open that it was not

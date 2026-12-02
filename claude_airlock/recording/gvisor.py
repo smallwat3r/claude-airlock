@@ -30,16 +30,22 @@ not told why a point was dropped, nor which.
 
 Not told: a file opened by openat2 or by a handle, which have no point
 of their own, unless it is closed again (close is told with the file's
-path, as gVisor finds it); a connection's own port, nor the kind of
-socket a connect is of, so a connection of the record is found by where
-it went and when, as one of the processes that connected there about
-then, see ProcessRecord.also_connected (the kind is told of the call
-that makes a socket, by its descriptor alone, which can be given another
-socket with nothing told, by close_range then a descriptor received over
-a Unix socket: a connect passed over for its kind would be the session's
-to choose); a socket that waits for connections, under a runsc older
-than the point of listen (release-20260727.0). A process's parent is the
-one that made it, not the one that took it in once that one was gone.
+path, as gVisor finds it), nor one opened through a symbolic link that
+is not closed: a process that ends holding it, or puts another in its
+place with dup2, closes nothing gVisor tells of; a file of secrets by
+another name of it, a hard link or the name it was moved to, which is
+all gVisor tells of it as it is opened and closed, where the watcher
+knows it by its inode (see linked.py of procwatch); a connection's own
+port, nor the kind of socket a connect is of, so a connection of the
+record is found by where it went and when, as one of the processes that
+connected there about then, see ProcessRecord.also_connected (the kind
+is told of the call that makes a socket, by its descriptor alone, which
+can be given another socket with nothing told, by close_range then a
+descriptor received over a Unix socket: a connect passed over for its
+kind would be the session's to choose); a socket that waits for
+connections, under a runsc older than the point of listen
+(release-20260727.0). A process's parent is the one that made it, not
+the one that took it in once that one was gone.
 
 The record is written on the host, where only the user and root reach,
 as gVisor's sinks write: a session can neither stop it nor reach it. The
@@ -56,7 +62,7 @@ import socket
 import struct
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Protocol
@@ -77,7 +83,7 @@ from .procwatch import (
     kept_path,
     unmapped,
 )
-from .procwatch.proc import NAME_LENGTH
+from .procwatch.proc import MOST_ARGUMENTS, NAME_LENGTH
 from .unix_socket import PrivateSocket
 
 if TYPE_CHECKING:
@@ -109,8 +115,18 @@ MOST_PENDING = 10_000
 # The processes kept track of, by their id: a session that has more at
 # once than that has those past them told of with the program unknown
 MOST_KNOWN = 50_000
+# The threads of those kept track of, past the first of each, for a
+# process to be let go of once none of its tasks is left (see _Tasks):
+# twice as many, a session runs few processes of many threads. One that
+# has a thread made past them is kept until its id is another's
+MOST_THREADS = 2 * MOST_KNOWN
 # Seconds between two lines on how many points gVisor dropped
 DROPPED_EVERY = 5.0
+# How long the readers of what gVisor told are waited for once the session
+# is over, all of them together, for the record to have what was sent
+# last (see Monitor.finish): the sandbox is gone by then, and a reader
+# ends once it has read what that sent, in well under a second as a rule
+READERS_WAIT = 2.0
 # Numbers of Linux as the session's processes give them to gVisor's
 # kernel, the same whatever the host is, not those of errno and socket
 # here: what openat is given for a path from the directory the process
@@ -213,22 +229,35 @@ class Message:
     """The fields of a protobuf message by their number, each as often
     as it came: a number, or the bytes of a text or of a message. The
     schema is gVisor's, the fields are read by their numbers there. And
-    whether it was cut short, the start of a longer one, see read."""
+    whether it was cut short, the start of a longer one, or read no
+    further than the most of a field, see read."""
 
     fields: dict[int, list[int | bytes]]
     cut: bool = False
 
     @classmethod
-    def read(cls, data: bytes | memoryview, cut: bool = False) -> Message:
+    def read(
+        cls,
+        data: bytes | memoryview,
+        cut: bool = False,
+        most: Mapping[int, int] | None = None,
+    ) -> Message:
         """Raises NotThis for what is not a message. Of the start of one
         (cut), its fields up to the one the cut is in, which is passed
-        over: what ends in the middle of a field is no message else."""
+        over: what ends in the middle of a field is no message else. Of
+        a field most gives a number for, no more values than that are
+        read: the message is cut before the one past them, what follows
+        is not taken apart."""
         fields: dict[int, list[int | bytes]] = {}
+        most = most or {}
         at = 0
         try:
             while at < len(data):
                 number, value, at = _field(data, at)
-                fields.setdefault(number, []).append(value)
+                values = fields.setdefault(number, [])
+                if number in most and len(values) >= most[number]:
+                    return cls(fields, cut=True)
+                values.append(value)
         except _CutShort:
             if not cut:
                 raise
@@ -319,20 +348,71 @@ def opened_path(pathname: str, fd: int, cwd: str, fd_path: str) -> str:
 Line = tuple[float, bool, dict]
 
 
+class _Tasks:
+    """The tasks of each process kept track of, its threads, by their
+    ids: a process is gone once none of them is left, not when its first
+    ends, which can end and leave the others running (pthread_exit of
+    its main thread). No more threads than MOST_THREADS past the first of
+    each: a process that had one made past them is never taken to be
+    gone, until its id is told of again, as another process's."""
+
+    def __init__(self) -> None:
+        self._of: dict[int, set[int]] = {}
+        self._threads = 0
+
+    def began(self, process: int) -> None:
+        """A process that has one task, whose id is its own: as it was
+        made, or once it became another program, which ends every other
+        task of it first."""
+        self._let_go(process)
+        self._of[process] = {process}
+
+    def made(self, process: int, thread: int) -> None:
+        """A thread was made in a process."""
+        tasks = self._of.get(process)
+        if tasks is None or thread in tasks:
+            return
+        if self._threads >= MOST_THREADS:
+            self._let_go(process)
+            return
+        tasks.add(thread)
+        self._threads += 1
+
+    def ended(self, process: int, task: int) -> bool:
+        """A task of a process ended: whether it was the last of it."""
+        tasks = self._of.get(process)
+        if tasks is None or task not in tasks:
+            return False
+        if len(tasks) == 1:
+            del self._of[process]
+            return True
+        tasks.discard(task)
+        self._threads -= 1
+        return False
+
+    def _let_go(self, process: int) -> None:
+        """Keep track of the tasks of a process no more."""
+        tasks = self._of.pop(process, None)
+        if tasks:
+            self._threads -= len(tasks) - 1
+
+
 class Told:
     """What gVisor tells of one sandbox, as the lines of the record: it
     keeps track of the processes, for each process made to be the
-    program the one that made it was, and for a file to be told of once
-    for each process, or program, see OpenedOnce. The launcher's reader
-    of the CPU each process used (see cpu_inside.py) is no process of
-    the session's: the first to become it, by its command line, is not
-    told of. A session that starts one first only keeps that one out."""
+    program the one that made it was, until none of its tasks is left
+    (see _Tasks), and for a file to be told of once for each process, or
+    program, see OpenedOnce. The launcher's reader of the CPU each
+    process used (see cpu_inside.py) is no process of the session's: the
+    first to become it, by its command line, is not told of. A session
+    that starts one first only keeps that one out."""
 
     def __init__(self, secrets: Secrets) -> None:
         self._secrets = secrets
         # Each process: its program and its command line, and the one
         # that made it
         self._known: dict[int, tuple[str, list[str], int]] = {}
+        self._tasks = _Tasks()
         # The files of secrets told of, by the process's id
         self._opened = OpenedOnce()
         # The container the sandbox said it is of, empty until it did
@@ -362,16 +442,17 @@ class Told:
         came before the cut, where that is all that is needed of it, see
         _CUT_NEEDS: a program started with more arguments than that is
         told with those that came, as a command line the watcher cuts.
-        Raises NotThis for any other."""
-        needs = self._CUT_NEEDS.get(kind) if cut else ()
-        if needs is None:
+        Raises NotThis for any other. A message is read no further than
+        what is kept of it needs, see _MOST_FIELDS."""
+        if cut and kind not in self._CUT_NEEDS:
             raise NotThis("cut short")
         if kind in (SYSCALL_OPEN, SYSCALL_CLOSE) and self._unread(payload):
             return []
         taken = self._TAKEN.get(kind)
         if taken is None:
             return []
-        message = Message.read(payload, cut)
+        message = Message.read(payload, cut, self._MOST_FIELDS.get(kind))
+        needs = self._CUT_NEEDS.get(kind, ()) if message.cut else ()
         if not set(needs) <= message.fields.keys():
             raise NotThis("cut short of what is needed of it")
         context = Context.of(message)
@@ -398,7 +479,8 @@ class Told:
         one that made it is, until it becomes another."""
         made = message.number(4)
         if made <= 0 or made == context.process:
-            # A thread of the process, nothing new
+            # A thread of the process, nothing new to tell
+            self._tasks.made(context.process, message.number(3))
             return []
         program, argv, _ = self._known.get(context.process, ("", [], 0))
         return [self._process(context.when, made, context.process, program, argv)]
@@ -417,9 +499,9 @@ class Told:
         return [self._process(context.when, context.process, parent, program, argv)]
 
     def _exited(self, _message: Message, context: Context) -> list[Line]:
-        """A task ended: of a process, its last, whose id is the
-        process's."""
-        if context.thread == context.process:
+        """A task ended: a process is let go of with the last of its
+        tasks, see _Tasks."""
+        if self._tasks.ended(context.process, context.thread):
             self._known.pop(context.process, None)
         return []
 
@@ -428,6 +510,7 @@ class Told:
     ) -> Line:
         if pid in self._known or len(self._known) < MOST_KNOWN:
             self._known[pid] = (program, argv, parent)
+            self._tasks.began(pid)
         # A process that is told of again is another one: its files are
         # told of again as well
         self._opened.forget(pid)
@@ -507,6 +590,15 @@ class Told:
     # to come before the cut: those come in the order of their numbers,
     # and of an exec its context and program before its arguments
     _CUT_NEEDS: ClassVar[dict[int, tuple[int, ...]]] = {SENTRY_EXEC: (1, 2)}
+
+    # Of the messages that are read no further than so many values of a
+    # field, those: of an exec, the arguments a command line keeps (see
+    # command_line of procwatch), and it is cut at the one past them. A
+    # session can start a program with hundreds of thousands, each taken
+    # apart on the thread that reads what gVisor tells
+    _MOST_FIELDS: ClassVar[dict[int, dict[int, int]]] = {
+        SENTRY_EXEC: {3: MOST_ARGUMENTS},
+    }
 
     _TAKEN: ClassVar[dict[int, Callable[[Told, Message, Context], list[Line]]]] = {
         CONTAINER_START: _started,
@@ -599,6 +691,11 @@ class Monitor:
         # dropped was last said, see _write
         self._told = False
         self._said_dropped = 0.0
+        # What waits for the sandboxes, and what reads each, see finish,
+        # and whether nothing is to be written to the record any more
+        self._server: threading.Thread | None = None
+        self._readers: list[threading.Thread] = []
+        self._finished = False
         self._lock = threading.Lock()
 
     @classmethod
@@ -609,7 +706,8 @@ class Monitor:
             host.state.gvisor_dir, session, socket.SOCK_SEQPACKET, 4
         )
         monitor = cls(secrets, listener)
-        threading.Thread(target=monitor._serve, daemon=True).start()
+        monitor._server = threading.Thread(target=monitor._serve, daemon=True)
+        monitor._server.start()
         return monitor
 
     def point(self, host: Host) -> bool:
@@ -654,10 +752,33 @@ class Monitor:
         self.sandbox_made()
         self._listener.close()
 
+    def finish(self) -> bool:
+        """Stop listening, and wait for the readers to write what was sent
+        last, READERS_WAIT seconds at most in all: once the session is
+        over its sandbox is gone, and a reader ends as it has read all
+        that sent. Nothing is written to the record after that, which is
+        kept next: a reader that is not done would write to one that is
+        over. Whether every reader was done."""
+        self.close()
+        until = time.monotonic() + READERS_WAIT
+        if self._server is not None:
+            self._server.join(max(until - time.monotonic(), 0.0))
+        with self._lock:
+            readers = list(self._readers)
+        for reader in readers:
+            reader.join(max(until - time.monotonic(), 0.0))
+        with self._lock:
+            self._finished = True
+        return not any(reader.is_alive() for reader in readers)
+
     def _serve(self) -> None:
         # Until it is closed, the session has ended
         while (sandbox := self._listener.accept()) is not None:
-            threading.Thread(target=self._read, args=(sandbox,), daemon=True).start()
+            reader = threading.Thread(target=self._read, args=(sandbox,), daemon=True)
+            with self._lock:
+                self._readers = [one for one in self._readers if one.is_alive()]
+                self._readers.append(reader)
+            reader.start()
 
     def _read(self, sandbox: socket.socket) -> None:
         """Read what one sandbox tells, until it is done or is not of the
@@ -739,10 +860,10 @@ class Monitor:
         word first the first time, and every DROPPED_EVERY seconds at most
         how many points were dropped, by gVisor (dropped) or here, at the
         end of what the sandbox tells whenever that changed: false while
-        the record has not begun."""
+        the record has not begun, and once it is over, see finish."""
         with self._lock:
             record = self._record
-            if record is None:
+            if record is None or self._finished:
                 return False
             if not self._told:
                 self._told = True

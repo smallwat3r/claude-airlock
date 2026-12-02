@@ -2047,6 +2047,115 @@ class SidecarTest(LauncherTest):
         assert ends[0] == ended
         assert ends[1] >= self.now
 
+    def test_a_watcher_left_behind_with_nothing_recorded_is_said_by_its_session(
+        self,
+    ):
+        # Collected at a launch an hour after its session started
+        started = round(self.now - 3600)
+        about = {"project": str(self.project), "start": started, "pid": 2**22 - 7}
+        listed = {"FAKE_PS": f"claude-old.procs\t{json.dumps(about)}"}
+        with (
+            mock.patch.dict(os.environ, listed),
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            processes.Watcher.collect_left_behind(self.host)
+        when = datetime.fromtimestamp(started)
+        assert said.getvalue() == (
+            f"claude-airlock: the processes of claude-old, a session started"
+            f" {when:%Y-%m-%d %H:%M:%S} whose launcher left it behind, were not"
+            " recorded\n"
+        )
+        assert ["rm", "--force", "claude-old.procs"] in self.calls()
+
+    def collected_while_docker_does_not_answer(
+        self,
+        watcher: processes.Watcher,
+        left_behind: bool = False,
+        fails: int = 2,
+        answers: bool = False,
+    ) -> str:
+        """Collect a sidecar whose file docker cp does not copy out the
+        first so many times, a daemon that hangs or is down for now, which
+        does not answer what else it is asked then either (FAKE_DOWN, see
+        harness.py), but where it answers. What is said."""
+        docker_ok = sidecar.docker_ok
+        copies: list[str] = []
+
+        def not_answering(*args: str) -> bool:
+            if args[0] == "cp":
+                copies.append(args[-1])
+                if len(copies) <= fails:
+                    return False
+            return docker_ok(*args)
+
+        down = {} if answers else {"FAKE_DOWN": "1"}
+        with (
+            mock.patch.dict(os.environ, down),
+            mock.patch.object(sidecar, "docker_ok", not_answering),
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            watcher.collect(self.host, left_behind)
+        return said.getvalue()
+
+    def test_a_sidecar_docker_did_not_answer_for_is_left_to_collect(self):
+        records = Path(self.host.state.process_records_dir)
+        watcher = processes.Watcher.for_session("claude-proj", str(self.project))
+        said = self.collected_while_docker_does_not_answer(watcher)
+        assert said == (
+            "claude-airlock: the process record of claude-proj was not copied out"
+            " of its sidecar, docker did not answer: claude-proj.procs is left for"
+            " the next launch to collect\n"
+        )
+        assert ["rm", "--force", SIDECAR] not in self.calls()
+        # With what its launcher knew of it, for the next launch
+        assert len(list(records.glob(f"{SIDECAR}-*{sidecar.LEFT}"))) == 1
+        assert not list(records.glob("*.jsonl"))
+        assert not Path(self.host.state.traced_sessions.path).exists()
+
+    def test_a_copy_that_failed_while_docker_answers_is_made_again(self):
+        watcher = processes.Watcher.for_session("claude-proj", str(self.project))
+        with mock.patch.dict(os.environ, {"FAKE_PROCESSES": str(self.record_file)}):
+            # Once, then docker answers: a copy that did not end in its time
+            said = self.collected_while_docker_does_not_answer(
+                watcher, fails=1, answers=True
+            )
+        assert said == ""
+        (copied,) = Path(self.host.state.process_records_dir).glob("*.jsonl")
+        assert copied.read_text() == self.record_file.read_text()
+        assert ["rm", "--force", SIDECAR] in self.calls()
+
+    def test_a_sidecar_left_is_collected_as_its_launcher_noted_it(self):
+        # Its session ended an hour ago, the sidecar of its watcher with it
+        ended = float(round(self.now - 3600))
+        watcher = processes.Watcher.for_session("claude-proj", str(self.project))
+        watcher = dataclasses.replace(watcher, start=ended - 200)
+        state = {"procs": self.ended_at(ended, ExitCode=137)}
+        with (
+            mock.patch.dict(os.environ, {"FAKE_SIDECAR_ENDED": json.dumps(state)}),
+            mock.patch.object(sidecar.time, "time", lambda: ended),
+        ):
+            self.collected_while_docker_does_not_answer(watcher)
+        # The next launch, docker answers: how it ended is not asked again,
+        # docker stop has it end otherwise, nor does its session end when
+        # its watcher last wrote
+        os.utime(self.record_file, (self.now, self.now))
+        environment = {"FAKE_PROCESSES": str(self.record_file)}
+        with mock.patch.dict(os.environ, environment):
+            asked = len(self.calls())
+            said = self.collected_while_docker_does_not_answer(
+                watcher, left_behind=True, fails=0, answers=True
+            )
+        assert said == ""
+        (line,) = records.read_traced_sessions(self.host)
+        assert line.end == ended
+        assert line.ended_with_session == int(ended) + 0.123456789
+        assert (line.ended_early, line.how_ended) == (None, "")
+        inspect = ["container", "inspect", "--format={{json .State}}", SIDECAR]
+        assert inspect not in self.calls()[asked:]
+        assert ["rm", "--force", SIDECAR] in self.calls()
+        records_dir = Path(self.host.state.process_records_dir)
+        assert not list(records_dir.glob(f"*{sidecar.LEFT}"))
+
     @staticmethod
     def ended_at(when: float, **state: object) -> dict:
         """How docker says a container that ended at a time is, with the

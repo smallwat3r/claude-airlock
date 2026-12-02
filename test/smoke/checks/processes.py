@@ -4,7 +4,9 @@ and that the HTTPS connection in the capture is tied to it. Of a
 watcher's record, that its looks touched it once the watcher read as the
 session's user: the time of the copy is then when it last looked. And
 that it told curl, of the image's read-only root, for the image's. Of
-gVisor's, that the launcher's reader of the CPU used is not among them.
+gVisor's, that the launcher's reader of the CPU used is not among them,
+and that a process made after the first thread of the one that made it
+ended is told as the program it is.
 
 Usage: processes.py RECORD_PREFIX CAPTURE_PREFIX"""
 
@@ -28,6 +30,14 @@ if record.outside:
     # The reader in the session is the launcher's, not the session's
     readers = [process for process in record.processes if process.argv == ARGV]
     require(not readers, readers)
+    # A process whose first thread ended, and the one another thread of
+    # it made then, as the program it is (inside/first-thread.sh)
+    ended = [
+        process
+        for process in record.processes
+        if process.argv[-1:] == ("first-thread-ends",)
+    ]
+    require(len(ended) >= 2 and all(process.program for process in ended), ended)
 if not record.outside:
     # By the mounts of the session's init and the device of its root
     curls = [process for process in record.processes if process.name == "curl"]

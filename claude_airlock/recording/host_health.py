@@ -124,9 +124,10 @@ def cgroup_of(pid: int, container: str, proc: str = "/proc") -> str:
 class SessionMonitor(Protocol):
     """What tells what runs in a session, which its cgroup does not, to
     its record: told when the session's container is found, then when
-    its record has begun, see gvisor.py. Whether it was told anything by
-    the session's sandbox, and what each process is called, as the
-    watcher names them."""
+    its record has begun, see gvisor.py, and once the session is over,
+    before its record is kept, whether it wrote all it was told. Whether
+    it was told anything by the session's sandbox, and what each process
+    is called, as the watcher names them."""
 
     @property
     def told(self) -> bool: ...
@@ -134,6 +135,8 @@ class SessionMonitor(Protocol):
     def sandbox_made(self) -> None: ...
 
     def attach(self, record: HealthRecord, container: str) -> None: ...
+
+    def finish(self) -> bool: ...
 
     def name_of(self, pid: int) -> str: ...
 
@@ -436,10 +439,12 @@ def _wait_on(waited: list[_Waited], stop: threading.Event) -> None:
 class Watched:
     """What watch began of a session: its record, none until that is
     begun, and whether the memory and CPU use of the session go to it,
-    which takes the cgroup of its container."""
+    which takes the cgroup of its container. Why the record could not be
+    begun, empty unless it could not."""
 
     record: HealthRecord | None = None
     measured: bool = False
+    unmade: str = ""
 
     def finish(self, host: Host, told: bool) -> None:
         """Keep the record once the session is over, see keep, unless it
@@ -477,7 +482,8 @@ def watch(
         return
     try:
         record = HealthRecord.begin(host, session, runtime)
-    except OSError:
+    except OSError as problem:
+        watched.unmade = str(problem)
         return
     watched.record, watched.measured = record, bool(cgroup)
     if monitor:
@@ -517,19 +523,42 @@ def health_recorded(
     """Record the memory and CPU use of a session while it runs, and
     whether it ran into its process limit, from the cgroup of its
     container, with what a monitor is told of what runs in it. runtime
-    is the runtime's name as shown to the user. When the cgroup was not
-    found, that memory and CPU use were not recorded is said once the
-    session is over, unless the session ended within a few seconds."""
+    is the runtime's name as shown to the user. Once the session is
+    over, the monitor writes what it was told last before the record is
+    kept. What was not recorded is said then, see _say_unrecorded."""
     watched = Watched()
     started = time.time()
     try:
         with in_background(watch, host, session, runtime, watched, monitor):
             yield
     finally:
+        behind = monitor is not None and not monitor.finish()
         watched.finish(host, told=bool(monitor and monitor.told))
-        if not watched.measured and time.time() - started >= SOON_OVER:
+        _say_unrecorded(watched, monitor, time.time() - started)
+        if behind and watched.record is not None:
             warn(
-                "the memory and CPU use of this session was"
-                " not recorded, because the cgroup of its container was not"
-                " found on this host",
+                f"what {runtime} told last of this session may be MISSING from"
+                " its record, it was still being read once the session ended"
             )
+
+
+def _say_unrecorded(
+    watched: Watched, monitor: SessionMonitor | None, lasted: float
+) -> None:
+    """Say what was not recorded of a session that is over: all of it,
+    with why, when its record could not be begun, else its memory and
+    CPU use when the cgroup of its container was not found, unless the
+    session ended within a few seconds."""
+    if watched.unmade:
+        what = (
+            "neither the memory and CPU use of this session nor what ran in it was"
+            if monitor
+            else "the memory and CPU use of this session was not"
+        )
+        warn(f"{what} recorded, its record could not be made: {watched.unmade}")
+    elif not watched.measured and lasted >= SOON_OVER:
+        warn(
+            "the memory and CPU use of this session was"
+            " not recorded, because the cgroup of its container was not"
+            " found on this host",
+        )

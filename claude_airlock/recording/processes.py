@@ -55,6 +55,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -192,8 +193,8 @@ class Watcher(Sidecar):
             with suppress(OSError):
                 os.unlink(aloud_path(host, self.name))
 
-    def nothing_recorded(self) -> None:
-        _say_not_recorded(self)
+    def nothing_recorded(self, left_behind: bool = False) -> None:
+        _say_not_recorded(self, left_behind)
 
 
 def aloud_path(host: Host, watcher: str) -> str:
@@ -327,10 +328,22 @@ def watcher_started(record: Path) -> bool:
         return False
 
 
-def _say_not_recorded(watcher: Watcher) -> None:
+def _say_not_recorded(watcher: Watcher, left_behind: bool) -> None:
     """Say that a session's processes were not recorded, with what its
     watcher had to say for itself. Said when the session is over: while it
-    runs the terminal is the session's."""
+    runs the terminal is the session's. Of this launcher's session, unless
+    it ended within SOON_OVER of when its watcher started. Of one whose
+    launcher left its watcher behind (left_behind), collected at a later
+    launch, by its name and when it started, whenever it ended: that is
+    not known, and this launcher's session is another."""
+    if left_behind:
+        started = datetime.fromtimestamp(watcher.start)
+        watcher.say(
+            f"the processes of {watcher.session}, a session started"
+            f" {started:%Y-%m-%d %H:%M:%S} whose launcher left it behind, were"
+            " not recorded"
+        )
+        return
     if time.time() - watcher.start < SOON_OVER:
         return
     watcher.say(
@@ -393,6 +406,10 @@ def processes_recorded(
 # (prctl PR_SET_DUMPABLE), which leaves the command line it wrote for
 # itself readable. The name is then its own word
 UNREADABLE_PROGRAM = "NOT READABLE, it is named as it says itself"
+# What is said of a process whose program the runtime did not tell (see
+# gvisor.py): made by one it had not told of, whose points it dropped, or
+# past those the launcher keeps track of. It has no word of its own
+UNTOLD_PROGRAM = "NOT TOLD, the runtime did not say what it runs"
 
 
 @dataclass(frozen=True)
@@ -400,7 +417,8 @@ class Process:
     """A process as it was noted: when, what it ran and whose child it
     is, and whether its program is the image's, on the session's
     read-only root, as the watcher could tell (see Root of procwatch),
-    none where the record does not say."""
+    none where the record does not say. And whether the runtime told of
+    it (told, see gvisor.py), not a watcher that looked."""
 
     when: float
     pid: int
@@ -408,6 +426,7 @@ class Process:
     program: str
     argv: tuple[str, ...]
     image: bool | None = None
+    told: bool = False
 
     @property
     def of_image(self) -> bool:
@@ -426,7 +445,8 @@ class Process:
         session could have put there under any name (/tmp/.x/git). Where
         it could not be read, what it says it is, marked as that (git?):
         a process can keep its program from being read and call itself
-        anything, see UNREADABLE_PROGRAM."""
+        anything, see UNREADABLE_PROGRAM. A ? alone where the runtime did
+        not tell that either, see UNTOLD_PROGRAM."""
         if self.program:
             return os.path.basename(self.program) if self.of_image else self.program
         return os.path.basename(self.argv[0] if self.argv else "") + "?"
@@ -436,6 +456,12 @@ class Process:
         """Its command line, the program named as it really is: the first
         word of a command line is the process's own to choose."""
         return " ".join([self.name, *self.argv[1:]])
+
+    @property
+    def unknown_program(self) -> str:
+        """What is said of its program where that is not known: that the
+        runtime did not tell it, or that it could not be read."""
+        return UNTOLD_PROGRAM if self.told else UNREADABLE_PROGRAM
 
 
 # What a process, a gap of the record and what held a connection are put
@@ -581,6 +607,9 @@ class ProcessRecord:
     # The first process that had more descriptors than the watcher looks
     # through, none when none did: what it held past them was not seen
     too_many_descriptors: int | None = None
+    # Whether more files of secrets were found than the watcher knows by
+    # their inode: one past them held under another name was not seen
+    too_many_found: bool = False
     # The session's own Claude Code, by its id: the first process noted
     # to run the image's program as a child of the container's init, none
     # before one was. Any other run of that program is a command's, which
@@ -676,6 +705,7 @@ class ProcessRecord:
         note = said["note"]
         self.unreadable |= note == Note.UNREADABLE
         self.too_many_sockets |= note == Note.TOO_MANY_SOCKETS
+        self.too_many_found |= note == Note.TOO_MANY_FOUND
         # Each as first said, should a line say it again
         if note == Note.FULL and self.full_at is None:
             self.full_at = when
@@ -762,6 +792,7 @@ class ProcessRecord:
             str(said["exe"]),
             argv,
             image if isinstance(image, bool) else None,
+            told=bool(self.outside),
         )
         self.processes.append(found)
         if (

@@ -567,6 +567,69 @@ class WatcherTest(LauncherTest):
         assert inodes.of(linked.identity(login.stat())) == found
         assert inodes.of(linked.identity((root / "tmp/x").stat())) == found
 
+    def test_a_file_of_secrets_moved_to_another_name_is_noted_as_it(self):
+        root = self.session_root()
+        key = root / HOME.lstrip("/") / ".ssh/id_ed25519"
+        proc = self.holding(812, str(root / "tmp/k"))
+        (proc / "1").mkdir()
+        (proc / "1/root").symlink_to(root)
+        out = io.StringIO()
+        watch = self.watch(proc, out)
+        watch._look_for_links([1, 812], 0.0)
+        # mv, no open: the next look finds nothing at its name
+        key.rename(root / "tmp/k")
+        for look in (1, 2):
+            watch._look_for_links([1, 812], look * linked.LINKED_EVERY)
+        watch._look_at_processes([812], 0.0)
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [line for line in said if "opened" in line] == [
+            {
+                "t": said[-1]["t"],
+                "opened": f"{HOME}/.ssh/id_ed25519",
+                "secret": "ssh",
+                "pids": [812],
+            }
+        ]
+
+    def test_more_files_of_secrets_than_are_known_is_said_once(self):
+        root = self.session_root()
+        keys = root / HOME.lstrip("/") / ".ssh"
+        proc = self.work / "proc"
+        (proc / "1").mkdir(parents=True)
+        (proc / "1/root").symlink_to(root)
+        out = io.StringIO()
+        watch = self.watch(proc, out)
+        with mock.patch.object(linked, "MOST_LINKED", 2):
+            watch._look_for_links([1], 0.0)
+            # The login and a key were found first, and stay known
+            login = root / HOME.lstrip("/") / ".claude/.credentials.json"
+            moved = login.rename(root / "tmp/c")
+            (keys / "id_ed25519").rename(root / "tmp/k")
+            (keys / "new").write_text("secret")
+            watch._look_for_links([1], linked.LINKED_EVERY)
+            inodes = watch._linked
+            assert inodes is not None
+            assert inodes.of(linked.identity(moved.stat())) == (
+                f"{HOME}/.claude/.credentials.json",
+                "claude",
+            )
+            assert inodes.of(linked.identity((root / "tmp/k").stat())) is not None
+            # One found past them is known while it is where it was found
+            new = linked.identity((keys / "new").stat())
+            assert inodes.of(new) == (f"{HOME}/.ssh/new", "ssh")
+            (keys / "new").rename(root / "tmp/n")
+            watch._look_for_links([1], 2 * linked.LINKED_EVERY)
+            assert inodes.of(new) is None
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        notes = [line for line in said if "note" in line]
+        assert notes == [{"t": notes[0]["t"], "note": "too many found"}]
+        assert noted(*said).too_many_found
+        assert not noted().too_many_found
+        # Which the header of the trace says
+        header = net_events.watched_summary(noted(*said), verbose=False)
+        found = "more files of secrets were found than the watcher knows"
+        assert any(found in line and "NOT LOOKED FOR" in line for line in header)
+
     def test_a_path_of_the_session_is_followed_within_its_root(self):
         root = self.session_root()
         inside = str(root / HOME.lstrip("/"))

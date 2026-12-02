@@ -504,15 +504,20 @@ class HostHealthTest(LauncherTest):
         assert watched.measured
         return watched.record
 
-    def recorded_without_cgroup(self, told: bool) -> str:
+    def recorded_without_cgroup(
+        self, told: bool, last: bool = False, behind: bool = False
+    ) -> str:
         """A session whose cgroup is not found (cgroup version 1, a daemon
         elsewhere), with a monitor that is told of curl when it is, as
-        gVisor tells of it. What the launcher says when it is over."""
+        gVisor tells of it, and of wget last, written as it finishes, and
+        not done by then where it is behind. What the launcher says when
+        it is over."""
 
         class Monitor:
             def __init__(self) -> None:
                 self.told = False
                 self.made = False
+                self.record: host_health.HealthRecord | None = None
 
             def sandbox_made(self) -> None:
                 self.made = True
@@ -523,11 +528,19 @@ class HostHealthTest(LauncherTest):
             def attach(self, record: host_health.HealthRecord, container: str) -> None:
                 assert self.made
                 assert container == CONTAINER
+                self.record = record
                 if told:
                     self.told = True
                     curl = {"pid": 812, "ppid": 1, "exe": "/usr/bin/curl", "argv": []}
                     record.note_at(None, False, curl)
 
+            def finish(self) -> bool:
+                if last and self.record:
+                    wget = {"pid": 813, "ppid": 1, "exe": "/usr/bin/wget", "argv": []}
+                    self.record.note_at(None, False, wget)
+                return not behind
+
+        monitor = Monitor()
         with (
             mock.patch.object(
                 host_health, "container_process", lambda name: (7, CONTAINER)
@@ -536,7 +549,7 @@ class HostHealthTest(LauncherTest):
             mock.patch.object(host_health, "SOON_OVER", 0.0),
             contextlib.redirect_stderr(io.StringIO()) as said,
             host_health.health_recorded(
-                self.host, "claude-proj", "gVisor (gv)", Monitor()
+                self.host, "claude-proj", "gVisor (gv)", monitor
             ),
         ):
             pass
@@ -551,6 +564,44 @@ class HostHealthTest(LauncherTest):
         assert read.samples == []
         # Memory and CPU use alone were not recorded, and that is said
         assert "memory and CPU use of this session was not recorded" in said
+
+    def test_what_the_monitor_was_told_last_is_written_before_it_is_kept(self):
+        said = self.recorded_without_cgroup(told=True, last=True)
+        (noted,) = self.sessions_noted()
+        kept = Path(self.host.state.process_records_dir, noted["processes"])
+        read = processes.read_record(kept)
+        assert [process.pid for process in read.processes] == [812, 813]
+        assert "MISSING" not in said
+
+    def test_a_monitor_still_reading_as_the_record_is_kept_is_said(self):
+        said = self.recorded_without_cgroup(told=True, behind=True)
+        assert (
+            "what gVisor (gv) told last of this session may be MISSING from its"
+            " record, it was still being read once the session ended"
+        ) in said
+
+    def test_a_record_that_could_not_be_made_says_what_was_not_recorded(self):
+        def unmade(*args: object) -> host_health.HealthRecord:
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(host_health.HealthRecord, "begin", unmade):
+            said = self.recorded_without_cgroup(told=True)
+        assert (
+            "neither the memory and CPU use of this session nor what ran in it"
+            " was recorded, its record could not be made: [Errno 28] No space"
+            " left on device"
+        ) in said
+        # Said once, by why nothing was recorded: not by the cgroup
+        assert "cgroup" not in said
+        assert not Path(self.host.state.traced_sessions.path).exists()
+        # Without a monitor, of the memory and CPU use alone
+        watched = host_health.Watched(unmade="it could not")
+        with contextlib.redirect_stderr(io.StringIO()) as alone:
+            host_health._say_unrecorded(watched, None, 0.0)
+        assert alone.getvalue() == (
+            "claude-airlock: the memory and CPU use of this session was not"
+            " recorded, its record could not be made: it could not\n"
+        )
 
     def test_a_record_without_cgroup_nor_what_ran_is_not_kept(self):
         said = self.recorded_without_cgroup(told=False)

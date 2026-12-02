@@ -11,6 +11,7 @@ import os
 import socket
 import threading
 import time
+from contextlib import AbstractContextManager
 from pathlib import Path
 from unittest import mock
 
@@ -81,9 +82,16 @@ def execed(pid: int, program: str, *argv: str, parent: int = 0, **about) -> byte
     )
 
 
-def cloned(parent: int, made: int, thread: int = 0) -> bytes:
-    """CloneInfo of sentry.proto."""
-    return message(context(parent), field(3, thread or made), field(4, made))
+def cloned(parent: int, made: int, thread: int = 0, by: int | None = None) -> bytes:
+    """CloneInfo of sentry.proto: made by a task of the parent, its first
+    unless by says which."""
+    return message(context(parent, thread=by), field(3, thread or made), field(4, made))
+
+
+def task_exit(pid: int, thread: int | None = None) -> bytes:
+    """TaskExit of sentry.proto: a task of a process ended, its first
+    unless thread says which."""
+    return message(context(pid, thread=thread), field(2, 0))
 
 
 def opened(
@@ -243,6 +251,77 @@ class ToldTest:
         # Each when the point was, of the part of the record of processes
         assert {(when, reserved) for when, reserved, _ in lines} == {(1000.0, False)}
 
+    def test_a_process_is_known_until_the_last_of_its_tasks_ends(self):
+        sandbox = self.told()
+        python = execed(50, "/usr/bin/python3", "python3", "x.py", parent=1)
+        lines = sandbox.take(told.SENTRY_EXEC, python)
+        sandbox.take(told.SENTRY_CLONE, cloned(50, 50, thread=51))
+        # Its main thread ends (pthread_exit), the other forks
+        assert sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50)) == []
+        lines += sandbox.take(told.SENTRY_CLONE, cloned(50, 60, by=51))
+        assert said(lines)[-1] == {
+            "pid": 60,
+            "ppid": 50,
+            "exe": "/usr/bin/python3",
+            "argv": ["python3", "x.py"],
+        }
+        assert sandbox.name_of(50) == "python3"
+        # Let go of once none is left, a thread not told of is none of it
+        sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, thread=52))
+        assert sandbox.name_of(50) == "python3"
+        sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, thread=51))
+        assert sandbox.name_of(50) == "?"
+        assert sandbox.name_of(60) == "python3"
+
+    def test_a_process_that_became_another_program_has_one_task_left(self):
+        sandbox = self.told()
+        sandbox.take(told.SENTRY_EXEC, execed(50, "/usr/bin/python3", "python3"))
+        sandbox.take(told.SENTRY_CLONE, cloned(50, 50, thread=51))
+        sandbox.take(told.SENTRY_EXEC, execed(50, "/usr/bin/curl", "curl"))
+        # The thread the exec ended, told of after it, ends nothing more
+        sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, thread=51))
+        assert sandbox.name_of(50) == "curl"
+        sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50))
+        assert sandbox.name_of(50) == "?"
+
+    def test_a_process_with_more_threads_than_are_kept_is_never_let_go_of(self):
+        sandbox = self.told()
+        with mock.patch.object(told, "MOST_THREADS", 2):
+            for pid in (50, 70):
+                sandbox.take(told.SENTRY_EXEC, execed(pid, "/usr/bin/node", "node"))
+            for thread in (51, 52):
+                sandbox.take(told.SENTRY_CLONE, cloned(50, 50, thread=thread))
+            sandbox.take(told.SENTRY_CLONE, cloned(70, 70, thread=71))
+            for thread in (70, 71):
+                sandbox.take(told.SENTRY_TASK_EXIT, task_exit(70, thread=thread))
+            for thread in (50, 51, 52):
+                sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, thread=thread))
+        # One whose threads were all kept track of is let go of, one that
+        # had one made past them is not
+        assert sandbox.name_of(50) == "?"
+        assert sandbox.name_of(70) == "node"
+        # Its id told of again is another process, kept track of again
+        sandbox.take(told.SENTRY_EXEC, execed(70, "/usr/bin/curl", "curl"))
+        sandbox.take(told.SENTRY_TASK_EXIT, task_exit(70))
+        assert sandbox.name_of(70) == "?"
+
+    def test_a_process_whose_program_was_not_told_is_said_to_be_so(self):
+        # Made by a process whose points gVisor dropped
+        lines = self.told().take(told.SENTRY_CLONE, cloned(50, 60))
+        record = processes.ProcessRecord()
+        started = {"note": procwatch.Note.STARTED, "outside": "gVisor (gv)"}
+        for when, _, line in [(999.0, True, started), *lines]:
+            record.take(json.dumps({"t": when, **line}))
+        (untold,) = record.processes
+        assert (untold.name, untold.program) == ("?", "")
+        assert untold.unknown_program == processes.UNTOLD_PROGRAM
+        # As the trace says it
+        (event,) = net_events._process_events(record)
+        assert event.details[1] == "exe: " + processes.UNTOLD_PROGRAM
+        # One a watcher could not read says what it says it is
+        watched = processes.Process(1.0, 60, 50, "", ("git",))
+        assert watched.unknown_program == processes.UNREADABLE_PROGRAM
+
     def test_the_launchers_reader_is_passed_over_and_the_rest_named(self):
         sandbox = self.told()
         reader = told.READER_ARGV
@@ -260,6 +339,34 @@ class ToldTest:
         argv = ["x" * 600, *map(str, range(100))]
         (line,) = said(self.told().take(told.SENTRY_EXEC, execed(9, "/bin/x", *argv)))
         assert line["argv"] == procwatch.command_line("\0".join(argv).encode())
+
+    def test_no_more_of_a_command_line_is_read_than_is_kept(self):
+        argv = [str(number) for number in range(100_000)]
+        fields = told._field
+        read: list[int] = []
+
+        def counted(data: bytes | memoryview, at: int):
+            read.append(at)
+            return fields(data, at)
+
+        with mock.patch.object(told, "_field", counted):
+            (line,) = said(self.told().take(told.SENTRY_EXEC, execed(9, "/x", *argv)))
+        kept = procwatch.proc.MOST_ARGUMENTS
+        assert line["argv"] == [*argv[:kept], procwatch.CUT]
+        # Its context, the four fields in it, its program, then the
+        # arguments up to the one past those kept
+        assert len(read) == 1 + 4 + 1 + kept + 1
+        # As many as are kept, and no cut
+        (line,) = said(
+            self.told().take(told.SENTRY_EXEC, execed(9, "/x", *argv[:kept]))
+        )
+        assert line["argv"] == argv[:kept]
+        # Of a field with no most, all
+        many = message(*(field(3, "a") for _ in range(5)), field(4, 7))
+        assert told.Message.read(many, most={4: 1}).texts(3) == [b"a"] * 5
+        assert told.Message.read(many, most={3: 2}) == told.Message(
+            {3: [b"a", b"a"]}, cut=True
+        )
 
     def test_a_long_program_is_cut_as_the_watcher_cuts_one(self):
         deep = "/" + "d/" * 400 + "x"
@@ -703,6 +810,49 @@ class MonitorTest(LauncherTest):
         assert exec_line["argv"][0] == "curl"
         assert exec_line["argv"][-1] == procwatch.CUT
         assert lines[-1] == {"dropped": 1}
+
+    def slowed(self, seconds: float) -> AbstractContextManager[object]:
+        """Each exec read the given time after it came."""
+        taken = told.Told._TAKEN[told.SENTRY_EXEC]
+
+        def slow(sandbox: told.Told, read: told.Message, about: told.Context):
+            time.sleep(seconds)
+            return taken(sandbox, read, about)
+
+        return mock.patch.dict(told.Told._TAKEN, {told.SENTRY_EXEC: slow})
+
+    def test_what_was_sent_last_is_written_once_it_is_finished(self):
+        record = FakeRecord()
+        with self.slowed(0.3):
+            monitor = self.listening()
+            monitor.attach(record, CONTAINER)
+            sink = self.connect(monitor)
+            sink.recv(64)
+            sink.send(framed(told.CONTAINER_START, started("/sbin/docker-init")))
+            sink.send(framed(told.SENTRY_EXEC, execed(2, CLAUDE, "claude", parent=1)))
+            # The session is over, its sandbox gone
+            sink.close()
+            assert monitor.finish()
+        assert [line.get("pid") for _, _, line in record.lines] == [None, 1, 2]
+
+    def test_nothing_is_written_once_it_is_finished(self):
+        record = FakeRecord()
+        with self.slowed(1.0), mock.patch.object(told, "READERS_WAIT", 0.2):
+            monitor = self.listening()
+            monitor.attach(record, CONTAINER)
+            sink = self.connect(monitor)
+            sink.recv(64)
+            sink.send(framed(told.CONTAINER_START, started("/sbin/docker-init")))
+            self.wait_for(record, 2)
+            sink.send(framed(told.SENTRY_EXEC, execed(2, CLAUDE, "claude", parent=1)))
+            sink.close()
+            # The reader is still at it, and what it reads then is not written
+            assert not monitor.finish()
+            time.sleep(1.2)
+        assert [line.get("pid") for _, _, line in record.lines] == [None, 1]
+        # Whether a sandbox told anything is as it was
+        assert monitor.attached
+        assert monitor.told
 
     def test_a_sandbox_of_an_older_protocol_is_refused(self):
         monitor = self.listening()

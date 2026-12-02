@@ -932,7 +932,10 @@ sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [81
   and tell to do anything, is shown as any process is.
 - The sidecar sees a file when it looks at a process, so one opened and
   closed between two looks, by `cat` say, is missed. A link to a file of
-  secrets, symbolic or hard, is seen through.
+  secrets, symbolic or hard, is seen through, and so is the name one was
+  moved to: once found, a file of secrets is known by its inode until the
+  session is over. A file made after one was removed can be given its
+  inode, and is then taken for it.
 - Each file is noted once per process, a file hidden by name once per
   program. The header counts them (`files of secrets OPENED`, `NOT
   NOTED` past the bound), the launcher names them when the session is
@@ -1085,8 +1088,12 @@ header says who told (`processes 120 seen to run, as gVisor (runsc)
 told`). What differs:
 
 - Every program started is told, and every file opened or closed, so
-  what lives a moment is there, a file of secrets read at once too. One
-  opened through a hard link is not told as a file of secrets.
+  what lives a moment is there, a file of secrets read at once too. A
+  file of secrets is told by the path it was opened by, or by the one
+  gVisor finds as it is closed: one opened through a hard link or under
+  a name it was moved to is not told, nor one opened through a symbolic
+  link and never closed (its process ends holding it, or `dup2` puts
+  another in its place).
 - A socket that starts to wait for connections is told with runsc
   release-20260727.0 and later: an older one has no `listen` lines.
 - A connection is told by where it went alone, so a connection of the
@@ -1097,10 +1104,13 @@ told`). What differs:
   connection goes to the proxy, so processes that run side by side are
   named together.
 - What gVisor could not send in time is dropped and counted in the
-  header (`COULD NOT BE TOLD`): what ran then may be missing.
+  header (`COULD NOT BE TOLD`): what ran then may be missing, and a
+  process made by one it did not tell of is named `?` (`exe: NOT TOLD`).
 - A session whose sandbox did not connect, or whose cgroup is not found
   (cgroup version 1, a daemon on another host), is said when it is over,
-  with what was recorded of it.
+  with what was recorded of it. So is one whose record could not be made
+  (a full disk), with why, and one whose last points were still being
+  read 2 seconds after it ended (`MISSING`), which the record lacks.
 
 ## How the sandbox was started
 
@@ -1416,6 +1426,12 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   could not list, the directories it cannot tell to be its worktrees' and
   those made while the session ran, and that a prompt was typed and no
   transcript of it written (see [The transcript](#the-transcript)).
+- A sidecar of the recorders whose record docker did not copy out in
+  its time, or that a daemon down for now said nothing of, is left as it
+  is (`left for the next launch to collect`): the next launch copies it
+  out, with when the session ended and how the sidecar did as this one
+  noted them. One whose launcher was killed is collected the same way,
+  and said by its session's name and start when it recorded nothing.
 
 ## Following a session
 
@@ -1565,7 +1581,7 @@ what the last column shows says so.
 | What a launcher copies | 512 MB of a transcript, 2 GB of all in one session, 16 MB of one at a time. A hole of a sparse transcript is copied as a hole (not under gVisor) and counts all the same | `NOT ALL COPIED`, said when the session ends, as are copies past 256 MB on the disk |
 | Transcripts a launcher follows | 2000 in one session, 2000 others looked at at a time | not copied, said when the session ends |
 | A transcript rewritten shorter | Past the fifth time, a copy is added to the last one put aside, up to 512 MB | `NOT ALL KEPT` |
-| Files of secrets a process opens | 500 noted of each kind, the first 256 of each directory of them known by their inode | `NOT NOTED` |
+| Files of secrets a process opens | 500 noted of each kind, 1000 known by their inode in one session, of each directory of them the first 256 at a look | `NOT NOTED`, `NOT LOOKED FOR` |
 | Which process holds a connection, said while a session runs | 2 MB in one session | `which process makes a connection is no longer said` |
 | Sockets open at once, what is read of a process | 20,000, 32 kB of its command line, its first 65536 descriptors (as many as it can hold open, see [Hardening](sandbox.md#hardening)) | `NOT LOOKED FOR` |
 | Under gVisor, a program's arguments, one place connected to | 1 MB, 256 times within 5 seconds | cut, `and more` |
