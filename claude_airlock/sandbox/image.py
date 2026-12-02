@@ -443,8 +443,9 @@ def launcher_images() -> set[tuple[str, str]]:
     """The images of the launcher's, by their id and reference: those of
     its repository, built before it labelled them too, and those it
     labelled that have no tag left. A tag of another repository on one of
-    them is someone's own, left alone."""
-    labelled = _listed(f"--filter=label={IMAGE_LABEL}")
+    them is someone's own, left alone. Those without a tag are asked for
+    as dangling: docker images leaves them out otherwise, since Docker 29."""
+    labelled = _listed(f"--filter=label={IMAGE_LABEL}", "--filter=dangling=true")
     untagged = {listed for listed in labelled if listed[1] == UNTAGGED}
     return untagged | _listed(IMAGE_NAME)
 

@@ -230,12 +230,20 @@ if args[0] == "images" and "FAKE_IMAGES_FAIL" in os.environ:
     sys.exit(1)
 if args[0] == "images":
     # In the format asked for, one line for each tag, an image without one
-    # as <none>:<none>, of the label and the repository or tag asked for
+    # as <none>:<none>, of the label and the repository or tag asked for.
+    # One without a tag only with --all or --filter=dangling=true, as the
+    # docker CLI lists them since 29, and only those with the filter
     form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
     wanted = [arg[15:] for arg in args if arg.startswith("--filter=label=")]
     named = [arg for arg in args[1:] if not arg.startswith("-")]
+    dangling = "--filter=dangling=true" in args
     for image in images:
         if any(label not in image["labels"] for label in wanted):
+            continue
+        untagged = not image["tags"]
+        if dangling and not untagged:
+            continue
+        if untagged and not (dangling or "--all" in args):
             continue
         for reference in image["tags"] or ["<none>:<none>"]:
             repository, _, tag = reference.rpartition(":")
