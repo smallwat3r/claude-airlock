@@ -355,6 +355,7 @@ class GuardTest(LauncherTest):
                 unittest.mock.patch.object(claude, "prompt", prompt),
                 written() as lines,
             ):
+                assert chat._brake is not None
                 chat._brake._ask_to_go_on()
             # The turn of /clear, which claude ends
             chat._parts.turns.end()
