@@ -6,6 +6,7 @@ writes from outside the session."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -25,13 +26,24 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
-from claude_airlock.recording import procwatch
 from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
 from claude_airlock.recording.procwatch import cgroup
 from claude_airlock.report import tails
 from claude_airlock.sandbox import limits, runtime
 
 CONTAINER = "0a1b2c3d4e5f"
+
+
+class FullDisk:
+    """A file of lines on a disk that is full, as a LineFile writes it:
+    each line fails as the write of a full disk does. Where /dev/full is
+    not, on macOS."""
+
+    def write(self, line: str) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def flush(self) -> None:
+        """Nothing is held to be written."""
 
 
 class RuntimeTest:
@@ -884,12 +896,11 @@ class HostHealthTest(LauncherTest):
         record = self.watched(looks=1)
         kept = record._file
         assert kept is not None
-        record._file = procwatch.LineFile("/dev/full")
+        record._file = FullDisk()
         record.note_at(
             record.start + 2, False, {"pid": 60, "ppid": 2, "exe": "/c", "argv": ["c"]}
         )
         record.note(health={"mem": [1, 2]})
-        record._file.close()
         record._file = kept
         record.note_at(
             record.start + 4,
