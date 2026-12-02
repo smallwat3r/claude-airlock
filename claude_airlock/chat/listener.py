@@ -39,6 +39,12 @@ PASSED_OVER = frozenset(
 # A turn that ran this many seconds rings when it ends, for a user who
 # looked elsewhere meanwhile
 LONG_TURN = 30.0
+# What is said once a turn is over with calls and no result given yet,
+# see Brake.blind
+NO_RESULTS = (
+    "no result of a call in what claude says, which the brake reads"
+    " (CLAUDE_AIRLOCK_INJECTION_STOP): it stops no turn"
+)
 # What is said of what claude asks under an id that is none, and of a
 # call it asks about while as much of what it asked waits as may (see
 # MOST_WAITING of asking.py), which is refused without a question
@@ -255,6 +261,8 @@ class Listener:
             # Between turns now, where claude stops what runs in the
             # background when it is asked to
             self._brake.turn_over(turn)
+            if self._brake.blind(turn):
+                parts.drift.lacks(NO_RESULTS)
         parts.wake.set()
 
     def _answer(self, message: dict) -> None:

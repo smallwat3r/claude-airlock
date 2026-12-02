@@ -20,6 +20,7 @@ from harness import LauncherTest
 
 from claude_airlock.chat import asking, talk, tasks
 from claude_airlock.chat import guard as guarding
+from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.planted import Planted, planted
@@ -300,6 +301,36 @@ class GuardTest(LauncherTest):
             chat._stop()
         said = f"the interrupt was {talk.UNREAD}: Ctrl-C again stops the session"
         assert lines == [f"# chat        {said}"]
+
+    def test_a_brake_given_no_result_says_so_once(self):
+        over = {"type": "result", "subtype": "success"}
+
+        def turn(chat: talk.Chat, *messages: dict, interrupted: bool = False) -> str:
+            chat._parts.turns.begin()
+            chat._parts.turns.current.interrupted = interrupted
+            with (
+                unittest.mock.patch.object(chat._parts.followed, "settle"),
+                written() as lines,
+            ):
+                for message in (*messages, over):
+                    chat._listener.heard(message)
+            return "\n".join(lines)
+
+        # A version of Claude Code that says no result over the pipe: the
+        # brake has nothing to stop a turn for, and says so once
+        chat, _ = self.chat(guarding.Guard())
+        chat._parts.turns.end()
+        assert "no result of a call" not in turn(
+            chat, self.called("c1"), interrupted=True
+        )
+        said = turn(chat, self.called("c2"))
+        assert f"CHANGED in what Claude Code says: {listening.NO_RESULTS}" in said
+        assert "no result of a call" not in turn(chat, self.called("c3"))
+        # Given one, it is not blind
+        chat, _ = self.chat(guarding.Guard())
+        chat._parts.turns.end()
+        given = turn(chat, self.called("c1"), self.given("c1", "fine"))
+        assert "no result of a call" not in given + turn(chat, self.called("c2"))
 
     def test_a_guarded_chat_stops_claude_between_turns(self):
         # A subagent in the background reads on once the turn is over,

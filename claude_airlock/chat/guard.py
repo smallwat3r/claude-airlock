@@ -203,6 +203,10 @@ class Guard:
         # what is found is either answered for with the rest or asked of
         # anew, never neither
         self._lock = threading.Lock()
+        # Whether claude was heard to call a tool of Claude Code's, and to
+        # be given the result of one, see blind
+        self._called = False
+        self._given_any = False
 
     def heard(self, message: dict) -> tuple[Planted, ...]:
         """Take in what claude said or was given. The signs a turn is
@@ -217,11 +221,12 @@ class Guard:
             if not isinstance(kind, str):
                 continue
             if replied and kind in CALLS:
-                self._called(block)
+                self._called_with(block)
             elif replied and kind in SERVER_RESULTS:
                 output, _ = server_output(block)
                 found += self._given(block.get("tool_use_id"), output)
             elif not replied and kind == "tool_result":
+                self._given_any = True
                 output = block_text(block.get("content"))
                 found += self._given(block.get("tool_use_id"), output)
         return tuple(found)
@@ -248,11 +253,21 @@ class Guard:
             self._asked.clear()
             self._asking = False
 
-    def _called(self, block: dict) -> None:
+    @property
+    def blind(self) -> bool:
+        """Whether claude was heard to call a tool of Claude Code's and
+        never to be given a result: a version of Claude Code that no
+        longer says the results over the pipe would leave nothing to stop
+        a turn for, and nothing else would tell."""
+        return self._called and not self._given_any
+
+    def _called_with(self, block: dict) -> None:
         """Remember a call until its result is given, see keep_open. Not
         one whose id cannot be kept: its result is looked at as that of a
         call that was not seen. Its tool no longer than a name is kept,
         a longer one is of no tool whose result is passed over."""
+        if block.get("type") == "tool_use":
+            self._called = True
         call = kept_id(block.get("id"))
         if call is None:
             return
@@ -373,6 +388,13 @@ class Brake:
         if asks and first:
             parts.followed.settle(ASK_SETTLE)
             parts.asked.then(self._ask_to_go_on)
+
+    def blind(self, turn: Turn) -> bool:
+        """Whether the brake cannot see what claude reads, as a turn that
+        is over tells: one that ended as turns do, with calls made in the
+        chat and no result given, see Guard.blind. Not one that was
+        stopped or interrupted, whose call may have had no result."""
+        return not turn.stopped and self._guard.blind
 
     def turn_over(self, turn: Turn) -> None:
         """A turn is over. Once one that was stopped is, what claude left

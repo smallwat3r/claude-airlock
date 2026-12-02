@@ -86,6 +86,10 @@ class Drift:
         self._kinds: set[str] = set()
         self._fields: set[tuple[str, str]] = set()
         self._missed: list[str] = []
+        # What a chat goes by that no message has, said as it is, see
+        # lacks, and which of it was said
+        self._lacking: list[str] = []
+        self._lacked: set[str] = set()
 
     def field[Kind](self, holder: object, name: str, kind: type[Kind]) -> Kind | None:
         """A field a chat goes by: what it holds when it is there and of
@@ -102,6 +106,13 @@ class Drift:
         if len(self._missed) < MOST_MISSED:
             self._missed.append(what)
 
+    def lacks(self, what: str) -> None:
+        """Keep that something a chat goes by is in no message claude
+        says, as is told by what came over many: said as it is, with the
+        message being taken in (see told), once in a chat."""
+        if len(self._lacking) < MOST_MISSED:
+            self._lacking.append(what)
+
     def told(
         self,
         message: dict,
@@ -115,6 +126,9 @@ class Drift:
         there, or when the same was said before. Of kinds it does not
         know no more than MOST_SAID, then that there are more, once."""
         missed, self._missed = self._missed, []
+        lacking, self._lacking = self._lacking, []
+        lacks = [what for what in dict.fromkeys(lacking) if what not in self._lacked]
+        self._lacked.update(lacks)
         kind = message.get("type")
         subtype = message.get("subtype")
         if not isinstance(kind, str):
@@ -136,6 +150,7 @@ class Drift:
             ]
             self._fields.update((kind, what) for what in fields)
             new = [f"no {what} in {name}" for what in fields]
+        new = [*lacks, *new]
         if not new:
             return None
         said = flat(message.get("claude_code_version") or version)[:NAME_WIDTH]

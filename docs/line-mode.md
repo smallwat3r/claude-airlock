@@ -415,6 +415,10 @@ it is answered.
   runs. Lines piped in rather than typed are not sent after a stop, and
   the chat leaves at once, whether the next line came or not: nobody is
   there to ask.
+- The results are read where claude says them, over its pipe. A turn
+  that ends with calls made in the chat and no result said yet has the
+  chat say once that the brake stops no turn (`CHANGED in what Claude
+  Code says: no result of a call`), as a newer Claude Code could do.
 - The stop is a brake, not a gate, and a guess: a page that asks in
   words no sign knows stops nothing, and a session that reads the
   transcripts or the source of Claude Code, or of this launcher, gets
