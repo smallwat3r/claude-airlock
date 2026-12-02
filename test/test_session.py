@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from functools import partial
 from pathlib import Path
@@ -296,6 +297,26 @@ class DefaultSessionTest(LauncherTest):
         # runs for as long as it has to is given all the time it takes
         assert docker.patience(("run", "--detach", "x")) == docker.SLOW_SECONDS
         assert docker.patience(("ps",)) == docker.DOCKER_SECONDS
+
+    def test_a_patience_held_is_the_threads_alone_and_said_by_who_holds_it(
+        self, capsys
+    ):
+        hung = self.work / "bin" / "docker"
+        hung.write_text("#!/bin/sh\nexec sleep 30\n")
+        seen: list[float] = []
+        other = threading.Thread(target=lambda: seen.append(docker.patience(("ps",))))
+        started = time.monotonic()
+        with docker.patient(0.3):
+            assert docker.patience(("run", "x")) == 0.3
+            other.start()
+            other.join()
+            assert docker.docker_answer("ps") is None
+        assert time.monotonic() - started < 10
+        # Another thread keeps the time of the kind, and it is given back
+        assert seen == [docker.DOCKER_SECONDS]
+        assert docker.patience(("ps",)) == docker.DOCKER_SECONDS
+        # Whoever holds it says what it could not read, not docker.py
+        assert "did not end within" not in capsys.readouterr().err
 
     def test_a_docker_that_cannot_be_started_is_said_in_a_line(
         self, monkeypatch: pytest.MonkeyPatch

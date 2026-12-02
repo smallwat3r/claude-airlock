@@ -1296,7 +1296,7 @@ class FollowNetworkTest(LauncherTest):
 
         def hanging(command: list[str], *args: Any, **options: Any) -> Any:
             if command[1:2] == ["exec"]:
-                clock[0] += follow.DOCKER_SECONDS
+                clock[0] += follow.FOLLOW_SECONDS
                 return subprocess.CompletedProcess(command, docker_module.TIMED_OUT)
             return ran(command, *args, **options)
 
@@ -1313,7 +1313,7 @@ class FollowNetworkTest(LauncherTest):
         assert self.network_notes(hung) == [
             (
                 f"{follow.NOT_ALL_FOLLOWED} while docker fails (docker did not answer"
-                f" within {follow.DOCKER_SECONDS:.0f} seconds), it is asked again later"
+                f" within {follow.FOLLOW_SECONDS:.0f} seconds), it is asked again later"
             )
         ]
         assert len(self.calls()) == started

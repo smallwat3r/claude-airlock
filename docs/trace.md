@@ -1455,8 +1455,9 @@ it, so it can be started and stopped at any time.
   was quiet does next on the network can show that much later.
 - Docker that fails, one that cannot be started or a daemon that does
   not answer, is said once with why (`NOT ALL FOLLOWED while docker
-  fails`), and asked again later, 5 minutes later when a command of it
-  did not end within its 60 seconds. Once it answers again a line says
+  fails`), and asked again later. Each command of it is given 15
+  seconds, and one that did not end in them has the network left unread
+  for 75 seconds. Once it answers again a line says
   so, and what came meanwhile is read from where it was.
 - At the start, a project with no transcript yet says it waits for one,
   and one with no session whose network is recorded says so. Of what

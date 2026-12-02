@@ -10,8 +10,8 @@ import subprocess
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from enum import Enum
@@ -39,6 +39,9 @@ SLOW_COMMANDS = frozenset(("run", "pull", "rmi"))
 TIMED_OUT = 124
 # For a command given the time of its kind, see patience
 ITS_KIND = -1.0
+# The seconds a thread gives the commands of their kind it runs while it
+# holds a patience of its own, see patient
+_held = threading.local()
 # What every container the launcher starts is confined by: no capability
 # but those it is given back by name, and nothing it runs gains what it
 # was not started with
@@ -112,8 +115,28 @@ def refuse_past_most(count: int, most: int, what: str) -> None:
 
 
 def patience(args: tuple[str, ...]) -> float:
-    """The seconds a docker command is given, by what it does."""
+    """The seconds a docker command is given, by what it does, or by the
+    patience the thread that runs it holds, see patient."""
+    held: float | None = getattr(_held, "seconds", None)
+    if held is not None:
+        return held
     return SLOW_SECONDS if args[:1] and args[0] in SLOW_COMMANDS else DOCKER_SECONDS
+
+
+@contextmanager
+def patient(seconds: float) -> Iterator[None]:
+    """Give each docker command this thread runs meanwhile so many seconds
+    in place of the time of its kind, and leave one that does not end in
+    them for whoever asked to say: what reads through docker at every
+    look, on the thread a chat listens to claude on, says itself what it
+    could not read, and a line written from there would go under the
+    prompt (see NetworkFollower of follow.py)."""
+    before = getattr(_held, "seconds", None)
+    _held.seconds = seconds
+    try:
+        yield
+    finally:
+        _held.seconds = before
 
 
 def docker(
@@ -144,10 +167,12 @@ def docker(
     except OSError as problem:
         raise unstartable(problem, args) from None
     except subprocess.TimeoutExpired:
-        warn(
-            f"docker {' '.join(args[:2])} did not end within {seconds:.0f} seconds,"
-            " it is taken to have failed: is the daemon answering?"
-        )
+        if getattr(_held, "seconds", None) is None:
+            warn(
+                f"docker {' '.join(args[:2])} did not end within"
+                f" {seconds:.0f} seconds, it is taken to have failed: is the"
+                " daemon answering?"
+            )
         return subprocess.CompletedProcess(
             [program(DOCKER), *args],
             TIMED_OUT,

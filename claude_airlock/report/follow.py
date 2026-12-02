@@ -62,7 +62,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from ..docker import DOCKER_SECONDS, docker_answer
+from ..docker import docker_answer, patient
 from ..errors import Fatal
 from ..events import Event, Kind, clean, flat, labelled
 from ..files import Held
@@ -148,12 +148,17 @@ LOOK_EVERY = 3
 # much later at the most, a turn that runs has it read at every look
 QUIET_FIRST = 1.0
 QUIET_MOST = 5.0
+# Seconds each docker command of a read of the network is given, in place
+# of the minute of docker.py (see patient): a read of a capture takes in
+# READ_MOST of capture.py at the most, 64 MB, a few seconds through docker
+# exec on Docker Desktop, and the reads run on the thread a chat listens
+# to claude on, Ctrl-C included
+FOLLOW_SECONDS = 15.0
 # Seconds the network is left unread once a docker command of a read did
-# not end in its time (DOCKER_SECONDS of docker.py), the daemon hanging:
-# each read would wait as long again, on the thread a chat listens to
-# claude on. Five times that time, for the reads to hold that thread a
-# sixth of the time at the most while it hangs
-UNANSWERED_WAIT = 5 * DOCKER_SECONDS
+# not end in its time, the daemon hanging: each read would wait as long
+# again. Five times that time, for the reads to hold that thread a sixth
+# of the time at the most while it hangs
+UNANSWERED_WAIT = 5 * FOLLOW_SECONDS
 # The most of why docker failed that is said, its own words: they hold
 # what it was given, names a session chose
 SAID_MOST = 200
@@ -862,9 +867,10 @@ class NetworkFollower:
         looked = self._reads % LOOK_EVERY == 0 or self._said_failed
         self._reads += 1
         self._failing, self._unanswered = "", False
-        if looked:
-            self.look(found, first)
-        took = self.poll(found)
+        with patient(FOLLOW_SECONDS):
+            if looked:
+                self.look(found, first)
+            took = self.poll(found)
         self._say_failed(found, looked)
         if self._unanswered:
             self._pace.hold(UNANSWERED_WAIT)
@@ -888,10 +894,10 @@ class NetworkFollower:
             self._failed(flat(str(problem))[:SAID_MOST])
             return otherwise
         finally:
-            if time.monotonic() - began >= DOCKER_SECONDS:
+            if time.monotonic() - began >= FOLLOW_SECONDS:
                 self._unanswered = True
                 self._failed(
-                    f"docker did not answer within {DOCKER_SECONDS:.0f} seconds"
+                    f"docker did not answer within {FOLLOW_SECONDS:.0f} seconds"
                 )
 
     def _failed(self, why: str) -> None:
