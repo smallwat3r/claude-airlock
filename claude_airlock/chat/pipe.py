@@ -54,6 +54,11 @@ BACKLOG_BYTES = 256 << 20
 # ahead of a session that did not read is not to leave it without one
 SAID_BACKLOG = 256
 ANSWERS_ROOM = 128
+# Nor more bytes than this together, but for one line alone: an answer
+# gives back what claude asked with, as large as a line of it can be, and
+# a session can stop claude from reading what it is told while it goes on
+# asking
+SAID_BYTES = 64 << 20
 # Of a line claude writes that is no object, what is shown
 PLAIN_WIDTH = 2000
 # No more lines than this are shown of what a session still writes to its
@@ -200,6 +205,8 @@ class Agent:
             SAID_BACKLOG + ANSWERS_ROOM
         )
         self._saying = threading.Lock()
+        # How many bytes wait to be said, see _say
+        self._waiting_bytes = 0
         # Set once nothing more is written to claude: its input was closed
         # or could not be written to, see _write
         self._unwritten = threading.Event()
@@ -261,6 +268,9 @@ class Agent:
         try:
             while pipe:
                 line = self._to_say.get()
+                if line is not None:
+                    with self._saying:
+                        self._waiting_bytes -= len(line)
                 try:
                     if line is None:
                         pipe.close()
@@ -354,15 +364,19 @@ class Agent:
 
     def _say(self, line: bytes, most: int) -> bool:
         """Have a line said in its turn, unless as many wait to be said
-        as most, or nothing more is written to claude. Whether it is."""
+        as most, or as many bytes as SAID_BYTES would with it, or nothing
+        more is written to claude. Whether it is."""
         with self._saying:
             if self._unwritten.is_set() or self._to_say.qsize() >= most:
+                return False
+            if self._to_say.qsize() and self._waiting_bytes + len(line) > SAID_BYTES:
                 return False
             try:
                 self._to_say.put_nowait(line)
             except queue.Full:
                 # Taken by the None of close, which has no room kept
                 return False
+            self._waiting_bytes += len(line)
         return True
 
     def prompt(self, text: str) -> bool:
@@ -432,7 +446,12 @@ class Agent:
         line = _line({"type": "control_response", "response": response})
         if line is None:
             return self.refuse(asked, "the answer could not be said")
-        return self._say(line, SAID_BACKLOG + ANSWERS_ROOM)
+        if self._say(line, SAID_BACKLOG + ANSWERS_ROOM):
+            return True
+        # One too large to wait with the others is a refusal, which is not
+        # (see SAID_BYTES): claude is not left without an answer
+        self.refuse(asked, "the answer could not be said with what waits")
+        return False
 
     def refuse(self, asked: str, why: str) -> bool:
         """Say that what claude asked under an id is not answered, as an

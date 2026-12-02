@@ -184,6 +184,31 @@ class PipeTest:
             assert not answered[-1]
             assert not agent.respond("r8", {"behavior": "allow"})
 
+    def test_what_waits_to_be_said_is_bounded_by_its_bytes(self):
+        # Answers give back what claude asked with, as large as a line:
+        # one alone is said whatever its size, past the bytes one that
+        # answers is a refusal, which claude is not left without
+        with (
+            unittest.mock.patch.object(pipe, "SAID_BYTES", 3 << 20),
+            played("sleep", "30", reads=False) as agent,
+        ):
+            large = {"text": "x" * (2 << 20)}
+            # The first is taken by the writer, which holds it on a pipe
+            # nothing reads
+            assert agent.send(large)
+            deadline = time.monotonic() + PATIENCE
+            while agent._to_say.qsize() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert agent.send(large)
+            assert not agent.send(large)
+            assert agent.send({"type": "small"})
+            assert not agent.respond("r1", {"behavior": "allow", "updatedInput": large})
+            waiting = [line for line in agent._to_say.queue if line]
+            assert (
+                b'"error": "the answer could not be said with what waits"'
+                in waiting[-1]
+            )
+
     def test_a_line_that_holds_too_much_once_read_is_not_taken_in(self):
         small = b'{"type": "x"}\n'
         assert files.held_size(small) >= len(small)

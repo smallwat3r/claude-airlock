@@ -90,6 +90,11 @@ def let_through(typed: str | None) -> bool | None:
 
 
 REFUSED = {"behavior": "deny", "message": "The user refused this call."}
+# What claude is told of a question it gave none to put
+NOTHING_ASKED = {
+    "behavior": "deny",
+    "message": "There was no question in this call to put to the user.",
+}
 # What a question shows of what claude asks about, at the most: so many
 # rows as they are written, and so many characters of them in all. A
 # question is answered once what it asks about was read, and a call of
@@ -749,6 +754,11 @@ class Asker:
         it, see _reviewed. One too long to be read is refused unasked."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
         if tool in self._allowed:
+            # Given back unasked as claude gave it, no larger than one that
+            # is asked about: what waits to be said to claude is bounded
+            if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
+                self._too_long(asked_name(tool), "")
+                return TOO_LONG_REFUSED
             return allowed
         if not self._reviewed(tool, tool_input):
             return TOO_LONG_REFUSED
@@ -773,7 +783,8 @@ class Asker:
         options, and give it the answers. A question and its options are
         claude's to write, and are written above the prompt as its word
         is, see _reviewed. All are refused once one is too long to be
-        read, see MOST_ASKED_ROWS."""
+        read, see MOST_ASKED_ROWS. Refused where it asks none: allowed,
+        all it was given would be given back unasked."""
         asked = tool_input.get("questions")
         answers = {}
         name = asked_name("AskUserQuestion")
@@ -803,6 +814,8 @@ class Asker:
             if typed is None:
                 return REFUSED
             answers[text] = chosen(typed, options)
+        if not answers:
+            return NOTHING_ASKED
         return {"behavior": "allow", "updatedInput": {**tool_input, "answers": answers}}
 
 

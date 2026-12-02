@@ -544,6 +544,12 @@ class AskingTest:
         assert "updatedPermissions" not in first
         assert second["behavior"] == "allow"
         assert len(self.asked) == 1
+        # Given back unasked from then on, as large as one asked about
+        large = {"command": "x" * (asking.MOST_ASKED_HELD + 1)}
+        with written():
+            third = asker.decide({"tool_name": "Bash", "input": large})
+        assert third == asking.TOO_LONG_REFUSED
+        assert len(self.asked) == 1
 
     def test_a_call_that_was_cut_is_shown_whole_before_it_is_asked_about(self):
         command = "\n".join(f"echo {n}" for n in range(30))
@@ -642,6 +648,18 @@ class AskingTest:
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
         assert refused == asking.REFUSED
+        # One that asks nothing is no question to allow, which would give
+        # back all it was asked with, unasked
+        for given in (
+            {"questions": [], "junk": "x"},
+            {"junk": "x"},
+            {"questions": ["x"]},
+        ):
+            with written():
+                nothing = self.asker([]).decide(
+                    {"tool_name": "AskUserQuestion", "input": given}
+                )
+            assert nothing == asking.NOTHING_ASKED, given
 
     def test_what_is_too_long_to_be_read_is_refused_unasked(self):
         # A question is answered once what it asks about was read: claude
