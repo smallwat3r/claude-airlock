@@ -543,6 +543,23 @@ class FilesTest(LauncherTest):
         for text in ("", "{", "[1]", "1", "null", "[" * 100_000):
             assert files.json_object(text) is None, text[:10]
 
+    def test_an_object_nested_deeper_than_is_taken_is_none(self):
+        most = files.MOST_NESTED
+
+        def nested(depth: int, inner: str) -> str:
+            # The object itself, then arrays or objects in it
+            opened, closed = ("[", "]") if inner == "list" else ('{"a": ', "}")
+            return '{"a": ' + opened * (depth - 1) + "1" + closed * (depth - 1) + "}"
+
+        for inner in ("list", "object"):
+            assert files.json_object(nested(most, inner)) is not None, inner
+            assert files.json_object(nested(most + 1, inner)) is None, inner
+        # Nor read as near Python's own limit as it reads
+        assert files.json_object(nested(9_990, "object")) is None
+        # Brackets in its strings are no nesting
+        shallow = json.dumps({"a": "[{" * (10 * most), "b": [[{}]] * most})
+        assert files.json_object(shallow) is not None
+
     def test_what_a_line_of_a_transcript_cannot_hold_is_the_launchers_word(self):
         said = {"type": files.UNREADABLE, "text": files.TOO_LONG}
         written = files.line_entry(json.dumps(said).encode() + b"\n")

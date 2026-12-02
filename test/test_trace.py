@@ -1254,12 +1254,28 @@ class TraceTest(LauncherTest):
             }
             return json.dumps(entry)
 
+        def decided(**decision: str) -> str:
+            block = {"type": "tool_result", "tool_use_id": "h1", "content": "ok"}
+            entry = {
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:06Z",
+                "message": {"content": [block]},
+                "permissionDecision": {"source": "config", "decision": "accept"}
+                | decision,
+            }
+            return json.dumps(entry)
+
         file = self.transcripts / f"{self.SESSION}.jsonl"
         hostile = [
             call(url="http://[::1"),
-            # Nested deeper than can be read, then as deep as just can
+            # Nested deeper than can be read, then deeper than is taken,
+            # and as deep as Python just reads, where its value is first
+            # written out in the sums of the header
             "[" * 100_000,
             call(deep="DEEP").replace('"DEEP"', "[" * 900 + "]" * 900),
+            decided(reasonType="DEEP").replace(
+                '"DEEP"', '{"a": ' * 9_990 + "1" + "}" * 9_990
+            ),
             call(count="NAN").replace('"NAN"', "NaN"),
             call(count="HUGE").replace('"HUGE"', "1e999"),
         ]
@@ -1268,6 +1284,7 @@ class TraceTest(LauncherTest):
             result = self.launch("--trace", option)
             assert result.status == 0, result.stderr
             assert result.stderr == ""
+        assert "4 lines CANNOT BE READ" in self.launch("--trace").stdout
         assert "http://[::1 x1" in self.launch("--trace").stdout
         for line in result.stdout.splitlines():
             json.loads(line, parse_constant=pytest.fail)

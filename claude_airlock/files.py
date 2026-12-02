@@ -1266,18 +1266,50 @@ def line_entry(line: bytes | None) -> dict | None:
     return line_read(line)[0]
 
 
+# How deep the objects and arrays of a JSON object may be nested, it
+# among them, for json_object to take it. Claude Code's own go 15 deep.
+# Python reads one some ten thousand deep, and what is then done with a
+# value, str(), ==, json.dumps, runs into the limit of its recursion
+# near as deep: a session could have the line read, then the trace end
+# in a traceback where its value is first written out.
+MOST_NESTED = 256
+
+
 def json_object(text: str | bytes) -> dict | None:
     """The JSON object a text holds, none for anything else: a line cut
     off by a launcher that was killed or half written by a running
-    session, one that holds another kind of value, and one nested too
-    deep to read, which is a session's doing."""
+    session, one that holds another kind of value, and one nested deeper
+    than MOST_NESTED, which is a session's doing."""
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     try:
         found = json.loads(text)
     except (ValueError, RecursionError):
         return None
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return None
+    # Not walked where it cannot be so deep, a text with fewer brackets
+    if text.count("{") + text.count("[") > MOST_NESTED and _nested_past(
+        found, MOST_NESTED
+    ):
+        return None
+    return found
+
+
+def _nested_past(value: dict | list, most: int) -> bool:
+    """Whether objects and arrays are nested in a value deeper than most,
+    it among them. Without recursion, and by its objects and arrays
+    alone."""
+    pending: list[tuple[dict | list, int]] = [(value, 1)]
+    while pending:
+        held, depth = pending.pop()
+        if depth > most:
+            return True
+        within = held.values() if isinstance(held, dict) else held
+        pending += [
+            (each, depth + 1) for each in within if isinstance(each, (dict, list))
+        ]
+    return False
 
 
 def settings_object(path: str | Path) -> dict:

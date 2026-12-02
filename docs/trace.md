@@ -1579,7 +1579,7 @@ what the last column shows says so.
 | The diff of an Edit | 500 lines, 5000 with `--verbose` | |
 | The Edits of a trace compared | 20,000,000 steps, about two seconds | `NOT ALL COMPARED` |
 | Lines found gone or put in, shown | 256 MB once read, those gone first | counted |
-| A line | 32 MB, compared by what stands for it | `UNREADABLE` |
+| A line | 32 MB, compared by what stands for it, its objects and arrays nested 256 deep | `UNREADABLE` |
 | What a launcher copies | 512 MB of a transcript, 2 GB of all in one session, 16 MB of one at a time. A hole of a sparse transcript is copied as a hole (not under gVisor) and counts all the same | `NOT ALL COPIED`, said when the session ends, as are copies past 256 MB on the disk |
 | Transcripts a launcher follows | 2000 in one session, 2000 others looked at at a time | not copied, said when the session ends |
 | A transcript rewritten shorter | Past the fifth time, a copy is added to the last one put aside, up to 512 MB | `NOT ALL KEPT` |
