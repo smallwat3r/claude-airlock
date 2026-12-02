@@ -89,7 +89,8 @@ class Followed:
     to the page. With reply, the reply that is being written, which what
     is found is not written into while it holds that back. Numbered is
     told after each look what the lines of each subagent are tied by, by
-    its id, see Follower.agents."""
+    its id, see Follower.agents. Interrupted says whether Ctrl-C came for
+    the thread that waits in settle to act on."""
 
     def __init__(
         self,
@@ -99,9 +100,11 @@ class Followed:
         turns: Turns,
         reply: Writing,
         numbered: Callable[[Mapping[str, str]], None] = lambda _links: None,
+        interrupted: Callable[[], bool] = lambda: False,
     ):
         self._host = host
         self._numbered = numbered
+        self._interrupted = interrupted
         # Of the session's container
         self._name = name
         self._page = page
@@ -172,10 +175,18 @@ class Followed:
     def settle(self, patience: float = SETTLE) -> None:
         """Show what a turn did up to now, for what comes next to be
         written under it. The last of it may not be in the transcript
-        yet: until every call claude made was shown, but not for long."""
+        yet: until every call claude made was shown, but not for long,
+        and not once Ctrl-C came, which the thread that waits here is
+        the one to act on. Nor for a call an earlier wait gave up on (see
+        Turn.unshown): the transcript is the session's to write, and one
+        that never has a call claude said would have every wait of the
+        turn take its whole time, nothing read meanwhile."""
         deadline = time.monotonic() + patience
         self.show(now=True)
         turn = self._turns.current
-        while turn.shown < turn.said and time.monotonic() < deadline:
+        while turn.shown + turn.unshown < turn.said and not self._interrupted():
+            if time.monotonic() >= deadline:
+                turn.unshown = turn.said - turn.shown
+                return
             time.sleep(0.1)
             self.show(now=True)

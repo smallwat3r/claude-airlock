@@ -58,17 +58,22 @@ class Parts:
         console: Console,
         page: Page,
         gone: Callable[[], bool],
+        interrupted: Callable[[], bool] = lambda: False,
     ) -> Parts:
         """The parts of a chat with the session of a sandbox, written to
         a page of the console. Nothing is asked once gone says there is
-        nobody left to ask, or to ask for."""
+        nobody left to ask, or to ask for. Interrupted says whether Ctrl-C
+        came, which a wait for what the session did gives way to, see
+        Followed.settle."""
         drift = Drift()
         session = Session(drift=drift)
         turns = Turns()
         usage = Usage(drift)
         tasks = Tasks(drift)
         replies = ReplyStream(page, lambda: followed.show(now=True))
-        followed = Followed(host, sandbox.name, page, turns, replies, tasks.numbered)
+        followed = Followed(
+            host, sandbox.name, page, turns, replies, tasks.numbered, interrupted
+        )
         wake = threading.Event()
         # The paths claude asks about are those of the sandbox: the project
         # is the one the session knows, not where it is on the host

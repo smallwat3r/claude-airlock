@@ -43,6 +43,9 @@ class Turn:
     # The calls claude said it made, and those of them that were shown
     said: int = 0
     shown: int = 0
+    # Of those not shown, how many a wait for them gave up on, which are
+    # not waited for again, see Followed.settle
+    unshown: int = 0
     # Whether the user pressed Ctrl-C for it: the next one stops the
     # session, see Chat._stop
     interrupted: bool = False

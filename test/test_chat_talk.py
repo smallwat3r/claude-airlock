@@ -815,6 +815,40 @@ class FollowedTest(LauncherTest):
             at = next(n for n, line in enumerate(lines) if f"DENIED {host}" in line)
             assert lines[at - 1] == ""
 
+    def test_a_call_never_shown_is_waited_for_once_and_not_past_ctrl_c(self):
+        # A call claude said that the transcript, the session's to write,
+        # never has: every wait for it would take its whole time, nothing
+        # read meanwhile, Ctrl-C included
+        turns = Turns()
+        turns.begin()
+        pressed = [False]
+        followed = following.Followed(
+            self.host,
+            "claude-test",
+            page(),
+            turns,
+            replying.ReplyStream(page(), lambda: None),
+            interrupted=lambda: pressed[0],
+        )
+        turns.current.said = 1
+
+        def waited(patience: float) -> float:
+            started = time.monotonic()
+            followed.settle(patience)
+            return time.monotonic() - started
+
+        assert waited(0.3) >= 0.3
+        assert waited(5.0) < 0.3
+        # A call said since is waited for, and Ctrl-C ends the wait
+        turns.current.said = 2
+        pressed[0] = True
+        assert waited(5.0) < 0.3
+        pressed[0] = False
+        assert waited(0.3) >= 0.3
+        # One shown at last is no call given up on
+        turns.current.shown = 2
+        assert waited(5.0) < 0.3
+
     def test_a_cleared_session_is_followed_in_its_new_transcript(self):
         chat = a_chat(self.host)
         other = SESSION.replace("3fa9", "4fa9")

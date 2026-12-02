@@ -171,7 +171,9 @@ class Chat:
         console = console or Console(host.project_dir)
         console.commands = sorted(LOCAL)
         page = Page(console, layout)
-        self._parts = parts = Parts.made(host, sandbox, console, page, self._gone)
+        self._parts = parts = Parts.made(
+            host, sandbox, console, page, self._gone, lambda: self._interrupt
+        )
         # What a turn is stopped by for what claude was given to read,
         # none when the user switched that off
         self._brake = (
