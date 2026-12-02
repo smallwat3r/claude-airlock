@@ -33,8 +33,9 @@ a push to a repository (see uploads.py). And two the headers of some of
 what comes in: of all that the model's API sends back, for when each
 answer began and how long it was, and of one packet of every 16 MB a
 connection brings in from anywhere else, for how far a download has got
-while it still runs (see answers.py). The session joins that namespace,
-so the capture is running before its first packet. It holds no capabilities
+while it still runs (see answers.py). The session joins that namespace
+once every tcpdump captures (see READY_FILE), so the capture is running
+before its first packet. It holds no capabilities
 and is in another process namespace, so it can neither capture itself nor
 see, stop or edit the capture, which stays in the sidecar until the
 launcher copies it out."""
@@ -413,42 +414,79 @@ STATUS_SUFFIX = ".status"
 # sidecar's output, each tcpdump says a few when it starts and ends.
 _DROPPED = re.compile(r"(?<!\d)(\d{1,15}) packets? dropped by kernel")
 SAID_LINES = 100
+# The file the sidecar's script makes once the capture runs, see
+# CAPTURE_SCRIPT: every tcpdump has written the header of its first file,
+# which it does once its filter is set and it captures (-U writes it out
+# then, before any packet), and none has ended. The session joins the
+# sidecar's network once it is there, and not before, see _start_capture.
+READY_FILE = "/capture.ready"
+# How long the launcher waits for it: the tcpdumps compile their filters
+# and start to capture in a fraction of a second as a rule, a busy host
+# or a slow VM takes longer. Past that the capture is not known to run,
+# and no session is started without it. Looked for that often, in the
+# sidecar.
+READY_SECONDS = 20
+READY_EVERY = 0.05
+# What the sidecar's look for it ends with when it did not come in time
+NOT_READY = 3
 # What the sidecar runs: a tcpdump for each part, with the filters it is
-# given in the order of PARTS, then a look every second at whether each is
-# still there, until it is told to stop. The sidecar owns the session's
-# network namespace, and docker takes the session's way out with it when
-# it ends, so it must not end with a tcpdump that stopped at its packet
-# limit or died. A tcpdump that ends is noted by its status, in a file
-# next to its own (see Part.status): 0 is the packet limit of a part that
-# has one, any other that it died, which the record of the session says
-# (see CaptureSidecar.noted). One that never got to write its first file
-# failed to start, which is said by ending with its status (see
-# _start_capture).
+# given in the order of PARTS, a look at each every READY_EVERY seconds
+# until the capture runs, which it then says with READY_FILE, then a look
+# every second at whether each is still there, until it is told to stop.
+# The sidecar owns the session's network namespace, and docker takes the
+# session's way out with it when it ends, so once the capture runs it
+# must not end with a tcpdump that stopped at its packet limit or died. A
+# tcpdump that ends is noted by its status, in a file next to its own (see
+# Part.status): 0 is the packet limit of a part that has one, any other
+# that it died, which the record of the session says (see
+# CaptureSidecar.noted). One that ends before the capture runs failed to
+# start, however long it took to: the sidecar ends with its status, and
+# no session joins it (see _start_capture).
 _COMMON = f"-i any -p -n -U -Z root --immediate-mode -s {SNAP_LENGTH}"
 _STARTED = "\n".join(part.started for part in PARTS)
 _STOPPED = " ".join(f'"${part.name}"' for part in PARTS)
 _CHECKED = "\n".join(
-    f'  check {part.name} {part.status} {part.first} "${part.name}"' for part in PARTS
+    f'  check {part.name} {part.status} "${part.name}"' for part in PARTS
 )
+_FIRSTS = " ".join(part.first for part in PARTS)
 CAPTURE_SCRIPT = f"""common="{_COMMON}"
 mkdir -p {LATEST_DIRECTORY}
 {_STARTED}
 trap 'kill {_STOPPED} 2>/dev/null; wait; exit 0' TERM INT
+ready=
 check() {{
   [ -e "$2" ] && return
   # A process that ended stays in the table, as a zombie, until waited for
   state=
-  read -r _ _ state _ 2>/dev/null <"/proc/$4/stat"
+  read -r _ _ state _ 2>/dev/null <"/proc/$3/stat"
   case "$state" in Z|"") ;; *) return ;; esac
-  wait "$4"
+  wait "$3"
   status=$?
   echo "$status" >"$2"
-  [ -e "$3" ] || exit "$status"
+  [ -n "$ready" ] || exit "$status"
 }}
+until [ -n "$ready" ]; do
+{_CHECKED}
+  ready=1
+  for file in {_FIRSTS}; do
+    [ -s "$file" ] || ready=
+  done
+  [ -n "$ready" ] || {{ sleep {READY_EVERY} & wait $!; }}
+done
+: >{READY_FILE}
 while :; do
 {_CHECKED}
   sleep 1 &
   wait $!
+done"""
+# What waits in the sidecar for READY_FILE, given how many looks to take:
+# it ends at once when it is there, with NOT_READY when the looks are
+# spent. It is ended with the sidecar, by docker, when that ends first.
+READY_SCRIPT = f"""left=$1
+until [ -e {READY_FILE} ]; do
+  [ "$left" -gt 0 ] || exit {NOT_READY}
+  left=$((left - 1))
+  sleep {READY_EVERY}
 done"""
 # What gives the status each part that ended left, in the sidecar of a
 # running session: given the files, each that is there as file:status, on
@@ -642,11 +680,12 @@ def died_so_far(sidecar: str) -> str:
 def _start_capture(
     settings: Settings, host: Host, session: str, image_tag: str
 ) -> CaptureSidecar:
-    """Start the sidecar a session is about to join. It runs the sandbox
-    image, which has tcpdump, as root with just what tcpdump needs: raw
-    sockets, and the two capabilities its start-up change of user (to
-    root, -Z, so that it can write its file) asks for. It outlives its
-    tcpdump, see CAPTURE_SCRIPT."""
+    """Start the sidecar a session is about to join, and wait until its
+    capture runs, see _wait_until_ready. It runs the sandbox image, which
+    has tcpdump, as root with just what tcpdump needs: raw sockets, and
+    the two capabilities its start-up change of user (to root, -Z, so
+    that it can write its file) asks for. It outlives its tcpdump, see
+    CAPTURE_SCRIPT."""
     sidecar = CaptureSidecar.for_session(session, host.project_dir)
     started = docker(
         "run",
@@ -665,25 +704,51 @@ def _start_capture(
         *(part.filter for part in PARTS),
         stdout=subprocess.DEVNULL,
     )
-    # tcpdump fails at once when it fails, its sidecar then ends with it,
-    # and the session could not start in the namespace of a sidecar that is
-    # gone. The wait also gives it the moment it takes to listen, a session
-    # is slower to start than that.
-    time.sleep(0.3)
-    if started.returncode != 0 or not container_running(sidecar.name):
+    if started.returncode != 0:
         # A docker run that failed said why itself. What has the name then
         # can be another's, the name was in use, and is left alone: one
         # of this sidecar's that was made and never started is collected
         # by its label, as one left behind (see collect_left_behind)
-        ran = started.returncode == 0
-        said = sidecar.last_said() if ran else ""
-        if ran:
-            sidecar.remove()
-        raise Fatal(
-            "the network capture did not start, CLAUDE_AIRLOCK_NET_LOG=0 runs"
-            f" a session without it:\n{said}"
-        )
+        raise Fatal(_NOT_STARTED)
+    _wait_until_ready(sidecar)
     return sidecar
+
+
+# What is said of a capture that did not start, with why after it
+_NOT_STARTED = (
+    "the network capture did not start, CLAUDE_AIRLOCK_NET_LOG=0 runs a session"
+    " without it"
+)
+
+
+def _wait_until_ready(sidecar: CaptureSidecar) -> None:
+    """Wait until the capture of a sidecar that was started runs: every
+    tcpdump captures, see READY_FILE, and the sidecar still runs, the
+    session joins its network next. Fatal, with what the sidecar said,
+    when it ended first (a tcpdump that failed, however long it took to),
+    when READY_SECONDS went by first, and when docker could not tell: the
+    sidecar is removed then, and no session is started in a namespace
+    whose capture is not known to run."""
+    looks = round(READY_SECONDS / READY_EVERY)
+    waited = docker(
+        "exec",
+        sidecar.name,
+        *("sh", "-c", READY_SCRIPT, "sh", str(looks)),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    running = container_running(sidecar.name)
+    if waited.returncode == 0 and running:
+        return
+    if waited.returncode == NOT_READY:
+        why = f", it was not capturing after {READY_SECONDS} seconds"
+    elif not running:
+        why = ", it is not running"
+    else:
+        why = ", docker could not tell whether it was capturing"
+    said = sidecar.last_said()
+    sidecar.remove()
+    raise Fatal(f"{_NOT_STARTED}{why}:\n{said}" if said else _NOT_STARTED + why)
 
 
 @contextmanager

@@ -276,6 +276,10 @@ capture_and_processes() {
   if [ "${recorder}" = runtime ]; then inside+=" cpu-reader"; fi
   rm -f "${captured}"* "${watched}"*
   session "${inside} capture" CLAUDE_AIRLOCK_NET_LOG=1 CLAUDE_AIRLOCK_PROC_LOG=1
+  # The session joins the capture once every tcpdump of it writes the
+  # header of its file, which tcpdump does as it starts to capture
+  check "the capture was capturing before the session joined it" \
+    bash -c "! grep -q 'it was not capturing after' '${SESSION_ERR}'"
   # Without a capture, which the launcher reports, there is nothing to read
   if ! grep -q "network capture" "${SESSION_ERR}"; then
     check "the capture names what the session reached, by UDP too" \

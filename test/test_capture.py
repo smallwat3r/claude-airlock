@@ -4,9 +4,12 @@ and what --trace shows of it."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -43,7 +46,7 @@ from packets import (
     udp,
 )
 
-from claude_airlock import cli, launcher, settings, state
+from claude_airlock import cli, errors, launcher, settings, state
 from claude_airlock.reader import NotThis
 from claude_airlock.recording import (
     address,
@@ -2255,6 +2258,148 @@ class OtherTrafficTest:
         assert lookup.name == f"n{count - 1}.t.test"
 
 
+# The header of a capture file, as tcpdump writes it once it captures
+PCAP_HEADER_WRITTEN = "".join(
+    f"\\{byte:03o}"
+    for byte in struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 1024, 113)
+)
+# A tcpdump that writes the header of its file and captures until it is
+# told to stop, with what one part does before and after that, by the
+# name of its file
+FAKE_TCPDUMP = """#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in -w) file=$2; shift ;; esac
+  shift
+done
+case "$file" in */ring.pcap) file=${{file}}0 ;; esac
+case "$file" in */{part}) {before} ;; *) {others} ;; esac
+printf '{header}' >"$file"
+case "$file" in */{part}) {after} ;; esac
+trap 'exit 0' TERM
+while :; do sleep 1 & wait $!; done
+"""
+
+
+def ended(group: int) -> None:
+    """End what is left of a group of processes, none when it is gone."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signal.SIGKILL)
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/stat").exists(),
+    reason="the sidecar's script reads how its tcpdumps are in /proc, of Linux",
+)
+class CaptureScriptTest:
+    """The script the sidecar of a capture runs, here under a directory of
+    its own, with a tcpdump that plays the part."""
+
+    @pytest.fixture(autouse=True)
+    def rooted(self, tmp_path: Path, cleanup: contextlib.ExitStack) -> None:
+        self.root = tmp_path / "root"
+        self.root.mkdir()
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        self.go = tmp_path / "go"
+        # What the sidecar says: a file, the tcpdumps it leaves behind as
+        # it ends would hold a pipe open
+        self.said = tmp_path / "said"
+        self.cleanup = cleanup
+
+    def in_root(self, script: str) -> str:
+        """A script of the sidecar with the files it names under root."""
+        named = {part.file for part in capture_module.PARTS}
+        named |= {capture_module.LATEST_DIRECTORY, capture_module.READY_FILE}
+        paths = "|".join(map(re.escape, sorted(named, key=len, reverse=True)))
+        return re.sub(f"(?<=[ >])({paths})", lambda m: f"{self.root}{m[1]}", script)
+
+    def tcpdump(
+        self, part: str, before: str = ":", after: str = ":", others: str = ":"
+    ) -> None:
+        fake = self.bin / "tcpdump"
+        fake.write_text(
+            FAKE_TCPDUMP.format(
+                part=part,
+                before=before,
+                after=after,
+                others=others,
+                header=PCAP_HEADER_WRITTEN,
+            )
+        )
+        fake.chmod(0o755)
+
+    def started(self) -> subprocess.Popen:
+        """The sidecar's script, with what it starts in a group of its own
+        that goes with the check: docker ends them with the sidecar."""
+        script = self.in_root(capture_module.CAPTURE_SCRIPT)
+        filters = [part.filter for part in capture_module.PARTS]
+        with open(self.said, "w") as said:
+            sidecar = subprocess.Popen(
+                ["sh", "-c", script, "sh", *filters],
+                env={
+                    **os.environ,
+                    "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                },
+                stderr=said,
+                start_new_session=True,
+            )
+        self.cleanup.callback(sidecar.wait)
+        self.cleanup.callback(ended, sidecar.pid)
+        return sidecar
+
+    def looked_for(self, looks: int) -> subprocess.Popen:
+        """The launcher's look for the capture to run, in the sidecar."""
+        script = self.in_root(capture_module.READY_SCRIPT)
+        looked = subprocess.Popen(["sh", "-c", script, "sh", str(looks)])
+        self.cleanup.callback(looked.wait)
+        self.cleanup.callback(looked.kill)
+        return looked
+
+    @property
+    def ready(self) -> bool:
+        return Path(f"{self.root}{capture_module.READY_FILE}").exists()
+
+    def test_a_tcpdump_that_fails_after_a_moment_ends_the_sidecar_unready(self):
+        # It takes a moment to find it may not capture, the others capture
+        said = "tcpdump: any: Operation not permitted"
+        self.tcpdump("downloads.pcap", before=f"sleep 0.05; echo '{said}' >&2; exit 1")
+        sidecar = self.started()
+        assert sidecar.wait(timeout=60) == 1
+        assert said in self.said.read_text()
+        assert not self.ready
+        assert self.looked_for(2).wait(timeout=60) == capture_module.NOT_READY
+
+    def test_a_tcpdump_that_ends_before_the_others_capture_ends_the_sidecar(self):
+        # It wrote its header and ended, the others are still on their way
+        self.tcpdump(
+            "downloads.pcap",
+            after="exit 3",
+            others=f"until [ -e {self.go} ]; do sleep 0.01; done",
+        )
+        sidecar = self.started()
+        assert sidecar.wait(timeout=60) == 3
+        assert not self.ready
+        assert (self.root / "downloads.pcap.status").read_text() == "3\n"
+
+    def test_the_capture_is_ready_once_every_part_captures(self):
+        self.tcpdump(
+            "downloads.pcap", before=f"until [ -e {self.go} ]; do sleep 0.01; done"
+        )
+        sidecar = self.started()
+        looked = self.looked_for(10_000)
+        time.sleep(0.5)
+        # Eight capture, the ninth has not written its header yet
+        assert (sidecar.poll(), looked.poll(), self.ready) == (None, None, False)
+        self.go.touch()
+        assert looked.wait(timeout=60) == 0
+        for part in capture_module.PARTS:
+            assert Path(f"{self.root}{part.first}").stat().st_size == 24
+        # It runs on, and ends as it is told to
+        assert sidecar.poll() is None
+        sidecar.terminate()
+        assert sidecar.wait(timeout=60) == 0
+
+
 class CaptureSessionTest(LauncherTest):
     SIDECAR = "claude-proj.capture"
 
@@ -2303,15 +2448,18 @@ class CaptureSessionTest(LauncherTest):
         }
         assert script.startswith('common="-i any -p -n -U -Z root --immediate-mode')
         assert "mkdir -p /latest\n" in script
+        # The files whose headers say the capture runs
+        written = script.split("for file in ")[1]
         for number, part in enumerate(capture_module.PARTS, 1):
             flags = own.get(part.name, " -c 100000")
             started = f"tcpdump $common{flags} -w {part.file}"
             assert f'{started} "${{{number}}}" &' in script
-            # Its status next to its file, and whether it started by the
-            # first file it writes
+            # Its status next to its file, and whether it captures by the
+            # header of the first file it writes
             first = part.file + ("0" if part.ring else "")
-            checked = f'check {part.name} {part.file}.status {first} "${part.name}"'
-            assert checked in script
+            checked = f'check {part.name} {part.file}.status "${part.name}"'
+            assert script.count(checked) == 2
+            assert f" {first} " in f" {written.split(';')[0]} "
         stopped = '"$tcp" "$latest" "$dns" "$direct" "$flows" "$uploads"'
         stopped += ' "$elsewhere" "$answers" "$downloads"'
         assert f"trap 'kill {stopped} 2>" in script
@@ -2319,9 +2467,68 @@ class CaptureSessionTest(LauncherTest):
         # A tcpdump for each part, and the filter of each after the script
         filters = sidecar[sidecar.index("sh", sidecar.index("-c")) + 1 :]
         assert filters == [part.filter for part in capture_module.PARTS]
-        assert result.calls.index(sidecar) < next(
-            i for i, c in enumerate(result.calls) if c[0] == "run" and c != sidecar
-        )
+        # The session joins it once its capture runs, not before
+        ready = next(c for c in result.calls if c[:2] == ["exec", self.SIDECAR])
+        assert ready[2:5] == ["sh", "-c", capture_module.READY_SCRIPT]
+        run = next(c for c in result.calls if c[0] == "run" and c != sidecar)
+        calls = result.calls
+        assert calls.index(sidecar) < calls.index(ready) < calls.index(run)
+
+    def test_no_session_joins_a_capture_not_known_to_run(self):
+        said = "tcpdump: any: You don't have permission to perform this capture"
+        calls: list[list[str]] = []
+        removed: list[bool] = []
+
+        def started(waited: int, running: bool) -> None:
+            # docker runs the sidecar, and its look for the capture ends so
+            calls.clear()
+            removed.clear()
+
+            def docker(*args: str, **_: object) -> subprocess.CompletedProcess:
+                calls.append(list(args))
+                ended = waited if args[0] == "exec" else 0
+                return subprocess.CompletedProcess(args, ended, "", "")
+
+            sidecar = capture_module.CaptureSidecar
+            with (
+                unittest.mock.patch.object(capture_module, "docker", docker),
+                unittest.mock.patch.object(
+                    capture_module, "container_running", return_value=running
+                ),
+                unittest.mock.patch.object(sidecar, "last_said", return_value=said),
+                unittest.mock.patch.object(
+                    sidecar, "remove", lambda _: removed.append(True)
+                ),
+            ):
+                capture_module._start_capture(
+                    settings.Settings(), self.host, "claude-a", "i"
+                )
+
+        started(0, running=True)
+        assert [call[0] for call in calls] == ["run", "exec"]
+        looks = capture_module.READY_SECONDS / capture_module.READY_EVERY
+        assert calls[1] == [
+            "exec",
+            "claude-a.capture",
+            *("sh", "-c", capture_module.READY_SCRIPT, "sh", str(round(looks))),
+        ]
+        assert removed == []
+        # A tcpdump that failed however long after it started, one that
+        # never got to capture, and docker that cannot tell: none is
+        # joined, and the sidecar goes
+        for waited, running, why in (
+            (1, False, "it is not running"),
+            (0, False, "it is not running"),
+            (capture_module.NOT_READY, True, "it was not capturing after 20 seconds"),
+            (125, True, "docker could not tell whether it was capturing"),
+        ):
+            with pytest.raises(errors.Fatal) as refused:
+                started(waited, running)
+            assert str(refused.value) == (
+                "the network capture did not start, CLAUDE_AIRLOCK_NET_LOG=0 runs a"
+                f" session without it, {why}:\n{said}"
+            )
+            assert removed == [True]
 
     def test_a_filtered_session_is_captured_inside_the_filter(self):
         result = self.captured(CLAUDE_AIRLOCK_NET_FILTER="1", FAKE_IP="172.20.0.5")

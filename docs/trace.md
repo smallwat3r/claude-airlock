@@ -571,7 +571,12 @@ session, which the session can neither forge nor edit:
 
 The capture is taken by a sidecar that shares the session's network
 namespace. It records where a connection went and how it ended, not what
-was sent: for HTTPS neither the URL nor the content.
+was sent: for HTTPS neither the URL nor the content. The session joins
+that namespace once every tcpdump of the sidecar captures, so nothing it
+sends comes before the capture. A tcpdump that ends before then, however
+long it took to fail, or a capture that is not running within 20 seconds,
+ends the launch with what tcpdump said, and `CLAUDE_AIRLOCK_NET_LOG=0`
+runs a session without the capture.
 
 ```
 sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in  during: $ npm ci
