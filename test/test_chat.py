@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 
-from chat_harness import SESSION, LineModeTest, turns
+from chat_harness import PATIENCE, SESSION, LineModeTest, turns
+from harness import LAUNCH
 from packets import answer, pcap_file, tcp
 
 from claude_airlock.chat import pipe
@@ -258,6 +260,39 @@ class ChatTest(LineModeTest):
         assert "STOPPED" not in done.stdout
         assert "was went on" in done.stdout
         assert "prompt      hello" in done.stdout
+
+    def test_a_stop_between_turns_ends_the_wait_for_a_piped_line(self):
+        # Lines fed as they go, from a pipe still open: the next may not
+        # come for a while, and is not sent when it does
+        chat = subprocess.Popen(
+            [*LAUNCH, "--line-mode"],
+            cwd=self.project,
+            env={**self.environment(), "CLAUDE_AIRLOCK_INJECTION_STOP": "1"},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert chat.stdin is not None
+        assert chat.stdout is not None
+        chat.stdin.write("afterwards\n")
+        chat.stdin.flush()
+        # Waited for with the pipe open, which communicate would close
+        try:
+            chat.wait(timeout=PATIENCE)
+        except subprocess.TimeoutExpired:
+            chat.kill()
+            chat.wait()
+            raise AssertionError("still reading a line after the stop") from None
+        finally:
+            chat.stdin.close()
+        out = chat.stdout.read()
+        chat.stdout.close()
+        assert chat.stderr is not None
+        chat.stderr.close()
+        assert "# chat        STOPPED claude between turns" in out
+        assert "# chat        the lines left are not sent, leaving" in out
+        assert chat.returncode == 0
 
     def test_a_host_is_refused_where_nobody_is_there_to_ask(self):
         done = self.chat("reach\n", **self.asking())

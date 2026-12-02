@@ -266,7 +266,8 @@ class Brake:
     parts of the chat it writes to and asks through, and what it steers
     of the chat: interrupt asks claude to stop, whether a turn is known
     to run or not, and says whether one was, send gives claude a prompt,
-    and gone says whether there is nobody left to ask, or to ask for.
+    gone says whether there is nobody left to ask, or to ask for, and
+    stopped is told once claude was stopped and that was said.
 
     Claude goes on with nothing until the user sends a prompt: what it
     left running in the background is stopped once the turn is over, and
@@ -282,12 +283,14 @@ class Brake:
         interrupt: Callable[[], bool],
         send: Callable[[str], None],
         gone: Callable[[], bool],
+        stopped: Callable[[], None] = lambda: None,
     ):
         self._guard = guard
         self._parts = parts
         self._interrupt = interrupt
         self._send = send
         self._gone = gone
+        self._told_stopped = stopped
         # Set when a turn was stopped and cleared when the user sends a
         # prompt, see stopped: by the thread that listens to claude, the
         # one that reads the user and the one that asks them
@@ -340,6 +343,7 @@ class Brake:
         excerpts = excerpts_said(page, found)
         page.put([*page.header([why], ALERT), *excerpts, *page.header(then, ALERT)])
         parts.console.bell()
+        self._told_stopped()
         if asks and first:
             parts.followed.settle(ASK_SETTLE)
             parts.asked.then(self._ask_to_go_on)

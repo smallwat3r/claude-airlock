@@ -413,7 +413,8 @@ it is answered.
   turns`).
 - Ctrl-C at the question refuses it, and interrupts the turn if it still
   runs. Lines piped in rather than typed are not sent after a stop, and
-  the chat leaves: nobody is there to ask.
+  the chat leaves at once, whether the next line came or not: nobody is
+  there to ask.
 - The stop is a brake, not a gate, and a guess: a page that asks in
   words no sign knows stops nothing, and a session that reads the
   transcripts or the source of Claude Code, or of this launcher, gets

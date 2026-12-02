@@ -173,7 +173,14 @@ class Chat:
         # What a turn is stopped by for what claude was given to read,
         # none when the user switched that off
         self._brake = (
-            Brake(guard, parts, self._stop_claude, self._send, self._gone)
+            Brake(
+                guard,
+                parts,
+                self._stop_claude,
+                self._send,
+                self._gone,
+                self._stopped_by_brake,
+            )
             if guard
             else None
         )
@@ -213,6 +220,11 @@ class Chat:
         # Whether a line is waited for, and whether Ctrl-C came for a turn
         self._reading = False
         self._interrupt = False
+        # Whether lines that are all there are read no more for a stop of
+        # the brake, and whether the wait for one was ended for it as
+        # Ctrl-C ends it, see _stopped_by_brake
+        self._unread_for_stop = False
+        self._read_ended_for_stop = False
         # Whether the session was stopped as docker does, see _stop_session
         self._stopped = False
         # Whether claude has ended, whether the user is leaving, and
@@ -287,6 +299,13 @@ class Chat:
         drops what was typed, and leaves a question that waits without
         an answer (see _converse). Given the frame it came in, see
         Console.interrupt."""
+        if self._read_ended_for_stop:
+            # Sent by _stopped_by_brake, for the line alone: one read
+            # since was entered, and this is no Ctrl-C of the user's
+            self._read_ended_for_stop = False
+            if self._reading:
+                self._parts.console.interrupt(frame)
+            return
         # Whether claude has ended while a line is read, as one can be
         # while a command runs: this is then how the end is told, and
         # for the line, see _session_ended
@@ -313,6 +332,30 @@ class Chat:
         if self._reading:
             os.kill(os.getpid(), signal.SIGINT)
 
+    def _stopped_by_brake(self) -> None:
+        """Told by the brake once it stopped claude. Lines that are all
+        there, a file or a pipe, are not sent after a stop, and the chat
+        leaves: nobody is there to say how to go on (see _left_for_stop).
+        A wait for the next one, which a pipe may not give for a while,
+        is ended as Ctrl-C ends it. One that has not started yet sees
+        the stop, see _read."""
+        if self._parts.console.interactive:
+            return
+        self._unread_for_stop = True
+        if self._reading:
+            self._read_ended_for_stop = True
+            os.kill(os.getpid(), signal.SIGINT)
+
+    def _left_for_stop(self) -> bool:
+        """Whether the lines that are all there are left unsent for a
+        stop of the brake, said when they are: they were written before
+        anyone knew of it, and nobody is there to say how to go on."""
+        stopped = self._brake is not None and self._brake.stopped
+        if self._parts.console.interactive or not stopped:
+            return False
+        self._parts.page.note("chat", "the lines left are not sent, leaving")
+        return True
+
     def _read(self, prompt: Prompt, headed: bool = False) -> str | None:
         """A line from the user, none when there are no more, with the
         status above its prompt when headed. As Ctrl-C when claude has
@@ -322,8 +365,9 @@ class Chat:
         self._reading = True
         try:
             # After _reading is set: an end that comes from here on is told
-            # by _session_ended, one that came before is seen here
-            if self._life.over:
+            # by _session_ended, one that came before is seen here, and so
+            # is a stop, see _stopped_by_brake
+            if self._life.over or self._unread_for_stop:
                 raise KeyboardInterrupt
             return parts.console.read(prompt, lambda: not parts.asker.asking, headed)
         except KeyboardInterrupt:
@@ -360,12 +404,7 @@ class Chat:
             self._wait_for_answer()
             if not self._parts.console.interactive:
                 self._wait_for_turn()
-                if self._brake and self._brake.stopped:
-                    # Nobody is there to say how to go on, and the lines
-                    # that are left were written before this was known
-                    self._parts.page.note(
-                        "chat", "the lines left are not sent, leaving"
-                    )
+                if self._left_for_stop():
                     return
             try:
                 line = (
@@ -375,25 +414,36 @@ class Chat:
                 )
             except KeyboardInterrupt:
                 lines.clear()
-                again = self._dropped_again(dropped)
+                stop = self._left_for_stop()
+                again = None if stop else self._dropped_again(dropped)
                 if again is None:
                     return
                 dropped = again
                 continue
             dropped = -math.inf
-            if line is None:
-                self._parts.console.end_line()
+            if not self._done(line, lines):
                 return
-            if line is Taken.ANSWER:
-                continue
-            text = _joined(lines, line)
-            if not text:
-                continue
-            did = self._commands.do(text)
-            if did is Did.LEFT:
-                return
-            if did is Did.NOTHING:
-                self._send(text)
+
+    def _done(self, line: str | Taken | None, lines: list[str]) -> bool:
+        """Do what a line read asks, given the lines before it that ended
+        with a backslash (see _joined), and whether the chat goes on: not
+        at the end of the lines, nor once the user leaves, nor for a stop
+        of the brake that came as a line all there was read, which was
+        written before it too, see _left_for_stop."""
+        if line is None:
+            self._parts.console.end_line()
+            return False
+        if self._left_for_stop():
+            return False
+        if line is Taken.ANSWER:
+            return True
+        text = _joined(lines, line)
+        if not text:
+            return True
+        did = self._commands.do(text)
+        if did is Did.NOTHING:
+            self._send(text)
+        return did is not Did.LEFT
 
     def _dropped_again(self, dropped: float) -> float | None:
         """Ctrl-C at the prompt dropped what was typed, given when it last
