@@ -394,6 +394,14 @@ class TraceTest(LauncherTest):
         for inside in ("src/x", " src/x", "~user/x", "/p/x ", "//p/x", "///p/x"):
             assert not outcomes.outside(inside, "/p", None), repr(inside)
         assert outcomes.as_written_to("~/.bashrc") == "/home/sandbox/.bashrc"
+        for blank in (" ", "", "﻿ \n"):
+            assert outcomes.as_written_to(blank) == "", repr(blank)
+        # A run of blanks in its middle is no part of what is trimmed, and
+        # takes no longer than its length to tell
+        started = time.monotonic()
+        long = "/p/a" + " " * 1_000_000 + "b"
+        assert outcomes.as_written_to(f" {long}\t") == long
+        assert time.monotonic() - started < 2
 
     def test_slashes_at_the_start_of_a_path_are_one(self):
         # As Claude Code takes them, which normpath leaves two of

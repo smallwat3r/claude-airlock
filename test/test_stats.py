@@ -88,6 +88,16 @@ class ProgramsTest:
         assert "\x1b" not in program
         assert len(program) == programs.PROGRAM_WIDTH
 
+    def test_a_long_word_takes_no_longer_than_its_length(self):
+        # shlex adds to a word a character at a time, which takes the
+        # square of its length
+        started = time.monotonic()
+        long = "x" * 2_000_000
+        assert list(programs.programs(long)) == [long[: programs.PROGRAM_WIDTH]]
+        quoted = f'echo "{"y" * 2_000_000}" && ls'
+        assert list(programs.programs(quoted)) == ["echo", "ls"]
+        assert time.monotonic() - started < 2
+
 
 class TallyTest:
     def test_names_past_those_kept_are_counted_as_left_out(self, monkeypatch):

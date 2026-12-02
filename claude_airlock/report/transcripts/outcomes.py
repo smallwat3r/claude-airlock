@@ -91,8 +91,17 @@ HUNK_SPANS = ("oldStart", "oldLines", "newStart", "newLines")
 # What follows the name of a written file that is not in the project
 OUTSIDE_FLAG = "  OUTSIDE PROJECT"
 # What Claude Code trims from around a path it is given, as JavaScript's
-# trim does: the blanks and line breaks, and the mark of byte order
-_AROUND = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+# trim does: the blanks and line breaks, and the mark of byte order. At
+# the start of a text, of it as written and of it backwards: looked for
+# at its end, a pattern would be tried from each blank of a run in its
+# middle, which takes the square of the run's length.
+_AROUND = re.compile(r"[\s\ufeff]*")
+
+
+def _around(text: str) -> int:
+    """How many of what is trimmed a text starts with, see _AROUND."""
+    found = _AROUND.match(text)
+    return found.end() if found else 0
 
 
 def as_written_to(path: str) -> str:
@@ -100,7 +109,8 @@ def as_written_to(path: str) -> str:
     without the blanks around it, and a leading ~ as the home of the
     session's container, where the file then is. Written as " /etc/x" or
     "~/.bashrc", it is not in the project, whatever it reads as."""
-    path = _AROUND.sub("", path)
+    start, end = _around(path), len(path) - _around(path[::-1])
+    path = path[start:end] if start < end else ""
     if path == "~" or path.startswith("~/"):
         return CONTAINER_HOME + path[1:]
     return path

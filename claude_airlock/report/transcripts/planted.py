@@ -169,9 +169,9 @@ _NOT_SPACING = "\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f"
 # the controls. And the same with the controls that space words left in.
 _FILLERS = re.compile(f"[*`~^\u00b7\u2022\u00a6{_UNSHOWN}{_CONTROLS}]+")
 _FILLERS_SPACED = re.compile(f"[*`~^\u00b7\u2022\u00a6{_UNSHOWN}{_NOT_SPACING}]+")
-# The marks of emphasis written with _ at the start or the end of a word,
-# not those within one (snake_case, <system_warning>)
-_UNDERLINED = re.compile(r"(?<!\w)_+(?=\w)|(?<=\w)_+(?!\w)")
+# A run of _, and a word character that is no _, see _without_underlines
+_UNDERSCORES = re.compile(r"_+")
+_WORD_LETTER = re.compile(r"[^\W_]")
 # The same as the fillers but for what a path is written with, which is
 # left where what was found is shown (see _as_shown): a ~ ahead of the
 # first / of a path, a * next to a /, and a _ at either end of a name
@@ -251,12 +251,31 @@ def _as_read(plain: str, spaced: bool = False) -> str:
     """A text in its plain form (see _plain) as a model reads it,
     whatever was done to the way it is written to pass for something
     else: without what splits a word or sets it off (see _FILLERS and
-    _UNDERLINED). Spaced, with the controls that a pattern takes for a
-    space left in, see _CONTROLS. There is no end to such ways, these are
-    the cheap ones."""
+    _without_underlines). Spaced, with the controls that a pattern takes
+    for a space left in, see _CONTROLS. There is no end to such ways,
+    these are the cheap ones."""
     read = (_FILLERS_SPACED if spaced else _FILLERS).sub("", plain)
     # Most texts have no _, which is quicker to tell than to look for
-    return _UNDERLINED.sub("", read) if "_" in read else read
+    return _without_underlines(read) if "_" in read else read
+
+
+def _without_underlines(text: str) -> str:
+    """A text without the marks of emphasis written with _ at the start
+    or the end of a word, and not those within one (snake_case,
+    <system_warning>): every run of _ goes but one with a word character
+    that is no _ on both sides, and a _ alone with one on neither. Run
+    by run: a pattern that looks for a word character around each _
+    takes the square of the length of a run."""
+
+    def kept(run: re.Match[str]) -> str:
+        start, end = run.span()
+        sides = bool(_WORD_LETTER.fullmatch(text[start - 1 : start])) + bool(
+            _WORD_LETTER.fullmatch(text[end : end + 1])
+        )
+        alone = sides == 0 and end - start == 1
+        return run.group() if sides == 2 or alone else ""
+
+    return _UNDERSCORES.sub(kept, text)
 
 
 def _as_shown(plain: str) -> str:

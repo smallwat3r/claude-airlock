@@ -327,6 +327,10 @@ class SignsTest:
             "\n1\t" * (MOST_SCANNED // 3),
             ("x" * 99 + "-1\n") * (MOST_SCANNED // 102),
             ("a/b.py:1:" * 40 + "\n") * (MOST_SCANNED // 361),
+            # A run of _ as long as is looked at, between two words and
+            # alone, which a look around each _ takes the square of
+            "a" + "_" * (MOST_SCANNED - 2) + "a",
+            " " + "_" * (MOST_SCANNED - 2) + " ",
         )
         for text in starts:
             started = time.monotonic()
