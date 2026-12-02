@@ -5,8 +5,10 @@ their own way.
 /mode changes the permission mode, which claude is asked for over the
 pipe. /resume goes on with an earlier session of the project, which is
 another launch (see Handover). /mcp lists the MCP servers claude said it
-has. !COMMAND runs a command in the sandbox (see shell.py). /login and
-/logout say where that is done, claude does neither over the pipe.
+has. /hosts lists the hosts the egress filter asked about, and takes an
+answer back (see hosts.py). !COMMAND runs a command in the sandbox (see
+shell.py). /login and /logout say where that is done, claude does
+neither over the pipe.
 
 Each is one line of LOCALS: what completes at the prompt and what /help
 says are made of that."""
@@ -38,6 +40,11 @@ STATUS = ("/status", "/statusline")
 # sandbox/login.py
 LOGIN = ("/login", "/logout")
 NATIVE_UI = f"{variable('line_mode')}=0 claude-airlock"
+# What /hosts says where the egress filter asks about no host
+NOT_ASKING = (
+    f"the egress filter asks about no host in this session, it does with"
+    f" {variable('net_filter')}=1 and {variable('net_ask')}=1"
+)
 # What a line starts with that is a command for the sandbox, not a word of
 # its own: the command follows it
 SHELL = "!"
@@ -154,7 +161,9 @@ class Commands:
     command in the sandbox, resume leaves for an earlier session and says
     whether it does, status says the status, and changed is told that
     what the status says changed before a line says so: the line then
-    has the status as it now is under it."""
+    has the status as it now is under it. With hosts, what lists and
+    takes back the answers about the hosts the egress filter asks about,
+    none when it asks about none."""
 
     def __init__(
         self,
@@ -165,6 +174,7 @@ class Commands:
         resume: Callable[[list[str]], bool],
         status: Callable[[], None] = lambda: None,
         changed: Callable[[], object] = lambda: None,
+        hosts: Callable[[list[str]], None] | None = None,
     ):
         self._page = page
         self._session = session
@@ -173,6 +183,7 @@ class Commands:
         self._resume = resume
         self._status = status
         self._changed = changed
+        self._hosts = hosts
 
     def do(self, text: str) -> Did:
         """Do what a line asks of the chat itself."""
@@ -229,6 +240,15 @@ class Commands:
         )
         return Did.DONE
 
+    def _hosts_answered(self, words: list[str]) -> Did:
+        """/hosts: the answers about the hosts the egress filter asked
+        about, and /hosts forget HOST:PORT, see HostQuestions.command."""
+        if self._hosts is None:
+            self._page.note("net", NOT_ASKING)
+        else:
+            self._hosts(words)
+        return Did.DONE
+
     def _mode(self, names: list[str]) -> Did:
         """/mode: ask claude for the permission mode of that name, which
         is its own to know, or say which one it is in. What claude answers
@@ -281,6 +301,12 @@ LOCALS = (
         Commands._resumed,
     ),
     Local(("/mcp",), "/mcp", "the MCP servers of the session", Commands._mcp),
+    Local(
+        ("/hosts",),
+        "/hosts",
+        "the hosts allowed or refused, /hosts forget HOST:PORT takes one back",
+        Commands._hosts_answered,
+    ),
     Local(
         STATUS,
         "/status",

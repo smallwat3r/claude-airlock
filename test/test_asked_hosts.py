@@ -153,6 +153,25 @@ class AskedHostsTest(LauncherTest):
         assert (self.tree / "owner").exists()
         assert (self.tree / asked_hosts.BY_PORT).is_file()
 
+    def test_an_answer_is_listed_and_taken_back_for_the_next_request(self):
+        asked = self.asked()
+        asked.answer(At("yes.test", 443), True)
+        asked.answer(At("no.test", 22), False)
+        assert asked.answered() == [
+            (At("no.test", 22), False),
+            (At("yes.test", 443), True),
+        ]
+        assert asked.forget("no.test:22")
+        assert not (self.tree / "refused" / "no.test:22").exists()
+        assert asked.answered() == [(At("yes.test", 443), True)]
+        # Of what was answered only, and never a path
+        for name in ("no.test:22", "yes.test:80", "../owner:443", "../owner", "x"):
+            assert not asked.forget(name), name
+        assert (self.tree / "owner").exists()
+        # The helper asks again for one taken back
+        assert asked.forget("yes.test:443")
+        assert asked.answered() == []
+
     def test_nothing_is_asked_before_the_address_is_known_or_after_the_end(self):
         asked = asked_hosts.AskedHosts(self.host, "claude-proj")
         assert asked.waiting() == []

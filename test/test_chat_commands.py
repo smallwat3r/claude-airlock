@@ -676,12 +676,18 @@ class CommandsTest(LauncherTest):
         assert sorted(commands.LOCAL) == [
             "/exit",
             "/help",
+            "/hosts",
             "/login",
             "/logout",
             "/mcp",
             "/mode",
             "/quit",
         ] + ["/resume", "/status", "/statusline"]
+
+    def test_hosts_says_where_the_egress_filter_asks_about_none(self):
+        with written() as lines:
+            assert self.commands().do("/hosts") is commands.Did.DONE
+        assert lines == [f"# net         {commands.NOT_ASKING}"]
 
     def test_a_session_to_resume_is_left_for_the_launcher(self):
         self.write_transcript(SESSION, [{"type": "user", "message": {"content": "hi"}}])

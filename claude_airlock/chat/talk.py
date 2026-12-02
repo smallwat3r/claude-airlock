@@ -217,6 +217,7 @@ class Chat:
             resume.resume,
             parts.status.show,
             parts.status.refresh,
+            self._hosts.command if self._hosts else None,
         )
         # When claude was last asked for something a line of the user's
         # asks of it, see _request

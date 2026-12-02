@@ -352,6 +352,15 @@ class WaitingHosts:
         self.answers.append((host, allowed))
         self.hosts.remove(host)
 
+    def answered(self) -> list[tuple[Destination, bool]]:
+        kept = {host: allowed for host, allowed in self.answers if allowed is not None}
+        return sorted(kept.items(), key=lambda one: one[0].file_name)
+
+    def forget(self, name: str) -> bool:
+        kept = [one for one in self.answers if one[0].file_name == name]
+        self.answers = [one for one in self.answers if one not in kept]
+        return any(allowed is not None for _, allowed in kept)
+
 
 def system(subtype: str, **more) -> dict:
     """What claude says of the session besides its replies."""

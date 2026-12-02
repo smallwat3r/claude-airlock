@@ -775,6 +775,33 @@ class HostQuestionsTest:
         assert hosts.answers == [(com, True)]
         assert asked.then.call_count == 1
 
+    def test_the_answers_are_listed_and_one_is_taken_back_by_the_user(self):
+        com, org = Destination("example.com", 443), Destination("example.org", 22)
+        hosts = WaitingHosts(com, org)
+        hosts.answer(com, True)
+        hosts.answer(org, False)
+        questions = HostQuestions(
+            hosts, page(), an_asker(), unittest.mock.Mock(), True, lambda: None
+        )
+        with written() as lines:
+            questions.command([])
+            questions.command(["forget", "example.org:22"])
+            questions.command(["forget", "example.org:22"])
+            questions.command(["forget"])
+        assert lines == [
+            "# net         the hosts answered about, until the session ends:",
+            "#   allowed  example.com:443",
+            "#   REFUSED  example.org:22",
+            f"# net         {asking_hosts.TAKE_BACK}",
+            (
+                "# net         forgot the answer about example.org:22, the next"
+                " request for it is asked about: what it opened stays open"
+            ),
+            "# net         no answer about example.org:22 to forget, see /hosts",
+            f"# net         {asking_hosts.TAKE_BACK}",
+        ]
+        assert hosts.answered() == [(com, True)]
+
     def test_the_hosts_that_wait_are_looked_at_no_more_often_than_so_much(self):
         # A look is had after each thing claude says, and lists a directory
         hosts = WaitingHosts()
@@ -818,9 +845,12 @@ class HostQuestionsTest:
                 "| example.com on port 443 (https)",
                 f"# net         {asking_hosts.ANSWERED_BY}",
             ]
-            # A y refuses it as anything else does, and says what does not
+            # A y refuses it as anything else does, and says what does not,
+            # and a refusal says how the user takes it back
             by_yes = typed in ("y", "yes")
-            assert lines[-1].endswith(asking_hosts.NOT_BY_YES) == by_yes
+            assert (asking_hosts.NOT_BY_YES in lines[-1]) == by_yes
+            taken_back = "/hosts forget example.com:443 takes it back"
+            assert lines[-1].endswith(taken_back) == (allowed is False)
         assert "example" not in asking_hosts.QUESTION
         assert asking_hosts.QUESTION.endswith("? [a/N] ")
 

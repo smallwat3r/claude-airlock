@@ -275,6 +275,37 @@ class AskedHosts:
         found = (Destination.named(name) for name in sorted(names))
         return [asked for asked in found if asked][:MOST_WAITING]
 
+    def answered(self) -> list[tuple[Destination, bool]]:
+        """The hosts at a port the user answered about for the session,
+        each with whether it was allowed, in the order of their names."""
+        found: list[tuple[Destination, bool]] = []
+        if not self._address:
+            return found
+        for kept, allowed in ((Hosts.ALLOWED, True), (Hosts.REFUSED, False)):
+            try:
+                names = os.listdir(self._path(kept))
+            except OSError:
+                continue
+            found += [
+                (asked, allowed) for asked in map(Destination.named, names) if asked
+            ]
+        return sorted(found, key=lambda one: one[0].file_name)
+
+    def forget(self, name: str) -> bool:
+        """Take back the answer about a host at a port, named as
+        Destination.file_name has it: the next request for it is asked
+        about again. Whether there was one. What a request it let through
+        opened stays open."""
+        asked = Destination.named(name)
+        if asked is None or not self._address:
+            return False
+        forgot = False
+        for kept in (Hosts.ALLOWED, Hosts.REFUSED):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self._path(kept, asked))
+                forgot = True
+        return forgot
+
     def answer(self, asked: Destination, allowed: bool | None) -> None:
         """Say whether the session may reach a host at a port, for as
         long as it lasts. None says neither: the requests that wait are

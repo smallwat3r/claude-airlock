@@ -288,6 +288,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/mode`, `/mode plan` | Shows the permission mode, or changes it (`default`, `acceptEdits`, `plan`) |
 | `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)) |
 | `/mcp` | The MCP servers of the session |
+| `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you let through or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes one answer back, see below |
 | `/status`, `/statusline` | The status in full, see [The status](#the-status) |
 | `!make test` | Runs a command in the sandbox, claude is not told |
 | `/login`, `/logout` | Say where to do that: line mode can do neither, see [Login](../README.md#login) |
@@ -357,8 +358,10 @@ let the session reach that host? [a/N]
 `a` alone lets it through, anything else refuses it, `y` too: `y` is
 what you type for a tool, and the session chooses when a host is asked
 about. Either answer holds for that host and port until the session
-ends, another port is asked about apart. Ctrl-C refuses the waiting
-request, and the next one asks again. A `!COMMAND` of yours is asked
+ends, another port is asked about apart. `/hosts` lists them, and
+`/hosts forget example.org:443` takes one back: the next request for it
+is asked about, what a request it let through opened stays open. Ctrl-C
+refuses the waiting request, and the next one asks again. A `!COMMAND` of yours is asked
 about as claude's are, while it runs. Where what you type is not seen
 until you enter it, such as an Emacs shell buffer, you press Enter first
 (`press Enter for the question:`). Where lines are not typed, from a

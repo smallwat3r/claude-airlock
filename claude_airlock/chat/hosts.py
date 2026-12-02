@@ -18,7 +18,9 @@ its answer, where typing is not seen too (see Asker.ask).
 An answer holds for that host at that port until the session ends, so
 what is tried again is not asked about again, and another port of the
 host is asked about apart: what lets its HTTPS through lets no SSH
-through. No answer, the user interrupted the turn, pressed Ctrl-C at the
+through. /hosts lists the answers, and /hosts forget HOST:PORT takes one
+back, for the next request to be asked about (see HostQuestions.command):
+a refusal is otherwise the session's whole life. No answer, the user interrupted the turn, pressed Ctrl-C at the
 question or is leaving, refuses the request that waits and nothing more.
 A request of a command of the user's is asked about while the command
 runs, see shell.py. Where nobody is there to answer, lines that are not
@@ -33,6 +35,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
+from ..events import labelled
 from ..report.shown import PORT_USES
 from .asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_yes
 from .page import Page
@@ -53,6 +56,11 @@ ANSWERED_BY = (
 QUESTION = f"let the session reach that host? [{LET_THROUGH}/N] "
 # What is said with a host refused by a yes, which was the answer once
 NOT_BY_YES = f", {LET_THROUGH} lets a host through and y does not"
+# The command that lists the answers, the word that takes one back, and
+# what is said of them
+COMMAND = "/hosts"
+FORGET = "forget"
+TAKE_BACK = f"{COMMAND} {FORGET} HOST:PORT has the next request for one asked about"
 # Seconds between two looks at the hosts that wait: each lists a directory,
 # and a look is had after each thing claude says, thousands a second
 LOOKS_APART = 0.1
@@ -72,6 +80,10 @@ class Hosts(Protocol):
     def waiting(self) -> list[Destination]: ...
 
     def answer(self, asked: Destination, allowed: bool | None) -> None: ...
+
+    def answered(self) -> list[tuple[Destination, bool]]: ...
+
+    def forget(self, name: str) -> bool: ...
 
 
 class HostQuestions:
@@ -146,8 +158,41 @@ class HostQuestions:
             else:
                 said = f"REFUSED {shown} until the session ends"
                 said += NOT_BY_YES if said_yes(typed) else ""
+                said += f", {COMMAND} {FORGET} {host.file_name} takes it back"
             page.note(LABEL, said)
         finally:
             # Asked about again when a request waits for it again
             with self._putting:
                 self._put.discard(host)
+
+    def command(self, words: list[str]) -> None:
+        """/hosts: the hosts the user answered about for the session, or
+        with forget and a host at a port, the answer about it taken back:
+        the next request for it is asked about again. The answers are the
+        user's to give, and so to take back."""
+        page = self._page
+        if len(words) == 2 and words[0] == FORGET:
+            name = words[1]
+            if self._hosts.forget(name):
+                said = f"forgot the answer about {name}, the next request for it is"
+                page.note(LABEL, f"{said} asked about: what it opened stays open")
+            else:
+                page.note(LABEL, f"no answer about {name} to forget, see {COMMAND}")
+            return
+        if words:
+            page.note(LABEL, TAKE_BACK)
+            return
+        answered = self._hosts.answered()
+        if not answered:
+            page.note(LABEL, "no host was allowed or refused in this session")
+            return
+        page.say(
+            [
+                labelled(LABEL, "the hosts answered about, until the session ends:"),
+                *(
+                    f"  {'allowed' if allowed else 'REFUSED'}  {asked.file_name}"
+                    for asked, allowed in answered
+                ),
+                labelled(LABEL, TAKE_BACK),
+            ]
+        )

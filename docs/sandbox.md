@@ -689,7 +689,9 @@ feature for the CLI), through
   - The question names the port (`example.com on port 443 (https)`). An
     answer holds until the session ends, for that host at that port
     alone, not another port of it nor the names under it: what lets its
-    HTTPS through lets no SSH through to it. The list is not changed.
+    HTTPS through lets no SSH through to it. `/hosts forget HOST:PORT`
+    takes it back, for the next request to be asked about. The list is
+    not changed.
   - Only a public DNS name is asked about. An address, the name of a
     container, a name of `.internal` (where Docker Desktop names the
     host) or one that ends as a session's network does
