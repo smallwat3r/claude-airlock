@@ -1104,7 +1104,10 @@ told`). What differs:
   which made it: `by: one of [51] git fetch origin < bash, [50]
   python3` (`one_of` in `--json`). Behind the egress filter every
   connection goes to the proxy, so processes that run side by side are
-  named together.
+  named together. One alone there then is named with `the one that
+  connected there about then`: a connection made with no connect told
+  (TCP Fast Open) has whoever connected to that place about then, or
+  no process.
 - What gVisor could not send in time is dropped and counted in the
   header (`COULD NOT BE TOLD`): what ran then may be missing, and a
   process made by one it did not tell of is named `?` (`exe: NOT TOLD`).

@@ -134,6 +134,15 @@ READERS_WAIT = 2.0
 # of addresses, and the type of socket TCP is of
 AT_FDCWD = -100
 EINPROGRESS = 115
+# What else a connect can end with and the connection be made all the
+# same, or be made by then: interrupted by a signal whose handler does not
+# have the call made again (EINTR, and the numbers of a call to be made
+# again, which reach no program), asked again while it is made (EALREADY),
+# or once it is (EISCONN). A program that waits on the socket after one of
+# them has a connection no other connect is told of.
+EINTR, EALREADY, EISCONN = 4, 114, 106
+RESTARTS = range(512, 517)
+CONNECT_BEGUN = frozenset((0, EINPROGRESS, EINTR, EALREADY, EISCONN, *RESTARTS))
 AF_INET, AF_INET6 = 2, 10
 SOCK_STREAM = 1
 
@@ -520,9 +529,10 @@ class Told:
         """A connection was made, or begun: by where it went alone, not
         on the session's own loopback, which no capture has. Of a socket
         of any kind, which gVisor does not say: a connect of one of UDP
-        is told the same, see ProcessRecord.also_connected."""
+        is told the same, see ProcessRecord.also_connected. Begun by
+        whatever it ended with, see CONNECT_BEGUN."""
         went = message.message(2)
-        if went.number(2) not in (0, EINPROGRESS):
+        if went.number(2) not in CONNECT_BEGUN:
             return []
         to = address(message.raw(6))
         if to is None or not to[1] or is_loopback(to[0]):

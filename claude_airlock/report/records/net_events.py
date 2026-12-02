@@ -68,6 +68,9 @@ from .recorded import Recorded, Traced
 PROCESS_WIDTH = 200
 # What is said of a connection the watcher saw and found no process for
 HIDDEN_HOLDER = "a process that cannot be looked into"
+# What is said after the process of a connection told by where it went
+# alone, where no other connected there about then (see told_by_place)
+BY_PLACE = "the one that connected there about then"
 # How the session's own Claude Code is named next to its connections
 SESSIONS_CLAUDE = "Claude Code"
 # Of each list of the header, the destinations a capture has, what else
@@ -684,6 +687,9 @@ def name_processes(
         if alike:
             named = (lambda other: _brief_name(record, other)) if brief else None
             shown = f"one of {shown}{flat(shown_alike(alike, cut, named))}"
+        elif record.told_by_place(*made):
+            # Alone there then, which says no more than the clock
+            shown += f", {BY_PLACE}"
         event.notes.append(f"by: {shown}")
 
 

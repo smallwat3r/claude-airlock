@@ -418,6 +418,16 @@ class ToldTest:
             {"port": 0, "to": "2001:db8::1", "to_port": 22, "pids": [40]},
         ]
         assert all(reserved for _, reserved, _ in lines)
+        # Interrupted by a signal whose handler has it not made again, or
+        # asked again while it is made: the connection is made all the same
+        for errno in (4, 114, 106, 512, 516):
+            (line,) = said(
+                sandbox.take(
+                    told.SYSCALL_CONNECT,
+                    connected(41, sockaddr("203.0.113.9", 443), errno=errno),
+                )
+            )
+            assert line["pids"] == [41], errno
         for passed in (
             connected(40, sockaddr("203.0.113.9", 443), errno=111),
             connected(40, sockaddr("127.0.0.1", 8080)),
@@ -500,6 +510,16 @@ class ToldTest:
         assert made.fields["process"]["one_of"] == [
             {"pid": 50, "exe": "/usr/bin/python3", "argv": ["python3", "x.py"]}
         ]
+        # Alone there then, it is named as no more than the clock says:
+        # a connection made with no connect told (TCP Fast Open) has the
+        # one that connected there about then
+        to_ssh = {"source_port": 41235, "address": "172.30.0.2", "port": 22}
+        alone = Event(1000.0, Who.SANDBOX, Kind.NET, ["tcp"], to_ssh)
+        other = sockaddr("172.30.0.2", 22)
+        for when, _, line in sandbox.take(told.SYSCALL_CONNECT, connected(50, other)):
+            record.take(json.dumps({"t": when, **line}))
+        net_events.name_processes([alone], record)
+        assert alone.notes == [f"by: [50] python3 x.py, {net_events.BY_PLACE}"]
 
     def test_a_file_of_secrets_is_told_once_for_each_process(self):
         sandbox = self.told()

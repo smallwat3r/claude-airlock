@@ -903,6 +903,16 @@ class ProcessRecord:
                     found[pid] = self.process(pid, at) or Process(at, pid, 0, "", ())
         return list(found.values())[1:], near.cut
 
+    def told_by_place(
+        self, source_port: int, address: str, port: int, when: float
+    ) -> bool:
+        """Whether the process holders_of names of a connection made at a
+        time is the one that connected to where it went nearest in time,
+        as gVisor tells it (see _held), not the one that held its socket:
+        a guess by the clock, which a connection made with no connect told
+        (TCP Fast Open) has of whoever connected there about then."""
+        return self._held(source_port, address, port, when).by_place
+
     def _held_by(
         self, pids: tuple[int, ...], at: float
     ) -> tuple[list[Process], list[Process]]:

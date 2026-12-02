@@ -1055,8 +1055,11 @@ class RecordTest:
         assert named(1000.0, brief=True).notes == [
             f"by: one of [51] git fetch origin < Claude Code{alike}"
         ]
-        # One that alone connected there then is named as before
-        assert named(900.0).notes == ["by: [60] curl < claude.exe"]
+        # One that alone connected there then is named as no more than the
+        # clock says
+        assert named(900.0).notes == [
+            f"by: [60] curl < claude.exe, {net_events.BY_PLACE}"
+        ]
         assert "one_of" not in named(900.0).fields["process"]
         # Past the most that is looked through, there may be more
         with mock.patch.object(processes, "MOST_NEAREST", 3):
