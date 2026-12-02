@@ -591,6 +591,10 @@ def _compared_lines(named: str, compared: Compared, since: float = 0.0) -> list[
         lines.append(f"{named} was not all copied, it is past the launcher's limit")
     if compared.uncompared:
         lines.append(f"{named} has too many lines to compare with its copy")
+    if compared.not_compared:
+        lines.append(
+            f"{named} was NOT COMPARED with its copies, {compared.not_compared}"
+        )
     if compared.dropped:
         lines.append(
             f"{named} was rewritten {compared.rewritten} times, more often"

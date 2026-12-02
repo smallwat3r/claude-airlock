@@ -269,6 +269,9 @@ class Compared:
     # how many more than those, see Beyond
     unseen: tuple[Unseen, ...] = ()
     more_unseen: int = 0
+    # Why it was not compared with its copies at all, empty when it was:
+    # past what a trace may read, see Reading.compared of entries.py
+    not_compared: str = ""
 
     @property
     def missing(self) -> int:
@@ -294,6 +297,12 @@ class Compared:
         )
         short = [full] if self.no_room else []
         short += self._unseen_lines(name, it)
+        if self.not_compared:
+            said = (
+                f"{name}NOT COMPARED with the launcher's copies, {self.not_compared}:"
+                f" what was taken out of {it} or put in is not known"
+            )
+            return [said, *short]
         if not self.copied:
             if subagents:
                 said = f"{name}as they are now, the launcher has not copied them all"
@@ -378,6 +387,7 @@ class Compared:
             unread=self.unread or other.unread,
             unseen=self.unseen + other.unseen,
             more_unseen=self.more_unseen + other.more_unseen,
+            not_compared=self.not_compared or other.not_compared,
         )
 
 
@@ -400,6 +410,21 @@ class _Room:
         if entry:
             self.left -= size
         return entry, True
+
+
+def left_uncompared(host: Host, transcript: Path, why: str) -> Compared:
+    """A transcript not compared with the launcher's copies of it, for
+    why: what is noted next to its copy alone, see Beyond."""
+    beyond = Beyond.of(copy_path(host, transcript))
+    return Compared(
+        copied=True,
+        rewritten=len(put_aside(copy_path(host, transcript))) + beyond.rewrites,
+        dropped=beyond.dropped,
+        no_room=beyond.no_room,
+        unseen=beyond.unseen,
+        more_unseen=beyond.more_unseen,
+        not_compared=why,
+    )
 
 
 def compare(host: Host, transcript: Path) -> Compared:

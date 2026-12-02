@@ -93,6 +93,18 @@ class Budget:
         self._steps += steps
         return True
 
+    def fits(self, size: int) -> bool:
+        """Whether so many bytes could be taken now, without taking them:
+        what would spend the budget whole can be left out, and the rest
+        of the work done with what is left."""
+        left = self.bytes_left()
+        return self.spent is None and (left is None or size <= left)
+
+    def bytes_said(self) -> str:
+        """The bound of bytes as a line says it ("4,096 MB"), empty for
+        none."""
+        return "" if self.most_bytes is None else _amount(self.most_bytes)
+
     def bytes_left(self) -> int | None:
         """How many bytes may still be taken, none for no bound: what to
         read at most, so that a read is not refused whole for being

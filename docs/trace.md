@@ -1577,7 +1577,7 @@ what the last column shows says so.
 | Requests of plain HTTP of a capture | 10,000, 255 bytes of each target and `Host` | `NOT KEPT` |
 | The egress proxy's log | Two files of about 10 MB, the last 32 MB of them read | `INCOMPLETE` |
 | A transcript read | 512 MB, or 2 GB once read | an `UNREADABLE` line |
-| All the transcripts of a trace | 4 GB once read and five minutes, the session's own first | `NOT ALL READ` |
+| All the transcripts of a trace | 4 GB once read and five minutes, the session's own first. One that is longer with its copies than is left is read as far as that goes, not compared | `NOT ALL READ`, `NOT COMPARED` |
 | Transcripts of the subagents of a session | The first 1000 by their paths, in 1000 directories, none deeper than four below `subagents` | `NOT ALL READ` |
 | Directories of a project's worktrees, of projects a `/cd` may lead to | 1000 by their names, 2000 | |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |

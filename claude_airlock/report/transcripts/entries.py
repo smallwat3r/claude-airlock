@@ -32,7 +32,7 @@ from ...files import (
     plain_or_why,
 )
 from ...projects import listed_transcripts, projects_dir_of, transcript_dirs
-from ...recording.transcripts.compared import Compared, compare
+from ...recording.transcripts.compared import Compared, compare, left_uncompared
 from ...recording.transcripts.copies import copy_path, copy_rank, length, put_aside
 from ...settings import Host
 
@@ -352,14 +352,24 @@ class Reading:
         """A transcript next to the launcher's copies of it, see compare,
         once what that reads is taken from the budget: the copies, and
         the transcript where there are any, which it is read again to be
-        compared with. None when that would spend the budget, or it is
-        spent: nothing of it is then compared, and it is not to be read
-        either, what comes after the point the budget is spent at is left
-        out whole."""
+        compared with. Where that is more than is left of the budget, not
+        compared and said so, see left_uncompared, the budget left as it
+        is, for the transcript to be read within it: a session can make
+        its transcript as long as it likes, a hole takes no room on the
+        disk, and nothing of its trace would be shown. None once the
+        budget is spent: nothing of it is then compared, and it is not to
+        be read either, what comes after the point the budget is spent at
+        is left out whole."""
         if self.budget.spent is None:
             copy = copy_path(host, path)
             copies = sum(length(one) or 0 for one in (*put_aside(copy), copy))
             size = (length(path) or 0) if copies else 0
+            if not self.budget.fits(copies + size):
+                why = (
+                    "it and the copies are past the limit of"
+                    f" {self.budget.bytes_said()} of what is read"
+                )
+                return left_uncompared(host, path, why)
             if self.budget.take(size=copies + size):
                 return compare(host, path)
         self.left += 1
