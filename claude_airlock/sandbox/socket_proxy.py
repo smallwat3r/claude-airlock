@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..docker import (
@@ -57,6 +60,35 @@ def socket_proxy_name(settings: Settings) -> str:
     return SOCKET_PROXIES[SocketAccess.FULL if full else SocketAccess.LIMITED].name
 
 
+@dataclass
+class _Found:
+    """Whether the Docker socket was found as the session that starts now
+    was, none outside one, see socket_decided."""
+
+    socket: bool | None = None
+
+
+_FOUND = _Found()
+
+
+@contextmanager
+def socket_decided() -> Iterator[None]:
+    """Look for the Docker socket once for the session that starts, and
+    have every part of the launch that asks meanwhile told the same (see
+    has_socket_proxy): what says the session goes without it, the network
+    that gives it the proxy, the proxy, the watch of its uses and the
+    note of its start. Asked anew by each, a daemon restarted during the
+    launch, which takes its socket away for a moment, would have them
+    disagree: the proxy given and its uses not watched, or the start said
+    to be without it."""
+    before = _FOUND.socket
+    _FOUND.socket = _is_socket(DOCKER_SOCK)
+    try:
+        yield
+    finally:
+        _FOUND.socket = before
+
+
 def _is_socket(path: str) -> bool:
     try:
         return stat.S_ISSOCK(os.stat(path).st_mode)
@@ -70,8 +102,12 @@ def _asks_for_socket(settings: Settings) -> bool:
 
 def has_socket_proxy(settings: Settings) -> bool:
     """Whether the session gets a socket proxy: asked for, and there is
-    a Docker socket on the host."""
-    return _asks_for_socket(settings) and _is_socket(DOCKER_SOCK)
+    a Docker socket on the host, as it was found once for the session
+    that starts, see socket_decided."""
+    if not _asks_for_socket(settings):
+        return False
+    found = _FOUND.socket
+    return _is_socket(DOCKER_SOCK) if found is None else found
 
 
 def say_without_socket(settings: Settings) -> None:

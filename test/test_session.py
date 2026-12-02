@@ -10,6 +10,7 @@ import itertools
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import threading
@@ -1259,6 +1260,23 @@ class SocketProxyTest(LauncherTest):
                     # What the setting would need
                     assert f"the daemon's socket at {path}" in said
                     assert socket_proxy.socket_proxy_args(asked) == []
+
+    def test_the_socket_is_looked_for_once_for_a_session(self):
+        # A daemon restarted during a launch takes its socket away for a
+        # moment: what asks meanwhile is told as what asked first was
+        sock = self.work / "docker.sock"
+        server = socket.socket(socket.AF_UNIX)
+        self.cleanup.callback(server.close)
+        server.bind(str(sock))
+        asked = settings.Settings(docker_socket=settings.SocketAccess.LIMITED)
+        with mock.patch.object(socket_proxy, "DOCKER_SOCK", str(sock)):
+            with socket_proxy.socket_decided():
+                sock.unlink()
+                assert socket_proxy.has_socket_proxy(asked)
+                # Not asked for, it is none whatever was found
+                assert not socket_proxy.has_socket_proxy(settings.Settings())
+            # Outside a session, as it is now
+            assert not socket_proxy.has_socket_proxy(asked)
 
     def test_nothing_is_said_of_a_socket_that_is_there_or_not_asked_for(self, capsys):
         for mode in settings.SocketAccess:

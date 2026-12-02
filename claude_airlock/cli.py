@@ -94,7 +94,7 @@ from .sandbox.session import (
     run_session,
     session_args,
 )
-from .sandbox.socket_proxy import say_without_socket, socket_proxy_args
+from .sandbox.socket_proxy import say_without_socket, socket_decided, socket_proxy_args
 from .sandbox.tamper import PendingCheck
 from .sandbox.withheld import (
     HostMounts,
@@ -315,14 +315,19 @@ def session(plan: Plan) -> int:
     runtime = session_runtime(settings)
     refuse_unreachable_agent(settings, os.environ, runtime)
     say_runtime_notes(runtime, settings, host.state.pod_init_config)
-    say_without_socket(settings)
-    say_unlimited(settings)
-    # The name, then the network and the proxies a session leans on, before
-    # the arguments that name them
-    with container_name(host, os.environ) as name, ending_passed_on(name) as ending:
-        with session_network(settings, host, name) as reach:
-            status = named_session(plan, name, ending, runtime, reach)
-        return ending.status(status)
+    # Whether there is a Docker socket, decided once for all of the session
+    with socket_decided():
+        say_without_socket(settings)
+        say_unlimited(settings)
+        # The name, then the network and the proxies a session leans on,
+        # before the arguments that name them
+        with (
+            container_name(host, os.environ) as name,
+            ending_passed_on(name) as ending,
+        ):
+            with session_network(settings, host, name) as reach:
+                status = named_session(plan, name, ending, runtime, reach)
+            return ending.status(status)
 
 
 @contextmanager
