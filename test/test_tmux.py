@@ -17,7 +17,7 @@ import pytest
 from harness import FOLDS_CASE, LAUNCH, LAUNCHER, LauncherTest, Result, Terminal
 
 from claude_airlock import tmux
-from claude_airlock.sandbox.withheld import kept_out
+from claude_airlock.sandbox.mounts.withheld import kept_out
 from claude_airlock.settings import Host
 
 PATIENCE = 30.0

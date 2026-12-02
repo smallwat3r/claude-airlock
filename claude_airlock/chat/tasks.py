@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from ..events import flat, labelled
-from ..report.entries import measured, seconds
+from ..report.transcripts.entries import measured, seconds
 from .drift import Drift
 from .page import Page
 from .said import kept_id

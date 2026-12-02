@@ -13,12 +13,12 @@ place of its own, its settings among it.
 Whoever reaches the socket of a server drives its session, and runs what
 they like on the host through tmux. So it is in the launcher's records
 (tmux_dir of state.py), a directory for the user alone that no session
-is given, see _kept_out of sandbox/withheld.py. What tmux reads can run
+is given, see _kept_out of sandbox/mounts/withheld.py. What tmux reads can run
 commands on the host too: it reads no config file as it starts, never
 the user's own tmux.conf. The launcher tells it what it is to be on its
 command line (QUIET), then has it read tmux.conf of the launcher's
 config directory, held to be nothing a session can write as the
-launcher's config file is (see OwnFiles of sandbox/withheld.py)."""
+launcher's config file is (see OwnFiles of sandbox/mounts/withheld.py)."""
 
 from __future__ import annotations
 
@@ -43,8 +43,8 @@ from .files import private_dir
 from .notice import UserLeft, said, warn
 from .programs import TMUX, found
 from .sandbox.claude_args import has_a_conversation
+from .sandbox.mounts.withheld import OwnFiles
 from .sandbox.session import named_after
-from .sandbox.withheld import OwnFiles
 from .settings import NAME, Host, Settings, variable
 
 # What tmux tells what runs in one of its windows: the socket, the pid of

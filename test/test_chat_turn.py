@@ -16,8 +16,8 @@ from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat.page import Page
 from claude_airlock.events import Event, Who
-from claude_airlock.report import entries
 from claude_airlock.report.layout import Layout, Styled
+from claude_airlock.report.transcripts import entries
 
 
 def message(kind: str, *blocks: dict, **more) -> dict:

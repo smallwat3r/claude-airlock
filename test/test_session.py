@@ -23,9 +23,11 @@ import pytest
 from harness import CHOSEN, ROOT, LauncherTest, made_for, mounted_copy, networks_env
 
 from claude_airlock import docker, errors, launcher, paths, settings
-from claude_airlock.recording import capture, sidecar
-from claude_airlock.sandbox import egress_proxy, session, shared_proxy, socket_proxy
+from claude_airlock.recording import sidecar
+from claude_airlock.recording.net import capture
+from claude_airlock.sandbox import session
 from claude_airlock.sandbox.ending import Ending
+from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
 
 
 class SessionUserTest(LauncherTest):

@@ -149,7 +149,7 @@ class Lock(enum.StrEnum):
     the state directory."""
 
     # What is done to the proxies the sessions of every project share, and
-    # to their networks, see sidecars_locked of sandbox/proxy_use.py
+    # to their networks, see sidecars_locked of sandbox/net/proxy_use.py
     SIDECARS = "sidecars.lock"
     # Making and dropping the directories the egress proxy asks through,
     # see asked_hosts.py
@@ -162,7 +162,7 @@ class Lock(enum.StrEnum):
     # launcher recorded, see collect_all_left_behind of cli.py
     LEFT_BEHIND = "left-behind.lock"
     # Rotating the egress proxy's log, see rotate_access_log of
-    # sandbox/egress_proxy.py
+    # sandbox/net/egress_proxy.py
     ACCESS_LOG = "access-log.lock"
 
 
@@ -574,7 +574,7 @@ class State:
 
     @property
     def transcript_copies_dir(self) -> str:
-        # The launcher's copy of each transcript, see recorder.py
+        # The launcher's copy of each transcript, see recording/transcripts
         return os.path.join(self.top, "transcripts")
 
     @property

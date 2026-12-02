@@ -22,8 +22,9 @@ from claude_airlock import background, errors, files, settings
 from claude_airlock.events import COUNT_COMES, Kind, Who
 from claude_airlock.files import try_lock_file
 from claude_airlock.recording import api_calls, api_log, records, started
-from claude_airlock.report import api_events, follow
+from claude_airlock.report import follow
 from claude_airlock.report.layout import Layout
+from claude_airlock.report.records import api_events
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
 # The session Claude Code says the calls are of

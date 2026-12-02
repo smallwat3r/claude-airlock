@@ -1,0 +1,486 @@
+"""The launcher's copies of the transcripts as they are kept: where the
+copy of a transcript is (see copy_path), what is put aside of it and noted
+next to it (see Beyond), how much a session can make the launcher keep,
+when a transcript was copied, and which of those the launcher has a copy
+of are no longer where they were. Written by copier.py, read by whatever
+shows a session."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import glob
+import json
+import os
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import BinaryIO
+
+from ...files import (
+    Unopened,
+    json_object,
+    plain_below,
+    plain_or_why,
+    write_whole,
+)
+from ...projects import (
+    MOST_SUBAGENT_DEPTH,
+    SUBAGENT_PREFIX,
+    SUBAGENTS_DIR,
+    TRANSCRIPT_SUFFIX,
+    listed_transcripts,
+    own_dir_name,
+    own_transcript_dirs,
+    projects_dir,
+    subagent_files,
+    subagent_session,
+    transcript_files,
+)
+from ...settings import Host
+from ..records import moment
+
+# A copy stops at this size, and a transcript is put aside at most this
+# many times, the last of those no larger than a copy either: what a
+# session can make the launcher keep is bounded
+MOST_COPIED = 512 * 1024 * 1024
+
+
+MOST_PUT_ASIDE = 5
+
+
+# Nor does one launcher add more than this to its copies in one session,
+# to all of them together: a session can make any number of transcripts,
+# each a hole that takes no room on its disk and all of its length on the
+# launcher's. Far more than the transcripts of a session come to, those
+# of its subagents with them.
+MOST_A_SESSION = 2 * 1024 * 1024 * 1024
+
+
+ASIDE_SUFFIX = ".was"
+
+
+# Of the file next to a copy that says its transcript was found gone, by
+# its own time, see old_copies.py
+GONE_SUFFIX = ".gone"
+
+
+# Of the file that says what the copies of a transcript do not hold, next
+# to its copy, see Beyond. No more of it is read than this, which the
+# times a transcript was not seen it keeps are well within
+BEYOND_SUFFIX = ".beyond"
+
+
+BEYOND_BYTES = 4096
+
+
+# Of the times a transcript was not seen (see Unseen), as many as are
+# noted, those past them are counted: a session can close it and give it
+# back at every look
+MOST_UNSEEN_NOTED = 20
+
+
+# Of the file that says when a launcher first added to the copies of a
+# transcript, by its own clock, next to its copy, see copied_between. No
+# more of it is read than this
+FIRST_SUFFIX = ".first"
+
+
+FIRST_BYTES = 64
+
+
+# Of the directory the copies of a session's subagents are kept in
+SUBAGENTS_SUFFIX = ".subagents"
+
+
+# The name of a file the copies of a transcript are kept in, with the
+# name of the copy it goes with: the copy itself, one put aside (see
+# put_aside), or a note next to it, also one a launcher that was killed
+# left half made (see Beyond.note)
+OF_A_COPY = re.compile(
+    rf"(?P<copy>.+{re.escape(TRANSCRIPT_SUFFIX)})"
+    rf"(?:\.[0-9]+{re.escape(ASIDE_SUFFIX)}"
+    rf"|(?:{re.escape(BEYOND_SUFFIX)}|{re.escape(FIRST_SUFFIX)}"
+    rf"|{re.escape(GONE_SUFFIX)})(?:\.[0-9]+)?)?"
+)
+
+# That of a copy put aside, with when it was, see _start_anew of copier.py
+_PUT_ASIDE = re.compile(rf"(?P<copy>.+)\.(?P<at>[0-9]+){re.escape(ASIDE_SUFFIX)}")
+
+
+def copy_path(host: Host, transcript: Path) -> Path:
+    """Where the copy of a transcript is kept: by the names of its
+    directory and of its file, which are Claude Code's and hold no path.
+    That of a directory of a worktree of the project by the project's own
+    (see own_dir_name): Claude Code moves a session's transcript there and
+    back as it enters a worktree and leaves it, and it is the same
+    transcript, followed against the same copy. That of a subagent
+    (PROJECT/SESSION/subagents/NAME) is kept in PROJECT/SESSION.subagents,
+    which is the copy of no transcript: those end in .jsonl. One in a
+    directory below that (a workflow's, subagents/workflows/RUN/NAME) in
+    one of each of those names with the same ending, which no copy or
+    note of one has: what a session names a directory never takes the
+    place of a copy."""
+    session = subagent_session(transcript)
+    if session is None:
+        kept = own_dir_name(host, transcript.parent.name)
+        return Path(host.state.transcript_copies_dir, kept, transcript.name)
+    below = transcript.relative_to(session / SUBAGENTS_DIR).parts
+    return Path(
+        host.state.transcript_copies_dir,
+        own_dir_name(host, session.parent.name),
+        f"{session.name}{SUBAGENTS_SUFFIX}",
+        *(f"{name}{SUBAGENTS_SUFFIX}" for name in below[:-1]),
+        below[-1],
+    )
+
+
+def put_aside(copy: Path) -> list[Path]:
+    """The earlier copies of a transcript, from before it was rewritten,
+    the first put aside first, see _put_aside_when."""
+    return [path for _, path in _put_aside_when(copy)]
+
+
+def _put_aside_when(copy: Path) -> list[tuple[int, Path]]:
+    """The earlier copies of a transcript, each with when it was put
+    aside, by the launcher's clock in nanoseconds, the first first. Told
+    by the whole of their names: that of the copy of another transcript
+    can start with the name of this one's, and what is put aside of it is
+    not this one's to be compared with."""
+    found = []
+    for path in copy.parent.glob(f"{glob.escape(copy.name)}.*{ASIDE_SUFFIX}"):
+        named = _PUT_ASIDE.fullmatch(path.name)
+        if named and named["copy"] == copy.name:
+            found.append((int(named["at"]), path))
+    return sorted(found)
+
+
+@dataclass(frozen=True)
+class Unseen:
+    """A time a launcher could not see a transcript it followed while its
+    session ran, by its own clock: from when it last saw it to when it
+    saw it again, or when it stopped looking, none until then (a launcher
+    that was killed leaves none), and why, the words of Unopened. What
+    the session wrote then and took out before the launcher saw it again
+    is in no copy."""
+
+    since: float
+    until: float | None
+    why: str
+
+    @classmethod
+    def from_note(cls, said: object) -> Unseen | None:
+        """As noted next to a copy, none for what does not hold up."""
+        if not isinstance(said, dict):
+            return None
+        since, until, why = said.get("since"), said.get("until"), said.get("why")
+        began = moment(since)
+        ended = None if until is None else moment(until)
+        known = {reason.value for reason in Unopened}
+        if began is None or (until is not None and ended is None) or why not in known:
+            return None
+        return cls(began, ended, why)
+
+    def said(self) -> str:
+        """When and why, as a trace says it."""
+        since = f"{datetime.fromtimestamp(self.since):%Y-%m-%d %H:%M:%S}"
+        if self.until is None:
+            return f"from {since} on, {self.why}"
+        return (
+            f"from {since} to {datetime.fromtimestamp(self.until):%H:%M:%S}, {self.why}"
+        )
+
+
+@dataclass(frozen=True)
+class Beyond:
+    """What the copies of a transcript do not hold. Of one that was
+    rewritten more often than copies are put aside: how many times more,
+    and how many bytes of what its copies held then could not be kept.
+    Whether a launcher stopped adding to its copy with more to copy, for
+    want of room (see MOST_A_SESSION): what was written from then on was
+    not copied as it came, also where a later launcher took it up. And
+    the times a launcher could not see it while its session ran (see
+    Unseen), no more than MOST_UNSEEN_NOTED, and how many more."""
+
+    rewrites: int = 0
+    dropped: int = 0
+    no_room: bool = False
+    unseen: tuple[Unseen, ...] = ()
+    more_unseen: int = 0
+
+    @classmethod
+    def of(cls, copy: Path) -> Beyond:
+        """As noted next to a copy, nothing of one that has no note or
+        one that does not hold up: the file is the launcher's own, and
+        may be cut off by one that was killed."""
+        try:
+            with open(f"{copy}{BEYOND_SUFFIX}", "rb") as note:
+                said = json_object(note.read(BEYOND_BYTES)) or {}
+        except OSError:
+            return cls()
+        rewrites, dropped = said.get("rewrites"), said.get("dropped")
+        # Not in a note of before a launcher had a bound on its room, nor
+        # of before it said what it did not see
+        no_room = said.get("no_room", False)
+        noted, more = said.get("unseen", []), said.get("more_unseen", 0)
+        if (
+            type(rewrites) is not int
+            or type(dropped) is not int
+            or type(no_room) is not bool
+            or type(more) is not int
+            or not isinstance(noted, list)
+        ):
+            return cls()
+        unseen = [Unseen.from_note(one) for one in noted[:MOST_UNSEEN_NOTED]]
+        if None in unseen:
+            return cls()
+        return cls(
+            max(0, rewrites),
+            max(0, dropped),
+            no_room,
+            tuple(one for one in unseen if one is not None),
+            max(0, more),
+        )
+
+    def note(self, copy: Path) -> None:
+        """Keep it next to a copy, in place of what was noted before."""
+        write_whole(f"{copy}{BEYOND_SUFFIX}", json.dumps(dataclasses.asdict(self)))
+
+    def with_unseen(self, began: Unseen | None, now: Unseen) -> Beyond:
+        """This, with a time it was not seen noted as now: in the place of
+        what it was noted as when it began, where that is noted, a new
+        one where it is none. Past MOST_UNSEEN_NOTED of them, a new one is
+        counted, and one that was counted stays so."""
+        if began in self.unseen:
+            unseen = tuple(now if one == began else one for one in self.unseen)
+            return dataclasses.replace(self, unseen=unseen)
+        if len(self.unseen) < MOST_UNSEEN_NOTED:
+            return dataclasses.replace(self, unseen=(*self.unseen, now))
+        if began is None:
+            return dataclasses.replace(self, more_unseen=self.more_unseen + 1)
+        return self
+
+
+def _first_copied(copy: Path) -> float | None:
+    """When a launcher first added to the copies of a transcript, as
+    noted next to its copy, none without a note or one that does not hold
+    up: copies made before it was noted have none."""
+    try:
+        with open(f"{copy}{FIRST_SUFFIX}", "rb") as note:
+            said = note.read(FIRST_BYTES).decode("ascii")
+        return moment(float(said))
+    except (OSError, ValueError):
+        return None
+
+
+def length(path: Path) -> int | None:
+    """How long a file is, none for one that is not there. Not through a
+    link: what is in a transcript's place is the session's to choose."""
+    try:
+        return path.lstat().st_size
+    except OSError:
+        return None
+
+
+def plain_entry(entry: os.DirEntry[str]) -> bool:
+    """Whether an entry of a directory is a plain file, not through a
+    link."""
+    try:
+        return entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def directory_entry(entry: os.DirEntry[str]) -> bool:
+    """Whether an entry of a directory is a directory, not through a
+    link."""
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def opened_transcript(host: Host, transcript: Path) -> BinaryIO | Unopened:
+    """A transcript opened to be read, by each directory from the
+    directory of projects on, never through a link, or why it was not:
+    one that cannot be opened is not one that is gone (see Unopened).
+    One elsewhere as open_plain of files.py opens it."""
+    top = projects_dir(host)
+    if top not in transcript.parents:
+        return plain_or_why(transcript)
+    return plain_below(top, transcript)
+
+
+def unread_why(host: Host, transcript: Path) -> Unopened | None:
+    """Why a transcript cannot be read, none when it can, see
+    opened_transcript."""
+    opened = opened_transcript(host, transcript)
+    if isinstance(opened, Unopened):
+        return opened
+    opened.close()
+    return None
+
+
+def removed_transcripts(host: Host) -> list[Path]:
+    """The transcripts of the project's sessions the launcher has a copy
+    of that are not listed now (see listed_transcripts), each by where it
+    was, in the project's own directory: a session can remove its own,
+    and with it everything that lists the transcripts would no longer
+    know of the session. Removed, moved where the launcher does not look,
+    or in a directory that cannot be listed, see unread_why: a session can
+    close one to the launcher. One moved to the directory of a worktree
+    of the project is listed there, see copy_path."""
+    listed = {copy_path(host, path) for path in transcript_files(host)}
+    removed = []
+    for directory in own_transcript_dirs(host):
+        kept = Path(host.state.transcript_copies_dir, directory.name)
+        for copy in kept.glob(f"*{TRANSCRIPT_SUFFIX}"):
+            if copy not in listed and copy.is_file():
+                removed.append(directory / copy.name)
+    return removed
+
+
+def removed_since(host: Host, since: float, there: Iterable[Path]) -> list[Path]:
+    """The transcripts not listed now of those that were there as a session
+    started (there, see Copier.lengths of copier.py), of sessions and of
+    their subagents, and of those of sessions a launcher added to the
+    copies of since a time: what a session removed while it ran, also of
+    one that ran before it and that it did not write to. Each once, by
+    where it was, those of there first in their order: one moved to the
+    directory of a worktree is listed there, see copy_path. Removed, moved
+    where the launcher does not look, or in a directory that cannot be
+    listed, see unread_why."""
+    listed = listed_transcripts(host, subagents=True).transcripts
+    now = {copy_path(host, path) for path in listed}
+    copied = [
+        path for path in removed_transcripts(host) if copied_at(host, path) >= since
+    ]
+    found: dict[Path, Path] = {}
+    for path in [*there, *copied]:
+        copy = copy_path(host, path)
+        if copy not in now:
+            found.setdefault(copy, path)
+    return list(found.values())
+
+
+def removed_subagents(host: Host, transcript: Path) -> list[Path]:
+    """The same of the subagents of one session, by its transcript, those
+    of a workflow's too, in the order of their copies' paths: those the
+    launcher has a copy of that subagent_files does not give."""
+    session = transcript.with_suffix("") / SUBAGENTS_DIR
+    copies = copy_path(host, session / "any").parent
+    listed = {copy_path(host, path) for path in subagent_files(transcript)}
+    return [
+        session.joinpath(*below)
+        for copy, below in _subagent_copies(copies, ())
+        if copy not in listed
+    ]
+
+
+def _subagent_copies(
+    kept: Path, below: tuple[str, ...]
+) -> list[tuple[Path, tuple[str, ...]]]:
+    """The copies of the transcripts of subagents in a directory of them
+    and in those below it (see copy_path), down to MOST_SUBAGENT_DEPTH,
+    each with its path below SESSION/subagents, in the order of those."""
+    try:
+        with os.scandir(kept) as listed:
+            entries = sorted(
+                (entry.name, plain_entry(entry), directory_entry(entry))
+                for entry in listed
+            )
+    except OSError:
+        return []
+    found = []
+    for name, plain, directory in entries:
+        if (
+            plain
+            and name.startswith(SUBAGENT_PREFIX)
+            and name.endswith(TRANSCRIPT_SUFFIX)
+        ):
+            found.append((kept / name, (*below, name)))
+        elif (
+            directory
+            and name.endswith(SUBAGENTS_SUFFIX)
+            and len(below) < MOST_SUBAGENT_DEPTH
+        ):
+            theirs = name.removesuffix(SUBAGENTS_SUFFIX)
+            found += _subagent_copies(kept / name, (*below, theirs))
+    return found
+
+
+def transcript_gone(top: Path, transcript: Path) -> bool:
+    """Whether a transcript is not there, by each directory from top on,
+    see plain_below: not one that cannot be opened, a session can close
+    it to the launcher."""
+    opened = plain_below(top, transcript)
+    if isinstance(opened, Unopened):
+        return opened is Unopened.GONE
+    opened.close()
+    return False
+
+
+def copied_at(host: Host, transcript: Path) -> float:
+    """When the launcher last added to its copy of a transcript, 0
+    without one."""
+    try:
+        return copy_path(host, transcript).stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def copy_rank(host: Host, transcript: Path) -> tuple[bool, float]:
+    """What a transcript is ranked by among those of the project, the
+    latest last, for what is the latest session: one the launcher copied
+    by when it last added to that copy, by its own clock, and one it has
+    no copy of, of a session run outside the sandbox, by the time of its
+    file and below all of those. That time is the session's to set, as
+    far ahead as it likes, and one set ahead would have another
+    transcript pass for the latest."""
+    copied = copied_at(host, transcript)
+    if copied:
+        return True, copied
+    try:
+        return False, transcript.stat().st_mtime
+    except OSError:
+        return False, 0.0
+
+
+def last_written(host: Host, transcript: Path) -> float:
+    """When a transcript was last written, 0 for one that is gone and was
+    never copied: by the time of the file or by that of the launcher's
+    copy, whichever is later. The first is the session's to set, and one
+    set back would have its transcript pass for an older session's."""
+    try:
+        written = transcript.stat().st_mtime
+    except OSError:
+        written = 0.0
+    return max(written, copied_at(host, transcript))
+
+
+def copied_between(host: Host, transcript: Path) -> tuple[float, float] | None:
+    """From when to when launchers copied a transcript, by their own clock:
+    from when one first added to its copies (see _note_first of copier.py)
+    to when one last added to them, put one aside or noted what they do not
+    hold, by the times of its own files. Of copies made before the first
+    was noted, from the earliest of those. None without a copy. What a
+    session wrote there was copied in that time, which the session cannot
+    move: the times its entries give are its own to write."""
+    copy = copy_path(host, transcript)
+    aside = _put_aside_when(copy)
+    files = [copy, Path(f"{copy}{BEYOND_SUFFIX}"), *(path for _, path in aside)]
+    noted = [_first_copied(copy), *(moment(at / 1e9) for at, _ in aside)]
+    times = [*_written_at(files), *(when for when in noted if when is not None)]
+    return (min(times), max(times)) if times else None
+
+
+def _written_at(files: Iterable[Path]) -> list[float]:
+    """When each of the launcher's files was last written, of those that
+    are there."""
+    times = []
+    for file in files:
+        with contextlib.suppress(OSError):
+            times.append(file.stat().st_mtime)
+    return times

@@ -19,7 +19,7 @@ from claude_airlock.chat import asking, console, libraries, pipe, status, talk
 from claude_airlock.chat import guard as guarding
 from claude_airlock.chat.page import Page
 from claude_airlock.report.layout import Layout
-from claude_airlock.sandbox.asked_hosts import Destination
+from claude_airlock.sandbox.net.asked_hosts import Destination
 from claude_airlock.settings import Host
 
 # Whether the readline of this Python is the editline of macOS, which

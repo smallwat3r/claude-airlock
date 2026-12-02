@@ -22,15 +22,14 @@ from .chat import CHAT_ARGS, Handover, Sandbox, chat
 from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
 from .notice import UserLeft, warn
-from .recording.address import session_address_recorded
 from .recording.api_log import api_logged
-from .recording.capture import CaptureSidecar, session_captured
-from .recording.egress_log import net_log
-from .recording.gvisor import session_monitored
-from .recording.host_health import collect_left_behind, health_recorded
-from .recording.processes import Watcher, processes_recorded
-from .recording.recorder import transcripts_copied
-from .recording.secrets import session_secrets
+from .recording.net.address import session_address_recorded
+from .recording.net.capture import CaptureSidecar, session_captured
+from .recording.net.egress_log import net_log
+from .recording.proc.gvisor import session_monitored
+from .recording.proc.host_health import collect_left_behind, health_recorded
+from .recording.proc.processes import Watcher, processes_recorded
+from .recording.proc.secrets import session_secrets
 from .recording.socket_watch import socket_proxy_watched
 from .recording.ssh_agent import (
     refuse_unreachable_agent,
@@ -38,23 +37,14 @@ from .recording.ssh_agent import (
     ssh_agent_door,
 )
 from .recording.started import Start, note_end, note_start
+from .recording.transcripts.copier import transcripts_copied
 from .report.digest import digest_budget, report_session
 from .report.follow import follow
 from .report.trace import trace
-from .sandbox.asked_hosts import hosts_asked
-from .sandbox.build_files import reaches_launcher
+from .sandbox.check.build_files import reaches_launcher
+from .sandbox.check.tamper import PendingCheck
 from .sandbox.claude_args import has_a_conversation, resumed_args
-from .sandbox.egress_proxy import start_egress_proxy
 from .sandbox.ending import Ending, ending_passed_on, interrupts_held
-from .sandbox.folding import refuse_case_folding
-from .sandbox.hidden import Hidden, hidden_files
-from .sandbox.history import history_args
-from .sandbox.home import (
-    MOUNTED_FILES,
-    MOUNTED_TREES,
-    prepare_home,
-    protect_config_args,
-)
 from .sandbox.image import (
     PLUGIN_DIR,
     Image,
@@ -65,7 +55,7 @@ from .sandbox.image import (
 )
 from .sandbox.limits import limits_watched, say_unlimited
 from .sandbox.login import login_shared
-from .sandbox.mounts import (
+from .sandbox.mounts.extra_dirs import (
     ExtraDir,
     add_extra_dir,
     claude_written,
@@ -79,12 +69,29 @@ from .sandbox.mounts import (
     refuse_withheld_dirs,
     writable_dirs,
 )
-from .sandbox.network import network_args, session_network
-from .sandbox.networks import Reach
-from .sandbox.placed import Placed
+from .sandbox.mounts.folding import refuse_case_folding
+from .sandbox.mounts.hidden import Hidden, hidden_files
+from .sandbox.mounts.history import history_args
+from .sandbox.mounts.home import (
+    MOUNTED_FILES,
+    MOUNTED_TREES,
+    prepare_home,
+    protect_config_args,
+)
+from .sandbox.mounts.placed import Placed
+from .sandbox.mounts.remembered import Remembered, hidden_in, remember, say_hidden_again
+from .sandbox.mounts.withheld import HostMounts, OwnFiles, Written, refuse_unsafe_dir
+from .sandbox.net.asked_hosts import hosts_asked
+from .sandbox.net.egress_proxy import start_egress_proxy
+from .sandbox.net.network import network_args, session_network
+from .sandbox.net.networks import Reach
+from .sandbox.net.proxy_use import sidecars_locked
+from .sandbox.net.socket_proxy import (
+    say_without_socket,
+    socket_decided,
+    socket_proxy_args,
+)
 from .sandbox.plugins import enabled_plugins
-from .sandbox.proxy_use import sidecars_locked
-from .sandbox.remembered import Remembered, hidden_in, remember, say_hidden_again
 from .sandbox.runtime import Runtime, say_runtime_notes, session_runtime
 from .sandbox.session import (
     Through,
@@ -97,14 +104,6 @@ from .sandbox.session import (
     remove_session_container,
     run_session,
     session_args,
-)
-from .sandbox.socket_proxy import say_without_socket, socket_decided, socket_proxy_args
-from .sandbox.tamper import PendingCheck
-from .sandbox.withheld import (
-    HostMounts,
-    OwnFiles,
-    Written,
-    refuse_unsafe_dir,
 )
 from .settings import (
     CHECKOUT_DIR,

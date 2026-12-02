@@ -23,7 +23,7 @@ from claude_airlock.chat import guard as guarding
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
 from claude_airlock.report.layout import Layout
-from claude_airlock.report.planted import Planted, planted
+from claude_airlock.report.transcripts.planted import Planted, planted
 from claude_airlock.settings import Settings
 
 

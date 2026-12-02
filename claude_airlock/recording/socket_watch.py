@@ -19,8 +19,8 @@ from datetime import datetime
 from ..background import wait_for
 from ..docker import Follow, docker_nanoseconds
 from ..notice import warn
-from ..sandbox.networks import session_addresses
-from ..sandbox.socket_proxy import has_socket_proxy, socket_proxy_name
+from ..sandbox.net.networks import session_addresses
+from ..sandbox.net.socket_proxy import has_socket_proxy, socket_proxy_name
 from ..settings import Host, Settings
 from .doors import Door, SessionUses
 from .procwatch import unmapped

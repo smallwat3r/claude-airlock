@@ -15,7 +15,7 @@ The header lines start with a #. With --json it is JSON Lines instead, an
 object per event, for jq or a database.
 
 The transcript is written from inside the sandbox, a session could rewrite
-its own. The launcher copies it as it is written (see recorder.py), and
+its own. The launcher copies it as it is written (see recording/transcripts), and
 what the copy has that the transcript no longer does is shown as removed.
 Nothing in a transcript is trusted here: control characters are dropped
 before anything is printed. The network record, the record of processes
@@ -43,15 +43,14 @@ from ..budget import Budget
 from ..errors import Fatal
 from ..events import flat, labelled
 from ..projects import projects_dir
-from ..recording.recorder import (
+from ..recording.started import NotedStay, noted_stays
+from ..recording.transcripts.copies import (
     copy_path,
     copy_rank,
     last_written,
     removed_transcripts,
 )
-from ..recording.started import NotedStay, noted_stays
 from ..settings import Host
-from .entries import SHORT_ID, name_clash, session_files, sessions_named
 from .layout import Layout, event_json
 from .session_list import session_rows
 from .session_trace import session_events, trace_budget, traced_session
@@ -66,6 +65,7 @@ from .trace_args import (
     picked_session,
     trace_options,
 )
+from .transcripts.entries import SHORT_ID, name_clash, session_files, sessions_named
 
 
 def _traced_files(host: Host) -> list[Path]:

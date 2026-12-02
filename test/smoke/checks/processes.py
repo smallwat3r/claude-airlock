@@ -16,9 +16,9 @@ import sys
 
 from records import only_file, require
 
-from claude_airlock.recording.cpu_inside import ARGV
-from claude_airlock.recording.pcap import read_capture
-from claude_airlock.recording.processes import read_record
+from claude_airlock.recording.net.pcap import read_capture
+from claude_airlock.recording.proc.cpu_inside import ARGV
+from claude_airlock.recording.proc.processes import read_record
 
 record = read_record(only_file(sys.argv[1]))
 require(not record.unreadable, "the watcher could not see who holds a socket")

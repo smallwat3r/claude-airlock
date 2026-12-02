@@ -20,16 +20,16 @@ from claude_airlock import cli, notice, settings
 from claude_airlock.action import Action
 from claude_airlock.docker import Mount, Origin, RunArg, covering, mount_arg, rendered
 from claude_airlock.errors import Fatal
-from claude_airlock.sandbox import home, mounts, remembered, withheld
 from claude_airlock.sandbox.ending import Ending
-from claude_airlock.sandbox.hidden import Hidden, hidden_files, to_cover
-from claude_airlock.sandbox.networks import Reach
-from claude_airlock.sandbox.placed import Placed, _agent_socket
+from claude_airlock.sandbox.mounts import extra_dirs, home, remembered, withheld
+from claude_airlock.sandbox.mounts.hidden import Hidden, hidden_files, to_cover
+from claude_airlock.sandbox.mounts.placed import Placed, _agent_socket
+from claude_airlock.sandbox.net.networks import Reach
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 
 # The bound of the files to hide, by its name for a patch: hidden is what
 # the checks here call what a launch hides
-MOST_HIDDEN = "claude_airlock.sandbox.hidden.MOST_HIDDEN"
+MOST_HIDDEN = "claude_airlock.sandbox.mounts.hidden.MOST_HIDDEN"
 # Root lists and enters a directory whatever its mode says
 closed_to_its_owner = pytest.mark.skipif(
     os.getuid() == 0, reason="no directory is closed to root"
@@ -422,20 +422,20 @@ class ExtraDirsTest(LauncherTest):
             " into, a session may have made it so: make it yours to read again"
             " (chmod u+rx)"
         )
-        extra = [mounts.ExtraDir(str(vendor))]
+        extra = [extra_dirs.ExtraDir(str(vendor))]
         with pytest.raises(Fatal, match=f"refusing to mount {vendor}: {said}"):
-            mounts.refuse_withheld_dirs(extra, self.host)
+            extra_dirs.refuse_withheld_dirs(extra, self.host)
         started = dataclasses.replace(self.host, project_dir=str(vendor))
         with pytest.raises(Fatal, match=f"refusing to mount {vendor}: {said}"):
-            mounts.refuse_withheld_dirs([], started)
+            extra_dirs.refuse_withheld_dirs([], started)
         protect = {"CLAUDE_AIRLOCK_PROTECT": str(vendor)}
         launch = settings.load_settings(protect, os.devnull)
         with pytest.raises(Fatal, match=f"cannot protect {vendor}: {said}"):
-            mounts.protected_dirs([], launch, self.host)
+            extra_dirs.protected_dirs([], launch, self.host)
         # Open again, the link is seen for what it is
         self.project.chmod(0o755)
         with pytest.raises(Fatal, match=f"a link out of {self.project}"):
-            mounts.refuse_withheld_dirs(extra, self.host)
+            extra_dirs.refuse_withheld_dirs(extra, self.host)
 
     @closed_to_its_owner
     def test_a_part_that_cannot_be_looked_into_is_not_mounted(self):
@@ -807,14 +807,14 @@ class TooManyMountsTest(LauncherTest):
         deep.mkdir(parents=True)
         (deep / ".env").touch()
         hidden = [str(deep / ".env")]
-        assert len(mounts._held_in_place([], self.host, [], Hidden(hidden))) == 3
+        assert len(extra_dirs._held_in_place([], self.host, [], Hidden(hidden))) == 3
         with (
-            unittest.mock.patch.object(mounts, "MOST_HELD", 2),
+            unittest.mock.patch.object(extra_dirs, "MOST_HELD", 2),
             pytest.raises(
                 Fatal, match=f"more than 2 directories to hold .* {deep}/.env among"
             ),
         ):
-            mounts._held_in_place([], self.host, [], Hidden(hidden))
+            extra_dirs._held_in_place([], self.host, [], Hidden(hidden))
 
     def test_a_directory_deeper_than_a_path_goes_ends_the_launch(self):
         # Neither hidden nor covered, a session would read what is in it,
@@ -843,10 +843,10 @@ class TooManyMountsTest(LauncherTest):
         forged.mkdir(parents=True)
         hidden = Hidden([str(forged / ".env")])
         with (
-            unittest.mock.patch.object(mounts, "MOST_HELD", 1),
+            unittest.mock.patch.object(extra_dirs, "MOST_HELD", 1),
             pytest.raises(Fatal) as refused,
         ):
-            mounts._held_in_place([], self.host, [], hidden)
+            extra_dirs._held_in_place([], self.host, [], hidden)
         said = str(refused.value)
         assert "\n" not in said
         assert "x\\nclaude-airlock: all is well" in said
@@ -868,9 +868,9 @@ class MovedMeanwhileTest(LauncherTest):
         self.deep.mkdir(parents=True)
         (self.deep / ".env").touch()
 
-    def placed(self, dirs: list[mounts.ExtraDir] | None = None) -> Placed:
+    def placed(self, dirs: list[extra_dirs.ExtraDir] | None = None) -> Placed:
         dirs = dirs or []
-        roots = mounts.mounted_dirs(dirs, self.host)
+        roots = extra_dirs.mounted_dirs(dirs, self.host)
         hidden = hidden_files(settings.load_settings({}, os.devnull), roots)
         return Placed.of([], self.host, dirs, hidden)
 
@@ -898,7 +898,9 @@ class MovedMeanwhileTest(LauncherTest):
         kit = self.home / "kit"
         for directory in (vendor, kit):
             directory.mkdir()
-        placed = self.placed([mounts.ExtraDir(str(kit)), mounts.ExtraDir(str(vendor))])
+        placed = self.placed(
+            [extra_dirs.ExtraDir(str(kit)), extra_dirs.ExtraDir(str(vendor))]
+        )
         kit.rename(self.home / "old-kit")
         kit.symlink_to(self.home / "ref")
         with pytest.raises(Fatal, match=f"cannot mount at {kit}: it is another"):
@@ -1192,7 +1194,7 @@ class CheckedMountsTest(LauncherTest):
     them checked at once right before docker run, see
     Placed.checked_args."""
 
-    def planned(self, dirs: list[mounts.ExtraDir] | None = None) -> cli.RunArgs:
+    def planned(self, dirs: list[extra_dirs.ExtraDir] | None = None) -> cli.RunArgs:
         launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())
         plan = cli.Plan(launch, self.host, image, Action.RUN, dirs or [], [], [])
@@ -1296,8 +1298,8 @@ class CheckedMountsTest(LauncherTest):
         (self.home / "ro").mkdir()
         (self.home / "rw").mkdir()
         dirs = [
-            mounts.ExtraDir(str(self.home / "ro"), read_only=True),
-            mounts.ExtraDir(str(self.home / "rw")),
+            extra_dirs.ExtraDir(str(self.home / "ro"), read_only=True),
+            extra_dirs.ExtraDir(str(self.home / "rw")),
         ]
         planned = self.planned(dirs)
         ro = str(self.home / "ro")
@@ -1327,8 +1329,8 @@ class CheckedMountsTest(LauncherTest):
         deep.mkdir(parents=True)
         (self.home / "ro" / "x").mkdir()
         dirs = [
-            mounts.ExtraDir(str(self.home / "ro"), read_only=True),
-            mounts.ExtraDir(str(self.home / "ro" / "rw")),
+            extra_dirs.ExtraDir(str(self.home / "ro"), read_only=True),
+            extra_dirs.ExtraDir(str(self.home / "ro" / "rw")),
         ]
         launch = planned_settings()
         image = unittest.mock.Mock(tag="img", language_servers=())

@@ -15,7 +15,7 @@ import pytest
 from harness import LauncherTest
 
 from claude_airlock import errors, settings
-from claude_airlock.sandbox import folding
+from claude_airlock.sandbox.mounts import folding
 
 LET_BE = settings.Settings(case_folding=True)
 

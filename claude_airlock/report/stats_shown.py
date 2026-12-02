@@ -16,8 +16,6 @@ from datetime import datetime
 from ..events import flat, labelled
 from .brief import shortened
 from .layout import JSON_SCHEMA
-from .outcomes import OUTSIDE_FLAG
-from .planted import read_said
 from .shown import size
 from .stats import (
     COMMAND_TOOL,
@@ -31,7 +29,9 @@ from .stats import (
     Tally,
     by,
 )
-from .summary import calls_said, tokens_said
+from .transcripts.outcomes import OUTSIDE_FLAG
+from .transcripts.planted import read_said
+from .transcripts.summary import calls_said, tokens_said
 
 # Of each kind of name, how many the text names, the most first
 MOST_SHOWN = 10

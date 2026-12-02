@@ -11,8 +11,8 @@ from typing import NamedTuple
 
 from ..errors import Fatal
 from ..events import flat
-from .entries import sessions_named
 from .stream import Filter
+from .transcripts.entries import sessions_named
 
 USAGE = (
     "usage: claude-airlock --trace [list | all | stats | SESSION] [--since WHEN]"

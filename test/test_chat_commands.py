@@ -31,7 +31,7 @@ from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
 from claude_airlock.events import labelled
 from claude_airlock.files import HELD_BY_BYTE, HELD_BY_VALUE, HELD_BY_WIDE_BYTE
-from claude_airlock.sandbox.asked_hosts import Destination
+from claude_airlock.sandbox.net.asked_hosts import Destination
 
 
 class AnsweredClaude:

@@ -1,6 +1,6 @@
 """The programs of the host the launcher runs: docker, git, ps, security
 and tmux. Each is run from where it was found once, see use, which
-OwnFiles of sandbox/withheld.py decides, not from where PATH leads at
+OwnFiles of sandbox/mounts/withheld.py decides, not from where PATH leads at
 each start: a directory of PATH a session can write (direnv's PATH_add,
 node_modules/.bin) could hold one of its own by then, and it would run
 on the host as the user."""

@@ -1,7 +1,8 @@
 # Last part of the generated Dockerfile (see base.Dockerfile).
 
 # Run by the capture sidecar of CLAUDE_AIRLOCK_NET_LOG, which has the
-# capability for it, a session has not (see claude_airlock/recording/capture.py).
+# capability for it, a session has not (see
+# claude_airlock/recording/net/capture.py).
 # Here and not in the base, whose layers every feature builds on: what is
 # added to the tail rebuilds the tail alone.
 RUN apt-get update \
@@ -41,7 +42,7 @@ ENV UV_PYTHON_BIN_DIR=/home/sandbox/.cache/bin
 # alone, which copies the native program of this machine over the stand-in
 # the package ships: what every session runs, the build fails without it.
 # Then put where npm install -g puts it, which the record of a session's
-# processes knows it by (CLAUDE_PROGRAM of recording/secrets.py), with its
+# processes knows it by (CLAUDE_PROGRAM of recording/proc/secrets.py), with its
 # command next to npm's. Copied here and not further up, a new version then
 # rebuilds from this layer on only. The cache npm fills is cleaned in the
 # same layer, removed in a later one it would stay in the image.

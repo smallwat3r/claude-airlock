@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import IO, Any, NewType
 
 from ..events import Event, Kind, Wrong, clean, connection_number, flat, labelled
-from .planted import QUOTED
+from .transcripts.planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
 WHAT_WIDTH = 10

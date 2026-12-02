@@ -11,7 +11,7 @@ import sys
 
 from records import only_file, require
 
-from claude_airlock.recording.capture import read_parts
+from claude_airlock.recording.net.capture import read_parts
 
 # The main file, the other parts of the capture are next to it
 capture = read_parts(only_file(sys.argv[1], ".pcap"))

@@ -32,18 +32,13 @@ from packets import pcap_file, tcp
 from claude_airlock import docker as docker_module
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording import (
-    health,
-    processes,
-    procwatch,
-    records,
-    secrets,
-    sidecar,
-)
+from claude_airlock.recording import procwatch, records, sidecar
+from claude_airlock.recording.net import capture as capture_module
+from claude_airlock.recording.proc import health, processes, secrets
 from claude_airlock.recording.procwatch import watcher
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.report import follow, net_events, tails, unseen
+from claude_airlock.report import follow, tails
+from claude_airlock.report.records import net_events, unseen
 from claude_airlock.settings import Host
 
 SIDECAR = "claude-proj.procs"

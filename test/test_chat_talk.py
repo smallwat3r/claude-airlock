@@ -42,9 +42,9 @@ from claude_airlock.chat import tasks as tasking
 from claude_airlock.chat.turn import Turns
 from claude_airlock.events import Event, Who, labelled
 from claude_airlock.recording.changes import change_events
-from claude_airlock.report import told as telling
 from claude_airlock.report.follow import Follower, Round
 from claude_airlock.report.layout import Layout
+from claude_airlock.report.transcripts import told as telling
 from claude_airlock.settings import Host
 
 

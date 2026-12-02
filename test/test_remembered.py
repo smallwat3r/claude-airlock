@@ -12,8 +12,8 @@ import pytest
 from harness import LauncherTest
 
 from claude_airlock.errors import Fatal
-from claude_airlock.sandbox import remembered
-from claude_airlock.sandbox.remembered import (
+from claude_airlock.sandbox.mounts import remembered
+from claude_airlock.sandbox.mounts.remembered import (
     Remembered,
     WrittenDir,
     hidden_in,

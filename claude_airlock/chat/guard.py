@@ -20,17 +20,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..events import clean, labelled
-from ..report.calls import SERVER_CALLS
-from ..report.entries import block_text, content_blocks
 from ..report.layout import ALERT, Layout, Shown
-from ..report.outcomes import (
+from ..report.transcripts.calls import SERVER_CALLS
+from ..report.transcripts.entries import block_text, content_blocks
+from ..report.transcripts.outcomes import (
     SERVER_RESULTS,
     read_source,
     result_planted,
     said_source,
     server_output,
 )
-from ..report.planted import Planted
+from ..report.transcripts.planted import Planted
 from .asking import ASKED_STYLE, said_yes
 from .followed import ASK_SETTLE
 from .page import Page

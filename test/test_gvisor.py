@@ -21,9 +21,10 @@ from harness import LauncherTest, gvisor_socket
 
 from claude_airlock import settings
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.recording import gvisor as told
-from claude_airlock.recording import processes, procwatch, secrets
-from claude_airlock.report import net_events
+from claude_airlock.recording import procwatch
+from claude_airlock.recording.proc import gvisor as told
+from claude_airlock.recording.proc import processes, secrets
+from claude_airlock.report.records import net_events
 from claude_airlock.sandbox import runtime
 
 CONTAINER = "a" * 64

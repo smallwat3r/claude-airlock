@@ -25,7 +25,8 @@ from harness import (
 from claude_airlock import settings
 from claude_airlock.launcher import Launcher, process_started
 from claude_airlock.recording import started
-from claude_airlock.sandbox import egress_proxy, networks, session
+from claude_airlock.sandbox import session
+from claude_airlock.sandbox.net import egress_proxy, networks
 
 # What has docker keep the host off a network, see GATEWAY_MODES
 ISOLATED = [

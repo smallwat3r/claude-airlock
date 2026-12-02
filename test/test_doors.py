@@ -22,8 +22,9 @@ from harness import LauncherTest, mounts_host_sockets, prompts_at
 from claude_airlock import docker, errors, settings, state
 from claude_airlock.events import COUNT_COMES
 from claude_airlock.recording import doors, socket_watch, ssh_agent, started
-from claude_airlock.report import door_events, follow
-from claude_airlock.sandbox import networks, socket_proxy
+from claude_airlock.report import follow
+from claude_airlock.report.records import door_events
+from claude_airlock.sandbox.net import networks, socket_proxy
 
 KEY = b"\x00\x00\x00\x0bssh-ed25519" + b"\x00\x00\x00\x20" + bytes(range(32))
 PROXY_LOG = (

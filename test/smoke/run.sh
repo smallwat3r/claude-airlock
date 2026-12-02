@@ -262,7 +262,7 @@ egress_filter() {
 # The capture and the record of processes. Under a runtime where a watcher
 # sidecar cannot see into the session, such as gVisor, no watcher is started:
 # the runtime tells the launcher what runs, where it is registered to (see
-# claude_airlock/recording/gvisor.py), and otherwise the launcher records
+# claude_airlock/recording/proc/gvisor.py), and otherwise the launcher records
 # memory and CPU use alone, from outside (see claude_airlock/sandbox/runtime.py).
 capture_and_processes() {
   local captured="${STATE}/captures/${CONTAINER}.capture-"

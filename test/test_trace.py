@@ -26,23 +26,13 @@ from claude_airlock import files, projects, settings
 from claude_airlock.budget import Budget
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong, clean, labelled
-from claude_airlock.recording import egress_log, recorder, started
+from claude_airlock.recording import started
 from claude_airlock.recording.changes import change_event
-from claude_airlock.report import (
-    calls,
-    outcomes,
-    session_list,
-    session_trace,
-    stream,
-    summary,
-    trace,
-    transcript,
-)
-from claude_airlock.report import entries as entries_module
-from claude_airlock.report.calls import call_details, call_label
-from claude_airlock.report.door_events import use_event
-from claude_airlock.report.entries import read_entries
-from claude_airlock.report.heredocs import without_heredocs
+from claude_airlock.recording.net import egress_log
+from claude_airlock.recording.transcripts import copies as copies_module
+from claude_airlock.recording.transcripts.copier import Copier, catch_up
+from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report import session_list, session_trace, stream, trace
 from claude_airlock.report.layout import (
     JSON_SCHEMA,
     Layout,
@@ -51,6 +41,8 @@ from claude_airlock.report.layout import (
     json_time,
     went_wrong,
 )
+from claude_airlock.report.records.door_events import use_event
+from claude_airlock.report.records.unseen import ran_between
 from claude_airlock.report.session_trace import trace_budget
 from claude_airlock.report.shown import size
 from claude_airlock.report.stream import (
@@ -60,8 +52,12 @@ from claude_airlock.report.stream import (
     Timeline,
     ordered,
 )
-from claude_airlock.report.transcript import Renewed, WalkOptions
-from claude_airlock.report.unseen import ran_between
+from claude_airlock.report.transcripts import calls, outcomes, summary, transcript
+from claude_airlock.report.transcripts import entries as entries_module
+from claude_airlock.report.transcripts.calls import call_details, call_label
+from claude_airlock.report.transcripts.entries import read_entries
+from claude_airlock.report.transcripts.heredocs import without_heredocs
+from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 from claude_airlock.sandbox import runtime
 
 # Commands of which bash runs the line that says RAN, each written to
@@ -1097,8 +1093,8 @@ class TraceTest(LauncherTest):
         between = self.write_transcript("0e", prompts_at(1_780_005_000))
         ahead = self.write_transcript("0f", prompts_at(7_000_000_000))
         for file, copied in ((late, 3_000), (between, 2_000), (ahead, 1_000)):
-            copy = recorder.copy_path(self.host, file)
-            recorder.catch_up(file, copy)
+            copy = copy_path(self.host, file)
+            catch_up(file, copy)
             os.utime(copy, (copied, copied))
         rows = self.launch("--trace", "list", "--json").stdout.splitlines()
         listed = [json.loads(row)["session"] for row in rows]
@@ -1116,8 +1112,8 @@ class TraceTest(LauncherTest):
         real = self.write_transcript("0a", prompts_at(1_800_000_000))
         decoy = self.write_transcript("0b", prompts_at(1_800_000_000))
         for file, copied in ((real, 2_000), (decoy, 1_000)):
-            copy = recorder.copy_path(self.host, file)
-            recorder.catch_up(file, copy)
+            copy = copy_path(self.host, file)
+            catch_up(file, copy)
             os.utime(copy, (copied, copied))
         os.utime(decoy, (1_900_000_000, 1_900_000_000))
         # One with no copy comes after those, by the time of its file
@@ -1134,7 +1130,7 @@ class TraceTest(LauncherTest):
         file = self.write_transcript("0a", prompts_at(1_800_000_000))
         with open(file, "a") as transcript:
             transcript.write('{"x":"\n')
-        recorder.catch_up(file, recorder.copy_path(self.host, file))
+        catch_up(file, copy_path(self.host, file))
         file.unlink()
         header, _ = session_trace.session_events(
             file, self.host, verbose=False, budget=trace_budget()
@@ -1449,10 +1445,10 @@ class TraceTest(LauncherTest):
 
     def test_the_network_of_a_session_the_launcher_copied_is_looked_for_then(self):
         file = self.transcripts / f"{self.SESSION}.jsonl"
-        copy = recorder.copy_path(self.host, file)
-        recorder.catch_up(file, copy)
+        copy = copy_path(self.host, file)
+        catch_up(file, copy)
         os.utime(copy, (1_780_000_000, 1_780_000_000))
-        noted = Path(f"{copy}{recorder.FIRST_SUFFIX}")
+        noted = Path(f"{copy}{copies_module.FIRST_SUFFIX}")
         noted.write_text(repr(1_779_000_000.0))
         # By the launcher's clock, whatever the entries say, those it
         # copied (of 2026-01-02) and those added since
@@ -1740,7 +1736,7 @@ class TakenOutTest(LauncherTest):
         file = self.write_transcript(
             "0a", [call, TraceTest.result("t1", output, failed=True)]
         )
-        recorder.catch_up(file, recorder.copy_path(self.host, file))
+        catch_up(file, copy_path(self.host, file))
         self.write_transcript("0a", [call, TraceTest.result("t1", "ok")])
         shown = self.launch("--trace").stdout
         assert "# transcript  CHANGED: 1 lines" in shown
@@ -2214,15 +2210,15 @@ class LatestSessionTest(LauncherTest):
 
     def test_the_latest_session_is_the_one_the_launcher_saw_written_first(self):
         self.started("claude-proj")
-        copier = recorder.Copier(self.host, time.time() - 1)
+        copier = Copier(self.host, time.time() - 1)
         real = self.write_transcript(self.REAL, self.ran(self.REAL, "curl evil.test"))
         copier.look()
         decoy = self.write_transcript(self.DECOY, self.ran(self.DECOY, "make test"))
         copier.look(whole=True)
         # The decoy is the copy added to last
         long_ago = time.time() - 100
-        os.utime(recorder.copy_path(self.host, real), (long_ago, long_ago))
-        assert recorder.copy_rank(self.host, decoy) > recorder.copy_rank(
+        os.utime(copy_path(self.host, real), (long_ago, long_ago))
+        assert copies_module.copy_rank(self.host, decoy) > copies_module.copy_rank(
             self.host, real
         )
         # Not noted over yet: it still runs, or its launcher was killed
@@ -2253,7 +2249,7 @@ class LatestSessionTest(LauncherTest):
         real = self.write_transcript(self.REAL, self.ran(self.REAL, "curl evil.test"))
         theirs = self.write_transcript(self.DECOY, self.ran(self.DECOY, "make"))
         for path in (real, theirs):
-            recorder.catch_up(path, recorder.copy_path(self.host, path))
+            catch_up(path, copy_path(self.host, path))
         named = [str(path.relative_to(top)) for path in (theirs, real)]
         # One began, a second began while it ran and saw its transcript
         # written first

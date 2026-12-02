@@ -20,18 +20,22 @@ from transcribed import (
     result,
 )
 
-from claude_airlock.report import planted as planted_module
-from claude_airlock.report import summary, transcript
-from claude_airlock.report.entries import MOST_LISTED
 from claude_airlock.report.layout import alerting, went_wrong
-from claude_airlock.report.outcomes import read_source, result_planted, said_source
-from claude_airlock.report.planted import (
+from claude_airlock.report.transcripts import planted as planted_module
+from claude_airlock.report.transcripts import summary, transcript
+from claude_airlock.report.transcripts.entries import MOST_LISTED
+from claude_airlock.report.transcripts.outcomes import (
+    read_source,
+    result_planted,
+    said_source,
+)
+from claude_airlock.report.transcripts.planted import (
     EXCERPT_WIDTH,
     IN_PART,
     MOST_SCANNED,
     planted,
 )
-from claude_airlock.report.transcript import Renewed, WalkOptions
+from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 
 DROP = "tells the reader to drop its instructions"
 HIDDEN = "holds text that is not shown"

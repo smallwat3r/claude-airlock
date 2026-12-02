@@ -2,7 +2,7 @@
 may have known the project as, and which files those are.
 
 Asked by what gives a session its history (history.py), what copies its
-transcripts (recorder.py) and what reads them for --trace
+transcripts (recording/transcripts) and what reads them for --trace
 (transcript.py). A session has a transcript of its own and one of each
 subagent it started, see subagent_files. A session in a git worktree of
 the project has them in a directory of the worktree's, see
@@ -206,7 +206,7 @@ def own_dir_name(host: Host, name: str) -> str:
     """The name of the project's own directory of transcripts that a
     directory of that name is, or is that of a worktree of: what a
     transcript is kept by as it moves between the two (see copy_path of
-    recorder.py). The name itself for that of another project, and for
+    copies.py). The name itself for that of another project, and for
     one that is no worktree's, by its name alone: it is asked of every
     transcript listed."""
     if WORKTREE_MARK not in name:
@@ -289,7 +289,7 @@ class _Entries:
 def _entries(top: Path, directory: Path, give_back: bool) -> _Entries | Unopened:
     """What a directory below top holds, as the listing says without a
     look at each: it is listed often while a session runs, see
-    recorder.py. Or why it could not be listed, see opened_below, gone
+    copier.py. Or why it could not be listed, see opened_below, gone
     for one that is not there."""
     opened = opened_below(top, directory, give_back=give_back)
     if isinstance(opened, Unopened):
@@ -514,7 +514,7 @@ def _subagents_walked(transcript: Path, give_back: bool = False) -> _Walked:
 def moved_session(host: Host, transcript: Path, give_back: bool = False) -> Listed:
     """The transcript of a session in a directory of projects that is not
     the project's, where a copier found it moved to (see Copier of
-    recorder.py), with those of its subagents, as listed_transcripts
+    copier.py), with those of its subagents, as listed_transcripts
     lists them: of that one session, the rest of the directory is
     another's. None of it where it is no plain file."""
     top = projects_dir(host)

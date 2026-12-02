@@ -1,7 +1,7 @@
 """The record of the requests to the model: what a line of it holds, and
 how many lines one session can have. Written by what takes the requests
 out of a session's drop (see api_log.py), read by what shows them (see
-report/api_events.py), which have this in common and nothing else.
+report/records/api_events.py), which have this in common and nothing else.
 
 A file of the launcher's state directory with a line per request, see
 notes.py. What a line holds was still written by a session, Claude Code
@@ -49,9 +49,10 @@ class Part(enum.StrEnum):
 
 class Tokens(enum.StrEnum):
     """A count of tokens the API says a request used, by the name a
-    trace has for it (see step_tokens of report/entries.py): the ones
-    read, as those not cached, those newly put in the cache and those
-    read from it, and the ones written, with how many of them thinking."""
+    trace has for it (see step_tokens of report/transcripts/entries.py):
+    the ones read, as those not cached, those newly put in the cache and
+    those read from it, and the ones written, with how many of them
+    thinking."""
 
     INPUT = "input_tokens"
     CACHE_WRITTEN = "cache_creation_input_tokens"

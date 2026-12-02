@@ -14,7 +14,7 @@ import pytest
 from harness import FAKE_DOCKER, LauncherTest, Result
 
 from claude_airlock import programs, settings
-from claude_airlock.sandbox.withheld import OwnFiles, Written
+from claude_airlock.sandbox.mounts.withheld import OwnFiles, Written
 
 # A program a session leaves, which says that it ran
 PLANTED = '#!/bin/sh\ntouch "$0.ran"\n'

@@ -49,7 +49,7 @@ RUN apt-get update \
     git \
     openssh-client \
     gh \
-    # SSH-over-proxy tunnel for the egress allowlist (see claude_airlock/sandbox/network.py)
+    # SSH-over-proxy tunnel for the egress allowlist (see claude_airlock/sandbox/net/network.py)
     netcat-openbsd \
     # Search and filesystem
     ripgrep \

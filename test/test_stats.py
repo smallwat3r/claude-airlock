@@ -19,20 +19,14 @@ from transcribed import call, prompt, result
 
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who, labelled
-from claude_airlock.recording.egress_log import ProxyRequest
-from claude_airlock.report import (
-    api_events,
-    net_events,
-    programs,
-    stats,
-    stats_shown,
-    summary,
-    trace_args,
-)
-from claude_airlock.report.door_events import use_event
-from claude_airlock.report.entries import title
-from claude_airlock.report.net_events import made_connection
+from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.report import stats, stats_shown, trace_args
+from claude_airlock.report.records import api_events, net_events
+from claude_airlock.report.records.door_events import use_event
+from claude_airlock.report.records.net_events import made_connection
 from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts import programs, summary
+from claude_airlock.report.transcripts.entries import title
 
 STEP_USAGE = {
     "input_tokens": 10,

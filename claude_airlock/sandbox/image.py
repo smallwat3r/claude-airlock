@@ -22,7 +22,7 @@ from ..events import flat
 from ..files import file_id
 from ..paths import is_within
 from ..settings import DOCKERFILE_DIR, Host, Settings
-from .withheld import Identity, OwnFiles
+from .mounts.withheld import Identity, OwnFiles
 
 IMAGE_NAME = "claude-airlock"
 # The label of every image the launcher builds, the tag it was built as

@@ -2,7 +2,7 @@
 (CLAUDE_AIRLOCK_NET_ASK): the question a chat puts for it.
 
 The proxy holds the request and the launcher is told the host and port
-(see sandbox/asked_hosts.py). The user is asked as for a tool claude
+(see sandbox/net/asked_hosts.py). The user is asked as for a tool claude
 wants to use, one question at a time on the same thread (see Asked), and
 the request goes through or is refused by what they say.
 
@@ -41,7 +41,7 @@ from .asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_ye
 from .page import Page
 
 if TYPE_CHECKING:
-    from ..sandbox.asked_hosts import Destination
+    from ..sandbox.net.asked_hosts import Destination
 
 # The label of what a chat says about a host that is asked about
 LABEL = "net"

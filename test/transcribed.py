@@ -5,11 +5,11 @@ of the same minute, and the events a trace makes of them in the project
 from __future__ import annotations
 
 from claude_airlock.events import Event
+from claude_airlock.recording.proc.secrets import session_secrets
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.recording.secrets import session_secrets
-from claude_airlock.report import summary, transcript
 from claude_airlock.report.session_trace import trace_budget
-from claude_airlock.report.transcript import WalkOptions
+from claude_airlock.report.transcripts import summary, transcript
+from claude_airlock.report.transcripts.transcript import WalkOptions
 from claude_airlock.settings import CONTAINER_HOME, Host, Settings
 
 PROJECT = "/p"

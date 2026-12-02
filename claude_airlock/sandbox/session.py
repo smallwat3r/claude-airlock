@@ -1,6 +1,6 @@
 """The session container: its name, its docker run options and the run
-itself. What of the host is mounted into it is in mounts.py and
-withheld.py, how the launcher ends while it runs in ending.py."""
+itself. What of the host is mounted into it is in the mounts package, how
+the launcher ends while it runs in ending.py."""
 
 from __future__ import annotations
 
@@ -48,14 +48,14 @@ from ..settings import (
     memory_megabytes,
     variable,
 )
+from .check.git_config import home_git_configs, included_configs
 from .claude_args import is_a_command, says_option, says_permissions
 from .ending import Ending
-from .git_config import home_git_configs, included_configs
-from .home import home_args, place_in_base, session_state, statusline_of
 from .image import Image
-from .networks import PROXY_NAMES
+from .mounts.home import home_args, place_in_base, session_state, statusline_of
+from .mounts.withheld import HostMounts
+from .net.networks import PROXY_NAMES
 from .runtime import DOCKERS_OWN, Runtime
-from .withheld import HostMounts
 
 # Of the name of a session, as much as is kept: a file takes no more than
 # 255 bytes for a name, and the launcher names files after a session with

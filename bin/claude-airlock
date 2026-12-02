@@ -94,10 +94,11 @@ def compile_apart() -> None:
     could leave compiled code there for the next launch to run, with every
     module as it was and nothing for the check of what it changed to name.
     The directory is in the launcher's records, which no session is given
-    (see kept_out of sandbox/withheld.py), made for the user alone as they
-    are. Not when the command line says where (-X pycache_prefix=DIR).
-    PYTHONPYCACHEPREFIX is not read (see isolate): an .envrc of a project
-    could point it there, for a session to leave the compiled code in."""
+    (see kept_out of sandbox/mounts/withheld.py), made for the user alone
+    as they are. Not when the command line says where (-X
+    pycache_prefix=DIR). PYTHONPYCACHEPREFIX is not read (see isolate): an
+    .envrc of a project could point it there, for a session to leave the
+    compiled code in."""
     if sys.pycache_prefix is not None:
         return
     home = os.environ.get("HOME") or os.path.expanduser("~")
@@ -165,7 +166,7 @@ def main() -> int:
     # library (textwrap.py), for the next launch to run in its place.
     # What it leaves at the top of the checkout under a name the standard
     # library does not have is named by the check of what it changed, see
-    # _modules_at_top of sandbox/fingerprint.py.
+    # _modules_at_top of sandbox/check/build_files.py.
     here = os.path.dirname(os.path.realpath(__file__))
     sys.path[:] = [
         place for place in sys.path if os.path.realpath(place or os.curdir) != here

@@ -28,17 +28,17 @@ from contextlib import contextmanager
 from ..docker import DESKTOP_AGENT, Origin, RunArg, bind, env_arg
 from ..errors import Fatal
 from ..notice import warn
-from ..reader import Cursor, NotThis
 from ..sandbox.runtime import Runtime
 from ..settings import Host, Settings, variable
 from .doors import BY_LAUNCHER, AgentUse, Door, SessionUses
+from .reader import Cursor, NotThis
 from .unix_socket import PrivateSocket
 
 # The connections a session can have to the agent at once, and the seconds
 # one can stay open with nothing asked. Each takes a thread and two
 # descriptors of the launcher: without a bound a session could use them
 # all up, and with them what else the launcher does while it runs, the
-# copy of its transcript for one (see recorder.py).
+# copy of its transcript for one (see copier.py).
 AGENT_CONNECTIONS = 16
 AGENT_IDLE = 120.0
 # The longest message an agent takes, as OpenSSH has it

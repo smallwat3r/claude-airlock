@@ -36,12 +36,19 @@ from transcribed import (
 
 from claude_airlock.events import Event, Who, Wrong
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.report import calls, given, hooks, summary, told, transcript
-from claude_airlock.report import entries as entries_module
-from claude_airlock.report.entries import KEPT_WIDTH
 from claude_airlock.report.layout import Layout, alerting, event_json, went_wrong
 from claude_airlock.report.session_trace import trace_budget
-from claude_airlock.report.transcript import Renewed, WalkOptions
+from claude_airlock.report.transcripts import (
+    calls,
+    given,
+    hooks,
+    summary,
+    told,
+    transcript,
+)
+from claude_airlock.report.transcripts import entries as entries_module
+from claude_airlock.report.transcripts.entries import KEPT_WIDTH
+from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 from claude_airlock.settings import CONTAINER_HOME, Settings
 
 # The fields of a skill Claude Code gives again after a compaction

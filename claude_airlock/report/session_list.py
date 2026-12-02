@@ -17,11 +17,11 @@ from typing import BinaryIO, NamedTuple
 
 from ..files import Unopened, bounded_lines, line_read, plain_below, plain_or_why
 from ..projects import projects_dir_of
-from ..recording.recorder import copy_path, length
+from ..recording.transcripts.copies import copy_path, length
 from ..settings import Host
-from .entries import SHORT_ID, entry_times, ids_apart, short_id, title
 from .layout import JSON_SCHEMA
 from .shown import size
+from .transcripts.entries import SHORT_ID, entry_times, ids_apart, short_id, title
 
 # Of each transcript, as much of its start as the list reads, for its
 # first prompt, and of its end, for when it last did something and

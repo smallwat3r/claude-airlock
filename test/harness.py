@@ -27,7 +27,7 @@ import pytest
 
 from claude_airlock import settings
 from claude_airlock.launcher import Launcher
-from claude_airlock.sandbox import networks
+from claude_airlock.sandbox.net import networks
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = ROOT / "bin" / "claude-airlock"

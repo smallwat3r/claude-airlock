@@ -25,7 +25,7 @@ from harness import LauncherTest, prompts_at
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
-from claude_airlock.recording import cpu_inside, cpu_reader, host_health, processes
+from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
 from claude_airlock.recording.procwatch import cgroup
 from claude_airlock.report import tails
 from claude_airlock.sandbox import limits, runtime

@@ -20,7 +20,7 @@ from claude_airlock.chat import tasks as tasking
 from claude_airlock.chat.page import Page
 from claude_airlock.recording import started
 from claude_airlock.report.layout import Layout
-from claude_airlock.sandbox.mounts import ExtraDir
+from claude_airlock.sandbox.mounts.extra_dirs import ExtraDir
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
 from claude_airlock.settings import Settings, SocketAccess
 

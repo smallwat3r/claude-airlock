@@ -21,8 +21,8 @@ from harness import LauncherTest
 
 from claude_airlock import files, paths, settings, state
 from claude_airlock.recording import api_calls, doors, notes
-from claude_airlock.report.noted import noted_events
-from claude_airlock.sandbox import remembered
+from claude_airlock.report.records.noted import noted_events
+from claude_airlock.sandbox.mounts import remembered
 
 
 @contextlib.contextmanager

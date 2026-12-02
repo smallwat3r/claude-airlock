@@ -29,18 +29,18 @@ from urllib.parse import urlsplit
 
 from ..events import Event, Kind, Who, Wrong
 from ..settings import EGRESS_PORT
-from .door_events import uses_of
-from .net_events import (
+from .records.door_events import uses_of
+from .records.net_events import (
     made_connection,
     opened_secret,
     proxy_request,
     stands_out,
     taken_connection,
 )
-from .programs import programs
+from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace
-from .summary import Tokens
-from .wire import is_upload, seen_on_the_wire, to_the_model
+from .transcripts.programs import programs
+from .transcripts.summary import Tokens
 
 # Of each kind of thing counted by its name (a destination, a program, a
 # path), how many names are kept

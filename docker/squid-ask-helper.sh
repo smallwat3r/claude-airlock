@@ -1,6 +1,6 @@
 #!/bin/bash
 # How the egress filter asks the user about a host that is not on its list
-# (CLAUDE_AIRLOCK_NET_ASK, see claude_airlock/sandbox/asked_hosts.py).
+# (CLAUDE_AIRLOCK_NET_ASK, see claude_airlock/sandbox/net/asked_hosts.py).
 #
 # Squid runs this as the helper of an external ACL (see squid.conf), for a
 # request no other rule allowed. Each line it is given is a request:

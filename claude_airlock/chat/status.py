@@ -43,7 +43,6 @@ from ..recording.started import (
     SSH_AGENT,
     Start,
 )
-from ..report.entries import LATEST, measured
 from ..report.layout import (
     BOLD,
     DIM,
@@ -56,6 +55,7 @@ from ..report.layout import (
     painted,
     together,
 )
+from ..report.transcripts.entries import LATEST, measured
 from ..settings import NAME
 from .drift import Drift
 from .page import Page
@@ -213,7 +213,8 @@ class Limits:
         if used is not None and 0 <= used <= MOST_USED:
             window["used_percentage"] = round(used * 100, 1)
         resets = measured(said.get("resetsAt"))
-        # A time that can be shown as one, see LATEST of report/entries.py
+        # A time that can be shown as one, see LATEST of
+        # report/transcripts/entries.py
         if resets and resets <= LATEST:
             window["resets_at"] = int(resets)
         self.windows[kind] = {**self.windows.get(kind, {}), **window}

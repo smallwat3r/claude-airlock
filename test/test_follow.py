@@ -41,20 +41,19 @@ from transcribed import at, call, prompt, result
 from claude_airlock import docker as docker_module
 from claude_airlock import files, projects
 from claude_airlock.events import Event, Kind, Stage, Who, labelled
-from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording import (
-    changes,
-    notes,
-    pcap,
-    processes,
-    recorder,
-    records,
-)
-from claude_airlock.recording.model_api import ModelPlaces
-from claude_airlock.recording.pcap_file import PcapReader
-from claude_airlock.report import follow, net_events, noted, stream, tails, transcript
+from claude_airlock.recording import changes, notes, records
+from claude_airlock.recording.net import capture as capture_module
+from claude_airlock.recording.net import pcap
+from claude_airlock.recording.net.model_api import ModelPlaces
+from claude_airlock.recording.net.pcap_file import PcapReader
+from claude_airlock.recording.proc import processes
+from claude_airlock.recording.transcripts.copier import catch_up
+from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report import follow, stream, tails
 from claude_airlock.report.layout import Layout
-from claude_airlock.report.transcript import Renewed, WalkOptions
+from claude_airlock.report.records import net_events, noted
+from claude_airlock.report.transcripts import transcript
+from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 
 # Marks the last thing a test wrote: what came before it has been shown
 # once this is
@@ -273,8 +272,8 @@ class FollowTest(LauncherTest):
         # ahead is not the latest session, the launcher copied another last
         decoy = self.write_transcript("0b", [prompt("the decoy")])
         for file, copied in ((self.file, 2_000), (decoy, 1_000)):
-            copy = recorder.copy_path(self.host, file)
-            recorder.catch_up(file, copy)
+            copy = copy_path(self.host, file)
+            catch_up(file, copy)
             os.utime(copy, (copied, copied))
         os.utime(decoy, (4_000_000_000, 4_000_000_000))
         follower = follow.Follower(self.host, verbose=False)

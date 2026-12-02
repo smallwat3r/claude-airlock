@@ -16,7 +16,7 @@ takes each request out of it as its line of the index comes (see Keeper):
 it measures the two files, copies them to a directory no session has, lets
 go of them in the drop, and notes the request in a record of its own (see
 api_calls.py), a line per request. That line is what line mode, --trace
-and what follows the sessions show (see report/api_events.py). The drop
+and what follows the sessions show (see report/records/api_events.py). The drop
 is gone with the session. That of a session whose launcher ended without
 it, killed, is taken by the next launcher before it goes, into the record
 of the project the session was of, as the launcher noted it next to the
@@ -111,7 +111,7 @@ ANSWER_WAIT = 2.0
 MOST_WAITING = 1000
 # Seconds within which a request is noted once its answer is in the
 # transcript, as a rule: what looks for the requests of a span of time
-# looks this much past its end, see report/api_events.py
+# looks this much past its end, see report/records/api_events.py
 NOTED_WITHIN = ANSWER_WAIT + 2 * LOOK_EVERY
 # No more of bodies than this is kept of one session, each request holds
 # the conversation up to it again. And no more than this is read of them,

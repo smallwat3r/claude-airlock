@@ -16,9 +16,9 @@ from harness import LauncherTest, gvisor_socket, prompts_at
 from claude_airlock import settings
 from claude_airlock.events import Who
 from claude_airlock.recording import notes, started
-from claude_airlock.report.noted import NewlyNoted, noted_events
+from claude_airlock.report.records.noted import NewlyNoted, noted_events
 from claude_airlock.sandbox import plugins, runtime
-from claude_airlock.sandbox.mounts import ExtraDir
+from claude_airlock.sandbox.mounts.extra_dirs import ExtraDir
 
 
 def note(when: float, session: str, did: str = started.STARTED) -> dict:

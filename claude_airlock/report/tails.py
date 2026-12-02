@@ -29,8 +29,8 @@ from ..files import (
     replaced,
 )
 from ..projects import projects_dir_of
-from ..recording.answers import OVER, Answer
-from ..recording.capture import (
+from ..recording.net.answers import OVER, Answer
+from ..recording.net.capture import (
     PARTS,
     CaptureSidecar,
     captured_since,
@@ -38,32 +38,27 @@ from ..recording.capture import (
     died_so_far,
     lookups_whole,
 )
-from ..recording.egress_log import logged_since
-from ..recording.health import Ended, Sample
-from ..recording.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
-from ..recording.pcap import Capture, Connection, Marks, take_frames
-from ..recording.pcap_file import PcapReader
-from ..recording.processes import (
-    SILENT_BEATS,
-    ProcessRecord,
-    Watcher,
-    said_since,
-)
+from ..recording.net.egress_log import logged_since
+from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
+from ..recording.net.pcap import Capture, Connection, Marks, take_frames
+from ..recording.net.pcap_file import PcapReader
+from ..recording.net.uploads import PAUSE, Upload
+from ..recording.proc.health import Ended, Sample
+from ..recording.proc.processes import SILENT_BEATS, ProcessRecord, Watcher, said_since
 from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
-from ..recording.uploads import PAUSE, Upload
 from .digest import destination_key
-from .entries import read_entries, title
-from .links import Links
-from .net_events import (
+from .records.links import Links
+from .records.net_events import (
     capture_events,
     listener_events,
     name_container,
     opened_events,
     proxy_event,
 )
+from .records.wire import Sent, Wire, answer_event, tunnel_to_model, upload_event
 from .shown import over, reached, size
-from .transcript import Walk, WalkOptions
-from .wire import Sent, Wire, answer_event, tunnel_to_model, upload_event
+from .transcripts.entries import read_entries, title
+from .transcripts.transcript import Walk, WalkOptions
 
 # Seconds between two questions to a watcher on how its session is doing:
 # it says so every 30 seconds, and at once when a limit is near

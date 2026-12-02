@@ -75,32 +75,27 @@ from ..projects import (
     subagents_unread,
     transcript_files,
 )
-from ..recording.capture import CaptureSidecar, parts_cut_short
-from ..recording.host_health import running_health
-from ..recording.model_api import ModelPlaces
-from ..recording.pcap import FIRST_PART
-from ..recording.processes import (
-    ProcessRecord,
-    Watcher,
-    aloud_path,
-)
-from ..recording.recorder import copy_path, copy_rank
+from ..recording.net.capture import CaptureSidecar, parts_cut_short
+from ..recording.net.model_api import ModelPlaces
+from ..recording.net.pcap import FIRST_PART
+from ..recording.proc.host_health import running_health
+from ..recording.proc.processes import ProcessRecord, Watcher, aloud_path
 from ..recording.records import (
     TracedSession,
     read_traced_sessions,
     recorded_sessions,
 )
+from ..recording.transcripts.copies import copy_path, copy_rank
 from ..settings import Host
 from .digest import known_destinations
-from .entries import name_clash, session_files, sessions_named
 from .layout import Layout, event_json
-from .net_events import (
+from .records.net_events import (
     CAPTURE_LOST,
     RepeatedHolders,
     name_container,
     name_processes,
 )
-from .noted import NewlyNoted
+from .records.noted import NewlyNoted
 from .session_trace import traced_secrets
 from .shown import GAP, sidecar_ended
 from .stream import (
@@ -128,7 +123,8 @@ from .tails import (
     WatcherTail,
 )
 from .trace_args import ALL, LIST, STATS, USAGE, picked_session, trace_options
-from .transcript import Renewed, WalkOptions
+from .transcripts.entries import name_clash, session_files, sessions_named
+from .transcripts.transcript import Renewed, WalkOptions
 
 # Seconds between two looks at what is followed
 INTERVAL = 1.0
@@ -558,7 +554,7 @@ class TranscriptFollower:
 
     def _begin_with(self, there: dict[Path, os.stat_result], found: Round) -> None:
         """At the first look, follow the transcript of the latest session
-        (see copy_rank of recorder.py), and note how long each of the
+        (see copy_rank of copies.py), and note how long each of the
         others is and those of their subagents: each is followed from
         there once it is written to."""
         if not there:

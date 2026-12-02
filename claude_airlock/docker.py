@@ -54,8 +54,8 @@ def unstartable(problem: OSError, args: Sequence[str]) -> Fatal:
     the one line it is: docker missing, there and not to be run, or
     given more than the system takes, which a session can have brought
     about with the files and directories that are each mounted (see
-    hidden_files of sandbox/hidden.py and history_args of
-    sandbox/history.py)."""
+    hidden_files of sandbox/mounts/hidden.py and history_args of
+    sandbox/mounts/history.py)."""
     if isinstance(problem, FileNotFoundError):
         return Fatal(NOT_FOUND)
     if isinstance(problem, PermissionError):
@@ -608,7 +608,7 @@ def _refuse_unmountable(source: str, target: str, *, daemons: bool = False) -> N
     daemon's: one of the machine docker runs in, which is not this one
     under Docker Desktop, and cannot be looked for here. Nothing is
     asked of where a path leads: one of the user's that is no directory
-    a session is given goes through HostMounts of sandbox/withheld.py,
+    a session is given goes through HostMounts of sandbox/mounts/withheld.py,
     which asks."""
     for path in (source, target):
         if not volume_takes(path):
@@ -696,7 +696,7 @@ def mount_arg(
 
 class Origin(Enum):
     """What a mount of the session goes from, and with it what makes it
-    the session's to have: Placed.checked_args of sandbox/placed.py holds
+    the session's to have: Placed.checked_args of sandbox/mounts/placed.py holds
     each mount to what its origin says, right before docker run."""
 
     # The project, or a directory mounted next to it, at its own path
@@ -704,7 +704,7 @@ class Origin(Enum):
     # A path in one of those, or in what HostMounts mounted, at its own
     # place there: protected, or held in place
     INSIDE = "a path in what the session is given"
-    # A path of the host that HostMounts of sandbox/withheld.py asked of
+    # A path of the host that HostMounts of sandbox/mounts/withheld.py asked of
     # withheld
     HOST = "a path of the host mounted through HostMounts"
     # Nothing, read-only, over a file
@@ -756,14 +756,14 @@ class Mount:
 
 # An option of docker run of the session: a mount, or anything else as it
 # is spelt, which is never a mount, see Placed.checked_args of
-# sandbox/placed.py
+# sandbox/mounts/placed.py
 type RunArg = str | Mount
 
 
 def rendered(args: Iterable[RunArg]) -> list[str]:
     """Options of docker run as it is given them. For the session's once
     their mounts are checked, see Placed.checked_args of
-    sandbox/placed.py."""
+    sandbox/mounts/placed.py."""
     return [arg.arg if isinstance(arg, Mount) else arg for arg in args]
 
 
@@ -805,10 +805,10 @@ def covering(empty: str, path: str) -> Mount:
 def holding(path: str, source: str = "") -> Mount:
     """A directory mounted on itself, writable as it was: a mount cannot
     be renamed or removed, which is what it is for (see _held_in_place of
-    sandbox/mounts.py). Or mounted at path from where it is on the host
-    (source), for one below a path of the host that is mounted elsewhere
-    in the session, a part of ~/.claude (see HostMounts._hide of
-    sandbox/withheld.py). One with a colon in its name the long way, as
+    sandbox/mounts/extra_dirs.py). Or mounted at path from where it is on
+    the host (source), for one below a path of the host that is mounted
+    elsewhere in the session, a part of ~/.claude (see HostMounts._hide of
+    sandbox/mounts/withheld.py). One with a colon in its name the long way, as
     hiding and for the same reason: a session can make one above a file
     that is hidden."""
     source = source or path

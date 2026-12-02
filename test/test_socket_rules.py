@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from claude_airlock import settings
-from claude_airlock.sandbox.socket_proxy import PROXY_RULES
+from claude_airlock.sandbox.net.socket_proxy import PROXY_RULES
 
 DOCKERFILE_DIR = settings.DOCKERFILE_DIR
 SocketAccess = settings.SocketAccess

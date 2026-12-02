@@ -16,7 +16,7 @@ import time
 
 from records import require
 
-from claude_airlock.sandbox.asked_hosts import AskedHosts, Destination
+from claude_airlock.sandbox.net.asked_hosts import AskedHosts, Destination
 from claude_airlock.settings import detect_host
 
 ADDRESS = "10.255.255.7"

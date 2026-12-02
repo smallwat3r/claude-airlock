@@ -17,10 +17,11 @@ from harness import LauncherTest
 
 from claude_airlock import settings
 from claude_airlock.events import Kind, Wrong
-from claude_airlock.recording import host_health, processes, procwatch, secrets
+from claude_airlock.recording import procwatch
+from claude_airlock.recording.proc import host_health, processes, secrets
 from claude_airlock.recording.procwatch import linked, watcher
-from claude_airlock.report import net_events
-from claude_airlock.sandbox.hidden import SHADOWED_NAMES, names_secrets
+from claude_airlock.report.records import net_events
+from claude_airlock.sandbox.mounts.hidden import SHADOWED_NAMES, names_secrets
 
 HOME = "/home/sandbox"
 

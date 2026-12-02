@@ -21,9 +21,9 @@ from typing import Any
 
 from ..events import Event, Kind, Who, flat
 from ..notice import warn
-from ..sandbox.mounts import ExtraDir
+from ..sandbox.mounts.extra_dirs import ExtraDir
+from ..sandbox.net.socket_proxy import has_socket_proxy
 from ..sandbox.runtime import Runtime
-from ..sandbox.socket_proxy import has_socket_proxy
 from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Host, Settings, SocketAccess
 from ..state import stamped
 from .notes import LEFT_OUT, Notes
@@ -240,7 +240,7 @@ def note_end(
     this one. With the transcripts of sessions its launcher saw written
     while it ran, the first so many, each by where it was below the
     directory of projects, in the order it first saw each written, and
-    how many they were in all (see first_written of recorder.py): the
+    how many they were in all (see first_written of copier.py): the
     first is the session's own, by the launcher's word, and which one
     is the latest session is not left to which transcript was written to
     last, a command left running in the session can choose that (see

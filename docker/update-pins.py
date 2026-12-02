@@ -3,7 +3,7 @@
 
 Covers the Dockerfile parts (base, tail, features, plus your own features in
 ~/.config/claude-airlock/features), the sidecar images in
-claude_airlock/sandbox/egress_proxy.py and socket_proxy.py, and the actions
+claude_airlock/sandbox/net/egress_proxy.py and socket_proxy.py, and the actions
 of the CI workflow, each pinned to the commit of its latest release.
 A pin that appears in none of the files is skipped, so removing a feature
 needs no change here.
@@ -979,8 +979,8 @@ def default_paths() -> list[Path]:
             for lock in LOCKS
             for path in sorted(place.glob(f"*/{lock.source}"))
         ),
-        HERE.parent / "claude_airlock" / "sandbox" / "egress_proxy.py",
-        HERE.parent / "claude_airlock" / "sandbox" / "socket_proxy.py",
+        HERE.parent / "claude_airlock" / "sandbox" / "net" / "egress_proxy.py",
+        HERE.parent / "claude_airlock" / "sandbox" / "net" / "socket_proxy.py",
         HERE.parent / ".github" / "workflows" / "ci.yml",
     ]
 

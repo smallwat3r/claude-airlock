@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Under gVisor registered to tell the launcher what runs, the launcher runs
 # a reader of the CPU each process used in the session (see
-# claude_airlock/recording/cpu_inside.py), once it finds the session's
+# claude_airlock/recording/proc/cpu_inside.py), once it finds the session's
 # container: as much as a few seconds after the session starts.
 
 reader_runs() {

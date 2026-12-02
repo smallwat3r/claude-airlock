@@ -22,11 +22,11 @@ import pytest
 from harness import ROOT, LauncherTest, mounted_copy
 
 from claude_airlock.launcher import Launcher
-from claude_airlock.recording.capture import CaptureSidecar
-from claude_airlock.recording.processes import Watcher
+from claude_airlock.recording.net.capture import CaptureSidecar
+from claude_airlock.recording.proc.processes import Watcher
 from claude_airlock.recording.sidecar import Sidecar
-from claude_airlock.sandbox import asked_hosts, egress_proxy
-from claude_airlock.sandbox.networks import (
+from claude_airlock.sandbox.net import asked_hosts, egress_proxy
+from claude_airlock.sandbox.net.networks import (
     EGRESS_NET,
     EGRESS_PROXY,
     SHARED_NETWORKS,

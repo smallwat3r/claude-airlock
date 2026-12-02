@@ -9,8 +9,8 @@ import struct
 import tempfile
 from pathlib import Path
 
-from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording import pcap
+from claude_airlock.recording.net import capture as capture_module
+from claude_airlock.recording.net import pcap
 
 
 def unnamed_ports(count: int) -> list[int]:

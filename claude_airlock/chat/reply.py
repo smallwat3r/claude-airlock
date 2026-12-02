@@ -36,7 +36,6 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from ..events import Event, Kind, Who, clean
-from ..report.entries import content_blocks
 from ..report.layout import (
     BLANK,
     BOLD,
@@ -47,7 +46,8 @@ from ..report.layout import (
     painted,
     together,
 )
-from ..report.transcript import bounded_id
+from ..report.transcripts.entries import content_blocks
+from ..report.transcripts.transcript import bounded_id
 from .page import Page
 from .plain import Window
 

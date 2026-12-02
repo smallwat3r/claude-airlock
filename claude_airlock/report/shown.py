@@ -8,9 +8,9 @@ import socket
 from datetime import datetime
 
 from ..events import flat
-from ..recording.pcap import Capture
-from ..recording.pcap_file import Ended
-from ..recording.processes import LOOKED_WITHIN, ProcessRecord
+from ..recording.net.pcap import Capture
+from ..recording.net.pcap_file import Ended
+from ..recording.proc.processes import LOOKED_WITHIN, ProcessRecord
 from ..recording.records import TracedSession
 
 PORT_USES = {

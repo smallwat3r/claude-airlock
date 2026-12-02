@@ -36,7 +36,6 @@ from typing import Protocol
 
 from ..events import clean, flat, holds_unseen, labelled
 from ..files import HELD_BY_LINE, HELD_BY_VALUE, held_by
-from ..report.calls import UNSEEN_FLAG, call_parts, call_whole, file_path
 from ..report.layout import (
     ALERT,
     BLANK,
@@ -51,7 +50,8 @@ from ..report.layout import (
     Style,
     together,
 )
-from ..report.outcomes import FILE_TOOLS, outside_flag
+from ..report.transcripts.calls import UNSEEN_FLAG, call_parts, call_whole, file_path
+from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
 from .console import Console
 from .page import Page
 from .reply import reply_lines, wrapped

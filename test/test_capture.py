@@ -47,22 +47,16 @@ from packets import (
 )
 
 from claude_airlock import cli, errors, launcher, settings, state
-from claude_airlock.reader import NotThis
-from claude_airlock.recording import (
-    address,
-    egress_log,
-    payloads,
-    pcap,
-    processes,
-    records,
-    sidecar,
-    started,
-)
-from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording import lookups as lookups_module
-from claude_airlock.recording.pcap_file import Ended, PcapReader, ring_joined
-from claude_airlock.report import layout, net_events
-from claude_airlock.sandbox import egress_proxy
+from claude_airlock.recording import records, sidecar, started
+from claude_airlock.recording.net import address, egress_log, payloads, pcap
+from claude_airlock.recording.net import capture as capture_module
+from claude_airlock.recording.net import lookups as lookups_module
+from claude_airlock.recording.net.pcap_file import Ended, PcapReader, ring_joined
+from claude_airlock.recording.proc import processes
+from claude_airlock.recording.reader import NotThis
+from claude_airlock.report import layout
+from claude_airlock.report.records import net_events
+from claude_airlock.sandbox.net import egress_proxy
 
 
 def within(source: str, sent: tuple[int, int, int, bytes, int]) -> bytes:

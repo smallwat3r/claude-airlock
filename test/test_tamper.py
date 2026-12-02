@@ -31,18 +31,18 @@ from claude_airlock.budget import Budget, Spent
 from claude_airlock.errors import Fatal
 from claude_airlock.notice import UserLeft, warn
 from claude_airlock.recording.procwatch import rules
-from claude_airlock.sandbox import (
+from claude_airlock.sandbox.check import (
     bounded,
     build_files,
     git_config,
-    hidden,
     shared_config,
     tamper,
     tampered,
 )
-from claude_airlock.sandbox import fingerprint as watched
+from claude_airlock.sandbox.check import fingerprint as watched
 from claude_airlock.sandbox.ending import Ending, interrupts_held
-from claude_airlock.sandbox.networks import Reach
+from claude_airlock.sandbox.mounts import hidden
+from claude_airlock.sandbox.net.networks import Reach
 
 
 def a_look() -> bounded.Look:

@@ -12,8 +12,8 @@ from pathlib import Path
 from ..events import flat
 from ..oldest import forget_oldest
 from ..projects import own_transcript_dirs, transcript_dirs
-from ..report.entries import content_blocks
-from ..report.transcript import ID_WIDTH
+from ..report.transcripts.entries import content_blocks
+from ..report.transcripts.transcript import ID_WIDTH
 from ..settings import Host
 from .drift import Drift
 

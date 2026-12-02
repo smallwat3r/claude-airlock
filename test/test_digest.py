@@ -32,12 +32,20 @@ from packets import (
 
 from claude_airlock import files, paths, projects
 from claude_airlock.budget import Budget
-from claude_airlock.recording import egress_log, processes, recorder, records
+from claude_airlock.recording import records
+from claude_airlock.recording.net import egress_log
+from claude_airlock.recording.proc import processes
+from claude_airlock.recording.proc.secrets import session_secrets
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.recording.recorder import Compared, Unseen
-from claude_airlock.recording.secrets import session_secrets
+from claude_airlock.recording.transcripts.compared import Compared
+from claude_airlock.recording.transcripts.copier import catch_up
+from claude_airlock.recording.transcripts.copies import (
+    Unseen,
+    copy_path,
+    removed_transcripts,
+)
 from claude_airlock.report import digest
-from claude_airlock.report.recorded import Recorded
+from claude_airlock.report.records.recorded import Recorded
 from claude_airlock.settings import CONTAINER_HOME, Settings
 
 HEADING = "claude-airlock: of this session"
@@ -559,7 +567,7 @@ class DigestTest(LauncherTest):
         # Copied by a session of five weeks ago, one of last week's was
         # never copied, and this one writes to neither
         earlier = self.write_transcript("0a", prompts_at(time.time() - 35 * 86400))
-        recorder.catch_up(earlier, recorder.copy_path(self.host, earlier))
+        catch_up(earlier, copy_path(self.host, earlier))
         uncopied = self.write_transcript("0b", prompts_at(time.time() - 7 * 86400))
         long_ago = time.time() - 35 * 86400
         for file in [earlier, uncopied, *self.state.rglob("*.jsonl*")]:
@@ -572,7 +580,7 @@ class DigestTest(LauncherTest):
         assert "  the transcript of 0b was removed, the launcher has NO COPY" in said
         # And its copy is kept from now on, not let go of at the next launch
         self.launch()
-        assert recorder.removed_transcripts(self.host) == [earlier]
+        assert removed_transcripts(self.host) == [earlier]
 
     def test_transcripts_removed_past_those_said_are_counted(self):
         names = [f"0{number:x}" for number in range(digest.MOST_SAID + 3)]

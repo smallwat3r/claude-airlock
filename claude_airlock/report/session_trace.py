@@ -28,13 +28,20 @@ from ..projects import (
     subagent_files,
     subagents_unread,
 )
+from ..recording.proc.secrets import session_secrets
 from ..recording.procwatch import Secrets
-from ..recording.recorder import Compared, copied_between, removed_subagents
-from ..recording.secrets import session_secrets
 from ..recording.started import Start, start_summary
+from ..recording.transcripts.compared import Compared
+from ..recording.transcripts.copies import copied_between, removed_subagents
 from ..settings import Host, Settings, load_settings
-from .api_events import place_calls
-from .entries import (
+from .records.api_events import place_calls
+from .records.net_events import network
+from .records.noted import noted_events
+from .records.recorded import ReadTranscript, Recorded
+from .records.unseen import mark_unseen, unseen_summary
+from .records.wire import on_the_wire
+from .stream import EVERYTHING, Filter, Placing, Timeline
+from .transcripts.entries import (
     Dating,
     Reading,
     calls_issued,
@@ -45,12 +52,8 @@ from .entries import (
     title,
     written_order,
 )
-from .net_events import network
-from .noted import noted_events
-from .planted import INJECTION, read_said
-from .recorded import ReadTranscript, Recorded
-from .stream import EVERYTHING, Filter, Placing, Timeline
-from .summary import (
+from .transcripts.planted import INJECTION, read_said
+from .transcripts.summary import (
     Figures,
     Flagged,
     flagged_shown,
@@ -58,9 +61,7 @@ from .summary import (
     session_figures,
     summary,
 )
-from .transcript import OtherPart, Walk, WalkOptions, taken_out_events
-from .unseen import mark_unseen, unseen_summary
-from .wire import on_the_wire
+from .transcripts.transcript import OtherPart, Walk, WalkOptions, taken_out_events
 
 # What an event of what was taken out of a transcript says of itself, and
 # one of what was put in where the launcher copied it

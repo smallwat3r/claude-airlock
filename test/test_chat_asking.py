@@ -21,9 +21,9 @@ from claude_airlock.chat import screen as screens
 from claude_airlock.chat.hosts import HostQuestions
 from claude_airlock.chat.page import Page
 from claude_airlock.events import labelled
-from claude_airlock.report.calls import UNSEEN_FLAG, call_details
 from claude_airlock.report.layout import Layout, columns_at_most
-from claude_airlock.sandbox.asked_hosts import Destination
+from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details
+from claude_airlock.sandbox.net.asked_hosts import Destination
 
 
 def an_asker(

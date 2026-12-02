@@ -43,38 +43,43 @@ from ..projects import (
     subagent_session,
     subagents_unread,
 )
-from ..recording.connection import Connection
-from ..recording.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
-from ..recording.pcap import Capture
-from ..recording.processes import ProcessRecord
+from ..recording.net.connection import Connection
+from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
+from ..recording.net.pcap import Capture
+from ..recording.proc.processes import ProcessRecord
 from ..recording.procwatch import Secrets
-from ..recording.recorder import (
-    Compared,
+from ..recording.records import TracedSession, recorded_sessions
+from ..recording.transcripts.compared import Compared
+from ..recording.transcripts.copies import (
     copy_path,
     last_written,
     removed_since,
     unread_why,
 )
-from ..recording.records import TracedSession, recorded_sessions
 from ..settings import EGRESS_PORT, Host
 from ..state import DESTINATIONS_BYTES, Unread
 from .brief import shortened
-from .calls import outside_sandbox_calls, secrets_called, secrets_said, written_paths
-from .entries import Reading, short_id, unreadable_lines
-from .net_events import (
+from .records.net_events import (
     capture_incomplete,
     capture_recorders,
     opened_files,
     reached_from,
     slowed,
 )
-from .noted import noted_events
-from .outcomes import outside, taken_path
-from .planted import FLAG, read_said
-from .recorded import Recorded, Traced
+from .records.noted import noted_events
+from .records.recorded import Recorded, Traced
+from .records.wire import BY_LOOKUP, on_the_wire
 from .shown import LOG_SHORT, reached, sidecar_ended, silence, size
-from .summary import planted_reads
-from .wire import BY_LOOKUP, on_the_wire
+from .transcripts.calls import (
+    outside_sandbox_calls,
+    secrets_called,
+    secrets_said,
+    written_paths,
+)
+from .transcripts.entries import Reading, short_id, unreadable_lines
+from .transcripts.outcomes import outside, taken_path
+from .transcripts.planted import FLAG, read_said
+from .transcripts.summary import planted_reads
 
 # To one destination in one session, from this many bytes on it is said.
 # Not to the model's API, where the conversation goes again with every

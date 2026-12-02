@@ -15,7 +15,7 @@ from harness import LAUNCHER, LauncherTest, Result
 
 from claude_airlock import settings
 from claude_airlock.sandbox import image
-from claude_airlock.sandbox.withheld import OwnFiles
+from claude_airlock.sandbox.mounts.withheld import OwnFiles
 
 
 def an_image(number: int, *tags: str, built_as: str | None = None) -> dict:

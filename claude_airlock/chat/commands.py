@@ -21,8 +21,8 @@ from dataclasses import dataclass
 
 from ..errors import Fatal
 from ..events import flat, labelled
-from ..report.entries import name_clash, session_files, sessions_named
 from ..report.session_list import session_rows
+from ..report.transcripts.entries import name_clash, session_files, sessions_named
 from ..settings import Host, variable
 from .page import Page
 from .said import Session, is_number, is_session_id

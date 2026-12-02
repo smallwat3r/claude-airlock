@@ -17,8 +17,8 @@ import time
 from collections.abc import Callable
 
 from ..events import Event, Who, labelled
-from ..report.entries import measured
-from ..report.told import (
+from ..report.transcripts.entries import measured
+from ..report.transcripts.told import (
     api_error_event,
     compacted_event,
     denied_event,

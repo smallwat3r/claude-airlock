@@ -17,7 +17,7 @@ from ..budget import Budget
 from ..docker import docker_ok
 from ..errors import Fatal
 from ..settings import NAME
-from .bounded import CHECK_SECONDS
+from .check.bounded import CHECK_SECONDS
 
 # What tells the launcher to end: a kill, and a terminal that is gone (a
 # closed window, a killed Emacs buffer)

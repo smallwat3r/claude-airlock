@@ -31,23 +31,18 @@ from packets import (
 
 from claude_airlock.budget import Budget
 from claude_airlock.events import Event, Kind
-from claude_airlock.recording import (
-    answers,
-    api_calls,
-    model_api,
-    pcap,
-    records,
-    uploads,
-)
-from claude_airlock.recording import capture as capture_module
-from claude_airlock.recording.pcap_file import PcapReader
+from claude_airlock.recording import api_calls, records
+from claude_airlock.recording.net import answers, model_api, pcap, uploads
+from claude_airlock.recording.net import capture as capture_module
+from claude_airlock.recording.net.pcap_file import PcapReader
 from claude_airlock.recording.procwatch import Secrets
-from claude_airlock.report import api_events, digest, follow, net_events, tails, wire
+from claude_airlock.report import digest, follow, tails
 from claude_airlock.report.layout import Layout, json_time
-from claude_airlock.report.links import Links
-from claude_airlock.report.net_events import capture_events
-from claude_airlock.report.noted import noted_events
-from claude_airlock.report.recorded import Recorded
+from claude_airlock.report.records import api_events, net_events, wire
+from claude_airlock.report.records.links import Links
+from claude_airlock.report.records.net_events import capture_events
+from claude_airlock.report.records.noted import noted_events
+from claude_airlock.report.records.recorded import Recorded
 
 API = "160.79.104.10"
 CONTAINER = "claude-proj"

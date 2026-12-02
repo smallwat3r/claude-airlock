@@ -27,7 +27,7 @@ DOCKERFILE_DIR = os.path.join(CHECKOUT_DIR, "docker")
 CONTAINER_HOME = "/home/sandbox"
 CONTAINER_CLAUDE = f"{CONTAINER_HOME}/.claude"
 # Where Claude Code keeps what is not in ~/.claude, its locks: a session
-# has a directory of its own there, see session_state of sandbox/home.py
+# has a directory of its own there, see session_state of sandbox/mounts/home.py
 CONTAINER_STATE = f"{CONTAINER_HOME}/.local/state/claude"
 EGRESS_PORT = 3128
 # What Claude follows or runs of ~/.claude, on the host as in a session:
@@ -87,7 +87,7 @@ class Settings:
     features: str | None = None
     net_filter: bool = False
     # Whether line mode asks about a host the filter does not allow, see
-    # sandbox/asked_hosts.py. Nothing without the filter.
+    # sandbox/net/asked_hosts.py. Nothing without the filter.
     net_ask: bool = False
     net_log: bool = True
     proc_log: bool = True
@@ -107,7 +107,7 @@ class Settings:
     protect: tuple[str, ...] = ()
     # Whether a session starts where a file to hide or protect is in a
     # directory that folds case, which a mount over the file does not
-    # hold, see sandbox/folding.py
+    # hold, see sandbox/mounts/folding.py
     case_folding: bool = False
     memory: str = "16g"
     pids: str = "512"
@@ -116,7 +116,7 @@ class Settings:
     cpus: str = ""
     cache: bool = True
     # How many days the launcher's copy of a transcript stays once the
-    # transcript is gone, see let_go_of_old_copies of recording/recorder.py.
+    # transcript is gone, see recording/transcripts/old_copies.py.
     # As long as Claude Code keeps a transcript by default: a session can
     # remove its own, and its trace is then the copy
     transcript_days: int = 30
@@ -173,7 +173,8 @@ class Host:
         # session, which could otherwise edit what is kept about it, but
         # for its sandbox_claude_dir, history_dir, users_file, a session's
         # own directory of api_drop_dir and its socket in
-        # agent_sockets_dir, see Placed.checked_args of sandbox/placed.py.
+        # agent_sockets_dir, see Placed.checked_args of
+        # sandbox/mounts/placed.py.
         return State(os.path.join(self.state_home, NAME), self.project_dir)
 
     @property

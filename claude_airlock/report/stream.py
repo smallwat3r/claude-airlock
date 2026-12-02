@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..events import Event, Kind, Stage, Who, Wrong, labelled
-from .calls import call_label
-from .entries import Dated, Dating
 from .layout import shown_what, went_wrong
+from .transcripts.calls import call_label
+from .transcripts.entries import Dated, Dating
 
 # Of the call a connection is said to be made during
 DURING_WIDTH = 60
