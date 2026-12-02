@@ -1,5 +1,7 @@
 # claude-airlock
 
+![Line mode demo](docs/img/line-mode-demo.gif)
+
 > [!NOTE]
 > claude-airlock is still under development: settings and behaviour may
 > change, sometimes in breaking ways. It is mostly developed on Linux,
