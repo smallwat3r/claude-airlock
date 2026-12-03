@@ -22,7 +22,7 @@ from .shared_proxy import SharedProxy
 # The image of the sidecar. It holds the host's Docker socket, so it is
 # pinned by digest (the tag is informative only), refreshed by
 # docker/update-pins.py.
-PROXY_IMAGE = "tecnativa/docker-socket-proxy:latest@sha256:fd989c12c74edb8424f53f31a2054459f286967c93e113e91ea95432f066493b"
+PROXY_IMAGE = "tecnativa/docker-socket-proxy:latest@sha256:be1ac64f33bd82043beb504822a17ba6b71668ea1ad7cf51a9a01d27bb7ab047"
 # The rules of each mode, in the directory of the Dockerfile parts: what
 # of the Docker API a session of that mode is let through to
 PROXY_RULES = {
