@@ -77,6 +77,7 @@ from ..files import (
 )
 from ..notice import warn
 from ..settings import CONTAINER_HOME, Host, Settings, variable
+from ..state import Lock
 from .api_calls import (
     Call,
     Part,
@@ -740,13 +741,38 @@ def let_go_of_left_drops(host: Host, session: str | None = None) -> None:
     session whose launcher has its name now (session) is one, its
     launcher took the name once no container had it, and so is one put
     aside, see _fresh_drop. A note left without its drop goes once its
-    session is over."""
+    session is over. One launcher at a time, under Lock.LEFT_BEHIND: two
+    started together would each take what a drop holds, and note every
+    request in it twice. The second finds nothing left. Most launches
+    find nothing at all, and wait for no other launcher."""
     top = host.state.api_drop_dir
-    try:
-        with os.scandir(top) as entries:
-            names = [entry.name for entry in entries]
-    except OSError:
+    if not _names_in(top):
         return
+    with host.state.locked(Lock.LEFT_BEHIND, _waiting_for_left):
+        _let_go_of_left_in(host, top, session)
+
+
+def _waiting_for_left() -> None:
+    """Said by a launcher that let_go_of_left_drops has wait for another."""
+    warn(
+        "waiting for another launcher to take the requests to the model of"
+        " sessions that ended without their launcher"
+    )
+
+
+def _names_in(directory: str) -> list[str]:
+    """The names in a directory, none of one that cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return [entry.name for entry in entries]
+    except OSError:
+        return []
+
+
+def _let_go_of_left_in(host: Host, top: str, session: str | None) -> None:
+    """let_go_of_left_drops, under its lock: what is in top is listed
+    again, another launcher may have taken it meanwhile."""
+    names = _names_in(top)
     for name in names:
         drop = os.path.join(top, name)
         if name.startswith(NOTE_PREFIX):

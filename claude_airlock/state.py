@@ -158,8 +158,10 @@ class Lock(enum.StrEnum):
     # both, what was noted of them, and writes, see LoginPair.settle of
     # sandbox/login.py
     LOGIN = "login.lock"
-    # Collecting what the sidecars of sessions that ended without their
-    # launcher recorded, see collect_all_left_behind of cli.py
+    # Collecting what sessions that ended without their launcher left
+    # behind: what their sidecars recorded, see collect_all_left_behind
+    # of cli.py, and their requests to the model, see
+    # let_go_of_left_drops of recording/api_log.py
     LEFT_BEHIND = "left-behind.lock"
     # Rotating the egress proxy's log, see rotate_access_log of
     # sandbox/net/egress_proxy.py
