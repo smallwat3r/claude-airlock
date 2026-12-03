@@ -108,7 +108,8 @@ class Reader:
     def ended(self) -> float | None:
         """When the reader ended, or found it could not begin, by the
         launcher's clock (time.monotonic), none while it reads: the
-        session can end it, and it ends with the session too."""
+        session can end it, it ends with the session too, and by itself
+        when its sleeps no longer last, see cpu_reader.py."""
         with self._lock:
             return self._ended
 

@@ -7,7 +7,7 @@ Every READ_EVERY seconds it says, as a line of JSON, the ticks of a
 second and for each process of /proc (gVisor's kernel's, in the session)
 its pid, when it started and the ticks of CPU it used, itself left out,
 no more than MOST_READ of them. It ends when what it writes to is
-closed."""
+closed, or when its sleeps no longer last, see SHORT_SLEEPS_MOST."""
 
 from __future__ import annotations
 
@@ -18,6 +18,13 @@ import time
 
 # Seconds between two readings
 READ_EVERY = 5.0
+# The reader ends once this many sleeps in a row have ended before half
+# of READ_EVERY passed. A sandbox of gVisor can come back from the host's
+# suspend with timers that end every sleep at once, and the reader would
+# then read /proc without pause, each open and close of it an event the
+# monitor tells the launcher. Its end is said on the next line on how the
+# session is doing, see host_health.py
+SHORT_SLEEPS_MOST = 3
 # The most processes a reading says, and the most of a process's stat
 # that is read, which ends with the figures after a name of 16 bytes
 MOST_READ = 4096
@@ -55,10 +62,14 @@ def used(proc: str, own: int) -> list[list[int]]:
 
 def main() -> None:
     own, ticks = os.getpid(), os.sysconf("SC_CLK_TCK")
-    while True:
+    short = 0
+    while short < SHORT_SLEEPS_MOST:
         sys.stdout.write(json.dumps([ticks, used("/proc", own)]) + "\n")
         sys.stdout.flush()
+        began = time.monotonic()
         time.sleep(READ_EVERY)
+        slept = time.monotonic() - began
+        short = short + 1 if slept < READ_EVERY / 2 else 0
 
 
 if __name__ == "__main__":
