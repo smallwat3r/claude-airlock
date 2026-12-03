@@ -732,12 +732,37 @@ class TraceTest(LauncherTest):
         assert diff[0] == calls.NOT_COMPARED
         assert diff[1] == f"@@ -1,{2 * half} +1,{2 * half} @@"
         assert diff[2:] == [f"-{line}" for line in old] + [f"+{line}" for line in new]
-        # Nor does a step take longer for what a line holds
-        long = [f"{'a' * 3000}{at % 99}" for at in range(calls.DIFFED_LINES)]
+
+        # Nor does a step take longer for what a line holds: the steps of
+        # sides of long lines run out as soon as those of short ones alike
+        # in as many places. Timed against each other on the one machine,
+        # as CI's macOS runner is many times slower than another
+        def lines(width: int) -> str:
+            return "\n".join(
+                f"{'a' * width}{at % 99}" for at in range(calls.DIFFED_LINES)
+            )
+
+        def steps_run_out(width: int) -> float:
+            # Lines of their own on each side, as an Edit's are
+            old, new = lines(width).splitlines(), lines(width).splitlines()[::-1]
+            took = []
+            for _ in range(3):
+                sides = calls.Sides(old, new, trace_budget())
+                began = time.monotonic()
+                with pytest.raises(calls.TooAlike):
+                    sides.get_matching_blocks()
+                took.append(time.monotonic() - began)
+            return min(took)
+
+        assert steps_run_out(3000) < 3 * steps_run_out(0)
+        # And all of their diff, which reads the 15 MB of each side, within
+        # a bound that only work growing faster than that would reach: it
+        # takes a quarter of a second on a laptop, 6 s on that runner
+        long = lines(3000).splitlines()
         edit = {"old_string": "\n".join(long), "new_string": "\n".join(long[::-1])}
         began = time.monotonic()
         assert calls.edit_diff(edit, trace_budget())[0] == calls.NOT_COMPARED
-        assert time.monotonic() - began < 2
+        assert time.monotonic() - began < 20
         # An edit of a thousand lines that is changed all over is compared
         file = [f"line {at}" for at in range(1200)]
         changed = [f"{line}!" if at % 3 == 0 else line for at, line in enumerate(file)]
