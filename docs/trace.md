@@ -49,7 +49,7 @@ where only the trace's own lines start.
 
 | Option | Shows |
 | --- | --- |
-| `list` | The project's sessions, the latest first by the launcher's clock: each by as much of its id as tells it apart, how long its transcript is, and its title, Claude's latest or else the start of the first prompt. `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
+| `list` | The project's sessions, the latest first by the launcher's clock: each by as much of its id as tells it apart, how long its transcript is, and its title, Claude's latest or else the start of the first prompt that is not one of Claude Code's commands (`/effort high`), the first command where there is no other. `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
 | `all` | Every session of the project, in the order the launcher first took each in, each with its header. With `--json`, all of them in one stream, see [As JSON](#as-json) |
 | `stats` | The project's sessions summed up, see [Stats](#stats) |
 | `3fa9` | The session whose id starts so, instead of the latest. A name that is the whole name of one transcript and the start of another names neither, and both are said. A whole session id names its session alone |

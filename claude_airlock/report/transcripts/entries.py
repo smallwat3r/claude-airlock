@@ -35,6 +35,7 @@ from ...projects import listed_transcripts, projects_dir_of, transcript_dirs
 from ...recording.transcripts.compared import Compared, compare, left_uncompared
 from ...recording.transcripts.copies import copy_path, copy_rank, length, put_aside
 from ...settings import Host
+from ..brief import between
 
 # The times an entry can say it was written at, as seconds since the
 # epoch: any other is not one a session ran at, and not one every
@@ -90,6 +91,13 @@ NOT_ALL_HELD = "(the rest of the transcript was not read, it holds too much to k
 NOT_ALL_TAKEN = "(the rest of the transcript was not read, the reading is {})"
 # Of a session id, as much as names it in a line
 SHORT_ID = 8
+# Of the title of a session, as much as is shown
+TITLE_WIDTH = 70
+# How Claude Code records a command the user gave it (/model sonnet): its
+# name and its arguments in tags. Each is found by where it starts and
+# where it then ends, see between
+_COMMAND_NAME = ("<command-name>", "</command-name>")
+_COMMAND_ARGS = ("<command-args>", "</command-args>")
 # A session id as Claude Code makes them, which names its session alone
 _WHOLE_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # Of the directories of transcripts that could not be listed, as many as
@@ -769,14 +777,44 @@ def prompts(entries: list[dict]) -> list[str]:
     ]
 
 
+def typed_command(text: str) -> str | None:
+    """A prompt that is a command of Claude Code's as the user typed it
+    (/model opus), none for any other: a command is recorded as its name
+    and its arguments in tags."""
+    if not text.lstrip().startswith("<command-"):
+        return None
+    name = between(text, *_COMMAND_NAME)
+    if name is None:
+        return None
+    args = between(text, *_COMMAND_ARGS) or ""
+    return f"{name.strip()} {args.strip()}".strip()
+
+
+def as_typed(text: str) -> str:
+    """A prompt as the user typed it: a command of Claude Code's as its
+    name and arguments (see typed_command), anything else as it is."""
+    command = typed_command(text)
+    return text if command is None else command
+
+
+def first_prompt(entries: list[dict]) -> str | None:
+    """The first prompt the user gave that is no command of Claude
+    Code's, else the first command as typed, none for no prompt: a
+    command sets the session up (/effort high, /clear) and says nothing
+    of what it is about."""
+    asked = prompts(entries)
+    told = next((text for text in asked if typed_command(text) is None), None)
+    return as_typed(asked[0]) if told is None and asked else told
+
+
 def title(entries: list[dict]) -> str:
     """Claude's own title for the session, else the start of its first
-    prompt."""
+    prompt, see first_prompt."""
     titles = [e.get("aiTitle") for e in entries if e.get("type") == "ai-title"]
-    asked = prompts(entries)
-    text = titles[-1] if titles else asked[0] if asked else "(no prompt)"
+    first = first_prompt(entries)
+    text = titles[-1] if titles else "(no prompt)" if first is None else first
     lines = clean(text).strip().splitlines() or [""]
-    return lines[0][:70]
+    return lines[0][:TITLE_WIDTH]
 
 
 def step_of(entry: dict) -> str | None:

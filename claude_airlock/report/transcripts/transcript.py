@@ -23,7 +23,7 @@ from ...budget import Budget
 from ...events import Event, Kind, Stage, Who, Wrong, clean, flat
 from ...files import Unreadable
 from ...recording.procwatch import Secrets
-from ..brief import TALK_LINES, amount, between, clip, shortened
+from ..brief import TALK_LINES, amount, clip, shortened
 from ..shown import size
 from .calls import (
     SERVER_CALLS,
@@ -36,6 +36,7 @@ from .calls import (
 from .entries import (
     INPUT_TOKENS,
     KEPT_WIDTH,
+    as_typed,
     calls_issued,
     claude_of,
     content_blocks,
@@ -123,11 +124,8 @@ REUSED_ID = "THE ID OF A CALL BEFORE IT, whose result it is not told with"
 # when they are counted, and how much of the name of one
 UNTOLD_KINDS = 8
 KIND_WIDTH = 40
-# How Claude Code records a command the user gave it (/model sonnet): its
-# name and its arguments in tags, and what the command said in others
-# Each is found by where it starts and where it then ends, see between
-_COMMAND_NAME = ("<command-name>", "</command-name>")
-_COMMAND_ARGS = ("<command-args>", "</command-args>")
+# How Claude Code records what a command the user gave it said (see
+# as_typed for the command), in tags of their own
 _COMMAND_SAID = re.compile(r"<local-command-(stdout|stderr)>")
 # A step that reads less than one in so many of what the step before read
 # from the cache has missed it
@@ -332,18 +330,6 @@ def command_said(content: str) -> list[str]:
         parts.append(content[opening.end() : end])
         at = end + len(closing)
     return parts
-
-
-def as_typed(text: str) -> str:
-    """A prompt as the user typed it: a command of Claude Code's is
-    recorded as its name and arguments in tags, anything else as it is."""
-    if not text.lstrip().startswith("<command-"):
-        return text
-    name = between(text, *_COMMAND_NAME)
-    if name is None:
-        return text
-    args = between(text, *_COMMAND_ARGS) or ""
-    return f"{name.strip()} {args.strip()}".strip()
 
 
 def _command_event(when: float, entry: dict, verbose: bool) -> Event | None:

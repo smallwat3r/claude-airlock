@@ -1522,13 +1522,13 @@ class TraceTest(LauncherTest):
     def test_tags_without_their_end_take_no_time(self):
         started = time.monotonic()
         unended = "<command-name>" * 200_000
-        assert transcript.as_typed(unended) == unended
+        assert entries_module.as_typed(unended) == unended
         said = "<local-command-stdout>" * 200_000 + "<local-command-stderr>e"
         said += "</local-command-stderr>"
         assert transcript.command_said(said) == ["e"]
         assert time.monotonic() - started < 5
         typed = "<command-name>/model</command-name><command-args>opus</command-args>"
-        assert transcript.as_typed(typed) == "/model opus"
+        assert entries_module.as_typed(typed) == "/model opus"
         both = "<local-command-stdout>a</local-command-stdout>"
         both += "<local-command-stderr>b</local-command-stderr>"
         assert transcript.command_said(both) == ["a", "b"]
@@ -2049,7 +2049,7 @@ class CommandTest:
 
     def test_a_prompt_that_only_mentions_the_tags_is_left_as_it_is(self):
         text = "what does <command-name>/x</command-name> mean"
-        assert transcript.as_typed(text) == text
+        assert entries_module.as_typed(text) == text
 
 
 class ArgumentsTest:
