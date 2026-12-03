@@ -380,10 +380,17 @@ def protect_args(
     return held + [bind(path, path, Origin.INSIDE, "ro,z") for path in points.protected]
 
 
-def extra_dir_args(dirs: list[ExtraDir]) -> list[RunArg]:
+def extra_dir_args(dirs: list[ExtraDir], hidden: Hidden) -> list[RunArg]:
+    """The directories mounted next to the project, each at its path, and
+    what the session is told of them. But for the mount of one that is
+    hidden whole (see Hidden.hides), closed to the launcher at its own
+    root, as a session it is given can make it: what covers it is mounted
+    in its place, one mount at a place, and it holds nothing for the
+    session, which the launch says (see hidden_files of hidden.py)."""
     args: list[RunArg] = [
         bind(extra.path, extra.path, Origin.GIVEN, "ro,z" if extra.read_only else "z")
         for extra in dirs
+        if not hidden.hides(extra.path)
     ]
     if dirs:
         # The mounted extra directories, said in docker/CLAUDE-airlock.md

@@ -255,6 +255,51 @@ class ExtraDirsTest(LauncherTest):
         assert f"--volume=/dev/null:{closed / '.env'}:ro" in result.flags
         assert "cannot be looked into" not in result.stderr
 
+    @closed_to_its_owner
+    def test_a_given_directory_closed_at_its_root_is_covered_alone(self):
+        # A session owns the root of what it is given, and can close it.
+        # Mounted, and covered at the same place, docker would refuse every
+        # launch it is given to ("Duplicate mount point")
+        shared = self.home / "shared"
+        (shared / "notes").mkdir(parents=True)
+        shared.chmod(0)
+        self.cleanup.callback(shared.chmod, 0o755)
+        empty = self.state / "history" / "empty"
+        for given in ("--add-dir", "--add-dir-ro"):
+            result = self.launch_anew(given, str(shared))
+            assert result.status == 0, result.stderr
+            onto = [flag for flag in result.flags if f":{shared}:" in flag]
+            assert onto == [f"--volume={empty}:{shared}:ro,z"], given
+            assert f"  {shared}\n" in result.stderr
+            assert f"--add-dir={shared}" in result.command
+
+    @closed_to_its_owner
+    def test_the_project_closed_at_its_root_ends_the_launch(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # Covered whole, the session would have nothing of it: said with
+        # the chmod, and nothing said of it holding nothing for the session
+        shared = self.home / "shared"
+        shared.mkdir()
+        roots = [str(self.project), str(shared)]
+        self.project.chmod(0)
+        self.cleanup.callback(self.project.chmod, 0o755)
+        said = (
+            f"cannot look into {self.project} for files of secrets to hide, a"
+            " session may have made it so: make it yours to use again (chmod"
+            f" u+rwx {self.project}) for a session to start"
+        )
+        with pytest.raises(Fatal) as refused:
+            hidden_files(planned_settings(), roots, needed=[str(self.project)])
+        assert str(refused.value) == said
+        assert "hold nothing" not in capsys.readouterr().err
+        # A directory given next to it is covered as before
+        self.project.chmod(0o755)
+        shared.chmod(0)
+        self.cleanup.callback(shared.chmod, 0o755)
+        found = hidden_files(planned_settings(), roots, needed=[str(self.project)])
+        assert found.covered == [str(shared)]
+
     def test_a_closed_directory_of_another_user_is_left_as_it_is(self):
         # Neither the launcher nor a session can open it, or change that
         closed = self.project / "data"

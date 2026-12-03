@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shlex
 import stat
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -156,6 +157,18 @@ def _closed_since(directory: str, now: str) -> Fatal:
         f"cannot tell what to hide in {flat(directory)}: it was closed to the"
         f" launcher, and {now} now, a session that runs meanwhile may have made"
         " it so. Launch again once it is as it was"
+    )
+
+
+def _closed_needed(root: str) -> Fatal:
+    """What is said of a mounted directory a session cannot go without,
+    the project, that cannot be looked into from its own root: hidden
+    whole, the session would have nothing of it, and mounted as it is,
+    nothing in it would be hidden."""
+    return Fatal(
+        f"cannot look into {flat(root)} for files of secrets to hide, a session"
+        " may have made it so: make it yours to use again (chmod u+rwx"
+        f" {shlex.quote(flat(root))}) for a session to start"
     )
 
 
@@ -312,11 +325,14 @@ class _Found:
     them so (again, see hide_again), and the directories that cannot be
     looked into, each with the mounted directory it was found in. With
     how many were hidden before the search (before), which count with
-    them towards MOST_HIDDEN, and where the files hidden through a link
-    are kept (record), see remembered.py."""
+    them towards MOST_HIDDEN, where the files hidden through a link are
+    kept (record), see remembered.py, and the mounted directories a
+    session cannot go without (needed), which are never hidden whole,
+    see hidden."""
 
     before: int = 0
     record: str = RECORD
+    needed: Collection[str] = ()
     files: dict[str, None] = field(default_factory=dict)
     linked: dict[str, str] = field(default_factory=dict)
     again: dict[str, None] = field(default_factory=dict)
@@ -391,12 +407,17 @@ class _Found:
         """What is hidden of it: the files, and the directories that
         cannot be looked into that a session could open, which are
         hidden whole, and said, see to_cover. Not the files in those, nor
-        a directory in another, one mount at a place, see Hidden.hides."""
+        a directory in another, one mount at a place, see Hidden.hides.
+        Fatal for one that is a directory a session cannot go without,
+        see _closed_needed."""
         covering: dict[str, str] = {}
         for directory, root in self.closed.items():
             cover = to_cover(directory, root)
-            if cover is not None:
-                covering.setdefault(cover, directory)
+            if cover is None:
+                continue
+            if cover in self.needed:
+                raise _closed_needed(cover)
+            covering.setdefault(cover, directory)
         covered = [
             each
             for each in covering
@@ -466,6 +487,7 @@ def hidden_files(
     roots: Sequence[str],
     linked_before: Sequence[str] = (),
     record: str = RECORD,
+    needed: Collection[str] = (),
 ) -> Hidden:
     """What to shadow in the directories a session is given (roots, see
     mounted_dirs of extra_dirs.py): .env files (and direnv's .envrc, which
@@ -489,9 +511,12 @@ def hidden_files(
     can take the right to list one away, for the file in it to go
     unhidden at the next launch, and give it back then. One a session
     could open is hidden whole instead, and said, or the directory above
-    it that a session closed since, see to_cover. One that cannot be
-    looked into for another reason ends the launch, a path deeper than
-    the system takes for one, see _not_looked_into.
+    it that a session closed since, see to_cover: one of the roots too,
+    whose own mount is then left out, see extra_dir_args of
+    extra_dirs.py. But for one of the roots a session cannot go without
+    (needed, the project), which ends the launch, see _closed_needed.
+    One that cannot be looked into for another reason ends the launch,
+    a path deeper than the system takes for one, see _not_looked_into.
 
     Fatal past MOST_HIDDEN of them, files and directories together: they
     could not all be hidden, and a session started with them in reach
@@ -499,7 +524,7 @@ def hidden_files(
     patterns = SHADOWED_NAMES + settings.shadow
     # By path, in the order found: a directory mounted next to the project
     # can be inside it, and docker refuses to mount twice at one place
-    found = _Found(record=record)
+    found = _Found(record=record, needed=needed)
     for root in roots:
         found.search(root, roots, patterns)
     found.hide_again(linked_before, roots)

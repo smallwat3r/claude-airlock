@@ -202,9 +202,11 @@ which one can still be moved.
     next launch would not hide it.
   - A directory the launcher cannot look into for such files, and that a
     session could open, is hidden whole: it is empty and read-only in the
-    session, and the launch names it. `chmod u+rx` gives it back. Only
-    another user's directory, which neither you nor a session can open,
-    is left as it is.
+    session, and the launch names it. `chmod u+rx` gives it back. A
+    directory mounted next to the project is too, when that is so at its
+    own root, the project itself ends the launch, naming the `chmod u+rwx`
+    that gives it back. Only another user's directory, which neither you
+    nor a session can open, is left as it is.
 - **The history of other projects.** Their transcripts are covered by
   empty directories, not those of the project's git worktrees, which are
   its own. Read-only, a cover is no place for a transcript: a session

@@ -410,7 +410,11 @@ def _hidden(plan: Plan, remembered: Remembered) -> Hidden:
     roots = mounted_dirs(plan.dirs, host)
     linked_before = hidden_in(remembered.hidden_through_links, roots)
     hidden = hidden_files(
-        plan.settings, roots, linked_before, host.state.remembered.path
+        plan.settings,
+        roots,
+        linked_before,
+        host.state.remembered.path,
+        needed=(host.project_dir,),
     )
     remember(host, hidden_through_links=hidden.linked, searched=roots)
     return hidden
@@ -464,7 +468,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         *session_args(plan.action, os.environ),
         *protect_config_args(settings, host, from_host),
         *history_args(settings, host, from_host),
-        *extra_dir_args(dirs),
+        *extra_dir_args(dirs, hidden),
         *protect_args(protected, host, dirs, hidden),
         *protect_env_args(protected),
         *network_args(settings, name, capture, plan.is_chat),
