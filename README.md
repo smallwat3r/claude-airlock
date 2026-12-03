@@ -105,6 +105,7 @@ claude-airlock --add-dir ~/code/api  # mount a second project read-write
 claude-airlock --add-dir-ro ~/code/lib   # mount reference code read-only
 claude-airlock --worktree feature-x  # second session on its own git worktree
 claude-airlock --shell               # bash in the same sandbox, to look around
+claude-airlock --unlisted -p "commit this"    # kept off /resume, see below
 
 # The image, see "The image"
 claude-airlock --rebuild             # clean image rebuild, then exit
@@ -330,6 +331,17 @@ With the native UI, the statusline of your `~/.claude/settings.json`
 works as it does on the host, its script is mounted read-only. Line mode
 does not run it and shows its own status. See
 [docs/sandbox.md](docs/sandbox.md#statusline).
+
+`--unlisted` is for a session nobody goes on with, such as an editor
+command that commits. Line mode's `/resume` does not list it, and
+`--continue` goes on with the latest session that is not unlisted (the
+launcher gives claude `--resume` with its id). Everything else is kept as
+for any session: its transcript, the launcher's copy and records, and
+`--trace` shows it. `/resume ID` still resumes it, and Claude Code's own
+picker in its native UI still lists it. It starts a new session, with
+`--line-mode` or `-p` too, whose id the launcher chooses and notes: not
+with an option that says which session to run (`--resume`, `--continue`,
+`--session-id`).
 
 ## Editor integration
 

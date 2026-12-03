@@ -1536,6 +1536,7 @@ log:
 | `net-sessions.jsonl` | A line per recorded session, of every project | The latest 1000 |
 | `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
 | `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
+| `records/PROJECT/unlisted-sessions.jsonl` | The id of each session started with `--unlisted`, which `/resume` and `--continue` pass over | The latest 2000 |
 | `records/PROJECT/claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
 | `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | For 14 days, 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
 | `records/PROJECT/api-calls.jsonl` | A line per request to the model | The latest 5000 |

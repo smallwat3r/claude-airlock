@@ -55,6 +55,31 @@ def has_a_conversation(args: list[str]) -> bool:
     return not is_a_command(args)
 
 
+# What has claude go on with the latest session of the project
+CONTINUE_OPTIONS = ("--continue", "-c")
+# What says which session claude runs: an earlier one, or one of this id
+SESSION_OPTIONS = (
+    *CONTINUE_OPTIONS,
+    *("--resume", "-r", "--fork-session", "--session-id", "--from-pr"),
+)
+
+
+def says_session(args: list[str]) -> bool:
+    """Whether the arguments say which session claude runs, see
+    SESSION_OPTIONS."""
+    return any(_option_of(arg) in SESSION_OPTIONS for arg in args)
+
+
+def makes_a_session(args: list[str]) -> bool:
+    """Whether claude, run with these arguments, starts a session and
+    keeps its transcript: one with a conversation, or one in print mode.
+    Not one of its commands (claude mcp list), nor --version."""
+    versions = ("-v", "--version")
+    return not is_a_command(args) and not any(
+        _option_of(arg) in versions for arg in args
+    )
+
+
 def resumed_args(args: list[str], session: str) -> list[str]:
     """The arguments of claude for a session that is resumed, in place of
     what they said about which session to run."""
@@ -62,7 +87,7 @@ def resumed_args(args: list[str], session: str) -> list[str]:
     rest = iter(args)
     for arg in rest:
         option = _option_of(arg)
-        if option in ("--continue", "-c", "--fork-session"):
+        if option in (*CONTINUE_OPTIONS, "--fork-session"):
             continue
         if option in ("--resume", "-r", "--session-id"):
             if "=" not in arg:

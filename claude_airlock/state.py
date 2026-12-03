@@ -127,6 +127,9 @@ CHANGES = Kept(1000)
 #   How each session's sandbox was started, and when it ended, see
 #   started.py
 STARTS = Kept(2000)
+#   The sessions started with --unlisted, which /resume does not offer,
+#   see unlisted.py
+UNLISTED_SESSIONS = Kept(2000)
 #   The requests to the model, see api_calls.py
 CALLS = Kept(5000)
 #   The sessions with something recorded besides their transcript, of
@@ -498,6 +501,11 @@ class State:
     def starts(self) -> Lines:
         # How each session's sandbox was started, see started.py
         return self._of_project("session-starts.jsonl", STARTS)
+
+    @property
+    def unlisted_sessions(self) -> Lines:
+        # The sessions started with --unlisted, see unlisted.py
+        return self._of_project("unlisted-sessions.jsonl", UNLISTED_SESSIONS)
 
     @property
     def calls(self) -> Lines:

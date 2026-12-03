@@ -2614,7 +2614,7 @@ class FailedLaunchTest:
             raise error
 
         check = unittest.mock.Mock()
-        plan = unittest.mock.Mock(dirs=[])
+        plan = unittest.mock.Mock(dirs=[], unlisted_id="")
         with (
             unittest.mock.patch.multiple(
                 cli,
@@ -2749,7 +2749,7 @@ class CtrlCAtTheEndTest:
                 tamper.PendingCheck, "begin", return_value=check
             ),
         ):
-            plan = unittest.mock.Mock(dirs=[])
+            plan = unittest.mock.Mock(dirs=[], unlisted_id="")
             status = cli.named_session(
                 plan, "claude-proj", ending, unittest.mock.Mock(), Reach.OPEN
             )

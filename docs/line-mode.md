@@ -286,7 +286,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/help` | Lists what can be typed |
 | `/model`, `/context`, `/usage`, `/compact`, `/clear`, your own commands and skills | Claude Code's commands that answer in text, as typed |
 | `/mode`, `/mode plan` | Shows the permission mode, or changes it (`default`, `acceptEdits`, `plan`) |
-| `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15 others, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)). The list shows each with the git branch it was last on, its title as `--trace list` has it, and under that its latest prompt where that is not its first |
+| `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15 others, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)). The list shows each with the git branch it was last on, its title as `--trace list` has it, and under that its latest prompt where that is not its first. It leaves out the sessions started with `--unlisted`, which their id still resumes, see [Usage](../README.md#usage) |
 | `/mcp` | The MCP servers of the session |
 | `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you let through or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes one answer back, see below |
 | `/status`, `/statusline` | The status in full, see [The status](#the-status) |

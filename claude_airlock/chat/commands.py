@@ -23,6 +23,7 @@ from ..errors import Fatal
 from ..events import flat, labelled
 from ..report.session_list import SessionRow, session_rows
 from ..report.transcripts.entries import name_clash, session_files, sessions_named
+from ..report.unlisted import without_unlisted
 from ..settings import Host, variable
 from .page import Page
 from .said import Session, is_number, is_session_id
@@ -138,11 +139,13 @@ class Resume:
 
     def _picked(self, files: list) -> str:
         """Ask which of the project's latest sessions, by a number: not
-        this one, once claude said which it is. Its id, empty for none. A
-        question claude puts meanwhile, a subagent of its can when no turn
-        runs, takes the place of this one until it is answered: a line for
-        it is no number, nor one for this."""
-        others = [path for path in files if path.stem != self._session.id]
+        this one, once claude said which it is, nor an unlisted one (see
+        unlisted.py), which can still be resumed by its id. Its id, empty
+        for none. A question claude puts meanwhile, a subagent of its can
+        when no turn runs, takes the place of this one until it is
+        answered: a line for it is no number, nor one for this."""
+        offered = without_unlisted(self._host, files)
+        others = [path for path in offered if path.stem != self._session.id]
         if not others:
             self._page.note("chat", "no other session of this project to resume")
             return ""

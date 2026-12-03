@@ -41,9 +41,15 @@ from .recording.transcripts.copier import transcripts_copied
 from .report.digest import digest_budget, report_session
 from .report.follow import follow
 from .report.trace import trace
+from .report.unlisted import continued_args, new_session_id, note_unlisted
 from .sandbox.check.build_files import reaches_launcher
 from .sandbox.check.tamper import PendingCheck
-from .sandbox.claude_args import has_a_conversation, resumed_args
+from .sandbox.claude_args import (
+    has_a_conversation,
+    makes_a_session,
+    resumed_args,
+    says_session,
+)
 from .sandbox.ending import Ending, ending_passed_on, interrupts_held
 from .sandbox.image import (
     PLUGIN_DIR,
@@ -126,12 +132,14 @@ from .tmux import (
 
 class ParsedArgs(NamedTuple):
     """The command line taken apart: what to do, the arguments left for
-    claude, and the directories asked for with --add-dir and --add-dir-ro,
-    each with whether it is read-only."""
+    claude, the directories asked for with --add-dir and --add-dir-ro,
+    each with whether it is read-only, and whether /resume is not to
+    offer the session (--unlisted)."""
 
     action: Action
     claude_args: list[str]
     added: list[tuple[str, bool]]
+    unlisted: bool
 
 
 # The launcher's own options that say what to do
@@ -141,6 +149,8 @@ ACTIONS = {action.option: action for action in Action if action is not Action.RU
 # What ends the launcher's own options: all that follows is claude's, or
 # bash's after --shell
 OPTIONS_END = "--"
+# What keeps a session off /resume and --continue, see unlisted.py
+UNLISTED = "--unlisted"
 
 
 def _parse_args(argv: list[str]) -> ParsedArgs:
@@ -150,11 +160,13 @@ def _parse_args(argv: list[str]) -> ParsedArgs:
     time: a second one is refused, not left to be the one that counts
     without a word. But after --shell, where what reads as one is for
     bash or the script it runs: only the directories to mount are the
-    launcher's there."""
+    launcher's there. --unlisted is no thing to do but how a new session
+    of claude is run, with --line-mode or without, see _refuse_unlisted."""
     action = Action.RUN
     asked = ""
     claude_args: list[str] = []
     added: list[tuple[str, bool]] = []
+    unlisted = False
     args = iter(argv)
     for arg in args:
         option, has_value, value = arg.partition("=")
@@ -171,13 +183,32 @@ def _parse_args(argv: list[str]) -> ParsedArgs:
                     raise Fatal(f"{option} requires a path")
                 value = following
             added.append((value, option == "--add-dir-ro"))
+        elif arg == UNLISTED and action is not Action.SHELL:
+            unlisted = True
         else:
             claude_args.append(arg)
-    return ParsedArgs(action, claude_args, added)
+    if unlisted and action is not Action.HELP:
+        _refuse_unlisted(action, asked, claude_args)
+    return ParsedArgs(action, claude_args, added, unlisted)
+
+
+def _refuse_unlisted(action: Action, asked: str, claude_args: list[str]) -> None:
+    """Fatal for --unlisted where no new session of claude is started:
+    with another thing to do (asked), with one of claude's commands, or
+    with an option that says which session to run. The id claude is given
+    is that of a new one, see Plan.unlisted_id."""
+    if action not in (Action.RUN, Action.LINE_MODE):
+        raise Fatal(f"{UNLISTED} is for a session of claude, not with {asked}")
+    if says_session(claude_args) or not makes_a_session(claude_args):
+        raise Fatal(
+            f"{UNLISTED} starts a new session of claude, not with one of its"
+            " commands nor with an option that says which session to run"
+            " (--resume, --continue, --session-id)"
+        )
 
 
 def _main(argv: list[str], usage: str = "") -> int:
-    action, claude_args, added = _parse_args(argv)
+    action, claude_args, added, unlisted = _parse_args(argv)
     if action is Action.HELP:
         # Ahead of the settings: a config file that is refused is one of
         # the things the text is asked about. Its first line names the
@@ -205,6 +236,9 @@ def _main(argv: list[str], usage: str = "") -> int:
     if done is not None:
         return done
 
+    if action in (Action.RUN, Action.LINE_MODE):
+        # --continue goes on with the latest session that is not unlisted
+        claude_args = continued_args(host, claude_args)
     if action is Action.RUN and settings.line_mode and has_a_conversation(claude_args):
         # Line mode, Claude Code without its native UI, see chat/
         action = Action.LINE_MODE
@@ -238,7 +272,11 @@ def _main(argv: list[str], usage: str = "") -> int:
     own.again(Written.of(written, written_before))
     # A link this session leaves in them is its doing at later launches
     remember(host, written=[*written, *(each.path for each in claude)])
-    plan = Plan(settings, host, image, action, dirs, protected, claude_args)
+    # The id claude is given for a session that is unlisted
+    named = new_session_id() if unlisted else ""
+    plan = Plan(
+        settings, host, image, action, dirs, protected, claude_args, unlisted_id=named
+    )
     # In a tmux of its own, with CLAUDE_AIRLOCK_TMUX: once the programs
     # of the host it runs are known to be none a session can write, tmux
     # among them
@@ -278,6 +316,9 @@ class Plan:
     dirs: list[ExtraDir]
     protected: list[str]
     claude_args: list[str]
+    # The id claude is to give the session, when it is one /resume does
+    # not offer (--unlisted), see unlisted.py
+    unlisted_id: str = ""
     # Where a chat leaves what is to be done after it, see _chats
     handover: Handover | None = None
 
@@ -295,14 +336,15 @@ def _chats(plan: Plan) -> int:
     """A chat, and after it one with each session its user asked to go on
     with (/resume). Each is a session of its own from start to finish:
     the one before is over, recorded and checked before the next starts,
-    in a container of its own."""
+    in a container of its own. One gone on with is listed, whatever this
+    one was: it keeps its own id, which claude is not given another for."""
     while True:
         handover = Handover()
         status = session(dataclasses.replace(plan, handover=handover))
         if not handover.session:
             return status
         resumed = resumed_args(plan.claude_args, handover.session)
-        plan = dataclasses.replace(plan, claude_args=resumed)
+        plan = dataclasses.replace(plan, claude_args=resumed, unlisted_id="")
 
 
 def session(plan: Plan) -> int:
@@ -465,7 +507,9 @@ def _command_args(plan: Plan) -> list[str]:
     spoken = list(CHAT_ARGS) if plan.is_chat else []
     unasked = permission_args(plan.settings, plan.claude_args)
     chosen = model_args(plan.settings, plan.claude_args)
-    return plugin + add_dirs + spoken + unasked + chosen + plan.claude_args
+    # The id of an unlisted session, by which /resume knows it
+    named = [f"--session-id={plan.unlisted_id}"] if plan.unlisted_id else []
+    return plugin + add_dirs + spoken + unasked + chosen + named + plan.claude_args
 
 
 def collect_all_left_behind(host: Host) -> None:
@@ -617,6 +661,8 @@ def named_session(
             " named when this one ends"
         )
     collect_all_left_behind(host)
+    if plan.unlisted_id:
+        note_unlisted(host, plan.unlisted_id)
     # Kept on disk from here: nothing that Ctrl-C can end comes between
     # this and interrupts_held, a check left for a session that never ran
     # would be reported as one that ended without it
