@@ -357,8 +357,11 @@ def _session_at(tmux: str, socket_path: str) -> Held | None:
     does not answer or has no session of the socket's name."""
     name = os.path.basename(socket_path)
     try:
+        # As UTF-8 whatever the locale says: tmux writes what is not
+        # printable ASCII as _ to a client it does not take for UTF-8, the
+        # tabs between the fields among it
         listed = subprocess.run(
-            [tmux, "-S", socket_path, "-f", NO_CONFIG, "list-sessions"]
+            [tmux, "-u", "-S", socket_path, "-f", NO_CONFIG, "list-sessions"]
             + ["-F", SAID_OF_A_SESSION],
             capture_output=True,
             text=True,
