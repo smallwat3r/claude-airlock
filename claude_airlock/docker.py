@@ -19,7 +19,7 @@ from typing import IO, Any
 
 from .errors import Fatal
 from .events import flat
-from .files import json_object
+from .files import GONE, json_object
 from .notice import warn
 from .paths import project_slug
 from .programs import DOCKER, program
@@ -639,16 +639,15 @@ def not_there_said(path: str) -> str:
 
 
 def not_there(path: str) -> bool:
-    """Whether a path is not there to be mounted: none of that name, or a
-    link that leads to none, which docker would make where it leads. Not
-    one that cannot be looked into to tell: docker, which can, says what
-    it makes of it."""
+    """Whether a path is not there to be mounted: none of that name, nor
+    one under a file taken for a directory (GONE of files.py), or a link
+    that leads to either, which docker would make where it leads. Not one
+    that cannot be looked into to tell: docker, which can, says what it
+    makes of it."""
     try:
         os.stat(path)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
+    except OSError as problem:
+        return problem.errno in GONE
     return False
 
 

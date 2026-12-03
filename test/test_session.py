@@ -27,6 +27,7 @@ from claude_airlock.recording import sidecar
 from claude_airlock.recording.net import capture
 from claude_airlock.sandbox import session
 from claude_airlock.sandbox.ending import Ending
+from claude_airlock.sandbox.mounts import home
 from claude_airlock.sandbox.net import egress_proxy, shared_proxy, socket_proxy
 
 
@@ -1062,6 +1063,73 @@ class HomeTest(LauncherTest):
             result.stderr
         )
         assert "Traceback" not in result.stderr
+
+    def test_what_a_session_took_from_dotfiles_claudes_config_leads_to_has_a_stand_in(
+        self, subtests: pytest.Subtests
+    ):
+        # Parts of ~/.claude kept as links into dotfiles, which a session
+        # was given, and so are remembered as what one writes: it removed
+        # what they lead to, or put a file in the way. Each is kept back
+        # with a stand-in, and the later launches go ahead
+        claude = self.home / ".claude"
+        empty = self.state / "history" / "empty"
+        stand_ins = self.state / "history" / "stand-ins"
+        for name, cover in (("CLAUDE.md", stand_ins / "CLAUDE.md"), ("skills", empty)):
+            with subtests.test(name=name):
+                dotfiles = self.home / f"dotfiles-{name}"
+                dotfiles.mkdir()
+                kept = claude / name
+                shutil.rmtree(kept) if kept.is_dir() else kept.unlink(missing_ok=True)
+                if name == "skills":
+                    (dotfiles / name).mkdir()
+                else:
+                    (dotfiles / name).write_text("# Rules\n")
+                os.symlink(dotfiles / name, kept)
+                given = self.launch("--add-dir", str(dotfiles))
+                assert given.status == 0, given.stderr
+                for gone in ("removed", "a file in the way"):
+                    if dotfiles.is_dir():
+                        shutil.rmtree(dotfiles)
+                    if gone == "a file in the way":
+                        dotfiles.write_text("")
+                    (self.work / "log").unlink(missing_ok=True)
+                    result = self.launch()
+                    assert result.status == 0, (gone, result.stderr)
+                    said = f"{kept} is not mounted, the session has an empty one"
+                    assert f"{said}: it is a link to what does not exist" in (
+                        result.stderr
+                    )
+                    assert f"--volume={cover}:{self.CLAUDE}/{name}:ro,z" in (
+                        result.flags
+                    )
+                    # Where a session writes it, it ends the launch, said
+                    (self.work / "log").unlink(missing_ok=True)
+                    result = self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1")
+                    assert result.status == 1
+                    assert f"refusing to mount {claude}" in result.stderr
+                    assert "it is a link to what does not exist" in result.stderr
+                    assert "Traceback" not in result.stderr
+                # As it was, for the next part's launches
+                dotfiles.unlink()
+                kept.unlink()
+                if name == "skills":
+                    kept.mkdir()
+                else:
+                    kept.write_text("# Rules\n")
+
+    def test_a_link_in_the_base_where_a_directory_of_claude_goes_ends_the_launch(
+        self,
+    ):
+        # The base is every sandboxed session's to write: what is mounted
+        # there over a link lands where it leads, and nothing asks of it
+        # what withheld asks of the host's ~/.claude
+        base = self.work / "base"
+        base.mkdir()
+        os.symlink(self.work / "nowhere", base / "skills")
+        with pytest.raises(errors.Fatal, match="is not a directory, where Claude Code"):
+            home._make_missing(str(base), ("skills",), ())
+        home._make_missing(str(base), ("skills",), (), asked=True)
+        assert (base / "skills").is_symlink()
 
 
 class SharedProxyTest(LauncherTest):

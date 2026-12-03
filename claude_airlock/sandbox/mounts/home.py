@@ -38,7 +38,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from ...docker import Origin, RunArg, Tmpfs, bind, env_arg
+from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, not_there
 from ...errors import Fatal
 from ...events import flat
 from ...files import json_object, private_dir, write_whole
@@ -154,20 +154,27 @@ def _seed_config(host: Host) -> None:
 
 
 def _make_missing(
-    directory: str, trees: tuple[str, ...], files: tuple[str, ...]
+    directory: str,
+    trees: tuple[str, ...],
+    files: tuple[str, ...],
+    *,
+    asked: bool = False,
 ) -> None:
     """Make the directories and the files of a directory that are not
     there, empty. A file that holds JSON says nothing as {}. Fatal for
     something else where a directory is to be: a session or the user put
-    it there, and nothing could be mounted over it. Not for a link whose
-    way cannot be told, which withheld keeps back and says why, see
-    HostMounts.claude_part."""
+    it there, and nothing could be mounted over it. Where what is mounted
+    of the directory is asked of withheld (asked, the host's ~/.claude),
+    not for a link whose way cannot be told, nor one to what is not
+    there: withheld keeps it back and says why, and a stand-in is mounted
+    in its place, see HostMounts.claude_part. Dotfiles a session was
+    given can have lost what it leads to."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
             os.makedirs(path, exist_ok=True)
         except (FileExistsError, NotADirectoryError):
-            if untold(path):
+            if asked and os.path.islink(path) and (untold(path) or not_there(path)):
                 continue
             raise Fatal(
                 f"{path} is not a directory, where Claude Code keeps its {name}:"
@@ -250,7 +257,8 @@ def prepare_home(host: Host) -> None:
         raise _unprepared(problem, base, "a session may have made it so: ") from None
     try:
         os.makedirs(host.claude_dir, exist_ok=True)
-        _make_missing(host.claude_dir, (*CONFIG_TREES, *WRITABLE_TREES), CONFIG_FILES)
+        trees = (*CONFIG_TREES, *WRITABLE_TREES)
+        _make_missing(host.claude_dir, trees, CONFIG_FILES, asked=True)
     except OSError as problem:
         raise _unprepared(problem, host.claude_dir) from None
 

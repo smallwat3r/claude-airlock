@@ -794,7 +794,14 @@ class HostMounts:
         the cover to go anywhere in the session, or remove it, for docker
         to make it as root. A file mounted read-only that has more than
         one name is said, see say_more_names: under another, a session
-        writes it."""
+        writes it. One that is not there is only asked of the rules, which
+        keep it back (see not_there): nothing is there to be found, and
+        that is no sign of a session that runs meanwhile, but most often
+        of one before it, which removed what a link leads to in what it
+        was given."""
+        if not_there(path):
+            refused = self.refused(path, but)
+            return refused or Refusal(Rule.NOT_THERE, not_there_said(path))
         try:
             seen = Seen.of(path, self.written)
         except Unresolved as unresolved:
