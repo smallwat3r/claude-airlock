@@ -90,6 +90,31 @@ jobs:
       - run: uv run --locked --no-default-groups python -c 'import readline, sys; sys.exit(readline.backend != "readline")'
       - run: make test
 
+  # What the tests leave unrun, for reading, never a check to pass: the job
+  # fails no run, whatever it finds or a test it runs does. The report is
+  # the summary of the run, least covered first, and the page of each file
+  # is in the coverage artifact.
+  coverage:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.15"
+      - run: make coverage
+      - if: ${{ !cancelled() && hashFiles('.coverage') != '' }}
+        run: uv run --locked --no-default-groups --group coverage coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() && hashFiles('htmlcov/index.html') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: htmlcov/
+
   build:
     runs-on: ${{ matrix.os }}
     # Base, tail and go build in a few minutes, from no cache

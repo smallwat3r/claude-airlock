@@ -11,7 +11,8 @@ requires-python = ">=3.13"
 [dependency-groups]
 test = ["pyte", "pytest", "pytest-timeout", "pytest-xdist"]
 lint = ["mypy", "ruff"]
-dev = [{ include-group = "test" }, { include-group = "lint" }]
+coverage = ["coverage"]
+dev = [{ include-group = "test" }, { include-group = "lint" }, { include-group = "coverage" }]
 
 [tool.uv]
 package = false
@@ -86,3 +87,27 @@ filterwarnings = [
 ]
 # What the smoke test runs is not a check of these
 norecursedirs = ["smoke"]
+
+# What make coverage measures, the launchers the checks start included:
+# they are given what coverage sets for them, see fake_docker_env of
+# test/harness.py. A report to read, not a figure to reach, so nothing
+# fails under any.
+[tool.coverage.run]
+source = ["claude_airlock", "bin", "docker"]
+branch = true
+patch = ["subprocess"]
+# Launchers a check ends with SIGTERM keep what they measured
+sigterm = true
+# The scripts the checks run in place of claude, tmux and the like
+# measure none of the source, and say nothing of it on a stderr a check
+# may read
+disable_warnings = ["no-data-collected", "module-not-measured"]
+
+[tool.coverage.report]
+# The least covered first, the fully covered left out
+sort = "cover"
+skip_covered = true
+skip_empty = true
+
+[tool.coverage.html]
+directory = "htmlcov"

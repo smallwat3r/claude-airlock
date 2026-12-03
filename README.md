@@ -423,6 +423,7 @@ claude-airlock --attach --list       # the sessions that run, attached to none
 ```
 make check          # ruff, shellcheck, mypy, the tests and the bare launcher, as CI runs them
 make test K=trace   # the tests with trace in their name, K="trace and not follow" too
+make coverage       # the tests measured, what they leave unrun least covered first, htmlcov/index.html
 make smoke          # the end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image
 ```
@@ -434,3 +435,9 @@ inside a sandbox, as the project's `.venv` is the host's. Run
 `make smoke` on the host after changing the launcher, the Dockerfile
 parts or the sidecar configuration. CI runs it too, on Linux, and builds
 the image for arm64 as well.
+
+`make coverage` counts the launchers the tests start as well, where most
+of the package runs. CI runs it in a job of its own that fails no run,
+the report in the run's summary and the pages of each file in its
+`coverage` artifact. No figure is required, it is there to see what the
+tests leave out.

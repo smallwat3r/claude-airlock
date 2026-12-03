@@ -16,6 +16,7 @@ RUFF ?= $(UV_RUN) ruff
 MYPY ?= $(UV_RUN) mypy
 # The tests need their own group alone, as CI installs it
 PYTEST ?= $(UV_RUN) --no-default-groups --group test pytest
+COVERAGE ?= $(UV_RUN) --no-default-groups --group test --group coverage coverage
 SHELLCHECK ?= shellcheck
 
 LAUNCHER := bin/claude-airlock
@@ -46,6 +47,19 @@ types: ## mypy
 .PHONY: test
 test: ## The unit tests, the Dockerfile of every feature among them, without Docker. One topic: make test K=trace
 	$(PYTEST) $(if $(K),-k '$(subst ','\'',$(K))')
+
+# The report is made whether the tests pass or not, and the target ends
+# with their status. What is measured and how it is reported is in
+# pyproject.toml, no figure is required of it.
+.PHONY: coverage
+coverage: ## The unit tests measured, the launchers they start included: what they leave unrun, least covered first, and htmlcov/index.html
+	$(COVERAGE) erase
+	$(COVERAGE) run -m pytest $(if $(K),-k '$(subst ','\'',$(K))'); \
+	status=$$?; \
+	$(COVERAGE) combine --quiet && \
+	$(COVERAGE) report && \
+	$(COVERAGE) html --quiet && \
+	exit $$status
 
 .PHONY: bare
 bare: ## The launcher on the standard library alone, as it runs for its users

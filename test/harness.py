@@ -50,6 +50,19 @@ LAUNCH = (sys.executable, "-I", "-X", f"pycache_prefix={COMPILED}", str(LAUNCHER
 # project has files to hide in one, which refuses its launch: the launches
 # go ahead there, as the user can have them (see folding.py)
 FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" else {}
+# Under make coverage, what has the Python of a launcher measure it too:
+# a check gives it an environment of its own, without the variable
+# coverage set for the processes it starts. Empty in any other run.
+MEASURED = {
+    name: os.environ[name]
+    for name in ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
+    if name in os.environ
+}
+# The fake docker is then started without site, which would start
+# coverage in it too: it measures none of the source, and a launch calls
+# it many times, each start of coverage costing several of Python's own.
+# It imports the standard library alone.
+FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 
 # Records its arguments, fails the "does it exist" queries so everything gets
 # created (but says the containers named in FAKE_RUNNING are up, and has the
@@ -58,7 +71,7 @@ FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" el
 # is the docker of FAKE_VERSION, answers docker info with FAKE_INFO (fails it
 # with FAKE_INFO_FAILS), and runs
 # FAKE_SESSION (a shell snippet) in place of the container
-FAKE_DOCKER = f"""#!{sys.executable}
+FAKE_DOCKER = f"""#!{FAKE_PYTHON}
 import fcntl, json, os, shutil, subprocess, sys, time
 args = sys.argv[1:]
 # The parts of a capture that are not the main one have a file of their
@@ -645,6 +658,7 @@ class LauncherTest:
 
     def fake_docker_env(self) -> dict[str, str]:
         return {
+            **MEASURED,
             "PATH": f"{self.work / 'bin'}{os.pathsep}{self._path}",
             "FAKE_LOG": str(self.work / "log"),
             "FAKE_OUT": str(self.work / "out"),
