@@ -66,7 +66,8 @@ FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 
 # Records its arguments, fails the "does it exist" queries so everything gets
 # created (but says the containers named in FAKE_RUNNING are up, and has the
-# networks of FAKE_NETWORKS, see networks_env), refuses to make a network
+# networks of FAKE_NETWORKS, see networks_env, and gives every container the
+# addresses of FAKE_IP and the id of FAKE_ID), refuses to make a network
 # with what FAKE_NETWORK_REFUSED says, keeps what a build was given, says it
 # is the docker of FAKE_VERSION, answers docker info with FAKE_INFO (fails it
 # with FAKE_INFO_FAILS), and runs
@@ -140,6 +141,10 @@ if args[:2] == ["network", "create"]:
         sys.exit(1)
 if args[1:2] == ["inspect"] and "IPAddress" in args[2] and "FAKE_IP" in os.environ:
     print(os.environ["FAKE_IP"])
+    sys.exit(0)
+# The id of a container, of every one asked about
+if args[:3] == ["container", "inspect", "--format={{{{.Id}}}}"] and "FAKE_ID" in os.environ:
+    print(os.environ["FAKE_ID"])
     sys.exit(0)
 up = os.environ.get("FAKE_RUNNING", "").split()
 if args[1:2] == ["inspect"] and "Running" in args[2]:

@@ -24,7 +24,7 @@ PATIENCE = 20.0
 
 proxy = sys.argv[1]
 asked = AskedHosts(detect_host(os.environ), "claude-smoke-asked-hosts")
-require(asked.open(ADDRESS), "the directory of the session was not made")
+require(asked.open(ADDRESS, ""), "the directory of the session was not made")
 helper = subprocess.Popen(
     ["docker", "exec", "--interactive", "--user=proxy", proxy]
     + ["bash", "/etc/squid/ask-helper"],

@@ -38,6 +38,8 @@ At = asked_hosts.Destination
 
 HELPER = ROOT / "docker" / "squid-ask-helper.sh"
 ADDRESS = "172.20.0.7"
+# The id of the container that has it
+HOLDER_ID = "0123456789abcdef" * 4
 
 
 class AskedHostsTest(LauncherTest):
@@ -50,7 +52,7 @@ class AskedHostsTest(LauncherTest):
     def asked(self) -> asked_hosts.AskedHosts:
         """What is asked about for a session at ADDRESS."""
         asked = asked_hosts.AskedHosts(self.host, "claude-proj")
-        assert asked.open(ADDRESS)
+        assert asked.open(ADDRESS, HOLDER_ID)
         return asked
 
     def helper(
@@ -178,15 +180,15 @@ class AskedHostsTest(LauncherTest):
         asked.answer(At("example.com", 443), True)
         assert not self.root.exists()
         # Not an address the helper takes
-        assert not asked.open("fd00::7")
-        assert not asked.open("../x")
-        assert asked.open(ADDRESS)
+        assert not asked.open("fd00::7", HOLDER_ID)
+        assert not asked.open("../x", HOLDER_ID)
+        assert asked.open(ADDRESS, HOLDER_ID)
         asked.answer(At("example.com", 443), True)
         asked.close()
         assert list(self.root.iterdir()) == []
         assert asked.waiting() == []
         # A session that is over is not opened for
-        assert not asked.open(ADDRESS)
+        assert not asked.open(ADDRESS, HOLDER_ID)
         assert list(self.root.iterdir()) == []
 
     def test_what_another_session_was_allowed_at_the_address_is_dropped(self):
@@ -208,6 +210,43 @@ class AskedHostsTest(LauncherTest):
         (self.root / ".left" / "172.20.0.3" / "allowed").mkdir(parents=True)
         asked_hosts.drop_left_behind(self.host)
         assert list(self.root.iterdir()) == []
+
+    def test_what_a_killed_launcher_left_is_kept_while_its_container_has_the_address(
+        self,
+    ):
+        # The container can outlive its launcher, and is known by its id: its
+        # name is the next session's of the project to take, which is not
+        # to find what was allowed at the address
+        allowed = self.tree / "allowed" / "example.com:443"
+        gone = {"session": "claude-proj", **Launcher(2**22 + 1, "1").as_fields()}
+        for holder, has, kept in (
+            ({"holder": HOLDER_ID}, ADDRESS, True),
+            # Given another address since, gone, or docker does not say
+            ({"holder": HOLDER_ID}, "172.20.0.9", False),
+            ({"holder": HOLDER_ID}, None, False),
+            # Not known: docker did not say, or a launcher of before
+            ({"holder": ""}, ADDRESS, False),
+            ({}, ADDRESS, False),
+            # Never given to docker as an option
+            ({"holder": "--help"}, ADDRESS, False),
+        ):
+            self.asked().answer(At("example.com", 443), True)
+            (self.tree / "owner").write_text(json.dumps({**gone, **holder}))
+            with (
+                mock.patch.dict(os.environ),
+                # A container of the session's name is there all along
+                mock.patch(
+                    "claude_airlock.launcher.container_gone", return_value=False
+                ),
+            ):
+                os.environ.pop("FAKE_IP", None)
+                if has:
+                    os.environ["FAKE_IP"] = has
+                asked_hosts.drop_left_behind(self.host)
+            assert allowed.exists() == kept, (holder, has)
+        # Asked about by its id alone, never by a name
+        inspected = {call[-1] for call in self.calls() if call[1:2] == ["inspect"]}
+        assert inspected == {HOLDER_ID}
 
     def test_a_look_at_the_proxy_makes_nothing_to_ask_through(self):
         # Made when the proxy is started from it, not by whoever asks
@@ -231,9 +270,11 @@ class AskedHostsTest(LauncherTest):
 
     def test_the_address_is_waited_for_while_the_session_runs(self):
         filtered = Settings(net_filter=True, net_ask=True)
-        with mock.patch.dict(os.environ, {"FAKE_IP": ADDRESS}):
+        with mock.patch.dict(os.environ, {"FAKE_IP": ADDRESS, "FAKE_ID": HOLDER_ID}):
+            # The address is the capture sidecar's, the session is in its
+            # network namespace
             running = asked_hosts.hosts_asked(
-                filtered, self.host, "claude-proj", "claude-proj", True
+                filtered, self.host, "claude-proj", "claude-proj.capture", True
             )
             with running as asked:
                 assert asked is not None
@@ -241,7 +282,12 @@ class AskedHostsTest(LauncherTest):
                 while not self.tree.exists() and time.monotonic() < patience:
                     time.sleep(0.05)
                 assert (self.tree / "waiting").is_dir()
+                owner = json.loads((self.tree / "owner").read_text())
+                assert owner["session"] == "claude-proj"
+                assert owner["holder"] == HOLDER_ID
             assert list(self.root.iterdir()) == []
+            inspected = [call for call in self.calls() if call[1:2] == ["inspect"]]
+            assert {call[-1] for call in inspected} == {"claude-proj.capture"}
             # Not without the filter, and not where there is no place to ask
             for settings, chat in (
                 (Settings(net_ask=True), True),
@@ -559,7 +605,7 @@ class AskedHostsTest(LauncherTest):
         over = 4
         asked = self.asked()
         other = asked_hosts.AskedHosts(self.host, "claude-other")
-        assert other.open("172.20.0.8")
+        assert other.open("172.20.0.8", "")
         requests = [f"{n} {ADDRESS} slow.test 443" for n in range(most + over)]
         requests.append(f"{most + over} 172.20.0.8 slow.test 443")
 

@@ -19,7 +19,8 @@ another port of the host nor for the names under it, and for as long as
 the session lasts: the directory goes with the session. One that a killed
 launcher left would be found by the next session given its address, with
 what was allowed there, so every filtered session drops those before it
-starts (see drop_left_behind).
+starts, but for one whose container still has the address (see
+drop_left_behind).
 
 What is asked about is a Destination, a host and a port, written as the
 file name HOST:PORT in the directory. The helper is the proxy's and
@@ -44,8 +45,9 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 from ...background import in_background, wait_for
+from ...docker import CONTAINER_ID, container_id
 from ...files import json_object, write_whole
-from ...launcher import Launcher, session_alive
+from ...launcher import Launcher
 from ...settings import NAME, Host, Settings
 from ...state import Lock
 from .networks import session_addresses
@@ -71,8 +73,10 @@ class Hosts(enum.StrEnum):
         return 0o777 if self is Hosts.WAITING else 0o755
 
 
-# Whose the directory is: the session's container and its launcher
+# Whose the directory is: the session's container and its launcher, and
+# the container that has the address, by its id (HOLDER)
 OWNER = "owner"
+HOLDER = "holder"
 # What says that a directory keeps each host with its port. The helper
 # asks for none without it: one made by a launcher of before, which kept
 # a host alone, for a session that still runs.
@@ -140,16 +144,28 @@ def _drop(root: str, name: str) -> None:
     shutil.rmtree(aside, ignore_errors=True)
 
 
-def _owned(tree: str) -> bool:
-    """Whether the session a directory was made for is still going."""
+def _owned(root: str, address: str) -> bool:
+    """Whether the session the directory of an address was made for is
+    still going: its launcher is, or the very container that had the
+    address has it still. Not a container that has the session's name,
+    which the next session of the project takes, nor one docker says
+    nothing of: whichever session is given the address next would find
+    what was allowed there. Dropped otherwise, the worst it does is take
+    what it was allowed from a session whose launcher, the one place it
+    was asked from, is gone."""
     try:
-        with open(os.path.join(tree, OWNER), "rb") as file:
+        with open(os.path.join(root, address, OWNER), "rb") as file:
             owner = json_object(file.read(4096)) or {}
         launcher = Launcher.from_fields(owner)
-        session = owner["session"]
     except (OSError, KeyError, ValueError, TypeError):
         return False
-    return isinstance(session, str) and session_alive(launcher, session)
+    if launcher.alive:
+        return True
+    # None in a directory made by a launcher of before
+    holder = owner.get(HOLDER)
+    if not (isinstance(holder, str) and CONTAINER_ID.fullmatch(holder)):
+        return False
+    return address in session_addresses(holder)
 
 
 def drop_left_behind(host: Host) -> None:
@@ -167,7 +183,7 @@ def drop_left_behind(host: Host) -> None:
             tree = os.path.join(root, name)
             if name.startswith(ASIDE):
                 shutil.rmtree(tree, ignore_errors=True)
-            elif not _owned(tree):
+            elif not _owned(root, name):
                 _drop(root, name)
 
 
@@ -224,16 +240,19 @@ class AskedHosts:
         self._opening = threading.Lock()
         self._closed = False
 
-    def open(self, address: str) -> bool:
+    def open(self, address: str, holder: str) -> bool:
         """Have the proxy ask for the session at that address from now
-        on. Whether it does: not for an address the helper takes none
-        of, and not once the session is over."""
+        on, which holder has: the id of the session's container, or of
+        its capture sidecar's, empty when it could not be told. Whether
+        it does: not for an address the helper takes none of, and not
+        once the session is over."""
         try:
             ipaddress.IPv4Address(address)
         except ValueError:
             return False
         root = asked_hosts_root(self._host)
-        owner = {"session": self._session, **Launcher.current().as_fields()}
+        launcher = Launcher.current().as_fields()
+        owner = {"session": self._session, HOLDER: holder, **launcher}
         with self._opening, self._host.state.locked(Lock.ASKED_HOSTS):
             if self._closed:
                 return False
@@ -337,7 +356,7 @@ def _open_once_addressed(asked: AskedHosts, owner: str, stop: threading.Event) -
     is when its container is up. owner is the container the address
     belongs to: the session, or its capture sidecar."""
     address = wait_for(lambda: _ipv4_address(owner), stop)
-    if address and not asked.open(address):
+    if address and not asked.open(address, container_id(owner)):
         print(
             f"{NAME}: the egress filter cannot ask for a session at {address},"
             " it refuses what is not on its list",

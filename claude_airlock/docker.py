@@ -47,6 +47,8 @@ _held = threading.local()
 # was not started with
 DROP_CAPABILITIES = "--cap-drop=ALL"
 NO_NEW_PRIVILEGES = "--security-opt=no-new-privileges"
+# A container's id as docker gives it whole: never an option, never a name
+CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 
 
 def unstartable(problem: OSError, args: Sequence[str]) -> Fatal:
@@ -572,6 +574,14 @@ def container_label(container: str, label: str) -> str:
         container,
     )
     return said.strip()
+
+
+def container_id(container: str) -> str:
+    """The id of a container, empty when docker does not say. Unlike its
+    name, which is the next container's to take once it is gone, docker
+    gives an id to no other container, ever."""
+    said = docker_output("container", "inspect", "--format={{.Id}}", container).strip()
+    return said if CONTAINER_ID.fullmatch(said) else ""
 
 
 def docker_must(*args: str) -> None:
