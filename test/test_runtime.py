@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
@@ -383,6 +384,39 @@ class CpuReaderTest:
         with mock.patch.object(cpu_reader, "MOST_READ", 1):
             assert len(cpu_reader.used(str(proc), own=9)) == 1
         assert cpu_reader.used(str(tmp_path / "none"), own=9) == []
+
+    @staticmethod
+    def readings(capsys: pytest.CaptureFixture[str], lasting: list[float]) -> int:
+        """How many readings the reader says before it ends, its sleeps
+        lasting what lasting says in turn, then SHORT_SLEEPS_MOST of them
+        not at all. One more sleep fails at once, rather than read on."""
+        sleeps = iter([*lasting, *[0.0] * cpu_reader.SHORT_SLEEPS_MOST])
+        now = 0.0
+
+        def sleep(_: float) -> None:
+            nonlocal now
+            slept = next(sleeps, None)
+            assert slept is not None, "the reader slept on"
+            now += slept
+
+        clock = types.SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+        with (
+            mock.patch.object(cpu_reader, "time", clock),
+            mock.patch.object(cpu_reader, "used", return_value=[]),
+        ):
+            cpu_reader.main()
+        return len(capsys.readouterr().out.splitlines())
+
+    def test_the_reader_ends_when_its_sleeps_no_longer_last(self, capsys):
+        assert self.readings(capsys, []) == cpu_reader.SHORT_SLEEPS_MOST
+
+    def test_a_sleep_that_lasts_starts_the_count_of_short_ones_again(self, capsys):
+        whole, short = cpu_reader.READ_EVERY, cpu_reader.READ_EVERY / 2 - 0.1
+        most = cpu_reader.SHORT_SLEEPS_MOST
+        fewer = [short] * (most - 1)
+        lasting = [whole, *fewer, whole, *fewer, whole]
+        # A reading before each sleep
+        assert self.readings(capsys, lasting) == len(lasting) + most
 
     def test_the_reader_runs_from_its_text_on_python_alone(self):
         reader = subprocess.Popen(

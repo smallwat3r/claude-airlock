@@ -1054,8 +1054,10 @@ the kernel ended. While gVisor tells it what runs
 (see [Under gVisor](#under-gvisor)), `busiest` is there too, read by a
 Python reader the launcher runs inside the session with `docker exec`,
 each process named by what gVisor told of it. The session can end that
-reader or sway what it says: once it has ended, the next line says so
-(`busiest NO LONGER READ`), the lines after it have no `busiest`. The
+reader or sway what it says, and the reader ends by itself, rather than
+read without pause, when its sleeps stop lasting, as they can in a gVisor
+sandbox after the host was suspended. Once it has ended, the next line
+says so (`busiest NO LONGER READ`), the lines after it have no `busiest`. The
 reader is in no record of what ran.
 
 - A line comes out of turn when the session first uses 70% of its
