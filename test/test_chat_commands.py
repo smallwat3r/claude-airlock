@@ -198,11 +198,21 @@ class CommandsTest(LauncherTest):
                 [sys.executable, "-c", waits, str(answer)], **options
             )
 
+        # The user is asked once the command has said so, however long
+        # its Python takes to start
         asked = threading.Event()
-        ours = shell.Shell(page(), "claude-test", asked.is_set)
-        threading.Timer(0.3, asked.set).start()
+        shown = page()
+        put_said = shown.put_said
+
+        def said(texts: list[str]) -> None:
+            put_said(texts)
+            if texts == ["asking"]:
+                asked.set()
+
+        ours = shell.Shell(shown, "claude-test", asked.is_set)
         with (
             unittest.mock.patch.object(shell, "docker_popen", run),
+            unittest.mock.patch.object(shown, "put_said", said),
             written() as lines,
         ):
             ours.run("curl https://example.com")
