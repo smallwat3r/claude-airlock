@@ -27,11 +27,13 @@ from chat_harness import (
 )
 from harness import LauncherTest, reads_proc
 
-from claude_airlock.chat import asking, commands, shell, talk, turn
+from claude_airlock.chat import asking, commands, console, shell, talk, turn
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
+from claude_airlock.chat.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.files import HELD_BY_BYTE, HELD_BY_VALUE, HELD_BY_WIDE_BYTE
+from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
 
@@ -754,6 +756,52 @@ class CommandsTest(LauncherTest):
             assert ours.do("/resume") is commands.Did.DONE
         assert lines == ["# chat        no other session of this project to resume"]
         assert handover.session == ""
+
+    def test_resume_lists_no_more_sessions_than_the_terminal_has_rows_for(self):
+        said = [("fix the build", "main"), ("now the docs", "docs")]
+        sessions = [f"{n}b1c2d3e-1111-4222-8333-444455556666" for n in range(6)]
+        for session in sessions:
+            self.write_transcript(
+                session,
+                [
+                    {"type": "user", "message": {"content": text}, "gitBranch": branch}
+                    for text, branch in said
+                ],
+            )
+        screen = console.Console("/nowhere", columns=lambda: 80)
+        shown = Page(screen, Layout(compact=True))
+        typed = iter(["3", "4", ""])
+        handover = commands.Handover()
+        resume = commands.Resume(
+            shown,
+            self.host,
+            saying.Session(),
+            turn.Turns(),
+            lambda _: next(typed),
+            handover,
+        )
+        # Three rows each, one for the heading and one for the question:
+        # three sessions of the six in twelve rows
+        screen.height = lambda: 12
+        with written() as lines:
+            assert resume.resume([])
+        heading, *listing = lines[:10]
+        assert heading == f"# chat        {commands.LISTED_FITTED}"
+        assert [line[:7] for line in listing[::3]] == ["#   1. ", "#   2. ", "#   3. "]
+        assert handover.session[:8] in listing[6]
+        assert lines[10].startswith(f"# chat        resuming {handover.session}")
+        # A number past those listed is none of them
+        handover.session = ""
+        with written() as lines:
+            assert not resume.resume([])
+        assert len(lines) == 10
+        assert handover.session == ""
+        # All of them where the terminal has the rows
+        screen.height = lambda: 20
+        with written() as lines:
+            assert not resume.resume([])
+        assert lines[0] == f"# chat        {commands.LISTED_ALL}"
+        assert len(lines) == 19
 
     def test_a_name_that_is_one_id_and_the_start_of_another_resumes_none(self):
         said = [{"type": "user", "message": {"content": "hi"}}]

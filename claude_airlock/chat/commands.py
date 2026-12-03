@@ -21,13 +21,14 @@ from dataclasses import dataclass
 
 from ..errors import Fatal
 from ..events import flat, labelled
+from ..report.layout import Shown
 from ..report.session_list import SessionRow, session_rows
 from ..report.transcripts.entries import name_clash, session_files, sessions_named
 from ..report.unlisted import without_unlisted
 from ..settings import Host, variable
 from .page import Page
 from .said import Session, is_number, is_session_id
-from .screen import Prompt, as_prompt
+from .screen import Prompt, as_prompt, columns_of
 from .turn import Turns
 
 LEAVE = ("/exit", "/quit")
@@ -51,9 +52,15 @@ NOT_ASKING = (
 SHELL = "!"
 # How wide /help has what is typed, before what it does
 TYPED_WIDTH = 15
-# How many of the project's sessions /resume lists, and what it asks
+# How many of the project's sessions /resume lists at most, fewer at a
+# terminal without the rows for them all (see Resume._listing), and what
+# it asks
 RESUME_LISTED = 15
 WHICH_SESSION = as_prompt("resume which, by its number (none: Enter): ")
+# What /resume says ahead of the sessions it lists: all of those, or as
+# many as the terminal has rows for
+LISTED_ALL = "the latest sessions of this project:"
+LISTED_FITTED = "the latest sessions of this project, as many as fit:"
 # What /resume puts ahead of the latest prompt of a session it lists
 LATEST = "... "
 
@@ -149,16 +156,8 @@ class Resume:
         if not others:
             self._page.note("chat", "no other session of this project to resume")
             return ""
-        rows = session_rows(others[:RESUME_LISTED])
-        width = len(str(len(rows)))
-        self._page.say(
-            [labelled("chat", "the latest sessions of this project:")]
-            + [
-                line
-                for number, row in enumerate(rows, 1)
-                for line in listed(f"  {number:>{width}}. ", row)
-            ]
-        )
+        listing, rows = self._listing(session_rows(others[:RESUME_LISTED]))
+        self._page.put(listing)
         try:
             typed = self._read(WHICH_SESSION)
             while typed is Taken.ANSWER:
@@ -169,6 +168,42 @@ class Resume:
         if not is_number(number) or not 1 <= int(number) <= len(rows):
             return ""
         return rows[int(number) - 1].path.stem
+
+    def _listing(self, rows: list[SessionRow]) -> tuple[list[Shown], list[SessionRow]]:
+        """What /resume writes of the sessions to list, the latest first,
+        and those it lists: at a terminal as many as it has rows for under
+        their heading and above the question, one at least, a list taller
+        than the terminal would have its top scrolled away before it is
+        read. All of them anywhere else."""
+        listing = self._listed(LISTED_ALL, rows)
+        width = self._page.width
+        if width is None:
+            return listing, rows
+        # The question takes a row, more where it is wider than one, the
+        # cursor after it
+        room = self._page.height - (1 + columns_of(WHICH_SESSION) // width)
+        if len(listing) <= room:
+            return listing, rows
+        fitted = 1
+        while (
+            fitted < len(rows)
+            and len(self._listed(LISTED_FITTED, rows[: fitted + 1])) <= room
+        ):
+            fitted += 1
+        return self._listed(LISTED_FITTED, rows[:fitted]), rows[:fitted]
+
+    def _listed(self, heading: str, rows: list[SessionRow]) -> list[Shown]:
+        """The heading and the sessions under it, each by its number, as
+        the rows they are written as, see Page.header."""
+        width = len(str(len(rows)))
+        return self._page.header(
+            [labelled("chat", heading)]
+            + [
+                line
+                for number, row in enumerate(rows, 1)
+                for line in listed(f"  {number:>{width}}. ", row)
+            ]
+        )
 
 
 def listed(mark: str, row: SessionRow) -> list[str]:
