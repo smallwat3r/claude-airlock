@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from ..errors import Fatal
 from ..events import flat, labelled
-from ..report.session_list import session_rows
+from ..report.session_list import SessionRow, session_rows
 from ..report.transcripts.entries import name_clash, session_files, sessions_named
 from ..settings import Host, variable
 from .page import Page
@@ -53,6 +53,8 @@ TYPED_WIDTH = 15
 # How many of the project's sessions /resume lists, and what it asks
 RESUME_LISTED = 15
 WHICH_SESSION = as_prompt("resume which, by its number (none: Enter): ")
+# What /resume puts ahead of the latest prompt of a session it lists
+LATEST = "... "
 
 
 @dataclass
@@ -89,12 +91,14 @@ class Resume:
         self,
         page: Page,
         host: Host,
+        session: Session,
         turns: Turns,
         read: Callable[[Prompt], str | Taken | None],
         handover: Handover | None,
     ):
         self._page = page
         self._host = host
+        self._session = session
         self._turns = turns
         # Reads a line from the user, see Chat._read_line
         self._read = read
@@ -133,14 +137,24 @@ class Resume:
         return True
 
     def _picked(self, files: list) -> str:
-        """Ask which of the project's latest sessions, by a number. Its
-        id, empty for none. A question claude puts meanwhile, a subagent
-        of its can when no turn runs, takes the place of this one until
-        it is answered: a line for it is no number, nor one for this."""
-        rows = session_rows(files[:RESUME_LISTED])
+        """Ask which of the project's latest sessions, by a number: not
+        this one, once claude said which it is. Its id, empty for none. A
+        question claude puts meanwhile, a subagent of its can when no turn
+        runs, takes the place of this one until it is answered: a line for
+        it is no number, nor one for this."""
+        others = [path for path in files if path.stem != self._session.id]
+        if not others:
+            self._page.note("chat", "no other session of this project to resume")
+            return ""
+        rows = session_rows(others[:RESUME_LISTED])
+        width = len(str(len(rows)))
         self._page.say(
             [labelled("chat", "the latest sessions of this project:")]
-            + [f"  {number}. {row.line}" for number, row in enumerate(rows, 1)]
+            + [
+                line
+                for number, row in enumerate(rows, 1)
+                for line in listed(f"  {number:>{width}}. ", row)
+            ]
         )
         try:
             typed = self._read(WHICH_SESSION)
@@ -152,6 +166,15 @@ class Resume:
         if not is_number(number) or not 1 <= int(number) <= len(rows):
             return ""
         return rows[int(number) - 1].path.stem
+
+
+def listed(mark: str, row: SessionRow) -> list[str]:
+    """A session as /resume lists it after its mark: the head of its row
+    and the git branch it was last on, then under them its title, and its
+    latest prompt where that is not its first."""
+    under = " " * len(mark)
+    lines = [f"{mark}{row.head}  {row.branch}".rstrip(), f"{under}{row.title}"]
+    return lines + ([f"{under}{LATEST}{row.latest}"] if row.latest else [])
 
 
 class Commands:

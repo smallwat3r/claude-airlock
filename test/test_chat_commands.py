@@ -4,6 +4,7 @@ the session."""
 
 from __future__ import annotations
 
+import re
 import signal
 import subprocess
 import sys
@@ -66,7 +67,9 @@ class CommandsTest(LauncherTest):
         self.shell = shell.Shell(shown, "claude-test")
         # What claude was asked for, each with what is told its answer
         self.requests: list[tuple] = []
-        resume = commands.Resume(shown, self.host, self.turns, lambda _: "1", handover)
+        resume = commands.Resume(
+            shown, self.host, self.session, self.turns, lambda _: "1", handover
+        )
         return commands.Commands(
             shown,
             self.session,
@@ -709,6 +712,39 @@ class CommandsTest(LauncherTest):
             assert self.commands().do("/resume") is commands.Did.DONE
         assert lines == ["# chat        nothing here to resume a session with"]
 
+    def test_resume_lists_the_other_sessions_by_branch_and_prompts(self):
+        other = "0b1c2d3e-1111-4222-8333-444455556666"
+        self.write_transcript(SESSION, [{"type": "user", "message": {"content": "hi"}}])
+        said = [("fix the build", "main"), ("now\x1b[2J the docs", "docs")]
+        self.write_transcript(
+            other,
+            [
+                {"type": "user", "message": {"content": text}, "gitBranch": branch}
+                for text, branch in said
+            ],
+        )
+        handover = commands.Handover()
+        ours = self.commands(handover)
+        # Not the one it is in, once claude said which that is
+        self.session.id = SESSION
+        with written() as lines:
+            assert ours.do("/resume") is commands.Did.LEFT
+        assert handover.session == other
+        heading, head, *under, resuming = lines
+        assert heading == "# chat        the latest sessions of this project:"
+        assert re.fullmatch(rf"#   1\. +{other[:8]} +\d+ B  docs", head)
+        assert under == ["#      fix the build", "#      ... now[2J the docs"]
+        assert resuming == f"# chat        resuming {other}, once this session is over"
+        # None left to list but this one
+        handover = commands.Handover()
+        ours = self.commands(handover)
+        self.session.id = other
+        (self.transcripts / f"{SESSION}.jsonl").unlink()
+        with written() as lines:
+            assert ours.do("/resume") is commands.Did.DONE
+        assert lines == ["# chat        no other session of this project to resume"]
+        assert handover.session == ""
+
     def test_a_name_that_is_one_id_and_the_start_of_another_resumes_none(self):
         said = [{"type": "user", "message": {"content": "hi"}}]
         self.write_transcript(SESSION, said)
@@ -739,7 +775,12 @@ class CommandsTest(LauncherTest):
         asks = {"type": "control_request", "request_id": "r1", "request": ASKS}
         handover = commands.Handover()
         picks = commands.Resume(
-            chat._parts.page, self.host, chat._parts.turns, chat._read_line, handover
+            chat._parts.page,
+            self.host,
+            chat._parts.session,
+            chat._parts.turns,
+            chat._read_line,
+            handover,
         )
         typed = iter(["y", "1"])
 

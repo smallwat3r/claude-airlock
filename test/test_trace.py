@@ -60,6 +60,12 @@ from claude_airlock.report.transcripts.heredocs import without_heredocs
 from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 from claude_airlock.sandbox import runtime
 
+# A command of Claude Code's the user typed (/effort xhigh), as it records one
+EFFORT = (
+    "<command-name>/effort</command-name>\n"
+    "            <command-message>effort</command-message>\n"
+    "            <command-args>xhigh</command-args>"
+)
 # Commands of which bash runs the line that says RAN, each written to
 # have that line read as what a here-document holds
 RUN_BY_BASH = (
@@ -1208,6 +1214,47 @@ class TraceTest(LauncherTest):
         long = self.write_transcript("0c", [prompt("y" * start), *middle])
         (row,) = session_list.session_rows([long])
         assert row.title == session_list.NONE_READ
+
+    def test_the_list_has_the_branch_and_the_latest_prompt_of_each(self):
+        said = {
+            "type": "assistant",
+            "message": {"content": [{"type": "text", "text": "x" * 1000}]},
+        }
+        typed = "fix the build\nit fails   on main"
+        entries = [
+            {**prompt(EFFORT), "gitBranch": "main"},
+            {**prompt(typed, 1), "gitBranch": "main"},
+            *[said] * 600,
+            # The latest prompt as Claude Code keeps it, the only one in
+            # what is read of the end
+            {"type": "last-prompt", "lastPrompt": "now   the\ndocs"},
+            {**said, "gitBranch": "docs\x1b[2J"},
+        ]
+        file = self.write_transcript("0a", entries)
+        assert file.stat().st_size > session_list.LISTED_START * 2
+        (row,) = session_list.session_rows([file])
+        # A command is no title while a prompt is there
+        assert (row.whole, row.title) == (False, "fix the build")
+        assert (row.branch, row.latest) == ("docs[2J", "now the docs")
+        assert row.line.endswith("  fix the build")
+        # Not said again where it is the first, as Claude Code keeps it
+        entries[-2] = {"type": "last-prompt", "lastPrompt": typed.replace("\n", " ")}
+        (row,) = session_list.session_rows([self.write_transcript("0b", entries)])
+        assert row.latest == ""
+        # Nor is a command the latest prompt, nor one that is blank
+        short = [prompt(typed), prompt("go on", 2), prompt(EFFORT, 3), prompt(" ", 4)]
+        (row,) = session_list.session_rows([self.write_transcript("0c", short)])
+        assert (row.whole, row.title, row.latest, row.branch) == (
+            True,
+            "fix the build",
+            "go on",
+            "",
+        )
+        # A session of commands alone is named by the first as typed
+        (row,) = session_list.session_rows(
+            [self.write_transcript("0d", [prompt(EFFORT)])]
+        )
+        assert (row.title, row.latest) == ("/effort xhigh", "")
 
     def test_sessions_are_listed_as_json_and_traced_all_at_once(self):
         older = self.write_transcript("0d", prompts_at(1_780_000_000))

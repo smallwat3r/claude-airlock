@@ -1,7 +1,8 @@
 """The sessions of a project as a list of them tells of each, a line or
 an object a session: when it last did something, how long its transcript
 is, whether it was removed, and its title. What --trace list shows, and
-the chat's /resume asks which of. Of each transcript no more is read
+the chat's /resume asks which of, which says the git branch each was last
+on and its latest prompt too. Of each transcript no more is read
 than that takes, its start and its end: a session can make its own as
 long as the launcher reads one, and a project has hundreds."""
 
@@ -15,13 +16,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
+from ..events import clean, flat
 from ..files import Unopened, bounded_lines, line_read, plain_below, plain_or_why
 from ..projects import projects_dir_of
 from ..recording.transcripts.copies import copy_path, length
 from ..settings import Host
 from .layout import JSON_SCHEMA
 from .shown import size
-from .transcripts.entries import SHORT_ID, entry_times, ids_apart, short_id, title
+from .transcripts.entries import (
+    SHORT_ID,
+    TITLE_WIDTH,
+    entry_times,
+    first_prompt,
+    ids_apart,
+    prompts,
+    short_id,
+    title,
+    typed_command,
+)
 
 # Of each transcript, as much of its start as the list reads, for its
 # first prompt, and of its end, for when it last did something and
@@ -34,6 +46,16 @@ LISTED_START = 256 << 10
 LISTED_END = 256 << 10
 # The kind of entry Claude's title of a session is in
 AI_TITLE = "ai-title"
+# The kind of entry Claude Code keeps the latest prompt of a session in,
+# as it is on one line and cut to 200 characters. Of the transcripts here
+# read in part, 144 of 196 have no prompt in what is read of their end,
+# and all but one of those have one of these there.
+LAST_PROMPT = "last-prompt"
+# Of a prompt, as much as is read for the line it is shown in: a run of
+# spaces in it is shown as one
+PROMPT_READ = 4096
+# Of a git branch, as much as is shown
+BRANCH_WIDTH = 60
 # What the title of a session read in part says where neither Claude's
 # title nor a prompt is in what was read
 NONE_READ = f"(no prompt in its first {LISTED_START >> 10} kB)"
@@ -104,9 +126,11 @@ class SessionRow:
     """A session as the list of them tells of it: its transcript, when it
     last did something, none when it says nowhere, how long its
     transcript is, whether that was read whole (see transcript_ends),
-    whether it was removed, its title, and as much of its id as tells it
-    apart from the others listed (see ids_apart), padded as wide as the
-    widest of those."""
+    whether it was removed, its title, the git branch it was last on and
+    its latest prompt as shown (see shown_prompt), each empty for none
+    known, the prompt also where it is the first, and as much of its id as
+    tells it apart from the others listed (see ids_apart), padded as wide
+    as the widest of those."""
 
     path: Path
     last: datetime | None
@@ -114,18 +138,23 @@ class SessionRow:
     whole: bool
     removed: bool
     title: str
+    branch: str = ""
+    latest: str = ""
     shown_id: str = ""
 
     @property
-    def line(self) -> str:
-        """The line of --trace list: the time, the start of the id
-        (enough to name it to --trace), the length and the title."""
+    def head(self) -> str:
+        """The time, the start of the id (enough to name it to --trace),
+        the length, and whether it was removed."""
         when = f"{self.last:%Y-%m-%d %H:%M}" if self.last else ""
-        removed = "REMOVED  " if self.removed else ""
-        return (
-            f"{when:16}  {self.shown_id or short_id(self.path)}  {size(self.bytes):>7}"
-            f"  {removed}{self.title}"
-        )
+        removed = "  REMOVED" if self.removed else ""
+        shown_id = self.shown_id or short_id(self.path)
+        return f"{when:16}  {shown_id}  {size(self.bytes):>7}{removed}"
+
+    @property
+    def line(self) -> str:
+        """The line of --trace list: its head, then the title."""
+        return f"{self.head}  {self.title}"
 
     def as_json(self) -> str:
         """The same as a JSON object on a line, with the whole id and the
@@ -142,6 +171,39 @@ class SessionRow:
                 "title": self.title,
             }
         )
+
+
+def shown_prompt(text: str) -> str:
+    """A prompt as the list shows it: on one line, a run of spaces and
+    line breaks as one space, and no wider than a title."""
+    return " ".join(clean(text[:PROMPT_READ]).split())[:TITLE_WIDTH].rstrip()
+
+
+def _latest_prompt(entries: list[dict]) -> str | None:
+    """Of the entries read of the end of a transcript, the latest prompt
+    the user gave that is no command of Claude Code's (see first_prompt):
+    the last one there, or what Claude Code kept of a later one (see
+    LAST_PROMPT). None for neither."""
+    latest = None
+    for entry in entries:
+        if entry.get("type") == LAST_PROMPT:
+            kept = entry.get("lastPrompt")
+            told = [kept] if isinstance(kept, str) else []
+        else:
+            told = prompts([entry])
+        said = [text for text in told if text.strip() and typed_command(text) is None]
+        latest = said[-1] if said else latest
+    return latest
+
+
+def _branch(entries: list[dict]) -> str:
+    """The git branch the last of the entries that names one was written
+    on, empty for none."""
+    for entry in reversed(entries):
+        branch = entry.get("gitBranch")
+        if isinstance(branch, str) and branch:
+            return flat(branch[:BRANCH_WIDTH])
+    return ""
 
 
 def _row(path: Path, host: Host | None, shown_id: str) -> SessionRow:
@@ -161,6 +223,11 @@ def _row(path: Path, host: Host | None, shown_id: str) -> SessionRow:
     named = title(ends.start if ends.whole else [*ends.start, *titles])
     if not ends.whole and named == title([]):
         named = NONE_READ
+    # Not said again where it is the first, as far as either is shown
+    first, latest = first_prompt(ends.start), _latest_prompt(ends.end)
+    shown = "" if latest is None else shown_prompt(latest)
+    if first is not None and shown == shown_prompt(first):
+        shown = ""
     return SessionRow(
         path,
         max(times) if times else None,
@@ -168,6 +235,8 @@ def _row(path: Path, host: Host | None, shown_id: str) -> SessionRow:
         ends.whole,
         removed,
         named,
+        _branch(ends.end) or _branch(ends.start),
+        shown,
         shown_id,
     )
 

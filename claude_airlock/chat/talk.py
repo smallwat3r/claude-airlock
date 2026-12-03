@@ -208,7 +208,9 @@ class Chat:
             lambda: parts.asker.asking or parts.replies.writing,
         )
         self._shell = Shell(page, sandbox.name, lambda: parts.asker.asking)
-        resume = Resume(page, host, parts.turns, self._read_line, handover)
+        resume = Resume(
+            page, host, parts.session, parts.turns, self._read_line, handover
+        )
         self._commands = Commands(
             page,
             parts.session,
