@@ -42,9 +42,13 @@ jobs:
           - python: "3.15"
             os: ubuntu-latest
           # Docker Desktop on macOS is supported: the launcher's side of
-          # it, which is all these tests run, on the latest Python there
+          # it, which is all these tests run, on the latest Python there.
+          # On Intel: since November 2026 GitHub cancels many jobs for its
+          # Apple silicon runners that none took within 15 minutes, and
+          # what these tests check of macOS is of the system, not the
+          # processor (the build job has arm64)
           - python: "3.15"
-            os: macos-latest
+            os: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
