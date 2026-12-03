@@ -76,7 +76,20 @@ class Counted:
         return self._file.fileno()
 
 
+# How long a listing puts off the next, see LISTING_SHARE
+LISTING_SHARE = copier_module.LISTING_SHARE
+
+
 class RecorderTest(LauncherTest):
+    @pytest.fixture(autouse=True)
+    def every_look_lists(self) -> Iterator[None]:
+        """Each look lists the transcripts, however long that takes: a
+        machine that is busy (CI) takes long enough at times for the next
+        looks not to, see LISTING_SHARE, and a test that looks several
+        times in a row to see what each finds would not see it."""
+        with unittest.mock.patch.object(copier_module, "LISTING_SHARE", 0):
+            yield
+
     @pytest.fixture(autouse=True)
     def transcript_written(self, sandbox: None) -> None:
         self.now = time.time()
@@ -798,6 +811,9 @@ class RecorderTest(LauncherTest):
     def test_a_transcript_that_gained_more_than_a_turn_takes_is_not_waited_on(self):
         added = json.dumps(prompts_at(self.now + 5)[0]) + "\n"
         with (
+            # Dozens of looks, as a session has them, each not listing
+            # when the last listing took long
+            unittest.mock.patch.object(copier_module, "LISTING_SHARE", LISTING_SHARE),
             unittest.mock.patch.object(copier_module, "MOST_A_TURN", 20),
             unittest.mock.patch.object(copier_module, "LOOK_EVERY", 0.3),
             transcripts_copied(self.host, DAYS),
@@ -871,7 +887,10 @@ class RecorderTest(LauncherTest):
             return listed(host, **asked)
 
         copier = Copier(self.host, time.time() - 60)
-        with unittest.mock.patch.object(copier_module, "listed_transcripts", slow):
+        with (
+            unittest.mock.patch.object(copier_module, "LISTING_SHARE", LISTING_SHARE),
+            unittest.mock.patch.object(copier_module, "listed_transcripts", slow),
+        ):
             copier.look()
             # The session's own has its turn at each look all the same
             for number in range(3):
