@@ -84,6 +84,11 @@ COMPILE_COMMAND = "docker/update-pins.py"
 # or a repository, and one of your features can be a link into a
 # directory a session writes. A package with no wheel then ends the run.
 NO_BUILD = "--no-build"
+# Nor does it read a uv.toml of the host, the one a distribution ships in
+# /etc/uv included: an index, a cut-off date or a prerelease setting there
+# would change the locks by the machine they are made on, and a setting a
+# uv older than the distribution's does not know would end the run.
+NO_CONFIG = "--no-config"
 # The packages of a package.json that are not refreshed. React is a peer
 # dependency of Excalidraw that the export never renders with, it follows
 # the major Excalidraw was built for. TypeScript stays on 6, the last that
@@ -454,7 +459,7 @@ def resolved(names: list[str]) -> dict[str, str]:
         Path(work, "wanted.in").write_text("".join(f"{name}\n" for name in names))
         run_tool(
             [
-                *("uv", "pip", "compile", "wanted.in", NO_BUILD),
+                *("uv", "pip", "compile", "wanted.in", NO_BUILD, NO_CONFIG),
                 f"--python-version={image_python()}",
                 "--python-platform=linux",
                 *("--no-header", "--no-annotate", "--quiet"),
@@ -498,7 +503,8 @@ def python_lock(requirements: str) -> str:
         Path(work, "requirements.in").write_text(requirements)
         run_tool(
             [
-                *("uv", "pip", "compile", "requirements.in", "--universal", NO_BUILD),
+                *("uv", "pip", "compile", "requirements.in", "--universal"),
+                *(NO_BUILD, NO_CONFIG),
                 f"--python-version={image_python()}",
                 "--generate-hashes",
                 f"--custom-compile-command={COMPILE_COMMAND}",

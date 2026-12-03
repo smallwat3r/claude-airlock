@@ -31,12 +31,15 @@ class Unread:
     """What claude is told over, to a claude that reads none of it: each
     write waits until it is closed, then fails as a pipe to a reader that
     is gone does. What a pipe holds before a write waits is the system's
-    to say, several of a test's lines on some (macOS)."""
+    to say, several of a test's lines on some (macOS). Set writing once
+    a write waits, see held."""
 
     def __init__(self) -> None:
         self._closed = threading.Event()
+        self.writing = threading.Event()
 
     def write(self, data: bytes) -> int:
+        self.writing.set()
         self._closed.wait()
         raise BrokenPipeError(errno.EPIPE, "Broken pipe")
 
@@ -80,6 +83,16 @@ def played(
         for piped in (agent._process.stdout, agent._process.stderr):
             if piped:
                 piped.close()
+
+
+def held(agent: pipe.Agent) -> None:
+    """Wait for the writer of an agent played without reads to hold the
+    first line on a pipe nothing reads. Until it does, that line still
+    waits to be said, and takes room: the writer is a thread, which may
+    not run for a while on a busy machine (macOS)."""
+    stdin = agent._process.stdin
+    assert isinstance(stdin, Unread)
+    assert stdin.writing.wait(PATIENCE)
 
 
 class PipeTest:
@@ -153,7 +166,9 @@ class PipeTest:
         with played("sleep", "30", reads=False) as agent:
             started = time.monotonic()
             large = {"text": "x" * (1 << 20)}
-            sent = [agent.send(large) for _ in range(pipe.SAID_BACKLOG + 50)]
+            sent = [agent.send(large)]
+            held(agent)
+            sent += [agent.send(large) for _ in range(pipe.SAID_BACKLOG + 50)]
             agent.refuse("r1", "no")
             agent.close()
             assert time.monotonic() - started < PATIENCE
@@ -172,7 +187,9 @@ class PipeTest:
             played("sleep", "30", reads=False) as agent,
         ):
             large = {"text": "x" * (1 << 20)}
-            sent = [agent.send(large) for _ in range(8)]
+            sent = [agent.send(large)]
+            held(agent)
+            sent += [agent.send(large) for _ in range(7)]
             assert sent[0]
             assert not sent[-1]
             assert agent.respond("r1", {"behavior": "allow"})
@@ -196,9 +213,7 @@ class PipeTest:
             # The first is taken by the writer, which holds it on a pipe
             # nothing reads
             assert agent.send(large)
-            deadline = time.monotonic() + PATIENCE
-            while agent._to_say.qsize() and time.monotonic() < deadline:
-                time.sleep(0.01)
+            held(agent)
             assert agent.send(large)
             assert not agent.send(large)
             assert agent.send({"type": "small"})

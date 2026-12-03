@@ -134,6 +134,8 @@ def test_the_versions_uv_takes_on_the_image_are_written_as_the_pins(
     assert wanted == "Scapy\nmcap_ros1_support\n"
     assert f"--python-version={pins.image_python()}" in command
     assert "--universal" not in command
+    # Nor a uv.toml of the host read, which would change what is taken
+    assert "--no-config" in command
     # Nor any package built, which would run its code on the host
     assert "--no-build" in command
     # Nothing to resolve, nothing is run
@@ -156,6 +158,7 @@ def test_a_lock_builds_no_package(monkeypatch: pytest.MonkeyPatch):
     assert pins.python_lock("x @ https://example.org/x-1.0.tar.gz\n") == "locked\n"
     ((command),) = asked
     assert "--no-build" in command
+    assert "--no-config" in command
 
 
 def test_the_pins_of_a_source_of_a_lock_are_refreshed_with_the_lock(

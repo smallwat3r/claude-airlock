@@ -252,20 +252,20 @@ lz4==4.4.5 \
     # via
     #   mcap
     #   rosbags
-mcap==1.6.0 \
-    --hash=sha256:7cd37fba2cf51d033f2139ca837d2ed3024dcec3cd9f8ecdf3d4d15930df6e17 \
-    --hash=sha256:d9aa1d9706ada964740536c7598b735a5aab677493d52c2be59fbd7467ec5664
+mcap==1.7.0 \
+    --hash=sha256:330bb88af45f0f82e0af35806fe6a9f07dc32bad1a891f08ad6fa20bd7109a95 \
+    --hash=sha256:472c93a96511a24342b1b6c70fe3021a555de27c1d91ecfd3c6a2e2fb9ba37b3
     # via
     #   -r requirements.in
     #   mcap-ros1-support
     #   mcap-ros2-support
-mcap-ros1-support==0.9.0 \
-    --hash=sha256:9583b58a4ca9fee70cf7e9e754d1577e6035e57b256286efa783affd35fe16b5 \
-    --hash=sha256:bbd321c0cb265875a7591d9301d1d9341a3d16c0639a30e8d03f8ab7201b4fce
+mcap-ros1-support==0.9.1 \
+    --hash=sha256:85569110c83976dd4dbe4192dba52b81219154105df99886803e2282de90c5e4 \
+    --hash=sha256:f64a80606fa59c5f7e3baa4a1023c0e30e35aa987556b5b9025e51f8dfa1fd7b
     # via -r requirements.in
-mcap-ros2-support==0.6.0 \
-    --hash=sha256:0b5f86c88432a1370b6c8f0e8a26d1403dc02495d751052e3dd9f9a0679645ef \
-    --hash=sha256:eb3058fa9dfba1c4e828fed1c02d133d2361db6446cf3f54b850de3b612fcb34
+mcap-ros2-support==0.7.0 \
+    --hash=sha256:865841fcd3af182f87a4ba94c274e027beced069c42134760e6fd1fec2e6268a \
+    --hash=sha256:de6b7cc5449b5c198f46138d89d105431b6f437ef47b5aeb59e931ee9c83367f
     # via -r requirements.in
 numpy==2.4.6 ; python_full_version < '3.12' \
     --hash=sha256:001fbb8e08d942dd57599e781f2472269ee7f2755fae407b4f67b2f0b17da3f1 \
@@ -486,9 +486,9 @@ pyyaml==6.0.4 \
     --hash=sha256:f5c410f9e2ffc9286279a46f2e8c107edaf3b1123510af59c828a9c15b23c9db \
     --hash=sha256:f617e4e5c619fef5284335b24e3af3a77ce08dc5c389ff4b25033bb2749032b7
     # via mcap-ros1-support
-rosbags==0.11.9 \
-    --hash=sha256:010c5a48b326e4dad6a79183db243c7b59188121d37b629d8c166ecaed3fc890 \
-    --hash=sha256:2d0df7de565dc13abd444a3c2681911fc6ef88095da3faced5c99719e5dc0fa4
+rosbags==0.11.11 \
+    --hash=sha256:16963a7ebac412e6484a28a3aff166522eae3e6d1b79c32dd7319a43a35b637c \
+    --hash=sha256:5a88ecffc6e12f6b0499f79c01db3434b1efa70fcc8d71e08435f8df916a4258
     # via -r requirements.in
 ruamel-yaml==0.19.1 \
     --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93 \
