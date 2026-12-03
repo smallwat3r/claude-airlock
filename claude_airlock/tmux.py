@@ -321,17 +321,15 @@ def run_in_tmux(
     """Start the session of this launch in a tmux of its own, with
     CLAUDE_AIRLOCK_TMUX: the launcher becomes the tmux that runs it again
     in its window, given the same arguments (argv). Returns where it does
-    not: for an action that runs no session, for claude without a
-    conversation (claude_args of claude -p, --version or mcp list), whose
-    output is read where it was asked for and not in a window held until
-    Enter is pressed, in a tmux of the launcher's already, and where tmux
-    cannot run, without a terminal (a piped run) or at one that cannot
-    move its cursor (TERM=dumb, Emacs's M-x shell), where it is said.
-    Fatal without tmux."""
+    not: for an action that runs no session, for what is done at once
+    (see _done_at_once), in a tmux of the launcher's already, and where
+    tmux cannot run, without a terminal (a piped run) or at one that
+    cannot move its cursor (TERM=dumb, Emacs's M-x shell), where it is
+    said. Fatal without tmux."""
     env = os.environ
     if not settings.tmux or action not in SESSIONS or _in_own_tmux(host, env):
         return
-    if action is Action.RUN and not has_a_conversation(claude_args):
+    if _done_at_once(action, claude_args):
         return
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return
@@ -350,6 +348,22 @@ def run_in_tmux(
     socket_path = os.path.join(directory, name)
     made = ["new-session", "-s", name, "--", *_launcher_command(argv)]
     _become(tmux, ["-S", socket_path, "-f", NO_CONFIG, *_started(config), *made])
+
+
+def _done_at_once(action: Action, args: list[str]) -> bool:
+    """Whether a session is done at once rather than worked in, given its
+    arguments: claude without a conversation (claude -p, --version or mcp
+    list), or bash given any (--shell -c COMMAND, a script). What it
+    writes is read where it was asked for, not in a window held until
+    Enter is pressed, and the launcher ends with its exit status, where
+    tmux ends with 0 whatever ran in it: claude-airlock --shell -c 'make
+    test' && git push pushes only when the tests passed. Any argument of
+    bash counts, one of a shell to be worked in too (--shell -l): run
+    outside tmux it is out of --attach's reach, a command run in tmux
+    would hide how it ended."""
+    if action is Action.SHELL:
+        return bool(args)
+    return action is Action.RUN and not has_a_conversation(args)
 
 
 def _session_at(tmux: str, socket_path: str) -> Held | None:

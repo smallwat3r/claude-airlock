@@ -49,6 +49,9 @@ if "list-sessions" in args:
     print(f"{{name}}\\t1\\t1764600000\\t{{projects[name]}}")
 """
 SAYS_DONE = "Enter closes this window"
+# A script that runs the launcher at its terminal, and writes how it ended
+SHELL = "/bin/sh"
+ENDED = '"$@"; echo "launcher ended with $?"'
 
 
 class TmuxTest(LauncherTest):
@@ -80,10 +83,15 @@ class TmuxTest(LauncherTest):
             **env,
         }
 
-    def at_a_terminal(self, *args: str, enter: bool = False, **env: str) -> str:
+    def at_a_terminal(
+        self, *args: str, enter: bool = False, scripted: bool = False, **env: str
+    ) -> str:
         """Run the launcher at a terminal until it ends, with Enter pressed
-        once it says it is done when asked. What it wrote."""
-        command = [*LAUNCH, *args]
+        once it says it is done when asked, and its exit status written
+        after it when it is run as a script runs it (see ENDED). What it
+        wrote."""
+        launch = [*LAUNCH, *args]
+        command = [SHELL, "-c", ENDED, "sh", *launch] if scripted else launch
         environment = self.environment(**env)
         running = Terminal(command, environment, PATIENCE, self.project)
         with contextlib.closing(running) as terminal:
@@ -229,6 +237,28 @@ class RunInTmuxTest(TmuxTest):
         assert self.tmux_calls() == []
         assert SAYS_DONE not in said
         assert len(self.runs()) == 1
+
+    @pytest.mark.parametrize(
+        "args", [("-c", "make test"), ("run.sh", "--fast"), ("-l",)]
+    )
+    def test_bash_given_arguments_runs_without_tmux_and_ends_as_it_did(self, args):
+        # As claude-airlock --shell -c 'make test' && git push reads it:
+        # tmux would end with 0, whatever bash ended with
+        said = self.at_a_terminal(
+            "--shell", *args, scripted=True, FAKE_SESSION="exit 3"
+        )
+        assert self.tmux_calls() == []
+        assert "launcher ended with 3" in said
+        assert SAYS_DONE not in said
+        (run,) = self.runs()
+        assert "--entrypoint=bash" in run
+        assert run[-len(args) :] == list(args)
+
+    def test_bash_without_arguments_runs_in_tmux(self):
+        self.at_a_terminal("--shell")
+        (call,) = self.tmux_calls()
+        assert call["args"][-2:] == [str(LAUNCHER), "--shell"]
+        assert self.runs() == []
 
     def test_at_a_terminal_tmux_cannot_run_at_it_is_said(self):
         said = self.at_a_terminal(TERM="dumb")
