@@ -28,21 +28,23 @@ from ...settings import Host, Settings
 # Each with what an editor leaves next to it with its content: a copy
 # (.netrc.bak, Vim's swap file .netrc.swp, Emacs's numbered backup
 # .netrc.~1~), Emacs's backup (.netrc~) and what it saves as it goes
-# (#.netrc#). No class of letters ([ab]): it leaves the watcher no marker
-# to pass over the rest by, see Secrets.markers of procwatch. Those of
-# dotenv and direnv apart, what a tool on the host loads into the
-# environment of what it runs, which the check of a session watches too,
-# see is_environment_file of build_files.py
+# (#.netrc#), and Vim's undo file, which has a dot put ahead of the name
+# where its swap file has none (..netrc.un~, ..env* takes direnv's too).
+# No class of letters ([ab]): it leaves the watcher no marker to pass
+# over the rest by, see Secrets.markers of procwatch. Those of dotenv and
+# direnv apart, what a tool on the host loads into the environment of
+# what it runs, which the check of a session watches too, see
+# is_environment_file of build_files.py
 ENVIRONMENT_NAMES = (
-    *(".env", ".env.*", ".env-*", ".env_*", ".env~", "#.env*#"),
+    *(".env", ".env.*", ".env-*", ".env_*", ".env~", "#.env*#", "..env*"),
     *(".envrc", ".envrc.*", ".envrc~"),
 )
 # What each of those has in what it folds to, see folded
 ENVIRONMENT_MARK = ".env"
 SHADOWED_NAMES = (
     *ENVIRONMENT_NAMES,
-    *(".netrc", ".netrc.*", ".netrc~", "#.netrc*#"),
-    *(".pypirc", ".pypirc.*", ".pypirc~", "#.pypirc*#"),
+    *(".netrc", ".netrc.*", ".netrc~", "#.netrc*#", "..netrc*"),
+    *(".pypirc", ".pypirc.*", ".pypirc~", "#.pypirc*#", "..pypirc*"),
 )
 
 SHADOW_EXEMPT = (".env.example", ".env.sample", ".env.template")

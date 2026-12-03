@@ -23,10 +23,12 @@ from claude_airlock.settings import Host
 PATIENCE = 30.0
 # Says what it was given, with what it was told of a tmux it would run
 # in, and answers list-sessions with FAKE_TMUX_PROJECTS, the project of
-# each session by name. With FAKE_TMUX_RUN, runs the command of a new
-# session as tmux does, under it: its parent, with TMUX saying so, and
-# each argument that ends with a backslash and a semicolon ending with
-# the semicolon alone
+# each session by name, as tmux writes to a client: one it does not take
+# for UTF-8, without -u, has all that is not printable ASCII as _, the
+# tabs among it. With FAKE_TMUX_RUN, runs the command of a new session
+# as tmux does, under it: its parent, with TMUX saying so, and each
+# argument that ends with a backslash and a semicolon ending with the
+# semicolon alone
 FAKE_TMUX = f"""#!{sys.executable}
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -46,7 +48,13 @@ if "list-sessions" in args:
     projects = json.loads(os.environ.get("FAKE_TMUX_PROJECTS", "{{}}"))
     if name not in projects:
         sys.exit(1)
-    print(f"{{name}}\\t1\\t1764600000\\t{{projects[name]}}")
+    said = f"{{name}}\\t1\\t1764600000\\t{{projects[name]}}"
+    named = ("LC_ALL", "LC_CTYPE", "LANG")
+    locale = next((os.environ[n] for n in named if os.environ.get(n)), "")
+    utf8 = "UTF-8" in locale.upper() or "UTF8" in locale.upper()
+    if not utf8 and "-u" not in args[: args.index("list-sessions")]:
+        said = "".join(c if " " <= c <= "~" else "_" for c in said)
+    print(said)
 """
 SAYS_DONE = "Enter closes this window"
 # A script that runs the launcher at its terminal, and writes how it ended
@@ -308,6 +316,23 @@ class AttachTest(TmuxTest):
         self.listening("proj")
         result = self.attached(other="/elsewhere", proj=str(self.project))
         assert self.attached_to(result) == "=proj"
+
+    def test_a_session_is_found_whatever_the_locale(self):
+        # Python gives what it runs a locale of UTF-8 for C or POSIX,
+        # unless LC_ALL says which
+        self.listening("proj")
+        projects = {"proj": str(self.project)}
+        result = self.launched(
+            "--attach", FAKE_TMUX_PROJECTS=json.dumps(projects), LC_ALL="C"
+        )
+        assert self.attached_to(result) == "=proj"
+        # And what it says of a session is as it is
+        projects = {"proj": "/ailleurs/théâtre"}
+        result = self.launched(
+            "--attach", "--list", FAKE_TMUX_PROJECTS=json.dumps(projects), LC_ALL="C"
+        )
+        assert result.stdout.startswith("proj "), result.stderr
+        assert "/ailleurs/théâtre  since " in result.stdout
 
     def test_a_session_is_named_whole_or_by_how_it_starts(self):
         self.listening("proj")

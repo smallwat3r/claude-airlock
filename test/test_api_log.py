@@ -26,6 +26,7 @@ from claude_airlock.report import follow
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.records import api_events
 from claude_airlock.sandbox.runtime import DOCKERS_OWN
+from claude_airlock.state import Lock
 
 # The session Claude Code says the calls are of
 SESSION = "8eade19a-9acf-4daf-bdff-a622fcdcfb52"
@@ -627,6 +628,67 @@ class ApiLogTest(LauncherTest):
             api_log.let_go_of_left_drops(self.host)
         assert len(self.notes()) == 4
         assert os.listdir(self.state / "api-drop") == []
+
+    def test_two_launchers_started_together_take_a_left_drop_once(self):
+        (self.state / "names").mkdir(parents=True, exist_ok=True)
+        self.drop = Path(api_log._fresh_drop(self.host, "claude-gone"))
+        for number in (1, 2, 3):
+            self.call(number)
+        # The first to come to what the drop holds goes on once the other
+        # has come there too, or waits for it to be done
+        other_there = threading.Event()
+        order = threading.Lock()
+        came: list[api_log.Keeper] = []
+        look = api_log.Keeper.look
+
+        def first_waits(keeper: api_log.Keeper, last: bool = False) -> None:
+            with order:
+                came.append(keeper)
+                first = len(came) == 1
+            if first:
+                other_there.wait(10)
+            else:
+                other_there.set()
+            look(keeper, last)
+
+        def said(message: str, *more: str) -> None:
+            if message.startswith("waiting for another launcher"):
+                other_there.set()
+
+        both = [
+            threading.Thread(target=api_log.let_go_of_left_drops, args=(self.host,))
+            for _ in range(2)
+        ]
+        with (
+            mock.patch.object(api_log.Keeper, "look", first_waits),
+            mock.patch.object(api_log, "container_gone", return_value=True),
+            mock.patch.object(api_log, "warn", side_effect=said) as warned,
+        ):
+            for each in both:
+                each.start()
+            for each in both:
+                each.join(30)
+        assert [note["message_id"] for note in self.notes()] == [
+            "msg_1",
+            "msg_2",
+            "msg_3",
+        ]
+        assert len(came) == 1
+        said_first = warned.call_args_list[0].args[0]
+        assert said_first.startswith("waiting for another launcher to take")
+        assert os.listdir(self.state / "api-drop") == []
+
+    def test_a_launch_with_no_drop_left_waits_for_no_other_launcher(self):
+        (self.state / "api-drop").mkdir(parents=True)
+        with self.host.state.locked(Lock.LEFT_BEHIND):
+            alone = threading.Thread(
+                target=api_log.let_go_of_left_drops, args=(self.host,)
+            )
+            with mock.patch.object(api_log, "warn") as warned:
+                alone.start()
+                alone.join(10)
+            assert not alone.is_alive()
+        warned.assert_not_called()
 
     def test_a_drop_whose_taking_did_not_end_is_left_for_the_next_launch(self):
         let_go = threading.Event()

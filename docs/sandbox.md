@@ -161,14 +161,15 @@ which one can still be moved.
 - **Secrets.** `.env`, `.envrc`, `.netrc` and `.pypirc` files read as
   empty, with the names they take for an environment or as a copy
   (`.env.local`, `.env-production`, `.env_local`, `.envrc.local`,
-  `.netrc.bak`), and what editors leave next to them with the same
+  `.netrc.bak`), and what editors leave next to them with their
   content: the backups and auto-saves of Emacs (`.env~`, `.env.~1~`,
-  `#.env#`) and the swap files of Vim (`.env.swp`). Templates such as
-  `.env.example` stay readable. `CLAUDE_AIRLOCK_SHADOW` hides more, by
-  file name globs (`*.pem:.npmrc`). Names match in any case, and an
-  accented letter composed or not, as macOS takes them for one: `.ENV`
-  and `.Env.local` read as empty too, `.ENV.EXAMPLE` stays readable. A
-  file to hide in a directory that folds case ends the launch, see
+  `#.env#`) and the swap and undo files of Vim (`.env.swp`,
+  `..env.un~`). Templates such as `.env.example` stay readable.
+  `CLAUDE_AIRLOCK_SHADOW` hides more, by file name globs
+  (`*.pem:.npmrc`). Names match in any case, and an accented letter
+  composed or not, as macOS takes them for one: `.ENV` and `.Env.local`
+  read as empty too, `.ENV.EXAMPLE` stays readable. A file to hide in a
+  directory that folds case ends the launch, see
   [Known limits](#known-limits).
   - Not hidden: files under `node_modules` or `.git`, which are not
     searched, and files made after the session started.

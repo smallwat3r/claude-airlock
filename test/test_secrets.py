@@ -120,12 +120,15 @@ class SecretsTest:
 
     def test_what_editors_leave_of_a_file_of_secrets_is_one(self):
         # dotenv's for an environment, copies, and what Emacs and Vim leave
-        # next to a file with its content
+        # next to a file with its content: Vim's swap file has no dot put
+        # ahead of a name that starts with one, its undo file has
         for name in (
             *(".env-production", ".env_local", ".envrc.local", ".netrc.bak"),
             *(".env~", ".env.~1~", "#.env#", "#.env.local#", ".env.swp"),
             *(".envrc~", "#.envrc#", ".netrc~", "#.netrc#", ".netrc.swp"),
             *(".pypirc~", "#.pypirc#", ".pypirc.~2~"),
+            *("..env.un~", "..env.local.un~", "..envrc.un~", "..envrc.local.un~"),
+            *("..netrc.un~", "..pypirc.un~"),
         ):
             assert names_secrets(name, SHADOWED_NAMES), name
         # Nor what only starts as one, nor a template
@@ -266,7 +269,9 @@ class HiddenTest(LauncherTest):
 
     def test_what_an_editor_leaves_of_a_file_of_secrets_reads_as_empty(self):
         # Emacs's backup and auto-save of an edited .env, Vim's swap file
-        left = (".env~", "#.env#", ".netrc.swp", ".env-production", ".envrc.local")
+        # and undo file
+        left = (".env~", "#.env#", ".netrc.swp", "..env.un~")
+        left += (".env-production", ".envrc.local")
         for name in left:
             (self.project / name).write_text("TOKEN=1\n")
         flags = self.launch().flags
