@@ -44,9 +44,12 @@ through() { # URL
 SOCKET_API="http://${DOCKER_HOST#tcp://}/containers"
 NO_CONTAINER=claude-smoke-no-such-container
 # What the socket proxy refuses in either mode: what writes to a container
-# or hands out its files, whatever the method it comes by
+# or hands out its files, whatever the method it comes by, and a version of
+# the API padded out, which the daemon reads as 1.47
 check_socket_denials() {
   local none="${SOCKET_API}/${NO_CONTAINER}"
+  check "a version of the API padded out is denied" \
+    denied "${SOCKET_API%/containers}/v1.$(printf '%0950d' 0)47/containers/${NO_CONTAINER}/logs"
   check "a write is denied" denied -X POST "${none}/stop"
   check "the input of a container is out of reach" \
     denied "${none}/attach/ws?stream=1&stdin=1"

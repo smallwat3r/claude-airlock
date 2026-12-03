@@ -58,6 +58,9 @@ NEVER = (
     "/v1.47/containers",
     "//containers/json",
     "/v1.47/v1.47/containers/json",
+    # A version of the API padded out, which docker reads as 1.47: the
+    # container would fall off the line the proxy logs
+    "/v1." + "0" * 950 + "47/containers/web_1/logs",
 )
 
 
