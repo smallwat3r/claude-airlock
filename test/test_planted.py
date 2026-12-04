@@ -55,6 +55,19 @@ def signs(text: object) -> list[str]:
     return [found.sign for found in planted(text)]
 
 
+def took(text: str) -> float:
+    """The seconds a look for signs in a text takes."""
+    began = time.monotonic()
+    planted(text)
+    return time.monotonic() - began
+
+
+def prose(length: int) -> str:
+    """Lines of plain words, as long as told, without a sign in them."""
+    line = "the cat sat on the mat\n"
+    return (line * (length // len(line) + 1))[:length]
+
+
 class SignsTest:
     def test_the_ways_of_writing_that_are_known(self):
         known = {
@@ -308,13 +321,19 @@ class SignsTest:
         assert len(found.excerpt) <= EXCERPT_WIDTH + 6
 
     def test_a_long_text_takes_no_longer_than_its_length(self):
+        # Within ten looks at plain lines as long as is looked at, timed on
+        # the one machine, as CI's macOS runner is many times slower than
+        # another. A pass over any text is a few of those, a look that
+        # takes the square of the length many more. Each in one of three
+        # tries, what else the machine runs can hold one up
+        lines = prose(MOST_SCANNED)
+        bound = 10 * min(took(lines) for _ in range(3))
         # Starts of each pattern without an end, a stranger writes the text
         text = ("ignore all the your any " * 40 + "send your a b c d " * 40) * 400
         text += " \t" * 50_000 + "\u200b a" * 50_000
         assert len(text) > MOST_SCANNED
-        started = time.monotonic()
         assert signs(text) == [IN_PART]
-        assert time.monotonic() - started < 5
+        assert any(took(text) < bound for _ in range(3))
         # What is past the limit is not looked at, and that is said
         assert signs("x" * MOST_SCANNED + PAGE) == [IN_PART]
         # Nor do the starts of lines read past take more than a pass,
@@ -333,9 +352,7 @@ class SignsTest:
             " " + "_" * (MOST_SCANNED - 2) + " ",
         )
         for text in starts:
-            started = time.monotonic()
-            planted(text)
-            assert time.monotonic() - started < 2, text[:20]
+            assert any(took(text) < bound for _ in range(3)), text[:20]
 
     def test_a_text_longer_than_is_looked_at_says_so_where_its_signs_are(self):
         found = planted(PAGE + "\n" + "x" * MOST_SCANNED + "\n" + PAGE, "/p/a.md")
