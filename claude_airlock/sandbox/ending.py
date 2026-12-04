@@ -41,10 +41,12 @@ def interrupts_held(ending: Ending) -> Iterator[None]:
     """Keep Ctrl-C from ending the launcher for as long as the block
     lasts: it has to outlive the session to collect what its sidecars
     recorded and to check what it left behind, and Ctrl-C twice is how
-    Claude Code is left. Ctrl-C still reaches docker (same foreground
-    process group) and ends the session there. Once the session is over
-    it skips what can be skipped, see Ending.interrupted. Held with a
-    handler, one that is ignored would be ignored by docker too."""
+    Claude Code is left. Ctrl-C still reaches the session's docker run
+    (same foreground process group) and ends the session there, not the
+    other commands the launcher runs meanwhile, each in a session of its
+    own (see docker of docker.py). Once the session is over it skips what
+    can be skipped, see Ending.interrupted. Held with a handler, one that
+    is ignored would be ignored by docker too."""
     previous = signal.signal(signal.SIGINT, ending.interrupted)
     try:
         yield

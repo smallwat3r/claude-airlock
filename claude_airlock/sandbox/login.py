@@ -504,6 +504,10 @@ class Keychain:
                 stderr=subprocess.DEVNULL,
                 timeout=SECURITY_WAIT,
                 check=False,
+                # Out of reach of a Ctrl-C at the terminal, as docker is,
+                # see docker of docker.py: what a session left of the
+                # login is written back as it ends
+                start_new_session=True,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             self._refused()

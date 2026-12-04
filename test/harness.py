@@ -64,14 +64,15 @@ MEASURED = {
 # It imports the standard library alone.
 FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 
-# Records its arguments, fails the "does it exist" queries so everything gets
-# created (but says the containers named in FAKE_RUNNING are up, and has the
-# networks of FAKE_NETWORKS, see networks_env, and gives every container the
-# addresses of FAKE_IP and the id of FAKE_ID), refuses to make a network
-# with what FAKE_NETWORK_REFUSED says, keeps what a build was given, says it
-# is the docker of FAKE_VERSION, answers docker info with FAKE_INFO (fails it
-# with FAKE_INFO_FAILS), and runs
-# FAKE_SESSION (a shell snippet) in place of the container
+# Records its arguments (and in FAKE_GROUPS, when given, which process group
+# and session each call is in), fails the "does it exist" queries so
+# everything gets created (but says the containers named in FAKE_RUNNING are
+# up, and has the networks of FAKE_NETWORKS, see networks_env, and gives
+# every container the addresses of FAKE_IP and the id of FAKE_ID), refuses
+# to make a network with what FAKE_NETWORK_REFUSED says, keeps what a build
+# was given, says it is the docker of FAKE_VERSION, answers docker info with
+# FAKE_INFO (fails it with FAKE_INFO_FAILS), and runs FAKE_SESSION (a shell
+# snippet) in place of the container
 FAKE_DOCKER = f"""#!{FAKE_PYTHON}
 import fcntl, json, os, shutil, subprocess, sys, time
 args = sys.argv[1:]
@@ -105,6 +106,12 @@ died_status = "" if died_status == "empty" else died_status
 with open(os.environ["FAKE_LOG"], "a") as log:
     fcntl.flock(log, fcntl.LOCK_EX)
     log.write(json.dumps(args) + "\\n")
+# Given FAKE_GROUPS, a line there for each call too: its arguments, and the
+# process group and the session it is in
+if "FAKE_GROUPS" in os.environ:
+    with open(os.environ["FAKE_GROUPS"], "a") as groups:
+        fcntl.flock(groups, fcntl.LOCK_EX)
+        groups.write(json.dumps([args, os.getpgrp(), os.getsid(0)]) + "\\n")
 # What is run in a container is read the same as whichever user runs it
 if args[:1] == ["exec"] and args[1:2] and args[1].startswith("--user="):
     del args[1]

@@ -83,6 +83,10 @@ def _git_says(*args: str) -> bytes | None:
             stderr=subprocess.DEVNULL,
             cwd="/",
             env=_git_environment(),
+            # Out of reach of a Ctrl-C at the terminal, as docker is, see
+            # docker of docker.py: a config git was ended on would be
+            # read as a file, and said changed when it was not
+            start_new_session=True,
         )
     except OSError:
         return None

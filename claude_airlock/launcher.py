@@ -34,6 +34,9 @@ def process_started(pid: int) -> str:
             errors="replace",
             check=False,
             timeout=PS_SECONDS,
+            # Out of reach of a Ctrl-C at the terminal, as docker is, see
+            # docker of docker.py: it is asked as a session is checked
+            start_new_session=True,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

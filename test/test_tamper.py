@@ -31,6 +31,7 @@ from claude_airlock.budget import Budget, Spent
 from claude_airlock.errors import Fatal
 from claude_airlock.notice import UserLeft, warn
 from claude_airlock.recording.procwatch import rules
+from claude_airlock.sandbox import login
 from claude_airlock.sandbox.check import (
     bounded,
     build_files,
@@ -2789,6 +2790,166 @@ class CtrlCAtTheEndTest:
             budget = ending.skippable(Budget(60))
         assert budget.spent is None
         assert capfd.readouterr().err == ""
+
+
+# A launcher as the check of a session that is over is made, with Ctrl-C
+# held, given the checkout to import from and what to ask: docker whether
+# the session's container is gone, or git what a config lists. Prints the
+# answer.
+AT_THE_END = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from claude_airlock.docker import container_gone
+from claude_airlock.sandbox.check.git_config import _git_says
+from claude_airlock.sandbox.ending import Ending, interrupts_held
+ending = Ending("claude-proj")
+ending.started()
+ending.session_over()
+ending.checking()
+with interrupts_held(ending):
+    if sys.argv[2] == "docker":
+        answer = container_gone("claude-proj")
+    else:
+        answer = _git_says("config", "--list", "-z")
+print(repr(answer), flush=True)
+"""
+
+# A docker or a git that says it has started, then waits to be let go on
+# and answers as the program would: docker lists no container, git one
+# entry of a config. Never for longer than a minute.
+HELD_UP = f"""#!{sys.executable}
+import os, sys, time
+open(os.environ["FAKE_STARTED"], "w").close()
+deadline = time.monotonic() + 60
+while not os.path.exists(os.environ["FAKE_GO"]) and time.monotonic() < deadline:
+    time.sleep(0.02)
+if os.path.basename(sys.argv[0]) == "git":
+    sys.stdout.write("core.bare\\nfalse\\0")
+"""
+
+# A program of the host that writes down the process group and the session
+# it is in, as the fake docker does with FAKE_GROUPS, and says nothing
+GROUP_TELLING = f"""#!{sys.executable}
+import json, os
+with open(os.environ["FAKE_GROUPS"], "a") as groups:
+    groups.write(json.dumps([os.getpgrp(), os.getsid(0)]) + "\\n")
+"""
+
+
+class CtrlCAtTheTerminalTest(LauncherTest):
+    """A Ctrl-C at the terminal is a SIGINT to its foreground process
+    group, the launcher's, sent here as the terminal sends it. With Ctrl-C
+    held it reaches the session's docker run alone, never what the launcher
+    asks meanwhile: the check of a session that is over is made whole, of
+    the files as they are."""
+
+    def asked_at_the_end(self, program: str) -> tuple[str, str]:
+        """What the launcher says and prints of what it asked a program
+        (docker or git, see AT_THE_END), and a Ctrl-C sent to it while the
+        program runs."""
+        held = self.work / "held"
+        held.mkdir()
+        for name in ("docker", "git"):
+            fake = held / name
+            fake.write_text(HELD_UP)
+            fake.chmod(0o755)
+        started, go = self.work / "started", self.work / "go"
+        environment = {
+            **os.environ,
+            "PATH": f"{held}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_STARTED": str(started),
+            "FAKE_GO": str(go),
+        }
+        launched = subprocess.Popen(
+            [sys.executable, "-I", "-c", AT_THE_END, str(ROOT), program],
+            cwd=self.work,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            # A process group of its own, as that of a launcher in the
+            # foreground of a terminal
+            start_new_session=True,
+        )
+        # Whatever becomes of the check: the program is let go on, and
+        # the launcher is ended
+        self.cleanup.callback(launched.wait)
+        self.cleanup.callback(launched.kill)
+        self.cleanup.callback(go.touch)
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert launched.poll() is None, launched.communicate()
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        os.killpg(launched.pid, signal.SIGINT)
+        go.touch()
+        printed, said = launched.communicate(timeout=30)
+        return printed, said
+
+    def test_a_ctrl_c_does_not_reach_docker_as_the_check_asks_it(self):
+        # Asked whether the container is gone: the check is not left for
+        # the next launch
+        printed, said = self.asked_at_the_end("docker")
+        assert printed == "True\n", said
+        # The launcher had the Ctrl-C, and held it
+        assert "Ctrl-C: the check of what this session left behind" in said
+
+    def test_a_ctrl_c_does_not_reach_git_as_the_check_asks_it(self):
+        # Asked what a config lists: it is not read as a file, which would
+        # say it changed when it did not
+        printed, said = self.asked_at_the_end("git")
+        assert printed == repr(b"core.bare\nfalse\0") + "\n", said
+        assert "Ctrl-C: the check of what this session left behind" in said
+
+    def test_only_the_sessions_run_and_a_build_are_in_the_launchers_group(self):
+        # Those Ctrl-C is for: the session's, and the build's to end. The
+        # launcher is in the group and the session of this process, which
+        # started it
+        told = self.work / "groups"
+        result = self.launch(FAKE_GROUPS=str(told))
+        assert result.status == 0, result.stderr
+        calls = [json.loads(line) for line in told.read_text().splitlines()]
+        ours = [os.getpgrp(), os.getsid(0)]
+        foreground = [args for args, *in_them in calls if in_them == ours]
+        assert [args[0] for args in foreground] == ["build", "run"]
+        assert "--name=claude-proj" in foreground[1]
+        # Every other in a session of its own, of which there are many
+        apart = [args for args, _, session in calls if session != ours[1]]
+        assert len(apart) == len(calls) - 2
+        assert len(apart) > 10
+
+    def test_the_other_programs_of_the_host_are_out_of_its_reach_too(
+        self, subtests: pytest.Subtests
+    ):
+        told = self.work / "groups"
+        self.cleanup.enter_context(
+            unittest.mock.patch.dict(os.environ, {"FAKE_GROUPS": str(told)})
+        )
+        keychain = self.work / "login.keychain-db"
+        keychain.touch()
+
+        def started() -> str:
+            # As a session is checked, where there is no /proc to read
+            with unittest.mock.patch.object(launcher, "Path", side_effect=OSError):
+                return launcher.process_started(os.getpid())
+
+        asked = {
+            # As a config is read
+            "git": lambda: git_config._git_says("config", "--list", "-z"),
+            "ps": started,
+            # As the login is written back once a session is over
+            "security": lambda: login.Keychain(str(keychain), "me").read(),
+        }
+        for name, ask in asked.items():
+            with subtests.test(program=name):
+                fake = self.work / "bin" / name
+                fake.write_text(GROUP_TELLING)
+                fake.chmod(0o755)
+                told.unlink(missing_ok=True)
+                ask()
+                group, session = json.loads(told.read_text())
+                assert group != os.getpgrp()
+                assert session != os.getsid(0)
 
 
 class ToldToEndTest(LauncherTest):

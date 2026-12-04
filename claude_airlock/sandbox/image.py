@@ -359,8 +359,10 @@ def build_image(image: Image, host: Host, *build_options: str) -> int:
             f"--build-arg=HOST_HOME={host.home}",
             context,
             stdout=sys.stderr,
-            # For as long as it takes: every feature, without a cache
+            # For as long as it takes: every feature, without a cache. In
+            # the foreground, Ctrl-C ends it as docker ends a build
             timeout=None,
+            foreground=True,
         ).returncode
 
 

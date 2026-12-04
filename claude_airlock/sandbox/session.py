@@ -636,8 +636,10 @@ def run_session(
             status = through(command, on_started=ending.started)
         else:
             # For as long as the session runs, and it did run once docker
-            # ends, see unstartable of docker.py for when it cannot start
-            status = docker(*command, timeout=None).returncode
+            # ends, see unstartable of docker.py for when it cannot start.
+            # In the foreground: the terminal is the session's, its Ctrl-C
+            # and the changes of its size too
+            status = docker(*command, timeout=None, foreground=True).returncode
             ending.started()
     finally:
         ending.session_over()

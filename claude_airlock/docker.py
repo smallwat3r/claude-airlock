@@ -147,6 +147,7 @@ def docker(
     stderr: int | IO | None = None,
     text: bool = True,
     timeout: float | None = ITS_KIND,
+    foreground: bool = False,
 ) -> subprocess.CompletedProcess:
     """Run a docker command, its output going where stdout and stderr say
     (the launcher's own by default), read as text unless told not to. It
@@ -154,7 +155,19 @@ def docker(
     told, or with None as long as it takes. One that does not end in its
     time is ended and said to have failed, with TIMED_OUT: whoever asked
     goes on as after any docker command that failed. One that cannot be
-    started is Fatal, see unstartable."""
+    started is Fatal, see unstartable.
+
+    In a session of its own, unless told it is in the foreground, as the
+    session's docker run and a build are, which Ctrl-C is for. Ctrl-C at
+    the terminal is a SIGINT to the launcher's whole process group, which
+    the launcher holds while it has a session (see interrupts_held of
+    sandbox/ending.py): it must not end what is asked of docker
+    meanwhile, a look of a recorder as a chat's turn is interrupted, or
+    whether the container is gone as what a session left behind is
+    checked. Where Ctrl-C is not held, the launcher ends on it, and
+    subprocess.run ends the command with it. A session and not a process
+    group alone: one in the background of the terminal is stopped when it
+    writes there, under stty tostop."""
     seconds = patience(args) if timeout == ITS_KIND else timeout
     try:
         return subprocess.run(
@@ -165,6 +178,7 @@ def docker(
             errors="replace" if text else None,
             check=False,
             timeout=seconds,
+            start_new_session=not foreground,
         )
     except OSError as problem:
         raise unstartable(problem, args) from None
