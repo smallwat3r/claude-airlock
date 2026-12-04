@@ -74,8 +74,15 @@ FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 # FAKE_INFO (fails it with FAKE_INFO_FAILS), and runs FAKE_SESSION (a shell
 # snippet) in place of the container
 FAKE_DOCKER = f"""#!{FAKE_PYTHON}
-import fcntl, json, os, shutil, subprocess, sys, time
+import fcntl, json, os, sys, time
 args = sys.argv[1:]
+# What a few calls alone use, and long to import: copies (cp, build) and
+# a session played (run). The many other calls of a launch start sooner
+# without them
+if args[:1] in (["cp"], ["build"]):
+    import shutil
+elif args[:1] == ["run"]:
+    import subprocess
 # The parts of a capture that are not the main one have a file of their
 # own, given by these: one not given has the header alone, as tcpdump
 # writes it as it starts. The latest part is the directory of a ring of
