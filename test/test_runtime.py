@@ -23,7 +23,7 @@ from unittest import mock
 import conftest
 import pytest
 from fakes import GIB, HOSTNET, INFO, FakeSession, docker_info, gvisor
-from harness import LauncherTest, prompts_at
+from harness import LauncherTest, group_telling, in_a_session_of_its_own, prompts_at
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
@@ -228,27 +228,6 @@ class LaunchTest(LauncherTest):
         )
 
 
-# A docker that writes down the process group and the session it is in
-# when it follows docker's events, then waits to be ended
-GROUP_TELLING = f"""#!{sys.executable}
-import os, sys, time
-if sys.argv[1] == "events":
-    with open(os.environ["FAKE_GROUP"], "a") as told:
-        told.write(f"{{os.getpgrp()}} {{os.getsid(0)}}\\n")
-    time.sleep(30)
-"""
-
-
-def in_a_session_of_its_own(told: Path) -> bool:
-    """Whether what GROUP_TELLING wrote down is a session and a process
-    group other than this one's, once it has."""
-    deadline = time.monotonic() + 10
-    while not told.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    group, session = map(int, told.read_text().split()[:2])
-    return group != os.getpgrp() and session != os.getsid(0)
-
-
 class LimitsTest(LauncherTest):
     """What docker says of a session's limits while it runs, listened to
     from outside it."""
@@ -306,13 +285,12 @@ class LimitsTest(LauncherTest):
         assert started[0].stdout.closed
         assert hit.lines() == []
 
-    def test_what_listens_to_docker_is_out_of_reach_of_a_ctrl_c(self, monkeypatch):
+    def test_what_listens_to_docker_is_out_of_reach_of_a_ctrl_c(self):
         # A Ctrl-C at the terminal is a SIGINT to the launcher's process
         # group, how a chat interrupts a turn: docker events is in a
         # session of its own, which it does not reach
         told = self.work / "group"
-        monkeypatch.setenv("FAKE_GROUP", str(told))
-        (self.work / "bin" / "docker").write_text(GROUP_TELLING)
+        (self.work / "bin" / "docker").write_text(group_telling(told, "events"))
         with self.watched():
             assert in_a_session_of_its_own(told)
 

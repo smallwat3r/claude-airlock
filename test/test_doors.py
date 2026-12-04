@@ -17,7 +17,13 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from harness import LauncherTest, mounts_host_sockets, prompts_at
+from harness import (
+    LauncherTest,
+    group_telling,
+    in_a_session_of_its_own,
+    mounts_host_sockets,
+    prompts_at,
+)
 
 from claude_airlock import docker, errors, settings, state
 from claude_airlock.events import COUNT_COMES
@@ -538,19 +544,6 @@ class AgentDoorTest(LauncherTest):
         assert followed() == []
 
 
-# A docker that writes down the process group and the session it is in
-# when it follows the proxy's log, then waits to be ended. Asked anything
-# else, it says the address of a session
-GROUP_TELLING = f"""#!{sys.executable}
-import os, sys, time
-if sys.argv[1] == "logs":
-    with open(os.environ["FAKE_GROUP"], "a") as told:
-        told.write(f"{{os.getpgrp()}} {{os.getsid(0)}}\\n")
-    time.sleep(30)
-print("172.20.0.5")
-"""
-
-
 class SocketWatchTest(LauncherTest):
     @pytest.fixture(autouse=True)
     def docker_socket(self, sandbox: None, unix_socket: str) -> None:
@@ -652,22 +645,18 @@ class SocketWatchTest(LauncherTest):
             " read again (docker ended with status 1)"
         ) in said
 
-    def test_the_log_is_out_of_reach_of_a_ctrl_c(self, monkeypatch):
+    def test_the_log_is_out_of_reach_of_a_ctrl_c(self):
         # A Ctrl-C at the terminal is a SIGINT to the launcher's process
         # group, how a chat interrupts a turn: what follows the log is in
-        # a session of its own, which it does not reach
+        # a session of its own, which it does not reach. Asked anything
+        # else, docker says the address of a session
         told = self.work / "group"
-        monkeypatch.setenv("FAKE_GROUP", str(told))
-        (self.work / "bin" / "docker").write_text(GROUP_TELLING)
+        fake = group_telling(told, "logs", answer="172.20.0.5\n")
+        (self.work / "bin" / "docker").write_text(fake)
         host = settings.Host(str(self.home), str(self.project), "", "")
         watch = socket_watch.SocketWatch(host, "claude-proj", "claude-proj", "p")
         try:
-            deadline = time.monotonic() + 10
-            while not told.exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            group, session = map(int, told.read_text().split()[:2])
-            assert group != os.getpgrp()
-            assert session != os.getsid(0)
+            assert in_a_session_of_its_own(told)
         finally:
             watch.close()
 

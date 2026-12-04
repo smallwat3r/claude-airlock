@@ -404,6 +404,35 @@ if args[0] == "run" and "--detach" not in args and "FAKE_SESSION" in os.environ:
 """
 
 
+def group_telling(told: Path, followed: str, answer: str = "") -> str:
+    """A docker that writes down in told the process group and the session
+    it is in when it follows something (its command, as "logs"), then
+    waits to be ended. Asked anything else, it prints answer. Written
+    aside, then moved in place: in_a_session_of_its_own reads it as soon
+    as it is there."""
+    return f"""#!{sys.executable}
+import os, sys, time
+told = {str(told)!r}
+if sys.argv[1] == {followed!r}:
+    aside = f"{{told}}.{{os.getpid()}}"
+    with open(aside, "w") as written:
+        written.write(f"{{os.getpgrp()}} {{os.getsid(0)}}\\n")
+    os.replace(aside, told)
+    time.sleep(30)
+sys.stdout.write({answer!r})
+"""
+
+
+def in_a_session_of_its_own(told: Path) -> bool:
+    """Whether what group_telling wrote down in told is a session and a
+    process group other than this one's, once it has."""
+    deadline = time.monotonic() + 10
+    while not told.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    group, session = map(int, told.read_text().split())
+    return group != os.getpgrp() and session != os.getsid(0)
+
+
 def prompts_at(*times: float) -> list[dict]:
     """Transcript entries for a prompt at each of the given times, enough
     for a transcript to span them."""
