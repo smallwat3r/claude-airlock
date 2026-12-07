@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import socket
 import sys
@@ -24,14 +25,25 @@ PROCESSES_A_WORKER = 32
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
     """How many workers --numprocesses=auto stands for. Inside a sandbox
     as many as its limit of processes (CLAUDE_AIRLOCK_PIDS) has room for,
-    never more than there are cores: under gVisor a session that runs into
-    that limit is ended as a whole. Anywhere else pytest-xdist counts the
-    cores itself."""
+    never more than there are cores, nor than the CPUs it may use: under
+    gVisor a session that runs into that limit is ended as a whole, and
+    a CPU limit leaves the count of cores as it is. Anywhere else
+    pytest-xdist counts the cores itself."""
     limit = os.environ.get("CLAUDE_AIRLOCK_PIDS", "")
     if not limit.isdigit():
         return None
-    cores = os.process_cpu_count() or 1
-    return max(1, min(cores, int(limit) // PROCESSES_A_WORKER))
+    cores = min(os.process_cpu_count() or 1, _cpus() or math.inf)
+    return max(1, min(int(cores), int(limit) // PROCESSES_A_WORKER))
+
+
+def _cpus() -> int | None:
+    """The CPUs a sandbox may use (CLAUDE_AIRLOCK_CPUS, which can be a
+    fraction), rounded up, none where there is no such limit."""
+    try:
+        cpus = float(os.environ.get("CLAUDE_AIRLOCK_CPUS", ""))
+    except ValueError:
+        return None
+    return math.ceil(cpus) if math.isfinite(cpus) and cpus > 0 else None
 
 
 @pytest.fixture

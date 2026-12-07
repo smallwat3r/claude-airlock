@@ -103,10 +103,16 @@ class RuntimeTest:
 class WorkersTest:
     """How many workers these checks run on, see conftest.py."""
 
-    def workers(self, monkeypatch: pytest.MonkeyPatch, limit: str | None) -> int | None:
-        monkeypatch.delenv("CLAUDE_AIRLOCK_PIDS", raising=False)
-        if limit is not None:
-            monkeypatch.setenv("CLAUDE_AIRLOCK_PIDS", limit)
+    def workers(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        limit: str | None,
+        cpus: str | None = None,
+    ) -> int | None:
+        for name, value in (("PIDS", limit), ("CPUS", cpus)):
+            monkeypatch.delenv(f"CLAUDE_AIRLOCK_{name}", raising=False)
+            if value is not None:
+                monkeypatch.setenv(f"CLAUDE_AIRLOCK_{name}", value)
         monkeypatch.setattr(conftest.os, "process_cpu_count", lambda: 24)
         return conftest.pytest_xdist_auto_num_workers(mock.Mock())
 
@@ -117,6 +123,18 @@ class WorkersTest:
         # Never more than there are cores, and never none
         assert self.workers(monkeypatch, "4096") == 24
         assert self.workers(monkeypatch, "16") == 1
+
+    def test_a_sandbox_with_a_cpu_limit_gets_no_more_workers_than_cpus(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        assert self.workers(monkeypatch, "512", cpus="4") == 4
+        assert self.workers(monkeypatch, "512", cpus="2.5") == 3
+        assert self.workers(monkeypatch, "512", cpus="0.5") == 1
+        # Still no more than the process limit has room for
+        assert self.workers(monkeypatch, "64", cpus="4") == 2
+        # No limit of CPUs, or none that is one, leaves the cores
+        for unlimited in ("", "0", "nan", "inf", "-2", "four"):
+            assert self.workers(monkeypatch, "512", cpus=unlimited) == 16
 
     def test_outside_a_sandbox_the_cores_are_counted_as_ever(
         self, monkeypatch: pytest.MonkeyPatch
