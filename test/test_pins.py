@@ -336,6 +336,20 @@ def test_what_the_locks_are_made_from_is_among_the_files_of_a_run(
     assert not [path for path in paths if path.name.endswith((".txt", "lock.json"))]
 
 
+def test_a_relative_config_home_is_ignored_as_the_launcher_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    mine = tmp_path / "config" / "claude-airlock" / "features" / "mine"
+    mine.mkdir(parents=True)
+    (mine / "requirements.in").write_text("x==1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "config")
+    assert not [path for path in pins.default_paths() if "mine" in path.parts]
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    assert mine / "requirements.in" in pins.default_paths()
+
+
 def test_ci_runs_the_uv_of_the_image_and_the_two_are_refreshed_together():
     image = (ROOT / "docker" / "base.Dockerfile").read_text()
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()

@@ -104,7 +104,9 @@ without a plugin enabled on the host. The `python`, `go`, `cpp`,
   removed where no container uses it, said either way.
 - Images and downloads are pinned by digest or checksum. Claude Code's
   auto-updater is off, so to upgrade you refresh the pins. This needs uv
-  and npm on the host, and covers your own features too:
+  and npm on the host, and covers your own features too, which it reads
+  as they are, without the launcher's checks of [links a session could
+  have left](sandbox.md#links-a-session-could-have-left):
 
 ```
 docker/update-pins.py

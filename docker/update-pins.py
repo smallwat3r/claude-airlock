@@ -970,7 +970,10 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
 
 
 def default_paths() -> list[Path]:
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    # Not from a relative XDG_CONFIG_HOME, which the spec has ignored, as
+    # the launcher does: it would lead from wherever the run is started
+    said = os.environ.get("XDG_CONFIG_HOME", "")
+    config = Path(said) if os.path.isabs(said) else Path.home() / ".config"
     features = (HERE / "features", config / "claude-airlock" / "features")
     # Claude Code's own, a directory of its own next to the features
     places = (*features, HERE)
