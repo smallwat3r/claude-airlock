@@ -68,6 +68,8 @@ files = ["claude_airlock", "bin/claude-airlock", "docker/update-pins.py", "test"
 disable_error_code = ["annotation-unchecked"]
 warn_unused_ignores = true
 warn_redundant_casts = true
+# A comparison of types that are never equal, a check that never holds
+strict_equality = true
 
 # The excalidraw feature's script drives the Playwright of the image, which
 # the project does not install
