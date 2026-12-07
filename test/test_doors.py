@@ -32,6 +32,8 @@ from claude_airlock.report import follow
 from claude_airlock.report.records import door_events
 from claude_airlock.sandbox.net import networks, socket_proxy
 
+# How long a check waits for what a busy machine can be slow to do
+PATIENCE = 30.0
 KEY = b"\x00\x00\x00\x0bssh-ed25519" + b"\x00\x00\x00\x20" + bytes(range(32))
 PROXY_LOG = (
     "172.20.0.5:51234 [16/Nov/2026:19:02:11.123] dockerfrontend"
@@ -579,9 +581,12 @@ class SocketWatchTest(LauncherTest):
             == "fd00::5"
         )
 
-    def watched(self, addresses: str = "172.20.0.5", **env: str) -> list[dict]:
+    def watched(
+        self, addresses: str = "172.20.0.5", follows: int = 1, **env: str
+    ) -> list[dict]:
         """The uses noted of a session whose proxy logged PROXY_LOG, with
-        the fake's environment. Called directly, the socket path is a
+        the fake's environment, that ends once its proxy's log was
+        followed so many times. Called directly, the socket path is a
         constant of the socket_proxy module."""
         host = self.host
         environment = {
@@ -596,8 +601,18 @@ class SocketWatchTest(LauncherTest):
                 with socket_watch.socket_proxy_watched(
                     asked, host, "claude-proj", "claude-proj"
                 ):
-                    time.sleep(0.5)
+                    self.followed(follows)
         return doors.read_uses(host, 0, time.time() + 5)
+
+    def followed(self, times: int) -> None:
+        """Wait until the fake docker was asked to follow the proxy's log so
+        many times. Not for a set time: the address of the session is
+        looked up first, which a busy machine can take longer over, and a
+        session over before its log is followed has nothing noted."""
+        deadline = time.monotonic() + PATIENCE
+        while len([c for c in self.calls() if c[:2] == ["logs", "--follow"]]) < times:
+            assert time.monotonic() < deadline, f"not followed {times} times"
+            time.sleep(0.02)
 
     def later_calls(self) -> Path:
         """What the proxy logged once the first follow of it ended: a call
@@ -624,7 +639,7 @@ class SocketWatchTest(LauncherTest):
 
     def test_a_log_that_ends_is_followed_again(self, monkeypatch, capsys):
         monkeypatch.setattr(docker, "FOLLOW_AGAIN_AFTER", 0.1)
-        uses = self.watched(FAKE_PROXY_LOG_AGAIN=str(self.later_calls()))
+        uses = self.watched(follows=2, FAKE_PROXY_LOG_AGAIN=str(self.later_calls()))
         # Once by the follow again, and not again after
         assert [use["path"].rpartition("/")[2] for use in uses][-1:] == ["later"]
         assert len(uses) == 3
