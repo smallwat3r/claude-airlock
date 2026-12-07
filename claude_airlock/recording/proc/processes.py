@@ -625,7 +625,8 @@ class ProcessRecord:
     # through, none when none did: what it held past them was not seen
     too_many_descriptors: int | None = None
     # Whether more files of secrets were found than the watcher knows by
-    # their inode: one past them held under another name was not seen
+    # their inode, or looks at in a directory of them: one past them held
+    # under another name was not seen
     too_many_found: bool = False
     # The session's own Claude Code, by its id: the first process noted
     # to run the image's program as a child of the container's init, none

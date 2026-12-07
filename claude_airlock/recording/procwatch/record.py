@@ -57,9 +57,10 @@ class Note(enum.StrEnum):
     # socket or a file of secrets it held past them was not seen
     TOO_MANY_DESCRIPTORS = "too many descriptors"
     # More files of secrets were found than are known by what the kernel
-    # knows them by, see MOST_LINKED of linked.py: one past them that a
-    # process held under another name, a hard link or the name it was
-    # moved to, was not seen to be one. Said once
+    # knows them by, or were in a directory of them than are looked at,
+    # see MOST_LINKED and MOST_IN_DIRECTORY of linked.py: one past them
+    # that a process held under another name, a hard link or the name it
+    # was moved to, was not seen to be one. Said once
     TOO_MANY_FOUND = "too many found"
     # Not the watcher's: the runtime began to tell the launcher what runs
     # in the session, see gvisor.py

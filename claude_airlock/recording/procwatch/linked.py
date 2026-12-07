@@ -40,9 +40,9 @@ class Linked:
     from when it was first found until the session is over, by the path
     and the kind it had then, wherever it is since: a move is no open,
     and the next look finds nothing at its name. No more than MOST_LINKED
-    found at a look nor kept known, a session can fill the directories of
-    secrets with as many as it likes: whether there were more is said,
-    see too_many. Those found at the last look are known as they were
+    found at a look nor kept known, nor MOST_IN_DIRECTORY looked at in a
+    directory of them, a session can fill the directories of secrets with
+    as many as it likes: whether there were more is said, see too_many. Those found at the last look are known as they were
     found then all the same, a link to one is seen through while it is
     there.
 
@@ -63,7 +63,8 @@ class Linked:
         self._found: dict[Identity, tuple[str, str]] = {}
         self._kept: dict[Identity, tuple[str, str]] = {}
         self._looked = -math.inf
-        # Whether more were found than are known, see MOST_LINKED
+        # Whether more were found than are known, or were in a directory
+        # of them than are looked at
         self.too_many = False
 
     def look(self, root: str, now: float) -> None:
@@ -125,7 +126,10 @@ class Linked:
             if reached is None or reached in walked:
                 continue
             walked.add(reached)
-            for below, about in _files_below(reached):
+            below_it, more = _files_below(reached)
+            if more:
+                self.too_many = True
+            for below, about in below_it:
                 held = self._secrets.of(directory + below)
                 if held:
                     yield directory + below, held, about
@@ -177,10 +181,11 @@ def _file(path: str) -> os.stat_result | None:
     return about if stat.S_ISREG(about.st_mode) else None
 
 
-def _files_below(top: str) -> list[tuple[str, os.stat_result]]:
+def _files_below(top: str) -> tuple[list[tuple[str, os.stat_result]], bool]:
     """The files below a directory, each by its path from it (/a/b), with
-    what stat says of it: no more than MOST_IN_DIRECTORY of what is there
-    looked at, and no link followed."""
+    what stat says of it, and whether there was more than was looked at:
+    no more than MOST_IN_DIRECTORY of what is there, and no link
+    followed."""
     found: list[tuple[str, os.stat_result]] = []
     waiting = [""]
     looked = 0
@@ -201,4 +206,4 @@ def _files_below(top: str) -> list[tuple[str, os.stat_result]]:
                             found.append((path, about))
         except OSError:
             continue
-    return found
+    return found, looked > MOST_IN_DIRECTORY or bool(waiting)

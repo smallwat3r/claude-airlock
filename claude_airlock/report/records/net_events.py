@@ -42,7 +42,7 @@ from ...recording.proc.processes import (
 )
 from ...recording.proc.secrets import own_login, said
 from ...recording.procwatch import MOST_DESCRIPTORS
-from ...recording.procwatch.linked import MOST_LINKED
+from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
 from ...recording.records import TracedSession, read_traced_sessions
 from ...recording.started import stays_between
 from ...state import TRACED_SESSIONS
@@ -1030,7 +1030,8 @@ def _not_looked_for(record: ProcessRecord) -> list[str]:
     if record.too_many_found:
         lines.append(
             "  more files of secrets were found than the watcher knows by"
-            f" their inode, {MOST_LINKED}: one held under another name past"
+            f" their inode, {MOST_LINKED}, or looks at in a directory of"
+            f" them, {MOST_IN_DIRECTORY}: one held under another name past"
             " them was NOT LOOKED FOR"
         )
     return lines

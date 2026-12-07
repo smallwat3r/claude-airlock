@@ -651,13 +651,21 @@ class WatcherTest(LauncherTest):
     def test_no_more_of_a_directory_of_secrets_is_looked_at_than_the_most(self):
         root = self.session_root()
         keys = root / HOME.lstrip("/") / ".ssh"
-        for n in range(20):
+        for n in range(3):
             (keys / f"k{n}").write_text("secret")
+        whole = linked.Linked(session_secrets())
         inodes = linked.Linked(session_secrets())
         with mock.patch.object(linked, "MOST_IN_DIRECTORY", 5):
+            whole.look(str(root), 0.0)
+            for n in range(3, 20):
+                (keys / f"k{n}").write_text("secret")
             inodes.look(str(root), 0.0)
         known = [inodes.of(linked.identity(key.stat())) for key in keys.iterdir()]
         assert 0 < len([one for one in known if one]) <= 5
+        # Which is said, as more than are known by their inode is, and not
+        # of a directory that holds no more than are looked at
+        assert inodes.too_many
+        assert not whole.too_many
 
     def test_without_rules_no_descriptor_is_read(self):
         proc = self.holding(812, f"{HOME}/.ssh/id_rsa")
