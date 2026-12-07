@@ -319,7 +319,7 @@ def _offered(listed: bytes) -> tuple[str, ...]:
     found: list[str] = []
     reader = Cursor(listed)
     reader.skip(2)  # the length of the list
-    while reader.rest() and len(found) < MOST_OFFERED:
+    while reader.left() and len(found) < MOST_OFFERED:
         name = reader.take(reader.number(1))
         found.append(name[:OFFERED_LENGTH].decode("ascii", "replace"))
     return tuple(found)
@@ -336,7 +336,7 @@ def _handshake(sent: bytes) -> bytes:
     records = Cursor(sent)
     held: list[bytes] = []
     try:
-        while records.rest() and records.number(1) == TLS_HANDSHAKE:
+        while records.left() and records.number(1) == TLS_HANDSHAKE:
             records.skip(2)  # version
             length = records.number(2)
             fragment = sent[records.at : records.at + length]

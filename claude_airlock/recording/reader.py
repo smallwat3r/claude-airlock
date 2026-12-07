@@ -32,5 +32,7 @@ class Cursor:
     def skip(self, count: int) -> None:
         self.take(count)
 
-    def rest(self) -> bytes:
-        return self.data[self.at :]
+    def left(self) -> int:
+        """How many bytes are left to read, without a copy of them: what a
+        loop over the parts of a message asks after each part."""
+        return len(self.data) - self.at

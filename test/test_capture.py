@@ -876,6 +876,11 @@ class ToldOfConnectionsTest:
             )
             capture = read_parts([looked_up, *self.connected(records)])
             assert [what for _, what, _ in capture.noticed] == noted, at
+        # Behind as many empty records as its sender likes, each read once
+        empty = b"\x16\x03\x01\x00\x00"
+        assert payloads.tls_hello(empty * 2000 + hello) == payloads.Hello(
+            "other.test", (), whole=True
+        )
         # The header of its record sent on its own, then the rest: the
         # capture takes both, and they are read together
         capture = read_parts([looked_up, *self.connected(hello[:5], hello[5:])])
