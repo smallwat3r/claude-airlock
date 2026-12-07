@@ -61,7 +61,8 @@ MOST_GIT_RUNS = 1000
 # split into words, of the files of instructions searched for the files
 # they name, and of what git lists of a config: those of a project, all of
 # its CLAUDE.md files with what they import, come to a few megabytes at
-# most, and 32 MB of commands take shlex some 15 seconds here.
+# most, and 32 MB of commands take shlex some 15 seconds here, in short
+# words or quoted ones (see words.py).
 MOST_PARSED_BYTES = 32 * 1024 * 1024
 # And its steps: each directory listed and each entry of it, each word of
 # a command or of instructions tried for a path, each a stat or two. A

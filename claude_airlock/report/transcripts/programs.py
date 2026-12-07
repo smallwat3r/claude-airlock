@@ -2,18 +2,17 @@
 commands: what --trace stats counts the commands of the sessions by.
 
 A command is the session's to write and is read no further than its
-words, as shlex splits them: what a variable, an alias or a function
-stands for is not looked into, and a command the shell would not read is
-taken a word at a time. Its lines are those the shell reads (see
-command_lines of calls.py), without what its here-documents hold."""
+words, as shlex splits them (see words.py): what a variable, an alias or
+a function stands for is not looked into, and a command the shell would
+not read is taken a word at a time. Its lines are those the shell reads
+(see command_lines of calls.py), without what its here-documents hold."""
 
 from __future__ import annotations
 
-import re
-import shlex
 from collections.abc import Iterator
 
 from ...events import flat
+from ...words import shell_words
 from .calls import command_lines
 from .heredocs import heredocs_dropped
 
@@ -33,14 +32,6 @@ LEADING = frozenset(
 # Words of the shell that end what they are in, or start what has no
 # command in its first words (for x in a b)
 NO_COMMAND = frozenset({"fi", "done", "esac", "for", "case", "select", "function"})
-# The longest run of what shlex does not split on that it is given, the
-# rest of a longer one left out: it adds to a word a character at a time,
-# which takes the square of the word's length, and a command is the
-# session's to write. Far longer than a program's name. A quote left out
-# with the rest has the command taken a word at a time, see _words.
-LONGEST_WORD = 4096
-_UNSPLIT = "[^ \t\r\n]"
-_LONG_WORD = re.compile(f"(?<!{_UNSPLIT})({_UNSPLIT}{{{LONGEST_WORD}}}){_UNSPLIT}+")
 
 
 def programs(command: str) -> Iterator[str]:
@@ -68,18 +59,15 @@ def programs(command: str) -> Iterator[str]:
 
 
 def _words(command: str) -> list[str]:
-    """The words of a command as shlex splits them, with each line ended
-    as the shell ends it unless it goes on to the next, and no word
-    longer than LONGEST_WORD."""
+    """The words of a command as the shell reads them, see shell_words,
+    with each line ended as the shell ends it unless it goes on to the
+    next."""
     read = "".join(
         line[:-1] if line.endswith("\\") else f"{line} ;\n"
         for line in heredocs_dropped(command_lines(command))
     )
-    read = _LONG_WORD.sub(r"\1", read)
-    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
     try:
-        return list(lexer)
+        return shell_words(read, punctuation=True)
     except ValueError:
         # A quote that is not closed
         return read.split()

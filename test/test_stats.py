@@ -96,6 +96,9 @@ class ProgramsTest:
         assert list(programs.programs(long)) == [long[: programs.PROGRAM_WIDTH]]
         quoted = f'echo "{"y" * 2_000_000}" && ls'
         assert list(programs.programs(quoted)) == ["echo", "ls"]
+        # Nor a quoted one with blanks in it, one word to shlex all the same
+        spaced = 'echo "' + ("y" * 4000 + " ") * 500 + '" && ls'
+        assert list(programs.programs(spaced)) == ["echo", "ls"]
         assert time.monotonic() - started < 2
 
 

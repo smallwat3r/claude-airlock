@@ -5,7 +5,6 @@ the launcher ends while it runs in ending.py."""
 from __future__ import annotations
 
 import os
-import shlex
 import sys
 from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -48,6 +47,7 @@ from ..settings import (
     memory_megabytes,
     variable,
 )
+from ..words import shell_words
 from .check.git_config import home_git_configs, included_configs
 from .claude_args import is_a_command, says_option, says_permissions
 from .ending import Ending
@@ -368,7 +368,7 @@ def _configured_statusline(host: Host) -> list[str]:
     say."""
     try:
         settings = settings_object(Path(_settings_path(host)))
-        words = shlex.split(statusline_of(settings))
+        words = shell_words(statusline_of(settings))
     except ValueError:
         return []
     given = [word for word in words[1:] if not word.startswith("-")]

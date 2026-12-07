@@ -2162,6 +2162,27 @@ class WorkOfTheCheckTest(LauncherTest):
         )
         assert str(script) in whole
 
+    def test_a_long_word_of_a_command_takes_no_longer_than_short_ones(self):
+        # shlex builds a word a character at a time: one of 256 kB takes
+        # longer than a quarter of that in short words, each tried for a
+        # path, without a bound on what it reads of a command
+        settings = self.project / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        script = self.project / "hook.sh"
+        script.write_text("true\n")
+
+        def took(words: str) -> float:
+            hook = {"type": "command", "command": f"./hook.sh {words}"}
+            settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [hook]}]}}))
+            started = time.perf_counter()
+            fingerprint = watched.host_exec_fingerprint(
+                [str(self.project)], work=bounded.check_budget()
+            )
+            assert str(script) in fingerprint
+            return time.perf_counter() - started
+
+        assert took("a" * 256 * 1024) < took("a " * 32 * 1024)
+
     def test_a_directory_with_more_entries_than_are_listed_says_the_rest(self):
         # Any number of them is a session's to make, and a walk that
         # lists every one holds all of them at once

@@ -1569,6 +1569,7 @@ what the last column shows says so.
 | Each list of a trace's header, the files a command changed | 50 | `and N more` |
 | A transcript in `--trace list` | Its first and last 256 kB | `(no prompt in its first 256 kB)` |
 | Each list of `--trace stats` | 10, 10,000 of each kind in `--json` | `and N more`, `left_out` |
+| A command whose programs `--trace stats` counts, or whose files the check watches | 16 kB read as the shell reads its words | the rest split on blanks |
 | Text looked at for signs of injection | 400,000 characters, as written and as it reads | `NOT ALL LOOKED AT` |
 | The calls `during` names in `--json` | The 100 started last, of the 1000 noted last | `during_more` |
 | An id of a call or a step, while followed | 200 characters, 4096 of a tool's name and of what a call reads | `blake2b:...`, cut |

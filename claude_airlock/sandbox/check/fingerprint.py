@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import islice
 
@@ -19,6 +18,7 @@ from ...budget import Budget
 from ...files import SETTINGS_BYTES, NotRead, expand_home, json_object, read_plain
 from ...paths import is_under, is_within
 from ...settings import CLAUDE_TREES, CONFIG_FILES, CONFIG_TREES
+from ...words import shell_words
 from ..plugins import INSTALLED
 from .bounded import (
     MOST_STAMPED_FILES,
@@ -644,7 +644,7 @@ def _named_files(
         if not look.going():
             break
         try:
-            words = shlex.split(command)
+            words = shell_words(command)
         except ValueError:
             words = command.split()
         for word in words:
