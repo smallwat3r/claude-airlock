@@ -314,8 +314,12 @@ class DocumentTest(LauncherTest):
     def test_a_document_is_written_whole_and_read_back(self):
         kept = self.document()
         assert kept.read() is None
-        with kept.locked():
+        # On the disk before it has its name, which a power cut cannot
+        # leave empty
+        synced = unittest.mock.patch.object(files.os, "fsync", wraps=os.fsync)
+        with synced as fsync, kept.locked():
             kept.write({"a": 1})
+        fsync.assert_called_once()
         assert kept.read() == {"a": 1}
         assert Path(kept.path).stat().st_mode & 511 == 384
         with pytest.raises(ValueError, match="longer than 1000 bytes"):

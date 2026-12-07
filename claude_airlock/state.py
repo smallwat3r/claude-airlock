@@ -438,12 +438,14 @@ class Document:
 
     def write(self, said: Mapping | str) -> None:
         """Write it whole, in the place of what was there, see write_whole.
-        Raises ValueError for more than read takes back."""
+        Raises ValueError for more than read takes back. On the disk before
+        it has its name: one the power left empty cannot be read, and an
+        unreadable remembered.json ends every launch (see remembered.py)."""
         text = said if isinstance(said, str) else json.dumps(said)
         if len(text.encode()) > self.most:
             raise ValueError(f"{self.path} would be longer than {self.most} bytes")
         private_dir(os.path.dirname(self.path))
-        write_whole(self.path, text)
+        write_whole(self.path, text, durable=True)
 
     def set_aside(self) -> str:
         """Move one that cannot be read out of the way, under its name with
