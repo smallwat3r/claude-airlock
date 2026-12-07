@@ -227,6 +227,10 @@ def _how_it_went(connection: Connection, outcome: Went) -> str:
     that: of what came in the capture has a sample, see answers.py. One
     made to the session that it did not take is nothing gone wrong for
     it, and is said in small letters."""
+    if not outcome:
+        # Nor of a followed one as it opens, the line of its outcome says
+        # what it carried
+        return ""
     if outcome == Went.OPEN:
         ways = zip(connection.so_far, ("out", "in"), strict=True)
         carried = ", ".join(f"{size(count)} {way}" for count, way in ways if count)

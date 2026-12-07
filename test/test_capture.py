@@ -739,6 +739,11 @@ class ToldOfConnectionsTest:
         )
         assert event.fields["sent_after_reset"] == 10.0
         assert event.wrong
+        # Followed, the line of it as it opens says none of that, the line
+        # of its outcome does
+        opened, ended = net_events.capture_events(capture, False, pcap.Marks())
+        assert opened.details[0] == f"tcp/https {there}:443"
+        assert ended.details[0] == event.details[0]
         lost = (60.0, tcp(there, 443, 0x11, b"", 101 + 3 * giga, 501), True)
         capture = read_parts([*self.connected(), lost])
         (event,) = net_events.capture_events(capture, verbose=False)
