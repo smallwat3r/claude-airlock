@@ -23,6 +23,10 @@ LAUNCHER := bin/claude-airlock
 SHELL_SOURCES := docker/squid-ask-helper.sh \
 	test/smoke/run.sh \
 	$(wildcard test/smoke/inside/*.sh)
+# What runs in the image, on its Debian Python 3.11 (ruff's per-file
+# targets in pyproject.toml hold their syntax to it, mypy what they call)
+IMAGE_PYTHON := claude_airlock/recording/procwatch \
+	docker/features/excalidraw/excalidraw-export
 
 .DEFAULT_GOAL := help
 
@@ -41,8 +45,9 @@ lint: ## ruff, its formatter and shellcheck
 	$(SHELLCHECK) $(SHELL_SOURCES)
 
 .PHONY: types
-types: ## mypy
+types: ## mypy, and at the image's Python 3.11 what runs on it
 	$(MYPY)
+	$(MYPY) --python-version 3.11 $(IMAGE_PYTHON)
 
 .PHONY: test
 test: ## The unit tests, the Dockerfile of every feature among them, without Docker. One topic: make test K=trace

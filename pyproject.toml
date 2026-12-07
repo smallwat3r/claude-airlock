@@ -69,6 +69,12 @@ disable_error_code = ["annotation-unchecked"]
 warn_unused_ignores = true
 warn_redundant_casts = true
 
+# The excalidraw feature's script drives the Playwright of the image, which
+# the project does not install
+[[tool.mypy.overrides]]
+module = ["playwright", "playwright.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["test"]
 # The checks are classes named for what they check, as BuildFilesTest
