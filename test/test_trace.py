@@ -2015,6 +2015,13 @@ class NetworkTraceTest(LauncherTest):
         assert "[31mesc.test:443" in self.trace()
         assert "\x1b" not in self.trace("--verbose")
 
+    def test_the_net_log_cannot_drive_the_terminal_either(self):
+        result = self.launch("--net-log", FAKE_ACCESS_LOG=str(self.access_log))
+        assert result.status == 0, result.stderr
+        assert "      1 evil.test:443\n" in result.stdout
+        assert "[31mesc.test:443" in result.stdout
+        assert "\x1b" not in result.stdout
+
     def test_a_request_says_how_much_the_session_sent_where_the_log_does(self):
         # As a squid of 5.7 wrote them with the format of docker/squid.conf
         tunnel = egress_log.parse_proxy_request(

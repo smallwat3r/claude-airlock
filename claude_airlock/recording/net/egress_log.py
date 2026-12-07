@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from ...docker import docker, docker_bytes, docker_ok
 from ...errors import Fatal
+from ...events import flat
 from ...files import whole_lines
 from ...notice import warn
 from ...sandbox.net.egress_proxy import (
@@ -316,7 +317,8 @@ def logged_since(offset: int | None) -> tuple[int, list[ProxyRequest]] | None:
 
 def net_log() -> int:
     """Print the domains the egress filter refused, most frequent first. The
-    quickest way to find what a project needs added to allowed-domains.txt."""
+    quickest way to find what a project needs added to allowed-domains.txt.
+    Each as flat gives it: the session chose what it asked for."""
     requests = logged_requests(stderr=subprocess.DEVNULL)
     if requests is None:
         raise Fatal(
@@ -325,5 +327,5 @@ def net_log() -> int:
         )
     denied = Counter(request.url for request in requests if request.denied)
     for url, count in sorted(denied.items(), key=lambda item: (-item[1], item[0])):
-        print(f"{count:7d} {url}")
+        print(f"{count:7d} {flat(url)}")
     return 0
