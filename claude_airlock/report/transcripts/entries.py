@@ -767,14 +767,17 @@ def tool_results(entries: list[dict]) -> dict[str, tuple[dict, dict]]:
 
 
 def prompts(entries: list[dict]) -> list[str]:
-    """The text of each prompt the user gave, see is_prompt."""
-    return [
+    """The text of each prompt the user gave, see is_prompt. Not of a
+    block whose text is no text: the transcript is the session's to
+    write, and what is made of a prompt takes it for one."""
+    texts = (
         block.get("text", "")
         for entry in entries
         if is_prompt(entry)
         for block in content_blocks(entry)
         if block.get("type") == "text" and interrupt_of(block) is None
-    ]
+    )
+    return [text for text in texts if isinstance(text, str)]
 
 
 def typed_command(text: str) -> str | None:

@@ -1281,6 +1281,23 @@ class TraceTest(LauncherTest):
         )
         assert (row.title, row.latest) == ("/effort xhigh", "")
 
+    def test_a_prompt_whose_text_is_no_text_is_passed_over(self):
+        odd = [
+            {"type": "user", "message": {"content": [{"type": "text", "text": value}]}}
+            for value in (5, None, ["a"], {"b": 1}, True)
+        ]
+        entries = [*odd, prompt("fix the build", 1), *odd, prompt("go on", 2), *odd]
+        assert entries_module.prompts(entries) == ["fix the build", "go on"]
+        assert entries_module.title(entries) == "fix the build"
+        (row,) = session_list.session_rows([self.write_transcript("0a", entries)])
+        assert (row.title, row.latest) == ("fix the build", "go on")
+        # Nor does one stop what lists, traces or sums up the sessions
+        self.write_transcript(self.SESSION, entries)
+        for args in (["list"], ["all"], ["stats"], []):
+            result = self.launch("--trace", *args)
+            assert result.status == 0, result.stderr
+            assert "fix the build" in result.stdout
+
     def test_sessions_are_listed_as_json_and_traced_all_at_once(self):
         older = self.write_transcript("0d", prompts_at(1_780_000_000))
         os.utime(older, (1, 1))
