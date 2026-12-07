@@ -49,8 +49,10 @@ from ..recording.net.pcap import Capture
 from ..recording.proc.processes import ProcessRecord
 from ..recording.procwatch import Secrets
 from ..recording.records import TracedSession, recorded_sessions
-from ..recording.transcripts.compared import Compared
+from ..recording.transcripts.compared import Compared, first_and_more
 from ..recording.transcripts.copies import (
+    Twice,
+    Unseen,
     copy_path,
     last_written,
     removed_since,
@@ -577,6 +579,7 @@ def _compared_lines(named: str, compared: Compared, since: float = 0.0) -> list[
             " launcher's copy of it"
         )
     lines += _unseen_lines(named, compared, since)
+    lines += _twice_lines(named, compared, since)
     if compared.missing or compared.rewritten:
         lines.append(
             f"{named} was changed:"
@@ -608,20 +611,35 @@ def _unseen_lines(named: str, compared: Compared, since: float) -> list[str]:
     times while the session that started at since ran, none when it
     could: the first of those times, and how many more. Those of the
     copies of earlier sessions are not this one's to say."""
-    noted = [
-        unseen
-        for unseen in compared.unseen
-        if unseen.until is None or unseen.until >= since
-    ]
+    noted = _of_the_session(compared.unseen, since)
     if not noted:
         return []
-    more = len(noted) - 1 + compared.more_unseen
-    times = f", and {more} more times" if more else ""
     said = (
-        f"{named} was NOT SEEN {noted[0].said()}{times}: what the session"
-        " wrote and took out of it then is in no copy"
+        f"{named} was NOT SEEN {first_and_more(noted, compared.more_unseen)}:"
+        " what the session wrote and took out of it then is in no copy"
     )
     return [said]
+
+
+def _twice_lines(named: str, compared: Compared, since: float) -> list[str]:
+    """The line that says the launcher found a transcript in two places
+    at once at times while the session that started at since ran, none
+    when it did not, as _unseen_lines says those it could not see it."""
+    noted = _of_the_session(compared.twice, since)
+    if not noted:
+        return []
+    said = (
+        f"{named} was IN TWO PLACES {first_and_more(noted, compared.more_twice)}:"
+        " the launcher copied one, what was written to the other then is in no"
+        " copy"
+    )
+    return [said]
+
+
+def _of_the_session[T: (Unseen, Twice)](times: Iterable[T], since: float) -> list[T]:
+    """Of the times noted next to a copy, those of the session that
+    started at since: still going on, or ended after it started."""
+    return [one for one in times if one.until is None or one.until >= since]
 
 
 def _read_lines(

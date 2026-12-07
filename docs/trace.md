@@ -780,6 +780,7 @@ what came of it:
 # transcript  REMOVED, it is no longer there: the 212 lines the launcher copied are shown as REMOVED
 # transcript  CANNOT BE READ, closed to the launcher: the 212 lines the launcher copied are shown as REMOVED
 # transcript  NOT SEEN from 2026-11-30 14:02:11 to 14:09:40, a link in its place, and 2 more times: what the session wrote and took out of it then is in no copy
+# transcript  IN TWO PLACES from 2026-11-30 14:02:11 to 14:02:40: the launcher copied one, what was written to the other then is in no copy
 # transcript  NOT ALL COPIED: the launcher stops at 512 MB, what came later cannot be compared
 # transcript  NOT ALL COPIED: a launcher copies no more than 2048 MB in one session, what was taken out of it after that is not known
 # transcript  NOT COMPARED: more than 1000000 lines, what was taken out of it or put in is not known
@@ -812,12 +813,17 @@ what came of it:
   working directory after `/cd`. The launcher follows them there,
   against the same copy, as the file each is: a copy a session made of
   one elsewhere is not followed in its place, and the one it took out of
-  sight meanwhile is `NOT SEEN`. `--trace` shows one moved by `/cd` from
-  its copy as `REMOVED`. One first written after such a move is not copied,
-  nor one in a worktree's directory the launcher cannot tell from another
-  project's (of a project whose path is longer than 181 characters, as
-  Claude Code cuts the names of those directories with a hash): those
-  directories are named when the session ends.
+  sight meanwhile is `NOT SEEN`. One found in the project's directory
+  and a worktree's at once is copied from the file the launcher last
+  saw, and is `IN TWO PLACES` from when to when: Claude Code writes on
+  by the path it knows, a new file where a session moved its transcript
+  from, and what was written to the other then is in no copy.
+  `--trace` shows one moved by `/cd` from its copy as `REMOVED`. One
+  first written after such a move is not copied, nor one in a worktree's
+  directory the launcher cannot tell from another project's (of a
+  project whose path is longer than 181 characters, as Claude Code cuts
+  the names of those directories with a hash): those directories are
+  named when the session ends.
 - A session moved by `/cd` before it wrote into the directory of another
   project, which is read-only in a session, keeps no transcript at all:
   Claude Code has nowhere to write it. The end of the session says so
@@ -1431,10 +1437,11 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   session can take what an earlier one did out of sight. Claude Code
   itself removes transcripts not written to for 30 days.
 - Ahead of this, as it stops copying, the launcher says what it could
-  not: transcripts `NOT SEEN` at times, directories of transcripts it
-  could not list, the directories it cannot tell to be its worktrees' and
-  those made while the session ran, and that a prompt was typed and no
-  transcript of it written (see [The transcript](#the-transcript)).
+  not: transcripts `NOT SEEN` at times or `IN TWO PLACES`, directories
+  of transcripts it could not list, the directories it cannot tell to be
+  its worktrees' and those made while the session ran, and that a prompt
+  was typed and no transcript of it written (see
+  [The transcript](#the-transcript)).
 - A sidecar of the recorders whose record docker did not copy out in
   its time, or that a daemon down for now said nothing of, is left as it
   is (`left for the next launch to collect`): the next launch copies it

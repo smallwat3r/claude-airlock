@@ -27,6 +27,7 @@ from .copies import (
     MOST_A_SESSION,
     MOST_COPIED,
     Beyond,
+    Twice,
     Unseen,
     copy_path,
     length,
@@ -269,6 +270,10 @@ class Compared:
     # how many more than those, see Beyond
     unseen: tuple[Unseen, ...] = ()
     more_unseen: int = 0
+    # The times a launcher found it in two places at once while its
+    # session ran, and how many more than those, see Twice
+    twice: tuple[Twice, ...] = ()
+    more_twice: int = 0
     # Why it was not compared with its copies at all, empty when it was:
     # past what a trace may read, see Reading.compared of entries.py
     not_compared: str = ""
@@ -296,7 +301,7 @@ class Compared:
             f" of {it} after that is not known"
         )
         short = [full] if self.no_room else []
-        short += self._unseen_lines(name, it)
+        short += [*self._unseen_lines(name, it), *self._twice_lines(name, it)]
         if self.not_compared:
             said = (
                 f"{name}NOT COMPARED with the launcher's copies, {self.not_compared}:"
@@ -342,11 +347,22 @@ class Compared:
         the first time, and how many more."""
         if not self.unseen:
             return []
-        more = len(self.unseen) - 1 + self.more_unseen
-        times = f", and {more} more times" if more else ""
         said = (
-            f"{name}NOT SEEN {self.unseen[0].said()}{times}: what the"
-            f" session wrote and took out of {it} then is in no copy"
+            f"{name}NOT SEEN {first_and_more(self.unseen, self.more_unseen)}:"
+            f" what the session wrote and took out of {it} then is in no copy"
+        )
+        return [said]
+
+    def _twice_lines(self, name: str, it: str) -> list[str]:
+        """The line of the header that says when a launcher found the
+        transcript in two places at once while its session ran, none
+        when it never did: the first time, and how many more."""
+        if not self.twice:
+            return []
+        said = (
+            f"{name}IN TWO PLACES {first_and_more(self.twice, self.more_twice)}:"
+            " the launcher copied one, what was written to the other then is"
+            " in no copy"
         )
         return [said]
 
@@ -387,8 +403,17 @@ class Compared:
             unread=self.unread or other.unread,
             unseen=self.unseen + other.unseen,
             more_unseen=self.more_unseen + other.more_unseen,
+            twice=self.twice + other.twice,
+            more_twice=self.more_twice + other.more_twice,
             not_compared=self.not_compared or other.not_compared,
         )
+
+
+def first_and_more(times: Sequence[Unseen | Twice], more: int) -> str:
+    """The first of some times noted next to a copy as a trace says it,
+    and how many more there were, those noted and those counted."""
+    count = len(times) - 1 + more
+    return times[0].said() + (f", and {count} more times" if count else "")
 
 
 @dataclass
@@ -423,6 +448,8 @@ def left_uncompared(host: Host, transcript: Path, why: str) -> Compared:
         no_room=beyond.no_room,
         unseen=beyond.unseen,
         more_unseen=beyond.more_unseen,
+        twice=beyond.twice,
+        more_twice=beyond.more_twice,
         not_compared=why,
     )
 
@@ -447,6 +474,8 @@ def compare(host: Host, transcript: Path) -> Compared:
         no_room=beyond.no_room,
         unseen=beyond.unseen,
         more_unseen=beyond.more_unseen,
+        twice=beyond.twice,
+        more_twice=beyond.more_twice,
     )
     if not any(length(path) for path in [*aside, copy]):
         # Nothing to compare with, the transcript is not read for it: a

@@ -12,7 +12,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +55,7 @@ from .copies import (
     MOST_PUT_ASIDE,
     OF_A_COPY,
     Beyond,
+    Twice,
     Unseen,
     copied_at,
     copy_path,
@@ -166,13 +167,14 @@ def _note_no_room(copy: Path) -> None:
             dataclasses.replace(before, no_room=True).note(copy)
 
 
-def _note_unseen(copy: Path, began: Unseen | None, now: Unseen) -> None:
-    """Note next to a copy a time a launcher could not see its
-    transcript, as it is now, see Beyond.with_unseen. Under the lock of
-    the copy, as _note_no_room notes."""
+def _note_beyond(copy: Path, change: Callable[[Beyond], Beyond]) -> None:
+    """Note next to a copy what it does not hold, as change makes it of
+    what is noted: a time a launcher could not see its transcript (see
+    Beyond.with_unseen), or found it in two places (see with_twice). Under
+    the lock of the copy, as _note_no_room notes."""
     private_dir(str(copy.parent))
     with open_locked(copy):
-        Beyond.of(copy).with_unseen(began, now).note(copy)
+        change(Beyond.of(copy)).note(copy)
 
 
 def _note_first(copy: Path) -> None:
@@ -219,11 +221,13 @@ def catch_up(
 
 @dataclass
 class _Sight:
-    """Of a transcript a copier follows: when it last saw it, and the
-    time it does not see it now, none while it does."""
+    """Of a transcript a copier follows: when it last saw it, the time it
+    does not see it now, none while it does, and the time it is found in
+    two places now, none while it is not."""
 
     seen: float
     unseen: Unseen | None = None
+    twice: Twice | None = None
 
 
 class Copier:
@@ -243,12 +247,13 @@ class Copier:
 
     A transcript is followed by which it is (see _key), wherever it is
     listed as the file it was (see _where): one moved to the directory of
-    a worktree, and back, is the same one. One a look cannot see, closed
-    to the launcher, gone, or a
-    link in its place or in that of a directory on its way, is noted not
-    seen next to its copy until a look sees it again (see Unseen), and
-    counted, to be said when the session is over. So is a directory that
-    could not be listed.
+    a worktree, and back, is the same one. One found in two places at
+    once is noted so next to its copy (see Twice), and counted. One a
+    look cannot see, closed to the launcher, gone, or a link in its place
+    or in that of a directory on its way, is noted not seen next to its
+    copy until a look sees it again (see Unseen), and counted. Both are
+    said when the session is over, and so is a directory that could not
+    be listed.
 
     No more transcripts are followed than MOST_FOLLOWED, and of those that
     are not, no more than MOST_CHECKED are looked at in one look, see
@@ -319,7 +324,7 @@ class Copier:
         # The transcripts noted not seen at some look, the directories that
         # could not be listed at some look, each with why it last was not,
         # those found in two of the project's directories at once (the
-        # file first followed is followed on, see _where), the
+        # file last seen is followed on, see _where), the
         # directories of worktrees past MOST_WORKTREES, and the most
         # directories a look found that may be the project's worktrees' or
         # another project's (see Listed.untold)
@@ -590,10 +595,10 @@ class Copier:
             places.setdefault(self._key(transcript), []).append(transcript)
         # Each with its turn where it is now, in the order first seen
         written: dict[Path, int | None] = {}
+        now = time.time()
         for key, followed in self._followed.items():
             here = places.get(key, [])
-            if len(here) > 1:
-                self.twice.add(key)
+            self._found_twice(key, len(here) > 1, now)
             stuck = self._written.get(followed)
             # Moved, see copy_path, or back where it was
             self._followed[key] = self._where(key, followed, here)
@@ -767,6 +772,7 @@ class Copier:
                 if sight.unseen is not None:
                     self._note(key, sight.unseen, now)
                     sight.unseen = None
+                self._twice_ends(key, now)
 
     def _note(
         self, key: tuple[str, ...], began: Unseen | None, until: float | None
@@ -778,12 +784,36 @@ class Copier:
         unseen = began or sight.unseen
         if unseen is None:
             return
+        now = dataclasses.replace(unseen, until=until)
+        self._noted(key, lambda beyond: beyond.with_unseen(began, now))
+
+    def _found_twice(self, key: tuple[str, ...], twice: bool, now: float) -> None:
+        """Note next to the copy of a transcript the time it is found in
+        two places at once, from the listing that first finds it so to
+        the one that no longer does (see Twice), and count it."""
+        sight = self._sights[key]
+        if not twice:
+            self._twice_ends(key, now)
+        elif sight.twice is None:
+            began = sight.twice = Twice(now, None)
+            self.twice.add(key)
+            self._noted(key, lambda beyond: beyond.with_twice(None, began))
+
+    def _twice_ends(self, key: tuple[str, ...], now: float) -> None:
+        """Note next to the copy of a transcript that the time it was
+        found in two places ended now, where it was."""
+        sight = self._sights[key]
+        began, sight.twice = sight.twice, None
+        if began is not None:
+            ended = dataclasses.replace(began, until=now)
+            self._noted(key, lambda beyond: beyond.with_twice(began, ended))
+
+    def _noted(self, key: tuple[str, ...], change: Callable[[Beyond], Beyond]) -> None:
+        """Note next to the copy of a transcript what it does not hold, see
+        _note_beyond. One that fails is counted, and said when the session
+        is over."""
         try:
-            _note_unseen(
-                self._copy_of(self._followed[key]),
-                began,
-                dataclasses.replace(unseen, until=until),
-            )
+            _note_beyond(self._copy_of(self._followed[key]), change)
         except OSError as problem:
             self.failed += 1
             self.problem = str(problem)
@@ -969,8 +999,9 @@ def _warn_unseen(copier: Copier) -> None:
         warn(
             f"{len(copier.twice)} transcripts were found in two of the"
             " project's directories at once, its own and a worktree's: the"
-            " launcher copied the file it followed first, not the other,"
-            " --trace list shows both",
+            " launcher copied one, the file it last saw there, and what was"
+            " written to the other then is in no copy, --trace says IN TWO"
+            " PLACES of each",
         )
     if copier.passed_over:
         warn(

@@ -40,6 +40,7 @@ from claude_airlock.recording.procwatch import Secrets
 from claude_airlock.recording.transcripts.compared import Compared
 from claude_airlock.recording.transcripts.copier import catch_up
 from claude_airlock.recording.transcripts.copies import (
+    Twice,
     Unseen,
     copy_path,
     removed_transcripts,
@@ -614,6 +615,15 @@ class DigestTest(LauncherTest):
             digest._compared_lines("x", Compared(copied=True, unseen=(long_ago,)), 9e9)
             == []
         )
+        # Nor when it was found in two places
+        before = Twice(1_000_000.0, 1_000_001.0)
+        both = Twice(time.time() - 4, time.time() - 2)
+        compared = Compared(copied=True, lines=3, twice=(before, both), more_twice=1)
+        said = (
+            f"x was IN TWO PLACES {both.said()}, and 1 more times: the launcher"
+            " copied one, what was written to the other then is in no copy"
+        )
+        assert digest._compared_lines("x", compared, since=time.time() - 60) == [said]
 
     def test_lines_put_in_where_the_launcher_copied_are_said(self):
         put_in = Compared(

@@ -76,9 +76,10 @@ BEYOND_SUFFIX = ".beyond"
 BEYOND_BYTES = 4096
 
 
-# Of the times a transcript was not seen (see Unseen), as many as are
-# noted, those past them are counted: a session can close it and give it
-# back at every look
+# Of the times a transcript was not seen (see Unseen), and of those it was
+# found in two places (see Twice), as many of each as are noted, those
+# past them are counted: a session can close it and give it back at every
+# look, or make the other and take it away
 MOST_UNSEEN_NOTED = 20
 
 
@@ -175,22 +176,59 @@ class Unseen:
         """As noted next to a copy, none for what does not hold up."""
         if not isinstance(said, dict):
             return None
-        since, until, why = said.get("since"), said.get("until"), said.get("why")
-        began = moment(since)
-        ended = None if until is None else moment(until)
-        known = {reason.value for reason in Unopened}
-        if began is None or (until is not None and ended is None) or why not in known:
+        when, why = _when(said), said.get("why")
+        if when is None or why not in {reason.value for reason in Unopened}:
             return None
-        return cls(began, ended, why)
+        return cls(*when, why)
 
     def said(self) -> str:
         """When and why, as a trace says it."""
-        since = f"{datetime.fromtimestamp(self.since):%Y-%m-%d %H:%M:%S}"
-        if self.until is None:
-            return f"from {since} on, {self.why}"
-        return (
-            f"from {since} to {datetime.fromtimestamp(self.until):%H:%M:%S}, {self.why}"
-        )
+        return f"{_from_to(self.since, self.until)}, {self.why}"
+
+
+@dataclass(frozen=True)
+class Twice:
+    """A time a launcher found a transcript it followed in two of the
+    project's directories at once while its session ran, its own and a
+    worktree's, by its own clock: from the listing that first found it
+    so to the one that no longer did, or to when it stopped looking, none
+    until then. It copied the file it followed, the one it last saw (see
+    _where of copier.py), not the other. Claude Code writes on by the
+    path it knows: where a session moved its transcript away, that is a
+    new file, which the session can take out of sight before it moves
+    its own back. What was written to the other then is in no copy."""
+
+    since: float
+    until: float | None
+
+    @classmethod
+    def from_note(cls, said: object) -> Twice | None:
+        """As noted next to a copy, none for what does not hold up."""
+        when = _when(said) if isinstance(said, dict) else None
+        return None if when is None else cls(*when)
+
+    def said(self) -> str:
+        """When, as a trace says it."""
+        return _from_to(self.since, self.until)
+
+
+def _when(said: dict) -> tuple[float, float | None] | None:
+    """From when to when, as noted next to a copy, none for what does
+    not hold up."""
+    since, until = said.get("since"), said.get("until")
+    began = moment(since)
+    ended = None if until is None else moment(until)
+    if began is None or (until is not None and ended is None):
+        return None
+    return began, ended
+
+
+def _from_to(since: float, until: float | None) -> str:
+    """From when to when, as a trace says it, on for to none."""
+    began = f"{datetime.fromtimestamp(since):%Y-%m-%d %H:%M:%S}"
+    if until is None:
+        return f"from {began} on"
+    return f"from {began} to {datetime.fromtimestamp(until):%H:%M:%S}"
 
 
 @dataclass(frozen=True)
@@ -202,13 +240,16 @@ class Beyond:
     want of room (see MOST_A_SESSION): what was written from then on was
     not copied as it came, also where a later launcher took it up. And
     the times a launcher could not see it while its session ran (see
-    Unseen), no more than MOST_UNSEEN_NOTED, and how many more."""
+    Unseen), and found it in two places at once (see Twice), no more of
+    each than MOST_UNSEEN_NOTED, and how many more."""
 
     rewrites: int = 0
     dropped: int = 0
     no_room: bool = False
     unseen: tuple[Unseen, ...] = ()
     more_unseen: int = 0
+    twice: tuple[Twice, ...] = ()
+    more_twice: int = 0
 
     @classmethod
     def of(cls, copy: Path) -> Beyond:
@@ -222,26 +263,33 @@ class Beyond:
             return cls()
         rewrites, dropped = said.get("rewrites"), said.get("dropped")
         # Not in a note of before a launcher had a bound on its room, nor
-        # of before it said what it did not see
+        # of before it said what it did not see, or found in two places
         no_room = said.get("no_room", False)
-        noted, more = said.get("unseen", []), said.get("more_unseen", 0)
+        unseen = said.get("unseen", [])
+        twice = said.get("twice", [])
+        more_unseen, more_twice = said.get("more_unseen", 0), said.get("more_twice", 0)
         if (
             type(rewrites) is not int
             or type(dropped) is not int
             or type(no_room) is not bool
-            or type(more) is not int
-            or not isinstance(noted, list)
+            or type(more_unseen) is not int
+            or type(more_twice) is not int
+            or not isinstance(unseen, list)
+            or not isinstance(twice, list)
         ):
             return cls()
-        unseen = [Unseen.from_note(one) for one in noted[:MOST_UNSEEN_NOTED]]
-        if None in unseen:
+        times = [Unseen.from_note(one) for one in unseen[:MOST_UNSEEN_NOTED]]
+        found = [Twice.from_note(one) for one in twice[:MOST_UNSEEN_NOTED]]
+        if None in times or None in found:
             return cls()
         return cls(
             max(0, rewrites),
             max(0, dropped),
             no_room,
-            tuple(one for one in unseen if one is not None),
-            max(0, more),
+            tuple(one for one in times if one is not None),
+            max(0, more_unseen),
+            tuple(one for one in found if one is not None),
+            max(0, more_twice),
         )
 
     def note(self, copy: Path) -> None:
@@ -249,18 +297,29 @@ class Beyond:
         write_whole(f"{copy}{BEYOND_SUFFIX}", json.dumps(dataclasses.asdict(self)))
 
     def with_unseen(self, began: Unseen | None, now: Unseen) -> Beyond:
-        """This, with a time it was not seen noted as now: in the place of
-        what it was noted as when it began, where that is noted, a new
-        one where it is none. Past MOST_UNSEEN_NOTED of them, a new one is
-        counted, and one that was counted stays so."""
-        if began in self.unseen:
-            unseen = tuple(now if one == began else one for one in self.unseen)
-            return dataclasses.replace(self, unseen=unseen)
-        if len(self.unseen) < MOST_UNSEEN_NOTED:
-            return dataclasses.replace(self, unseen=(*self.unseen, now))
-        if began is None:
-            return dataclasses.replace(self, more_unseen=self.more_unseen + 1)
-        return self
+        """This, with a time it was not seen noted as now, see _with_time."""
+        unseen, more = _with_time(self.unseen, self.more_unseen, began, now)
+        return dataclasses.replace(self, unseen=unseen, more_unseen=more)
+
+    def with_twice(self, began: Twice | None, now: Twice) -> Beyond:
+        """This, with a time it was in two places noted as now, see
+        _with_time."""
+        twice, more = _with_time(self.twice, self.more_twice, began, now)
+        return dataclasses.replace(self, twice=twice, more_twice=more)
+
+
+def _with_time[T](
+    noted: tuple[T, ...], more: int, began: T | None, now: T
+) -> tuple[tuple[T, ...], int]:
+    """Times noted and how many more, with one noted as now: in the place
+    of what it was noted as when it began, where that is noted, a new one
+    where it is none. Past MOST_UNSEEN_NOTED of them, a new one is
+    counted, and one that was counted stays so."""
+    if began in noted:
+        return tuple(now if one == began else one for one in noted), more
+    if len(noted) < MOST_UNSEEN_NOTED:
+        return (*noted, now), more
+    return noted, (more + 1 if began is None else more)
 
 
 def _first_copied(copy: Path) -> float | None:
