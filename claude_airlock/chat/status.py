@@ -363,6 +363,23 @@ def _model_of(session: Session) -> str:
     return session.chosen or (display_name(session.model) if session.model else "")
 
 
+def _capped(name: str, most: int) -> str:
+    """A name no wider than most columns in the terminal that gives it
+    the most (see columns_at_most), cut with CUT where it is wider: wide
+    characters take two, and a name counted by its characters would take
+    twice the room it was given."""
+    if sum(map(columns_at_most, name)) <= most:
+        return name
+    room = most - len(CUT)
+    kept = []
+    for char in name:
+        room -= columns_at_most(char)
+        if room < 0:
+            break
+        kept.append(char)
+    return "".join(kept) + CUT
+
+
 def _mode_shown(session: Session) -> bool:
     """Whether the status says the permission mode. The prompt is the
     same in every mode: said when it is not the one the session started
@@ -383,9 +400,7 @@ def named_group(session: Session, running: Running = NOTHING) -> Group:
     that still runs, its subagents and its other tasks. The mode stands
     out, it changes what a prompt does, and so does what runs: claude
     goes on by itself when one of them ends."""
-    model = _model_of(session)
-    if len(model) > MODEL_WIDTH:
-        model = model[: MODEL_WIDTH - len(CUT)] + CUT
+    model = _capped(_model_of(session), MODEL_WIDTH)
     named = [Part(BOLD, model)] if model else []
     if session.effort:
         named.append(Part(DIM, f"effort:{session.effort}", rank=Rank.EFFORT))

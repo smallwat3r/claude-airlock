@@ -636,6 +636,15 @@ class StatusTest(LauncherTest):
         assert named.text.endswith(status.CUT)
         row = status.row_text(status.fitted([status.named_group(session)], 79))
         assert row.endswith("mode:bypassPermissions")
+        # By the columns it takes, wide characters two each
+        session.model = "\u5b57" * 40
+        (named,) = status.named_group(session)[:1]
+        assert named.text == "\u5b57" * 14 + status.CUT
+        row = status.row_text(status.fitted([status.named_group(session)], 79))
+        assert row.endswith("mode:bypassPermissions")
+        # Nothing cut of a name that fits
+        session.model = "\u5b57" * 15
+        assert status.named_group(session)[0].text == session.model
 
     def test_the_status_is_made_for_the_page_as_wide_as_it_is_now(self):
         wide = [200]
