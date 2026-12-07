@@ -399,10 +399,10 @@ connection to Anthropic's API and no more. Those are flagged on a line of
 their own:
 
 ```
-claude   remotetri~  action: create
-claude   remotetri~  body: {"cron": "0 9 * * *", "prompt": "check the build"}
+claude   remotetri~  arg action: create
+claude   remotetri~  arg body: {"cron": "0 9 * * *", "prompt": "check the build"}
 claude   remotetri~  OUTSIDE SANDBOX: a routine of claude.ai, which runs on its own and outlives the session (create)
-claude   code_exec~  code: print(open('/etc/hostname').read())
+claude   code_exec~  arg code: print(open('/etc/hostname').read())
 claude   code_exec~  ran on Anthropic's side
 claude   code_exec~  OUTSIDE SANDBOX: code run in a container of Anthropic's
 ```
@@ -1457,7 +1457,7 @@ it, so it can be started and stopped at any time.
 2026-01-02 10:02:42  sandbox  net         [n4] tcp/https registry.npmjs.org (104.16.3.35):443  during: [7] $ npm ci
 2026-01-02 10:02:49  claude   bash        [7] result: ok, 8.2s, 14 lines out
 2026-01-02 10:02:50  sandbox  net         [n4] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in
-2026-01-02 10:02:52  agent    grep        [a2.3] pattern: go build
+2026-01-02 10:02:52  agent    grep        [a2.3] arg pattern: go build
 ```
 
 - A tool call shows when it is issued, and its result on a line of its
