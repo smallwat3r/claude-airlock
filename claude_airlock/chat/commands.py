@@ -27,7 +27,7 @@ from ..report.transcripts.entries import name_clash, session_files, sessions_nam
 from ..report.unlisted import without_unlisted
 from ..settings import Host, variable
 from .page import Page
-from .said import Session, is_number, is_session_id
+from .said import Session, given, is_number, is_session_id
 from .screen import Prompt, as_prompt, columns_of
 from .turn import Turns
 
@@ -326,7 +326,7 @@ class Commands:
         it changed. A mode as Session.mode_told takes one, a name it
         gives that the status shows."""
         if response.get("subtype") != "success":
-            reason = flat(response.get("error", "claude refused"))
+            reason = given(response.get("error")) or "claude refused"
             self._page.note("chat", f"mode not changed: {reason}")
             return
         told = response.get("response")

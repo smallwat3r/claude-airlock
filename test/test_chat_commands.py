@@ -674,6 +674,15 @@ class CommandsTest(LauncherTest):
         assert len(told) == 1
         assert "mode not changed" in told[0]
         assert "mode plan" not in told[0]
+        # A reason is cut as what else claude gives is, a line of the
+        # chat is written in one piece
+        with written() as lines:
+            answered({"subtype": "error", "error": "x" * 5_000_000})
+            answered({"subtype": "error", "error": None})
+        assert lines == [
+            "# chat        mode not changed: " + "x" * saying.GIVEN_WIDTH + saying.CUT,
+            "# chat        mode not changed: claude refused",
+        ]
         # A mode is a name, no longer than one is kept: the status is made
         # of it whenever claude says anything
         with written():
