@@ -56,6 +56,11 @@ creates a git worktree and branch under .claude/worktrees/ in the project,
 which the project mount already covers, so parallel sessions do not share
 a working tree or index.
 
+--unlisted keeps a new session of claude, with --line-mode or without, off
+line mode's /resume and --continue: one nobody goes on with, such as an
+editor command that commits (claude-airlock --unlisted -p "commit this").
+It is recorded and traced as any other.
+
 Extra project directories (e.g. the frontend repo next to this backend)
 are mounted read-write at their host path, get their .env files shadowed
 like the main project's, and are forwarded to claude via --add-dir. Also
