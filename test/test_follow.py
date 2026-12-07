@@ -984,6 +984,38 @@ class FollowNetworkTest(LauncherTest):
             "net         [claude-proj-2] proxy/https CONNECT theirs.test:443" in shown
         )
 
+    def test_a_filtered_session_is_followed_with_its_capture(self):
+        # As CLAUDE_AIRLOCK_NET_FILTER=1 has it: the proxy's log and the
+        # capture, both read in one follow
+        mine = "172.20.0.5"
+        self.state.mkdir(parents=True)
+        session = {"name": "claude-proj", "project": str(self.project), "ip": mine}
+        (self.state / "net-sessions.jsonl").write_text(
+            json.dumps({**session, "start": self.now}) + "\n"
+        )
+        log = self.work / "access.log"
+        log.touch()
+        captured = self.work / "capture.pcap"
+        captured.write_bytes(pcap_file([]))
+        following = Following(
+            self,
+            FAKE_PS=f"{self.ps}\nclaude-proj\nclaude-egress-proxy",
+            FAKE_CAPTURE=str(captured),
+            FAKE_ACCESS_LOG=str(log),
+        )
+        following.until("long ago")
+        with open(log, "a") as logged:
+            logged.write(
+                f"{self.now + 5:.3f} 0 {mine} TCP_TUNNEL/200 50 CONNECT"
+                " mine.test:443 - -\n"
+            )
+        assert "proxy/https CONNECT mine.test:443" in following.until("mine.test")
+        with open(captured, "ab") as growing:
+            growing.write(
+                pcap_file([(time.time(), tcp("198.51.100.7", 443), True)])[24:]
+            )
+        assert "198.51.100.7:443" in following.until("198.51.100.7")
+
     def watched(self, *lines: dict) -> str:
         """The watcher of the session next to its capture, which says
         these lines aloud, to the file of the launcher's it is given:

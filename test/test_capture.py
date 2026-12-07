@@ -2868,13 +2868,14 @@ class CaptureSessionTest(LauncherTest):
         for directory in (self.state, self.state / "captures"):
             assert directory.stat().st_mode & 511 == 448
 
-    def left_behind(self, **launcher) -> Result:
+    def left_behind(self, listed: str = "FAKE_PS", **launcher) -> Result:
         """A launch that finds the sidecar of an earlier session, started
-        by the launcher its label names."""
+        by the launcher its label names, running, or stopped when listed
+        is FAKE_PS_STOPPED."""
         about = {"project": "/elsewhere", "start": 5, **launcher}
         return self.launch(
-            FAKE_PS=f"claude-old.capture\t{json.dumps(about)}",
             FAKE_CAPTURE=str(self.capture_file),
+            **{listed: f"claude-old.capture\t{json.dumps(about)}"},
         )
 
     def assert_collected(self, result: Result) -> None:
@@ -2883,6 +2884,10 @@ class CaptureSessionTest(LauncherTest):
 
     def test_a_capture_left_by_a_killed_session_is_collected(self):
         self.assert_collected(self.left_behind(pid=2**22 - 7))
+
+    def test_a_capture_left_behind_that_stopped_is_collected(self):
+        # A container docker lists with --all alone
+        self.assert_collected(self.left_behind("FAKE_PS_STOPPED", pid=2**22 - 7))
 
     def test_the_capture_of_a_running_session_is_left_alone(self):
         me = os.getpid()

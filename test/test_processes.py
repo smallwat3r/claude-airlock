@@ -2031,9 +2031,11 @@ class SidecarTest(LauncherTest):
         assert result.sidecar(SIDECAR) is None
 
     def test_a_record_left_by_a_killed_session_is_collected(self):
+        # Its watcher stopped with the processes of its session, which it
+        # shares: a container docker lists with --all alone
         about = {"project": "/elsewhere", "start": 5, "pid": 2**22 - 7}
         result = self.launch(
-            FAKE_PS=f"claude-old.procs\t{json.dumps(about)}",
+            FAKE_PS_STOPPED=f"claude-old.procs\t{json.dumps(about)}",
             FAKE_PROCESSES=str(self.record_file),
         )
         assert ["rm", "--force", "claude-old.procs"] in result.calls
@@ -2061,7 +2063,7 @@ class SidecarTest(LauncherTest):
 
         about = {"project": str(self.project), "start": ended - 200, "pid": 2**22 - 7}
         environment = {
-            "FAKE_PS": f"claude-old.procs\t{json.dumps(about)}",
+            "FAKE_PS_STOPPED": f"claude-old.procs\t{json.dumps(about)}",
             "FAKE_PROCESSES": str(self.record_file),
         }
         with (
@@ -2088,7 +2090,7 @@ class SidecarTest(LauncherTest):
         # Collected at a launch an hour after its session started
         started = round(self.now - 3600)
         about = {"project": str(self.project), "start": started, "pid": 2**22 - 7}
-        listed = {"FAKE_PS": f"claude-old.procs\t{json.dumps(about)}"}
+        listed = {"FAKE_PS_STOPPED": f"claude-old.procs\t{json.dumps(about)}"}
         with (
             mock.patch.dict(os.environ, listed),
             contextlib.redirect_stderr(io.StringIO()) as said,

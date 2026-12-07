@@ -26,7 +26,10 @@ from typing import NoReturn
 import pytest
 
 from claude_airlock import settings
+from claude_airlock.docker import SIDECAR_SEPARATOR
 from claude_airlock.launcher import Launcher
+from claude_airlock.recording.net import capture, egress_log
+from claude_airlock.recording.proc import processes
 from claude_airlock.sandbox.net import networks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,351 +67,25 @@ MEASURED = {
 # It imports the standard library alone.
 FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 
-# Records its arguments (and in FAKE_GROUPS, when given, which process group
-# and session each call is in), fails the "does it exist" queries so
-# everything gets created (but says the containers named in FAKE_RUNNING are
-# up, and has the networks of FAKE_NETWORKS, see networks_env, and gives
-# every container the addresses of FAKE_IP and the id of FAKE_ID), refuses
-# to make a network with what FAKE_NETWORK_REFUSED says, keeps what a build
-# was given, says it is the docker of FAKE_VERSION, answers docker info with
-# FAKE_INFO (fails it with FAKE_INFO_FAILS), and runs FAKE_SESSION (a shell
-# snippet) in place of the container
-FAKE_DOCKER = f"""#!{FAKE_PYTHON}
-import fcntl, json, os, sys, time
-args = sys.argv[1:]
-# What a few calls alone use, and long to import: copies (cp, build) and
-# a session played (run). The many other calls of a launch start sooner
-# without them
-if args[:1] in (["cp"], ["build"]):
-    import shutil
-elif args[:1] == ["run"]:
-    import subprocess
-# The parts of a capture that are not the main one have a file of their
-# own, given by these: one not given has the header alone, as tcpdump
-# writes it as it starts. The latest part is the directory of a ring of
-# files, given by FAKE_CAPTURE_LATEST, its file never there as such. Those
-# FAKE_CAPTURE_UNCOPIED names cannot be copied out.
-OTHER_PARTS = {{
-    "/dns.pcap": "FAKE_CAPTURE_DNS",
-    "/direct.pcap": "FAKE_CAPTURE_DIRECT",
-    "/flows.pcap": "FAKE_CAPTURE_FLOWS",
-    "/uploads.pcap": "FAKE_CAPTURE_UPLOADS",
-    "/elsewhere.pcap": "FAKE_CAPTURE_ELSEWHERE",
-    "/answers.pcap": "FAKE_CAPTURE_ANSWERS",
-    "/downloads.pcap": "FAKE_CAPTURE_DOWNLOADS",
-}}
-PART_FILES = {{
-    "tcp": "/capture.pcap",
-    "latest": "/latest/ring.pcap",
-    **{{file[1:].removesuffix(".pcap"): file for file in OTHER_PARTS}},
-}}
-PCAP_HEADER = bytes.fromhex("d4c3b2a102000400000000000000000000000400" "14010000")
-uncopied = os.environ.get("FAKE_CAPTURE_UNCOPIED", "").split()
-# A tcpdump that ended, as part:status, the status "empty" for a file of
-# its status with nothing in it
-capture_died, _, died_status = os.environ.get("FAKE_CAPTURE_DIED", "").partition(":")
-died_status = "" if died_status == "empty" else died_status
-# The launcher runs several at once: a line is written and the log read
-# under its lock, never half of one
-with open(os.environ["FAKE_LOG"], "a") as log:
-    fcntl.flock(log, fcntl.LOCK_EX)
-    log.write(json.dumps(args) + "\\n")
-# Given FAKE_GROUPS, a line there for each call too: its arguments, and the
-# process group and the session it is in
-if "FAKE_GROUPS" in os.environ:
-    with open(os.environ["FAKE_GROUPS"], "a") as groups:
-        fcntl.flock(groups, fcntl.LOCK_EX)
-        groups.write(json.dumps([args, os.getpgrp(), os.getsid(0)]) + "\\n")
-# What is run in a container is read the same as whichever user runs it
-if args[:1] == ["exec"] and args[1:2] and args[1].startswith("--user="):
-    del args[1]
-networks = json.loads(os.environ.get("FAKE_NETWORKS", "{{}}"))
-if args[:1] == ["network"] and networks:
-    with open(os.environ["FAKE_LOG"]) as log:
-        fcntl.flock(log, fcntl.LOCK_SH)
-        before = [json.loads(line) for line in log]
-    # What was done before this call, the last of its kind so far: those
-    # that are there once made are, those removed are not
-    before = before[: len(before) - before[::-1].index(sys.argv[1:]) - 1]
-    there = {{name for name, network in networks.items() if not network["made"]}}
-    for call in before:
-        if call[:2] == ["network", "create"] and call[-1] in networks:
-            there.add(call[-1])
-        elif call[:2] == ["network", "rm"]:
-            there.discard(call[-1])
-    networks = {{name: networks[name] for name in networks if name in there}}
-if args[:2] == ["network", "ls"]:
-    for name, network in networks.items():
-        print(name + "\\t" + network.get("label", ""))
-    sys.exit(0)
-if args[:2] == ["network", "inspect"] and args[-1] in networks:
-    network = networks[args[-1]]
-    print(network.get("label" if "Labels" in args[2] else "on", ""))
-    sys.exit(0)
-if args[:2] == ["network", "create"]:
-    refused = os.environ.get("FAKE_NETWORK_REFUSED", "")
-    if args[-1] in networks:
-        refused = "Error response from daemon: network with name " + args[-1]
-        refused += " already exists"
-    if refused:
-        print(refused, file=sys.stderr)
-        sys.exit(1)
-if args[1:2] == ["inspect"] and "IPAddress" in args[2] and "FAKE_IP" in os.environ:
-    print(os.environ["FAKE_IP"])
-    sys.exit(0)
-# The id of a container, of every one asked about
-if args[:3] == ["container", "inspect", "--format={{{{.Id}}}}"] and "FAKE_ID" in os.environ:
-    print(os.environ["FAKE_ID"])
-    sys.exit(0)
-up = os.environ.get("FAKE_RUNNING", "").split()
-if args[1:2] == ["inspect"] and "Running" in args[2]:
-    if args[3].endswith(".capture") or args[3] in up:
-        print("true")
-        sys.exit(0)
-# A container that is still there once it was removed
-left = os.environ.get("FAKE_LEFT", "")
-if left:
-    with open(os.environ["FAKE_LOG"]) as log:
-        fcntl.flock(log, fcntl.LOCK_SH)
-        left = left if ["rm", "--force", left] in map(json.loads, log) else ""
-if args[:2] == ["container", "inspect"] and args[2:] == [left]:
-    sys.exit(0)
-# How a container is: running, but for a sidecar of a kind (capture, procs)
-# that FAKE_SIDECAR_ENDED says ended, as what docker says of it, or that
-# docker does not answer of, null
-if args[:3] == ["container", "inspect", "--format={{{{json .State}}}}"]:
-    ended = json.loads(os.environ.get("FAKE_SIDECAR_ENDED", "{{}}"))
-    kind = args[3].rpartition(".")[2]
-    if kind in ended and ended[kind] is None:
-        sys.exit(1)
-    state = {{"Status": "running", "Running": True, "OOMKilled": False}}
-    state.update({{"ExitCode": 0, "Error": "", "FinishedAt": "0001-01-01T00:00:00Z"}})
-    state.update(ended.get(kind) or {{}})
-    print(json.dumps(state))
-    sys.exit(0)
-if args[1:2] == ["inspect"]:
-    sys.exit(1)
-if args[:2] == ["ps", "--all"] and args[2].startswith("--filter=name="):
-    # Whether a container is still there, FAKE_DOWN is a daemon that
-    # does not say
-    if "FAKE_DOWN" in os.environ:
-        sys.exit(1)
-    print(left)
-    sys.exit(0)
-if args[:3] == ["ps", "--all", "--quiet"] and args[3].startswith("--filter=label="):
-    # The containers of a label: those run with it, by their names
-    wanted = "--label=" + args[3].removeprefix("--filter=label=")
-    with open(os.environ["FAKE_LOG"]) as log:
-        fcntl.flock(log, fcntl.LOCK_SH)
-        runs = [call for call in map(json.loads, log) if call[0] == "run"]
-    for call in runs:
-        if wanted in call:
-            print(next(arg[7:] for arg in call if arg.startswith("--name=")))
-    sys.exit(0)
-if args[0] == "ps":
-    print(os.environ.get("FAKE_PS", ""))
-def removing(images, reference):
-    # What an rmi of a tag or an id does to the images, never by force,
-    # and what docker says when it refuses, empty when it does not. An
-    # image FAKE_RUNNING_IMAGES names by its id or a tag is one a container
-    # uses: it keeps its last tag, and is not removed
-    used = set(os.environ.get("FAKE_RUNNING_IMAGES", "").split())
-    image = next(
-        (each for each in images if reference in (each["id"], *each["tags"])), None
-    )
-    if image is None:
-        return "Error response from daemon: No such image: " + reference
-    if reference in image["tags"] and len(image["tags"]) > 1:
-        image["tags"].remove(reference)
-        return ""
-    if len(image["tags"]) > 1:
-        return (
-            "Error response from daemon: conflict: unable to delete "
-            + image["id"][7:19] + " (must be forced) - image is referenced in"
-            + " multiple repositories"
-        )
-    if used & {{image["id"], *image["tags"]}}:
-        return (
-            "Error response from daemon: conflict: unable to remove repository"
-            + " reference " + reference + " (must force) - container"
-            + " 0123456789ab is using its referenced image " + image["id"][7:19]
-        )
-    images.remove(image)
-    return ""
-# The images: those of FAKE_IMAGES (a JSON list of each one's id, tags and
-# labels) as the builds and the rmi calls before this one left them, under
-# the FAKE_RUNNING_IMAGES of this one. A build gives its tag to a new
-# image, with the labels it was given, and takes the tag off any other
-if args[0] in ("images", "rmi"):
-    with open(os.environ["FAKE_LOG"]) as log:
-        fcntl.flock(log, fcntl.LOCK_SH)
-        before = [json.loads(line) for line in log]
-    before = before[: len(before) - before[::-1].index(args) - 1]
-    images = json.loads(os.environ.get("FAKE_IMAGES", "[]"))
-    for number, call in enumerate(before, 1):
-        if call[0] == "rmi":
-            removing(images, call[1])
-        elif call[0] == "build":
-            tag = next(arg[6:] for arg in call if arg.startswith("--tag="))
-            for image in images:
-                image["tags"] = [kept for kept in image["tags"] if kept != tag]
-            # A daemon that keeps nothing of an image the tag moved off
-            if "FAKE_BUILD_DROPS" in os.environ:
-                images[:] = [image for image in images if image["tags"]]
-            labels = [arg[8:] for arg in call if arg.startswith("--label=")]
-            images.append({{
-                "id": "sha256:" + ("%012x" % number) * 5 + "0000",
-                "tags": [tag],
-                "labels": dict(label.split("=", 1) for label in labels),
-            }})
-if args[0] == "images" and "FAKE_IMAGES_FAIL" in os.environ:
-    sys.exit(1)
-if args[0] == "images":
-    # In the format asked for, one line for each tag, an image without one
-    # as <none>:<none>, of the label and the repository or tag asked for.
-    # One without a tag only with --all or --filter=dangling=true, as the
-    # docker CLI lists them since 29, and only those with the filter
-    form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
-    wanted = [arg[15:] for arg in args if arg.startswith("--filter=label=")]
-    named = [arg for arg in args[1:] if not arg.startswith("-")]
-    dangling = "--filter=dangling=true" in args
-    for image in images:
-        if any(label not in image["labels"] for label in wanted):
-            continue
-        untagged = not image["tags"]
-        if dangling and not untagged:
-            continue
-        if untagged and not (dangling or "--all" in args):
-            continue
-        for reference in image["tags"] or ["<none>:<none>"]:
-            repository, _, tag = reference.rpartition(":")
-            if named and named[0] not in (reference, repository):
-                continue
-            shown = image["id"] if "--no-trunc" in args else image["id"][7:19]
-            said = form.replace("{{{{.ID}}}}", shown).replace("{{{{.Tag}}}}", tag)
-            print(said.replace("{{{{.Repository}}}}", repository))
-if args[0] == "rmi":
-    refused = removing(images, args[1])
-    if refused:
-        print(refused, file=sys.stderr)
-        sys.exit(1)
-# What is followed (docker events, docker logs --follow) and read again
-# from a time, which fails with FAKE_FOLLOW_FAILS, a daemon that is gone
-again = any(arg.startswith(("--since=", "--until=")) for arg in args)
-if args[0] == "events" and again and "FAKE_FOLLOW_FAILS" in os.environ:
-    sys.exit(1)
-if args[0] == "events" and not again:
-    # The events of FAKE_EVENTS, each its time, what happened and to which
-    # container, as docker gives them: of the container a filter names, or
-    # of one whose name starts with it (FuzzyMatch of docker's filters), of
-    # the event a filter names, in the format asked for
-    filters = [arg.split("=", 2)[1:] for arg in args if arg.startswith("--filter=")]
-    form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
-    for event in os.environ.get("FAKE_EVENTS", "").splitlines():
-        when, action, name = (event.split(" ", 2) + ["", ""])[:3]
-        about = {{"container": name.startswith, "event": action.__eq__}}
-        if not all(about[key](value) for key, value in filters):
-            continue
-        said = form
-        for field, value in (
-            ("{{{{.TimeNano}}}}", when),
-            ("{{{{.Action}}}}", action),
-            ("{{{{.Actor.Attributes.name}}}}", name),
-        ):
-            said = said.replace(field, value)
-        print(said)
-if args[0] == "info":
-    if "FAKE_INFO_FAILS" in os.environ:
-        sys.exit(1)
-    print(os.environ.get("FAKE_INFO", ""))
-if args[0] == "version":
-    print(os.environ.get("FAKE_VERSION", ""))
-if args[0] == "cp" and ".procs:" in args[1]:
-    if "FAKE_PROCESSES" not in os.environ:
-        sys.exit(1)
-    shutil.copy(os.environ["FAKE_PROCESSES"], args[-1])
-elif args[0] == "cp" and args[1].endswith(".status"):
-    status_of = ":" + PART_FILES.get(capture_died, "-") + ".status"
-    if not args[1].endswith(status_of):
-        sys.exit(1)
-    open(args[-1], "w").write(died_status + "\\n" if died_status else "")
-elif args[0] == "cp" and "FAKE_CAPTURE" in os.environ:
-    where = [part for part, file in PART_FILES.items() if args[1].endswith(file)]
-    if args[1].endswith(":/latest"):
-        where = ["latest"]
-    if not where or where[0] in uncopied:
-        sys.exit(1)
-    if where == ["latest"]:
-        ring = os.environ.get("FAKE_CAPTURE_LATEST")
-        if ring:
-            shutil.copytree(ring, args[-1])
-        else:
-            os.mkdir(args[-1])
-            open(os.path.join(args[-1], "ring.pcap0"), "wb").write(PCAP_HEADER)
-    elif where == ["tcp"]:
-        shutil.copy(os.environ["FAKE_CAPTURE"], args[-1])
-    elif os.environ.get(OTHER_PARTS[PART_FILES[where[0]]]):
-        shutil.copy(os.environ[OTHER_PARTS[PART_FILES[where[0]]]], args[-1])
-    else:
-        open(args[-1], "wb").write(PCAP_HEADER)
-if args[0] == "logs" and "FAKE_PROXY_LOG" in os.environ:
-    # The proxy's log: FAKE_PROXY_LOG, then FAKE_PROXY_LOG_AGAIN, logged
-    # once the first follow of it ended. Each line has docker's time of it,
-    # a second after the one before, and is given from --since on
-    with open(os.environ["FAKE_LOG"]) as log:
-        fcntl.flock(log, fcntl.LOCK_SH)
-        calls = [json.loads(line) for line in log]
-    follows = [c for c in calls if c[:2] == ["logs", "--follow"] and c[-1] == args[-1]]
-    again = "--until" in " ".join(args) or len(follows) > 1
-    if again and "FAKE_FOLLOW_FAILS" in os.environ:
-        sys.exit(1)
-    logged = [(0, os.environ["FAKE_PROXY_LOG"])]
-    if again and "FAKE_PROXY_LOG_AGAIN" in os.environ:
-        logged.append((100, os.environ["FAKE_PROXY_LOG_AGAIN"]))
-    since = [arg[8:].partition(".") for arg in args if arg.startswith("--since=")]
-    since = [int(whole) * 10**9 + int(part or 0) for whole, _, part in since]
-    for first, source in logged:
-        for at, line in enumerate(open(source).read().splitlines(True), first):
-            if since and (1_800_000_000 + at) * 10**9 + 1 < since[0]:
-                continue
-            if "--timestamps" in args:
-                stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(1.8e9 + at))
-                line = stamp + ".000000001Z " + line
-            sys.stdout.write(line)
-if args[0] == "exec" and "cat " in args[-1] and "FAKE_ACCESS_LOG" in os.environ:
-    with open(os.environ["FAKE_ACCESS_LOG"]) as access_log:
-        sys.stdout.write(access_log.read())
-reading = args[0] == "exec" and args[2:4] == ["sh", "-c"] and "for wanted" in args[4]
-if reading and "FAKE_CAPTURE" not in os.environ:
-    sys.exit(1)
-if reading:
-    # Each part from where it was read to, as the sidecar's script gives
-    # them: how many bytes, then those bytes. After the most it is to
-    # give in all, which no check comes near
-    for wanted in args[7:]:
-        file, _, start = wanted.rpartition(":")
-        source = os.environ.get(OTHER_PARTS.get(file, "FAKE_CAPTURE"))
-        # The ring of the latest part has no file of that name
-        source = None if file == PART_FILES["latest"] else source
-        held = b""
-        if source is not None:
-            with open(source, "rb") as captured:
-                held = captured.read()[int(start) :]
-        sys.stdout.buffer.write(str(len(held)).encode() + b"\\n" + held)
-        sys.stdout.buffer.flush()
-if args[0] == "exec" and "head -c 16" in " ".join(args[2:5]) and capture_died:
-    print(PART_FILES[capture_died] + ".status:" + died_status)
-if args[0] == "exec" and "wc -c" in args[4] and "FAKE_ACCESS_LOG" in os.environ:
-    with open(os.environ["FAKE_ACCESS_LOG"], "rb") as access_log:
-        logged = access_log.read()
-    start = int(args[7]) if len(args) > 7 else len(logged)
-    start = 0 if len(logged) < start else start
-    sys.stdout.buffer.write(str(start).encode() + b"\\n" + logged[start:])
-if args[0] == "build":
-    shutil.copytree(args[-1], os.environ["FAKE_OUT"], dirs_exist_ok=True)
-if args[0] == "run" and "--detach" not in args and "FAKE_SESSION" in os.environ:
-    sys.exit(subprocess.run(os.environ["FAKE_SESSION"], shell=True).returncode)
-"""
+# The fake docker, see fake_docker.py, run on FAKE_PYTHON
+FAKE_DOCKER = f"#!{FAKE_PYTHON}\n" + (ROOT / "test" / "fake_docker.py").read_text()
+# What it knows of the launcher, taken from the package: the scripts the
+# launcher runs in its containers, by what each does, and the label of
+# each kind of sidecar with the end of the names it gives them
+FAKE_KNOWN = json.dumps(
+    {
+        "scripts": {
+            "read": capture.READ_SCRIPT,
+            "status": capture.STATUS_SCRIPT,
+            "since": egress_log.SINCE_SCRIPT,
+            "end": egress_log.END_SCRIPT,
+        },
+        "sidecars": {
+            kind.LABEL: SIDECAR_SEPARATOR + kind.SUFFIX
+            for kind in (capture.CaptureSidecar, processes.Watcher)
+        },
+    }
+)
 
 
 def group_telling(told: Path, followed: str, answer: str = "") -> str:
@@ -710,13 +387,14 @@ class LauncherTest:
             "PATH": f"{self.work / 'bin'}{os.pathsep}{self._path}",
             "FAKE_LOG": str(self.work / "log"),
             "FAKE_OUT": str(self.work / "out"),
+            "FAKE_KNOWN": FAKE_KNOWN,
         }
 
     def calls(self) -> list[list[str]]:
         log = self.work / "log"
         if not log.exists():
             return []
-        # Under the lock the fake writes it with, see FAKE_DOCKER
+        # Under the lock the fake writes it with, see write_down of fake_docker.py
         with open(log) as calls:
             fcntl.flock(calls, fcntl.LOCK_SH)
             return [json.loads(line) for line in calls.read().splitlines()]

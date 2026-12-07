@@ -179,6 +179,11 @@ def end_of_log(log: str, most: int, marked: bool = False) -> str:
     )
 
 
+# What raw_log runs in the proxy's container: a byte more than is read,
+# which tells a log that is longer
+END_SCRIPT = end_of_log(EGRESS_ACCESS_LOG, MOST_READ + 1, marked=True)
+
+
 def _whole(log: bytes) -> bytes:
     """The lines of what end_of_log gave. A log that is longer than is
     read does not start with the start of a line: what there is of that
@@ -223,9 +228,7 @@ def raw_log(stderr: int | None = None) -> bytes | None:
     for it. Through the proxy as the user that owns the log, see
     SQUID_USER: root there has not the capabilities it would take to
     read it."""
-    # A byte more than is read, which tells a log that is longer
-    script = end_of_log(EGRESS_ACCESS_LOG, MOST_READ + 1, marked=True)
-    read = ("sh", "-c", script)
+    read = ("sh", "-c", END_SCRIPT)
     log = docker(
         *("exec", f"--user={SQUID_USER}", EGRESS_PROXY, *read),
         stdout=subprocess.PIPE,
@@ -290,6 +293,10 @@ def log_since(most: int) -> str:
     )
 
 
+# What logged_since runs in the proxy's container
+SINCE_SCRIPT = log_since(MOST_READ)
+
+
 def logged_since(offset: int | None) -> tuple[int, list[ProxyRequest]] | None:
     """The requests the egress proxy logged past the first offset bytes of
     its current log file, and the offset to ask with next time. Without an
@@ -300,7 +307,7 @@ def logged_since(offset: int | None) -> tuple[int, list[ProxyRequest]] | None:
     said = docker_bytes(
         # As the user that owns the log, see raw_log
         *("exec", f"--user={SQUID_USER}", EGRESS_PROXY, "sh", "-c"),
-        log_since(MOST_READ),
+        SINCE_SCRIPT,
         *("sh", EGRESS_ACCESS_LOG, *asked),
     )
     if said is None:
