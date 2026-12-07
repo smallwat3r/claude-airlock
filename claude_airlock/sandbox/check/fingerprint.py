@@ -16,9 +16,10 @@ from itertools import islice
 
 from ...budget import Budget
 from ...files import SETTINGS_BYTES, NotRead, expand_home, json_object, read_plain
-from ...paths import is_under, is_within
+from ...paths import is_within
 from ...settings import CLAUDE_TREES, CONFIG_FILES, CONFIG_TREES
 from ...words import shell_words
+from ..mounts.withheld import Written
 from ..plugins import INSTALLED
 from .bounded import (
     MOST_STAMPED_FILES,
@@ -778,18 +779,19 @@ def _home_git_configs(
 ) -> None:
     """Add the user's own git configs, as those of a repository are, by
     what of them a session could have written: each that is, or that they
-    include, which is in a directory it was given, by where it leads.
-    Dotfiles are often kept in a repository, with ~/.gitconfig a link
-    into it, and git on the host runs what a config says (core.fsmonitor,
-    core.pager, an alias) wherever it is run. Not what the user changed
-    on the host meanwhile, which is no session's doing."""
-    roots = [os.path.realpath(directory) for directory in directories]
+    include, which a session given the directories can write, see
+    Written.reaches of withheld.py. Dotfiles are often kept in a
+    repository, with ~/.gitconfig a link into it, or another name of a
+    file there, and git on the host runs what a config says
+    (core.fsmonitor, core.pager, an alias) wherever it is run. Not what
+    the user changed on the host meanwhile, which is no session's
+    doing."""
+    written = Written.of(directories)
     for config in configs:
         found: dict[str, str] = {}
         hash_git_config(config, found, look)
         for path, stamp in found.items():
-            real = os.path.realpath(path)
-            if any(is_under(real, root) for root in roots):
+            if written.reaches(path):
                 fingerprint[path] = stamp
 
 

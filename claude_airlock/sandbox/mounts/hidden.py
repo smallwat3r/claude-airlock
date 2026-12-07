@@ -7,7 +7,6 @@ same rules, see hidden_files_in."""
 
 from __future__ import annotations
 
-import errno
 import os
 import shlex
 import stat
@@ -17,7 +16,7 @@ from dataclasses import dataclass, field
 from ...docker import Mount, covering, hiding, refuse_past_most
 from ...errors import Fatal
 from ...events import flat
-from ...files import CLOSED, GONE, private_dir
+from ...files import CLOSED, GONE, NOWHERE, private_dir
 from ...notice import warn
 from ...paths import is_under, is_within, resolved_within
 from ...recording.procwatch.rules import folded, matched
@@ -63,10 +62,9 @@ MOST_HIDDEN = 1000
 # path goes
 MOST_HELD = 2000
 # The errors of where a link named as a file of secrets leads, when it
-# leads nowhere: to what is gone (GONE of files.py, nothing is there to
-# hide) or closed to the launcher (CLOSED, see to_cover), or round in a
-# loop
-LEADS_NOWHERE = GONE | CLOSED | {errno.ELOOP}
+# leads nowhere (NOWHERE of files.py, nothing is there to hide) or into a
+# directory closed to the launcher (CLOSED, see to_cover)
+LEADS_NOWHERE = NOWHERE | CLOSED
 
 
 @dataclass(frozen=True)

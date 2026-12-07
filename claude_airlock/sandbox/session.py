@@ -379,21 +379,20 @@ def _configured_statusline(host: Host) -> list[str]:
 def _settings_kept(host: Host, from_host: HostMounts) -> str:
     """Why the statusline ~/.claude/settings.json names is not to be
     mounted for what the settings are, empty when it may be. Not where
-    a session can write them, or could at an earlier launch: they are,
-    or lead into, what it writes (from_host.written), settings kept as a
-    link into a repository of dotfiles it is given, or the settings
-    themselves with CLAUDE_AIRLOCK_RW_CONFIG. The file they name is then
-    the session's to choose, for the next launch of any project to
-    mount: ~/.aws/credentials as well as a script. Nor where the
-    settings are not mounted, see withheld: a session has an empty
-    stand-in in their place then, which names no statusline, and they
-    can go through a link a session could point at settings of its
-    own."""
+    a session can write them, or could at an earlier launch (see
+    Written.reaches of withheld.py, from_host.written): settings kept as
+    a link into a repository of dotfiles it is given, or as another name
+    of a file there, or the settings themselves with
+    CLAUDE_AIRLOCK_RW_CONFIG. The file they name is then the session's
+    to choose, for the next launch of any project to mount:
+    ~/.aws/credentials as well as a script. Nor where the settings are
+    not mounted, see withheld: a session has an empty stand-in in their
+    place then, which names no statusline, and they can go through a
+    link a session could point at settings of its own."""
     path = _settings_path(host)
-    if from_host.written.holds(path):
-        real = os.path.realpath(path)
-        leads = f" (it leads to {real})" if real != path else ""
-        return f"{path}, which names it, is a session's to write{leads}"
+    written = from_host.written.reaches(path)
+    if written:
+        return f"{path}, which names it, may have been written by a session: {written}"
     refused = from_host.refused(path, (host.claude_dir,))
     if refused is not None:
         return f"{path}, which names it, is not mounted either: {refused.said}"
@@ -556,19 +555,20 @@ def _include_mounted(
     """Whether a file a git config (by) includes is mounted, at its own
     path, unless it already is as a file git reads (forwarded). Not when
     it is in the project or a directory mounted next to it, which is
-    there already, and says nothing. Nor when the config that names it
-    is, or leads into, a directory a session can write or could: dotfiles
-    kept in a repository, for one. What it includes is then the
-    session's to name, for the next launch of any project to mount,
-    ~/.aws/credentials as well as a config. Nor what withheld keeps back,
-    see _git_file_mounted."""
+    there already, and says nothing. Nor when a session can write the
+    config that names it, or could at an earlier launch, see
+    Written.reaches of withheld.py: dotfiles kept in a repository, for
+    one. What it includes is then the session's to name, for the next
+    launch of any project to mount, ~/.aws/credentials as well as a
+    config. Nor what withheld keeps back, see _git_file_mounted."""
     if any(is_under(path, root) for root in mounted):
         return False
-    if from_host.written.holds(by):
-        real = os.path.realpath(by)
-        leads = f" (it leads to {real})" if real != by else ""
-        said = f"{by}, which includes it, is a session's to write{leads}"
-        warn(f"{path}, which the git config includes, is not mounted: {said}")
+    written = from_host.written.reaches(by)
+    if written:
+        said = f"{by}, which includes it, may have been written by a session"
+        warn(
+            f"{path}, which the git config includes, is not mounted: {said}: {written}"
+        )
         return False
     if path in forwarded:
         return True

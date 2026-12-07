@@ -208,12 +208,33 @@ class DefaultSessionTest(LauncherTest):
         assert mounted not in [c for c in launched.calls if c[0] == "run"][-1]
         assert (
             f"{credentials}, which the git config includes, is not mounted:"
-            f" {self.home / '.gitconfig'}, which includes it, is a session's to"
-            f" write (it leads to {dotfiles / 'gitconfig'})"
+            f" {self.home / '.gitconfig'}, which includes it, may have been written"
+            f" by a session: it leads to {dotfiles / 'gitconfig'}, in {dotfiles},"
+            " which a session can write, or could at an earlier launch"
         ) in launched.stderr
         # Nor once it is no longer given: a session could have written it
         launched = self.launch()
         assert mounted not in [c for c in launched.calls if c[0] == "run"][-1]
+
+    def test_what_a_config_of_more_than_one_name_includes_is_not_mounted(self):
+        # The other name in dotfiles a session is given, for all the
+        # launcher knows, where it writes the config in place
+        credentials = self.home / ".aws" / "credentials"
+        credentials.parent.mkdir()
+        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        kept = self.project / "gitconfig"
+        kept.write_text(f"[include]\n\tpath = {credentials}\n")
+        (self.home / ".gitconfig").hardlink_to(kept)
+        launched = self.launch()
+        assert launched.status == 0, launched.stderr
+        flags = [c for c in launched.calls if c[0] == "run"][-1]
+        assert f"--volume={credentials}:{credentials}:ro,z" not in flags
+        assert (
+            f"{credentials}, which the git config includes, is not mounted:"
+            f" {self.home / '.gitconfig'}, which includes it, may have been written"
+            " by a session: it is a file of 2 names (a hard link), and where the"
+            " others are cannot be told"
+        ) in launched.stderr
 
     def test_a_part_of_claudes_config_that_leads_nowhere_has_a_stand_in(self):
         # A link into dotfiles that are not there: docker would make what it
@@ -230,6 +251,35 @@ class DefaultSessionTest(LauncherTest):
         assert f"{said}: it is a link to what does not exist" in result.stderr
         assert not [f for f in result.flags if f"--volume={claude / 'CLAUDE.md'}:" in f]
         assert not gone.parent.exists()
+
+    def test_a_part_of_claudes_config_that_leads_round_in_a_loop_has_a_stand_in(
+        self,
+    ):
+        # Links into dotfiles a session was given once, which left a link
+        # to itself where each led: nothing is there to mount, and the
+        # launch is not to end for it
+        dotfiles = self.home / "dotfiles"
+        (dotfiles / "skills").mkdir(parents=True)
+        (dotfiles / "CLAUDE.md").write_text("# Mine\n")
+        claude = self.home / ".claude"
+        parts = ("CLAUDE.md", "skills")
+        for name in parts:
+            if (claude / name).is_dir():
+                shutil.rmtree(claude / name)
+            (claude / name).unlink(missing_ok=True)
+            (claude / name).symlink_to(dotfiles / name)
+        assert self.launch("--add-dir", str(dotfiles)).status == 0
+        shutil.rmtree(dotfiles / "skills")
+        (dotfiles / "CLAUDE.md").unlink()
+        for name in parts:
+            (dotfiles / name).symlink_to(name)
+        (self.work / "log").unlink(missing_ok=True)
+        result = self.launch()
+        assert result.status == 0, result.stderr
+        for name in parts:
+            said = f"{claude / name} is not mounted, the session has an empty one"
+            assert f"{said}: it leads round in a loop of links" in result.stderr
+            assert not [f for f in result.flags if f"--volume={claude / name}:" in f]
 
     def test_a_git_config_that_leads_out_of_what_a_session_can_write_is_not_mounted(
         self,

@@ -606,6 +606,13 @@ class FilesTest(LauncherTest):
         with pytest.raises(Fatal, match="a link to what does not exist"):
             docker.mount_arg(str(link), "/x")
         assert not gone.exists()
+        # Nor a link round in a loop, nor what is through one: nothing is
+        # there to mount
+        loop = self.work / "loop"
+        loop.symlink_to(loop.name)
+        for path in (loop, loop / "x"):
+            with pytest.raises(Fatal, match="it leads round in a loop of links"):
+                docker.mount_arg(str(path), "/x")
 
     def test_a_leading_tilde_is_the_home_directory(self):
         home = "/home/me"

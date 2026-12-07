@@ -165,10 +165,11 @@ def _make_missing(
     something else where a directory is to be: a session or the user put
     it there, and nothing could be mounted over it. Where what is mounted
     of the directory is asked of withheld (asked, the host's ~/.claude),
-    not for a link whose way cannot be told, nor one to what is not
-    there: withheld keeps it back and says why, and a stand-in is mounted
-    in its place, see HostMounts.claude_part. Dotfiles a session was
-    given can have lost what it leads to."""
+    not for a link whose way cannot be told, nor one that leads nowhere,
+    see not_there: withheld keeps it back and says why, and a stand-in is
+    mounted in its place, see HostMounts.claude_part. Dotfiles a session
+    was given can have lost what it leads to, or have a loop of links in
+    its place."""
     for name in trees:
         path = os.path.join(directory, name)
         try:

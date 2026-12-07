@@ -549,9 +549,46 @@ class InstallTest(LauncherTest):
             assert not [f for f in result.flags if str(named) in f], named
             assert (
                 f"the statusline {named} is not mounted: {settings_file}, which names"
-                f" it, is a session's to write (it leads to"
-                f" {self.project}/settings.json)"
+                " it, may have been written by a session: it leads to"
+                f" {self.project}/settings.json, in {self.project}, which a session"
+                " can write, or could at an earlier launch"
             ) in result.stderr
+        # Nor through a link there that leads out, which a session points at
+        # settings of its own
+        elsewhere = self.work / "settings.json"
+        (self.project / "settings.json").rename(elsewhere)
+        (self.project / "settings.json").symlink_to(elsewhere)
+        result = self.launched_with()
+        assert result.status == 0, result.stderr
+        assert not [f for f in result.flags if str(own) in f]
+        assert (
+            f"the statusline {own} is not mounted: {settings_file}, which names it,"
+            f" may have been written by a session: it leads to {elsewhere} through"
+            f" {self.project}/settings.json, a link in {self.project}, which a"
+            " session can write, or could at an earlier launch"
+        ) in result.stderr
+
+    def test_no_statusline_is_mounted_that_settings_of_more_than_one_name_name(self):
+        # The other name in a directory a session is given, for all the
+        # launcher knows, where it writes them in place
+        own = self.home / "bin" / "own-statusline"
+        own.parent.mkdir()
+        own.touch()
+        kept = self.project / "settings.json"
+        kept.write_text(
+            json.dumps({"statusLine": {"type": "command", "command": str(own)}})
+        )
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.unlink(missing_ok=True)
+        settings_file.hardlink_to(kept)
+        result = self.launched_with()
+        assert result.status == 0, result.stderr
+        assert not [f for f in result.flags if "own-statusline" in f]
+        assert (
+            f"the statusline {own} is not mounted: {settings_file}, which names it,"
+            " may have been written by a session: it is a file of 2 names (a hard"
+            " link), and where the others are cannot be told"
+        ) in result.stderr
 
     def test_settings_a_session_wrote_once_name_no_statusline_to_mount(self):
         # With CLAUDE_AIRLOCK_RW_CONFIG the settings are the session's to
@@ -567,27 +604,29 @@ class InstallTest(LauncherTest):
             assert mounted not in result.flags, rw_config
             assert (
                 f"the statusline {own} is not mounted: {self.home}/.claude/settings.json,"
-                " which names it, is a session's to write"
+                " which names it, may have been written by a session: it leads to"
+                f" {self.home}/.claude/settings.json, which a session can write, or"
+                " could at an earlier launch"
             ) in result.stderr
 
     def test_settings_that_are_not_mounted_name_no_statusline_to_mount(self):
-        # A link out of the project, which a session could point at settings
-        # of its own: the session has an empty stand-in for them
+        # Kept where no session is to have them: the session has an empty
+        # stand-in for them
         own = self.home / "bin" / "own-statusline"
         own.parent.mkdir()
         own.touch()
-        kept = self.work / "settings.json"
+        kept = self.home / ".gnupg" / "settings.json"
+        kept.parent.mkdir()
         kept.write_text(
             json.dumps({"statusLine": {"type": "command", "command": str(own)}})
         )
-        (self.project / "settings.json").symlink_to(kept)
         settings_file = self.home / ".claude" / "settings.json"
         settings_file.unlink(missing_ok=True)
-        settings_file.symlink_to(self.project / "settings.json")
+        settings_file.symlink_to(kept)
         result = self.launched_with()
         assert result.status == 0, result.stderr
         assert not [f for f in result.flags if "own-statusline" in f]
         assert (
             f"the statusline {own} is not mounted: {settings_file}, which names it, is"
-            " not mounted either: it is, or goes through, a link out of"
+            f" not mounted either: {kept.parent} is not a session's to have"
         ) in result.stderr

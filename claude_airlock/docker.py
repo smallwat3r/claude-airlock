@@ -19,7 +19,7 @@ from typing import IO, Any
 
 from .errors import Fatal
 from .events import flat
-from .files import GONE, json_object
+from .files import NOWHERE, json_object
 from .notice import warn
 from .paths import project_slug
 from .programs import DOCKER, program
@@ -644,6 +644,8 @@ def _refuse_unmountable(source: str, target: str, *, daemons: bool = False) -> N
 def not_there_said(path: str) -> str:
     """What is said of a path that is not there to be mounted, see
     not_there."""
+    if _nowhere(path) == errno.ELOOP:
+        return "it leads round in a loop of links, there is nothing to mount"
     if os.path.islink(path):
         return (
             "it is a link to what does not exist, docker would make a directory"
@@ -654,15 +656,23 @@ def not_there_said(path: str) -> str:
 
 def not_there(path: str) -> bool:
     """Whether a path is not there to be mounted: none of that name, nor
-    one under a file taken for a directory (GONE of files.py), or a link
-    that leads to either, which docker would make where it leads. Not one
-    that cannot be looked into to tell: docker, which can, says what it
-    makes of it."""
+    one under a file taken for a directory, or a link that leads to
+    either, which docker would make where it leads, nor one that leads
+    round in a loop of links (NOWHERE of files.py). Not one that cannot
+    be looked into to tell: docker, which can, says what it makes of
+    it."""
+    return bool(_nowhere(path))
+
+
+def _nowhere(path: str) -> int:
+    """The error of a path that leads nowhere, see not_there, none (0)
+    for one that leads somewhere or cannot be told to."""
     try:
         os.stat(path)
     except OSError as problem:
-        return problem.errno in GONE
-    return False
+        error = problem.errno or 0
+        return error if error in NOWHERE else 0
+    return 0
 
 
 def _refuse_not_utf8(source: str, target: str) -> None:

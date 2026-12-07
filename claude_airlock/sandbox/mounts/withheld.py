@@ -338,18 +338,38 @@ class Written:
         """Where what a session wrote is, of every one of them."""
         return list(dict.fromkeys(root for each in self.places for root in each.reach))
 
-    def holds(self, path: str) -> bool:
-        """Whether a path is one of them or in one, as it is written or by
-        where it leads, with where what a session wrote is (see Place):
-        what is there is a session's to write. One of them can be a file,
-        a part of ~/.claude written with CLAUDE_AIRLOCK_RW_CONFIG, see
-        claude_written of extra_dirs.py."""
-        real = os.path.realpath(path)
-        return any(
-            is_within(path, place.path)
-            or any(is_within(real, reach) for reach in place.reach)
-            for place in self.places
-        )
+    def reaches(self, path: str, *, names: bool = True) -> str:
+        """What is said of a file or a directory a session can write, or
+        could at an earlier launch, empty when it is none: the one answer
+        to that, for the launcher's own files and the programs it runs
+        (see OwnFiles), the settings that name a statusline, a git config
+        that includes another, and the git configs the check watches. One
+        that is one of them or in one, as it is named or by where it leads,
+        with where what a session wrote is (see Place), or whose way goes
+        through a link in one, which the session could point elsewhere, or
+        round in a loop. One whose way cannot be told to its end, see
+        links_on_the_way. And a file of more than one name, unless names
+        is false: where the others are cannot be told, in one of them for
+        all the launcher knows, where a session writes the file in place.
+        One of them can be a file, a part of ~/.claude written with
+        CLAUDE_AIRLOCK_RW_CONFIG, see claude_written of extra_dirs.py."""
+        path = os.path.abspath(path)
+        try:
+            links, leads = links_on_the_way(path)
+        except Unresolved as unresolved:
+            return unresolved.said
+        writes = "which a session can write, or could at an earlier launch"
+        for place in self.places:
+            if is_within(path, place.path) or _within_any(leads, place.reach):
+                where = "" if leads in place.reach else f", in {flat(place.path)}"
+                return f"it leads to {flat(leads)}{where}, {writes}"
+            through = [link for link in links if _under_any(link, place.reach)]
+            if through:
+                return (
+                    f"it leads to {flat(leads)} through {flat(through[0])}, a link in"
+                    f" {flat(place.path)}, {writes}"
+                )
+        return _more_names(leads) if names else ""
 
 
 # What no session writes, for what is asked with nothing written
@@ -421,8 +441,9 @@ def withheld(
     way cannot be told to its end, through a directory closed to the
     launcher for one (see links_on_the_way), nor one that is, or goes
     through, a link out of a directory a session can write or could
-    (written, see link_out), nor one docker cannot take, nor a link to
-    what does not exist, which docker would make as root. Nor a directory
+    (written, see link_out), nor one docker cannot take, nor one that
+    leads nowhere (see not_there), to what does not exist, which docker
+    would make as root, or round in a loop of links. Nor a directory
     that is never to be mounted, see _unsafe_dir. Nor a file whose name
     says it holds secrets, by its own name and the name of what it leads
     to, see names_secrets, with the globs of shadow, nor one in a
@@ -473,56 +494,6 @@ def _sessions_own(host: Host, parts: Iterable[str], written: Written) -> list[Pl
     return places
 
 
-def _session_written(path: str, places: Iterable[Place]) -> str:
-    """What is said of a file of the launcher's own that a session can
-    write, or could at an earlier launch, empty when it is none: one in a
-    directory of some (places), as it is named or by where it leads, or
-    one whose way goes through a link in one, which the session could
-    point elsewhere. Nor one whose way cannot be told, see
-    links_on_the_way, nor a file with more than one name: where the
-    others are cannot be told, in a directory a session writes for all
-    the launcher knows."""
-    try:
-        links, leads = links_on_the_way(os.path.abspath(path))
-    except Unresolved as unresolved:
-        return unresolved.said
-    return _reached(path, links, leads, places) or _more_names(leads)
-
-
-def _session_reaches(path: str, places: Iterable[Place]) -> str:
-    """What is said of an absolute path that is in a directory a session
-    can write, or could at an earlier launch, by where it is or where it
-    leads, or that goes through a link in one, or whose way cannot be
-    told, see _session_written: empty when it is none of those. Whatever
-    number of names a file has: a session can only give another name to
-    a file it is given."""
-    try:
-        links, leads = links_on_the_way(path)
-    except Unresolved as unresolved:
-        return unresolved.said
-    return _reached(path, links, leads, places)
-
-
-def _reached(path: str, links: list[str], leads: str, places: Iterable[Place]) -> str:
-    """What is said of a path, with the links on its way and where it
-    leads (see links_on_the_way), when it is in a directory of places, by
-    where it is or where it leads, or goes through a link in one, empty
-    when it does neither."""
-    writes = "which a session can write, or could at an earlier launch"
-    for place in places:
-        if is_within(path, place.path) or any(
-            is_within(leads, root) for root in place.reach
-        ):
-            return f"it leads to {flat(leads)}, in {flat(place.path)}, {writes}"
-        through = [link for link in links if _under_any(link, place.reach)]
-        if through:
-            return (
-                f"it leads to {flat(leads)} through {flat(through[0])}, a link in"
-                f" {flat(place.path)}, {writes}"
-            )
-    return ""
-
-
 def _more_names(leads: str) -> str:
     """What is said of a file of more than one name, where a path leads,
     empty for any other: where the others are cannot be told."""
@@ -545,7 +516,7 @@ class OwnFiles:
     of the user's own, features.txt, the directory of features and each
     file of it that is read (see image.py). None may be a file a session
     can write, or could at an earlier launch (written, see
-    _session_written): it would decide how the next session is
+    Written.reaches): it would decide how the next session is
     sandboxed, with the filter off and the SSH agent and the Docker
     socket on, and have a fragment of its own built into the image, run
     as root, and its words in the image's CLAUDE.md. A link of dotfiles
@@ -564,18 +535,22 @@ class OwnFiles:
     written: Written = NOTHING_WRITTEN
     # Each path asked about, in the order it was
     read: list[str] = field(default_factory=list)
-    _places: list[Place] = field(default_factory=list, init=False, repr=False)
+    # Where a session writes: what it is given (written), and what it
+    # writes of the home, see _sessions_own
+    _sessions: Written = field(default=NOTHING_WRITTEN, init=False, repr=False)
     # The PATH the programs are found on, once they are, see running
     _path: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._places = self._writes(self.written)
+        self._sessions = self._with_own(self.written)
 
     def running(self, path: str) -> None:
         """Find each program of the host the launcher runs (RUN of
         programs.py) where path, its PATH, leads first, as a shell would,
         and run it from there, see use: Fatal for one a session can write,
-        or could, by where it is or where it leads, see _session_reaches.
+        or could, see Written.reaches. Whatever number of names it has:
+        programs are often installed under several, and a session can
+        only give another name to a file it is given.
         A directory of PATH a session writes (direnv's PATH_add,
         node_modules/.bin) can hold a docker of its own, which the user's
         shell finds too: refused, not passed over for the next one on
@@ -596,7 +571,7 @@ class OwnFiles:
             if where is None:
                 continue
             where = os.path.abspath(where)
-            said = _session_reaches(where, self._places)
+            said = self._sessions.reaches(where, names=False)
             if said:
                 raise Fatal(
                     f"refusing to run {flat(where)}, the {name} your PATH finds"
@@ -610,7 +585,7 @@ class OwnFiles:
             directory
             for directory in path.split(os.pathsep)
             if os.path.isabs(directory)
-            and not _session_reaches(os.path.normpath(directory), self._places)
+            and not self._sessions.reaches(directory, names=False)
         ]
         use(found, os.pathsep.join(kept))
 
@@ -631,20 +606,23 @@ class OwnFiles:
         launch reads. And the programs it runs: one it would write is one
         the launcher runs as it ends."""
         self.written = written
-        self._places = self._writes(written)
+        self._sessions = self._with_own(written)
         for path in self.read:
             self._refuse(path)
         if self._path is not None:
             self._run_found()
 
-    def _writes(self, written: Written) -> list[Place]:
-        """Where a session writes, see _sessions_own."""
-        return [*written.places, *_sessions_own(self.host, self.parts, written)]
+    def _with_own(self, written: Written) -> Written:
+        """Where a session writes, what it is given (written) with what it
+        writes of the home, see _sessions_own."""
+        return Written(
+            (*written.places, *_sessions_own(self.host, self.parts, written))
+        )
 
     def _refuse(self, path: str) -> None:
         """Fatal for a file a session can write, or could, see
-        _session_written."""
-        said = _session_written(path, self._places)
+        Written.reaches."""
+        said = self._sessions.reaches(path)
         if said:
             raise Fatal(
                 f"refusing to read {flat(path)}: {said}. It decides how a session"
@@ -798,7 +776,7 @@ class HostMounts:
         keep it back (see not_there): nothing is there to be found, and
         that is no sign of a session that runs meanwhile, but most often
         of one before it, which removed what a link leads to in what it
-        was given."""
+        was given, or left a loop of links in its place."""
         if not_there(path):
             refused = self.refused(path, but)
             return refused or Refusal(Rule.NOT_THERE, not_there_said(path))

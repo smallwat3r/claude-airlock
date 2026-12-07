@@ -52,11 +52,13 @@ What a session is given:
   git's `store` helper keeps passwords there in clear text. The image has
   no gpg, so sign commits on the host before pushing. The launch names
   what it leaves out: an included file that is kept out of every session
-  or named as a secrets file (and what that one includes), any file a
-  config names that is in, or leads into, a directory a session can
-  write, or could at an earlier launch (a config kept in a repository a
-  session was given could name `~/.aws/credentials`, for the next launch
-  to mount), and a config or an included file that breaks
+  or named as a secrets file (and what that one includes), any file
+  named by a config a session could have written, one that is in, leads
+  into or goes through a link in a directory a session can write, or
+  could at an earlier launch, or that has another name elsewhere, a hard
+  link (a config kept in a repository a session was given could name
+  `~/.aws/credentials`, for the next launch to mount), and a config or
+  an included file that breaks
   [the rules on links](#links-a-session-could-have-left).
 - The file your `~/.claude/settings.json` runs as its statusline,
   read-only, see [Statusline](#statusline).
@@ -115,7 +117,8 @@ holds for:
 - Each part of your `~/.claude` that is mounted, which can be a link of
   yours. One that breaks the rule, or leads to a directory no session is
   given or to your home, or to nothing (in dotfiles a session removed it
-  from), or has the name of a secrets file, or is hidden
+  from, or left a loop of links in its place), or has the name of a
+  secrets file, or is hidden
   in a directory a session is given, or cannot be searched for secrets
   files, has an empty stand-in in its place, read-only, and the launch
   says why. Where a session writes that part (`plugins`, `projects`, the
@@ -405,8 +408,9 @@ to an interpreter (`bash ~/bin/statusline.sh`).
   not once a session has made it a link to `~/.aws/credentials`.
 - Nor when a session can write your `settings.json`, or could at an
   earlier launch: kept as a link into a directory a session is given,
-  or after a session with `CLAUDE_AIRLOCK_RW_CONFIG=1`. A session could
-  name any file of your home there.
+  or as another name of a file elsewhere (a hard link), or after a
+  session with `CLAUDE_AIRLOCK_RW_CONFIG=1`. A session could name any
+  file of your home there.
 - Only the statusline of `~/.claude/settings.json` on the host is
   mounted, not one a project's settings name.
 - It can show the sandbox from the variables a session is started with
@@ -450,7 +454,8 @@ rather than locked: the launcher warns when a session changed one.
 - Your own git config, `~/.gitconfig` and `~/.config/git/config` with
   the files they include, where a session could write one: it is, or
   leads to, a file of the project or of an extra directory, as dotfiles
-  kept in a repository often are. Git on the host runs what it says
+  kept in a repository often are, or it has another name elsewhere (a
+  hard link). Git on the host runs what it says
   (`core.fsmonitor`, an alias) wherever it is run. And the hooks its
   `core.hooksPath` names, where that is in the project or an extra
   directory: git on the host runs them on a commit in every repository.

@@ -54,6 +54,9 @@ LOCK_ASKED_EVERY = 0.05
 # and of what is in a directory closed to the launcher
 GONE = frozenset((errno.ENOENT, errno.ENOTDIR))
 CLOSED = frozenset((errno.EACCES, errno.EPERM))
+# The errors of a path that leads nowhere: to what is gone, or round in a
+# loop of links
+NOWHERE = GONE | {errno.ELOOP}
 # Of a line longer than that, what is read at a time by what takes it in
 # without holding it, see digested_lines
 PIECE = 1 << 20

@@ -254,6 +254,18 @@ class TamperingTest(LauncherTest):
         result = self.launch(session=f"{planted} >> gitconfig")
         assert f"  {xdg / 'config'}\n" in result.stderr
 
+    def test_the_users_git_config_of_more_than_one_name_is_reported(self):
+        # The other name in dotfiles kept in the project, for one: the
+        # session writes the config in place there
+        kept = self.project / "gitconfig"
+        kept.write_text("[user]\n\tname = mine\n")
+        home_config = self.home / ".gitconfig"
+        home_config.hardlink_to(kept)
+        planted = r'printf "[core]\n\tfsmonitor = evil\n"'
+        result = self.launch(session=f"{planted} >> gitconfig")
+        assert self.REPORT in result.stderr
+        assert f"  {home_config}\n" in result.stderr
+
     def test_the_hooks_the_users_git_config_names_in_the_project_are_reported(
         self, subtests: pytest.Subtests
     ):

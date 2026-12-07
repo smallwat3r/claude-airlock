@@ -724,6 +724,84 @@ class MountArgTest:
             assert f"cannot mount {named}: the path is not UTF-8" in str(refused.value)
 
 
+class WrittenTest:
+    """What a session can write, or could at an earlier launch, as the
+    one answer every place that asks it is given, see Written.reaches."""
+
+    WRITES = "which a session can write, or could at an earlier launch"
+
+    @pytest.fixture(autouse=True)
+    def given_made(self, tmp_path: Path) -> None:
+        self.top = Path(os.path.realpath(tmp_path))
+        self.given = self.top / "given"
+        self.given.mkdir()
+        self.written = withheld.Written.of([str(self.given)])
+
+    def test_what_is_in_it_or_leads_into_it_is_said(self):
+        kept = self.given / "kept"
+        kept.write_text("")
+        said = f"it leads to {kept}, in {self.given}, {self.WRITES}"
+        assert self.written.reaches(str(kept)) == said
+        # By where it leads, from anywhere
+        link = self.top / "link"
+        link.symlink_to(kept)
+        assert self.written.reaches(str(link)) == said
+        # And the directory itself
+        said = f"it leads to {self.given}, {self.WRITES}"
+        assert self.written.reaches(str(self.given)) == said
+        # Not what is neither
+        assert self.written.reaches(str(self.top)) == ""
+
+    def test_what_goes_through_a_link_in_it_is_said(self):
+        # Wherever the link leads: the session can point it elsewhere
+        outside = self.top / "outside"
+        outside.write_text("")
+        (self.given / "out").symlink_to(outside)
+        link = self.top / "link"
+        link.symlink_to(self.given / "out")
+        assert self.written.reaches(str(link)) == (
+            f"it leads to {outside} through {self.given / 'out'}, a link in"
+            f" {self.given}, {self.WRITES}"
+        )
+        assert self.written.reaches(str(outside)) == ""
+
+    def test_a_loop_of_links_in_it_is_said(self):
+        (self.given / "loop").symlink_to("loop")
+        link = self.top / "link"
+        link.symlink_to(self.given / "loop")
+        said = f"it leads to {self.given / 'loop'}, in {self.given}, {self.WRITES}"
+        assert self.written.reaches(str(link)) == said
+
+    def test_a_file_of_more_than_one_name_is_said_but_where_names_are_not_asked(
+        self,
+    ):
+        # Where the other is cannot be told, in what a session writes for
+        # all the launcher knows
+        kept = self.top / "kept"
+        kept.write_text("")
+        (self.top / "other").hardlink_to(kept)
+        nothing = withheld.NOTHING_WRITTEN
+        assert nothing.reaches(str(kept)) == (
+            "it is a file of 2 names (a hard link), and where the others are"
+            " cannot be told"
+        )
+        assert nothing.reaches(str(kept), names=False) == ""
+        # Nor a directory, which has a name in each directory in it
+        (self.top / "below").mkdir()
+        assert nothing.reaches(str(self.top)) == ""
+
+    @closed_to_its_owner
+    def test_a_way_that_cannot_be_told_is_said(self):
+        closed = self.top / "closed"
+        (closed / "inside").mkdir(parents=True)
+        closed.chmod(0)
+        try:
+            said = withheld.NOTHING_WRITTEN.reaches(str(closed / "inside" / "x"))
+        finally:
+            closed.chmod(0o755)
+        assert said.startswith(f"it goes through {closed}, which the launcher cannot")
+
+
 class TooManyMountsTest(LauncherTest):
     """What a session can make more of than docker can be given mounts
     for ends the launch in a line that names it."""
