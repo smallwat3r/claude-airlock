@@ -79,12 +79,12 @@ def let_go_of_old_copies(host: Host, days: int) -> None:
                 " transcripts is let go of while they are there"
             )
             continue
-        found = Places(projects, there)
+        found = Places.listed(projects, there)
         _let_go_of_old(projects, kept, found, oldest)
         for theirs in kept.glob(f"*{SUBAGENTS_SUFFIX}"):
             session = theirs.name.removesuffix(SUBAGENTS_SUFFIX)
             if found.gone(f"{session}{TRANSCRIPT_SUFFIX}"):
-                places = [place / session / SUBAGENTS_DIR for place in there]
+                places = found.below(session, SUBAGENTS_DIR)
                 _let_go_of_old_subagents(projects, theirs, places, oldest)
             with contextlib.suppress(OSError):
                 # Once it is empty
@@ -95,11 +95,37 @@ class Places:
     """The places a transcript could be, under a directory of projects
     (top), each listed once, for a name to be looked for in all of them
     at the cost of one look at each, not of one open: a session can make
-    many, and a launch looks for each copy kept."""
+    many, and a launch looks for each copy kept. Each place with the
+    names in it, none known of one that cannot be listed (see
+    _names_in)."""
 
-    def __init__(self, top: Path, places: list[Path]) -> None:
+    def __init__(self, top: Path, listed: list[tuple[Path, set[str] | None]]) -> None:
         self._top = top
-        self._listed = [(place, _names_in(place)) for place in places]
+        self._listed = listed
+
+    @classmethod
+    def listed(cls, top: Path, places: list[Path]) -> Places:
+        """The places, each listed."""
+        return cls(top, [(place, _names_in(place)) for place in places])
+
+    def below(self, name: str, *more: str) -> Places:
+        """The places a name, and what more is below it, leads to from
+        each of these, for the subagents of a session: listed where the
+        name is in a place, known to hold nothing without a look where it
+        is not, and nothing known of where the place could not be listed,
+        as of the place itself. A look at each of these for each session
+        gone would cost sessions times places, a session can make many of
+        both."""
+        found: list[tuple[Path, set[str] | None]] = []
+        for place, names in self._listed:
+            path = place.joinpath(name, *more)
+            if names is None:
+                found.append((path, None))
+            elif name in names:
+                found.append((path, _names_in(path)))
+            else:
+                found.append((path, set()))
+        return Places(self._top, found)
 
     def gone(self, name: str) -> bool:
         """Whether a transcript of that name is gone from each place, see
@@ -129,13 +155,13 @@ def _names_in(place: Path) -> set[str] | None:
 
 
 def _let_go_of_old_subagents(
-    top: Path, kept: Path, there: list[Path], oldest: float, depth: int = 0
+    top: Path, kept: Path, there: Places, oldest: float, depth: int = 0
 ) -> None:
     """Let go of the old copies of the subagents of a session that are in
     a directory of them (kept), and in those below it, see copy_path of
     copies.py, down to MOST_SUBAGENT_DEPTH: those whose transcripts are in
     none of the places they could be (there), see _let_go_of_old."""
-    _let_go_of_old(top, kept, Places(top, there), oldest)
+    _let_go_of_old(top, kept, there, oldest)
     if depth >= MOST_SUBAGENT_DEPTH:
         return
     try:
@@ -147,7 +173,7 @@ def _let_go_of_old_subagents(
         if not name.endswith(SUBAGENTS_SUFFIX):
             continue
         theirs = name.removesuffix(SUBAGENTS_SUFFIX)
-        places = [place / theirs for place in there]
+        places = there.below(theirs)
         _let_go_of_old_subagents(top, kept / name, places, oldest, depth + 1)
         with contextlib.suppress(OSError):
             (kept / name).rmdir()

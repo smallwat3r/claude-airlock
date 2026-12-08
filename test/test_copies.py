@@ -1219,6 +1219,41 @@ class RecorderTest(LauncherTest):
         assert not copy.parent.exists()
         assert self.copy.exists()
 
+    def test_the_subagents_of_a_gone_session_are_looked_for_where_it_is(self):
+        # A session can make any number of directories named as the
+        # project's worktrees', and leave the copies of the subagents of
+        # many sessions it removed: each looked for in each place would
+        # cost sessions times places, at every launch of any project
+        theirs = self.subagent(prompts_at(self.now))
+        copy = copy_path(self.host, theirs)
+        copier_module.catch_up(theirs, copy)
+        self.transcript.unlink()
+        # The directory of its session's subagents moved to a worktree's
+        top = self.transcripts.parent
+        named = [f"{self.transcripts.name}{projects.WORKTREE_MARK}{n}" for n in "abc"]
+        for name in named:
+            (top / name).mkdir()
+        (self.transcripts / "0a").rename(top / named[0] / "0a")
+        moved = top / named[0] / "0a" / "subagents" / theirs.name
+        listed: list[Path] = []
+        names_in = old_copies_module._names_in
+
+        def counted(place: Path) -> set[str] | None:
+            listed.append(place)
+            return names_in(place)
+
+        with unittest.mock.patch.object(old_copies_module, "_names_in", counted):
+            self.found_gone_long_ago(copy.parent)
+        # Each place listed once a launch, and below them only where its
+        # session's directory is
+        places = [self.transcripts, *(top / name for name in named)]
+        once = [*places, moved.parent]
+        assert sorted(listed) == sorted(once + once)
+        assert copy.exists()
+        moved.unlink()
+        self.found_gone_long_ago(copy.parent)
+        assert not copy.parent.exists()
+
     def looked_through(self, transcript: Path) -> tuple[float, float] | None:
         """The span of time a trace of a transcript looks through what the
         launcher recorded for, none when it looks through none."""
