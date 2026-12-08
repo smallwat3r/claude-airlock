@@ -1107,6 +1107,28 @@ class TraceTest(LauncherTest):
         piped = Layout().event(ran)
         assert all(line.startswith(f"{first} {clock}  claude") for line in piped)
 
+    def test_in_colour_the_diff_of_an_edit_is_in_the_colours_of_a_diff(self):
+        details = ["file: a.py", "diff: @@ -1,2 +1,2 @@", "diff:  same"]
+        details += ["diff: -a", "diff: +b", "out: diff: -c"]
+        edit = Event(0.0, Who.CLAUDE, "edit", details, {"tool": "Edit"}, call=True)
+        under = " " * 10 + "{}" + " " * 21 + "{}\x1b[0m"
+        assert Layout(colour=True, compact=True).event(edit)[2:] == [
+            under.format("\x1b[36m", "diff: @@ -1,2 +1,2 @@"),
+            # What it leaves as it was, as the rest of the edit
+            under.format("\x1b[35m", "diff:  same"),
+            under.format("\x1b[31m", "diff: -a"),
+            under.format("\x1b[32m", "diff: +b"),
+            under.format("\x1b[35m", "out: diff: -c"),
+        ]
+        # Who and what as the rest of the edit, where each line says them
+        piped = Layout(colour=True).event(edit)[3]
+        assert piped.endswith(
+            "\x1b[35mclaude   edit\x1b[0m        \x1b[31mdiff: -a\x1b[0m"
+        )
+        # Of another call the session words it: no line passes for a diff
+        other = Event(0.0, Who.CLAUDE, "mcp", details, {"tool": "mcp__x"}, call=True)
+        assert "\x1b[31m" not in "".join(Layout(colour=True).event(other))
+
     def test_at_a_terminal_a_detail_longer_than_its_row_goes_on_under_it(self):
         # Padded to the edge, the rest of a detail would be a row of its
         # own, a line of the launcher's to read

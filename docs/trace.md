@@ -168,8 +168,9 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
 
 At a terminal the colours make what the session did out of your sight
 stand out: commands and hooks are yellow, files it wrote magenta (its
-memory too), the network cyan, what went wrong bold red, and the
-conversation is dimmed. `NO_COLOR=1` switches them off, `FORCE_COLOR=1` on
+memory too), the lines an edit takes out red and those it puts in green,
+the network cyan, what went wrong bold red, and the conversation is
+dimmed. `NO_COLOR=1` switches them off, `FORCE_COLOR=1` on
 wherever the output goes.
 
 ## What a command wrote

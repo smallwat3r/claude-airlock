@@ -44,14 +44,12 @@ from ..report.layout import (
     ALERT,
     BLANK,
     BOLD,
-    CYAN,
-    GREEN,
     PLAIN,
-    RED,
     WHAT_WIDTH,
     YELLOW,
     Shown,
     Style,
+    diff_style,
     together,
 )
 from ..report.transcripts.calls import (
@@ -193,10 +191,6 @@ NOT_ANSWERED = (
 # The least room the text of a question or an option is wrapped to,
 # however far in it starts
 NARROWEST_TEXT = 20
-# In colour, of the diff of an edit shown whole, the lines it takes out
-# and those it puts in, by how they start
-DIFF_STYLES = {"diff: -": RED, "diff: +": GREEN, "diff: @": CYAN}
-DIFF_START = len("diff: -")
 # The prompt of each question the chat puts for claude, which names
 # nothing claude chose but the tool, see asked_name
 CALL_PROMPT = "allow this call of {name}{flag}? [y/a/N] "
@@ -715,9 +709,7 @@ class Asker:
         # tool, whatever they are named: one named diff would pass for the
         # diff, a line that is taken out for one that is put in
         diffed, plain = (details, rest) if tool == "Edit" else ([], details + rest)
-        diff = self._page.said(
-            diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], PLAIN)
-        )
+        diff = self._page.said(diffed, diff_style)
         said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
         first = (details or rest or [NO_ARGUMENTS])[0]
         return self._shown(name, label, "the call whole:", said, first)

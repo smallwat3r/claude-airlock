@@ -231,6 +231,29 @@ def together(*styles: Style) -> Style:
     return Style(";".join(filter(None, styles)))
 
 
+# In colour, the lines of the diff of an edit that it takes out, those it
+# puts in and where a part of it starts, by how they start
+_DIFF_STYLES = {"diff: -": RED, "diff: +": GREEN, "diff: @": CYAN}
+_DIFF_MARK = len("diff: -")
+
+
+def diff_style(line: str) -> Style:
+    """The style of a line of the diff of an edit, plain for any other.
+    For the details of an Edit alone: those of another call are the
+    session's to word, and one that says diff would pass for a line of
+    one."""
+    return _DIFF_STYLES.get(line[:_DIFF_MARK], PLAIN)
+
+
+def _diff_styles(event: Event) -> dict[int, Style]:
+    """Of an event that is a call of Edit, the style of each of its
+    details that is a line of its diff, by its place, see diff_style."""
+    if not (event.call and event.fields.get("tool") == "Edit"):
+        return {}
+    styles = ((index, diff_style(line)) for index, line in enumerate(event.lines))
+    return {index: style for index, style in styles if style}
+
+
 ALERT = together(BOLD, RED)
 # How the lines are coloured. What a session did out of sight is what
 # stands out: commands, writes and the network. The conversation, which
@@ -505,6 +528,7 @@ class Layout:
         styled = _styled_as(event)
         style = self.styles.get(styled, PLAIN)
         head = self.heads.get(styled, PLAIN)
+        diffs = _diff_styles(event) if self.colour else {}
         # Each line with the detail it is of, a detail can hold several,
         # the first after what the event is tied to others by
         texts = [
@@ -533,6 +557,10 @@ class Layout:
                 continue
             if alerting(event, index):
                 rest = painted(ALERT, rest)
+            elif index in diffs:
+                # Who and what as for any other line of the event
+                headed = (head or style) if about.strip() else PLAIN
+                rest = self._painted(diffs[index], headed, rest, about)
             else:
                 headed = head if about.strip() else PLAIN
                 rest = self._painted(style, headed, rest, about)
