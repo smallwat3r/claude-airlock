@@ -564,6 +564,31 @@ class TerminalTest(LineModeTest):
             time.sleep(0.05)
         assert reached.read_text() == "was refused\n"
 
+    def test_a_line_and_the_turn_it_started_are_marked_for_the_terminal(self):
+        ended = "\x1b]133;D;0\x1b\\"
+        said = self.at_a_terminal(("> ", "hello\r"), (ended, "\x04"))
+        # Where its prompt starts and ends and what came of it starts,
+        # then that the turn went well, once it is over
+        assert "\x1b]133;A\x1b\\> \x1b]133;B\x1b\\hello\n\x1b]133;C\x1b\\" in said
+        assert said.index("first line") < said.index(ended)
+        assert said.count("133;A") == 1
+
+    def test_a_command_of_the_users_is_marked_and_over_with_it(self):
+        ended = "\x1b]133;D;0\x1b\\"
+        said = self.at_a_terminal(("> ", "!make\r"), (ended, "\x04"))
+        assert "\x1b]133;A\x1b\\> \x1b]133;B\x1b\\!make\n\x1b]133;C\x1b\\" in said
+        assert said.index("$ make") < said.index(ended)
+        assert said.count("133;D") == 1
+
+    def test_in_eat_a_line_and_its_turn_are_marked_as_eat_takes_them(self):
+        ended = "\x1b]51;e;H;0\x1b\\"
+        said = self.at_a_terminal(
+            ("> ", "hello\r"), (ended, "\x04"), INSIDE_EMACS="31.1,eat"
+        )
+        assert "\x1b]51;e;B\x1b\\> \x1b]51;e;C\x1b\\hello\n\x1b]51;e;G\x1b\\" in said
+        assert said.index("first line") < said.index(ended)
+        assert "133;" not in said
+
     def test_ctrl_c_interrupts_the_turn_that_runs(self):
         said = self.at_a_terminal(
             # Claude is never let ask, the turn runs until it is stopped

@@ -215,7 +215,7 @@ class Chat:
             page,
             parts.session,
             self._request,
-            self._shell.run,
+            self._run_command,
             resume.resume,
             parts.status.show,
             parts.status.refresh,
@@ -468,6 +468,16 @@ class Chat:
         self._parts.page.note("chat", "Ctrl-C again leaves")
         return now
 
+    def _run_command(self, command: str) -> None:
+        """Run a command of the user's (!COMMAND), see Shell.run: the
+        line that ran it is over with it, when it was marked as a command,
+        see Console.claim."""
+        console = self._parts.console
+        if console.claim():
+            self._shell.run(command, console.over)
+        else:
+            self._shell.run(command)
+
     def _wait_for_turn(self) -> None:
         """Wait until claude has nothing left to do, or asks something.
         For lines that are not typed but all there, a file or a pipe: each
@@ -526,6 +536,12 @@ class Chat:
         as it is: one that is not given is ended again, none comes of
         it."""
         started = self._listener.begin()
+        # Over with the turn it starts, which may end as soon as it is
+        # given, see Listener._turn_over. Not with one that runs, which
+        # may be over by now: the next prompt says it is
+        marked = started and self._parts.console.claim()
+        if marked:
+            self._parts.turns.current.marked = True
         if not self._agent.prompt(text):
             if started:
                 self._listener.not_begun()
@@ -535,6 +551,9 @@ class Chat:
             running = self._parts.turns.running
             stop = "Ctrl-C stops it" if running else "/exit, then Ctrl-C stops it"
             self._parts.page.note("chat", f"{unread}: {stop}")
+            if marked:
+                # Which is what came of it
+                self._parts.console.over(False)
             return
         if self._brake:
             self._brake.sent()

@@ -35,6 +35,12 @@ At a terminal that is in its place, in a file or a pipe it is written so
 the first time. Not in a shell buffer of Emacs, which shows what was typed
 itself.
 
+At a terminal a line entered at the prompt while nothing runs is marked
+as a shell marks a command, for the terminal to go from one to the next,
+and its end once what came of it is over: the turn it started or the
+command of the user's it ran says when, with how it went (see claim),
+else the next prompt does. See marks.py.
+
 Lines pasted together are one prompt. A terminal that marks a paste has
 readline take it whole, what comes unmarked (a shell buffer of Emacs, a
 terminal that does not mark one) is read with the line it came after, see
@@ -70,6 +76,7 @@ from ..events import clean
 from ..notice import said
 from ..report.layout import PLAIN, Shown, Style, painted, terminal_size
 from .libraries import Library, this_library
+from .marks import NO_MARKS, marks_for
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
 
 try:
@@ -213,6 +220,16 @@ class Wait(enum.Enum):
     READING = enum.auto()
 
 
+class Marked(enum.Enum):
+    """Where what came of the line marked last as a command is, see
+    marks.py: over, or not, and then whether the next prompt says it is
+    over, or what the line started, which claimed it, see Console.claim."""
+
+    OVER = enum.auto()
+    OPEN = enum.auto()
+    CLAIMED = enum.auto()
+
+
 @dataclass(frozen=True)
 class Prompting:
     """The line being read as far as it is, with its prompt: one value,
@@ -312,6 +329,10 @@ class Console:
         self._library: Library = this_library()
         self._root = root
         self._history = history if self._redrawn else None
+        # What the terminal is given of the lines entered at the prompt,
+        # and where what came of the one marked last is
+        self._marks = marks_for(os.environ) if self._redrawn else NO_MARKS
+        self._marked = Marked.OVER
         # The commands a line can start with, see completions
         self.commands: list[str] = []
         self._offered: list[str] = []
@@ -561,6 +582,9 @@ class Console:
             self._headed = headed
             self._usual = prompt
             self._comes_before_the_user()
+            if headed and self._marked is Marked.OPEN:
+                # What the chat did of the line before is done by now
+                self._end_command(ok=True)
             shown = prompt if self._asked is None else self._asked
             above = self._above()
             if self._redrawn and self._hooked:
@@ -687,19 +711,62 @@ class Console:
         line = shown_typed(line)
         styled = bool(self._sent and line.strip())
         working = bool(self._working) and self._headed and self._question is None
-        if prompt is None or not (styled or working):
+        marked = self._opens_command()
+        if prompt is None or not (styled or working or marked):
             return
+        marks = self._marks if marked else NO_MARKS
         # From where Enter left the cursor, under it
         shown = self._shown if working else SGR.sub("", prompt)
         out = self._erased_entered(shown, line)
         if working and self._head:
             out += "\n".join(self._head) + "\n"
         # A prompt in a colour of its own keeps it, a question is: the
-        # style is of what was typed after it
-        own = prompt if SGR.search(prompt) else ""
-        rows = (line if own else prompt + line).split("\n")
-        out += own + "\n".join(self._styled(row) if styled else row for row in rows)
-        self._say(out + "\n")
+        # style is of what was typed after it, and of a prompt without one
+        own = bool(SGR.search(prompt))
+        typed = marks.typed + line
+        rows = (typed if own else prompt + typed).split("\n")
+        out += marks.prompt + (prompt if own else "")
+        out += "\n".join(self._styled(row) if styled else row for row in rows)
+        self._say(out + "\n" + marks.ran)
+        if marked:
+            self._marked = Marked.OPEN
+
+    def _opens_command(self) -> bool:
+        """Whether the line being entered is marked as a command, see
+        marks.py: one entered at the prompt while nothing runs, neither a
+        turn (see hold) nor what came of the line before. Not the answer
+        to a question, nor a line that goes on the one before it, which
+        is read with no head. Called with the lock held."""
+        return (
+            self._marks is not NO_MARKS
+            and self._headed
+            and self._question is None
+            and not self._held
+            and self._marked is Marked.OVER
+        )
+
+    def claim(self) -> bool:
+        """Take over the end of what comes of the line just entered, when
+        it was marked as a command: the next prompt no longer says it is
+        over, what claimed it does, see over. Whether it was, once."""
+        with self._lock:
+            if self._marked is not Marked.OPEN:
+                return False
+            self._marked = Marked.CLAIMED
+            return True
+
+    def over(self, ok: bool) -> None:
+        """Mark what came of the line marked last as over, with whether
+        it went well, if it is not yet: for what claimed it."""
+        with self._lock:
+            self._end_command(ok)
+
+    def _end_command(self, ok: bool) -> None:
+        """Mark the end of what came of the line marked last, once. Called
+        with the lock held."""
+        if self._marked is not Marked.OVER:
+            self._marked = Marked.OVER
+            self._say(self._marks.over(ok))
 
     def _styled(self, text: str) -> str:
         """Text the user typed in the style of a line that was entered."""

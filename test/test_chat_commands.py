@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import unittest.mock
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from chat_harness import (
@@ -110,6 +110,39 @@ class CommandsTest(LauncherTest):
         # Ctrl-C is for the command while it runs, and only then
         assert seen == [True]
         assert not self.shell.running
+
+    def test_how_a_command_of_the_users_went_is_told_once_it_is_over(self):
+        told: list[bool] = []
+        ran = shell.Shell(page(), "claude-test")
+
+        def run(code: int) -> Callable[..., subprocess.Popen]:
+            command = [sys.executable, "-c", f"import sys; sys.exit({code})"]
+            return lambda *_args, **options: subprocess.Popen(command, **options)
+
+        for code in (3, 0):
+            with (
+                unittest.mock.patch.object(shell, "docker_popen", run(code)),
+                written(),
+            ):
+                ran.run("make test", told.append)
+        assert told == [False, True]
+
+    def test_a_command_of_the_users_that_is_not_run_is_told_as_not_well(self):
+        told: list[bool] = []
+        ran = shell.Shell(page(), "claude-test")
+
+        def failed(*_args: str, **_options: object) -> subprocess.Popen:
+            raise OSError("no docker")
+
+        with (
+            unittest.mock.patch.object(shell, "docker_popen", failed),
+            written() as lines,
+        ):
+            ran.run("make test", told.append)
+        assert "docker could not be run" in lines[-1]
+        # Nothing to run went well, as at a shell
+        ran.run("", told.append)
+        assert told == [False, True]
 
     def test_ctrl_c_while_a_command_of_the_users_starts_ends_it(self):
         # It comes before there is a process to end: not lost, the

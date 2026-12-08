@@ -167,6 +167,17 @@ colour, code is green and what is bold is bold, without their marks, and
 an edit's diff has the lines it takes out in red and those it puts in in
 green.
 
+At a terminal each line you enter at the prompt while nothing runs is
+marked as a shell marks a command, and so is how what came of it went:
+the turn it started, a `!COMMAND`, or what the chat did itself. A line
+typed while claude works, or that answers a question, is part of what
+runs. So tmux goes from one prompt to the next in copy mode
+(`previous-prompt`, and `next-prompt -o` to what came of it), and so do
+kitty, WezTerm, Ghostty and iTerm2. Eat goes there with
+`eat-previous-shell-prompt` and shows in its margin how each went. These
+are FinalTerm's marks (OSC 133), and in eat its own. None are written at
+the console of Linux, nor in an Emacs shell buffer.
+
 ## The status
 
 ```

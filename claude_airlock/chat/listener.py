@@ -260,6 +260,10 @@ class Listener:
             parts.page.put(ready_lines(parts.page.layout, parts.tasks.running))
         if not turn.stopped and time.monotonic() - turn.started >= LONG_TURN:
             parts.console.bell()
+        if turn.marked:
+            # Before the prompt is let go of: a line entered from then on
+            # is marked as the next command, see Console.claim
+            parts.console.over(not turn.stopped and not ended_badly(result))
         parts.console.hold(False)
         parts.turns.end()
         if self._brake:

@@ -17,6 +17,7 @@ from collections.abc import Callable
 
 from ..docker import docker_ok, docker_popen, exec_args
 from ..events import flat
+from ..notice import UserLeft
 from .page import Page
 
 # Of a line a command of the user's writes, what is shown as one line
@@ -54,34 +55,43 @@ class Shell:
         self._over = threading.Event()
         self._over.set()
 
-    def run(self, command: str) -> None:
+    def run(
+        self, command: str, ended: Callable[[bool], None] = lambda _ok: None
+    ) -> None:
         """Run a command in the session's container, and wait for it as
         wait does. Claude is not told of it and the transcript does not
         have it, the record of what ran does. What it writes is the
         session's word as anything else from there: shown a line at a
         time, cleaned and under the gutter (see Page.said). Ctrl-C is
-        for the command while it runs, see running."""
+        for the command while it runs, see running. Ended is told once
+        whether it went well, before it is no longer waited for: of one
+        that was not run too."""
         if not command:
+            ended(True)
             return
         if not self._over.is_set():
             # Entered where a line was read for a question, see wait
             still = "a command of yours still runs, Ctrl-C ends it"
             self._page.note("shell", f"not run: {still}")
+            ended(False)
             return
         self._page.note("shell", f"$ {flat(command)}  (claude is not told)")
         process = self._started(command)
         if process is None:
+            ended(False)
             return
         self._over.clear()
         # What it writes is written by a thread of its own: the one that
         # runs it may have a line to read before it is over
-        follower = threading.Thread(target=self._follow, args=(process,), daemon=True)
+        follower = threading.Thread(
+            target=self._follow, args=(process, ended), daemon=True
+        )
         try:
             follower.start()
         except RuntimeError:
             # No thread is to be had, the sandbox of the launcher may be
             # at its limit of them: written from here, and waited for
-            self._follow(process)
+            self._follow(process, ended)
         self.wait()
 
     def _started(self, command: str) -> subprocess.Popen | None:
@@ -116,20 +126,28 @@ class Shell:
             if self._asked():
                 return
 
-    def _follow(self, process: subprocess.Popen) -> None:
-        """Write what a command writes until it is over, and say how it
-        ended, on a thread of its own."""
+    def _follow(self, process: subprocess.Popen, ended: Callable[[bool], None]) -> None:
+        """Write what a command writes until it is over, say how it ended
+        and tell ended whether it went well, on a thread of its own. Not
+        to a user who left, there is nobody to tell."""
+        try:
+            with contextlib.suppress(UserLeft):
+                ended(self._went_well(process))
+        finally:
+            # Whatever came of it, nobody waits for it any longer
+            self._over.set()
+
+    def _went_well(self, process: subprocess.Popen) -> bool:
+        """Write what a command writes until it is over, say how it
+        ended, and whether that was well."""
         try:
             group = self._written(process)
-            if group is not None:
-                self._ended(process, group)
+            return group is not None and self._ended(process, group)
         except Exception as error:  # noqa: BLE001
             # Whatever it is, it is said: nobody else hears of what goes
             # wrong on this thread
             self._page.note("shell", f"FAILED to follow it: {flat(repr(error))}")
-        finally:
-            # Whatever came of it, nobody waits for it any longer
-            self._over.set()
+            return False
 
     def _written(self, process: subprocess.Popen) -> bytes | None:
         """Write what a command writes, a line at a time, until it is
@@ -156,9 +174,9 @@ class Shell:
             self.running = False
         return group
 
-    def _ended(self, process: subprocess.Popen, group: bytes) -> None:
+    def _ended(self, process: subprocess.Popen, group: bytes) -> bool:
         """Say how a command ended when not well, and end what it left
-        running when it was interrupted."""
+        running when it was interrupted. Whether it went well."""
         if self._interrupted:
             # What it left running in the container goes with it
             ended = bool(group) and docker_ok(
@@ -166,8 +184,11 @@ class Shell:
             )
             left = "" if ended else ", what it ran may still be running"
             self._page.note("shell", f"interrupted{left}")
-        elif process.returncode:
+            return False
+        if process.returncode:
             self._page.note("shell", f"ended with {process.returncode}")
+            return False
+        return True
 
     def interrupt(self) -> None:
         """Ctrl-C while a command runs: docker's end of it is ended here,

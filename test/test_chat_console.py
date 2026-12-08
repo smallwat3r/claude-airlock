@@ -18,7 +18,7 @@ import pytest
 from chat_harness import PATIENCE, written
 from harness import LauncherTest
 
-from claude_airlock.chat import asking, console, libraries
+from claude_airlock.chat import asking, console, libraries, marks
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import screen as screens
 from claude_airlock.chat import tasks as tasking
@@ -760,6 +760,77 @@ class ConsoleTest(LauncherTest):
             out.getvalue() == "\x1b[1A\r\x1b[J\x1b[1;7m> hi\x1b[0m\n"
             "\x1b[1A\x1b[1A\r\x1b[J\x1b[1;7m> xxxxxxxx\x1b[0m\n"
         )
+
+    def test_a_line_entered_at_the_prompt_is_marked_as_a_command(self):
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, columns=lambda: 40)
+        screen._redrawn = screen._hooked = True
+        screen._marks = marks.FINAL_TERM
+        screen._library = libraries.GnuReadline()
+        screen._reading, screen._headed = "> ", True
+        screen._entered("make it")
+        # Written again for it, without a style of its own
+        assert out.getvalue().endswith(
+            "\x1b]133;A\x1b\\> \x1b]133;B\x1b\\make it\n\x1b]133;C\x1b\\"
+        )
+        # By the turn it started, which says when it is over
+        assert screen.claim()
+        assert not screen.claim()
+        # A line entered while it runs is part of it, and so is the
+        # answer to a question: neither is marked, nor can be claimed
+        screen.hold(True)
+        screen._entered("and this")
+        screen.ask(screens.as_prompt("allow? "))
+        screen._reading = "allow? "
+        screen._entered("y")
+        screen.ask(None)
+        assert out.getvalue().count("133;A") == 1
+        assert not screen.claim()
+        # Nor is it over at the next prompt, what claimed it says when
+        screen.hold(False)
+        screen._prompt_set(screens.as_prompt("> "), headed=True)
+        assert "133;D" not in out.getvalue()
+        # Its end once, with how it went, before the next line is marked
+        screen.over(False)
+        screen.over(True)
+        assert out.getvalue().endswith("\x1b]133;D;1\x1b\\")
+        assert out.getvalue().count("133;D") == 1
+        screen._reading = "> "
+        screen._entered("/status")
+        assert out.getvalue().endswith("/status\n\x1b]133;C\x1b\\")
+
+    def test_what_the_chat_does_of_a_line_is_over_at_the_next_prompt(self):
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, columns=lambda: 40)
+        screen._redrawn = screen._hooked = True
+        screen._marks = marks.FINAL_TERM
+        screen._library = libraries.GnuReadline()
+        screen._reading, screen._headed = "> ", True
+        screen._entered("/status")
+        # Not the next line of the same prompt, which goes on with it
+        screen._prompt_set(screens.as_prompt(". "), headed=False)
+        assert "133;D" not in out.getvalue()
+        screen._prompt_set(screens.as_prompt("> "), headed=True)
+        assert out.getvalue().endswith("\x1b]133;D;0\x1b\\")
+        # Once
+        screen._prompt_set(screens.as_prompt("> "), headed=True)
+        assert out.getvalue().count("133;D") == 1
+
+    def test_the_marks_are_those_the_terminal_takes(self):
+        assert marks.marks_for({"TERM": "xterm-256color"}) is marks.FINAL_TERM
+        eat = {"TERM": "eat-truecolor", "INSIDE_EMACS": "31.1,eat"}
+        assert marks.marks_for(eat) is marks.EAT
+        # Tmux passes none on, eat or not around it
+        tmux = {**eat, "TMUX": "/tmp/tmux-1000/default,7,0"}
+        assert marks.marks_for(tmux) is marks.FINAL_TERM
+        # Which would show them as text
+        assert marks.marks_for({"TERM": "linux"}) is marks.NO_MARKS
+        assert marks.FINAL_TERM.over(True) == "\x1b]133;D;0\x1b\\"
+        # Eat shows how it went once a prompt after it is marked
+        assert marks.EAT.over(False) == (
+            "\x1b]51;e;H;1\x1b\\\x1b]51;e;B\x1b\\\x1b]51;e;C\x1b\\"
+        )
+        assert marks.NO_MARKS.over(True) == ""
 
     def test_escapes_are_written_to_a_terminal_that_is_not_dumb(self):
         class Terminal(io.StringIO):

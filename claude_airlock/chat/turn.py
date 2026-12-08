@@ -53,6 +53,9 @@ class Turn:
     # guard.py: apart from interrupted, a Ctrl-C at the question that
     # comes of it is the user's first
     guarded: bool = False
+    # Whether it took up a line marked as a command, which is over with
+    # it, see Console.claim
+    marked: bool = False
     # Whether claude is thinking, as far as it says
     thinking: bool = False
     # The tool of each call claude said it made and has no result of yet,
