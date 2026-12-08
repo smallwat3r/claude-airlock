@@ -626,7 +626,8 @@ written. When nothing says when, the records were `NOT LOOKED AT`.
   fact.
 - A name is written as `dig` writes it (`\032` for a space, `\.` for a
   dot inside a label), in its own case. One never answered is a lookup of
-  its own, `no answer`.
+  its own, `no answer`. A lookup does not say which resolver answered
+  it, Docker's or one the session reached on port 53 elsewhere.
 - The bytes of a connection are counted from its sequence numbers, both
   ways to the end, what is sent after a close or a reset included. What
   the other end says it got is that end's word.
@@ -685,7 +686,8 @@ others:
   against no name.
 - A request of plain HTTP is a line of its own (`http GET
   http://plain.example/a`), but for one to the egress proxy, whose log
-  has it. Past those kept, the rest are one line (`http 90000 more
+  has it, and for one sent in pieces that cut its first line: it is read
+  from the packet it begins in alone. Past those kept, the rest are one line (`http 90000 more
   requests in the clear NOT KEPT, past the first 10000`, `unkept` in
   `--json`).
 - The proxy's log rotates (see [What is kept](#what-is-kept)): one that
@@ -838,7 +840,9 @@ what came of it:
   launcher's word: the first transcript its copier saw written while the
   latest session ran, not the one written to last, which a command left
   running could choose. A `# picked` line names the others written
-  meanwhile. Of a session not noted to be over (it runs, or its launcher
+  meanwhile. With two sessions of a project side by side, each launcher
+  sees the other's transcript written too, and the first it saw can be
+  the other's: name the one you want (`--trace 3fa9`). Of a session not noted to be over (it runs, or its launcher
   was killed), it is the one the launcher added to last, and `# picked`
   says so. Sessions after it that kept no transcript of their own are
   passed over, and `# picked` says so: `not the latest session: the one
@@ -1555,7 +1559,7 @@ log:
 
 | What | Holds | How much |
 | --- | --- | --- |
-| `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB in two files, more by what a session logs within 10 seconds |
+| `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB in two files, more by what a session logs within 10 seconds. A launcher rotates it as its session starts and while it runs: a session whose launcher was killed grows it until the next one starts |
 | `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule, near 0.6 GB at most (see [Limits](#limits)). The latest 100 |
 | `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
 | `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then 30 days from when it was found gone, as `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS` sets. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |

@@ -48,7 +48,10 @@ printf 'go\ntypst\n' > ~/.config/claude-airlock/features.txt   # one per line, #
 Put a fragment in `~/.config/claude-airlock/features/NAME.Dockerfile`.
 The name is lowercase letters, digits, `-` and `_`. The fragment runs as
 root after the base, so `apt-get install` works. A file there with the
-name of a bundled feature replaces it.
+name of a bundled feature replaces it. It goes into the one Dockerfile as
+it is, so it has no `FROM`: that would start a stage of its own, which
+the features after it and the hardening of `tail.Dockerfile` would build
+on in the place of the base.
 
 ```dockerfile
 # claude-feat: sqlite
