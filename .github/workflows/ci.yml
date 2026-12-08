@@ -31,7 +31,7 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     # The tests end a check that hangs themselves, this is for what they miss
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,16 +39,20 @@ jobs:
         include:
           - python: "3.13"
             os: ubuntu-latest
+            minutes: 20
           - python: "3.15"
             os: ubuntu-latest
+            minutes: 20
           # Docker Desktop on macOS is supported: the launcher's side of
           # it, which is all these tests run, on the latest Python there.
           # On Intel: since November 2026 GitHub cancels many jobs for its
           # Apple silicon runners that none took within 15 minutes, and
           # what these tests check of macOS is of the system, not the
-          # processor (the build job has arm64)
+          # processor (the build job has arm64). Its runners vary: in
+          # December 2026 the job took 9 to 17 minutes, and two ran past 20
           - python: "3.15"
             os: macos-26-intel
+            minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,8 +63,14 @@ jobs:
           python-version: ${{ matrix.python }}
       # The tests assemble every feature already (test_image.py), bare is
       # the launcher on the standard library alone, as it runs for its
-      # users, without the tools of the checks
-      - run: make test bare
+      # users, without the tools of the checks.
+      # pytest stops 8 minutes before the job would, for what failed by
+      # then to be said: it says that last, and a cancelled job ends
+      # first. It looks between tests, so the 8 minutes are the 5 a test
+      # is given (pyproject.toml), and the setup and the summary
+      - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 ))" make test bare
+        env:
+          MINUTES: ${{ matrix.minutes }}
 
   # setup-uv's Pythons are built with editline, on Linux as on macOS.
   # actions/setup-python's links GNU readline, which line mode reads lines
