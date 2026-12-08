@@ -336,6 +336,27 @@ class DefaultSessionTest(LauncherTest):
         home_config = self.home / ".gitconfig"
         assert f"--volume={home_config}:/home/sandbox/.gitconfig:ro,z" in flags
 
+    def test_why_docker_failed_is_the_last_line_it_said_of_it(self):
+        failing = self.work / "bin" / "docker"
+        line = "Error response from daemon: \x1b[2Jno such image " + "x" * 400
+        failing.write_text(
+            f"#!/bin/sh\necho 'a first line' >&2\necho '{line}' >&2\n\nexit 1\n"
+        )
+        asked = docker.docker_asked("images")
+        assert asked.said is None
+        # The last line, cleaned and bounded
+        assert asked.why.startswith("Error response from daemon: [2Jno such image x")
+        assert len(asked.why) == docker.MOST_WHY
+        assert docker.docker_refused("rmi", "x") == asked.why
+        # Of one that says nothing, its status
+        failing.write_text("#!/bin/sh\nexit 3\n")
+        assert docker.docker_refused("rmi", "x") == (
+            "docker said nothing, it ended with status 3"
+        )
+        failing.write_text("#!/bin/sh\necho ok\n")
+        assert docker.docker_asked("images") == docker.Answer("ok\n")
+        assert docker.docker_refused("rmi", "x") is None
+
     def test_a_docker_that_does_not_answer_holds_the_launcher_no_longer(self, capsys):
         hung = self.work / "bin" / "docker"
         hung.write_text("#!/bin/sh\nexec sleep 30\n")

@@ -134,7 +134,9 @@ class ImageTest(LauncherTest):
     def test_images_docker_cannot_list_are_neither_removed_nor_guessed_at(self):
         pruned = self.launch("--prune", FAKE_IMAGES_FAIL="1")
         self.assert_refused(
-            pruned, "docker could not list the images, none was removed"
+            pruned,
+            "docker could not list the images, none was removed: Cannot connect"
+            " to the Docker daemon",
         )
         assert not [call for call in pruned.calls if call[0] == "rmi"]
         self.launch("--rebuild")

@@ -38,7 +38,7 @@ import os
 from dataclasses import dataclass
 from typing import ClassVar
 
-from ..docker import docker_answer
+from ..docker import docker_asked
 from ..notice import warn
 from ..settings import Settings
 
@@ -269,15 +269,17 @@ def session_runtime(settings: Settings) -> Runtime:
     like Docker's own and Docker reports any error. That it did not
     answer is said: what a session is given depends on its runtime, and
     the daemon's default can be gVisor."""
-    said = docker_answer("info", _RUNTIMES)
+    asked = docker_asked("info", _RUNTIMES)
+    said = asked.said
     if said is None:
         guessed = Runtime(settings.runtime)
         warn(
-            "docker info did not answer, so the runtime of the session is not"
-            f" known and it is taken for {guessed.shown}. Under gVisor that is"
-            " wrong: the process limit has no room for gVisor's own threads,"
-            " the processes are not recorded though the start says they are,"
-            " and the session is not told it runs on a kernel of its own"
+            f"docker info did not answer ({asked.why}), so the runtime of the"
+            f" session is not known and it is taken for {guessed.shown}. Under"
+            " gVisor that is wrong: the process limit has no room for gVisor's"
+            " own threads, the processes are not recorded though the start says"
+            " they are, and the session is not told it runs on a kernel of its"
+            " own"
         )
         return guessed
     default, _, listed = said.partition("\n")

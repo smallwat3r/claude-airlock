@@ -185,8 +185,10 @@ class LaunchTest(LauncherTest):
     def test_a_runtime_docker_did_not_say_is_said_to_be_a_guess(self):
         result = self.launch(FAKE_INFO_FAILS="1")
         assert result.status == 0, result.stderr
-        said = "docker info did not answer, so the runtime of the session is not"
+        # With why, as docker said it last
+        said = "docker info did not answer (Cannot connect to the Docker daemon"
         assert said in result.stderr
+        assert "something went wrong" not in result.stderr
         assert "taken for docker's own runtime" in result.stderr
         # Not where it answered, nor of a runtime it does not list, which
         # docker run refuses with its own word

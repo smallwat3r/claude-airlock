@@ -17,11 +17,16 @@ import enum
 import ipaddress
 import json
 import re
-import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 
-from ...docker import SIDECAR_SEPARATOR, docker, docker_answer, docker_ok, docker_output
+from ...docker import (
+    SIDECAR_SEPARATOR,
+    docker_answer,
+    docker_ok,
+    docker_output,
+    docker_refused,
+)
 from ...errors import Fatal
 from ...files import json_object
 from ...launcher import Launcher
@@ -219,15 +224,6 @@ def network_containers(name: str) -> frozenset[str] | None:
     return None if said is None else frozenset(said.split())
 
 
-def _docker_refused(*args: str) -> str | None:
-    """Run a docker command, none once it succeeds, what docker said of
-    why not when it fails."""
-    ran = docker(*args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if ran.returncode == 0:
-        return None
-    return " ".join(ran.stderr.split()) or "docker did not say why"
-
-
 def internal_reach() -> Reach:
     """How internal a network the daemon makes: with the host kept off
     it where it can, without where it says it is a Docker before
@@ -243,7 +239,7 @@ def internal_reach() -> Reach:
 def _create_network(name: str, reach: Reach, *options: str) -> str | None:
     """Create a network that reaches so far. None once made, what docker
     said of why not otherwise."""
-    return _docker_refused("network", "create", *options, *reach.options, name)
+    return docker_refused("network", "create", *options, *reach.options, name)
 
 
 def _not_made(name: str, said: str, reach: Reach) -> Fatal:

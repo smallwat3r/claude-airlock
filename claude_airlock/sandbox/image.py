@@ -9,16 +9,14 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..docker import docker, docker_answer
+from ..docker import docker, docker_answer, docker_asked, docker_refused
 from ..errors import Fatal
-from ..events import flat
 from ..files import file_id
 from ..paths import is_within
 from ..settings import DOCKERFILE_DIR, Host, Settings
@@ -382,11 +380,7 @@ def _removed(target: str) -> str | None:
     """Remove an image by its id, or a tag of one, never by force: docker
     refuses one a container uses, stopped too. None once it is gone, else
     why not, in docker's words."""
-    ran = docker("rmi", target, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if ran.returncode == 0:
-        return None
-    said = ran.stderr.strip().splitlines()
-    return flat(said[0]) if said else f"docker rmi failed ({ran.returncode})"
+    return docker_refused("rmi", target)
 
 
 def rebuild_image(image: Image, host: Host) -> int:
@@ -434,9 +428,10 @@ def _listed(*which: str) -> set[tuple[str, str]]:
     """The images docker lists for which, each by its id and its reference,
     UNTAGGED for one without a tag. Fatal when docker cannot list them:
     nothing is removed on a listing that may be short."""
-    said = docker_answer("images", "--no-trunc", LISTED, *which)
+    asked = docker_asked("images", "--no-trunc", LISTED, *which)
+    said = asked.said
     if said is None:
-        raise Fatal("docker could not list the images, none was removed")
+        raise Fatal(f"docker could not list the images, none was removed: {asked.why}")
     return {
         (image_id, reference)
         for image_id, _, reference in (

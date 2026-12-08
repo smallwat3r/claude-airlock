@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from ...background import in_background
-from ...docker import Tmpfs, docker_must, docker_ok, mount_arg
+from ...docker import Tmpfs, docker_must, docker_ok, docker_refused, mount_arg
 from ...files import write_whole
 from ...notice import warn
 from ...settings import DOCKERFILE_DIR, EGRESS_PORT, Host
@@ -146,12 +146,16 @@ def _wait_for_egress_proxy(timeout: float = 15.0) -> None:
     requests refused."""
     probe = f"exec 3<>/dev/tcp/127.0.0.1/{EGRESS_PORT}"
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if docker_ok("exec", EGRESS_PROXY, "bash", "-c", probe):
+    while True:
+        why = docker_refused("exec", EGRESS_PROXY, "bash", "-c", probe)
+        if why is None:
             return
+        if time.monotonic() >= deadline:
+            break
         time.sleep(0.2)
     warn(
-        "the egress proxy is slow to start, the session's first requests may fail",
+        "the egress proxy is slow to start, the session's first requests may"
+        f" fail: {why}"
     )
 
 

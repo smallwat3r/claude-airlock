@@ -84,6 +84,14 @@ def put(said: str) -> None:
     sys.stdout.write(said + "\n")
 
 
+# What the docker CLI says of a daemon it cannot reach, on two lines
+UNREACHABLE = (
+    "Error: something went wrong\n"
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock."
+    " Is the docker daemon running?"
+)
+
+
 def refuse(said: str) -> int:
     """Say what docker says when it refuses: the status it ends with."""
     sys.stderr.write(said + "\n")
@@ -293,7 +301,7 @@ def image_list(args: list[str]) -> int:
     only those with the filter. A daemon that fails it with
     FAKE_IMAGES_FAIL."""
     if "FAKE_IMAGES_FAIL" in os.environ:
-        return 1
+        return refuse(UNREACHABLE)
     images = images_now(args)
     form = "".join(arg[9:] for arg in args if arg.startswith("--format="))
     wanted = [arg[15:] for arg in args if arg.startswith("--filter=label=")]
@@ -350,7 +358,7 @@ def events(args: list[str]) -> int:
 def info(args: list[str]) -> int:
     """FAKE_INFO, or a daemon that fails it with FAKE_INFO_FAILS."""
     if "FAKE_INFO_FAILS" in os.environ:
-        return 1
+        return refuse(UNREACHABLE)
     put(os.environ.get("FAKE_INFO", ""))
     return 0
 
