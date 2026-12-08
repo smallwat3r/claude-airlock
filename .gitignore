@@ -1,6 +1,6 @@
 __pycache__/
 .venv/
-review.txt
+review*.txt
 .coverage
 .coverage.*
 htmlcov/
