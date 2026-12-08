@@ -469,7 +469,7 @@ class Brake:
         page = self._parts.page
         # Written together: the prompt that comes back is under both
         said = page.header([labelled("chat", kept)])
-        page.put([*said, waiting_line(page.layout, self._parts.tasks.running)])
+        page.put([*said, *waiting_lines(page.layout, self._parts.tasks.running)])
 
     def _said_yes(self, question: str) -> bool | None:
         """Put a question of a turn that was stopped, where it is not
@@ -514,11 +514,12 @@ class Brake:
         return not self._gone()
 
 
-def waiting_line(layout: Layout, running: Running | None = None) -> Shown:
+def waiting_lines(layout: Layout, running: Running | None = None) -> list[Shown]:
     """The line that says a turn that was stopped is not gone on with
-    until the user types, as a turn that is over is said. With what
+    until the user types, as a turn that is over is said, in the rows it
+    takes (see Layout.header). With what
     claude left running that still runs, that too: it was asked to stop,
     and what it gives when it ends is not gone on with either."""
     left = still_running(running) if running else ""
     said = WAITING_THOUGH.format(left=left) if left else WAITING
-    return layout.header([labelled("chat", said)], READY_STYLE)[0]
+    return layout.header([labelled("chat", said)], READY_STYLE)

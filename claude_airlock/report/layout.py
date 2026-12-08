@@ -18,7 +18,8 @@ was cleaned, not that whoever built its text remembered to.
 At a terminal a row the terminal wraps itself goes on in its first
 column, where a line of the launcher's starts, with whatever the session
 put there: a detail of an event that is longer than its row is cut into
-rows under its column instead (see rows)."""
+rows under its column instead (see rows), and a header line into rows as
+far in as its text (see Layout.header)."""
 
 from __future__ import annotations
 
@@ -35,7 +36,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import IO, Any, NewType
 
-from ..events import Event, Kind, Wrong, clean, connection_number, flat, labelled
+from ..events import (
+    LABEL_WIDTH,
+    Event,
+    Kind,
+    Wrong,
+    clean,
+    connection_number,
+    flat,
+    labelled,
+)
 from .transcripts.planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
@@ -62,6 +72,10 @@ BRIGHT_MAGENTA = Style("95")
 BRIGHT_CYAN = Style("96")
 # What a header line starts with, which is no event
 HEADER_START = "# "
+# What the rows of a header line after its first start with, at a
+# terminal: as far in as its text, after the column of its label (see
+# labelled), see Layout.header
+HEADER_INDENT = " " * (len(HEADER_START) + LABEL_WIDTH)
 # The most characters of a line of an event that a trace lays out
 # without --verbose (see Layout.cut): a reason, a path, a line the
 # session wrote, can be megabytes long, tens of thousands of rows that
@@ -366,6 +380,17 @@ def _header_lines(texts: list[str], style: Style = PLAIN) -> list[Shown]:
     return [Shown(painted(style, line)) for line in lines]
 
 
+def _header_rows(line: str, width: int) -> list[str]:
+    """A header line as the rows of a terminal of that many columns that
+    hold it (see rows), those after the first as far in as its text."""
+    first = rows(line, width)[0]
+    if len(first) == len(line):
+        return [line]
+    room = max(NARROWEST, width - len(HEADER_INDENT))
+    rest = [HEADER_INDENT + row for row in rows(line[len(first) :], room)]
+    return [row.rstrip() for row in [first, *rest]]
+
+
 def _use_colour(env: Mapping[str, str]) -> bool:
     """Whether the lines are coloured: on a terminal, unless NO_COLOR says
     not to (no-color.org), and anywhere when FORCE_COLOR asks for it, as a
@@ -439,10 +464,28 @@ class Layout:
         when = "time    " if self.compact else "time               "
         return f"{when}  {'who':<7}  {'what':<{WHAT_WIDTH}}  details"
 
-    def header(self, header: list[str], style: Style = DIM) -> list[Shown]:
-        """Lines about what is shown itself, dimmed in colour unless
-        they are to stand out in a style of their own."""
-        return _header_lines(header, style if self.colour else PLAIN)
+    def header_lines(self, texts: list[str], style: Style = DIM) -> list[Shown]:
+        """Lines about what is shown itself, one of each text, dimmed in
+        colour unless they are to stand out in a style of their own."""
+        return _header_lines(texts, style if self.colour else PLAIN)
+
+    def header(self, texts: list[str], style: Style = DIM) -> list[Shown]:
+        """The header lines of texts (see header_lines) as they are
+        written. At a terminal a line longer than a row goes on in the
+        rows under it, as far in as its text, as a detail of an event
+        does: a header line can say what the session gave, a status, a
+        reason, a name, and a row the terminal wrapped itself would go
+        on in its first column, where a line of the launcher's starts.
+        As long as it is in a file."""
+        width = self._row_width()
+        if width is None:
+            return self.header_lines(texts, style)
+        style = style if self.colour else PLAIN
+        return [
+            Shown(painted(style, row))
+            for line in _header_lines(texts)
+            for row in _header_rows(line, width)
+        ]
 
     def events(self, events: Iterable[Event]) -> list[Shown]:
         """The lines of events that follow each other, see folded."""
@@ -502,8 +545,13 @@ class Layout:
         the columns of the event, which take so many: those that hold it
         where the width is known, at a terminal (see rows), else the
         line as long as it is."""
-        width = self.width() if self.compact else None
+        width = self._row_width()
         return [text] if width is None else rows(text, width - indent)
+
+    def _row_width(self) -> int | None:
+        """How many columns a row takes where the output goes, at a
+        terminal. None in a file, where a line is as long as it is."""
+        return self.width() if self.compact else None
 
     def _painted(self, style: Style, head: Style, rest: str, about: str) -> str:
         """A line that is not an alert in colour: who and what in the

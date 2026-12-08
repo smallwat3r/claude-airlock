@@ -36,7 +36,6 @@ from harness import LauncherTest
 
 from claude_airlock.chat import commands, pipe, plain, talk
 from claude_airlock.chat import followed as following
-from claude_airlock.chat import page as paging
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
@@ -44,14 +43,9 @@ from claude_airlock.chat.turn import Turns
 from claude_airlock.events import Event, Who, labelled
 from claude_airlock.recording.changes import change_events
 from claude_airlock.report.follow import Follower, Round
-from claude_airlock.report.layout import Layout
+from claude_airlock.report.layout import HEADER_INDENT, Layout
 from claude_airlock.report.transcripts import told as telling
 from claude_airlock.settings import Host
-
-
-def page_indent() -> str:
-    """What the rows of a header line after its first start with."""
-    return paging.HEADER_INDENT
 
 
 class TalkTest(LauncherTest):
@@ -119,7 +113,7 @@ class TalkTest(LauncherTest):
             at = next(at for at, line in enumerate(lines) if line.startswith(start))
             held = [lines[at]]
             for line in lines[at + 1 :]:
-                if not line.startswith(page_indent()):
+                if not line.startswith(HEADER_INDENT):
                     break
                 held.append(line)
             text = "".join(line.strip() for line in held)

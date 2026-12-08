@@ -19,7 +19,7 @@ from .page import Page
 from .said import NAME_KEPT, given, keep_open, kept_id, own
 
 # Said once a turn is over, and how in colour: bold bright green, see
-# ready_line of listener.py
+# ready_lines of listener.py
 READY = labelled("ready", "claude has finished, waiting for your input")
 READY_STYLE = together(BOLD, BRIGHT_GREEN)
 # Seconds claude takes no step before a line says that the turn still

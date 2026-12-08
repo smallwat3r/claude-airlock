@@ -524,5 +524,6 @@ class GuardTest(LauncherTest):
     def test_once_nothing_runs_claude_is_said_to_wait(self):
         layout = Layout()
         nothing = tasks.Running()
-        assert guarding.waiting_line(layout, nothing) == guarding.waiting_line(layout)
-        assert guarding.WAITING in guarding.waiting_line(layout, nothing)
+        assert guarding.waiting_lines(layout, nothing) == guarding.waiting_lines(layout)
+        [waiting] = guarding.waiting_lines(layout, nothing)
+        assert guarding.WAITING in waiting

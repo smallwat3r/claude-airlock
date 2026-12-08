@@ -42,8 +42,9 @@ In a file or a pipe every line starts with when, who and what, so any line
 `grep` finds stands on its own. At a terminal an event says so once, its
 other lines are indented under it, and the output goes through your pager.
 A line wider than the terminal goes on in the rows under it, after the
-columns of the event, as `--follow` has it too: never in the first column,
-where only the trace's own lines start.
+columns of the event or as far in as the text of a `#` line, as `--follow`
+has it too: never in the first column, where only the trace's own lines
+start.
 
 ## Options
 

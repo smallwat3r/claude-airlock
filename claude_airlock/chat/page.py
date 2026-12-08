@@ -8,13 +8,11 @@ import dataclasses
 import time
 from collections.abc import Callable
 
-from ..events import LABEL_WIDTH, Event, clean, labelled
+from ..events import Event, clean, labelled
 from ..report.layout import (
     DIM,
     GUTTER,
-    HEADER_START,
     NARROWEST,
-    PLAIN,
     Layout,
     Shown,
     Style,
@@ -26,11 +24,6 @@ from ..report.layout import (
 from .console import Console
 from .plain import LINES_LEFT_OUT, REPLIES_LEFT_OUT, Window
 from .screen import first_row
-
-# What the rows of a header line after its first start with, at a
-# terminal: as far in as its text, after the column of its label (see
-# labelled), see Page.header
-HEADER_INDENT = " " * (len(HEADER_START) + LABEL_WIDTH)
 
 
 class Page:
@@ -219,30 +212,14 @@ class Page:
         the terminal, as of the head itself, see head: what runs now,
         above the head, and what a question asks about, in its place (see
         Console.ask). Each is cleaned and on one line, it can name what
-        the session gave, see Layout.header."""
-        return [self._row(line) for line in self.layout.header(texts)]
+        the session gave, see Layout.header_lines."""
+        return [self._row(line) for line in self.layout.header_lines(texts)]
 
     def header(self, texts: list[str], style: Style = DIM) -> list[Shown]:
-        """Texts of the launcher's own as header lines (see Layout.header),
-        in a style of their own when given one. At a terminal a line longer
-        than a row goes on in the rows under it, as far in as its text, as a
-        detail of an event does: a header line can say what the session
-        gave, a status, a reason, a name, and a row the terminal wrapped
-        itself would go on in its first column, where a line of the
-        launcher's starts. As long as it is in a file."""
-        width = self.width
-        if width is None:
-            return self.layout.header(texts, style)
-        room = max(NARROWEST, width - len(HEADER_INDENT))
-        style = style if self.layout.colour else PLAIN
-        shown: list[Shown] = []
-        # Laid out as they are, then each row in the style of the line
-        for line in self.layout.header(texts, PLAIN):
-            first = rows(line, width)[0]
-            rest = rows(line[len(first) :], room) if len(first) < len(line) else []
-            laid = [first, *(HEADER_INDENT + row for row in rest)]
-            shown += [Shown(painted(style, row.rstrip())) for row in laid]
-        return shown
+        """Texts of the launcher's own as header lines, in a style of their
+        own when given one, at a terminal in as many rows as each takes,
+        see Layout.header."""
+        return self.layout.header(texts, style)
 
     def say(self, notes: list[str]) -> None:
         """Lines about the chat itself, as the header lines of a trace,

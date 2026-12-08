@@ -34,6 +34,7 @@ from claude_airlock.recording.transcripts.copier import Copier, catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_list, session_trace, stream, trace
 from claude_airlock.report.layout import (
+    HEADER_INDENT,
     JSON_SCHEMA,
     MOST_DETAIL,
     Layout,
@@ -1133,6 +1134,23 @@ class TraceTest(LauncherTest):
         assert Layout().event(ran)[1].endswith("x" * 1000)
         # Nor is one that is no longer cut
         assert Layout(cut=True).event(ran)[2].endswith("bash        cwd: /p")
+
+    def test_at_a_terminal_a_header_line_goes_on_as_far_in_as_its_text(self):
+        # A row the terminal wrapped itself would start where a header
+        # line of the launcher's does, with what the session named there
+        text = labelled("project", "/p " * 30 + "# transcript  NOT ALL READ")
+        laid = Layout(compact=True, width=lambda: 40).header([text])
+        assert len(laid) > 1
+        assert laid[0].startswith("# project     /p /p ")
+        assert all(row.startswith(HEADER_INDENT + "/p") for row in laid[1:-1])
+        assert laid[-1].startswith(HEADER_INDENT)
+        assert max(len(row) for row in laid) <= 40
+        assert " ".join(laid).split() == f"# {text}".split()
+        # Each row in the style of the line, in colour
+        coloured = Layout(colour=True, compact=True, width=lambda: 40).header([text])
+        assert [row.startswith("\x1b[2m") for row in coloured] == [True] * len(laid)
+        # In a file, as long as it is
+        assert Layout().header([text]) == [f"# {text}"]
 
     def test_at_a_terminal_a_trace_is_laid_out_as_wide_as_it_is(self, monkeypatch):
         # Asked each time: the terminal can be made wider meanwhile

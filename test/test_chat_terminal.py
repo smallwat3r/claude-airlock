@@ -27,7 +27,7 @@ from harness import ROOT, Terminal
 
 from claude_airlock.chat import asking, console, hosts, pipe, plain
 from claude_airlock.chat import screen as screens
-from claude_airlock.chat.page import HEADER_INDENT
+from claude_airlock.report.layout import HEADER_INDENT
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
 # Where a header line goes on in the row under it, see unwrapped

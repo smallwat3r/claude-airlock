@@ -254,7 +254,7 @@ class Listener:
         if not turn.guarded:
             # Not of a turn that was stopped for what claude read: it has
             # not finished, and what comes next is said where it stopped
-            parts.page.put([ready_line(parts.page.layout, parts.tasks.running)])
+            parts.page.put(ready_lines(parts.page.layout, parts.tasks.running))
         if not turn.stopped and time.monotonic() - turn.started >= LONG_TURN:
             parts.console.bell()
         parts.console.hold(False)
@@ -318,15 +318,15 @@ class Listener:
             self._parts.asked.cancel(asked)
 
 
-def ready_line(layout: Layout, running: Running | None = None) -> Shown:
+def ready_lines(layout: Layout, running: Running | None = None) -> list[Shown]:
     """What is said once a turn is over, for the eye to find where claude
     stopped and the prompt is the user's again: bright green in colour.
     With subagents or other tasks of claude's that still run, it says
     so: the turn is over and the work is not, claude takes up again
-    when one of them ends."""
+    when one of them ends. In the rows it takes, see Layout.header."""
     said = READY
     left = still_running(running) if running else ""
     if left:
         paused = f"claude has paused, {left}, it goes on when one ends"
         said = labelled("ready", paused)
-    return layout.header([said], READY_STYLE)[0]
+    return layout.header([said], READY_STYLE)
