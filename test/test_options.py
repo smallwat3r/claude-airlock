@@ -179,7 +179,10 @@ class OptionsTest(LauncherTest):
         assert "--env=ANTHROPIC_API_KEY" not in run
         notes = Path(self.host.state.starts.path).read_text().splitlines()
         [start] = [json.loads(note) for note in notes if '"started"' in note]
-        assert start["open"] == ["env:GH_TOKEN"]
+        # The secret alone, not the buffer's name. Besides what else is
+        # open, case-folding on macOS, whose temporary directories fold
+        passed_env = [o for o in start["open"] if o.startswith(started.ENV_PREFIX)]
+        assert passed_env == ["env:GH_TOKEN"]
 
     def test_a_network_without_the_host_is_never_made_with_it_instead(self):
         said = "Error response from daemon: invalid option"
