@@ -175,6 +175,14 @@ def _sent(connection: Connection) -> int:
     return connection.so_far[0] or 0
 
 
+def _sent_more(connection: Connection) -> bool:
+    """Whether a session sent more over a connection than _sent says, how
+    much more not known: its way out carried more than its count, as of
+    one that went on once its part of the capture stopped, see
+    Connection.uncounted."""
+    return connection.uncounted[0]
+
+
 def _destinations(capture: Capture) -> dict[str, Reach]:
     """Each destination of a capture as it is known by, in the order it
     was first reached, with how it is shown and what it is ranked by: of
@@ -241,11 +249,15 @@ class _Hosts:
     address or a name are one, whatever their ports. A session that
     sends a lot in parts, to ten ports of one address, to ten addresses
     of one name or to one address under ten names, has it said as one.
-    Each host by what was sent to each of its destinations as shown."""
+    Each host by what was sent to each of its destinations as shown, and
+    whether that is the least of it."""
 
     def __init__(self) -> None:
         self._above: dict[str, str] = {}
         self._sent: dict[str, Counter[str]] = {}
+        # The destinations, as shown, that may have been sent more than
+        # is counted, see _sent_more
+        self._more: set[str] = set()
 
     def _top(self, node: str) -> str:
         """The address or name that stands for the host a node is of."""
@@ -257,9 +269,19 @@ class _Hosts:
             self._above[node], node = top, self._above[node]
         return top
 
-    def add(self, shown: str, address: str | None, name: str | None, sent: int) -> None:
+    def add(
+        self,
+        shown: str,
+        address: str | None,
+        name: str | None,
+        sent: int,
+        more: bool = False,
+    ) -> None:
         """What was sent to a destination as shown, reached at an address
-        (none through a proxy, which looked it up) by a name or by none."""
+        (none through a proxy, which looked it up) by a name or by none,
+        more than that when told."""
+        if more:
+            self._more.add(shown)
         nodes = [f"address {address}"] if address else []
         nodes += [f"name {name.lower()}"] if name else []
         at = self._top(nodes[0] if nodes else f"shown {shown}")
@@ -284,11 +306,23 @@ class _Hosts:
             said += total
             (most, _), *others = [one for one in sent.most_common() if one[1]]
             more = f" and {len(others)} more of the same host" if others else ""
-            lines.append(f"sent {size(total)} to {shortened(most)}{more}{through}")
+            sum_of = f"{self._least(sent)}{size(total)}"
+            lines.append(f"sent {sum_of} to {shortened(most)}{more}{through}")
         return lines, said
+
+    def _least(self, sent: Iterable[str]) -> str:
+        """What is said ahead of a sum of what was sent to destinations,
+        as shown, that is the least of it: of one that may have been sent
+        more, see _sent_more."""
+        return "at least " if any(shown in self._more for shown in sent) else ""
 
     def total(self) -> int:
         return sum(sum(sent.values()) for sent in self._sent.values())
+
+    def total_said(self) -> str:
+        """All that was sent, said as a size, the least of it when so."""
+        every = [shown for sent in self._sent.values() for shown in sent]
+        return f"{self._least(every)}{size(self.total())}"
 
     def __len__(self) -> int:
         """How many destinations something was sent to."""
@@ -308,7 +342,7 @@ def _sent_lines(hosts: _Hosts, through: str = "", alone: bool = False) -> list[s
     if total >= LARGE_UPLOAD and total > said:
         elsewhere = "" if alone else ", elsewhere than the model's API"
         lines.append(
-            f"sent {size(total)} in all to {len(hosts)} destinations"
+            f"sent {hosts.total_said()} in all to {len(hosts)} destinations"
             f"{through}{elsewhere}"
         )
     return lines
@@ -338,6 +372,7 @@ def _uploads(
                 address,
                 capture.name_of(address, when),
                 _sent(connection),
+                _sent_more(connection),
             )
     for flow in capture.flows:
         if not is_model_api(flow.address):

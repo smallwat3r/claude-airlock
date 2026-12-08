@@ -196,6 +196,33 @@ class DigestTest(LauncherTest):
         self.session(*model)
         assert "sent" not in self.session(*model)
 
+    def test_what_was_sent_past_what_could_be_counted_is_a_least(self):
+        # So many megabytes counted, then a step its packets cannot tell,
+        # as where the part of the capture that has them stopped: more
+        # went, how much is not known. And as many sent elsewhere
+        now, giga = time.time(), 1 << 30
+
+        def sent(megabytes: int) -> list[str]:
+            count = megabytes * 1_000_000
+            last = 1002 + count + 2 * giga
+            cut = [
+                (now, tcp("203.0.113.9", 443, sequence=1000), True),
+                (now, answer("203.0.113.9", 443, 0x12, 5000, 1001), False),
+                (now + 1, tcp("203.0.113.9", 443, 0x18, b"x", 1001 + count), True),
+                (now + 2, tcp("203.0.113.9", 443, 0x18, b"x", last), True),
+            ]
+            elsewhere = uploaded("203.0.113.7", 443, megabytes)
+            cut += [(now + 3, packet, at != 1) for at, packet in enumerate(elsewhere)]
+            return digest._uploads(read_parts(cut), False)
+
+        assert sent(12) == [
+            "sent at least 12 MB to tcp/https 203.0.113.9:443",
+            "sent 12 MB to tcp/https 203.0.113.7:443",
+        ]
+        # In all, each too little to be said alone
+        in_all = "sent at least 12 MB in all to 2 destinations"
+        assert sent(6) == [f"{in_all}, elsewhere than the model's API"]
+
     def test_what_is_sent_in_parts_to_one_host_is_said_as_one(self):
         now = time.time()
 

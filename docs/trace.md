@@ -1435,6 +1435,8 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   or a name being one (`and 9 more of the same host`), from 10 MB, never
   the model's API at an address Anthropic publishes. A line says all that
   went elsewhere than the model's API from 10 MB, sent in parts or not.
+  Where a connection sent more than its packets could be counted by, as
+  once the capture stopped, the sum is `at least` that.
   For a filtered session it is what the proxy's log says (`through the
   egress filter`).
 - Each list names 8, then how many more, what stands out first. Files
