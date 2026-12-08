@@ -5,7 +5,7 @@ kind of it apart and with what to do about it."""
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -146,35 +146,76 @@ def _parent(directory: str) -> str:
     return os.path.dirname(directory.rstrip(os.sep)) + os.sep
 
 
+def _tree(directories: Iterable[str]) -> list[tuple[str, str]]:
+    """Each directory that holds one of some directories, those and the
+    ones above them, with the one above it (the root with itself), those
+    under a directory before it: their names are longer. Each looked at
+    once however many it holds, a chain of directories as deep as a path
+    goes takes no longer than as many side by side."""
+    above: dict[str, str] = {}
+    for directory in directories:
+        while directory not in above:
+            parent = _parent(directory)
+            above[directory] = parent
+            directory = parent
+    return sorted(above.items(), key=lambda one: len(one[0]), reverse=True)
+
+
+def _held(directories: Iterable[str], tree: list[tuple[str, str]]) -> dict[str, int]:
+    """How many of some directories each directory of a tree (see _tree)
+    holds, itself and those under it."""
+    held = dict.fromkeys((directory for directory, _ in tree), 0)
+    for directory in directories:
+        held[directory] = 1
+    for directory, parent in tree:
+        if parent != directory:
+            held[parent] += held[directory]
+    return held
+
+
 def _gathered(paths: list[str], room: int) -> dict[str, list[str]]:
     """The paths of a part of a list by the directory each is said under,
     see _entries: the one it is in, where those fit in room lines. Where
-    they do not, the directories of the largest family under one
-    directory are gathered under it, and again, no more than MOST_FOLDS
-    times: files one to a directory, as skills are laid out, are then
-    said by where they all are, and the one that matters elsewhere is
-    still named by its path. Never all of them under one, which would
-    name none: they are cut then, see _first_lines, and the whole list
-    kept, see _whole."""
+    they do not, those under one directory are gathered under it, and
+    again, no more than MOST_FOLDS times: the fewest that leave few
+    enough, else the most there are under one, counted by the
+    directories under it that hold them, however those are laid out:
+    one to a directory as skills are, in pairs, or a chain of each in the
+    next. What a session made any number of is then said by where it
+    all is, and the one that matters elsewhere is still named by its
+    path. Never all of them under one, which would name none: they are
+    cut then, see _first_lines, and the whole list kept, see _whole."""
     where: dict[str, list[str]] = {}
     for path in paths:
         where.setdefault(os.path.dirname(path) + os.sep, []).append(path)
     room = max(room, 1)
+    # Worked out once: where only ever holds directories of it, the one
+    # gathered under among them
+    tree = _tree(where)
     for _ in range(MOST_FOLDS):
         if len(where) <= room:
             break
-        families: dict[str, list[str]] = {}
-        for directory in where:
-            parent = _parent(directory)
-            if parent != directory:
-                families.setdefault(parent, []).append(directory)
-        if not families:
+        # Each directory that would gather more than one and not all, by
+        # how many, then how deep: of those that gather as many, the
+        # deepest says best where they are
+        folds = [
+            (count, len(directory), directory)
+            for directory, count in _held(where, tree).items()
+            if 1 < count < len(where)
+        ]
+        if not folds:
             break
-        parent, children = max(families.items(), key=lambda one: (len(one[1]), one[0]))
-        if len(children) < 2 or len(children) == len(where):
-            break
-        gathered = [path for child in children for path in where.pop(child)]
-        where.setdefault(parent, []).extend(gathered)
+        enough = [fold for fold in folds if len(where) - fold[0] + 1 <= room]
+        if enough:
+            _, _, under = min(enough, key=lambda fold: (fold[0], -fold[1]))
+        else:
+            _, _, under = max(folds)
+        gathered = [
+            path
+            for directory in [d for d in where if d.startswith(under)]
+            for path in where.pop(directory)
+        ]
+        where[under] = gathered
     return where
 
 

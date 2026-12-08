@@ -1782,6 +1782,37 @@ class NamedInOrderTest:
             "  /p/.git/hooks/pre-commit",
         ]
 
+    def test_files_however_they_are_laid_out_are_said_by_where_they_all_are(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # Past as many folds as there are pairs, and in a chain where no
+        # directory has two below it, a new hook is still named
+        hook = "/p/.git/hooks/pre-commit"
+        pairs = [
+            f"/p/.claude/skills/s{n:03}/{side}/SKILL.md"
+            for n in range(tampered.MOST_FOLDS + 20)
+            for side in "ab"
+        ]
+        chain = [
+            f"/p/.claude/agents/{'/'.join('d' * (depth + 1))}/x.md"
+            for depth in range(30)
+        ]
+        tampered.report_tampering({}, dict.fromkeys([*pairs, *chain, hook], "1"))
+        assert self.said(capsys) == [
+            "  /p/.claude/ (230 new files)",
+            f"  {hook}",
+        ]
+        # The fewest gathered that leave few enough, the rest named
+        tampered.report_tampering({}, dict.fromkeys([*chain, hook], "1"))
+        named = tampered.MOST_NAMED - 2
+        assert sorted(self.said(capsys)) == sorted(
+            [
+                *(f"  {path}" for path in chain[:named]),
+                f"  {os.path.dirname(chain[named])}/ (12 new files)",
+                f"  {hook}",
+            ]
+        )
+
     def test_a_list_not_named_path_by_path_is_kept_whole(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ):

@@ -574,9 +574,9 @@ started, changed or removed, then what the check could not see, then the
 new files: an order a session cannot steer. Each part takes no more than
 20 lines, the rest counted (`and 5 more new files`), and where files do
 not fit, a directory with several is named with how many
-(`.claude/commands/ (4000 new files)`), as is one with a file in each of
-many below it (`.claude/skills/ (20 new files)`), so that the one change
-that matters is still named. A list not named file by file is kept whole
+(`.claude/commands/ (4000 new files)`), as is one with files in many
+directories below it, however deep (`.claude/skills/ (20 new files)`), so
+that the one change that matters is still named. A list not named file by file is kept whole
 in `checks` of the launcher's state directory, the last 100 of them, and
 the report names its file (`all of them are in`).
 
