@@ -149,7 +149,7 @@ def _every_trace(
             yield render_json(path, host, trace_budget(), chosen)
             continue
         verbose = "--verbose" in options
-        layout = Layout.for_output(os.environ)
+        layout = Layout.for_output(os.environ, cut=not verbose)
         traced = render(path, host, verbose, layout, trace_budget(), chosen)
         yield ("\n" if at else "") + traced
 
@@ -234,8 +234,8 @@ def trace(host: Host, args: list[str]) -> int:
     if "--json" in given.options:
         _show(render_json(path, host, budget, given.chosen, picked))
     else:
-        layout = Layout.for_output(os.environ)
         verbose = "--verbose" in given.options
+        layout = Layout.for_output(os.environ, cut=not verbose)
         _show(render(path, host, verbose, layout, budget, given.chosen, picked))
     return 0
 

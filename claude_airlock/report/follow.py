@@ -1476,7 +1476,8 @@ def follow(host: Host, args: list[str]) -> int:
     only = _named(session_files(host), name) if name else None
     verbose = as_json or "--verbose" in options
     follower = Follower(host, verbose, only, chosen, lines=not as_json)
-    output = Output(follower, None if as_json else Layout.for_output(os.environ))
+    layout = Layout.for_output(os.environ, cut=not verbose)
+    output = Output(follower, None if as_json else layout)
     try:
         output.start(host.project_dir, chosen)
         while True:

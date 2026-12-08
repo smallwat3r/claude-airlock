@@ -54,7 +54,7 @@ where only the trace's own lines start.
 | `stats` | The project's sessions summed up, see [Stats](#stats) |
 | `3fa9` | The session whose id starts so, instead of the latest. A name that is the whole name of one transcript and the start of another names neither, and both are said. A whole session id names its session alone |
 | `--since 7d` | Of `list`, `all` and `stats`, the sessions last written since then: so many minutes, hours, days or weeks ago (`30m`, `12h`, `7d`, `2w`), or a day or a time of it (`2026-11-20`, `2026-11-20T10:00`) |
-| `--verbose` | Commands, diffs and replies whole, the output of every call, each step of the model, lookup and process, what the language server reported. Not with `--json`, which has it all |
+| `--verbose` | Commands, diffs and replies whole, each line as long as it is, the output of every call, each step of the model, lookup and process, what the language server reported. Not with `--json`, which has it all |
 | `--only bash,net` | The events of the kinds named, as the `what` column says them |
 | `--failed` | What went wrong or stands out: a call that failed or was refused, a write outside the project, a call that acted outside the sandbox, a possible injection, a prompt that did not come from you, a hook that blocked, stopped or failed, Remote Control, a refused request or connection, a request the API did not answer, a lookup or connection that stands out, a file of secrets opened, what was taken out of the transcript, a line of it that cannot be read |
 | `--json` | JSON Lines, see [As JSON](#as-json) |
@@ -1612,6 +1612,7 @@ what the last column shows says so.
 | Directories of a project's worktrees, of projects a `/cd` may lead to | 1000 by their names, 2000 | |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |
 | The diff of an Edit | 500 lines, 5000 with `--verbose` | |
+| A line of an event laid out | 4096 characters, all of it with `--verbose` and in `--json` | `... N characters more, see --verbose` |
 | The Edits of a trace compared | 20,000,000 steps, about two seconds | `NOT ALL COMPARED` |
 | Lines found gone or put in, shown | 256 MB once read, those gone first | counted |
 | A line | 32 MB, compared by what stands for it, its objects and arrays nested 256 deep | `UNREADABLE` |

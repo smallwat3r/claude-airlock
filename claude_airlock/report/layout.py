@@ -62,6 +62,11 @@ BRIGHT_MAGENTA = Style("95")
 BRIGHT_CYAN = Style("96")
 # What a header line starts with, which is no event
 HEADER_START = "# "
+# The most characters of a line of an event that a trace lays out
+# without --verbose (see Layout.cut): a reason, a path, a line the
+# session wrote, can be megabytes long, tens of thousands of rows that
+# nobody reads. How much more there is is said
+MOST_DETAIL = 4096
 # The version of what --json writes, on every object of it: one more
 # whenever a value is renamed, takes another type or goes, see As JSON
 # of docs/trace.md
@@ -331,6 +336,15 @@ def _goes_on(last: str, link: str) -> bool:
     return before is not None and after == before + 1
 
 
+def _within(line: str) -> str:
+    """A line of an event no longer than MOST_DETAIL, how much is left
+    out said after it."""
+    if len(line) <= MOST_DETAIL:
+        return line
+    more = len(line) - MOST_DETAIL
+    return f"{line[:MOST_DETAIL]}... {more:,} characters more, see --verbose"
+
+
 def prefixed(start: str, texts: list[str]) -> list[str]:
     """Whatever a value holds, no line of the output starts without its
     prefix: a line break in one must not pass for the start of an event."""
@@ -405,15 +419,19 @@ class Layout:
     # How many columns a row may take where the output goes, asked each
     # time: a terminal can be made wider or narrower meanwhile
     width: Callable[[], int | None] = _no_width
+    # Whether a line of an event is cut at MOST_DETAIL, as a trace is
+    # without --verbose. The chat's are whole, it has windows of its own
+    cut: bool = False
     # The day of the event shown last, when compact
     _day: str = ""
 
     @classmethod
-    def for_output(cls, env: Mapping[str, str]) -> Layout:
-        """The layout for where the output goes."""
+    def for_output(cls, env: Mapping[str, str], cut: bool = False) -> Layout:
+        """The layout for where the output goes, a line of an event cut
+        when told."""
         at_terminal = sys.stdout.isatty()
         width = terminal_width if at_terminal else _no_width
-        return cls(_use_colour(env), at_terminal, width=width)
+        return cls(_use_colour(env), at_terminal, width=width, cut=cut)
 
     @property
     def columns(self) -> str:
@@ -453,6 +471,8 @@ class Layout:
             # out with what could drive the terminal
             for line in prefixed("", [clean(detail)])
         ]
+        if self.cut:
+            texts = [(index, _within(line)) for index, line in texts]
         if texts and event.link:
             texts[0] = (texts[0][0], f"[{event.link}] {texts[0][1]}")
         indent = len(clock) + len("  ") + len(about)

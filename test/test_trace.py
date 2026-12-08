@@ -35,6 +35,7 @@ from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_list, session_trace, stream, trace
 from claude_airlock.report.layout import (
     JSON_SCHEMA,
+    MOST_DETAIL,
     Layout,
     event_json,
     folded,
@@ -1120,6 +1121,19 @@ class TraceTest(LauncherTest):
         # In a file, a line as long as it is
         assert len(Layout().event(read)) == 1
 
+    def test_a_line_of_an_event_is_cut_unless_it_is_to_be_whole(self):
+        # A reason of 5 MB would be some 60,000 rows of a terminal
+        why = "why: " + "x" * 5_000_000
+        ran = Event(0.0, Who.CLAUDE, "bash", ["$ make", why, "cwd: /p"], {})
+        _, reason, _ = Layout(cut=True).event(ran)
+        more = len(why) - MOST_DETAIL
+        assert reason.endswith(f"x... {more:,} characters more, see --verbose")
+        assert len(reason) < MOST_DETAIL + 100
+        # With --verbose, as long as it is
+        assert Layout().event(ran)[1].endswith("x" * 1000)
+        # Nor is one that is no longer cut
+        assert Layout(cut=True).event(ran)[2].endswith("bash        cwd: /p")
+
     def test_at_a_terminal_a_trace_is_laid_out_as_wide_as_it_is(self, monkeypatch):
         # Asked each time: the terminal can be made wider meanwhile
         size = [60]
@@ -1342,7 +1356,9 @@ class TraceTest(LauncherTest):
         day = f"{datetime(2026, 1, 2, 10, 0, 30, tzinfo=UTC).astimezone():%Y-%m-%d}"
         files = trace._traced_files(self.host)
         with unittest.mock.patch.object(
-            trace.Layout, "for_output", side_effect=lambda env: Layout(compact=True)
+            trace.Layout,
+            "for_output",
+            side_effect=lambda env, cut: Layout(compact=True, cut=cut),
         ):
             shown = "".join(trace._every_trace(files, self.host, set(), EVERYTHING))
         assert shown.count(f"\n# day         {day}\n") == 2
