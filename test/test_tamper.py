@@ -1852,6 +1852,26 @@ class NamedInOrderTest:
             f"  {memory}/ (500 new files)",
         ]
 
+    def test_a_memory_a_session_closed_is_said_as_what_is_remembered(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # What it left there is still found by its name, and read by
+        # Claude as the user's own notes
+        memory = "/h/.claude/projects/p/memory"
+        hook = "/p/.git/hooks/pre-commit"
+        tampered.report_tampering(
+            {f"{memory}/MEMORY.md": "1", hook: "1"},
+            {bounded.closed_entry(memory): bounded.UNWATCHED, hook: "1"},
+            memory=[memory],
+        )
+        said = capsys.readouterr().err
+        (heading, *named, _) = said.splitlines()
+        assert "changed what Claude remembers of this project" in heading
+        assert named == [
+            f"  {memory}/MEMORY.md",
+            f"  {memory}: cannot be looked into, what is in it",
+        ]
+
 
 class CompiledApartTest(LauncherTest):
     """What Python compiled of the launcher's modules is not watched in

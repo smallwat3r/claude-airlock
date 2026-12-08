@@ -13,11 +13,10 @@ from typing import NamedTuple
 from ...events import flat
 from ...files import keep_latest, private_dir
 from ...notice import warn
-from ...paths import is_within
 from ...settings import CHECKOUT_DIR, NAME
 from ..mounts.history import is_own
 from ..mounts.home import SHARED_AGENT_MEMORY
-from .bounded import NOT_ALL_LOOKED_AT, UNWATCHED, left_out
+from .bounded import NOT_ALL_LOOKED_AT, UNWATCHED, entry_within, left_out
 from .build_files import is_environment_file, is_launcher_file
 from .fingerprint import (
     CONFIG_WATCHED_TREES,
@@ -462,7 +461,9 @@ def _report_remembered(
     too, that ran meanwhile."""
     whose = str(of)
     shared = [
-        path for path in remembered if shared_memory and is_within(path, shared_memory)
+        path
+        for path in remembered
+        if shared_memory and entry_within(path, shared_memory)
     ]
     _report_memory(
         before,
@@ -543,7 +544,9 @@ def report_tampering(
     of an earlier one that ended without this check (Whose.unchecked),
     when the report is the late one for it."""
     differ = differing(before, after)
-    remembered = [path for path in differ if any(is_within(path, d) for d in memory)]
+    # By the entries of the fingerprints: a memory directory a session
+    # closed is one, named by the directory, see closed_entry
+    remembered = [path for path in differ if any(entry_within(path, d) for d in memory)]
     base = os.path.dirname(shared_config)
     shared_memory = os.path.join(base, SHARED_AGENT_MEMORY) if shared_config else ""
     _report_remembered(before, after, remembered, shared_memory, of)
