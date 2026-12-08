@@ -461,6 +461,19 @@ class TraceTest(LauncherTest):
         assert "updated" not in self.launch("--trace").stdout
         assert "updated" in self.launch("--trace", "--verbose").stdout
 
+    def test_a_line_longer_than_is_laid_out_needs_verbose(self):
+        # The reason claude gave for a command, which nothing else cuts
+        why = "x" * 5000
+        self.write_transcript(
+            "0c", [self.call("c1", "Bash", command="ls", description=why)]
+        )
+        stdout = self.launch("--trace", "0c").stdout
+        assert "why: x" in stdout
+        assert why not in stdout
+        assert "x... 909 characters more, see --verbose\n" in stdout
+        verbose = self.launch("--trace", "0c", "--verbose").stdout
+        assert f"why: {why}\n" in verbose
+
     def test_a_result_says_how_much_was_put_out(self):
         self.ran("seq 30", "\n".join(f"line {n}" for n in range(1, 31)))
         stdout = self.launch("--trace", "0c").stdout
@@ -1122,7 +1135,7 @@ class TraceTest(LauncherTest):
         # In a file, a line as long as it is
         assert len(Layout().event(read)) == 1
 
-    def test_a_line_of_an_event_is_cut_unless_it_is_to_be_whole(self):
+    def test_a_line_of_an_event_is_cut_only_when_told(self):
         # A reason of 5 MB would be some 60,000 rows of a terminal
         why = "why: " + "x" * 5_000_000
         ran = Event(0.0, Who.CLAUDE, "bash", ["$ make", why, "cwd: /p"], {})
@@ -1130,8 +1143,9 @@ class TraceTest(LauncherTest):
         more = len(why) - MOST_DETAIL
         assert reason.endswith(f"x... {more:,} characters more, see --verbose")
         assert len(reason) < MOST_DETAIL + 100
-        # With --verbose, as long as it is
-        assert Layout().event(ran)[1].endswith("x" * 1000)
+        # Untold, as a trace with --verbose and the chat lay it out, as
+        # long as it is
+        assert len(Layout().event(ran)[1]) > len(why)
         # Nor is one that is no longer cut
         assert Layout(cut=True).event(ran)[2].endswith("bash        cwd: /p")
 
