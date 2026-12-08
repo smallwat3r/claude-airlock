@@ -656,16 +656,20 @@ def read_plain(path: str | Path, most: int, *, links: bool = False) -> bytes | N
 
 def keep_latest(directory: Path, pattern: str, kept: int) -> None:
     """Let go of the oldest files of a directory once there are more than
-    kept. Launchers of other sessions do the same, a file that has gone
-    in the meantime is passed over."""
+    kept, by when each came there: the time of its last change, which no
+    one sets. Not by the time it says it was written, which docker cp
+    keeps: a capture whose main part stopped at its limit an hour into a
+    session of days would be the oldest the moment it is copied out, and
+    go then. Launchers of other sessions do the same, a file that has
+    gone in the meantime is passed over."""
 
-    def written(file: Path) -> float:
+    def came(file: Path) -> float:
         try:
-            return file.stat().st_mtime
+            return file.stat().st_ctime
         except OSError:
             return 0.0
 
-    files = sorted(directory.glob(pattern), key=written)
+    files = sorted(directory.glob(pattern), key=came)
     for old in files[: max(len(files) - kept, 0)]:
         old.unlink(missing_ok=True)
 

@@ -590,6 +590,19 @@ class FilesTest(LauncherTest):
         assert files.private_dir(str(link)) == str(link)
         assert lax.stat().st_mode & 0o777 == 0o755
 
+    def test_the_latest_kept_are_the_latest_to_come(self):
+        # Those of other sessions, then a capture copied out last of all,
+        # whose main part was last written days ago: docker cp keeps that
+        for n in range(4):
+            (self.work / f"claude-other-{n}.pcap").write_bytes(b"x")
+        copied = self.work / "claude-long-1.pcap"
+        copied.write_bytes(b"x")
+        days_ago = time.time() - 3 * 86400
+        os.utime(copied, (days_ago, days_ago))
+        files.keep_latest(self.work, "*.pcap", 4)
+        assert copied.exists()
+        assert len(list(self.work.glob("*.pcap"))) == 4
+
     def test_the_root_is_not_under_itself(self):
         assert not paths.is_strictly_under("/", "/")
         assert not paths.is_strictly_under("/x/", "/x")
