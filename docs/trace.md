@@ -687,9 +687,9 @@ others:
 - A request of plain HTTP is a line of its own (`http GET
   http://plain.example/a`), but for one to the egress proxy, whose log
   has it, and for one sent in pieces that cut its first line: it is read
-  from the packet it begins in alone. Past those kept, the rest are one line (`http 90000 more
-  requests in the clear NOT KEPT, past the first 10000`, `unkept` in
-  `--json`).
+  from the packet it begins in alone. Past those kept, the rest are one
+  line (`http 90000 more requests in the clear NOT KEPT, past the first
+  10000`, `unkept` in `--json`).
 - The proxy's log rotates (see [What is kept](#what-is-kept)): one that
   begins after the session did is `INCOMPLETE`, with the time it goes
   back to. A request in it is the session's whose address it came from
@@ -842,12 +842,12 @@ what came of it:
   running could choose. A `# picked` line names the others written
   meanwhile. With two sessions of a project side by side, each launcher
   sees the other's transcript written too, and the first it saw can be
-  the other's: name the one you want (`--trace 3fa9`). Of a session not noted to be over (it runs, or its launcher
-  was killed), it is the one the launcher added to last, and `# picked`
-  says so. Sessions after it that kept no transcript of their own are
-  passed over, and `# picked` says so: `not the latest session: the one
-  in claude-proj begun 2026-01-02 10:05 kept NO TRANSCRIPT the launcher
-  saw written`.
+  the other's: name the one you want (`--trace 3fa9`). Of a session not
+  noted to be over (it runs, or its launcher was killed), it is the one
+  the launcher added to last, and `# picked` says so. Sessions after it
+  that kept no transcript of their own are passed over, and `# picked`
+  says so: `not the latest session: the one in claude-proj begun
+  2026-01-02 10:05 kept NO TRANSCRIPT the launcher saw written`.
 - A line that holds no entry is `UNREADABLE`, kept by `--failed`: half a
   line written ahead of an entry, which Claude Code does not do.
 - The transcripts of subagents are copied and compared the same way,
