@@ -5,8 +5,15 @@ Claude writes its replies in Markdown, which a terminal does not show as
 such. In colour the marks that read worst as text are taken for what they
 mean: the code of a fenced block and of a span between backticks is in a
 colour of its own, a heading and what is between two pairs of asterisks
-are bold, and the marks themselves are left out. Lists, links and tables
-are left as written, they read well enough.
+are bold, and the marks themselves are left out. Lists and links are left
+as written, they read well enough.
+
+A table is laid out in columns, in colour or not (see tables.py): its
+rows are held until the line after them comes, or the reply ends, and
+given together. Not one of more rows than MOST_TABLE_ROWS, nor of more
+characters than MOST_TABLE_CHARACTERS or may be looked at, nor one wider
+than there is room for, or than MOST_MARKED in a file: its rows are
+given as written.
 
 Without colour nothing is taken out: the marks are then all there is to
 tell code from prose by, in a file as in a terminal.
@@ -27,6 +34,7 @@ room, the lines are counted without being looked at."""
 from __future__ import annotations
 
 import dataclasses
+import enum
 import re
 import textwrap
 import time
@@ -50,6 +58,8 @@ from ..report.transcripts.entries import content_blocks
 from ..report.transcripts.transcript import bounded_id
 from .page import Page
 from .plain import Window
+from .screen import columns_of
+from .tables import is_row, table_of
 
 CODE = GREEN
 # What stands for the start and the end of a span until its line is
@@ -62,6 +72,8 @@ _MARKS = re.compile(f"([{_CODE_MARK}{_BOLD_MARK}])")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 _HEADING = re.compile(r"(\s*)#{1,6}\s+(\S.*)")
 _TICKS = re.compile(r"`+")
+# The first character of a text that is not a space
+_FIRST_SHOWN = re.compile(r"\s*(\S)")
 # Lines with nothing but spaces on them, one after the other: a run of
 # them is one, found at once whatever its length, and with nothing kept
 # for each to go back to, which a group repeated would
@@ -76,6 +88,11 @@ MOST_MARKED = 4000
 # No more of a line whose end has not come is held than this, in
 # characters: what came of it is a line of its own past it
 LONGEST_HELD = 64 * 1024
+# The most rows of a table that are held to be laid out together, and
+# the most characters they hold: a table is the session's to write, and
+# laid out, each row is as wide as the widest of all
+MOST_TABLE_ROWS = 100
+MOST_TABLE_CHARACTERS = 64 * 1024
 # Where lines are written once a reply is whole, in a file, no more of
 # them are kept than so many, nor more characters: past either, those
 # kept are written, a reply can be as long as the session makes it
@@ -302,6 +319,17 @@ class ReplyWriter:
         # since the last
         self._started = False
         self._empty = False
+        # Whether the reply is over, no more of it comes
+        self._closed = False
+        # The first character of the line whose end has not come that is
+        # not a space, empty while none came: whether that line can be a
+        # row of a table, see _row_may_come
+        self._begun = ""
+        # The rows of a table that wait, looked at while more of them may
+        # come (see _table), and how many rows that wait are given as
+        # written, not looked at for a table again
+        self._rows: list[str] = []
+        self._as_written = 0
 
     def feed(self, text: str) -> list[Styled]:
         """The lines that a piece of the reply completes, all of them, see
@@ -330,6 +358,10 @@ class ReplyWriter:
             end = joined.rindex("\n") + 1
             self._wait(joined[:end])
             self._partial, self._held = [joined[end:]], len(joined) - end
+            self._begun = ""
+        if not self._begun:
+            begun = _FIRST_SHOWN.match(self._partial[-1])
+            self._begun = begun[1] if begun else ""
         if self._held > LONGEST_HELD:
             self._wait(self._let_go() + "\n")
 
@@ -339,12 +371,14 @@ class ReplyWriter:
         held = self._let_go().rstrip()
         if held:
             self._wait(held + "\n")
+        self._closed = True
 
     def next_line(self, most: int | None = None) -> Line | None:
         """The next line that waits, as the lines it is shown as, None
         when none does. With most, no more of it than so many characters
         is looked at, cut ahead of any style: a line is the session's to
-        make 64 MB long."""
+        make 64 MB long. None too while the rows of a table that wait may
+        not be all of it, see _table."""
         while self._at < len(self._waiting):
             empty = _EMPTY_LINES.match(self._waiting, self._at)
             if empty:
@@ -352,6 +386,12 @@ class ReplyWriter:
                 self._empty = self._started
                 self._at = empty.end()
                 continue
+            if not self._fence and is_row(self._waiting, self._at):
+                table = self._table(most)
+                if table is Held.ROWS:
+                    return None
+                if table is not None:
+                    return table
             end = self._waiting.index("\n", self._at)
             line = self._waiting[self._at : end]
             self._at = end + 1
@@ -366,6 +406,7 @@ class ReplyWriter:
         last one given was in."""
         count = self._waiting.count("\n", self._at)
         self._waiting, self._at = "", 0
+        self._rows, self._as_written = [], 0
         return count
 
     def _all(self) -> list[Styled]:
@@ -384,7 +425,63 @@ class ReplyWriter:
     def _let_go(self) -> str:
         """The start of a line held so far, no longer held."""
         held, self._partial, self._held = "".join(self._partial), [], 0
+        self._begun = ""
         return held
+
+    def _table(self, most: int | None) -> Line | Held | None:
+        """The table that the lines that wait start with, laid out (see
+        tables.py) as one line of many rows. Held while its rows reach
+        the end of what waits and the next line may be another of them
+        (see _row_may_come): each is looked at once, a row is the
+        session's to send in as many pieces as it likes. None for a row
+        given as written, with those it was looked at with: rows that are
+        no table, more of them than MOST_TABLE_ROWS, of more characters
+        than MOST_TABLE_CHARACTERS or may be looked at, or too wide laid
+        out."""
+        if self._as_written:
+            self._as_written -= 1
+            return None
+        rows = self._rows
+        length = sum(map(len, rows))
+        at = self._at + length + len(rows)
+        while at < len(self._waiting) and is_row(self._waiting, at):
+            end = self._waiting.index("\n", at)
+            length += end - at
+            if len(rows) == MOST_TABLE_ROWS or length > MOST_TABLE_CHARACTERS:
+                self._give_as_written(len(rows) + 1)
+                return None
+            rows.append(self._waiting[at:end])
+            at = end + 1
+            if len(rows) == 2 and table_of(rows) is None:
+                # The first is no head, the second may be
+                self._give_as_written(1)
+                return None
+        if at == len(self._waiting) and self._row_may_come():
+            return Held.ROWS
+        table = table_of(rows)
+        laid = None
+        if table is not None and (most is None or length <= most):
+            if self._colour:
+                table = table.shown(_marked_cell)
+            laid = table.laid_out(self._width or MOST_MARKED, _shown_columns)
+        if laid is None:
+            self._give_as_written(len(rows))
+            return None
+        self._at, self._rows = at, []
+        shown = _styled(laid) if self._colour else [Styled(row) for row in laid]
+        return Line([*self._between(), *shown], length, True)
+
+    def _give_as_written(self, rows: int) -> None:
+        """Have so many rows that wait given as written, the first of them
+        by what asked for it (see _table): none of them is looked at for
+        a table again."""
+        self._rows, self._as_written = [], rows - 1
+
+    def _row_may_come(self) -> bool:
+        """Whether the next line can still be a row of a table: the reply
+        is not over, and what came of the line, if anything but spaces,
+        starts as a row does."""
+        return not self._closed and self._begun in ("", "|")
 
     def _taken(self, line: str, most: int | None) -> Line:
         """A line of the reply that has something on it as the lines it is
@@ -396,9 +493,16 @@ class ReplyWriter:
         length = len(line)
         if most is not None:
             line = line[:most]
+        return Line(
+            [*self._between(), *self._shown(line)], len(line), len(line) == length
+        )
+
+    def _between(self) -> list[Styled]:
+        """What comes ahead of the next line given: the empty line that
+        stands for a run of them before it, if one came."""
         between = [Styled("")] if self._empty else []
         self._empty, self._started = False, True
-        return Line([*between, *self._shown(line)], len(line), len(line) == length)
+        return between
 
     def _shown(self, line: str) -> list[Styled]:
         if self._fence:
@@ -416,6 +520,27 @@ class ReplyWriter:
             line = _marked(line)
         parts = wrapped(line, self._width) if self._width else [line]
         return _styled(parts) if self._colour else [Styled(part) for part in parts]
+
+
+def _marked_cell(cell: str) -> str:
+    """A cell of a table with its marks replaced as those of a line of
+    prose are (see _marked), as no heading, whatever it starts with."""
+    return _code_marked(cell, bold=True)
+
+
+def _shown_columns(text: str) -> int:
+    """How many columns a text marked as this module marks it takes, its
+    marks taking none: they are styles once it is written. As most
+    terminals show it now, an emoji in two: one that shows it in one has
+    its row a column short, which reads no worse than as written."""
+    return columns_of(_MARKS.sub("", text), fewest=False)
+
+
+class Held(enum.Enum):
+    """What stands for the rows of a table that wait while they may not
+    be all of it, see ReplyWriter._table."""
+
+    ROWS = enum.auto()
 
 
 def _opening_fence(line: str) -> str:

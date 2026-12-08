@@ -153,6 +153,13 @@ the `| `, and a detail of an event under its column, as in `--trace`.
 What a line of the chat's own (`# chat`) quotes of the session, a
 status, a reason or a name, is cut at 200 characters, with `...`.
 
+A table in a reply is laid out in columns once all its rows have come,
+each cell as wide as the widest of its column, unless that is wider than
+the terminal or the table has more than 100 rows. At a terminal in
+colour, code is green and what is bold is bold, without their marks, and
+an edit's diff has the lines it takes out in red and those it puts in in
+green.
+
 ## The status
 
 ```
