@@ -30,7 +30,7 @@ from ..errors import Fatal
 from ..notice import warn
 from ..sandbox.runtime import Runtime
 from ..settings import Host, Settings, variable
-from .doors import BY_LAUNCHER, AgentUse, Door, SessionUses
+from .doors import BY_ENDING, BY_LAUNCHER, AgentUse, Door, SessionUses
 from .reader import Cursor, NotThis
 from .unix_socket import PrivateSocket
 
@@ -157,7 +157,7 @@ class AgentDoor:
     """A socket that passes what it may (see _passed_on) on to the SSH agent,
     refuses the rest and notes each request. One connection at a time is
     one request at a time: the agent answers each before it reads the
-    next."""
+    next. Once it is closed nothing more is noted, see close."""
 
     def __init__(self, host: Host, session: str, agent: str) -> None:
         self._uses = SessionUses(host, session, Door.SSH_AGENT)
@@ -168,6 +168,12 @@ class AgentDoor:
         # Why a request could not be noted and was refused for it, the
         # last of them, empty when they all were
         self._unnoted = ""
+        # Held to note, and to close: nothing is noted once it is closed
+        self._noting = threading.Lock()
+        self._closed = False
+        # What the agent was asked and has not answered yet, by the
+        # connection it was asked on
+        self._waiting: dict[socket.socket, bytes] = {}
         self._listener = PrivateSocket(
             host.state.agent_sockets_dir, session, socket.SOCK_STREAM, 8
         )
@@ -175,7 +181,21 @@ class AgentDoor:
         threading.Thread(target=self._serve, daemon=True).start()
 
     def close(self) -> None:
+        """Take no more connections, and note what the agent was asked and
+        has not answered by now as not answered: the session is over, its
+        end is noted next (see recorded_session of cli.py), and nothing is
+        noted after. A key that asks first (ssh-add -c) or waits for a
+        touch can take longer than the session does. What the agent
+        answers later is not given, any more than what is asked later."""
         self._listener.close()
+        with self._noting:
+            self._closed = True
+            for request in self._waiting.values():
+                try:
+                    self._note(request, REFUSAL, BY_ENDING)
+                except OSError as problem:
+                    self._unnoted = str(problem)
+            self._waiting.clear()
         self._uses.close()
         if self._unnoted:
             warn(
@@ -209,30 +229,63 @@ class AgentDoor:
         with client, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as agent:
             try:
                 agent.connect(self._agent)
-                while True:
-                    request = read_message(client, AGENT_IDLE)
-                    if request is None:
+                while (request := read_message(client, AGENT_IDLE)) is not None:
+                    answer = self._answer(client, agent, request)
+                    if answer is None:
                         return
-                    refused_by = "" if _passed_on(request) else BY_LAUNCHER
-                    answer = REFUSAL
-                    if not refused_by:
-                        agent.sendall(_framed(request))
-                        answered = read_message(agent)
-                        if answered is None:
-                            return
-                        answer = answered
-                    try:
-                        self._note(request, answer, refused_by)
-                    except OSError as problem:
-                        # Not given what could not be noted: a session
-                        # can fill the disk the record is on, and would
-                        # have its signatures unrecorded for it. Said
-                        # when the door is closed
-                        self._unnoted = str(problem)
-                        answer = REFUSAL
                     client.sendall(_framed(answer))
             except OSError:
                 return
+
+    def _answer(
+        self, client: socket.socket, agent: socket.socket, request: bytes
+    ) -> bytes | None:
+        """What a session is given for a request on a connection, see
+        _noted: the agent's answer to what is passed on, a refusal of the
+        rest. None when the connection is to end, the agent's having
+        ended first or the door being closed."""
+        if not _passed_on(request):
+            return self._noted(client, request, REFUSAL, BY_LAUNCHER)
+        with self._noting:
+            if self._closed:
+                return None
+            self._waiting[client] = request
+        try:
+            agent.sendall(_framed(request))
+            answer = read_message(agent)
+        except OSError:
+            answer = None
+        if answer is None:
+            # The agent gave nothing, and the connection ends
+            self._noted(client, request, REFUSAL)
+            return None
+        return self._noted(client, request, answer)
+
+    def _noted(
+        self,
+        client: socket.socket,
+        request: bytes,
+        answer: bytes,
+        refused_by: str = "",
+    ) -> bytes | None:
+        """Note a request asked on a connection and its answer, see _note,
+        and give what the session is given for it: the answer, a refusal
+        when it could not be noted, none once the door is closed, which
+        noted it as not answered if the agent was asked it."""
+        with self._noting:
+            if self._closed:
+                return None
+            self._waiting.pop(client, None)
+            try:
+                self._note(request, answer, refused_by)
+            except OSError as problem:
+                # Not given what could not be noted: a session can fill
+                # the disk the record is on, and would have its
+                # signatures unrecorded for it. Said when the door is
+                # closed
+                self._unnoted = str(problem)
+                return REFUSAL
+        return answer
 
     def _note(self, request: bytes, answer: bytes, refused_by: str = "") -> None:
         """Note a request and how it was answered, by the agent unless
@@ -258,7 +311,9 @@ class AgentDoor:
             elif kind == AgentMessage.LIST:
                 said.update(did=AgentUse.LIST.value, keys=self._listed(answer))
             elif kind == AgentMessage.EXTENSION:
-                if not refused_by:
+                # The one passed on, however it was answered, see
+                # SESSION_BIND
+                if _passed_on(request):
                     return
                 said.update(did=AgentUse.OTHER.value, what="asked for an extension")
             else:

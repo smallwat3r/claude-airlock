@@ -9,6 +9,7 @@ from collections.abc import Callable
 from ...events import COUNT_COMES, Event, Who, Wrong, flat
 from ...recording.api_calls import count
 from ...recording.doors import (
+    BY_ENDING,
     BY_LAUNCHER,
     MOST,
     PAST,
@@ -125,7 +126,11 @@ def _ssh_agent_event(when: float, said: dict) -> Event:
         # What was signed or asked for, which the record names what: an
         # event has that name for what it is, the use of a door
         fields["request"] = said["what"]
-    if refused:
+    if refused and said.get("by") == BY_ENDING:
+        # Asked, and the session was over before the agent answered
+        detail += "  NOT ANSWERED before the session ended"
+        fields["error"] = "not answered before the session ended"
+    elif refused:
         by = "launcher" if said.get("by") == BY_LAUNCHER else "agent"
         detail += f"  REFUSED by the {by}"
         fields["error"] = f"refused by the {by}"

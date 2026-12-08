@@ -1185,7 +1185,10 @@ lines of it (see [Limits](#limits)). Past that, uses are counted by their
 kind, a signature by its key, as `NOT RECORDED one by one`, which
 `--failed` keeps, and the count of each kind comes when the session ends.
 What a session was refused is counted apart (`refused sign`), so that
-refusals do not use up the lines of what it was allowed to do.
+refusals do not use up the lines of what it was allowed to do. A request
+the agent has not answered when the session ends, a key that asks first
+(`ssh-add -c`) or waits for a touch, is noted then as `NOT ANSWERED before
+the session ended`, and what the agent answers later is not given.
 
 The calls to the Docker socket are read from its proxy's log as the
 session runs, and once more when it is over. When that cannot be done,

@@ -47,8 +47,11 @@ USE = "use"
 # In a line of the record, that a use was refused, and what is said ahead
 # of a kind for those of it that were: they are counted apart
 REFUSED = "refused"
-# Who refused a request to the agent, when that was not the agent
+# Who refused a request to the agent, when that was not the agent: the
+# launcher, or the end of the session, which came before the agent's
+# answer did
 BY_LAUNCHER = "launcher"
+BY_ENDING = "ending"
 
 
 class Door(enum.StrEnum):

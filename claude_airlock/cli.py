@@ -615,7 +615,10 @@ def recorded_session(
         # Noted to be over once the recorders are done: what they note
         # of the session as they end, its last requests to the model and
         # the uses of a door that were only counted, is within its stay.
-        # Its name is not another session's to take before that. With
+        # Each notes nothing once it is closed, what it is in the middle
+        # of then is noted as it closes or not at all (see in_background,
+        # the close of each door and Monitor.finish of gvisor.py). Its
+        # name is not another session's to take before that. With
         # the transcripts the copier saw written, which it is done with
         # by then: a plain --trace picks the session's own by them.
         at_last.callback(lambda: note_end(host, name, *copier.first_written()))

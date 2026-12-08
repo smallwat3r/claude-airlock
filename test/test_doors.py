@@ -71,11 +71,20 @@ def sign_request(data: bytes) -> bytes:
 
 class FakeAgent:
     """An agent that lists one key and signs, or refuses, what it is
-    asked."""
+    asked. Told to, it waits to be let answer, as one does whose key asks
+    first or waits for a touch, or ends the connection instead."""
 
-    def __init__(self, directory: str, refuse: bool = False):
+    def __init__(
+        self,
+        directory: str,
+        refuse: bool = False,
+        held: threading.Event | None = None,
+        hang_up: bool = False,
+    ):
         self.path = os.path.join(directory, "agent.sock")
         self.refuse = refuse
+        self.held = held
+        self.hang_up = hang_up
         # The kind of each request that reached it
         self.asked: list[bytes] = []
         self._listener = socket.socket(socket.AF_UNIX)
@@ -95,6 +104,10 @@ class FakeAgent:
             with client:
                 while (request := ssh_agent.read_message(client)) is not None:
                     self.asked.append(request[:1])
+                    if self.held is not None:
+                        self.held.wait(PATIENCE)
+                    if self.hang_up:
+                        break
                     if request[:1] == b"\x0b":
                         answer = b"\x0c" + struct.pack("!I", 1)
                         answer += string(KEY) + string(b"me@laptop")
@@ -113,19 +126,29 @@ class AgentDoorTest(LauncherTest):
             tempfile.TemporaryDirectory(dir="/tmp")
         )
 
+    def opened(
+        self,
+        refuse: bool = False,
+        held: threading.Event | None = None,
+        hang_up: bool = False,
+    ) -> ssh_agent.AgentDoor:
+        """A door to an agent that answers so, see FakeAgent."""
+        self.agent = FakeAgent(self.directory, refuse, held, hang_up)
+        self.cleanup.callback(self.agent.close)
+        short = settings.Host(
+            self.host.home, self.host.project_dir, self.host.config_home, self.directory
+        )
+        door = self.door = ssh_agent.AgentDoor(short, "claude-proj", self.agent.path)
+        self.cleanup.callback(door.close)
+        self.host = short
+        return door
+
     def through_the_door(
         self, *requests: bytes, refuse: bool = False
     ) -> list[bytes | None]:
         """What the agent answers to requests sent through a door, one
         connection for them all."""
-        agent = self.agent = FakeAgent(self.directory, refuse)
-        self.cleanup.callback(agent.close)
-        short = settings.Host(
-            self.host.home, self.host.project_dir, self.host.config_home, self.directory
-        )
-        door = self.door = ssh_agent.AgentDoor(short, "claude-proj", agent.path)
-        self.cleanup.callback(door.close)
-        self.host = short
+        door = self.opened(refuse=refuse)
         answers: list[bytes | None] = []
         with socket.socket(socket.AF_UNIX) as client:
             client.connect(door.path)
@@ -255,6 +278,46 @@ class AgentDoorTest(LauncherTest):
         event = door_events.use_event(asked)
         assert "REFUSED by the agent" in event.details[0]
         assert event.fields["error"]
+
+    def test_what_is_not_answered_when_the_door_closes_is_noted_then(self):
+        # A key that waits for a touch: the session is over first
+        held = threading.Event()
+        door = self.opened(held=held)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(PATIENCE)
+            client.connect(door.path)
+            client.sendall(string(sign_request(login("git"))))
+            deadline = time.monotonic() + PATIENCE
+            while not self.agent.asked:
+                assert time.monotonic() < deadline, "the agent was not asked"
+                time.sleep(0.01)
+            door.close()
+            closed = time.time()
+            # Its end is noted next, nothing of the session after it
+            (asked,) = self.uses()
+            held.set()
+            # The agent's answer comes, and is not given
+            assert ssh_agent.read_message(client) is None
+        assert self.uses() == [asked]
+        assert asked["t"] <= closed
+        assert (asked["did"], asked["refused"], asked["by"]) == ("sign", True, "ending")
+        event = door_events.use_event(asked)
+        assert event.details[0] == (
+            f"asked for a login as git with {ssh_agent.fingerprint(KEY)}"
+            "  NOT ANSWERED before the session ended"
+        )
+        assert event.fields["error"] == "not answered before the session ended"
+
+    def test_what_the_agent_gives_nothing_for_is_noted_as_refused_by_it(self):
+        door = self.opened(hang_up=True)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(PATIENCE)
+            client.connect(door.path)
+            client.sendall(string(sign_request(login("git"))))
+            assert ssh_agent.read_message(client) is None
+        (asked,) = self.uses()
+        assert (asked["did"], asked["refused"]) == ("sign", True)
+        assert "by" not in asked
 
     def test_a_request_that_is_not_what_it_says_is_noted_as_that(self):
         self.through_the_door(b"\x0d\x00\x00")
@@ -682,6 +745,24 @@ class SocketWatchTest(LauncherTest):
         said = capsys.readouterr().err
         assert "the record of them could not be written" in said
         assert "No space left on device" in said
+
+    def test_nothing_is_noted_once_the_watch_is_closed(self):
+        # The session's end is noted next: a call noted after would be
+        # outside its stay. Its last calls are read as it closes, however
+        # slowly
+        read = socket_watch.parse_proxy_call
+
+        def slowly(line: str) -> tuple[str, str, str, int] | None:
+            time.sleep(0.3)
+            return read(line)
+
+        with mock.patch.object(socket_watch, "parse_proxy_call", slowly):
+            noted = self.watched()
+            closed = time.time()
+            time.sleep(1.5)
+        assert len(noted) == 2
+        assert all(use["t"] <= closed for use in noted)
+        assert doors.read_uses(self.host, 0, time.time() + 5) == noted
 
     def test_the_calls_of_the_session_are_noted_and_no_other(self):
         uses = self.watched()
