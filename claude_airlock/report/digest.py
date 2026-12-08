@@ -453,6 +453,11 @@ def _capture_lines(
             for _, what, c in capture.noticed
         ],
     )
+    if capture.unnoticed:
+        lines.append(
+            f"{capture.unnoticed} more connections of its capture stood out and"
+            f" were not kept, past the first {len(capture.noticed)}"
+        )
     lines += _headed(
         "lookups that stand out:",
         [flat(f"{lookup.name}: {why}") for why, lookup in capture.dns.flagged],

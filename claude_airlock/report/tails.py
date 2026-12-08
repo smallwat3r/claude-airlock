@@ -637,8 +637,14 @@ class CaptureTail:
         noticed = self._shown.noticed
         while noticed < now.noticed and id(capture.noticed[noticed][2]) not in held:
             noticed += 1
+        # What stood out past those kept after them
+        unnoticed = now.unnoticed if noticed == now.noticed else self._shown.unnoticed
         return now._replace(
-            connections=made, inbound=inbound, endings=endings, noticed=noticed
+            connections=made,
+            inbound=inbound,
+            endings=endings,
+            noticed=noticed,
+            unnoticed=unnoticed,
         )
 
     def _say_new(self, events: list[Event]) -> None:

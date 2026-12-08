@@ -714,7 +714,9 @@ connection sends:
   nor while the lookups may not all be there. A hello that names no
   server or could not be read is flagged on port 443. One longer than the
   capture keeps, as a browser's can be, is said and not flagged (`its
-  hello is longer than the capture keeps`, `hello_unread`).
+  hello is longer than the capture keeps`, `hello_unread`), nor is one
+  sent once the part that has the hellos stopped at its packet limit,
+  which the header says (`STOPPED`).
 - **What it speaks.** TLS, HTTP and SSH are told by how they begin. Port
   443 that does not begin as TLS, port 80 that does not begin as HTTP and
   port 22 that does not begin as SSH are `FLAGGED` (`speaks SSH, not
@@ -1600,6 +1602,7 @@ what the last column shows says so.
 | DNS of a capture, for Docker's resolver and port 53 elsewhere each | 64 MB read, 100,000 lookups and 200,000 addresses kept | `NOT READ` |
 | A name, names under one parent, under one domain | 255 bytes (its last labels kept), 30, 100 | `FLAGGED` |
 | Requests of plain HTTP of a capture | 10,000, 255 bytes of each target and `Host` | `NOT KEPT` |
+| Connections of a capture that stand out | 10,000 | `FLAGGED NOT KEPT` |
 | The egress proxy's log | Two files of about 10 MB, the last 32 MB of them read | `INCOMPLETE` |
 | A transcript read | 512 MB, or 2 GB once read | an `UNREADABLE` line |
 | All the transcripts of a trace | 4 GB once read and five minutes, the session's own first. One that is longer with its copies than is left is read as far as that goes, not compared | `NOT ALL READ`, `NOT COMPARED` |

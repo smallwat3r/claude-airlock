@@ -70,7 +70,9 @@ PACKET_LIMIT = 100_000
 SPOKEN_ON = {22: SSH, 80: HTTP, 443: TLS}
 SPOKEN_NAMES = {SSH: "SSH", HTTP: "HTTP", TLS: "TLS"}
 HTTPS_PORT = 443
-# No more is noted of the connections of a capture than this
+# No more is noted of the connections of a capture than this, those past
+# it are counted, see Capture.unnoticed: a session can make that many
+# stand out first, for what comes after to go unsaid
 MOST_NOTICED = 10_000
 # Nor more plain HTTP requests kept, each with no more than ASKED_LENGTH
 # of its target and of its Host: a session can send one in every packet,
@@ -156,6 +158,7 @@ class Marks(NamedTuple):
     inbound: int = 0
     noticed: int = 0
     unkept_requests: int = 0
+    unnoticed: int = 0
 
 
 @dataclass
@@ -173,6 +176,9 @@ class Capture:
     # found: when, what, and the connection. See look_at_hellos and
     # _take_first.
     noticed: list[tuple[float, str, Connection]] = field(default_factory=list)
+    # Of what stood out past MOST_NOTICED, how much and when the first did
+    unnoticed: int = 0
+    unnoticed_since: float = math.inf
     # What was asked of resolvers and what they said, see lookups.py
     dns: Lookups = field(default_factory=Lookups)
     # Each plain HTTP request, as far as MOST_REQUESTS, and of those past
@@ -281,6 +287,7 @@ class Capture:
             len(self.inbound),
             len(self.noticed),
             self.unkept_requests,
+            self.unnoticed,
         )
 
     def add(self, packet: Packet) -> None:
@@ -576,6 +583,9 @@ class Capture:
     def _notice(self, when: float, what: str, connection: Connection) -> None:
         if len(self.noticed) < MOST_NOTICED:
             self.noticed.append((when, what, connection))
+            return
+        self.unnoticed += 1
+        self.unnoticed_since = min(self.unnoticed_since, when)
 
     def _take_first(self, connection: Connection, packet: Packet) -> None:
         """Take in the first bytes a connection sent, see
@@ -710,7 +720,9 @@ class Capture:
         is noted where HTTPS is spoken alone, to a name (see
         _to_named_https), elsewhere clients leave it out: one read whole,
         and one that could not be read as far as its name, or not at all,
-        cut by the capture or sent a few bytes at a time."""
+        cut by the capture or sent a few bytes at a time. Not one sent
+        once the part that keeps hellos whole stopped (see known_until),
+        which no hello after then is read from."""
         hello = connection.hello
         name = hello.name.lower().rstrip(".") if hello else ""
         reached = self._reached_otherwise(connection, name, when)
@@ -728,6 +740,10 @@ class Capture:
             # hide the name has an easier way, the name inside the
             # encryption, see the docs
             connection.hello_unread = reached
+            return
+        elif when > self.known_until(FIRST_PART):
+            # Past where the part that has hellos whole stopped: what
+            # missed it is cut by the capture, whose header says so
             return
         else:
             what = "its hello could not be read"

@@ -33,7 +33,8 @@ from packets import (
 from claude_airlock import files, paths, projects
 from claude_airlock.budget import Budget
 from claude_airlock.recording import records
-from claude_airlock.recording.net import egress_log
+from claude_airlock.recording.net import egress_log, pcap
+from claude_airlock.recording.net.model_api import ANTHROPIC_ONLY
 from claude_airlock.recording.proc import processes
 from claude_airlock.recording.proc.secrets import session_secrets
 from claude_airlock.recording.procwatch import Secrets
@@ -46,7 +47,7 @@ from claude_airlock.recording.transcripts.copies import (
     removed_transcripts,
 )
 from claude_airlock.report import digest
-from claude_airlock.report.records.recorded import Recorded
+from claude_airlock.report.records.recorded import Recorded, Traced
 from claude_airlock.settings import CONTAINER_HOME, Settings
 
 HEADING = "claude-airlock: of this session"
@@ -723,6 +724,29 @@ class DigestTest(LauncherTest):
         assert (
             "    tcp/https known.test (198.51.100.7):443: its hello asks for"
             " other.test, it was reached as known.test" in said
+        )
+        # Past those kept, how many more
+        with mock.patch.object(pcap, "MOST_NOTICED", 0):
+            capture = read_parts(
+                [
+                    (1.0, dns_response("known.test", "198.51.100.7"), False),
+                    (2.0, tcp("198.51.100.7", 443), True),
+                    (2.0, answer("198.51.100.7", 443, sequence=500), False),
+                    (
+                        2.1,
+                        tcp("198.51.100.7", 443, 0x18, client_hello("o.test"), 101),
+                        True,
+                    ),
+                ]
+            )
+        session = records.TracedSession("claude-proj", "/p", 0.0, end=9.0)
+        lines = digest._capture_lines(
+            Traced(session, capture), capture, False, ANTHROPIC_ONLY
+        )
+        assert "connections that stand out:" not in lines
+        assert (
+            "1 more connections of its capture stood out and were not kept,"
+            " past the first 0" in lines
         )
 
 

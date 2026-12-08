@@ -922,6 +922,58 @@ class ToldOfConnectionsTest:
         capture = read_parts([looked_up, *elsewhere[:2]], elsewhere=elsewhere[2:])
         assert capture.noticed == []
 
+    def test_a_hello_sent_once_the_capture_stopped_is_not_flagged_unread(self):
+        # Its start in the part of all that is sent alone, as above, the
+        # part that has hellos whole having stopped at its packet limit
+        # first: the header says the hellos after then are missing
+        looked_up = (1.0, dns_response("cdn.test", self.THERE), False)
+        hello = client_hello("other.test")
+        sent = self.connected(*(hello[at : at + 7] for at in range(0, len(hello), 7)))
+        with unittest.mock.patch.object(pcap, "PACKET_LIMIT", 3):
+            capture = read_parts([looked_up, *sent[:2]], elsewhere=sent[2:])
+            assert capture.known_until(pcap.FIRST_PART) == 2.0
+        assert capture.noticed == []
+        # Flagged where the part has all there was
+        capture = read_parts([looked_up, *sent[:2]], elsewhere=sent[2:])
+        assert [what for _, what, _ in capture.noticed] == [
+            "its hello could not be read, it was reached as cdn.test"
+        ]
+
+    def test_what_stands_out_past_what_is_kept_is_counted_and_said(self):
+        plain = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+        sent = [
+            packet
+            for n in range(5)
+            for packet in self.connected(plain, to=f"198.51.100.{n + 1}")
+        ]
+        with unittest.mock.patch.object(pcap, "MOST_NOTICED", 2):
+            capture = read_parts(sent)
+        assert len(capture.noticed) == 2
+        assert (capture.unnoticed, capture.unnoticed_since) == (3, 2.1)
+        lines = net_events.capture_summary(capture, verbose=False)
+        assert "  2 connections FLAGGED, see --failed" in lines
+        assert "  3 more connections FLAGGED NOT KEPT, past the first 2" in lines
+        (said,) = [
+            event
+            for event in net_events.capture_events(capture, verbose=False)
+            if "NOT KEPT" in event.details[0]
+        ]
+        assert said.details == [
+            "tcp 3 more connections FLAGGED NOT KEPT, past the first 2"
+        ]
+        assert (said.when, said.fields["unkept"]) == (2.1, 3)
+        assert layout.went_wrong(said)
+        # Followed, once, by when the first stood out
+        followed = net_events.capture_events(capture, False, pcap.Marks())
+        assert [e.details[0] for e in followed if "NOT KEPT" in e.details[0]] == [
+            "tcp more connections FLAGGED NOT KEPT, past the first 2"
+        ]
+        assert not [
+            event
+            for event in net_events.capture_events(capture, False, capture.marks())
+            if "NOT KEPT" in event.details[0]
+        ]
+
     def test_a_hello_longer_than_the_capture_keeps_is_said_not_flagged(self):
         # As a browser's: keys of more than a kilobyte ahead of its name,
         # begun in a packet as long as a link carries. The rest goes on

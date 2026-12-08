@@ -521,6 +521,11 @@ def capture_summary(capture: Capture, verbose: bool) -> list[str]:
         lines.append(f"  dns {len(capture.dns.flagged)} lookups FLAGGED, see --failed")
     if capture.noticed:
         lines.append(f"  {len(capture.noticed)} connections FLAGGED, see --failed")
+    if capture.unnoticed:
+        lines.append(
+            f"  {capture.unnoticed} more connections FLAGGED NOT KEPT, past the"
+            f" first {len(capture.noticed)}"
+        )
     lines += [f"  {line}" for line in capture_incomplete(capture)]
     lines += [f"  {to} x{count[to]}" for to in busiest[:MOST_HEADED]]
     lines += _more(len(busiest), "destinations connected to")
@@ -633,6 +638,26 @@ def capture_events(
         _noticed_event(capture, tied, *found)
         for found in capture.noticed[was.noticed : now.noticed]
     ]
+    if now.unnoticed and not was.unnoticed:
+        # Once, by when the first stood out, as the requests past those
+        # kept are
+        unnoticed = "more" if live else f"{now.unnoticed} more"
+        detail = f"tcp {unnoticed} connections FLAGGED NOT KEPT, past the first {now.noticed}"
+        fields = {
+            "protocol": "tcp",
+            "flagged": "more than are kept",
+            "unkept": now.unnoticed,
+        }
+        events.append(
+            Event(
+                capture.unnoticed_since,
+                Who.SANDBOX,
+                Kind.NET,
+                [detail],
+                fields,
+                wrong=Wrong.THROUGHOUT,
+            )
+        )
     events += [
         _request_event(request)
         for request in capture.requests[was.requests : now.requests]
