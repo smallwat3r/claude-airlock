@@ -640,7 +640,7 @@ class CaptureSidecar(Sidecar):
 def dropped_packets(said: str) -> int:
     """How many packets were dropped before a tcpdump took them, by what
     the sidecar wrote to its output: each tcpdump says how many of its
-    own as it ends. None when they did not get to say."""
+    own as it ends. 0 when they did not get to say."""
     return sum(int(count) for count in _DROPPED.findall(said))
 
 
