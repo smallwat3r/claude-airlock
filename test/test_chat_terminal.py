@@ -77,6 +77,7 @@ class TerminalTest(LineModeTest):
             # is: a line that is one could be the answer typed in its place,
             # which is neither (see the next check)
             ("prompt      later", "yes, and also"),
+            ("> yes, and also", self.let_ask),
             ("allow this call of bash", "\r"),
             ("sent, claude takes it up", Paused("y\r")),
             ("first line", "\x04"),
@@ -96,6 +97,7 @@ class TerminalTest(LineModeTest):
             ("> ", "later\r"),
             ("prompt      later", "\x03"),
             ("interrupting", "y"),
+            ("> y", self.let_ask),
             ("allow this call of bash", Paused("\r")),
             ("enter the answer again", "\x04"),
         )
@@ -107,6 +109,7 @@ class TerminalTest(LineModeTest):
             # A y typed before claude asks and entered after, or dropped
             # (Ctrl-U) and typed again for the question: nothing tells
             ("prompt      later", "y"),
+            ("> y", self.let_ask),
             ("allow this call of bash", "\r"),
             ("enter the answer again", Paused("y\r")),
             ("was told: allow", "\x04"),
@@ -559,6 +562,7 @@ class TerminalTest(LineModeTest):
 
     def test_ctrl_c_interrupts_the_turn_that_runs(self):
         said = self.at_a_terminal(
+            # Claude is never let ask, the turn runs until it is stopped
             ("> ", "later\r"),
             ("prompt      later", "\x03"),
             ("interrupting", "\x03"),

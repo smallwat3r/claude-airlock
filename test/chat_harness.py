@@ -9,6 +9,7 @@ import io
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -41,13 +42,13 @@ BUNCH_GAP = 0.12
 # Plays claude in its print mode: for each prompt it says which session it
 # is, writes the transcript as Claude Code does and says the turn is over.
 # A prompt that starts with "run" asks first whether Bash may be used, and
-# replies with what it was told, one that starts with "later" after a
-# moment, and one that starts with "twice" asks a second time once it has
-# the first answer. One that starts with "slow" is answered in pieces, a
-# moment apart. A request for a permission mode is answered as claude
-# does, for the two modes it knows here, and one for its settings with
-# the effort and the model it is given here, after a while when told so.
-# A prompt that starts with a slash
+# replies with what it was told, one that starts with "later" once the
+# test lets it (see let_ask), and one that starts with "twice" asks a
+# second time once it has the first answer. One that starts with "slow"
+# is answered in pieces, a moment apart. A request for a permission mode
+# is answered as claude does, for the two modes it knows here, and one
+# for its settings with the effort and the model it is given here, after
+# a while when told so. A prompt that starts with a slash
 # is a command of Claude Code's: the turn it ends used nothing. One that
 # starts with "fetch" is given a page that is written to pass for the
 # system, and says whether it was then told to stop. One that starts with
@@ -115,6 +116,18 @@ def allowed():
         held.append(answer)
     waiting.extend(held)
     return answer["response"]["response"]["behavior"] if answer else "nothing"
+
+def let_ask():
+    # Whether it may ask now, once the file the test makes for that is
+    # there. What it is told meanwhile is kept for after: none once it is
+    # told no more, it leaves then
+    while not os.path.exists(os.environ["FAKE_LET_ASK"]):
+        if select.select([sys.stdin], [], [], 0.05)[0]:
+            line = sys.stdin.readline()
+            if not line:
+                return False
+            waiting.append(json.loads(line))
+    return True
 
 def fetched():
     call = {"type": "tool_use", "id": "t2", "name": "WebFetch"}
@@ -208,8 +221,8 @@ while True:
     asked = said["message"]["content"][0]["text"]
     say({"type": "system", "subtype": "init", "session_id": os.environ["FAKE_ID"], **ABOUT})
     record("user", asked)
-    if asked.startswith("later"):
-        time.sleep(1.5)
+    if asked.startswith("later") and not let_ask():
+        break
     if asked.startswith(("run", "later")):
         reply("was told: " + allowed())
     elif asked.startswith("twice"):
@@ -426,7 +439,15 @@ class LineModeTest(LauncherTest):
             "FAKE_SESSION": f"{sys.executable} {script}",
             "FAKE_ID": session,
             "FAKE_TRANSCRIPT": str(transcripts / f"{SESSION}.jsonl"),
+            "FAKE_LET_ASK": str(self.work / "let-ask"),
         }
+
+    def let_ask(self) -> None:
+        """Let claude ask what a prompt that starts with "later" has it
+        ask, see FAKE_CLAUDE: for a step at a terminal once what was
+        typed meanwhile is seen in the line being read, for it to be
+        there when the question is put, however slow the machine."""
+        (self.work / "let-ask").touch()
 
     def launched(
         self, *args: str, typed: str = "", session: str = SESSION, **settings: str
@@ -454,15 +475,18 @@ class LineModeTest(LauncherTest):
 
     def at_a_terminal(
         self,
-        *steps: tuple[str | tuple[str, ...], str | tuple[str, ...]],
+        *steps: tuple[
+            str | tuple[str, ...], str | tuple[str, ...] | Callable[[], None]
+        ],
         term: str = "xterm",
         **settings: str,
     ) -> str:
         """Run a chat at a terminal: for each step, wait for something to
         be written, one thing or the other when several are given, then
         type, in bunches a moment apart when several, as Emacs sends
-        what is long, and after a pause when Paused. What was written
-        in all, without colour unless NO_COLOR is given as empty."""
+        what is long, and after a pause when Paused, or do what is given
+        instead (see let_ask). What was written in all, without colour
+        unless NO_COLOR is given as empty."""
         environment = {**self.environment(), "TERM": term, "COLUMNS": "100"}
         # Without colour, unless it is given as empty
         environment["NO_COLOR"] = "1"
@@ -473,6 +497,9 @@ class LineModeTest(LauncherTest):
             place = 0
             for wanted, typed in steps:
                 place = terminal.read_until(wanted, place)
+                if callable(typed):
+                    typed()
+                    continue
                 bunches = (typed,) if isinstance(typed, str) else typed
                 # Not before the chat reads again, nor sooner than a
                 # question that came or went is seen to have. Reading
