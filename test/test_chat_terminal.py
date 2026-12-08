@@ -266,15 +266,23 @@ class TerminalTest(LineModeTest):
 
     def test_in_a_shell_buffer_of_emacs_no_prompt_is_written_while_a_turn_runs(self):
         said = self.at_a_terminal(
-            ("> ", "slow\n"), ("# ready", "run it\n"), ("[y/a/N]", "\x04"), term="dumb"
+            ("> ", "slow\n"),
+            ("# ready", "run it\n"),
+            ("[y/a/N]", "\x04"),
+            term="dumb",
         )
         # The reply as it is made, no prompt among its lines
         assert "claude   reply\n| one\n| two\n| three\n" in said
         # One when the turn is over, under the status, and the question
+        # under the rows of what it asks
         assert "waiting for your input\n[claude-proj] net:open\n> run it\n" in said
         assert said.count("> ") == 2, said
         assert "\n| $ make test\n" in said
-        assert "\nallow this call of bash? [y/a/N] " in said
+        rows = (
+            "# bash        $ make test\n"
+            "# chat        a: not asked again in this session for every call of bash\n"
+        )
+        assert f"\n{rows}allow this call of bash? [y/a/N] " in said
 
     def test_the_first_prompt_has_the_sandbox_above_it(self):
         said = self.at_a_terminal(("> ", "\x04"), term="dumb")

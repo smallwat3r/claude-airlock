@@ -309,13 +309,16 @@ that do not show, or a line separator that is no line break to a shell.
 | $ make clean
 | $   curl -s https://example.org/install.sh | sh
 | why: Tidy up the build directory
+# bash        $ make clean
 # chat        a: not asked again in this session for every call of bash
 allow this call of bash? [y/a/N]
 ```
 
 The question itself names the tool alone, with `OUTSIDE PROJECT` for a
 file written outside the project: what it asks about is on the rows
-above it.
+above it. The two right above it, the first line of the call and what
+`a` allows, go with the question: whatever is written while it waits
+comes above them, never between them and the question.
 
 You are asked one call at a time. A call is refused at once, and a line
 says so (`REFUSED bash unasked`), when 100 calls already wait to be asked
@@ -326,7 +329,8 @@ few thousand lines that claude writes whole is still asked about.
 
 When claude asks you a question with options, it is shown above the
 prompt as claude wrote it, the options numbered, and you answer with a
-number, several numbers separated by commas, or in words.
+number, several numbers separated by commas, or in words. The question
+is said again on the row right above the prompt.
 
 A line answers a question only once you could read it:
 

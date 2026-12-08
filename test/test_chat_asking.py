@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import unittest.mock
+from collections.abc import Sequence
 
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
 
@@ -40,12 +41,23 @@ def an_asker(
 
 class AskingTest:
     def asker(self, answers: list[str | None]) -> asking.Asker:
-        """One whose questions are answered at once, with what is given."""
+        """One whose questions are answered at once, with what is given.
+        What each asked, with the rows written with it and whether its
+        answer is a line typed since, see Asker.ask."""
         asker = an_asker()
         self.asked: list[str] = []
+        self.about: list[list[str]] = []
+        self.typed_since: list[bool] = []
 
-        def ask(prompt: str, style: str = "", typed_since: bool = False) -> str | None:
+        def ask(
+            prompt: str,
+            style: str = "",
+            typed_since: bool = False,
+            about: Sequence[str] = (),
+        ) -> str | None:
             self.asked.append(prompt)
+            self.about.append(list(about))
+            self.typed_since.append(typed_since)
             return answers.pop(0)
 
         asker.ask = ask  # type: ignore[method-assign]
@@ -514,12 +526,15 @@ class AskingTest:
                 {**suggested, "destination": "localSettings"},
             ]
         )
-        with written() as lines:
+        with written():
             decision = self.asker(["a"]).decide(asked)
-        assert (
-            "# chat        a: not asked again in this session for Bash(git status)"
-            in lines
-        )
+        # Said with the question, under the call it asks about
+        assert self.about == [
+            [
+                "# bash        $ git status",
+                "# chat        a: not asked again in this session for Bash(git status)",
+            ]
+        ]
         assert decision["updatedInput"] == {"command": "git status"}
         # Written to no settings, whatever claude suggested
         assert decision["updatedPermissions"] == [
@@ -533,14 +548,14 @@ class AskingTest:
             "behavior": "allow",
             "rules": [{"toolName": "Bash", "ruleContent": "x" * 600}],
         }
-        with written() as lines:
+        with written():
             # A rule too long to be read is none
             first = asker.decide(self.request(permission_suggestions=[long]))
             second = asker.decide(self.request())
-        assert (
+        always = (
             "# chat        a: not asked again in this session for every call of bash"
-            in lines
         )
+        assert self.about[0][-1] == always
         assert "updatedPermissions" not in first
         assert second["behavior"] == "allow"
         assert len(self.asked) == 1
@@ -572,11 +587,7 @@ class AskingTest:
         ):
             with written() as lines:
                 self.asker(["y"]).decide(request)
-            assert lines[:-1] == [
-                "# bash        the call whole:",
-                "| $ git status",
-                *why,
-            ]
+            assert lines == ["# bash        the call whole:", "| $ git status", *why]
 
     def test_a_plan_is_asked_about_with_all_its_call_would_be_made_with(self):
         # A yes allows the permissions it asks for to carry it out too,
@@ -591,6 +602,10 @@ class AskingTest:
             '| arg allowedPrompts: [{"tool": "Bash", "prompt": "run the tests"}]',
             # The launcher's word, not the session's
             f"# plan        {UNSEEN_FLAG} in plan",
+        ]
+        # Said again with the question by its first line
+        assert self.about[0] == [
+            "# plan        # Plan",
             "# "
             + labelled("chat", "a: not asked again in this session for every call")
             + " of exitplanmode",
@@ -603,6 +618,23 @@ class AskingTest:
                 {"tool_name": "ExitPlanMode", "input": {"plan": "# Plan"}}
             )
         assert not any("what else" in line for line in lines)
+
+    def test_a_question_says_again_with_it_what_it_asks_about(self):
+        # The call's first line as a preview where no width cuts it, in a
+        # file, and what always allows
+        always = "# chat        a: not asked again in this session for every call of"
+        for tool, tool_input, first in (
+            ("Bash", {"command": "x" * 1000}, "$ " + "x" * 198 + "..."),
+            ("Edit", {"file_path": "/p/a.py"}, "file: /p/a.py"),
+            ("mcp__chat__post", {"to": "#all", "text": "hi"}, "arg to: #all"),
+            ("mcp__chat__ping", {}, "(no arguments)"),
+        ):
+            with written():
+                self.asker(["n"]).decide({"tool_name": tool, "input": tool_input})
+            label = tool.lower()[: asking.WHAT_WIDTH]
+            assert self.about == [
+                [f"# {labelled(label, first)}", f"{always} {tool.lower()}"]
+            ]
 
     def test_a_call_of_more_than_the_line_asked_about_is_shown_by_the_question(self):
         # Whatever the transcript has told of it by then: the lines of a
@@ -643,6 +675,10 @@ class AskingTest:
             "Which?": "Blue",
             "Why?": "because",
         }
+        # Each said again with its prompt, which the answer is not typed
+        # since: it is the user's word to claude, as a prompt is
+        assert self.about == [["# question    Which?"], ["# question    Why?"]]
+        assert self.typed_since == [False, False]
         with written():
             refused = self.asker([None]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}

@@ -13,6 +13,7 @@ import signal
 import threading
 import time
 import unittest.mock
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -468,9 +469,11 @@ class TalkTest(LauncherTest):
     def test_a_file_asked_about_is_outside_the_project_as_the_session_knows_it(self):
         chat = a_chat(self.host)
         asked: list[str] = []
+        called: list[str] = []
 
-        def ask(prompt: str) -> str | None:
+        def ask(prompt: str, about: Sequence[str] = ()) -> str | None:
             asked.append(prompt)
+            called.append(about[0])
             return "y"
 
         chat._parts.asker.ask = ask
@@ -490,6 +493,11 @@ class TalkTest(LauncherTest):
         assert shown == [
             "| file: /home/sandbox/proj/a.py",
             "| file: /etc/hosts  OUTSIDE PROJECT",
+        ]
+        # And again with it, by the first line of the call
+        assert called == [
+            "# edit        file: /home/sandbox/proj/a.py",
+            "# edit        file: /etc/hosts  OUTSIDE PROJECT",
         ]
 
     def said_by(self, *messages: dict) -> list[str]:

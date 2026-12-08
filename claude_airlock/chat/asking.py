@@ -17,7 +17,10 @@ opens the sandbox takes no line that could be the first (see ask).
 
 What is allowed is what was read. The call is shown whole before it is
 asked about, its input is given back as it was shown, and a rule to allow
-such calls from now on is said in full before it can be taken.
+such calls from now on is said in full before it can be taken. What the
+session writes meanwhile comes between the call and its question: so the
+call's first line and what always allows are said again on rows written
+with the question, which nothing comes between (see Console.ask).
 
 Claude may ask again before it has an answer, a subagent of its does while
 another waits: what it asked is put one question at a time, by a thread of
@@ -30,12 +33,13 @@ import math
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..events import clean, flat, holds_unseen, labelled
 from ..files import HELD_BY_LINE, HELD_BY_VALUE, held_by
+from ..report.brief import shortened
 from ..report.layout import (
     ALERT,
     BLANK,
@@ -50,7 +54,13 @@ from ..report.layout import (
     Style,
     together,
 )
-from ..report.transcripts.calls import UNSEEN_FLAG, call_parts, call_whole, file_path
+from ..report.transcripts.calls import (
+    NO_ARGUMENTS,
+    UNSEEN_FLAG,
+    call_parts,
+    call_whole,
+    file_path,
+)
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
 from .console import Console
 from .page import Page
@@ -601,7 +611,11 @@ class Asker:
         return not self._gone() and not self._withdrawn() and attended
 
     def ask(
-        self, prompt: str, style: Style = PLAIN, typed_since: bool = False
+        self,
+        prompt: str,
+        style: Style = PLAIN,
+        typed_since: bool = False,
+        about: Sequence[str] = (),
     ) -> str | None:
         """Put a question to the user and wait for what they say, none
         for no answer. In a style where there is colour, for a question
@@ -610,18 +624,21 @@ class Asker:
         the question came: where what is typed is not seen until it is
         entered (see sees_typing of Console), the first line entered then
         may have been typed before, so a line is asked for first, any,
-        and the answer is the one after it."""
+        and the answer is the one after it. About are the rows written
+        with it, of what it asks about, see Console.ask: header lines no
+        wider than a row each, as Page.above_prompt and Page.header lay
+        them out."""
         console = self._console
         if typed_since and console.interactive and not console.sees_typing:
             self._page.note("chat", UNSEEN)
-            first = self._put(ENTER_FIRST, style)
+            first = self._put(ENTER_FIRST, style, about)
             if first is None:
                 return None
             if first.strip():
                 self._page.note("chat", NOT_SINCE)
-        return self._put(prompt, style)
+        return self._put(prompt, style, about)
 
-    def _put(self, prompt: str, style: Style) -> str | None:
+    def _put(self, prompt: str, style: Style, about: Sequence[str]) -> str | None:
         """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
             return None
@@ -644,7 +661,7 @@ class Asker:
             self._page.say([labelled("chat", said)])
         with self._putting:
             self._question = question
-            self._console.ask(shown)
+            self._console.ask(shown, about)
         self._console.bell()
         self._on_ask()
         while not question.answered.wait(LOOK_EVERY):
@@ -669,7 +686,7 @@ class Asker:
             return self._questions(tool_input)
         return self._permission(tool, tool_input, _suggested_rule(request))
 
-    def _reviewed(self, tool: str, tool_input: dict) -> bool:
+    def _reviewed(self, tool: str, tool_input: dict) -> list[str] | None:
         """Show the call that is asked about, whole, on the rows above the
         question (see Page.put_about), which names none of it: all it
         would be made with, the diff of an edit, the arguments of a tool,
@@ -678,11 +695,13 @@ class Asker:
         Page.said): the lines of a call under the line that says they
         are, a plan as a reply. What the transcript told of the call is
         not relied on for it, a line of a subagent's can come after the
-        question. Whether it was shown: not when it is too long to be
-        read, see MOST_ASKED_ROWS, which is said instead."""
+        question. What the question says of it again on the rows written
+        with it, see _shown. None when it was not shown, too long to be
+        read (see MOST_ASKED_ROWS), which is said instead."""
         name = asked_name(tool)
         if waiting_size(tool_input, MOST_ASKED_HELD) > MOST_ASKED_HELD:
-            return self._too_long(name, "")
+            self._too_long(name, "")
+            return None
         plan = tool_input.get("plan")
         if tool == "ExitPlanMode" and isinstance(plan, str):
             return self._planned(tool, tool_input, plan)
@@ -700,31 +719,38 @@ class Asker:
             diffed, lambda line: DIFF_STYLES.get(line[:DIFF_START], PLAIN)
         )
         said = [*diff, *self._page.said(plain), *self._flagged(label, unseen)]
-        return self._shown(name, label, "the call whole:", said)
+        first = (details or rest or [NO_ARGUMENTS])[0]
+        return self._shown(name, label, "the call whole:", said, first)
 
-    def _shown(self, name: str, label: str, heading: str, said: list[Shown]) -> bool:
-        """Show what a question asks about, see Page.put_about, unless it
-        is too long to be read (see MOST_ASKED_ROWS), which is said
-        instead. Whether it was shown."""
+    def _shown(
+        self, name: str, label: str, heading: str, said: list[Shown], first: str
+    ) -> list[str] | None:
+        """Show what a question asks about under a heading, see
+        Page.put_about, unless it is too long to be read (see
+        MOST_ASKED_ROWS), which is said instead. What the question says
+        of it again on the rows written with it (see ask): its first line,
+        under the label, no more of it than a preview, nor than a row.
+        None when it was not shown."""
         chars = sum(map(len, said))
         if len(said) > MOST_ASKED_ROWS or chars > MOST_ASKED_CHARS:
-            return self._too_long(name, f" ({len(said):,} rows, {chars:,} characters)")
+            self._too_long(name, f" ({len(said):,} rows, {chars:,} characters)")
+            return None
         self._page.put_about(label, heading, said)
-        return True
+        return self._page.above_prompt([labelled(label, shortened(first))])
 
-    def _too_long(self, name: str, size: str) -> bool:
+    def _too_long(self, name: str, size: str) -> None:
         """Say that what claude asks of the tool of a name is refused
         unasked, as too long to be read: no question is put for it."""
         said = f"REFUSED {name} unasked: what it asks is {TOO_LONG}{size}"
         self._page.note("chat", said)
-        return False
 
-    def _planned(self, tool: str, tool_input: dict, plan: str) -> bool:
+    def _planned(self, tool: str, tool_input: dict, plan: str) -> list[str] | None:
         """Show the plan claude asks to go ahead with as a reply, and the
         other arguments of its call, which a yes allows as well: those
         that grant what the plan needs (allowedPrompts) among them, and
         what does not show in any, the plan too, which its reply leaves
-        out. See _reviewed."""
+        out. Its first line is what the question says of it. See
+        _reviewed."""
         width, colour = self._page.said_width, self._page.layout.colour
         shown = [*self._page.replied(reply_lines(plan, width, colour)), BLANK]
         whole = call_whole(tool, tool_input, self._project_dir, ("plan",))
@@ -734,7 +760,8 @@ class Asker:
             shown += [*self._page.header([heading]), *self._page.said(besides)]
         shown += self._flagged("plan", unseen)
         heading = "what claude asks to go ahead with:"
-        return self._shown(asked_name(tool), "plan", heading, shown)
+        first = next((line for line in clean(plan).splitlines() if line.strip()), "")
+        return self._shown(asked_name(tool), "plan", heading, shown, first)
 
     def _flagged(self, label: str, said: list[str]) -> list[Shown]:
         """What the launcher says of a call as header lines under a
@@ -751,7 +778,9 @@ class Asker:
         tool, which the chat then remembers itself. The question names
         the tool alone (see asked_name), and that a file it writes is
         outside the project, which the launcher says: the call is above
-        it, see _reviewed. One too long to be read is refused unasked."""
+        it (see _reviewed), its first line and what always allows, in
+        full, on the rows written with the question. One too long to be
+        read is refused unasked."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
         if tool in self._allowed:
             # Given back unasked as claude gave it, no larger than one that
@@ -760,16 +789,20 @@ class Asker:
                 self._too_long(asked_name(tool), "")
                 return TOO_LONG_REFUSED
             return allowed
-        if not self._reviewed(tool, tool_input):
+        called = self._reviewed(tool, tool_input)
+        if called is None:
             return TOO_LONG_REFUSED
         # On one line and no longer than a name: it is claude's to give
         scope = rule[0] if rule else f"every call of {flat(tool).lower()[:NAME_WIDTH]}"
-        self._page.note("chat", f"a: not asked again in this session for {scope}")
+        always = self._page.header(
+            [labelled("chat", f"a: not asked again in this session for {scope}")]
+        )
         path = file_path(tool_input)
         flag = ""
         if tool in FILE_TOOLS and path is not None:
             flag = outside_flag(path, self._project_dir, None)
-        typed = self.ask(CALL_PROMPT.format(name=asked_name(tool), flag=flag))
+        prompt = CALL_PROMPT.format(name=asked_name(tool), flag=flag)
+        typed = self.ask(prompt, about=[*called, *always])
         answer = typed.strip().lower() if typed is not None else ""
         if answer in ALWAYS and rule:
             return {**allowed, "updatedPermissions": [rule[1]]}
@@ -799,18 +832,19 @@ class Asker:
             options = [option for option in listed if isinstance(option, dict)]
             text = str(question.get("question", ""))
             width = self._page.said_width
-            lines = _laid_out("", flat(text), width)
+            asks = flat(text)
+            lines = _laid_out("", asks, width)
             for number, option in enumerate(options, 1):
                 start = f"  {number}. "
                 lines += _laid_out(start, flat(option.get("label", "")), width)
                 more = flat(option.get("description", ""))
                 if more:
                     lines += _laid_out(" " * len(start), more, width)
-            if not self._shown(
-                name, "question", "claude asks:", self._page.said(lines)
-            ):
+            said = self._page.said(lines)
+            shown = self._shown(name, "question", "claude asks:", said, asks)
+            if shown is None:
                 return TOO_LONG_REFUSED
-            typed = self.ask(ANSWER_PROMPT)
+            typed = self.ask(ANSWER_PROMPT, about=shown)
             if typed is None:
                 return REFUSED
             answers[text] = chosen(typed, options)

@@ -25,6 +25,9 @@ terminal it goes with the prompt, under what is written, and is written
 again in its place when it changes. Anywhere else it is written with the
 prompt of each line read, and once it changed under what is written
 next, with the prompt: never for the change alone, see _head_changed.
+A question has rows of its own above it instead, which say what it asks
+about, see ask: they go with its prompt everywhere, for nothing written
+meanwhile to come between them.
 
 A line the user typed is written again in a style of its own once it is
 entered, for what they said to be found among what is written around it.
@@ -48,6 +51,7 @@ each does is libraries.py's, the console asks the one it reads with."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import enum
 import functools
 import io
@@ -57,8 +61,8 @@ import sys
 import termios
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from types import CodeType, FrameType
 from typing import Concatenate, TextIO
 
@@ -218,12 +222,14 @@ class Prompting:
 @dataclass(frozen=True)
 class Question:
     """A question that takes the place of the usual prompt: what it
-    asks, and since when it is before the user, as the prompt of a line
-    being read. None while it is not: no answer can be read then, and
-    another question starts without one."""
+    asks, the rows above it that say what about, and since when it is
+    before the user, as the prompt of a line being read. None while it is
+    not: no answer can be read then, and another question starts without
+    one. The same question whenever it came."""
 
     prompt: str
-    since: float | None = None
+    about: tuple[str, ...] = ()
+    since: float | None = field(default=None, compare=False)
 
 
 class Console:
@@ -251,8 +257,8 @@ class Console:
         # set through _reading and _entering, its prompt at each stage
         self._prompting = Prompting()
         # The question that is read with instead of the prompt asked
-        # for, see ask and Question: had and set through _asked and
-        # _asked_at. And the prompt asked for, to go back to
+        # for, see ask and Question, when it came set through _asked_at.
+        # And the prompt asked for, to go back to
         self._question: Question | None = None
         self._usual = ""
         # Whether readline says when it has written the prompt of a line
@@ -336,14 +342,6 @@ class Console:
         """The prompt of the question asked, none without one."""
         return self._question.prompt if self._question else None
 
-    @_asked.setter
-    def _asked(self, prompt: str | None) -> None:
-        # Another question has not come before the user yet
-        if prompt is None:
-            self._question = None
-        elif prompt != self._asked:
-            self._question = Question(prompt)
-
     @property
     def _asked_at(self) -> float | None:
         """When the question asked came before the user, none while it
@@ -353,7 +351,7 @@ class Console:
     @_asked_at.setter
     def _asked_at(self, since: float | None) -> None:
         if self._question is not None:
-            self._question = Question(self._question.prompt, since)
+            self._question = dataclasses.replace(self._question, since=since)
 
     @property
     def _typed_on(self) -> bool:
@@ -677,11 +675,12 @@ class Console:
         """Write a line that was entered again in its style, in its place
         under the head it was typed under, that head without the lines
         that said what ran then: they would stay on the screen, no longer
-        true. Called with the lock held."""
+        true. The rows above a question stay as they are, see ask. Called
+        with the lock held."""
         prompt = self._reading
         line = shown_typed(line)
         styled = bool(self._sent and line.strip())
-        working = bool(self._working and self._above())
+        working = bool(self._working) and self._headed and self._question is None
         if prompt is None or not (styled or working):
             return
         # From where Enter left the cursor, under it
@@ -728,12 +727,14 @@ class Console:
         return self._redrawn
 
     def _above(self) -> str:
-        """The head as it is written above the prompt of the line being
-        read: none above a question, nor for a line that has none."""
-        head = [*self._working, *self._head]
-        if not self._headed or self._asked is not None or not head:
-            return ""
-        return "\n".join(head) + "\n"
+        """What is written above the prompt of the line being read: of a
+        question the rows that say what it asks about (see ask), else the
+        head, for a line read with one."""
+        if self._question is not None:
+            above: Sequence[str] = self._question.about
+        else:
+            above = [*self._working, *self._head] if self._headed else []
+        return "".join(f"{row}\n" for row in above)
 
     def set_head(self, lines: list[str]) -> None:
         """Have these lines above the prompt of the lines read with a
@@ -766,15 +767,21 @@ class Console:
         if self._reading is not None and self._headed and self._asked is None:
             self._put("", self._reading)
 
-    def ask(self, prompt: Prompt | None) -> None:
+    def ask(self, prompt: Prompt | None, about: Sequence[str] = ()) -> None:
         """Have the next line read with a prompt of its own, the one being
         read too, or with none for the usual one again. For a question
         that comes while the user is at the prompt, and for one that is
-        over without a line: the line being read is not its answer."""
+        over without a line: the line being read is not its answer. What
+        it asks about are rows above it in place of the head, no wider
+        than a row of the terminal each, as the head's: written again
+        with it each time it is, whatever is written meanwhile."""
         with self._lock:
+            asked = None if prompt is None else Question(prompt, tuple(about))
+            if asked == self._question:
+                return
             # One that differs starts as not yet before the user
-            was, self._asked = self._asked, prompt
-            if self._reading is None or prompt == was:
+            self._question = asked
+            if self._reading is None:
                 return
             shown = self._usual if prompt is None else prompt
             self._put("", shown)
@@ -897,8 +904,10 @@ class Console:
             if not text and not shows:
                 return
             if shows:
-                # The head only when it is not what was written last
-                if above != self._shown:
+                # The head only when it is not what was written last, the
+                # rows above a question each time: what was written since
+                # would stand between them and their prompt
+                if above != self._shown or self._question is not None:
                     self._shown = above
                     out += above
                 out += prompt or ""

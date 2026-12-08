@@ -292,9 +292,9 @@ def before_the_user(asker: asking.Asker) -> None:
     prompt: from here on a line that is entered can be its answer."""
     screen = asker._console
     with screen._lock:
-        if screen._asked is None:
+        if screen._question is None:
             # A question that was not put through the console
-            screen._asked = "? "
+            screen._question = console.Question("? ")
         screen._comes_before_the_user()
 
 

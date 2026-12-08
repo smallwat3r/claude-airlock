@@ -173,7 +173,8 @@ class Page:
         terminals disagree on would have it counted wrong, rows above it
         erased with each line written while it waits: so a question says
         here what it asks about, and its prompt names nothing the session
-        chose, see as_prompt."""
+        chose, see as_prompt. The rows written with the prompt say again
+        what it asks about, see Asker.ask."""
         self.put([*self.header([labelled(label, heading)]), *said])
 
     def touched(self) -> None:
@@ -202,20 +203,23 @@ class Page:
     def working(self, line: str) -> None:
         """Say that a turn still runs above the head, as a header line,
         or no longer when empty. See Console.set_working."""
-        self._working = self._above_head([line] if line else [])
+        self._working = self.above_prompt([line] if line else [])
         self._console.set_working([*self._working, *self._progress])
 
     def progress(self, rows: list[str]) -> None:
         """Say how far the subagents of claude are above the head, under
         the line that says a turn still runs, as header lines, or no
         longer when there are none. See Console.set_working."""
-        self._progress = self._above_head(rows)
+        self._progress = self.above_prompt(rows)
         self._console.set_working([*self._working, *self._progress])
 
-    def _above_head(self, texts: list[str]) -> list[str]:
+    def above_prompt(self, texts: list[str]) -> list[str]:
         """Texts of the chat's own as the header lines that are written
-        above the head, no more of each than a row of the terminal, as
-        of the head itself, see head."""
+        above a prompt and erased with it, no more of each than a row of
+        the terminal, as of the head itself, see head: what runs now,
+        above the head, and what a question asks about, in its place (see
+        Console.ask). Each is cleaned and on one line, it can name what
+        the session gave, see Layout.header."""
         return [self._row(line) for line in self.layout.header(texts)]
 
     def header(self, texts: list[str], style: Style = DIM) -> list[Shown]:

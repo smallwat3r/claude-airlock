@@ -303,7 +303,7 @@ class CommandsTest(LauncherTest):
             assert chat._parts.asked.answered_within(PATIENCE)
             chat._parts.asked.close()
         assert said == [("r1", "deny"), ("r2", "deny"), ("r3", "allow")]
-        assert "".join(lines).count("not asked again in this session") == 2
+        assert "".join(lines).count("the call whole:") == 2
 
     def test_what_claude_withdraws_is_neither_put_nor_answered(self):
         chat = a_chat(self.host)
