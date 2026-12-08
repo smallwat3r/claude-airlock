@@ -44,11 +44,9 @@ from .stream import EVERYTHING, Filter, Placing, Timeline
 from .transcripts.entries import (
     Dating,
     Reading,
-    calls_issued,
     entry_times,
     short_id,
     step_of,
-    step_usage,
     title,
     written_order,
 )
@@ -61,7 +59,7 @@ from .transcripts.summary import (
     session_figures,
     summary,
 )
-from .transcripts.transcript import OtherPart, Walk, WalkOptions, taken_out_events
+from .transcripts.transcript import WalkOptions, entry_events, taken_out_events
 
 # What an event of what was taken out of a transcript says of itself, and
 # one of what was put in where the launcher copied it
@@ -287,14 +285,9 @@ def walked_lines(
     entries: list[dict], others: list[dict], project_dir: str, options: WalkOptions
 ) -> list[tuple[Dating, list[Event]]]:
     """The events of each entry of a transcript, with how its line is
-    dated, walked as left_events walks them: an entry at a time, a result
-    whose call is among the others named after it."""
-    usage = dict(found for found in map(step_usage, entries) if found)
-    walk = Walk(project_dir, options, usage, OtherPart(calls_issued(others)))
-    dated = zip(entries, written_order(entries), strict=True)
-    lines = [(dating, walk.take(entry)) for entry, dating in dated]
-    walk.end()
-    return lines
+    dated, see entry_events."""
+    events = entry_events(entries, others, project_dir, options)
+    return list(zip(written_order(entries), events, strict=True))
 
 
 def _transcript_side(

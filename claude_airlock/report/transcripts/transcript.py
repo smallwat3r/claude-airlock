@@ -1301,15 +1301,16 @@ def _steps_used(entries: list[dict]) -> dict[str, dict]:
     return dict(found for found in map(step_usage, entries) if found)
 
 
-def left_events(
-    entries: list[dict], gone: list[dict], project_dir: str, options: WalkOptions
-) -> list[Event]:
-    """The events of a transcript as it is now, next to the entries that
-    were taken out of it: a result whose call is among those is named
+def entry_events(
+    entries: list[dict], others: list[dict], project_dir: str, options: WalkOptions
+) -> list[list[Event]]:
+    """The events of each entry of a transcript, walked an entry at a
+    time, next to the entries of its other parts, what was taken out of
+    it and what was put in: a result whose call is among those is named
     after it."""
-    other = OtherPart(calls_issued(gone))
+    other = OtherPart(calls_issued(others))
     walk = Walk(project_dir, options, _steps_used(entries), other)
-    events = [event for entry in entries for event in walk.take(entry)]
+    events = [walk.take(entry) for entry in entries]
     walk.end()
     return events
 

@@ -174,7 +174,16 @@ def events(
     """The events of a transcript that is all there, a call on a file of
     those secrets flagged, none without any."""
     options = WalkOptions(verbose, secrets=secrets, budget=trace_budget())
-    return transcript.left_events(entries, [], PROJECT, options)
+    return left_events(entries, [], PROJECT, options)
+
+
+def left_events(
+    entries: list[dict], others: list[dict], project_dir: str, options: WalkOptions
+) -> list[Event]:
+    """The events of the entries of a transcript one after the other, see
+    entry_events."""
+    walked = transcript.entry_events(entries, others, project_dir, options)
+    return [event for events in walked for event in events]
 
 
 def overview(entries: list[dict], planted: int = 0) -> dict[str, str]:

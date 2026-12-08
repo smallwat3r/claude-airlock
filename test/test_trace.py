@@ -1725,7 +1725,7 @@ class TakenOutTest(LauncherTest):
         taken out of it."""
         options = WalkOptions(budget=trace_budget())
         return (
-            transcript.left_events(left, gone, "/p", options),
+            transcribed.left_events(left, gone, "/p", options),
             session_trace.removed_events(gone, left, "/p", options),
         )
 
@@ -2619,7 +2619,7 @@ class BudgetTest(LauncherTest):
         edits = [self.edit(f"e{number}", number) for number in range(4)]
         budget = Budget(300, most_steps=12)
         options = WalkOptions(budget=budget)
-        shown = transcript.left_events(edits, [], "/p", options)
+        shown = transcribed.left_events(edits, [], "/p", options)
         past = calls.NOT_COMPARED_PAST.format("past its limit of 12 steps")
         # Five steps each: two are compared, those after are not, and say
         # so ahead of what is shown of them
