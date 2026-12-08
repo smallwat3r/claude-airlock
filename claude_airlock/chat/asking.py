@@ -780,7 +780,8 @@ class Asker:
         outside the project, which the launcher says: the call is above
         it (see _reviewed), its first line and what always allows, in
         full, on the rows written with the question. One too long to be
-        read is refused unasked."""
+        read is refused unasked. Its answer is a line typed once it came,
+        see ask: a y typed before would allow what was never read."""
         allowed = {"behavior": "allow", "updatedInput": tool_input}
         if tool in self._allowed:
             # Given back unasked as claude gave it, no larger than one that
@@ -802,7 +803,7 @@ class Asker:
         if tool in FILE_TOOLS and path is not None:
             flag = outside_flag(path, self._project_dir, None)
         prompt = CALL_PROMPT.format(name=asked_name(tool), flag=flag)
-        typed = self.ask(prompt, about=[*called, *always])
+        typed = self.ask(prompt, typed_since=True, about=[*called, *always])
         answer = typed.strip().lower() if typed is not None else ""
         if answer in ALWAYS and rule:
             return {**allowed, "updatedPermissions": [rule[1]]}

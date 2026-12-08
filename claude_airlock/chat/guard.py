@@ -473,8 +473,10 @@ class Brake:
 
     def _said_yes(self, question: str) -> bool | None:
         """Put a question of a turn that was stopped, where it is not
-        missed. Whether it was answered with a yes, none for no answer."""
-        typed = self._parts.asker.ask(question, ASKED_STYLE)
+        missed, answered by a line typed once it came (see Asker.ask): a
+        y that was not keeps the conversation, or clears it. Whether it
+        was answered with a yes, none for no answer."""
+        typed = self._parts.asker.ask(question, ASKED_STYLE, typed_since=True)
         return said_yes(typed)
 
     def _start_anew(self) -> None:

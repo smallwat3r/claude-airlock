@@ -345,6 +345,11 @@ A line answers a question only once you could read it:
   whether you typed it for the question.
 - What you typed while a command of yours ran is discarded when the
   question appears.
+- Where what you type is not seen until you enter it, such as an Emacs
+  shell buffer, you press Enter first (`press Enter for the question:`)
+  for a question whose answer allows something: a tool, a host, and the
+  questions of a stopped turn. Nothing tells a line typed before such a
+  question from one typed for it.
 - A question claude withdraws goes without an answer, and a line says
   so.
 
@@ -366,9 +371,7 @@ ends, another port is asked about apart. `/hosts` lists them, and
 `/hosts forget example.org:443` takes one back: the next request for it
 is asked about, what a request it let through opened stays open. Ctrl-C
 refuses the waiting request, and the next one asks again. A `!COMMAND` of yours is asked
-about as claude's are, while it runs. Where what you type is not seen
-until you enter it, such as an Emacs shell buffer, you press Enter first
-(`press Enter for the question:`). Where lines are not typed, from a
+about as claude's are, while it runs. Where lines are not typed, from a
 file or a pipe, the host is refused.
 
 ## Stopping a turn for what it read

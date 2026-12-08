@@ -268,13 +268,14 @@ class TerminalTest(LineModeTest):
         said = self.at_a_terminal(
             ("> ", "slow\n"),
             ("# ready", "run it\n"),
+            (asking.ENTER_FIRST, Paused("\n")),
             ("[y/a/N]", "\x04"),
             term="dumb",
         )
         # The reply as it is made, no prompt among its lines
         assert "claude   reply\n| one\n| two\n| three\n" in said
-        # One when the turn is over, under the status, and the question
-        # under the rows of what it asks
+        # One when the turn is over, under the status, and the question,
+        # once Enter was pressed for it, under the rows of what it asks
         assert "waiting for your input\n[claude-proj] net:open\n> run it\n" in said
         assert said.count("> ") == 2, said
         assert "\n| $ make test\n" in said

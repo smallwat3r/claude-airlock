@@ -464,6 +464,8 @@ class AskingTest:
                 decision = self.asker([typed]).decide(self.request())
             assert decision["behavior"] == behaviour, typed
         assert self.asked == ["allow this call of bash? [y/a/N] "]
+        # By a line typed once the question came
+        assert self.typed_since == [True]
         # What is allowed is what was shown
         assert decision.get("updatedInput") == None
 

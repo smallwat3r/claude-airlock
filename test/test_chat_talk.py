@@ -471,7 +471,9 @@ class TalkTest(LauncherTest):
         asked: list[str] = []
         called: list[str] = []
 
-        def ask(prompt: str, about: Sequence[str] = ()) -> str | None:
+        def ask(
+            prompt: str, typed_since: bool = False, about: Sequence[str] = ()
+        ) -> str | None:
             asked.append(prompt)
             called.append(about[0])
             return "y"
