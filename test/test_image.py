@@ -135,8 +135,8 @@ class ImageTest(LauncherTest):
         pruned = self.launch("--prune", FAKE_IMAGES_FAIL="1")
         self.assert_refused(
             pruned,
-            "docker could not list the images, none was removed: Cannot connect"
-            " to the Docker daemon",
+            "docker could not list the images, none was removed: failed to"
+            " connect to the docker API",
         )
         assert not [call for call in pruned.calls if call[0] == "rmi"]
         self.launch("--rebuild")

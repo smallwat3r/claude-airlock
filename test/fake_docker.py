@@ -84,11 +84,11 @@ def put(said: str) -> None:
     sys.stdout.write(said + "\n")
 
 
-# What the docker CLI says of a daemon it cannot reach, on two lines
+# What the docker CLI (29) says of a daemon it cannot reach
 UNREACHABLE = (
-    "Error: something went wrong\n"
-    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock."
-    " Is the docker daemon running?"
+    "failed to connect to the docker API at unix:///var/run/docker.sock; check"
+    " if the path is correct and if the daemon is running: dial unix"
+    " /var/run/docker.sock: connect: no such file or directory"
 )
 
 

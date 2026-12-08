@@ -348,6 +348,23 @@ class DefaultSessionTest(LauncherTest):
         assert asked.why.startswith("Error response from daemon: [2Jno such image x")
         assert len(asked.why) == docker.MOST_WHY
         assert docker.docker_refused("rmi", "x") == asked.why
+        # Not the usage it adds, after why, nor where to read more of it
+        failing.write_text(
+            "#!/bin/sh\necho 'unknown flag: --bogus' >&2\necho >&2\n"
+            "echo 'Usage:  docker network create [OPTIONS] NETWORK' >&2\n"
+            "echo >&2\necho 'Create a network' >&2\n"
+            "echo \"Run 'docker network create --help' for more information\" >&2\n"
+            "exit 125\n"
+        )
+        assert docker.docker_refused("network", "create") == "unknown flag: --bogus"
+        failing.write_text(
+            "#!/bin/sh\necho \"Unable to find image 'x:latest' locally\" >&2\n"
+            "echo 'docker: Error response from daemon: pull access denied' >&2\n"
+            "echo \"See 'docker run --help'.\" >&2\nexit 125\n"
+        )
+        assert docker.docker_refused("run", "x") == (
+            "docker: Error response from daemon: pull access denied"
+        )
         # Of one that says nothing, its status
         failing.write_text("#!/bin/sh\nexit 3\n")
         assert docker.docker_refused("rmi", "x") == (
@@ -365,6 +382,8 @@ class DefaultSessionTest(LauncherTest):
             assert not docker.docker_ok("container", "inspect", "claude-proj")
             assert docker.docker_output("ps") == ""
             assert docker.docker_bytes("exec", "x", "cat", "y") is None
+            # Nor is it said to have ended, which it did not
+            assert docker.docker_asked("ps").why == "docker did not end in its time"
         assert time.monotonic() - started < 10
         said = capsys.readouterr().err
         assert "docker container inspect did not end within 0 seconds" in said

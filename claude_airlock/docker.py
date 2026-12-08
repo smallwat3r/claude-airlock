@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import errno
+import itertools
 import os
 import re
 import subprocess
@@ -38,8 +39,13 @@ SLOW_COMMANDS = frozenset(("run", "pull", "rmi"))
 # with, as timeout(1) has it
 TIMED_OUT = 124
 # No more of what docker said of why a command failed is passed on than
-# this many characters of its last line, see refusal
+# this many characters of its last line, see _refusal
 MOST_WHY = 300
+# What docker ends its word of why a command failed with that says no
+# more of it: the command's usage, from its first line on, and where to
+# read more of it
+USAGE = "Usage:"
+USAGE_HINT = re.compile(r"(See|Run) 'docker [^']*--help'")
 # For a command given the time of its kind, see patience
 ITS_KIND = -1.0
 # The seconds a thread gives the commands of their kind it runs while it
@@ -432,22 +438,30 @@ def docker_ok(*args: str) -> bool:
     return docker(*args, stdout=quiet, stderr=quiet).returncode == 0
 
 
-def refusal(ran: subprocess.CompletedProcess) -> str:
+def _refusal(ran: subprocess.CompletedProcess) -> str:
     """Why a docker command that failed did, in docker's words, of one run
     with its error output piped: the last line of that output with
-    something on it, on one line and no longer than MOST_WHY. Its status
-    where it said nothing, as of one that did not end in its time."""
-    said = [line for line in (ran.stderr or "").splitlines() if line.strip()]
-    if not said:
-        return f"docker said nothing, it ended with status {ran.returncode}"
-    return flat(said[-1].strip())[:MOST_WHY]
+    something on it, but for the usage it adds (see USAGE), on one line
+    and no longer than MOST_WHY. Where it said nothing, that it did not
+    end in its time, or the status it ended with."""
+    lines = itertools.takewhile(
+        lambda line: not line.startswith(USAGE), (ran.stderr or "").splitlines()
+    )
+    said = [
+        line for line in map(str.strip, lines) if line and not USAGE_HINT.match(line)
+    ]
+    if said:
+        return flat(said[-1])[:MOST_WHY]
+    if ran.returncode == TIMED_OUT:
+        return "docker did not end in its time"
+    return f"docker said nothing, it ended with status {ran.returncode}"
 
 
 def docker_refused(*args: str) -> str | None:
     """Run a docker command, its output dropped: none once it succeeds,
-    why it failed when it does, see refusal."""
+    why it failed when it does, see _refusal."""
     ran = docker(*args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    return None if ran.returncode == 0 else refusal(ran)
+    return None if ran.returncode == 0 else _refusal(ran)
 
 
 def docker_output(*args: str) -> str:
@@ -458,7 +472,7 @@ def docker_output(*args: str) -> str:
 @dataclass(frozen=True)
 class Answer:
     """What a docker command answered, None when it failed, and then why,
-    see refusal."""
+    see _refusal."""
 
     said: str | None
     why: str = ""
@@ -467,7 +481,7 @@ class Answer:
 def docker_asked(*args: str) -> Answer:
     """Stdout of a docker command, or why it failed, see Answer."""
     ran = docker(*args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    return Answer(ran.stdout) if ran.returncode == 0 else Answer(None, refusal(ran))
+    return Answer(ran.stdout) if ran.returncode == 0 else Answer(None, _refusal(ran))
 
 
 def docker_answer(*args: str) -> str | None:
