@@ -919,7 +919,13 @@ class Console:
     def _buffer(self) -> str:
         """What is typed of the line being read, as it is on the screen:
         what it was begun with, see _prompt_set, and what readline has of
-        it, see Library.shown_buffer."""
+        it, see Library.shown_buffer.
+
+        Read on the threads that write, while the reading thread can be
+        in readline, which runs without the GIL: a key typed as the
+        buffer is read changes it in C under the read. Never seen, and
+        no way around it short of redrawing from the reading thread,
+        which Python's readline gives no hook for."""
         return self._begun + self._library.shown_buffer(readline.get_line_buffer())
 
     def _erased(self, prompt: str, typed: str) -> str:
