@@ -77,11 +77,11 @@ SLOWED = (
     " less then may be missing"
 )
 SLOWED_FROM = 1.0
-# What is said of a record of processes whose watcher ended or hung
-# before its session did, with when it was last heard, see
-# ProcessRecord.silent_from
+# What is said of a record of processes whose watcher, or the launcher
+# that wrote it, ended or hung before its session did, with which and
+# when it was last heard, see ProcessRecord.silent_from
 SILENT = (
-    "the record of its processes is INCOMPLETE, its watcher said nothing"
+    "the record of its processes is INCOMPLETE, its {} said nothing"
     " after {:%H:%M:%S}: what ran later is missing"
 )
 # What is said of a capture whose first part stopped at its packet limit
@@ -167,7 +167,9 @@ def silence(record: ProcessRecord, until: float, end_said: bool) -> str | None:
     ended = record.ended_early
     if end_said and ended is not None and silent >= ended - LOOKED_WITHIN:
         return None
-    return SILENT.format(datetime.fromtimestamp(silent))
+    # One written from outside the session is its launcher's
+    who = "launcher" if record.outside else "watcher"
+    return SILENT.format(who, datetime.fromtimestamp(silent))
 
 
 def verdict(denied: bool) -> str:

@@ -49,6 +49,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -60,6 +61,7 @@ from ...notice import warn
 from ...paths import is_strictly_under
 from ...settings import Host
 from ..procwatch import (
+    HEARTBEAT_EVERY,
     LIMITS_EVERY,
     CgroupHealth,
     LineFile,
@@ -227,6 +229,8 @@ class HealthRecord:
         record._file = made
         about = {"session": session, "project": record.project, "start": start}
         fields = {**about, **record.launcher.as_fields()}
+        # Said as often as the watcher says it, see beat
+        fields["beat"] = HEARTBEAT_EVERY
         record.note(note=Note.STARTED, outside=runtime, **fields)
         return record
 
@@ -272,13 +276,23 @@ class HealthRecord:
                 return
             self._unwritten.write(self._file, self._room, fitted)
 
+    def beat(self, stop: threading.Event) -> None:
+        """Note that the launcher is still there every HEARTBEAT_EVERY
+        seconds, as the watcher does, until stop is set: a record that is
+        written to no more, for a disk full to the end or a launcher that
+        hung, is told from one of a session that did nothing then."""
+        while not stop.wait(HEARTBEAT_EVERY):
+            self.note(note=Note.ALIVE)
+
     def keep(self, host: Host, end: float) -> None:
         """Finish the record: remove the .part suffix, add the session
         to the list --trace reads, and delete the oldest records beyond
         the number kept. Does nothing when another launcher has already
         finished this record. What comes later is not written: a thread
         still reading what gVisor told, which may be behind, would add it
-        to a record that is over."""
+        to a record that is over. How many lines could not be written is
+        written first, see _said_unwritten."""
+        self._said_unwritten()
         self._close()
         kept = self.path.with_name(self.path.name.removesuffix(PART))
         try:
@@ -301,6 +315,26 @@ class HealthRecord:
         self._close()
         with suppress(OSError):
             os.unlink(self.path)
+
+    def _said_unwritten(self) -> None:
+        """Write how many lines could not be written, which no line comes
+        after the last to bring (see Unwritten.end), and say when that
+        cannot be written either: a disk still full as the session is
+        over, a session can keep it so. The record of a launcher that was
+        killed knows of none."""
+        with self._writing:
+            if self._file is None:
+                return
+            left = self._unwritten.end(self._file, self._room)
+        if left:
+            lines, since, until = left
+            warn(
+                "the record of this session could NOT BE WRITTEN from"
+                f" {datetime.fromtimestamp(since):%H:%M:%S} to"
+                f" {datetime.fromtimestamp(until):%H:%M:%S} ({lines} of its"
+                " lines), nor can it say so: what ran then is missing, a full"
+                " disk or the like"
+            )
 
     def _close(self) -> None:
         """Close the file, no line is written after that."""
@@ -489,8 +523,24 @@ def watch(
     watched.record, watched.measured = record, bool(cgroup)
     if monitor:
         monitor.attach(record, found[1])
-    if not cgroup:
-        return
+    with in_background(record.beat):
+        if cgroup:
+            _measured(cgroup, record, monitor, found[1], stop)
+        else:
+            # What the monitor is told alone, until the session is over
+            stop.wait()
+
+
+def _measured(
+    cgroup: str,
+    record: HealthRecord,
+    monitor: SessionMonitor | None,
+    container: str,
+    stop: threading.Event,
+) -> None:
+    """Record the memory and CPU use of the session in a container from
+    its cgroup, with the processes that used the most CPU as the reader
+    inside it says where a monitor names them, see _measure."""
     # From none on: the cgroup is the container's own, made with it, and
     # a kill before the first look or wait is of this session too
     ended = OutOfMemory(record.note, since=0)
@@ -499,7 +549,7 @@ def watch(
         return
     # The busiest, named by what the monitor is told: without one there
     # is nothing to name them by, and no reader
-    with cpu_read(found[1], stop) as reader:
+    with cpu_read(container, stop) as reader:
         health = ReadHealth(record.note, reader, monitor.name_of, ended)
         _measure(cgroup, health, record, stop)
 

@@ -1126,6 +1126,11 @@ told`). What differs:
   with what was recorded of it. So is one whose record could not be made
   (a full disk), with why, and one whose last points were still being
   read 2 seconds after it ended (`MISSING`), which the record lacks.
+- The record is the launcher's, and says what the sidecar's does of
+  itself: `INCOMPLETE, its launcher said nothing after` once it was
+  silent for longer than it ever is, and the lines it could `NOT BE
+  WRITTEN`, as soon as one can be. Of a disk still full as the session
+  is over that is said then, the record cannot say it.
 
 ## How the sandbox was started
 

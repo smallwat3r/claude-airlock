@@ -27,7 +27,7 @@ from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
 from .proc import NAME_LENGTH, Descriptors, ProcessRead, Root, kept_path, process
-from .record import LineFile, Made, Note, Room, Unwritten, stamped
+from .record import HEARTBEAT_EVERY, LineFile, Made, Note, Room, Unwritten, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
 
@@ -50,8 +50,6 @@ YOUNG = 2.0
 SETTLED_EVERY = 0.5
 # How often the holder of a socket is looked for before it is given up on
 MOST_TRIES = 3
-# Seconds between two notes that the watcher is still there
-HEARTBEAT_EVERY = 30.0
 # A look touches the record, once in so many seconds at most: the time of
 # its file then says when the watcher last looked, which a line every
 # HEARTBEAT_EVERY cannot. Docker cp keeps that time, to the second, for the

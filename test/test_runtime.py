@@ -18,6 +18,7 @@ import time
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 import conftest
@@ -28,8 +29,8 @@ from harness import LauncherTest, group_telling, in_a_session_of_its_own, prompt
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
-from claude_airlock.recording.procwatch import cgroup
-from claude_airlock.report import tails
+from claude_airlock.recording.procwatch import HEARTBEAT_EVERY, LineFile, Note, cgroup
+from claude_airlock.report import shown, tails
 from claude_airlock.sandbox import limits, runtime
 
 CONTAINER = "0a1b2c3d4e5f"
@@ -45,6 +46,9 @@ class FullDisk:
 
     def flush(self) -> None:
         """Nothing is held to be written."""
+
+    def close(self) -> None:
+        """Nothing is open."""
 
 
 class RuntimeTest:
@@ -945,6 +949,64 @@ class HostHealthTest(LauncherTest):
         (gap,) = read.unwritten
         assert gap.lines == 2
         assert [process.pid for process in read.processes] == [70]
+
+    def kept_with_a_full_disk(self, room_at_the_end: bool) -> processes.ProcessRecord:
+        """The record of a session whose disk was full from a moment on,
+        that has room again as the record is kept or not, as it reads."""
+        record = self.watched(looks=1)
+        kept = record._file
+        assert kept is not None
+        record._file = cast(LineFile, FullDisk())
+        record.note_at(
+            record.start + 2, False, {"pid": 60, "ppid": 2, "exe": "/c", "argv": ["c"]}
+        )
+        if room_at_the_end:
+            record._file = kept
+        else:
+            kept.close()
+        record.keep(self.host, record.start + 9)
+        (noted,) = self.sessions_noted()
+        path = Path(self.host.state.process_records_dir, noted["processes"])
+        return processes.read_record(path)
+
+    def test_lines_unwritten_to_the_end_are_said_as_the_record_is_kept(self, capsys):
+        # No line comes after the last to say them: the disk has room again
+        # once the session's container is gone, as it is kept
+        read = self.kept_with_a_full_disk(room_at_the_end=True)
+        (gap,) = read.unwritten
+        assert gap.lines == 1
+        assert read.noted_processes(read.watched_from or 0.0, gap.until) is None
+        assert "NOT BE WRITTEN" not in capsys.readouterr().err
+
+    def test_lines_that_still_cannot_be_written_are_said_to_the_user(self, capsys):
+        # A session can keep the disk full until it is over: the record
+        # cannot say what it is missing, the launcher says it then
+        self.kept_with_a_full_disk(room_at_the_end=False)
+        said = capsys.readouterr().err
+        assert "the record of this session could NOT BE WRITTEN from" in said
+        assert "(1 of its lines), nor can it say so" in said
+
+    def test_the_launcher_says_it_is_still_there_as_the_watcher_does(self):
+        record = self.watched(looks=1)
+        stop = threading.Event()
+        beats = iter([False, False, True])
+        with mock.patch.object(stop, "wait", lambda seconds: next(beats)):
+            record.beat(stop)
+        record.keep(self.host, record.start + 9)
+        (noted,) = self.sessions_noted()
+        path = Path(self.host.state.process_records_dir, noted["processes"])
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        assert sum(line.get("note") == Note.ALIVE for line in lines) == 2
+        read = processes.read_record(path)
+        assert read.beat == HEARTBEAT_EVERY
+        # Heard of to the last, and not past a silence longer than it keeps
+        assert read.silent_from(read.heard + HEARTBEAT_EVERY) is None
+        later = read.heard + 3 * HEARTBEAT_EVERY
+        assert read.silent_from(later) == read.heard
+        assert read.noted_processes(read.heard, later) is None
+        said = shown.silence(read, later, end_said=False)
+        assert said is not None
+        assert "INCOMPLETE, its launcher said nothing after" in said
 
     def test_readings_after_a_time_are_read_from_a_growing_record(self):
         record = self.watched(looks=2)

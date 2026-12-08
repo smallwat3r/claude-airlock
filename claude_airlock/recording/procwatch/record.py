@@ -8,6 +8,7 @@ import enum
 import json
 import os
 import time
+from contextlib import suppress
 from typing import Protocol
 
 # The record stops at this size, which bounds what a session can make the
@@ -23,6 +24,11 @@ RESERVED = 4 * 1024 * 1024
 LAST_WORD = 256
 
 
+# Seconds between two notes that the writer of a record is still there,
+# see Note.ALIVE
+HEARTBEAT_EVERY = 30.0
+
+
 class Note(enum.StrEnum):
     """The notes a record can hold about itself, as the value of "note"
     in a line."""
@@ -33,9 +39,10 @@ class Note(enum.StrEnum):
     FULL = "full"
     # The watcher could not see which process holds a socket
     UNREADABLE = "unreadable"
-    # The watcher is still there: said every HEARTBEAT_EVERY seconds, so
-    # that a record that stops being written to for want of a watcher
-    # (killed, crashed) is told from a session with nothing to note
+    # The watcher, or the launcher of a record of its own, is still there:
+    # said every HEARTBEAT_EVERY seconds, so that a record that stops being
+    # written to for want of one (killed, crashed, a disk full to the end)
+    # is told from a session with nothing to note
     ALIVE = "alive"
     # Said aloud alone, as the last of what is said there of connections
     # and their processes, see MOST_ALOUD of watcher.py: the record has
@@ -142,15 +149,7 @@ class Unwritten:
         and the launcher's of a session from outside alike, see
         host_health.py."""
         try:
-            if self._gap:
-                lines, since, until = self._gap
-                gap = stamped(
-                    note=Note.UNWRITTEN, lines=lines, since=since, until=until
-                )
-                out.write(gap)
-                out.flush()
-                room.took(gap)
-                self._gap = None
+            self._say(out, room)
             out.write(line)
             out.flush()
         except OSError:
@@ -159,6 +158,26 @@ class Unwritten:
             self._gap = (lines + 1, since, now)
             return
         room.took(line)
+
+    def end(self, out: Lines, room: Room) -> tuple[int, float, float] | None:
+        """Say how many lines could not be written, as the last line of a
+        record that is over: no line comes after it to bring that. What
+        still cannot be said, how many and between which times, none when
+        all is."""
+        with suppress(OSError):
+            self._say(out, room)
+        return self._gap
+
+    def _say(self, out: Lines, room: Room) -> None:
+        """Write how many lines could not be written, when some could not,
+        see write. Raises OSError when it cannot be written either."""
+        if self._gap:
+            lines, since, until = self._gap
+            gap = stamped(note=Note.UNWRITTEN, lines=lines, since=since, until=until)
+            out.write(gap)
+            out.flush()
+            room.took(gap)
+            self._gap = None
 
 
 class Made(enum.Enum):

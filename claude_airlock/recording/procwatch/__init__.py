@@ -70,13 +70,23 @@ from .proc import (
     command_line,
     kept_path,
 )
-from .record import LineFile, Made, Note, Room, Unwritten, lined, stamped
+from .record import (
+    HEARTBEAT_EVERY,
+    LineFile,
+    Made,
+    Note,
+    Room,
+    Unwritten,
+    lined,
+    stamped,
+)
 from .rules import OpenedOnce, Secrets, Telling, normal
 from .tables import started_last
 
 __all__ = [
     "CUT",
     "HEALTH_EVERY",
+    "HEARTBEAT_EVERY",
     "LIMITS_EVERY",
     "MOST_ARGUMENT",
     "MOST_DESCRIPTORS",
