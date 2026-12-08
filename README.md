@@ -165,7 +165,7 @@ What a session gets:
 | `CLAUDE_AIRLOCK_RW_CONFIG` | `0` | `1` makes the protected parts of `~/.claude` (`settings.json`, `CLAUDE.md`, `hooks`...) writable |
 | `CLAUDE_AIRLOCK_SHARED_HISTORY` | `0` | `1` lets a session see Claude Code's history of every project, not only its own |
 | `CLAUDE_AIRLOCK_CACHE` | `1` | `~/.cache` persists per project. `0` makes it a tmpfs of at most 2g |
-| `ANTHROPIC_API_KEY`, `GH_TOKEN` | unset | Passed through when set. `GH_TOKEN` is how `gh` logs in |
+| `ANTHROPIC_API_KEY`, `GH_TOKEN` | unset | Passed through when set, and named among what is open when the session started (see [How the sandbox was started](docs/trace.md#how-the-sandbox-was-started)). `GH_TOKEN` is how `gh` logs in |
 
 The doors, all closed by default:
 

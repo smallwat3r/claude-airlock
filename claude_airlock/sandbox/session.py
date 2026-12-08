@@ -514,6 +514,20 @@ def _scratch_args(settings: Settings, host: Host) -> list[RunArg]:
     return args
 
 
+# What of the host's environment a session is passed when it is set:
+# the secrets, which a start names among what is open (see Start), and
+# the name of the Emacs buffer it runs in. GH_TOKEN is how gh
+# authenticates in here, its config directory is a tmpfs
+PASSED_SECRETS = ("ANTHROPIC_API_KEY", "GH_TOKEN")
+PASSED = (*PASSED_SECRETS, "CLAUDE_BUFFER_NAME")
+
+
+def passed_secrets(env: Mapping[str, str]) -> list[str]:
+    """The names of the secrets of the host's environment a session is
+    passed, see PASSED_SECRETS."""
+    return [name for name in PASSED_SECRETS if name in env]
+
+
 def session_args(action: Action, env: Mapping[str, str]) -> list[str]:
     """What depends on how this one session was started."""
     args = []
@@ -524,11 +538,7 @@ def session_args(action: Action, env: Mapping[str, str]) -> list[str]:
     # for a chat, which speaks to claude over pipes (see chat/).
     if action is not Action.LINE_MODE and sys.stdin.isatty() and sys.stdout.isatty():
         args.append("--tty")
-    # Passed through when set. GH_TOKEN is how gh authenticates in here, its
-    # config directory is a tmpfs.
-    for name in ("ANTHROPIC_API_KEY", "GH_TOKEN", "CLAUDE_BUFFER_NAME"):
-        if name in env:
-            args.append(env_arg(name))
+    args += [env_arg(name) for name in PASSED if name in env]
     return args
 
 

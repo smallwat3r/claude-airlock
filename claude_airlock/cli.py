@@ -107,6 +107,7 @@ from .sandbox.session import (
     mount_git_config,
     mount_own_statusline,
     noted_model_hosts,
+    passed_secrets,
     permission_args,
     remove_session_container,
     run_session,
@@ -610,6 +611,7 @@ def recorded_session(
             servers=image.language_servers if plan.runs_claude else (),
         ).with_case_folding(planned.folding)
         start = start.with_host_reached(reach is Reach.INTERNAL)
+        start = start.with_secrets_passed(passed_secrets(os.environ))
         start = start.with_model_hosts(planned.model_hosts)
         said = note_start(host, name, start)
         # Noted to be over once the recorders are done: what they note

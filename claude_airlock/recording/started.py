@@ -52,6 +52,9 @@ CASE_FOLDING = "case-folding"
 # What the host listens on, which a filtered session's network has on it
 # on a daemon that cannot keep it off, see Reach of networks.py
 HOST_REACHED = "host:reachable"
+# A variable of the host's environment that holds a secret, by its name
+# after this, see PASSED_SECRETS of session.py
+PASSED_ENV = "env:"
 SOCKET_SHOWN = {SocketAccess.LIMITED: DOCKER_PS, SocketAccess.FULL: DOCKER_FULL}
 # The lists of a note that are said when they hold anything, each with
 # what it is said as
@@ -182,6 +185,12 @@ class Start:
         if not reached:
             return self
         return dataclasses.replace(self, open=(*self.open, HOST_REACHED))
+
+    def with_secrets_passed(self, names: Iterable[str]) -> Start:
+        """This start, of a session passed the secrets of the host's
+        environment of those names, saying so among what is open."""
+        passed = tuple(PASSED_ENV + name for name in names)
+        return dataclasses.replace(self, open=(*self.open, *passed))
 
     def with_model_hosts(self, hosts: Iterable[str]) -> Start:
         """This start, of a session whose model's API is at those hosts

@@ -169,6 +169,18 @@ class OptionsTest(LauncherTest):
         [start] = [json.loads(note) for note in notes if '"started"' in note]
         assert started.HOST_REACHED in start["open"]
 
+    def test_the_secrets_of_the_host_a_session_is_passed_are_noted_open(self):
+        passed = {"GH_TOKEN": "x", "CLAUDE_BUFFER_NAME": "*claude*"}
+        result = self.launch(**passed)
+        assert result.status == 0, result.stderr
+        run = result.calls[session_index(result.calls)]
+        # By name, its value is not in the call
+        assert {"--env=GH_TOKEN", "--env=CLAUDE_BUFFER_NAME"} <= set(run)
+        assert "--env=ANTHROPIC_API_KEY" not in run
+        notes = Path(self.host.state.starts.path).read_text().splitlines()
+        [start] = [json.loads(note) for note in notes if '"started"' in note]
+        assert start["open"] == ["env:GH_TOKEN"]
+
     def test_a_network_without_the_host_is_never_made_with_it_instead(self):
         said = "Error response from daemon: invalid option"
         for version in ("28.1.1", ""):
