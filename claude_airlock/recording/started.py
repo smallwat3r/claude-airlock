@@ -2,7 +2,8 @@
 its image, its limits of memory, processes and CPUs, whether its network
 is filtered, what is recorded of it, what is open to it beyond the
 defaults, what is mounted next to the project, the plugins switched on
-for it and the language servers its image gives it.
+for it, the language servers its image gives it and where the user sends
+the conversation besides Anthropic's API.
 
 The launcher notes it as a session starts, and notes when the session is
 over, in a record of its own (see notes.py). A chat says it first,
@@ -27,6 +28,7 @@ from ..sandbox.runtime import Runtime
 from ..settings import NO_MEMORY_LIMIT, NO_PROCESS_LIMIT, Host, Settings, SocketAccess
 from ..state import stamped
 from .notes import LEFT_OUT, Notes
+from .records import TracedSession
 
 # Of the transcripts a note of an end names, as many as are read, see
 # note_end
@@ -58,6 +60,7 @@ SAID_WHEN_ANY = (
     ("mounted", "dirs"),
     ("plugins", "plugins"),
     ("language servers", "servers"),
+    ("model's API", "model_hosts"),
 )
 
 
@@ -89,6 +92,10 @@ class Start:
     # The language servers of the image, given to claude as a plugin of
     # the launcher's own that no settings switch on, see image.py
     servers: tuple[str, ...] = ()
+    # The hosts of the base URLs the user gave Claude Code, where the
+    # model's API is besides Anthropic's (see ModelPlaces of model_api.py).
+    # As they were before docker run, a session can write them later
+    model_hosts: tuple[str, ...] = ()
 
     @classmethod
     def of(
@@ -175,6 +182,11 @@ class Start:
         if not reached:
             return self
         return dataclasses.replace(self, open=(*self.open, HOST_REACHED))
+
+    def with_model_hosts(self, hosts: Iterable[str]) -> Start:
+        """This start, of a session whose model's API is at those hosts
+        besides Anthropic's, see model_hosts."""
+        return dataclasses.replace(self, model_hosts=tuple(hosts))
 
     def fields(self) -> dict[str, object]:
         """The start as the values of its event."""
@@ -473,30 +485,54 @@ def start_events(
 @dataclass(frozen=True)
 class Stay:
     """A session of the record of starts: the container it ran in, what
-    was recorded of it, when it started, and when it was over, none for
-    one that is not noted to be (see _stays)."""
+    was recorded of it, when it started, when it was over, none for one
+    that is not noted to be (see _stays), and where its model's API was
+    besides Anthropic's (see Start.model_hosts)."""
 
     container: str
     recorded: tuple[str, ...]
     start: float
     over: float | None
+    model_hosts: tuple[str, ...] = ()
+
+    def holds(self, session: TracedSession) -> bool:
+        """Whether a session of the record of what was recorded is this
+        one: of its container, and there at some point of its stay. Its
+        line can begin before it, a capture is started first."""
+        until = math.inf if self.over is None else self.over
+        return (
+            session.name == self.container
+            and session.start <= until
+            and (session.end is None or session.end >= self.start)
+        )
 
 
 def stays_between(host: Host, start: float, end: float) -> list[Stay]:
     """This project's sessions that ran at some point between two times,
     as the record of starts has them, in the order they began: for a
     trace to tell a session whose record is not written yet, or no longer
-    kept, from one that was not recorded. From start as a note is
-    stamped, see running_between."""
+    kept, from one that was not recorded, and where the model's API of
+    each was. From start as a note is stamped, see running_between."""
     notes = start_record(host).read(host.project_dir, 0.0, end)
     since = stamped(start)
-    return [
-        Stay(
-            _text(note, "session"),
-            Start.from_note(note).recorded,
-            float(note["t"]),
-            over,
-        )
-        for note, over in _stays(notes)
-        if float(note["t"]) >= since or over is None or over >= since
+    found = []
+    for note, over in _stays(notes):
+        if float(note["t"]) >= since or over is None or over >= since:
+            said = Start.from_note(note)
+            container = _text(note, "session")
+            found.append(
+                Stay(container, said.recorded, float(note["t"]), over, said.model_hosts)
+            )
+    return found
+
+
+def running_stay(host: Host, container: str) -> Stay | None:
+    """The session of a container that runs, as the record of starts has
+    it: the latest of that container not noted to be over. None for one
+    whose start is not noted yet, a capture is started before it is."""
+    running = [
+        stay
+        for stay in stays_between(host, time.time(), math.inf)
+        if stay.container == container and stay.over is None
     ]
+    return running[-1] if running else None

@@ -44,6 +44,7 @@ from __future__ import annotations
 import functools
 import math
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from ...events import Event, Kind, Who, Wrong, flat
@@ -477,11 +478,15 @@ def on_the_wire(
     placed in it, said to be that, see Wire.said_past. With what that
     comes to as summary rows, none when no capture took what a session
     sends."""
-    places = ModelPlaces.of(recorded.host)
     captured = [
         (
             found.session,
-            Sent(found.capture, bool(found.session.ip), found.links, places),
+            Sent(
+                found.capture,
+                bool(found.session.ip),
+                found.links,
+                recorded.places(found.session),
+            ),
         )
         for found in recorded.captured
         if found.capture
@@ -549,7 +554,9 @@ def on_the_wire(
         name_container(found, session.name, recorded.several)
         others += found
     rows = _summary(requests, others, to_model, past)
-    return rows + _model_rows(requests, others, to_model, looked_up, places), others
+    # Of the base URLs each session's Claude Code was given
+    hosts = {host for _, seen in captured for host in seen.places.hosts}
+    return rows + _model_rows(requests, others, to_model, looked_up, hosts), others
 
 
 def _model_rows(
@@ -557,7 +564,7 @@ def _model_rows(
     others: list[Event],
     to_model: list[Upload],
     looked_up: Counter[tuple[str, str]],
-    places: ModelPlaces,
+    hosts: Collection[str],
 ) -> list[tuple[str, str]]:
     """The row that says where the model's API was reached outside the
     addresses Anthropic publishes, by a lookup alone (see Sent.by_lookup),
@@ -581,8 +588,8 @@ def _model_rows(
     sent = any(event.fields.get("upload") for event in others)
     if to_model or not (requests or sent):
         return []
-    hosts = ", ".join(sorted(map(flat, places.hosts)))
-    given = f" or {hosts}, of the base URL Claude Code was given" if hosts else ""
+    shown = ", ".join(sorted(map(flat, hosts)))
+    given = f" or {shown}, of the base URL Claude Code was given" if hosts else ""
     said = (
         "reached at NO ADDRESS KNOWN to be its: none Anthropic publishes, nor"
         f" one a lookup gave a name under {MODEL_DOMAIN}{given}. What went to"

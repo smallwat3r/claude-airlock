@@ -526,12 +526,14 @@ class CaptureTail:
     def seen(self) -> Sent:
         """What it saw the session send, told apart, see wire.py: once
         for all that is placed in it and shown of it until it takes in
-        more, or its session is found to be behind the egress filter."""
+        more, its session is found to be behind the egress filter, or
+        where its model's API is is found."""
         seen = self._seen
         if (
             seen is None
             or seen.capture is not self.capture
             or seen.filtered != self.filtered
+            or seen.places is not self.places
         ):
             seen = self._seen = Sent(
                 self.capture, self.filtered, self.links, self.places

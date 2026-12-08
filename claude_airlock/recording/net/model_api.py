@@ -1,8 +1,9 @@
 """Where Claude Code sends the conversation, again with every step: the
 addresses Anthropic publishes for its API, and wherever else the user
-sends it, a gateway or another provider's endpoint, by the base URLs its
-settings give Claude Code. Told by address where it can be, a name is
-the session's to choose. Asked by what says a lot was sent somewhere
+sends it, a gateway or another provider's endpoint, by the base URLs
+their settings give Claude Code, as the start of the session noted them
+(see started.py). Told by address where it can be, a name is the
+session's to choose. Asked by what says a lot was sent somewhere
 (see report/digest.py), which leaves the model's API out, and by the
 capture, which takes what a session sends there to tell its requests
 apart (see uploads.py), and by the trace, which places them in it (see
@@ -81,11 +82,12 @@ def base_hosts(environment: object) -> frozenset[str]:
 def user_base_hosts(host: Host) -> frozenset[str]:
     """The hosts of the base URLs the user gave Claude Code, in the
     environment of their own settings, ~/.claude/settings.json of the
-    host, which a session has read-only (see home.py of sandbox), as they
-    are now. The launcher passes Claude Code none of its own. Not those
-    of settings a session writes, the project's or the config the
-    sandboxed sessions share: a session would name its own server there
-    as the model's, and what it sent there pass for the conversation."""
+    host, as they are now. The launcher passes Claude Code none of its
+    own. Not those of settings a session writes, the project's or the
+    config the sandboxed sessions share: a session would name its own
+    server there as the model's, and what it sent there pass for the
+    conversation. Nor are these taken where a session can write them, or
+    could at an earlier launch, see noted_model_hosts of session.py."""
     settings = settings_object(os.path.join(host.claude_dir, "settings.json"))
     return base_hosts(settings.get("env"))
 
@@ -102,20 +104,17 @@ class Named:
 @dataclass(frozen=True)
 class ModelPlaces:
     """Where the model's API of a session is besides Anthropic's published
-    addresses: the hosts of the base URLs the user gave Claude Code (see
-    user_base_hosts), and the addresses lookups gave those and the names
-    under MODEL_DOMAIN, each from when one first did (see looked_up). A
-    lookup is the session's to make, of whatever resolver it reaches,
-    and what an address only a lookup names gets is said to have gone
-    there, where it would otherwise be told as the model's API without a
-    word: a session could have its own server named as api.anthropic.com
-    to have what it sends there pass for the conversation."""
+    addresses: the hosts of the base URLs the user gave Claude Code, as
+    its start noted them (see Start.model_hosts), and the addresses
+    lookups gave those and the names under MODEL_DOMAIN, each from when
+    one first did (see looked_up). A lookup is the session's to make, of
+    whatever resolver it reaches, and what an address only a lookup names
+    gets is said to have gone there, where it would otherwise be told as
+    the model's API without a word: a session could have its own server
+    named as api.anthropic.com to have what it sends there pass for the
+    conversation."""
 
     hosts: frozenset[str] = field(default_factory=frozenset)
-
-    @classmethod
-    def of(cls, host: Host) -> ModelPlaces:
-        return cls(user_base_hosts(host))
 
     def host(self, name: str) -> bool:
         """Whether a name is one of the model's API, see is_model_host."""

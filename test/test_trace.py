@@ -2047,41 +2047,90 @@ class NetworkTraceTest(LauncherTest):
             )
         assert "CONNECT up.test:443 allowed 3 MB out, 1 kB in 0.2s" in self.trace()
 
-    def test_a_filtered_session_that_sent_a_lot_is_said_to_when_it_ends(self):
+    def sent_through_filter(
+        self, sent: list[tuple[str, int]], base_url: str = "", **env: str
+    ) -> subprocess.CompletedProcess:
+        """A filtered session that sent so much to each host and port
+        through the egress filter, and names this base URL in the user's
+        settings as it runs when one is given, with the fake's
+        environment."""
         mine = "172.20.0.7"
-        sent = "CONNECT {} - HIER_DIRECT/203.0.113.9 - {}"
         requests = self.work / "requests"
         requests.write_text(
             "".join(
-                f"100 {mine} TCP_TUNNEL/200 900 {line}\n"
-                for line in (
-                    sent.format("up.test:443", 9_000_000),
-                    sent.format("up.test:443", 8_000_000),
-                    sent.format("small.test:443", 2_000_000),
-                    sent.format("api.anthropic.com:443", 90_000_000),
-                )
+                f"100 {mine} TCP_TUNNEL/200 900 CONNECT {to}"
+                f" - HIER_DIRECT/203.0.113.9 - {size}\n"
+                for to, size in sent
             )
         )
         # Logged by the session itself, at the time it runs: however long
         # the launcher took to start it, on a machine that is busy
         logs = (
-            "import sys, time\n"
+            "import json, sys, time\n"
             "lines = open(sys.argv[1]).read().splitlines()\n"
             "open(sys.argv[2], 'w').writelines(\n"
             "    f'{time.time():.3f} {line}\\n' for line in lines)\n"
+            "if sys.argv[4:]:\n"
+            "    env = {'ANTHROPIC_BASE_URL': sys.argv[4]}\n"
+            "    open(sys.argv[3], 'w').write(json.dumps({'env': env}))\n"
             "time.sleep(0.5)\n"
         )
         script = self.work / "logs.py"
         script.write_text(logs)
-        ended = self.launch(
-            session=f"{sys.executable} {script} {requests} {self.access_log}",
+        settings = Path(self.host.claude_dir, "settings.json")
+        return self.launch(
+            session=f"{sys.executable} {script} {requests} {self.access_log}"
+            f" {settings} {base_url}",
             CLAUDE_AIRLOCK_NET_FILTER="1",
             FAKE_IP=mine,
             FAKE_ACCESS_LOG=str(self.access_log),
+            **env,
+        )
+
+    def test_a_filtered_session_that_sent_a_lot_is_said_to_when_it_ends(self):
+        ended = self.sent_through_filter(
+            [
+                ("up.test:443", 9_000_000),
+                ("up.test:443", 8_000_000),
+                ("small.test:443", 2_000_000),
+                ("api.anthropic.com:443", 90_000_000),
+            ]
         )
         assert "sent 17 MB to up.test:443 through the egress filter" in ended.stderr
         assert "small.test" not in ended.stderr
         assert "anthropic" not in ended.stderr
+
+    def last_start(self) -> dict:
+        """The note of the start of the latest session."""
+        record = started.start_record(self.host)
+        notes = record.read(str(self.project), 0, time.time())
+        return [note for note in notes if note["did"] == started.STARTED][-1]
+
+    def test_the_model_s_host_is_the_one_the_start_of_its_session_noted(self):
+        settings = Path(self.host.claude_dir, "settings.json")
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        gateway = {"env": {"ANTHROPIC_BASE_URL": "https://gw.test/v1"}}
+        settings.write_text(json.dumps(gateway))
+        sent = [("gw.test:443", 12_000_000), ("up.test:443", 11_000_000)]
+        # The session names its own as the model's, as one can with
+        # CLAUDE_AIRLOCK_RW_CONFIG=1 or settings in dotfiles it is given
+        ended = self.sent_through_filter(sent, "https://up.test/v1")
+        assert ended.status == 0, ended.stderr
+        assert "sent 11 MB to up.test:443 through the egress filter" in ended.stderr
+        assert "gw.test" not in ended.stderr
+        assert self.last_start()["model_hosts"] == ["gw.test"]
+        # Not taken where a session can write the settings
+        settings.write_text(json.dumps(gateway))
+        ended = self.sent_through_filter(sent, CLAUDE_AIRLOCK_RW_CONFIG="1")
+        assert ended.status == 0, ended.stderr
+        assert (
+            "the hosts of the base URLs of Claude Code are not taken for the"
+            " model's API, what the session sends them is said as sent"
+            f" elsewhere: {settings}, which names them, may have been written"
+            " by a session"
+        ) in ended.stderr
+        assert "sent 12 MB to gw.test:443 through the egress filter" in ended.stderr
+        assert self.last_start()["model_hosts"] == []
 
     def test_every_request_is_an_event_at_the_time_it_began(self):
         stdout = self.trace()

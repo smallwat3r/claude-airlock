@@ -131,6 +131,7 @@ class StartTest:
             "dirs": ["/srv/\x1b[31mdata"],
             "plugins": ["tool@market 1.2.0", "other@market"],
             "servers": ["gopls", "pyright"],
+            "model_hosts": ["llm-gw.corp.test"],
         }
         event = started.start_event(said)
         assert (event.when, event.who, event.what) == (5.0, Who.SANDBOX, "started")
@@ -144,6 +145,7 @@ class StartTest:
             "mounted: /srv/[31mdata",
             "plugins: tool@market 1.2.0, other@market",
             "language servers: gopls, pyright",
+            "model's API: llm-gw.corp.test",
         ]
         assert event.fields["container"] == "claude-proj"
         assert (

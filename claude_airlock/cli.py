@@ -106,6 +106,7 @@ from .sandbox.session import (
     model_args,
     mount_git_config,
     mount_own_statusline,
+    noted_model_hosts,
     permission_args,
     remove_session_container,
     run_session,
@@ -430,6 +431,8 @@ class RunArgs(NamedTuple):
     # The directories that fold case, with files hidden or protected in
     # them, which CLAUDE_AIRLOCK_CASE_FOLDING let the session start with
     folding: list[str]
+    # Where the model's API is besides Anthropic's, see noted_model_hosts
+    model_hosts: tuple[str, ...]
 
 
 def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> RunArgs:
@@ -491,7 +494,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
         protected,
     )
     placed = Placed.of(protected, host, dirs, hidden, written_before, from_host)
-    return RunArgs(args, placed, folding)
+    return RunArgs(args, placed, folding, noted_model_hosts(host, from_host))
 
 
 def _command_args(plan: Plan) -> list[str]:
@@ -607,6 +610,7 @@ def recorded_session(
             servers=image.language_servers if plan.runs_claude else (),
         ).with_case_folding(planned.folding)
         start = start.with_host_reached(reach is Reach.INTERNAL)
+        start = start.with_model_hosts(planned.model_hosts)
         said = note_start(host, name, start)
         # Noted to be over once the recorders are done: what they note
         # of the session as they end, its last requests to the model and

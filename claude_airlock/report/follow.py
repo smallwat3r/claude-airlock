@@ -76,7 +76,7 @@ from ..projects import (
     transcript_files,
 )
 from ..recording.net.capture import CaptureSidecar, parts_cut_short
-from ..recording.net.model_api import ModelPlaces
+from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
 from ..recording.net.pcap import FIRST_PART
 from ..recording.proc.host_health import running_health
 from ..recording.proc.processes import ProcessRecord, Watcher, aloud_path
@@ -85,6 +85,7 @@ from ..recording.records import (
     read_traced_sessions,
     recorded_sessions,
 )
+from ..recording.started import Start, running_stay
 from ..recording.transcripts.copies import copy_path, copy_rank
 from ..settings import Host
 from .digest import known_destinations
@@ -976,7 +977,7 @@ class NetworkFollower:
                     self._verbose,
                     self._known,
                     numbers=self._numbers,
-                    places=ModelPlaces.of(self._host),
+                    places=_noted_places(self._host, sidecar),
                 )
                 self._captures[(sidecar, started)] = tail
                 # No call from before it was started runs in it
@@ -1247,6 +1248,10 @@ class NetworkFollower:
         captures = {tail.session: tail for tail in self._captures.values()}
         for event in noted:
             tail = captures.get(str(event.fields.get("container")))
+            if event.kind is Kind.STARTED and tail:
+                # Noted after its capture was started, see _noted_places
+                hosts = Start.from_note(event.fields).model_hosts
+                tail.places = ModelPlaces(frozenset(hosts))
             if event.kind is Kind.REQUEST and tail:
                 tail.wire.place(event, tail.seen)
         found.events += [(None, event) for event in noted]
@@ -1260,6 +1265,16 @@ class NetworkFollower:
         for capture in self._captures.values():
             summed += capture.traffic()
         return summed
+
+
+def _noted_places(host: Host, sidecar: str) -> ModelPlaces:
+    """Where the model's API of the session a capture sidecar is of is
+    besides Anthropic's own, by the hosts its start noted (see
+    Recorded.places): Anthropic's alone until that is noted, which is
+    after its capture is started, and before anything of the session's
+    is in it. Taken from the note as it comes, see poll_notes."""
+    stay = running_stay(host, CaptureSidecar.session_of(sidecar))
+    return ANTHROPIC_ONLY if stay is None else ModelPlaces(frozenset(stay.model_hosts))
 
 
 def _cut_short(tail: CaptureTail) -> str:

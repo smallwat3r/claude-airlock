@@ -19,10 +19,11 @@ from pathlib import Path
 
 from ...recording.net.capture import session_capture
 from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
+from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
 from ...recording.net.pcap import Capture
 from ...recording.proc.processes import ProcessRecord, session_record
 from ...recording.records import TracedSession, recorded_sessions
-from ...recording.started import stay_between
+from ...recording.started import Stay, stay_between, stays_between
 from ...recording.transcripts.compared import Compared
 from ...settings import Host
 from ..transcripts.entries import unreadable_lines
@@ -171,6 +172,24 @@ class Recorded:
             ):
                 return record
         return None
+
+    @cached_property
+    def starts(self) -> list[Stay]:
+        """The sessions of the record of starts over their stay, see
+        stays_between."""
+        return stays_between(self.host, *self.stay)
+
+    def places(self, session: TracedSession) -> ModelPlaces:
+        """Where the model's API of a session was besides Anthropic's own,
+        by the hosts its start noted, see Start.model_hosts. Not by the
+        settings as they are when this is read, which a session may have
+        written since. Anthropic's alone for a session whose start is not
+        noted, no longer kept, or of a launcher from before those were:
+        what went elsewhere is said, and not taken for the conversation."""
+        stay = next((stay for stay in self.starts if stay.holds(session)), None)
+        if stay is None:
+            return ANTHROPIC_ONLY
+        return ModelPlaces(frozenset(stay.model_hosts))
 
 
 @dataclass(frozen=True)

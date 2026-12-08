@@ -479,7 +479,6 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     lines: list[str] = []
     found: dict[str, Reach] = {}
     filtered = bool(recorded.filtered)
-    places = ModelPlaces.of(host)
     for kept in recorded.traced:
         session = kept.session
         if kept.processes:
@@ -492,6 +491,7 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
                 if had is not reach:
                     had.flagged |= reach.flagged
                     had.sent += reach.sent
+            places = recorded.places(session)
             lines += _capture_lines(kept, kept.capture, filtered, places)
         elif session.capture:
             lines.append(UNREAD_RECORD.format("its capture"))
@@ -535,9 +535,11 @@ def _denied_lines(recorded: Recorded) -> list[str]:
     # of a session whose every connection is to the proxy. By the host it
     # asked for, the proxy is what looked up its address
     hosts = _Hosts()
-    places = ModelPlaces.of(recorded.host)
-    for request in made:
-        if not request.denied and request.sent and not places.host(request.host):
+    for request, session in recorded.requests:
+        if request.denied or not request.sent:
+            continue
+        # Of the session's model, as its start noted where that was
+        if not recorded.places(session).host(request.host):
             shown = flat(f"{request.host}:{request.port}")
             hosts.add(shown, None, request.host, request.sent)
     return [

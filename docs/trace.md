@@ -504,7 +504,7 @@ The values of each kind of event, besides those above:
 | `remote` | `url`, `bridge_session`, `was` |
 | `hook` | `hook_event`, `hook_name`, `command`, or `commands` and `count`, `ended`, `exit_code`, `seconds`, `stdout`, `stderr`, `reason`, `said`, `given`, `of`, `stopped`, `errors` |
 | `request` | `asked_at`, `answered`, `model`, `source`, `container`, `claude_session`, `request_id`, `message_id`, `message_uuid` (the ids the transcript knows the step by), `sent`, `tools`, `system`, `messages`, `tool_count`, `message_count`, `received`, the tokens as a `step` has them, `stop`, `kept`, `bodies_gone`, `no_step`, `unmeasured`, `wire` (the upload that carried it, see [On the wire](#on-the-wire)) |
-| `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers` |
+| `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers`, `model_hosts` |
 | `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`, `not_named`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
 | `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
 | `exec` | `pid`, `ppid`, `exe`, `argv`, `container` |
@@ -1142,6 +1142,7 @@ sandbox  started  open: ssh-agent, docker:ps
 sandbox  started  mounted: /home/me/code/lib (ro)
 sandbox  started  plugins: gopls-lsp@claude-plugins-official 1.0.0, diagram-design@diagram-design 2.6.17
 sandbox  started  language servers: gopls, pyright
+sandbox  started  model's API: llm-gw.corp.example
 ```
 
 | Line | Says |
@@ -1154,6 +1155,7 @@ sandbox  started  language servers: gopls, pyright
 | `mounted` | The directories mounted next to the project. Not there without any |
 | `plugins` | The plugins switched on in `~/.claude/settings.json` and the project's settings, each as `name@marketplace` with the installed version. Not there without any |
 | `language servers` | The language servers of the [image](image.md), which the launcher gives Claude Code as a plugin of its own, whatever the settings switch on. Not there without any |
+| `model's API` | The hosts of the base URLs you gave Claude Code in `~/.claude/settings.json`, where the trace takes its conversation to go besides Anthropic's API. Not there without any, nor where a session could have written the settings, see [On the wire](#on-the-wire) |
 
 - It is of the session, not of the settings: the SSH agent is only named
   when the host had one to forward. The plugins are those the settings
@@ -1283,9 +1285,13 @@ sandbox  net      [n2] tcp/https api.anthropic.com (160.79.104.10):443  closed a
 - The model's API is at the addresses Anthropic publishes for it, and at
   those a lookup gave a name under `anthropic.com` or the host of the
   base URL you gave Claude Code (`ANTHROPIC_BASE_URL`, and those of
-  Bedrock and Vertex, in the `env` of `~/.claude/settings.json` as it is
-  now). An address only a lookup names says so (`the model's API by a
-  lookup alone`, `model_by_lookup`), as the session makes its lookups.
+  Bedrock and Vertex, in the `env` of `~/.claude/settings.json`), as the
+  start of the session noted it (`model's API`). Not where a session can
+  write those settings, or could at an earlier launch: with
+  `CLAUDE_AIRLOCK_RW_CONFIG=1`, or settings kept in dotfiles a session is
+  given. The launch says so, and what went there is said as sent
+  elsewhere. An address only a lookup names says so (`the model's API by
+  a lookup alone`, `model_by_lookup`), as the session makes its lookups.
   The header names those addresses, and says when the model's API was
   reached at no address known to be its: its requests are then not
   looked for on the wire.

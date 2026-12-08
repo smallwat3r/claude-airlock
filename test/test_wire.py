@@ -1257,8 +1257,8 @@ class WireTest(LauncherTest):
         claude = Path(self.host.claude_dir)
         claude.mkdir(parents=True, exist_ok=True)
         (claude / "settings.json").write_text(json.dumps(settings))
-        places = model_api.ModelPlaces.of(self.host)
-        assert places.hosts == {"llm-gw.corp.test"}
+        assert model_api.user_base_hosts(self.host) == {"llm-gw.corp.test"}
+        places = model_api.ModelPlaces(frozenset({"llm-gw.corp.test"}))
         main = [
             *looked_up(now - 31, "llm-gw.corp.test", ELSEWHERE),
             *self.opened_at(now - 30, ELSEWHERE),
@@ -1281,7 +1281,7 @@ class WireTest(LauncherTest):
         project.mkdir(parents=True, exist_ok=True)
         (project / "settings.json").write_text(json.dumps(settings))
         (claude / "settings.json").write_text("{}")
-        assert model_api.ModelPlaces.of(self.host).hosts == frozenset()
+        assert model_api.user_base_hosts(self.host) == frozenset()
         for odd in (
             {"env": "x"},
             {"env": {"ANTHROPIC_BASE_URL": 3}},

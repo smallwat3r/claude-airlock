@@ -47,6 +47,7 @@ from claude_airlock.recording.net import pcap
 from claude_airlock.recording.net.model_api import ModelPlaces
 from claude_airlock.recording.net.pcap_file import PcapReader
 from claude_airlock.recording.proc import processes
+from claude_airlock.recording.started import Start, note_end, note_start
 from claude_airlock.recording.transcripts.copier import catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import follow, stream, tails
@@ -54,6 +55,8 @@ from claude_airlock.report.layout import Layout
 from claude_airlock.report.records import net_events, noted
 from claude_airlock.report.transcripts import transcript
 from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
+from claude_airlock.sandbox.runtime import DOCKERS_OWN
+from claude_airlock.settings import Settings
 
 # Marks the last thing a test wrote: what came before it has been shown
 # once this is
@@ -1016,6 +1019,37 @@ class FollowNetworkTest(LauncherTest):
             )
         assert "198.51.100.7:443" in following.until("198.51.100.7")
 
+    def test_a_capture_is_told_where_the_model_is_by_its_session_s_start(self):
+        gateway = "llm-gw.corp.test"
+        start = Start.of(Settings(), DOCKERS_OWN, "", [], ssh_agent=False)
+        start = start.with_model_hosts([gateway])
+        note_start(self.host, "claude-proj", start)
+        # Over, its name is the next session's to take
+        note_start(self.host, "claude-old", start)
+        note_end(self.host, "claude-old")
+        network = follow.Follower(self.host, verbose=False).network
+        # A note is of the thousandth of a second it was added in
+        time.sleep(0.002)
+        sidecars = [
+            (capture_module.CaptureSidecar.name_for(name), self.now)
+            for name in ("claude-proj", "claude-old", "claude-new")
+        ]
+        network._follow_captures(sidecars, follow.Round())
+
+        def hosts() -> dict[str, frozenset[str]]:
+            tails = network._captures.values()
+            return {tail.session: tail.places.hosts for tail in tails}
+
+        assert hosts() == {
+            "claude-proj": {gateway},
+            "claude-old": frozenset(),
+            "claude-new": frozenset(),
+        }
+        # Noted after its capture was started, as a launch does
+        note_start(self.host, "claude-new", start)
+        network.poll_notes(follow.Round())
+        assert hosts()["claude-new"] == {gateway}
+
     def watched(self, *lines: dict) -> str:
         """The watcher of the session next to its capture, which says
         these lines aloud, to the file of the launcher's it is given:
@@ -1702,6 +1736,7 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_filtered_addresses"
             ) as addresses,
             mock.patch.object(follow, "known_destinations", side_effect=known),
+            mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions", return_value=[]),
         ):
             # The capture of a session is up before the session is
@@ -1733,6 +1768,7 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_filtered_addresses", return_value={}
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions") as noted,
         ):
             running.return_value, noted.return_value = sidecar, []
@@ -1816,6 +1852,7 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_filtered_addresses", return_value={}
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions", return_value=[noted]),
         ):
             follower.network.look(follow.Round(), first=True)
@@ -1880,6 +1917,7 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_filtered_addresses", return_value={}
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions", return_value=[]),
             mock.patch.object(follow, "LAST_LOOK_WAIT", 0.0),
         ):
@@ -1911,6 +1949,7 @@ class CaptureTailTest:
                 follow.NetworkFollower, "_filtered_addresses", return_value={}
             ),
             mock.patch.object(follow, "known_destinations", return_value=None),
+            mock.patch.object(follow, "running_stay", return_value=None),
             mock.patch.object(follow, "read_traced_sessions") as noted,
         ):
             # That of a session of the same name before it says nothing of it

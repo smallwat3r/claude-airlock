@@ -37,6 +37,7 @@ from ..files import (
 from ..launcher import Launcher
 from ..notice import warn
 from ..paths import docker_safe_name, is_under
+from ..recording.net.model_api import user_base_hosts
 from ..settings import (
     CONTAINER_CLAUDE,
     CONTAINER_HOME,
@@ -376,27 +377,48 @@ def _configured_statusline(host: Host) -> list[str]:
     return [os.path.normpath(path) for path in named if os.path.isabs(path)]
 
 
-def _settings_kept(host: Host, from_host: HostMounts) -> str:
-    """Why the statusline ~/.claude/settings.json names is not to be
-    mounted for what the settings are, empty when it may be. Not where
-    a session can write them, or could at an earlier launch (see
+def _settings_kept(host: Host, from_host: HostMounts, said: str) -> str:
+    """Why what ~/.claude/settings.json says is not to be taken for the
+    user's word, the settings named by what they say (said), empty when
+    it may be: a statusline to mount, the model's hosts to note. Not
+    where a session can write them, or could at an earlier launch (see
     Written.reaches of withheld.py, from_host.written): settings kept as
     a link into a repository of dotfiles it is given, or as another name
     of a file there, or the settings themselves with
-    CLAUDE_AIRLOCK_RW_CONFIG. The file they name is then the session's
-    to choose, for the next launch of any project to mount:
-    ~/.aws/credentials as well as a script. Nor where the settings are
+    CLAUDE_AIRLOCK_RW_CONFIG. What they say is then the session's to
+    choose: a statusline of ~/.aws/credentials as well as a script, for
+    the next launch of any project to mount. Nor where the settings are
     not mounted, see withheld: a session has an empty stand-in in their
-    place then, which names no statusline, and they can go through a
-    link a session could point at settings of its own."""
+    place then, which says nothing, and they can go through a link a
+    session could point at settings of its own."""
     path = _settings_path(host)
     written = from_host.written.reaches(path)
     if written:
-        return f"{path}, which names it, may have been written by a session: {written}"
+        return f"{path}, which {said}, may have been written by a session: {written}"
     refused = from_host.refused(path, (host.claude_dir,))
     if refused is not None:
-        return f"{path}, which names it, is not mounted either: {refused.said}"
+        return f"{path}, which {said}, is not mounted either: {refused.said}"
     return ""
+
+
+def noted_model_hosts(host: Host, from_host: HostMounts) -> tuple[str, ...]:
+    """The hosts of the base URLs the user gave Claude Code in
+    ~/.claude/settings.json, for the start of the session to note as
+    where the model's API is besides Anthropic's, see ModelPlaces of
+    model_api.py. As they are before docker run, and none where a
+    session can write the settings, or could, see _settings_kept: what
+    it sends to a host it named there would pass for the conversation,
+    and is said as sent elsewhere instead, which the user is told."""
+    hosts = user_base_hosts(host)
+    kept = _settings_kept(host, from_host, "names them") if hosts else ""
+    if kept:
+        warn(
+            "the hosts of the base URLs of Claude Code are not taken for the"
+            " model's API, what the session sends them is said as sent"
+            f" elsewhere: {kept}"
+        )
+        return ()
+    return tuple(sorted(hosts))
 
 
 def mount_own_statusline(
@@ -432,7 +454,7 @@ def mount_own_statusline(
         and os.path.isfile(path)
         and not any(is_under(path, root) for root in mounted)
     ]
-    kept = _settings_kept(host, from_host) if named else ""
+    kept = _settings_kept(host, from_host, "names it") if named else ""
     if kept:
         warn(f"the statusline {named[0]} is not mounted: {kept}")
         return

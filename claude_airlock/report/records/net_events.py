@@ -1153,14 +1153,9 @@ def not_in_record(recorded: Recorded) -> list[str]:
         if session.project == host.project_dir
     ]
     for stay in stays_between(host, recorded.start, recorded.end):
-        until = math.inf if stay.over is None else stay.over
         for recorded_as, what, of_it in RECORDED_BY:
             if recorded_as not in stay.recorded or any(
-                session.name == stay.container
-                and session.start <= until
-                and (session.end is None or session.end >= stay.start)
-                and of_it(session)
-                for session in noted
+                stay.holds(session) and of_it(session) for session in noted
             ):
                 continue
             name = clean(stay.container)
