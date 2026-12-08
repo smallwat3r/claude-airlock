@@ -30,7 +30,7 @@ from typing import NamedTuple
 
 from ...budget import Budget, Spent
 from ...files import GONE, open_plain
-from ...paths import is_under, is_within
+from ...paths import is_strictly_under, is_within
 
 # No more of a file than this is read. Which files are hashed is partly up
 # to the session, and one could be made as large as the disk.
@@ -425,7 +425,7 @@ def _leads_within(link: str, within: Sequence[str]) -> str:
     real = os.path.realpath(link)
     if not os.path.isdir(real):
         return ""
-    return real if any(is_under(real, root) for root in within) else ""
+    return real if any(is_strictly_under(real, root) for root in within) else ""
 
 
 def tree_files(

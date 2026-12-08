@@ -14,7 +14,7 @@ import os
 from collections.abc import Iterable, Sequence
 
 from ...budget import Budget
-from ...paths import is_under, resolved_overlap
+from ...paths import is_strictly_under, resolved_overlap
 from ...settings import CHECKOUT_DIR
 from ..mounts.hidden import ENVIRONMENT_MARK, ENVIRONMENT_NAMES, names_secrets
 from .bounded import (
@@ -555,7 +555,9 @@ def is_launcher_file(path: str) -> bool:
     _launcher_files: in one of its trees, or what Python would take for
     a module or a package at the top of its checkout."""
     checkout = CHECKOUT_DIR
-    if any(is_under(path, os.path.join(checkout, tree)) for tree in LAUNCHER_TREES):
+    if any(
+        is_strictly_under(path, os.path.join(checkout, tree)) for tree in LAUNCHER_TREES
+    ):
         return True
     above, name = os.path.split(path)
     if above == checkout:

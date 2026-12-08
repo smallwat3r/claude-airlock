@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..events import LABEL_WIDTH, flat, labelled
-from ..paths import is_under
+from ..paths import is_strictly_under
 from ..recording.started import (
     ALL_HISTORY,
     DOCKER_FULL,
@@ -298,7 +298,7 @@ class Sandbox:
 def _home_relative(path: str, home: str) -> str:
     """A path as the shell shortens it, ~ for the home directory."""
     home = home.rstrip("/")
-    return "~" + path[len(home) :] if is_under(path, home) else path
+    return "~" + path[len(home) :] if is_strictly_under(path, home) else path
 
 
 def _used_style(percent: float) -> Style:

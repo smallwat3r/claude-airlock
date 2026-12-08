@@ -31,7 +31,7 @@ from ...events import flat
 from ...files import CLOSED, GONE, file_id
 from ...notice import warn
 from ...paths import (
-    is_under,
+    is_strictly_under,
     is_within,
     leads_under,
     nearest,
@@ -378,7 +378,7 @@ NOTHING_WRITTEN = Written()
 
 def _under_any(path: str, directories: Iterable[str]) -> bool:
     """Whether a path is under one of some directories."""
-    return any(is_under(path, directory) for directory in directories)
+    return any(is_strictly_under(path, directory) for directory in directories)
 
 
 def link_out(path: str, written: Written) -> str:
@@ -655,7 +655,7 @@ class Seen(NamedTuple):
         goes through a link below the directory it leads into, which is
         then another than links_on_the_way found, see Below.of."""
         links, leads = links_on_the_way(os.path.abspath(path))
-        root = nearest(leads, written.roots)
+        root = nearest(leads, written.roots, within=is_strictly_under)
         below = Below.of(root, leads) if root is not None else None
         return cls(path, tuple(links), leads, below)
 
@@ -1008,7 +1008,7 @@ class HostMounts:
         held: dict[str, None] = {}
         for each in (*hidden.files, *hidden.covered):
             directory = os.path.dirname(each)
-            while is_under(directory, target):
+            while is_strictly_under(directory, target):
                 held[directory] = None
                 directory = os.path.dirname(directory)
             refuse_past_most(
@@ -1069,6 +1069,10 @@ def _settled(
     kept = [
         each for each in dict.fromkeys(covered) if not _within_any(each, passed_over)
     ]
-    outer = [each for each in kept if not any(is_under(each, other) for other in kept)]
+    outer = [
+        each
+        for each in kept
+        if not any(is_strictly_under(each, other) for other in kept)
+    ]
     shut = [*outer, *passed_over]
     return Hidden([f for f in dict.fromkeys(files) if not _within_any(f, shut)], outer)

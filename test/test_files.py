@@ -591,10 +591,22 @@ class FilesTest(LauncherTest):
         assert lax.stat().st_mode & 0o777 == 0o755
 
     def test_the_root_is_not_under_itself(self):
-        assert not paths.is_under("/", "/")
-        assert not paths.is_under("/x/", "/x")
-        assert paths.is_under("/x", "/")
+        assert not paths.is_strictly_under("/", "/")
+        assert not paths.is_strictly_under("/x/", "/x")
+        assert paths.is_strictly_under("/x", "/")
         assert paths.is_within("/", "/")
+
+    def test_a_directory_is_within_itself_however_it_ends(self):
+        assert paths.is_within("/x/", "/x")
+        assert paths.is_within("/x", "/x/")
+        assert paths.is_within("/x/y", "/x/")
+        assert not paths.is_within("/xy", "/x")
+        assert not paths.is_within("", "/")
+        # Nearest by what is asked, strictly under or within
+        roots = ["/", "/x", "/x/y"]
+        assert paths.nearest("/x/", roots, within=paths.is_strictly_under) == "/"
+        assert paths.nearest("/x/", roots, within=paths.is_within) == "/x"
+        assert paths.nearest("", roots, within=paths.is_within) is None
 
     def test_a_mount_of_what_is_not_there_is_refused(self):
         gone = self.work / "gone"

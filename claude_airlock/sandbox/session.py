@@ -36,7 +36,7 @@ from ..files import (
 )
 from ..launcher import Launcher
 from ..notice import warn
-from ..paths import docker_safe_name, is_under
+from ..paths import docker_safe_name, is_strictly_under
 from ..recording.net.model_api import user_base_hosts
 from ..settings import (
     CONTAINER_CLAUDE,
@@ -450,9 +450,9 @@ def mount_own_statusline(
     named = [
         path
         for path in _configured_statusline(host)
-        if is_under(path, host.home)
+        if is_strictly_under(path, host.home)
         and os.path.isfile(path)
-        and not any(is_under(path, root) for root in mounted)
+        and not any(is_strictly_under(path, root) for root in mounted)
     ]
     kept = _settings_kept(host, from_host, "names it") if named else ""
     if kept:
@@ -583,7 +583,7 @@ def _include_mounted(
     one. What it includes is then the session's to name, for the next
     launch of any project to mount, ~/.aws/credentials as well as a
     config. Nor what withheld keeps back, see _git_file_mounted."""
-    if any(is_under(path, root) for root in mounted):
+    if any(is_strictly_under(path, root) for root in mounted):
         return False
     written = from_host.written.reaches(by)
     if written:

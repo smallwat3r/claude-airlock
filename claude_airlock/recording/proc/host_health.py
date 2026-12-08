@@ -57,7 +57,7 @@ from ...docker import docker_output
 from ...files import json_object, keep_latest, private_dir
 from ...launcher import Launcher, session_alive
 from ...notice import warn
-from ...paths import is_under
+from ...paths import is_strictly_under
 from ...settings import Host
 from ..procwatch import (
     LIMITS_EVERY,
@@ -116,7 +116,7 @@ def cgroup_of(pid: int, container: str, proc: str = "/proc") -> str:
         # Version 2 has a single line: 0::/system.slice/docker-<id>.scope
         if line.startswith("0::/") and container in line:
             directory = os.path.normpath(CGROUPS + line[3:])
-            if is_under(directory, CGROUPS) and os.path.isdir(directory):
+            if is_strictly_under(directory, CGROUPS) and os.path.isdir(directory):
                 return directory
     return ""
 

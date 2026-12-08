@@ -18,7 +18,7 @@ from ...errors import Fatal
 from ...events import flat
 from ...files import CLOSED, GONE, NOWHERE, private_dir
 from ...notice import warn
-from ...paths import is_under, is_within, resolved_within
+from ...paths import is_strictly_under, is_within, resolved_within
 from ...recording.procwatch.rules import folded, matched
 from ...settings import Host, Settings
 
@@ -137,7 +137,7 @@ def to_cover(directory: str, root: str) -> str | None:
                 raise _closed_since(directory, f"{flat(here)} is gone") from None
             if problem.errno not in CLOSED:
                 raise _not_looked_into(problem) from None
-            if not is_under(here, root):
+            if not is_strictly_under(here, root):
                 said = f"nothing up to {flat(root)} can be looked at"
                 raise _closed_since(directory, said) from None
             here = os.path.dirname(here)
@@ -419,7 +419,7 @@ class _Found:
         covered = [
             each
             for each in covering
-            if not any(is_under(each, other) for other in covering)
+            if not any(is_strictly_under(each, other) for other in covering)
         ]
         if covered:
             warn(

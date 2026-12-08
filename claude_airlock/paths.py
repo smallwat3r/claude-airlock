@@ -1,9 +1,9 @@
 """Where a path is, against a directory: as both are written, or by where
 they lead. The name of each says which.
 
-  is_under, is_within,     as the paths are written, nothing is resolved:
-  overlap, nearest         whoever asks resolves them first where a link
-                           counts
+  is_strictly_under,       as the paths are written, nothing is resolved:
+  is_within, overlap,      whoever asks resolves them first where a link
+  nearest                  counts
   leads_under              as they are written, or by where they lead: a
                            link into a directory is in it
   resolved_within,         by where they lead alone
@@ -24,18 +24,24 @@ from collections.abc import Callable, Iterable
 SLUG_WIDTH = 200
 
 
-def is_under(path: str, directory: str) -> bool:
-    """Whether a path is under a directory, not the directory itself. By
-    both as they are written, neither is resolved: who asks resolves them
-    first where a link counts. The root holds every other path, and not
-    itself."""
+def is_strictly_under(path: str, directory: str) -> bool:
+    """Whether a path is under a directory, not the directory itself (see
+    is_within for either). By both as they are written, neither is
+    resolved: who asks resolves them first where a link counts. The root
+    holds every other path, and not itself."""
     top = directory.rstrip(os.sep)
     return path.startswith(top + os.sep) and path.rstrip(os.sep) != top
 
 
 def is_within(path: str, directory: str) -> bool:
-    """Whether a path is a directory or under it, see is_under."""
-    return path == directory or is_under(path, directory)
+    """Whether a path is a directory or under it, see is_strictly_under.
+    The directory with a separator at its end too."""
+    return _trimmed(path) == _trimmed(directory) or is_strictly_under(path, directory)
+
+
+def _trimmed(path: str) -> str:
+    """A path without the separators at its end, but the root."""
+    return path.rstrip(os.sep) or path[:1]
 
 
 def overlap(one: str, other: str) -> bool:
@@ -47,20 +53,22 @@ def overlap(one: str, other: str) -> bool:
 def nearest(
     path: str,
     roots: Iterable[str],
-    within: Callable[[str, str], bool] = is_under,
+    *,
+    within: Callable[[str, str], bool],
 ) -> str | None:
-    """Of some directories, the one nearest above a path, by within (under
-    it, by default), none when the path is in none of them. As they are
-    written, whoever asks resolves them first where a link counts."""
+    """Of some directories, the one nearest above a path, by within:
+    is_strictly_under, or is_within for one that is a root itself too.
+    None when the path is in none of them. As they are written, whoever
+    asks resolves them first where a link counts."""
     return max((root for root in roots if within(path, root)), key=len, default=None)
 
 
 def leads_under(path: str, directory: str) -> bool:
     """Whether a path is under a directory as both are written, or by
     where they lead: a link into it is in it."""
-    if is_under(path, directory):
+    if is_strictly_under(path, directory):
         return True
-    return is_under(os.path.realpath(path), os.path.realpath(directory))
+    return is_strictly_under(os.path.realpath(path), os.path.realpath(directory))
 
 
 def resolved_within(path: str, root: str) -> str | None:

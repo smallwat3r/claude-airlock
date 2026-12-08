@@ -17,7 +17,7 @@ from ...errors import Fatal
 from ...events import flat
 from ...files import expand_home
 from ...notice import warn
-from ...paths import nearest, resolved_within
+from ...paths import is_strictly_under, nearest, resolved_within
 from ...settings import SESSION_DIRS, Host, Settings, variable
 from .hidden import MOST_HELD, NO_SECRETS, Hidden, say_more_names
 from .history import PER_PROJECT_DIRS, PROMPT_HISTORY
@@ -215,7 +215,7 @@ def _refuse_protected_link(
     except Unresolved as unresolved:
         raise Fatal(f"cannot protect {raw}: {unresolved.said}") from None
     for link in links:
-        real = nearest(link, by_real)
+        real = nearest(link, by_real, within=is_strictly_under)
         root = by_real[real] if real else ""
         if root in writable:
             raise Fatal(
@@ -333,7 +333,7 @@ def _held_in_place(
     read_only = [*(d.path for d in dirs if d.read_only), *inside]
     held: dict[str, None] = {}
     for path in (*inside, *hidden.files, *hidden.covered, *mounted_dirs(dirs, host)):
-        root = nearest(path, (*writable, *read_only))
+        root = nearest(path, (*writable, *read_only), within=is_strictly_under)
         if root is None or root in read_only:
             continue
         directory = os.path.dirname(path)

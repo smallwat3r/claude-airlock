@@ -193,7 +193,7 @@ def _hidden_kept(
     MOST_REMEMBERED, see _within_most."""
     placed: dict[str, list[str]] = {}
     for path in dict.fromkeys(added):
-        directory = nearest(path, searched, is_within) or os.path.dirname(path)
+        directory = nearest(path, searched, within=is_within) or os.path.dirname(path)
         placed.setdefault(directory, []).append(path)
     moved = {path for paths in placed.values() for path in paths}
     lists = {}

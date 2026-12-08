@@ -16,7 +16,7 @@ from typing import NamedTuple
 from ...docker import DESKTOP_AGENT, Mount, Origin, RunArg, cache_volume, rendered
 from ...errors import Fatal
 from ...events import flat
-from ...paths import is_within, nearest
+from ...paths import is_strictly_under, is_within, nearest
 from ...settings import Host
 from .extra_dirs import (
     ExtraDir,
@@ -216,7 +216,9 @@ class Placed:
         dirs = list(self.dirs)
         read_only = [*(each.path for each in dirs if each.read_only), *self.protected]
         writable = writable_dirs(dirs, self.host)
-        root = nearest(os.path.normpath(path), (*writable, *read_only))
+        root = nearest(
+            os.path.normpath(path), (*writable, *read_only), within=is_strictly_under
+        )
         return root is not None and root not in read_only
 
     def _from_host(self, mount: Mount) -> str:
