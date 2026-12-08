@@ -456,6 +456,8 @@ class TerminalTest(LineModeTest):
         assert "net:ask" in said
         # What was allowed goes with the session
         assert list((self.state / "asked-hosts").iterdir()) == []
+        # The question rings, for a user who looks elsewhere
+        assert f"{ASKED_ABOUT}\a" in said
 
     def test_a_host_the_filter_does_not_allow_is_refused_by_a_yes(self):
         said = self.at_a_terminal(
@@ -480,6 +482,8 @@ class TerminalTest(LineModeTest):
             term="dumb",
             **self.asking(),
         )
+        # A shell buffer of Emacs would show a bell as ^G
+        assert "\a" not in said
         said = unwrapped(said)
         assert asking.UNSEEN in said
         assert said.index(asking.NOT_SINCE) < said.index(ASKED_ABOUT)

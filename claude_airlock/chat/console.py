@@ -61,7 +61,7 @@ import sys
 import termios
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import CodeType, FrameType
 from typing import Concatenate, TextIO
@@ -113,6 +113,14 @@ def _read_whatever_comes(stream: TextIO) -> None:
     if isinstance(stream, io.TextIOWrapper) and stream.errors != "replace":
         with contextlib.suppress(io.UnsupportedOperation):
             stream.reconfigure(errors="replace")
+
+
+def takes_escapes(out: TextIO, environ: Mapping[str, str]) -> bool:
+    """Whether what is written to out goes to a terminal that acts on the
+    escapes and control characters written to it, by what the
+    environment says of it. Not a file, nor a shell buffer of Emacs,
+    which says it is dumb, and shows them as text."""
+    return out.isatty() and environ.get("TERM", "dumb") != "dumb"
 
 
 def completions(word: str, first: bool, commands: list[str], root: str) -> list[str]:
@@ -295,13 +303,11 @@ class Console:
         self.interactive = sys.stdin.isatty()
         # Whatever is typed or sent in, reading it is not what fails
         _read_whatever_comes(sys.stdin)
+        # Whether what is written goes to a terminal that acts on the
+        # escapes and control characters written to it
+        self._escapes = self.interactive and takes_escapes(self._out, os.environ)
         # Whether the line being typed can be erased and written again
-        self._redrawn = bool(
-            readline
-            and self.interactive
-            and self._out.isatty()
-            and os.environ.get("TERM", "dumb") != "dumb"
-        )
+        self._redrawn = bool(readline and self._escapes)
         # What reads the lines at a terminal, see libraries.py
         self._library: Library = this_library()
         self._root = root
@@ -860,8 +866,9 @@ class Console:
 
     def bell(self) -> None:
         """Ring, for a user who looks elsewhere while a turn runs: where
-        someone sits, not into a file."""
-        if self.interactive and self._out.isatty():
+        someone sits at a terminal that rings, not into a file, nor into
+        a shell buffer of Emacs, which would show it as ^G."""
+        if self._escapes:
             with self._lock:
                 self._say("\a")
 

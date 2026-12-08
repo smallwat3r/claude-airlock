@@ -761,6 +761,17 @@ class ConsoleTest(LauncherTest):
             "\x1b[1A\x1b[1A\r\x1b[J\x1b[1;7m> xxxxxxxx\x1b[0m\n"
         )
 
+    def test_escapes_are_written_to_a_terminal_that_is_not_dumb(self):
+        class Terminal(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        assert console.takes_escapes(Terminal(), {"TERM": "xterm-256color"})
+        # A shell buffer of Emacs, which shows them as text
+        assert not console.takes_escapes(Terminal(), {"TERM": "dumb"})
+        assert not console.takes_escapes(Terminal(), {})
+        assert not console.takes_escapes(io.StringIO(), {"TERM": "xterm"})
+
     def test_an_entered_line_is_erased_from_where_enter_left_the_cursor(self):
         # Of a line to the edge, editline goes on from the row it had the
         # cursor on, under it: GNU readline writes its last character
