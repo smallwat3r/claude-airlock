@@ -63,13 +63,20 @@ The session's work:
   whether it missed the cache. With `CLAUDE_AIRLOCK_API_LOG=1`, each
   request to the model once it is answered, see
   [The requests to the model](trace.md#the-requests-to-the-model).
-- After a turn, how long it took, what it cost, and what the session did
-  on the network since the turn before:
+- After a turn, how long it took, what it cost, the files it changed,
+  and what the session did on the network since the turn before:
 
   ```
   # turn        41.3s, 6 calls, 18.2k in, 1.1k out, $0.0931, context 12%
+  # changed     3 files: src/auth.py, src/db.py, tests/auth_test.py
   # network     5 connections to 3 hosts, 414 kB out, 41 MB in, 1 FAILED
   ```
+
+  The files are those its calls changed, named from the project, the
+  first 10 of them, each cut at 200 characters: an edit or a write of
+  Claude Code's that did not fail, and what Claude Code noticed that a
+  command changed (see
+  [What a command wrote](trace.md#what-a-command-wrote)).
 
 - Above the prompt, the status, see [The status](#the-status).
 

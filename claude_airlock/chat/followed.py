@@ -10,9 +10,11 @@ from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from ..events import Event, Kind, Stage, Who
+from ..projects import sandboxed_root
 from ..report.follow import Follower
 from ..report.layout import Shown
 from ..settings import Host
+from .edited import FilesChanged
 from .page import Page
 from .reply import said_whole
 from .said import transcript_of
@@ -115,6 +117,7 @@ class Followed:
         # started: what the transcript has of before is its history
         self._looked = 0.0
         self._started = time.time()
+        self._changed = FilesChanged(sandboxed_root(host))
 
     def follow(self, session: str) -> None:
         """Follow the session claude says it is. Of the network only what
@@ -153,6 +156,8 @@ class Followed:
         for _, event in found.events:
             if event.who is Who.CLAUDE and event.fields.get("stage") == Stage.CALL:
                 self._turns.current.shown += 1
+            if event.when >= self._started:
+                self._changed.take(event)
             if told_over_the_pipe(event, self._started):
                 continue
             if event.kind in READ_WHOLE:
@@ -171,6 +176,11 @@ class Followed:
         asked, as a turn that is over says it: empty when it did
         nothing there, or nothing of it is recorded."""
         return self._follower.traffic().said if self._follower else ""
+
+    def changed(self) -> str:
+        """The files the session changed since this was last asked, as a
+        turn that is over says them: empty for none, see FilesChanged."""
+        return self._changed.said()
 
     def settle(self, patience: float = SETTLE) -> None:
         """Show what a turn did up to now, for what comes next to be

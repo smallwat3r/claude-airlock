@@ -50,6 +50,16 @@ class ChatTest(LineModeTest):
         # Nothing of a session that is not captured
         assert " out, " not in self.chat("hello\n").stdout
 
+    def test_a_turn_says_which_files_it_changed(self):
+        done = self.chat("edit the app\nhello\n")
+        assert done.returncode == 0, done.stderr
+        # Named from the project, as the session knows it
+        said = "# changed     1 file: src/app.py\n"
+        assert said in done.stdout, done.stdout
+        assert done.stdout.index("# turn ") < done.stdout.index(said)
+        # Once, the turn after changed none
+        assert done.stdout.count("# changed") == 1
+
     def test_a_chat_says_first_how_its_sandbox_was_started(self):
         done = self.chat("hello\n")
         assert done.returncode == 0, done.stderr

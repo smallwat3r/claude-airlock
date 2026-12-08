@@ -243,12 +243,15 @@ class Listener:
         # line: the model was not asked and no call was made
         if more or turn.said or turn.stopped or ended_badly(result):
             parts.page.say([turn_line(turn, result, more)])
-        # And what it did on the network, as its capture saw it: since
-        # the turn before, what the session does between two is in the
-        # next one's
-        reached = parts.followed.network()
-        if reached:
-            parts.page.say([labelled("network", reached)])
+        # The files it changed, and what it did on the network as its
+        # capture saw it: since the turn before, what the session does
+        # between two is in the next one's
+        for label, said in (
+            ("changed", parts.followed.changed()),
+            ("network", parts.followed.network()),
+        ):
+            if said:
+                parts.page.say([labelled(label, said)])
         parts.status.refresh()
         self.ask_settings()
         if not turn.guarded:
