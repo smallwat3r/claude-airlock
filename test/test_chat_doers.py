@@ -328,40 +328,63 @@ class AsksTest:
         ]
 
     def test_thinking_is_asked_for_as_the_chat_starts_and_switched(self):
+        # Off from the start: no summary is asked for, which has Claude
+        # Code ask for the notes claude writes between its calls
         claude = Claude()
         replies = replying.ReplyStream(page(), lambda: None)
         thought = thinking.Thinking(page(), replies, claude.request)
         with written() as lines:
             thought.start()
-            assert replies.thinking
-            thought.command(["off"])
             assert not replies.thinking
             thought.command(["on"])
             assert replies.thinking
+            thought.command(["off"])
+            assert not replies.thinking
             thought.command([])
             thought.command(["maybe"])
         displays = [
             (more["thinking_display"], more["waited"]) for _, more in claude.asked
         ]
         assert displays == [
-            ("summarized", False),
-            ("omitted", True),
+            ("omitted", False),
             ("summarized", True),
+            ("omitted", True),
         ]
         assert lines == [
-            "# chat        claude's thinking is not shown",
             "# chat        claude's thinking is shown, as a summary",
-            "# chat        claude's thinking is shown, /thinking on or off",
-            "# chat        claude's thinking is shown, /thinking on or off",
+            "# chat        claude's thinking is not shown, its progress notes are",
+            "# chat        claude's thinking is not shown, /thinking on or off",
+            "# chat        claude's thinking is not shown, /thinking on or off",
         ]
-        # A claude that refuses it shows none, and says why
+        # On from the start when the chat is told so
+        claude = Claude()
+        thought = thinking.Thinking(page(), replies, claude.request, on=True)
+        with written() as lines:
+            thought.start()
+            assert replies.thinking
+        assert [more["thinking_display"] for _, more in claude.asked] == ["summarized"]
+        assert lines == []
+        # A claude that refuses the summary shows none, and says why
         refused = {"subtype": "error", "error": "unknown\x1b[2J"}
         claude = Claude(set_max_thinking_tokens=refused)
+        thought = thinking.Thinking(page(), replies, claude.request, on=True)
+        with written() as lines:
+            thought.start()
+            thought.command(["on"])
+        assert not replies.thinking
+        assert lines == ["# chat        claude's thinking is not shown: unknown[2J"] * 2
+        # One that refuses being asked for none says so, the notes may
+        # not come
         thought = thinking.Thinking(page(), replies, claude.request)
         with written() as lines:
             thought.start()
+            thought.command(["off"])
         assert not replies.thinking
-        assert lines == ["# chat        claude's thinking is not shown: unknown[2J"]
+        assert lines == [
+            "# chat        claude's progress notes not asked for: unknown[2J",
+            "# chat        claude's thinking is not shown, its progress notes are",
+            "# chat        claude's progress notes not asked for: unknown[2J",
+        ]
 
 
 def running(waited: bool = False) -> tasking.Tasks:
@@ -550,14 +573,14 @@ class HelpTest:
 
 class ChatDoersTest(LineModeTest):
     def test_a_chat_asks_for_thinking_and_rewinds_files_to_a_prompt(self):
-        result = self.chat("fix it\n/rewind\n1\ny\n/thinking off\n/btw sure?\n")
+        result = self.chat("fix it\n/rewind\n1\ny\n/thinking on\n/btw sure?\n")
         assert result.returncode == 0, result.stderr
         requested = self.requested()
-        assert requested[0] == {"thinking": "summarized"}
+        assert requested[0] == {"thinking": "omitted"}
         # The id the prompt was given under is the one rewound to
         (rewound,) = [one["rewound"] for one in requested if "rewound" in one]
         assert re.fullmatch(r"[0-9a-f-]{36}", rewound)
-        assert {"thinking": "omitted"} in requested
+        assert {"thinking": "summarized"} in requested
         out = result.stdout
         assert "#   1. fix it" in out
         assert "#   /proj/notes.txt" in out
@@ -568,6 +591,24 @@ class ChatDoersTest(LineModeTest):
         # Every one of them is the chat's, none reached claude as a prompt
         transcript = self.transcripts_of_fake()
         assert [entry["message"]["content"] for entry in transcript] == ["fix it"]
+
+    def test_a_chat_shows_progress_notes_and_the_thinking_once_asked(self):
+        result = self.chat("think\n/thinking on\nthink again\n")
+        assert result.returncode == 0, result.stderr
+        out = result.stdout
+        # The notes claude writes between its calls, then its thinking
+        assert re.search(r"claude   progress +Looked under updates\n", out)
+        assert re.search(r"claude   thinking +Looked under summarized\n", out)
+        assert self.requested() == [
+            {"thinking": "omitted"},
+            {"thinking": "summarized"},
+        ]
+
+    def test_the_setting_shows_the_thinking_from_the_start(self):
+        result = self.chat("think\n", CLAUDE_AIRLOCK_THINKING="1")
+        assert result.returncode == 0, result.stderr
+        assert re.search(r"claude   thinking +Looked under summarized\n", result.stdout)
+        assert self.requested() == [{"thinking": "summarized"}]
 
     def transcripts_of_fake(self) -> list[dict]:
         path = self.environment()["FAKE_TRANSCRIPT"]

@@ -228,7 +228,7 @@ class Listener:
         if not isinstance(event.get("type"), str):
             self._parts.drift.missed("event.type")
         self._parts.turns.current.piece(event)
-        self._parts.replies.piece(event)
+        self._parts.replies.piece(event, message.get("thinking_display"))
 
     def _turn_over(self, result: dict) -> None:
         """A turn ended: write the rest of it and what it took. Not for a

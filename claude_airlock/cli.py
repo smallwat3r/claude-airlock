@@ -638,6 +638,7 @@ def recorded_session(
                 start=said,
                 guarded=settings.injection_stop,
                 hosts=hosts,
+                thinking=settings.thinking,
             )
         # Each mount of the session checked as one, those of its doors
         # with the rest

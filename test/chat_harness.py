@@ -47,7 +47,10 @@ BUNCH_GAP = 0.12
 # replies with what it was told, one that starts with "later" once the
 # test lets it (see let_ask), and one that starts with "twice" asks a
 # second time once it has the first answer. One that starts with "slow"
-# is answered in pieces, a moment apart. A request for a permission mode
+# is answered in pieces, a moment apart. One that starts with "think"
+# tells a block of thinking first, as Claude Code tells one under the
+# display it was last asked for: notes alone when asked for none. A
+# request for a permission mode
 # is answered as claude does, for the two modes it knows here, and one
 # for its settings with the effort and the model it is given here, after
 # a while when told so. A prompt that starts with a slash
@@ -110,6 +113,22 @@ def reply(text, pieces=()):
     say({"type": "assistant", "message": {"content": [block]}})
     if pieces:
         piece("content_block_stop")
+
+def thought(display):
+    text = "Looked under " + str(display)
+    block = {"type": "thinking", "thinking": text, "signature": "s"}
+    shown = {"thinking_display": display}
+    started = {"type": "message_start", "message": {"id": "m-" + text}}
+    say({"type": "stream_event", "event": started, **shown})
+    empty = {"type": "thinking", "thinking": "", "signature": ""}
+    started = {"type": "content_block_start", "content_block": empty}
+    say({"type": "stream_event", "event": started, **shown})
+    delta = {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": text}}
+    say({"type": "stream_event", "event": delta, **shown})
+    piece("content_block_stop")
+    record("assistant", [block])
+    whole = {"id": "m-" + text, "content": [block]}
+    say({"type": "assistant", "message": whole, **shown})
 
 def allowed():
     call = {"type": "tool_use", "id": "t1", "name": "Bash"}
@@ -219,6 +238,8 @@ def reached():
 # The ids the prompts were given under, by which claude keeps the files
 # as they were before each
 prompted = set()
+# The display of thinking Claude Code asks for, as it was last told
+display = None
 while True:
     said = told()
     if said is None:
@@ -231,6 +252,9 @@ while True:
             noted("thinking", request.get("thinking_display"))
             if os.environ.get("FAKE_THINKING") == "refused":
                 answer.update(subtype="error", error="unknown request")
+            else:
+                display = request.get("thinking_display")
+                display = "updates" if display == "omitted" else display
         elif request["subtype"] == "side_question":
             answer["response"] = {"response": "Aside: " + request["question"]}
         elif request["subtype"] in ("background_tasks", "stop_task"):
@@ -290,6 +314,9 @@ while True:
         reply("they are " + subagents())
     elif asked.startswith("edit"):
         reply("it " + edited())
+    elif asked.startswith("think"):
+        thought(display)
+        reply("thought")
     elif asked.startswith("slow"):
         reply("one\\ntwo\\nthree", ["one\\n", "two\\n", "three"])
     else:
@@ -347,7 +374,7 @@ def a_chat(
         Layout(),
         lambda *_told: claude,
         screen,
-        guard=guard,
+        chosen=talk.Chosen(guard),
         hosts=hosts,
     )
     chat._agent = claude

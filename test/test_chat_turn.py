@@ -723,6 +723,58 @@ class ReplyTest:
         # What /copy is given is the reply alone, as claude wrote it
         assert told == ["Done."]
 
+    def test_progress_notes_are_shown_under_a_line_of_their_own_without_thinking(self):
+        # Asked for no summary, Claude Code asks for claude's notes
+        # between its calls, and tells each piece and whole of them
+        # under that display: shown, the rest of its thinking is not
+        replies, _ = self.stream(Layout(compact=True, colour=True))
+        assert not replies.thinking
+        thought = {"type": "thinking", "thinking": "", "signature": ""}
+        note = "Found the bug in parse(), fixing it next."
+        delta = {"type": "thinking_delta", "thinking": note}
+        with written() as lines:
+            replies.piece(piece("message_start", message={"id": "m1"}), "updates")
+            started = piece("content_block_start", content_block=thought)
+            replies.piece(started, "updates")
+            replies.piece(piece("content_block_delta", delta=delta), "updates")
+            replies.piece(piece("content_block_stop"))
+            # Its whole is passed over, the pieces were written
+            whole = {"type": "thinking", "thinking": note}
+            told = message(
+                "assistant", whole, message={"id": "m1"}, thinking_display="updates"
+            )
+            replies.whole(told)
+        plain_lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in lines]
+        assert re.search(r"claude   progress$", plain_lines[1])
+        assert plain_lines[2:] == [f"| {note}", ""]
+        # Dimmed as thinking is
+        assert replying.painted(replying.THINKING_STYLE, note) in lines[2]
+        # A summary told under another display is not shown, nor a note
+        # with no text, whole or in pieces
+        with written() as lines:
+            replies.piece(piece("message_start", message={"id": "m2"}), "summarized")
+            replies.piece(started, "summarized")
+            replies.piece(piece("content_block_delta", delta=delta), "summarized")
+            replies.piece(piece("content_block_stop"))
+            replies.whole(message("assistant", whole, thinking_display="summarized"))
+            replies.whole(message("assistant", whole))
+            replies.piece(piece("message_start", message={"id": "m3"}), "updates")
+            replies.piece(started, "updates")
+            replies.piece(piece("content_block_stop"))
+            empty = {"type": "thinking", "thinking": "", "signature": "s"}
+            replies.whole(
+                message(
+                    "assistant", empty, message={"id": "m3"}, thinking_display="updates"
+                )
+            )
+        assert lines == []
+        # Told whole alone, written whole
+        with written() as lines:
+            replies.whole(message("assistant", whole, thinking_display="updates"))
+        plain_lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in lines]
+        assert re.search(r"claude   progress$", plain_lines[0])
+        assert plain_lines[1:] == [f"| {note}", ""]
+
     def test_the_blocks_of_code_of_a_reply_are_as_written_between_their_fences(self):
         text = (
             "Run this:\n```sh\nmake test\n  make lint\n```\nthen\n"

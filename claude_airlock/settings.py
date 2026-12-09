@@ -135,6 +135,10 @@ class Settings:
     # positive, the session is in a sandbox already, and what is flagged
     # is flagged and recorded either way
     injection_stop: bool = False
+    # Whether line mode shows claude's thinking from the start, as a
+    # summary, rather than the notes claude writes between its calls
+    # alone, see chat/commands/thinking.py
+    thinking: bool = False
     # Whether a session runs in a tmux of its own on the host, for
     # --attach to reach it from another terminal, see tmux.py
     tmux: bool = False
@@ -467,6 +471,11 @@ SETTINGS = (
         "INJECTION_STOP",
         Kind.SWITCH,
         "1 stops a turn in line mode once it read what looks forged",
+    ),
+    Setting(
+        "THINKING",
+        Kind.SWITCH,
+        "1 shows claude's thinking in line mode from the start, as a summary",
     ),
     Setting(
         "TMUX",

@@ -112,6 +112,12 @@ HOLD_QUIET = 2.0
 # italics, which a display without them shows underlined, as Emacs does
 THINKING = "thinking"
 THINKING_STYLE = DIM
+# The notes claude writes between its calls, what it found and what it
+# does next: blocks of thinking too, told as such by the display Claude
+# Code says it asked for them under. Shown as thinking is, under a line
+# of their own
+PROGRESS = "progress"
+UPDATES = "updates"
 
 
 def wrapped(line: str, width: int, under: str | None = None) -> list[str]:
@@ -654,17 +660,22 @@ class Voice:
 
 REPLY = Voice(Kind.REPLY, "text")
 THOUGHT = Voice(THINKING, THINKING, THINKING_STYLE)
+NOTE = Voice(PROGRESS, THINKING, THINKING_STYLE)
 # An answer of claude's kept out of the conversation, see aside.py
 ASIDE = Voice("aside", "text")
 # By the type of a block
 _VOICES = {"text": REPLY, THINKING: THOUGHT}
 
 
-def _voice_of(block: object, thinking: bool) -> Voice | None:
+def _voice_of(block: object, thinking: bool, display: object) -> Voice | None:
     """How a block of what claude makes is shown, none for one that is
-    not: but text and, when it is shown, thinking (see ReplyStream)."""
+    not: but text, the notes claude writes between its calls, and its
+    thinking when that is shown (see ReplyStream). A block of thinking is
+    a note when Claude Code says it asked for notes alone (display)."""
     kind = block.get("type") if isinstance(block, dict) else None
     voice = _VOICES.get(kind) if isinstance(kind, str) else None
+    if voice is THOUGHT and display == UPDATES:
+        return NOTE
     return None if voice is THOUGHT and not thinking else voice
 
 
@@ -715,7 +726,11 @@ class ReplyStream:
     What claude thinks is told the same way, as a summary of it when
     claude is asked for one (see thinking.py), and written as a reply is
     while thinking says it is to be: under a line of its own, dimmed
-    (see THOUGHT). Claude tells it with no text when it is not asked."""
+    (see THOUGHT). When claude is asked for no summary, Claude Code asks
+    for the notes claude writes between its calls instead, and tells
+    the pieces and the whole of each under that display: those are
+    written as thinking is, whatever thinking says, under a line of their
+    own (see NOTE). The rest of its thinking is then told with no text."""
 
     def __init__(
         self,
@@ -778,8 +793,9 @@ class ReplyStream:
         self._let_out()
         self._holds_since = time.monotonic()
 
-    def piece(self, event: dict) -> None:
-        """Take in a piece of what claude is making."""
+    def piece(self, event: dict, display: object = None) -> None:
+        """Take in a piece of what claude is making, with the display of
+        thinking Claude Code says it was made under, if it says one."""
         kind = event.get("type")
         if kind == "message_start":
             self._message = _message_id(event)
@@ -787,7 +803,7 @@ class ReplyStream:
         elif kind == "message_stop":
             self._message = None
         elif kind == "content_block_start":
-            voice = _voice_of(event.get("content_block"), self.thinking)
+            voice = _voice_of(event.get("content_block"), self.thinking, display)
             if voice is not None:
                 self.finish()
                 # Its whole is owed, whether it comes while its pieces do
@@ -815,8 +831,9 @@ class ReplyStream:
         if "local_command_run" in message:
             return
         of = _message_id(message)
+        display = message.get("thinking_display")
         for block in content_blocks(message):
-            voice = _voice_of(block, self.thinking)
+            voice = _voice_of(block, self.thinking, display)
             text = block.get(voice.key) if voice else None
             if voice is None or not isinstance(text, str):
                 continue

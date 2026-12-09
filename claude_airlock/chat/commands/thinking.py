@@ -2,10 +2,14 @@
 
 In print mode claude tells its thinking with no text, unless it is asked
 for a summary (set_max_thinking_tokens with a thinking_display, which
-leaves the budget of thinking as it is). A chat asks for one as it
-starts, and writes it as a reply is written, dimmed under a line of its
-own, see THOUGHT of reply.py. /thinking off asks for none, and none is
-shown from then on."""
+leaves the budget of thinking as it is). Asked for none, Claude Code asks
+for the notes claude writes between its calls instead, which are short
+where a summary is long: a chat asks for none as it starts and shows the
+notes (see NOTE of reply.py), or a summary when CLAUDE_AIRLOCK_THINKING
+says so. /thinking on asks for a summary, written as a reply is, dimmed
+under a line of its own (see THOUGHT of reply.py), /thinking off for none
+again. Each switch changes what the model is asked, which has the next
+request read the conversation anew rather than from the cache."""
 
 from __future__ import annotations
 
@@ -23,18 +27,26 @@ WORDS = {"on": True, "off": False}
 
 class Thinking:
     """Whether claude's thinking is shown, which the replies write while
-    it is (see ReplyStream.thinking), and what asks claude for it."""
+    it is (see ReplyStream.thinking), and what asks claude for it: shown
+    from the start when on."""
 
-    def __init__(self, page: Page, replies: ReplyStream, request: Request):
+    def __init__(
+        self, page: Page, replies: ReplyStream, request: Request, on: bool = False
+    ):
         self._page = page
         self._replies = replies
         self._request = request
+        self._on = on
 
     def start(self) -> None:
-        """Ask for the summary as the chat starts, not waited for: the
-        thinking is shown unless claude refuses it, which is said."""
-        self._replies.thinking = True
-        self._ask(True, self._refused, waited=False)
+        """Ask for the summary or the notes as the chat starts, not waited
+        for: what was asked for is shown unless claude refuses it, which
+        is said."""
+        self._replies.thinking = self._on
+        if self._on:
+            self._ask(True, self._refused, waited=False)
+        else:
+            self._ask(False, self._notes_refused, waited=False)
 
     def command(self, words: list[str]) -> None:
         """/thinking: say whether it is shown, or show it or not."""
@@ -48,8 +60,10 @@ class Thinking:
             # At once, whatever claude answers: what it still sends is
             # not shown
             self._replies.thinking = False
-            self._ask(False, self._refused)
-            self._page.note("chat", "claude's thinking is not shown")
+            self._page.note(
+                "chat", "claude's thinking is not shown, its progress notes are"
+            )
+            self._ask(False, self._notes_refused)
             return
         self._ask(True, self._shown)
 
@@ -66,10 +80,18 @@ class Thinking:
         self._page.note("chat", "claude's thinking is shown, as a summary")
 
     def _refused(self, response: dict) -> None:
-        """Say that claude did not take what it was asked for, if it did
-        not: the thinking is then not shown."""
+        """Say that claude did not take the summary it was asked for, if
+        it did not: the thinking is then not shown."""
         if response.get("subtype") == "success":
             return
         self._replies.thinking = False
         reason = given(response.get("error")) or "claude refused"
         self._page.note("chat", f"claude's thinking is not shown: {reason}")
+
+    def _notes_refused(self, response: dict) -> None:
+        """Say that claude did not take being asked for no summary, if it
+        did not: the notes may not come, the thinking is not shown."""
+        if response.get("subtype") == "success":
+            return
+        reason = given(response.get("error")) or "claude refused"
+        self._page.note("chat", f"claude's progress notes not asked for: {reason}")

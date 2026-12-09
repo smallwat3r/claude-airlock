@@ -62,7 +62,7 @@ from .guard import Brake, Guard, Interrupt
 from .listener import Listener
 from .parts import Parts
 from .pipe import Agent, Answer, Unread
-from .reply import ASIDE, THINKING, THINKING_STYLE
+from .reply import ASIDE, PROGRESS, THINKING, THINKING_STYLE
 from .status import Sandbox
 from .tasks import Progress
 from .terminal.console import Console
@@ -151,6 +151,17 @@ class Life(enum.Enum):
         return {Life.RUNNING: Life.LEAVING, Life.ENDED: Life.CLOSING}.get(self, self)
 
 
+@dataclasses.dataclass(frozen=True)
+class Chosen:
+    """What the user chose of a chat by the settings: what stops a turn
+    for what claude was given to read, none when that is off (see
+    guard.py), and whether claude's thinking is shown from the start
+    (see thinking.py)."""
+
+    guard: Guard | None = None
+    thinking: bool = False
+
+
 class Chat:
     """The conversation with one session, see the module. With connect,
     what reaches claude for it: the session of a docker command, see
@@ -165,9 +176,10 @@ class Chat:
         console: Console | None = None,
         handover: Handover | None = None,
         start: Event | None = None,
-        guard: Guard | None = None,
+        chosen: Chosen | None = None,
         hosts: Hosts | None = None,
     ):
+        chosen = chosen or Chosen()
         self._host = host
         # How the sandbox was started as the launcher noted it, said first
         self._start = start
@@ -187,14 +199,14 @@ class Chat:
         # none when the user switched that off
         self._brake = (
             Brake(
-                guard,
+                chosen.guard,
                 parts,
                 self._stop_claude,
                 self._send,
                 self._gone,
                 self._stopped_by_brake,
             )
-            if guard
+            if chosen.guard
             else None
         )
         self._listener = Listener(parts, lambda: self._agent, self._brake)
@@ -222,7 +234,7 @@ class Chat:
         )
         # The prompts claude was given, by the id each was given under
         self._prompts = Prompts()
-        self._thinking = Thinking(page, parts.replies, self._request)
+        self._thinking = Thinking(page, parts.replies, self._request, chosen.thinking)
         background = Background(page, parts.tasks, self._request, self._read_line)
         doers = Doers(
             show=WholeCalls(host, page, parts.seen).show,
@@ -808,6 +820,7 @@ def chat(
     guarded: bool = False,
     hosts: Hosts | None = None,
     on_started: Callable[[], None] = lambda: None,
+    thinking: bool = False,
 ) -> int:
     """Talk to the session a docker command runs, given its arguments, in
     the sandbox it was started with. Returns how docker ended. What the
@@ -815,7 +828,8 @@ def chat(
     the sandbox was started is said first, as a trace shows it. Guarded,
     a turn is stopped for what claude was given to read, see guard.py.
     With hosts, the user is asked about those the egress filter does not
-    allow, see hosts.py. on_started is told once docker was started."""
+    allow, see hosts.py. on_started is told once docker was started. With
+    thinking, claude's thinking is shown from the start, see thinking.py."""
     # What is said is dimmed in a trace, where it was read before. Not here.
     styles = {**STYLES, Kind.REPLY: PLAIN, Kind.COMMAND: PLAIN}
     layout = dataclasses.replace(
@@ -825,6 +839,7 @@ def chat(
             Kind.REPLY: REPLY_HEAD_STYLE,
             ASIDE.what: REPLY_HEAD_STYLE,
             THINKING: THINKING_STYLE,
+            PROGRESS: THINKING_STYLE,
         },
         labels={"why": REASON_STYLE},
     )
@@ -839,7 +854,7 @@ def chat(
         on_started()
         return agent
 
-    guard = Guard() if guarded else None
+    chosen = Chosen(Guard() if guarded else None, thinking)
     return Chat(
-        host, sandbox, layout, connect, console, handover, start, guard, hosts
+        host, sandbox, layout, connect, console, handover, start, chosen, hosts
     ).run()
