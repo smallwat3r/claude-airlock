@@ -34,13 +34,19 @@ from claude_airlock.recording.transcripts.copier import Copier, catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_list, session_trace, stream, trace
 from claude_airlock.report.layout import (
+    BOLD,
+    GREEN,
     HEADER_INDENT,
     JSON_SCHEMA,
     MOST_DETAIL,
+    PLAIN,
+    SGR,
     Layout,
+    Piece,
     event_json,
     folded,
     json_time,
+    rows,
     went_wrong,
 )
 from claude_airlock.report.records.door_events import use_event
@@ -1187,6 +1193,35 @@ class TraceTest(LauncherTest):
         assert [row.startswith("\x1b[2m") for row in coloured] == [True] * len(laid)
         # In a file, as long as it is
         assert Layout().header([text]) == [f"# {text}"]
+
+    def test_the_rows_after_the_first_can_be_narrower(self):
+        assert rows("abcdefghij", 4, then=3) == ["abcd", "efg", "hij"]
+        assert rows("aaa bbbbb", 6, then=3) == ["aaa ", "bbb", "bb"]
+        # Not cut at a space where what goes on would not fit the next row
+        assert rows("aaaaa bbbbbb", 10, then=2) == ["aaaaa bbbb", "bb"]
+        # A style open where a row is cut goes on in the next
+        bold = "\x1b[1m"
+        assert rows(f"{bold}aaaa bbbbbbbb\x1b[0m", 8, then=6) == [
+            f"{bold}aaaa \x1b[0m",
+            f"{bold}bbbbbb\x1b[0m",
+            f"{bold}bb\x1b[0m",
+        ]
+
+    def test_a_header_line_of_pieces_has_each_in_its_style(self):
+        named = [Piece(BOLD, "1."), Piece(PLAIN, " "), Piece(GREEN, "x\nready\x1b[2J")]
+        # Each piece cleaned and on one line, as a header line is
+        assert Layout().header_pieces([named]) == ["# 1. x\\nready[2J"]
+        assert Layout(colour=True).header_pieces([named]) == [
+            "\x1b[2m# \x1b[0m\x1b[1m1.\x1b[0m \x1b[32mx\\nready[2J\x1b[0m"
+        ]
+        # At a terminal the rows of the same line without colour, each
+        # under the indent with the style of what it goes on with
+        long = [Piece(BOLD, "1."), Piece(PLAIN, " "), Piece(GREEN, "/p " * 30)]
+        plain = Layout(compact=True, width=lambda: 40).header_pieces([long])
+        laid = Layout(colour=True, compact=True, width=lambda: 40).header_pieces([long])
+        assert len(laid) == len(plain) > 2
+        assert [SGR.sub("", row).rstrip() for row in laid] == plain
+        assert all(row.startswith(HEADER_INDENT + "\x1b[32m/p") for row in laid[1:])
 
     def test_at_a_terminal_a_trace_is_laid_out_as_wide_as_it_is(self, monkeypatch):
         # Asked each time: the terminal can be made wider meanwhile

@@ -21,7 +21,7 @@ from ..files import Unopened, bounded_lines, line_read, plain_below, plain_or_wh
 from ..projects import projects_dir_of
 from ..recording.transcripts.copies import copy_path, length
 from ..settings import Host
-from .layout import JSON_SCHEMA
+from .layout import BOLD, CYAN, DIM, GREEN, JSON_SCHEMA, PLAIN, RED, Piece, Style
 from .shown import size
 from .transcripts.entries import (
     SHORT_ID,
@@ -59,6 +59,40 @@ BRANCH_WIDTH = 60
 # What the title of a session read in part says where neither Claude's
 # title nor a prompt is in what was read
 NONE_READ = f"(no prompt in its first {LISTED_START >> 10} kB)"
+
+
+@dataclass(frozen=True)
+class RowStyles:
+    """How a session is shown in colour, a style for each thing said of
+    it: when it last did something, as much of its id as tells it apart,
+    how long its transcript is, that it was removed, the number the
+    chat's /resume lists it by, its title, the git branch it was last on
+    and its latest prompt. A record and not an enum: two of them can be
+    in one style, which would make one enum member the other's alias."""
+
+    when: Style
+    shown_id: Style
+    bytes: Style
+    removed: Style
+    number: Style
+    title: Style
+    branch: Style
+    latest: Style
+
+
+# Each session starts at its time, in a colour of its own, the number to
+# type and the title stand out, the branch in the colour git gives one,
+# and what is seldom needed is dimmed
+ROW_STYLES = RowStyles(
+    when=CYAN,
+    shown_id=DIM,
+    bytes=DIM,
+    removed=RED,
+    number=BOLD,
+    title=BOLD,
+    branch=GREEN,
+    latest=DIM,
+)
 
 
 class Ends(NamedTuple):
@@ -146,10 +180,24 @@ class SessionRow:
     def head(self) -> str:
         """The time, the start of the id (enough to name it to --trace),
         the length, and whether it was removed."""
+        return "".join(piece.text for piece in self.head_pieces)
+
+    @property
+    def head_pieces(self) -> list[Piece]:
+        """The head as pieces, each in its style in colour, see
+        ROW_STYLES."""
+        styles = ROW_STYLES
         when = f"{self.last:%Y-%m-%d %H:%M}" if self.last else ""
-        removed = "  REMOVED" if self.removed else ""
         shown_id = self.shown_id or short_id(self.path)
-        return f"{when:16}  {shown_id}  {size(self.bytes):>7}{removed}"
+        pieces = [
+            Piece(styles.when, f"{when:16}"),
+            Piece(PLAIN, "  "),
+            Piece(styles.shown_id, shown_id),
+            Piece(PLAIN, "  "),
+            Piece(styles.bytes, f"{size(self.bytes):>7}"),
+        ]
+        removed = [Piece(PLAIN, "  "), Piece(styles.removed, "REMOVED")]
+        return pieces + (removed if self.removed else [])
 
     @property
     def line(self) -> str:

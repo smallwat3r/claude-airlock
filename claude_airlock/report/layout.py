@@ -34,7 +34,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import IO, Any, NewType
+from typing import IO, Any, NamedTuple, NewType
 
 from ..events import (
     LABEL_WIDTH,
@@ -148,19 +148,23 @@ def columns_at_most(char: str) -> int:
     return 1
 
 
-def rows(line: str, columns: int, *, at_spaces: bool = True) -> list[str]:
+def rows(
+    line: str, columns: int, *, at_spaces: bool = True, then: int | None = None
+) -> list[str]:
     """A line as the rows of a terminal of that many columns that hold
-    it, whatever terminal it is: cut where the next character would not
-    fit in the one that shows it widest, and never before the first
-    character of a row, however wide that is. A row the terminal wrapped
-    itself would go on in its first column, where a line of the
+    it, whatever terminal it is, those after the first of then columns
+    when given, for what goes ahead of them: cut where the next character
+    would not fit in the one that shows it widest, and never before the
+    first character of a row, however wide that is. A row the terminal
+    wrapped itself would go on in its first column, where a line of the
     launcher's starts, with what the line has there. At spaces, after
     the last space of a row instead, unless what would go on to the next
-    row with it takes more than half of one: no character is left out
-    either way, a space at the end of a row shows as none. A style of
-    colour that is open where a row is cut is ended there, and goes on in
-    the next."""
+    row with it takes more than half of one, or more than the next row
+    holds: no character is left out either way, a space at the end of a
+    row shows as none. A style of colour that is open where a row is cut
+    is ended there, and goes on in the next."""
     room = max(1, columns)
+    later = room if then is None else max(1, then)
     if len(line) <= room and line.isascii() and "\t" not in line and "\x1b" not in line:
         return [line]
     cut: list[str] = []
@@ -179,14 +183,14 @@ def rows(line: str, columns: int, *, at_spaces: bool = True) -> list[str]:
         taken = columns_at_most(line[at])
         if taken > left and left < room:
             moved = left_spaced - left
-            if at_spaces and spaced > start and moved <= room // 2:
-                end, ended, left = spaced, style_spaced, room - moved
+            if at_spaces and spaced > start and moved <= min(room // 2, later):
+                end, ended, left = spaced, style_spaced, later - moved
             else:
-                end, ended, left = at, style, room
+                end, ended, left = at, style, later
             cut.append(opened + line[start:end] + (_RESET if ended else ""))
             # What went on to the next row with it may leave no room for
             # this character there either: it is looked at again
-            start, opened, spaced = end, ended, 0
+            start, opened, spaced, room = end, ended, 0, later
             continue
         left -= taken
         at += 1
@@ -407,12 +411,11 @@ def _header_lines(texts: list[str], style: Style = PLAIN) -> list[Shown]:
 def _header_rows(line: str, width: int) -> list[str]:
     """A header line as the rows of a terminal of that many columns that
     hold it (see rows), those after the first as far in as its text."""
-    first = rows(line, width)[0]
-    if len(first) == len(line):
-        return [line]
     room = max(NARROWEST, width - len(HEADER_INDENT))
-    rest = [HEADER_INDENT + row for row in rows(line[len(first) :], room)]
-    return [row.rstrip() for row in [first, *rest]]
+    first, *rest = rows(line, width, then=room)
+    if not rest:
+        return [line]
+    return [row.rstrip() for row in [first, *(HEADER_INDENT + row for row in rest)]]
 
 
 def _use_colour(env: Mapping[str, str]) -> bool:
@@ -429,6 +432,14 @@ def painted(style: Style, text: str) -> str:
     """Text in a style, as it is without one. What is painted has been
     through clean, it holds no escape of its own to end the style early."""
     return f"\x1b[{style}m{text}\x1b[0m" if style and text else text
+
+
+class Piece(NamedTuple):
+    """A piece of a header line, in a style of its own in colour: see
+    Layout.header_pieces."""
+
+    style: Style
+    text: str
 
 
 @dataclass
@@ -509,6 +520,29 @@ class Layout:
             Shown(painted(style, row))
             for line in _header_lines(texts)
             for row in _header_rows(line, width)
+        ]
+
+    def header_pieces(
+        self, lines: list[list[Piece]], style: Style = DIM
+    ) -> list[Shown]:
+        """Header lines each made of pieces, as header has them, in colour
+        each piece in its own style and the mark that starts the line in
+        style: for the parts of a line to stand apart. Each piece is
+        cleaned and on one line here, as the text of a header line is."""
+        if not self.colour:
+            return self.header(
+                ["".join(piece.text for piece in line) for line in lines]
+            )
+        start = painted(style, HEADER_START)
+        texts = [
+            start + "".join(painted(piece.style, flat(piece.text)) for piece in line)
+            for line in lines
+        ]
+        width = self._row_width()
+        return [
+            Shown(row)
+            for text in texts
+            for row in ([text] if width is None else _header_rows(text, width))
         ]
 
     def events(self, events: Iterable[Event]) -> list[Shown]:

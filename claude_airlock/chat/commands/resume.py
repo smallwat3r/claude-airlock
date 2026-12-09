@@ -9,8 +9,8 @@ from collections.abc import Callable
 
 from ...errors import Fatal
 from ...events import flat, labelled
-from ...report.layout import Shown
-from ...report.session_list import SessionRow, session_rows
+from ...report.layout import DIM, PLAIN, Piece, Shown
+from ...report.session_list import ROW_STYLES, SessionRow, session_rows
 from ...report.transcripts.entries import name_clash, session_files, sessions_named
 from ...report.unlisted import without_unlisted
 from ...settings import Host
@@ -135,22 +135,32 @@ class Resume:
 
     def _listed(self, heading: str, rows: list[SessionRow]) -> list[Shown]:
         """The heading and the sessions under it, each by its number, as
-        the rows they are written as, see Page.header."""
+        the rows they are written as, see Page.header_pieces."""
         width = len(str(len(rows)))
-        return self._page.header(
-            [labelled("chat", heading)]
+        return self._page.header_pieces(
+            [[Piece(DIM, labelled("chat", heading))]]
             + [
                 line
                 for number, row in enumerate(rows, 1)
-                for line in listed(f"  {number:>{width}}. ", row)
+                for line in listed(f"{number:>{width}}.", row)
             ]
         )
 
 
-def listed(mark: str, row: SessionRow) -> list[str]:
-    """A session as /resume lists it after its mark: the head of its row
-    and the git branch it was last on, then under them its title, and its
-    latest prompt where that is not its first."""
-    under = " " * len(mark)
-    lines = [f"{mark}{row.head}  {row.branch}".rstrip(), f"{under}{row.title}"]
-    return lines + ([f"{under}{LATEST}{row.latest}"] if row.latest else [])
+def listed(number: str, row: SessionRow) -> list[list[Piece]]:
+    """A session as /resume lists it after its number: the head of its
+    row and the git branch it was last on, then under them its title, and
+    its latest prompt where that is not its first. Each in its style in
+    colour, see ROW_STYLES."""
+    styles = ROW_STYLES
+    mark = f"  {number} "
+    under = Piece(PLAIN, " " * len(mark))
+    branch = [Piece(PLAIN, "  "), Piece(styles.branch, row.branch)]
+    lines = [
+        [Piece(PLAIN, "  "), Piece(styles.number, number), Piece(PLAIN, " ")]
+        + row.head_pieces
+        + (branch if row.branch else []),
+        [under, Piece(styles.title, row.title)],
+    ]
+    latest = [under, Piece(styles.latest, f"{LATEST}{row.latest}")]
+    return lines + ([latest] if row.latest else [])

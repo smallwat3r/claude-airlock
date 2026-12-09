@@ -36,6 +36,7 @@ from claude_airlock.chat.terminal import console
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.files import HELD_BY_BYTE, HELD_BY_VALUE, HELD_BY_WIDE_BYTE
+from claude_airlock.report import session_list
 from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
@@ -811,6 +812,43 @@ class CommandsTest(LauncherTest):
             assert ours.do("/resume") is local.Did.DONE
         assert lines == ["# chat        no other session of this project to resume"]
         assert handover.session == ""
+
+    def test_resume_lists_each_session_in_colour(self):
+        other = "0b1c2d3e-1111-4222-8333-444455556666"
+        said = [("fix the build", "main"), ("now\x1b[2J the docs", "docs")]
+        self.write_transcript(
+            other,
+            [
+                {
+                    "type": "user",
+                    "message": {"content": text},
+                    "gitBranch": branch,
+                    "timestamp": "2026-12-09T18:42:00Z",
+                }
+                for text, branch in said
+            ],
+        )
+        styles = session_list.ROW_STYLES
+        resume = resuming.Resume(
+            page(Layout(colour=True)),
+            self.host,
+            saying.Session(),
+            turn.Turns(),
+            lambda _: "",
+            local.Handover(),
+        )
+        with written() as lines:
+            assert not resume.resume([])
+        heading, head, title, latest = lines
+        assert heading.startswith("\x1b[2m# ")
+        # The number to type, when, the branch and what the session is
+        # about each in its own style, what the session said cleaned
+        assert head.startswith(f"\x1b[2m# \x1b[0m  \x1b[{styles.number}m1.\x1b[0m ")
+        assert f"\x1b[{styles.when}m20" in head
+        assert f"\x1b[{styles.shown_id}m{other[:8]}\x1b[0m" in head
+        assert head.endswith(f"\x1b[{styles.branch}mdocs\x1b[0m")
+        assert title.endswith(f"\x1b[{styles.title}mfix the build\x1b[0m")
+        assert latest.endswith(f"\x1b[{styles.latest}m... now[2J the docs\x1b[0m")
 
     def test_resume_lists_no_more_sessions_than_the_terminal_has_rows_for(self):
         said = [("fix the build", "main"), ("now the docs", "docs")]

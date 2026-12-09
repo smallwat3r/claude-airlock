@@ -14,6 +14,7 @@ from ...report.layout import (
     GUTTER,
     NARROWEST,
     Layout,
+    Piece,
     Shown,
     Style,
     Styled,
@@ -234,6 +235,11 @@ class Page:
         own when given one, at a terminal in as many rows as each takes,
         see Layout.header."""
         return self.layout.header(texts, style)
+
+    def header_pieces(self, lines: list[list[Piece]]) -> list[Shown]:
+        """Header lines made of pieces, each in a style of its own, see
+        Layout.header_pieces."""
+        return self.layout.header_pieces(lines)
 
     def say(self, notes: list[str]) -> None:
         """Lines about the chat itself, as the header lines of a trace,
