@@ -342,6 +342,23 @@ class TerminalTest(LineModeTest):
         # And so is the prompt once the turn is over
         assert re.search(r"net:open  effort:high\s+> ", plain)
 
+    def test_at_a_terminal_a_line_entered_leaves_the_status_behind(self):
+        said = self.at_a_terminal(
+            ("> ", "hello\r"),
+            ("# ready", ""),
+            ("> ", "again\r"),
+            ("# ready", ""),
+            ("> ", "\x04"),
+        )
+        rows = _screen(said)
+        head = "[claude-proj] net:open"
+        # Each line under what came before it, not under the status it
+        # was typed under: the prompt the user is at has it, alone
+        for line in ("> hello", "> again"):
+            assert not rows[rows.index(line) - 1].startswith(head), rows
+        assert [row for row in rows if row.startswith(head)] == [head], rows
+        assert rows.index(head) > rows.index("> again"), rows
+
     def test_at_a_terminal_the_subagents_are_counted_above_the_prompt(self):
         said = self.at_a_terminal(
             ("> ", "agents\r"),

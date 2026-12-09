@@ -232,7 +232,9 @@ joins the words of a part: the time after a limit is when it resets.
 - Only the limits your plan has are shown, from the first reply of a
   session on.
 - At a terminal the status is redrawn in place while a turn runs, and
-  when the terminal gets wider. Elsewhere, such as an Emacs shell
+  when the terminal gets wider. Once you enter a line, the status
+  above it goes: only the prompt you are at has one, and the `# turn`
+  lines say what each turn used. Elsewhere, such as an Emacs shell
   buffer, it is written with each prompt.
 - `/status` shows it in full, a line for each thing, plus how far each
   subagent is, how many tokens the context holds, the day each limit

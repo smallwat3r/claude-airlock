@@ -272,13 +272,18 @@ class ConsoleTest(LauncherTest):
     def test_editline_is_given_the_prompt_alone_and_the_head_is_written_for_it(self):
         head = "\x1b[1;32m[claude-x]\x1b[0m \x1b[33mnet:open\x1b[0m"
         given: list[str] = []
+        # What the console wrote before the line was read
+        before: list[str] = []
+        out = io.StringIO()
 
         def typed(prompt: str) -> str:
             given.append(prompt)
+            before.append(out.getvalue())
             return "hello"
 
         def read(editline: bool) -> str:
-            out = io.StringIO()
+            out.seek(0)
+            out.truncate()
             screen = console.Console(str(self.project), out=out, columns=lambda: 80)
             screen._redrawn, screen._hooked = True, False
             screen._library = (
@@ -293,16 +298,15 @@ class ConsoleTest(LauncherTest):
             ):
                 buffer.return_value = ""
                 assert screen.read(screens.as_prompt("> "), headed=True) == "hello"
-            return out.getvalue()
+            return before[-1]
 
         # Editline writes an escape with the character after it, and
-        # neither before a line break: the head is not its to write.
-        # Then the line as it was read, nobody typed it here
-        assert read(editline=True) == head + "\nhello\n"
+        # neither before a line break: the head is not its to write
+        assert read(editline=True) == head + "\n"
         assert given == ["> "]
         # GNU readline writes all of it, the escapes marked as taking
         # no column
-        assert read(editline=False) == "hello\n"
+        assert read(editline=False) == ""
         assert given[1] == screens.uncounted(head) + "\n> "
 
     def test_ctrl_c_ends_the_wait_for_a_line_with_the_console_let_go_of(self):
@@ -877,13 +881,32 @@ class ConsoleTest(LauncherTest):
         screen._head, screen._working = ["model x"], ["# working 5s"]
         screen._shown = screen._above() + "> "
         screen._entered("hi")
-        assert out.getvalue() == "\x1b[1A\x1b[2A\r\x1b[Jmodel x\n> hi\n"
+        assert out.getvalue() == "\x1b[1A\x1b[2A\r\x1b[J> hi\n"
         # Nor the rows that said how far the subagents were
         screen._working = ["# working 5s", "# agents 2 running", "#   Map it: 5s"]
         screen._reading = "> "
         screen._shown = screen._above() + "> "
         screen._entered("ho")
-        assert out.getvalue().endswith("\x1b[1A\x1b[4A\r\x1b[Jmodel x\n> ho\n")
+        assert out.getvalue().endswith("\x1b[1A\x1b[4A\r\x1b[J> ho\n")
+
+    def test_an_entered_line_leaves_no_head_above_it(self):
+        # The status as it was when the line was typed: one for each line
+        # entered would pile up, the next prompt has it as it is now
+        for library in (libraries.GnuReadline(), libraries.Editline()):
+            out = io.StringIO()
+            screen = console.Console(str(self.project), out=out, columns=lambda: 10)
+            screen._redrawn, screen._reading, screen._headed = True, "> ", True
+            screen._library = library
+            screen._head = ["model x", "ctx 3%"]
+            screen._shown = screen._above() + "> "
+            screen._entered("hi")
+            assert out.getvalue() == "\x1b[1A\x1b[2A\r\x1b[J> hi\n"
+            terminal = pyte.Screen(10, 6)
+            terminal.set_mode(pyte.modes.LNM)
+            # As Enter leaves it, under the line
+            pyte.Stream(terminal).feed("call\nmodel x\nctx 3%\n> hi\n" + out.getvalue())
+            rows = [row.rstrip() for row in terminal.display]
+            assert rows[:3] == ["call", "> hi", ""]
 
     def test_at_a_terminal_what_runs_is_written_again_above_the_head(self):
         out = io.StringIO()

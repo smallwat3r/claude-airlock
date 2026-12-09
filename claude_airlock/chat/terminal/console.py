@@ -21,10 +21,12 @@ typed there without one. It is written once the turn is over.
 The prompt of a line can have a head, lines above it as a shell's prompt
 has (the status, see status.py), and above that the lines that say what
 runs now, a turn and the subagents of claude, see set_working. At a
-terminal it goes with the prompt, under what is written, and is written
-again in its place when it changes. Anywhere else it is written with the
-prompt of each line read, and once it changed under what is written
-next, with the prompt: never for the change alone, see _head_changed.
+terminal it goes with the prompt, under what is written, is written
+again in its place when it changes, and goes once a line is entered,
+see _entered: the prompt of the next line has it. Anywhere else it is
+written with the prompt of each line read, and once it changed under
+what is written next, with the prompt: never for the change alone, see
+_head_changed.
 A question has rows of its own above it instead, which say what it asks
 about, see ask: they go with its prompt everywhere, for nothing written
 meanwhile to come between them.
@@ -711,24 +713,24 @@ class Console:
             readline.remove_history_item(last - 1)
 
     def _entered(self, line: str) -> None:
-        """Write a line that was entered again in its style, in its place
-        under the head it was typed under, that head without the lines
-        that said what ran then: they would stay on the screen, no longer
-        true. The rows above a question stay as they are, see ask. Called
-        with the lock held."""
+        """Write a line that was entered again in its style, in its place,
+        without the head it was typed under: what that said would stay on
+        the screen once it is no longer true, the lines that said what ran
+        then most of all, and a copy of the status for each line entered
+        would pile up. The next prompt has the head as it is then. The
+        rows above a question stay as they are, see ask. Called with the
+        lock held."""
         prompt = self._reading
         line = shown_typed(line)
         styled = bool(self._sent and line.strip())
-        working = bool(self._working) and self._headed and self._question is None
+        headed = self._headed and self._question is None and bool(self._above())
         marked = self._opens_command()
-        if prompt is None or not (styled or working or marked):
+        if prompt is None or not (styled or headed or marked):
             return
         marks = self._marks if marked else NO_MARKS
         # From where Enter left the cursor, under it
-        shown = self._shown if working else SGR.sub("", prompt)
+        shown = self._shown if headed else SGR.sub("", prompt)
         out = self._erased_entered(shown, line)
-        if working and self._head:
-            out += "\n".join(self._head) + "\n"
         # A prompt in a colour of its own keeps it, a question is: the
         # style is of what was typed after it, and of a prompt without one
         own = bool(SGR.search(prompt))
