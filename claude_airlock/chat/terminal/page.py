@@ -26,6 +26,13 @@ from .console import Console
 from .plain import LINES_LEFT_OUT, REPLIES_LEFT_OUT, Window
 from .screen import first_row
 
+# A terminal gives each thing said above the head, how far the subagents
+# are and the latest of claude's thinking, no more than one part in so
+# many of its height: what is above the prompt is erased and written
+# again by the rows it takes, and no more of them can be than are on the
+# screen
+HEIGHT_PART = 3
+
 
 class Page:
     """What a chat writes, laid out as a trace is (see Layout), and when
@@ -195,6 +202,12 @@ class Page:
     def height(self) -> int:
         """How many rows the terminal has, see Console.height."""
         return self._console.height()
+
+    def rows_above(self, most: int) -> int:
+        """How many rows a thing said above the head may take: no more
+        than most, nor than its part of the terminal (see HEIGHT_PART),
+        one at least."""
+        return max(1, min(most, self.height // HEIGHT_PART))
 
     def working(self, line: str) -> None:
         """Say that a turn still runs above the head, as a header line,

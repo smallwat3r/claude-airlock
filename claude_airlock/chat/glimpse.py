@@ -4,10 +4,12 @@
 
 At a terminal, the rows above the prompt are written again in their place
 (see Console.set_working). Its latest sentences go there, as many as
-ROWS holds, under a line that says what they are and under the gutter of
-what the session wrote (see Page.said), as among the lines: below the
-other rows there, right above the status, written again as more of it
-comes, at most every EVERY seconds. Once claude stops thinking they stay
+ROWS holds, and the latest one whole however many rows it takes, up to
+MOST_ROWS: a sentence cut short is hard to make sense of. Under a line
+that says what they are and under the gutter of what the session wrote
+(see Page.said), as among the lines: below the other rows there, right
+above the status, written again as more of it comes, at most every
+EVERY seconds. Once claude stops thinking they stay
 LINGER seconds, for the user to read them, then go, the turn over or
 not: sooner when it thinks again, the new thinking in their place.
 
@@ -26,9 +28,13 @@ from ..events import clean
 from ..report.layout import Shown, Style
 from .terminal.page import Page
 
-# The most rows of it above the prompt, under the line that says what
-# they are
+# The rows of it above the prompt, under the line that says what they
+# are: as many of its latest sentences as fit in them
 ROWS = 3
+# The most rows the latest sentence takes, shown whole where it is longer
+# than ROWS, and fewer at a terminal without the rows for them (see
+# Page.rows_above), ROWS at least. Of one that is longer still, its end
+MOST_ROWS = 8
 # Seconds it stays once claude stopped thinking: long enough to read
 # ROWS rows of it
 LINGER = 10.0
@@ -45,16 +51,19 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _SPACES = re.compile(r"\s+")
 
 
-def latest(text: str, rows: Callable[[str], list[Shown]], room: int) -> list[Shown]:
-    """The rows of the latest sentences of a text that ROWS holds, given
-    what lays a text out in rows of that many characters: as many
-    sentences as fit, and of a last one that does not, its end after
-    CUT. None of an empty text."""
+def latest(
+    text: str, rows: Callable[[str], list[Shown]], room: int, most: int = ROWS
+) -> list[Shown]:
+    """The rows of the latest sentences of a text, given what lays a text
+    out in rows of that many characters: as many sentences as ROWS holds,
+    the latest whole in as many rows as it takes up to most, and of one
+    longer than that its end after CUT, in most rows. None of an empty
+    text."""
     sentences = [s for s in _SENTENCE_END.split(text) if s]
     shown: list[Shown] = []
     for start in range(len(sentences) - 1, -1, -1):
         laid = rows(" ".join(sentences[start:]))
-        if len(laid) > ROWS:
+        if len(laid) > (most if start == len(sentences) - 1 else ROWS):
             break
         shown = laid
     if shown or not sentences:
@@ -63,17 +72,17 @@ def latest(text: str, rows: Callable[[str], list[Shown]], room: int) -> list[Sho
     room = max(1, room)
     # A row broken at a space holds less than its room: less and less of
     # the sentence until what is left fits
-    keep = ROWS * room - len(CUT)
+    keep = most * room - len(CUT)
     while keep > 0:
         end = last[-keep:]
         if keep < len(last) and not last[-keep - 1].isspace():
             # From the first whole word on
             end = end.partition(" ")[2] or end
         laid = rows(CUT + end.lstrip())
-        if len(laid) <= ROWS:
+        if len(laid) <= most:
             return laid
         keep -= max(1, room // 4)
-    return rows(CUT)[:ROWS]
+    return rows(CUT)[:most]
 
 
 class Glimpse:
@@ -143,7 +152,8 @@ class Glimpse:
         if not text:
             return
         room = self._page.said_width or len(text)
-        rows = latest(text, self._rows, room)
+        most = max(ROWS, self._page.rows_above(MOST_ROWS))
+        rows = latest(text, self._rows, room, most)
         if rows:
             self._page.glimpse([*self._page.above_prompt([self._label]), *rows])
         self._shown = bool(rows)

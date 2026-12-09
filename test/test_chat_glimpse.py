@@ -42,6 +42,7 @@ def shown(screen: console.Console) -> list[str]:
 class GlimpseTest:
     def test_the_latest_sentences_that_fit_are_shown(self):
         screen, page = terminal()
+        screen.height = lambda: 24
         clock = Clock()
         shows = glimpsing.Glimpse(page, "thinking", PLAIN, clock)
         with written():
@@ -76,9 +77,21 @@ class GlimpseTest:
                 "| less than the code does. Then the README, with its table",
                 "| of settings and examples. Last the changelog.",
             ]
+            clock.now += glimpsing.EVERY
             shows.take(" " + "A long sentence goes on and on " * 7 + "to its end.")
+            # One alone longer than the rows, whole in as many as it takes
+            assert shown(screen) == [
+                "# thinking",
+                "| A long sentence goes on and on A long sentence goes on and",
+                "| on A long sentence goes on and on A long sentence goes on",
+                "| and on A long sentence goes on and on A long sentence goes",
+                "| on and on A long sentence goes on and on to its end.",
+            ]
+            # As long as the terminal has the rows for it: no more than a
+            # part of them, the usual rows at least
+            screen.height = lambda: 9
             shows.stop()
-        # One alone longer than the rows, its end, from a whole word on
+        # Longer than that, its end, from a whole word on
         assert shown(screen) == [
             "# thinking",
             "| ...on A long sentence goes on and on A long sentence goes",

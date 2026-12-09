@@ -49,12 +49,9 @@ CUT = "~"
 INDENT = "  "
 # The rows that say how far the subagents are, at most: one counts them,
 # and each of the others is of one of them, those that started first. Of
-# more subagents than that, the last row says how many have none
+# more subagents than that, the last row says how many have none, and
+# fewer at a terminal without the rows for them (see Page.rows_above)
 MOST_ROWS = 7
-# A terminal gives the rows no more than one part in so many of its
-# height: what is above the prompt is erased and written again by the
-# rows it takes, and no more of them can be than are on the screen
-HEIGHT_PART = 3
 # Seconds before the rows are said where they are lines that stay, a
 # file or a shell buffer of Emacs. The wait is doubled after each time,
 # up to the second of these: they are not said more often than that
@@ -525,7 +522,7 @@ class Progress:
         running = self._running()
         now = time.monotonic()
         if self._page.redrawn:
-            most = max(1, min(MOST_ROWS, self._page.height // HEIGHT_PART))
+            most = self._page.rows_above(MOST_ROWS)
             self._page.progress(progress_rows(running, None, most))
             return
         if not running.agents:
