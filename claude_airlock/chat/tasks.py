@@ -86,6 +86,9 @@ class Task:
     # Of a subagent, what its lines are tied by in what is followed of
     # the session (a3, see Walk), once its transcript said something
     link: str = ""
+    # Whether claude waits on it, in the foreground: its call ends with
+    # it, unless it is sent to the background (see Tasks.updated)
+    waited: bool = False
 
     @property
     def named(self) -> str:
@@ -149,7 +152,15 @@ class Tasks:
     it is part of what the subagent does, which its calls and how far it
     is say already, and claude does not go on when it ends. So it is
     neither said nor counted. Not so a subagent that a subagent
-    started, which is one more of them."""
+    started, which is one more of them.
+
+    Nor is a command claude waits on, one it runs in the foreground
+    that runs long enough for Claude Code to make a task of it: it is
+    the call it was made for, which is shown as one. It is kept all the
+    same, for /bg to send it to the background and /stop to stop it,
+    and once it is in the background it is a task of claude's like any
+    other, see updated. A subagent claude waits on is said and counted
+    as any subagent is."""
 
     def __init__(self, drift: Drift | None = None) -> None:
         # Told what claude does not say of how far a task is any more
@@ -166,12 +177,21 @@ class Tasks:
 
     @property
     def running(self) -> Running:
-        """What runs now, see Running."""
+        """What runs now, see Running: not the commands claude waits on,
+        see the class."""
         with self._lock:
             tasks = tuple(self._running.values())
             ended = tuple(self._ended.values())
         agents = tuple(task for task in tasks if task.agent)
-        return Running(agents, ended, len(tasks) - len(agents))
+        others = sum(not task.agent and not task.waited for task in tasks)
+        return Running(agents, ended, others)
+
+    def listed(self) -> list[tuple[str, Task]]:
+        """Every task that runs with its id, in the order they started,
+        those claude waits on too: for what the user asks of claude about
+        one of them, see backgrounded.py."""
+        with self._lock:
+            return list(self._running.items())
 
     def started(self, message: dict) -> Task | None:
         """Take in that a task started. The task, none when claude does
@@ -191,7 +211,10 @@ class Tasks:
                     self._theirs.add(task_id)
             return None
         about = _said(message.get("description"), ABOUT_WIDTH)
-        task = Task(about, agent, named if agent else "", time.monotonic())
+        waited = message.get("is_backgrounded") is False
+        task = Task(
+            about, agent, named if agent else "", time.monotonic(), waited=waited
+        )
         with self._lock:
             if agent and not any(other.agent for other in self._running.values()):
                 # The first of a new lot
@@ -202,7 +225,27 @@ class Tasks:
             self._theirs.discard(task_id)
             if task_id in self._running or len(self._running) < MOST_TASKS:
                 self._running[task_id] = task
-        return task
+        # A command claude waits on is the call it was made for
+        return None if waited and not agent else task
+
+    def updated(self, message: dict) -> Task | None:
+        """Take in what changed of a task (task_updated): one claude
+        waited on that was sent to the background runs on without it,
+        and is from then on said and counted as a task. The task as it
+        now is, none for any other change."""
+        task_id = _task_id(message)
+        patch = message.get("patch")
+        if task_id is None or not isinstance(patch, dict):
+            return None
+        if patch.get("is_backgrounded") is not True:
+            return None
+        with self._lock:
+            task = self._running.get(task_id)
+            if task is None or not task.waited:
+                return None
+            moved = dataclasses.replace(task, waited=False)
+            self._running[task_id] = moved
+        return moved
 
     def progressed(self, message: dict) -> None:
         """Take in how far a task is, which claude says of a subagent
@@ -273,6 +316,9 @@ class Tasks:
                 self._theirs.discard(task_id)
                 return None
             task = self._running.pop(task_id, None)
+            if task is not None and task.waited and not task.agent:
+                # Its call says how it ended
+                return None
             if task is None:
                 task = self._ended.get(task_id)
             elif took is None:
@@ -421,6 +467,13 @@ def started_line(task: Task, running: Running) -> str:
         return labelled("task", f"started: {task.about}".rstrip())
     line = labelled("agent", f"started: {task.named}".rstrip())
     return f"{line}  {counted(running)}" if running.several else line
+
+
+def moved_line(task: Task) -> str:
+    """What is said of a task claude waited on that was sent to the
+    background, where it runs on and claude goes on without it."""
+    label = "agent" if task.agent else "task"
+    return labelled(label, f"in the background: {task.named}".rstrip(": "))
 
 
 def ended_line(task: Task, status: str, running: Running) -> str:

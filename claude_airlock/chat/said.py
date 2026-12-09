@@ -154,7 +154,10 @@ class Session:
     # Of Claude Code
     version: str = ""
     servers: list[tuple[str, str]] = field(default_factory=list)
+    # The commands claude says it has, its skills among them, and which
+    # of them are skills
     commands: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
     # Told what claude does not say of the session any more, see heard
     drift: Drift = field(default_factory=Drift, repr=False, compare=False)
 
@@ -181,6 +184,9 @@ class Session:
         version = read(message, "claude_code_version", str) or self.version
         self.version = flat(version)[:NAME_KEPT]
         self.commands = _command_names(read(message, "slash_commands", list))
+        # Not said by every version, and not missed: /help then names
+        # them among the commands
+        self.skills = _command_names(message.get("skills"))
         self.servers = _servers_of(read(message, "mcp_servers", list))
         # Not said by every version, and not missed
         self.fast = message.get("fast_mode_state") == "on"

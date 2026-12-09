@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import re
 import subprocess
 import sys
@@ -88,6 +89,11 @@ def record(kind, content):
     entry = {"type": kind, "timestamp": now, "message": {"content": content}}
     with open(os.environ["FAKE_TRANSCRIPT"], "a") as transcript:
         transcript.write(json.dumps(entry) + "\\n")
+
+def noted(kind, value):
+    # What the chat asked claude for, kept apart from the transcript
+    with open(os.environ["FAKE_REQUESTS"], "a") as requests:
+        requests.write(json.dumps({kind: value}) + "\\n")
 
 def piece(kind, **more):
     say({"type": "stream_event", "event": {"type": kind, **more}})
@@ -209,14 +215,43 @@ def reached():
     allowed = os.path.exists(os.path.join(tree, "allowed", "example.com:443"))
     return "let through" if allowed else "refused"
 
+# The ids the prompts were given under, by which claude keeps the files
+# as they were before each
+prompted = set()
 while True:
     said = told()
     if said is None:
         break
     if said["type"] == "control_request":
         answer = {"request_id": said["request_id"], "subtype": "success"}
-        mode = said["request"].get("mode")
-        if said["request"]["subtype"] == "get_settings":
+        request = said["request"]
+        mode = request.get("mode")
+        if request["subtype"] == "set_max_thinking_tokens":
+            noted("thinking", request.get("thinking_display"))
+            if os.environ.get("FAKE_THINKING") == "refused":
+                answer.update(subtype="error", error="unknown request")
+        elif request["subtype"] == "side_question":
+            answer["response"] = {"response": "Aside: " + request["question"]}
+        elif request["subtype"] in ("background_tasks", "stop_task"):
+            noted(request["subtype"], request.get("task_id"))
+            answer["response"] = {}
+        elif request["subtype"] == "rewind_files":
+            found = request.get("user_message_id") in prompted
+            if not found:
+                checkpoint = "No file checkpoint found for this message."
+                answer["response"] = {"canRewind": False, "error": checkpoint}
+            elif request.get("dry_run"):
+                changed = ["/proj/notes.txt", "/proj/src/main.py"]
+                answer["response"] = {
+                    "canRewind": True,
+                    "filesChanged": changed,
+                    "insertions": 3,
+                    "deletions": 1,
+                }
+            else:
+                noted("rewound", request["user_message_id"])
+                answer["response"] = {"canRewind": True, "skippedLinks": 0}
+        elif request["subtype"] == "get_settings":
             # As long after it was asked as claude takes to run
             time.sleep(float(os.environ.get("FAKE_SETTINGS_AFTER", "0")))
             # None is what claude says for a model that is told no effort
@@ -233,6 +268,7 @@ while True:
         say({"type": "control_response", "response": answer})
         continue
     asked = said["message"]["content"][0]["text"]
+    prompted.add(said.get("uuid"))
     say({"type": "system", "subtype": "init", "session_id": os.environ["FAKE_ID"], **ABOUT})
     record("user", asked)
     if asked.startswith("later") and not let_ask():
@@ -358,7 +394,7 @@ class RecordedClaude:
         self.asked.append(subtype)
         return "chat-1"
 
-    def prompt(self, text: str) -> bool:
+    def prompt(self, text: str, _given_as: str = "") -> bool:
         self.prompts.append(text)
         return True
 
@@ -457,7 +493,16 @@ class LineModeTest(LauncherTest):
             "FAKE_ID": session,
             "FAKE_TRANSCRIPT": str(transcripts / f"{SESSION}.jsonl"),
             "FAKE_LET_ASK": str(self.work / "let-ask"),
+            "FAKE_REQUESTS": str(self.work / "requests.jsonl"),
         }
+
+    def requested(self) -> list[dict]:
+        """What the chat asked FAKE_CLAUDE for besides prompts, of what
+        it notes, in order."""
+        path = self.work / "requests.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
 
     def let_ask(self) -> None:
         """Let claude ask what a prompt that starts with "later" has it

@@ -46,6 +46,7 @@ from ..events import (
     flat,
     labelled,
 )
+from .brief import SEE_VERBOSE
 from .transcripts.planted import QUOTED
 
 # Of the column that says what an event is, a longer name is cut to it
@@ -379,7 +380,7 @@ def _within(line: str) -> str:
     if len(line) <= MOST_DETAIL:
         return line
     more = len(line) - MOST_DETAIL
-    return f"{line[:MOST_DETAIL]}... {more:,} characters more, see --verbose"
+    return f"{line[:MOST_DETAIL]}... {more:,} characters more, {SEE_VERBOSE}"
 
 
 def prefixed(start: str, texts: list[str]) -> list[str]:

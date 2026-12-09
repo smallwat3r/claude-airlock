@@ -55,10 +55,13 @@ The session's work:
   the defaults.
 - Each tool call with the reason claude gives for it, and its result:
   the files a command changed, and who allowed the call when it was not
-  the permission mode. Both start with the number of the call (`[7]`).
+  the permission mode. Both start with the number of the call (`[7]`),
+  and `/show 7` shows it whole, see [What you type](#what-you-type).
 - Each reply, and what the subagents do, see
   [The subagents](#the-subagents). A subagent's lines start with its
   number (`[a2]`), its calls with theirs after it (`[a2.3]`).
+- Claude's thinking, as the summary Claude Code is asked for, dimmed
+  and in italics under a `thinking` line. `/thinking off` leaves it out.
 - What each step of the model used: the tokens it wrote and read, and
   whether it missed the cache. With `CLAUDE_AIRLOCK_API_LOG=1`, each
   request to the model once it is answered, see
@@ -141,9 +144,9 @@ What the session writes itself:
   the turn.
 
 Every row of what the session wrote starts with `| `, dimmed in colour:
-claude's replies, its errors and lines that are no Claude Code message,
-the output of a `!COMMAND`, and a call, a plan or a question claude asks
-you about. That holds at a terminal, in an Emacs shell buffer, with
+claude's replies, its thinking and its answers aside (`/btw`), its errors
+and lines that are no Claude Code message, the output of a `!COMMAND`,
+and a call, a plan or a question claude asks you about. That holds at a terminal, in an Emacs shell buffer, with
 `NO_COLOR` and in a file, so a row that starts otherwise is the
 launcher's, whatever the session wrote:
 
@@ -196,7 +199,7 @@ joins the words of a part: the time after a limit is when it resets.
 | `fast` | Fast mode is on |
 | `mode:plan` | The permission mode, when it is not the one the session started in, and `plan` always |
 | `agents:2` | The subagents that run, see [The subagents](#the-subagents) |
-| `tasks:2` | Other things claude started that still run, such as a command left running. Claude goes on by itself when one ends |
+| `tasks:2` | Other things claude started that still run, such as a command in the background. Claude goes on by itself when one ends. A command claude waits on is its call, and counts once it is sent to the background |
 | `ctx:12%` | How full the context is |
 | `5h:40% used 14:00` | The account's hourly limit, and when it resets |
 | `7d:72% used Sun 12:00` | The weekly limit. When it resets is shown from 70% on |
@@ -295,6 +298,10 @@ its own lines.
 - A command a subagent runs is part of that subagent, not a task of
   claude's that `tasks` counts, and a subagent started by a subagent is
   one more subagent.
+- A command claude waits on, one that runs long enough for Claude Code
+  to make a task of it, is the call it was made for: no line and no
+  count, until it is sent to the background (`/bg`), which a line says
+  (`# task        in the background: Run the tests`).
 
 ## What you type
 
@@ -308,18 +315,43 @@ You can type a line at any time, and claude takes it up when it can.
 | Ctrl-D, `/exit`, `/quit` | Leaves |
 | Tab | Completes command names and files (`@src/main.py`) |
 | Up, Down | The lines typed before, kept from one chat of the project to the next |
-| `/help` | Lists what can be typed |
-| `/model`, `/context`, `/usage`, `/compact`, `/clear`, your own commands and skills | Claude Code's commands that answer in text, as typed |
+| `/help` | Lists what can be typed, and Claude Code's commands that answer here as the session names them |
+| `/model`, `/context`, `/usage`, `/compact`, `/clear`, `/effort`, `/config key=value`, your own commands and skills | Claude Code's commands that answer in text, as typed |
 | `/mode`, `/mode plan` | Shows the permission mode, or changes it (`default`, `acceptEdits`, `plan`) |
+| `/show`, `/show 7`, `/show a2.3` | Shows a call whole by its number, as `--trace --verbose` lays it out: its arguments, the whole diff of an edit, and of its output the first 100 lines and the last 300. Without a number, the latest call. Where the chat cuts a call short, it says `see /show 7` |
+| `/copy`, `/copy 2`, `/copy code` | Copies claude's latest reply as it wrote it, without the `\| ` and the row breaks, or the one before it, or the last block of code of the latest reply, see below |
+| `/btw QUESTION` | Asks claude aside, from what the conversation holds: neither the question nor the answer is added to it, and a turn that runs goes on. The answer comes under a `claude aside` line |
+| `/bg` | Sends the command or subagent claude waits on to the background, as Ctrl+B does in the native UI, and claude goes on meanwhile |
+| `/stop`, `/stop a2` | Stops a task of claude's, picked by its number from those that run, or a subagent by its number |
+| `/rewind` | Puts the files claude changed back as they were before a prompt of this chat, see below |
+| `/thinking on`, `/thinking off` | Shows claude's thinking or not, on from the start |
 | `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15 others, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)), fewer at a terminal without the rows for them all. The list shows each with the git branch it was last on, its title as `--trace list` has it, and under that its latest prompt where that is not its first. It leaves out the sessions started with `--unlisted`, which their id still resumes, see [Usage](../README.md#usage) |
-| `/mcp` | The MCP servers of the session |
+| `/mcp` | The MCP servers of the session. With words it is Claude Code's own: `/mcp reconnect docs`, `/mcp enable docs`, `/mcp disable docs` |
 | `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you let through or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes one answer back, see below |
 | `/status`, `/statusline` | The status in full, see [The status](#the-status) |
 | `!make test` | Runs a command in the sandbox, claude is not told |
 | `/login`, `/logout` | Say where to do that: line mode can do neither, see [Login](../README.md#login) |
 
-Claude Code's menus are not there: `/config`, `/permissions`, and
-`/rewind` (Esc twice), which undoes the last turns and their edits.
+A command of Claude Code's that its print mode cannot do, such as
+`/permissions`, answers that it is not available here.
+
+`/copy` asks the terminal to put the text on its clipboard (OSC 52),
+which kitty, iTerm2, WezTerm, Ghostty, foot, Windows Terminal and eat
+do, and tmux with `set-clipboard on`, which the launcher's own tmux has
+in line mode. The terminal does not say whether it did, so the text is
+also written to a file of yours outside the project
+(`~/.local/state/claude-airlock/line-mode-copy`), which the line names.
+What is copied is cleaned of escapes and control characters, the reply
+is the session's to write. Past 74 kB it goes to the file alone.
+
+`/rewind` lists the latest 10 prompts of this chat, says for the one you
+pick which files would be put back and how many lines come back and go,
+then asks (`put these files back as they were? [y/N]`). What claude
+changed with its own file tools since that prompt is put back, as with
+Claude Code's own `/rewind`, not what a command changed. The
+conversation goes on as it is: claude is not told, so tell it when it
+matters. Not while a turn runs. Claude Code keeps what the files were
+because line mode sets `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`.
 
 When claude asks to use a tool, the call is shown whole above the
 question, with every argument, and a yes allows all of it. `y` allows

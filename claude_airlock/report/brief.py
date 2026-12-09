@@ -15,6 +15,8 @@ PREVIEW_WIDTH = 200
 # is in --json.
 FAILED_OUTPUT = (2, 6)
 VERBOSE_OUTPUT = (10, 10)
+# What a line that tells of what was left out ends with: where it is shown
+SEE_VERBOSE = "see --verbose"
 
 
 def shortened(line: str) -> str:
@@ -28,7 +30,7 @@ def clip(lines: list[str], verbose: bool, limit: int = PREVIEW_LINES) -> list[st
         return lines
     shown = [shortened(line) for line in lines[:limit]]
     if len(lines) > limit:
-        shown.append(f"... {len(lines) - limit} more lines, see --verbose")
+        shown.append(f"... {len(lines) - limit} more lines, {SEE_VERBOSE}")
     return shown
 
 
@@ -41,16 +43,22 @@ def clip_ends(lines: list[str], head: int, tail: int, hint: str) -> list[str]:
     return [*lines[:head], f"... {left_out} more lines, {hint}", *lines[-tail:]]
 
 
-def output_shown(lines: list[str], verbose: bool, failed: bool) -> list[str]:
+def output_shown(
+    lines: list[str],
+    verbose: bool,
+    failed: bool,
+    ends: tuple[int, int] = VERBOSE_OUTPUT,
+) -> list[str]:
     """Of the lines a call or a hook put out, those shown: the ends of
-    them when it failed, more of them with --verbose, none otherwise.
-    Never all of them, a command can put out thousands of lines."""
+    them when it failed, more of them with --verbose, as many as ends
+    says of its start and of its end, none otherwise. Never all of them,
+    a command can put out thousands of lines."""
     if verbose:
-        return clip_ends(lines, *VERBOSE_OUTPUT, "see --json")
+        return clip_ends(lines, *ends, "see --json")
     if not failed:
         return []
-    ends = clip_ends(lines, *FAILED_OUTPUT, "see --verbose")
-    return [shortened(line) for line in ends]
+    shown = clip_ends(lines, *FAILED_OUTPUT, SEE_VERBOSE)
+    return [shortened(line) for line in shown]
 
 
 def lines_out(count: int) -> str:

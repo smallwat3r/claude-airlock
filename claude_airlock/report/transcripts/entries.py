@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 import functools
+import json
 import os
 import re
 import time
@@ -257,6 +258,32 @@ def _opened(path: Path) -> BinaryIO | None:
 def read_entries(path: Path, most: int | None = None) -> list[dict]:
     """The entries of a transcript, see read_transcript."""
     return read_transcript(path, most).entries
+
+
+def entries_with(path: Path, text: str, most: int) -> list[dict]:
+    """The entries of a transcript whose line holds a text, as JSON
+    writes it, the first so many: for what is after the entries of one
+    call, read in a transcript that can be as long as the disk. The
+    others are passed over unread and not held, and so is what is past
+    MOST_READ, as read_transcript does. Which of them is the one asked
+    for is the caller's to check, a text can be in any entry."""
+    file = _opened(path)
+    if file is None:
+        return []
+    # As Claude Code writes it, which escapes no letter of another script
+    sought = json.dumps(text, ensure_ascii=False)[1:-1].encode()
+    found: list[dict] = []
+    with file:
+        for line in _lines_from(file, 0):
+            if line is not None and sought in line:
+                entry, _ = _entry_of(line)
+                if entry:
+                    found.append(entry)
+                    if len(found) >= most:
+                        break
+            if file.tell() >= MOST_READ:
+                break
+    return found
 
 
 def _lines_from(file: BinaryIO, start: int) -> Iterator[bytes | None]:

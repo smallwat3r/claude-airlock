@@ -56,6 +56,7 @@ each does is libraries.py's, the console asks the one it reads with."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import dataclasses
 import enum
@@ -128,6 +129,14 @@ def takes_escapes(out: TextIO, environ: Mapping[str, str]) -> bool:
     environment says of it. Not a file, nor a shell buffer of Emacs,
     which says it is dumb, and shows them as text."""
     return out.isatty() and environ.get("TERM", "dumb") != "dumb"
+
+
+def clipboard_escape(text: str) -> str:
+    """What asks a terminal to put a text on the clipboard: OSC 52, the
+    text in base64, which no character of it can end early, ended as a
+    string is."""
+    encoded = base64.b64encode(text.encode()).decode("ascii")
+    return f"\x1b]52;c;{encoded}\x1b\\"
 
 
 def completions(word: str, first: bool, commands: list[str], root: str) -> list[str]:
@@ -930,6 +939,19 @@ class Console:
                 # Whoever waits for the console is woken as it is let go
                 # of, and takes it if this thread gives way
                 time.sleep(0)
+
+    def copy(self, text: str) -> bool:
+        """Ask the terminal to put a text on its clipboard (see
+        clipboard_escape), and whether it was asked: where escapes are
+        written, see takes_escapes, and not at the console of Linux,
+        which takes no such escape. Whether the terminal did is not
+        known, it says nothing back. The text is the caller's to clean,
+        and to bound."""
+        if not self._escapes or os.environ.get("TERM") == "linux":
+            return False
+        with self._lock:
+            self._say(clipboard_escape(text))
+        return True
 
     def bell(self) -> None:
         """Ring, for a user who looks elsewhere while a turn runs: where

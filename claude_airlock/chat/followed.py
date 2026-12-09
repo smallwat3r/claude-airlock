@@ -19,6 +19,7 @@ from .page import Page
 from .reply import said_whole
 from .said import transcript_of
 from .turn import Turns
+from .whole import SeenCalls, pointed_to_show
 
 # Seconds between two looks at what is followed while a turn runs, and
 # while none does: what a session does on its own then is rare
@@ -92,7 +93,8 @@ class Followed:
     is found is not written into while it holds that back. Numbered is
     told after each look what the lines of each subagent are tied by, by
     its id, see Follower.agents. Interrupted says whether Ctrl-C came for
-    the thread that waits in settle to act on."""
+    the thread that waits in settle to act on. Seen is told of each call
+    shown, for /show to show it whole, see whole.py."""
 
     def __init__(
         self,
@@ -103,10 +105,12 @@ class Followed:
         reply: Writing,
         numbered: Callable[[Mapping[str, str]], None] = lambda _links: None,
         interrupted: Callable[[], bool] = lambda: False,
+        seen: SeenCalls | None = None,
     ):
         self._host = host
         self._numbered = numbered
         self._interrupted = interrupted
+        self._seen = seen or SeenCalls()
         # Of the session's container
         self._name = name
         self._page = page
@@ -153,13 +157,20 @@ class Followed:
         lines: list[Shown] = []
         # The events since the last one that is shown whole
         together: list[Event] = []
-        for _, event in found.events:
+        # A subagent's are paired with its session's transcript, its calls
+        # are in its own
+        of_agents = self._follower.agent_transcripts
+        for path, event in found.events:
             if event.who is Who.CLAUDE and event.fields.get("stage") == Stage.CALL:
                 self._turns.current.shown += 1
             if event.when >= self._started:
                 self._changed.take(event)
             if told_over_the_pipe(event, self._started):
                 continue
+            agent = event.link.partition(".")[0]
+            transcript = of_agents.get(agent, path)
+            if transcript is not None and self._seen.saw(transcript, event):
+                event = pointed_to_show(event)
             if event.kind in READ_WHOLE:
                 lines += self._page.events(together) + said_whole(self._page, event)
                 together = []

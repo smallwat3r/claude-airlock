@@ -5,10 +5,14 @@ their own way.
 /mode changes the permission mode, which claude is asked for over the
 pipe. /resume goes on with an earlier session of the project, which is
 another launch (see Handover). /mcp lists the MCP servers claude said it
-has. /hosts lists the hosts the egress filter asked about, and takes an
-answer back (see hosts.py). !COMMAND runs a command in the sandbox (see
-shell.py). /login and /logout say where that is done, claude does
-neither over the pipe.
+has, with words it is claude's own. /hosts lists the hosts the egress
+filter asked about, and takes an answer back (see hosts.py). !COMMAND
+runs a command in the sandbox (see shell.py). /login and /logout say
+where that is done, claude does neither over the pipe.
+
+What other parts of a chat do is done by them, see Doers: /show (see
+whole.py), /copy (copied.py), /btw (aside.py), /bg and /stop
+(backgrounded.py), /rewind (rewind.py) and /thinking (thinking.py).
 
 Each is one line of LOCALS: what completes at the prompt and what /help
 says are made of that."""
@@ -16,8 +20,9 @@ says are made of that."""
 from __future__ import annotations
 
 import enum
+import textwrap
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..errors import Fatal
 from ..events import flat, labelled
@@ -51,7 +56,7 @@ NOT_ASKING = (
 # its own: the command follows it
 SHELL = "!"
 # How wide /help has what is typed, before what it does
-TYPED_WIDTH = 15
+TYPED_WIDTH = 18
 # How many of the project's sessions /resume lists at most, fewer at a
 # terminal without the rows for them all (see Resume._listing), and what
 # it asks
@@ -215,6 +220,27 @@ def listed(mark: str, row: SessionRow) -> list[str]:
     return lines + ([f"{under}{LATEST}{row.latest}"] if row.latest else [])
 
 
+type Doer = Callable[[list[str]], None]
+
+
+def _not_here(_words: list[str]) -> None:
+    """What stands for a doer that was not given: nothing is done."""
+
+
+@dataclass(frozen=True)
+class Doers:
+    """What does the commands that other parts of a chat do, each given
+    the words after the name of its command, see the module."""
+
+    show: Doer = field(default=_not_here)
+    copy: Doer = field(default=_not_here)
+    aside: Doer = field(default=_not_here)
+    background: Doer = field(default=_not_here)
+    stop: Doer = field(default=_not_here)
+    rewind: Doer = field(default=_not_here)
+    thinking: Doer = field(default=_not_here)
+
+
 class Commands:
     """Does what a line asks of the chat itself, see LOCALS. What is not
     its own to do it is given: request asks claude for something of its
@@ -224,7 +250,8 @@ class Commands:
     what the status says changed before a line says so: the line then
     has the status as it now is under it. With hosts, what lists and
     takes back the answers about the hosts the egress filter asks about,
-    none when it asks about none."""
+    none when it asks about none. And doers, what does the commands of
+    other parts of the chat."""
 
     def __init__(
         self,
@@ -236,6 +263,7 @@ class Commands:
         status: Callable[[], None] = lambda: None,
         changed: Callable[[], object] = lambda: None,
         hosts: Callable[[list[str]], None] | None = None,
+        doers: Doers | None = None,
     ):
         self._page = page
         self._session = session
@@ -245,6 +273,7 @@ class Commands:
         self._status = status
         self._changed = changed
         self._hosts = hosts
+        self.doers = doers or Doers()
 
     def do(self, text: str) -> Did:
         """Do what a line asks of the chat itself."""
@@ -253,7 +282,11 @@ class Commands:
         else:
             name, *words = text.split()
         local = BY_NAME.get(name)
-        return local.do(self, words) if local else Did.NOTHING
+        if local is None:
+            return Did.NOTHING
+        if local.whole:
+            words = [text[len(name) :].strip()]
+        return local.do(self, words)
 
     def _shelled(self, words: list[str]) -> Did:
         """!COMMAND: all that follows the mark is the command."""
@@ -281,15 +314,20 @@ class Commands:
         return Did.DONE
 
     def _help(self, _words: list[str]) -> Did:
-        self._page.say(HELP)
+        """/help: what the chat does itself, the commands of claude's
+        that answer here as it named them, and how a line is typed."""
+        self._page.say([*HELP, *claudes_commands(self._session), *TYPING])
         return Did.DONE
 
     def _resumed(self, names: list[str]) -> Did:
         return Did.LEFT if self._resume(names) else Did.DONE
 
-    def _mcp(self, _words: list[str]) -> Did:
+    def _mcp(self, words: list[str]) -> Did:
         """/mcp: the MCP servers claude said the session has, which it
-        says at the start of a turn."""
+        says at the start of a turn. With words it is claude's own, which
+        reconnects, enables or disables one in its print mode."""
+        if words:
+            return Did.NOTHING
         servers = self._session.servers
         if not servers:
             known = "none" if self._session.id else "not known before the first turn"
@@ -339,12 +377,25 @@ class Commands:
 class Local:
     """Something a chat does itself with a line: what the line starts
     with for it, how /help says it is typed and what it does, nothing for
-    what /help leaves out, and what does it, given the words after."""
+    what /help leaves out, and what does it, given the words after. Or
+    given what follows its name whole, as one word, when whole."""
 
     names: tuple[str, ...]
     typed: str
     about: str
     do: Callable[[Commands, list[str]], Did]
+    whole: bool = False
+
+
+def _by(doer: Callable[[Doers], Doer]) -> Callable[[Commands, list[str]], Did]:
+    """What does a command by the doer of another part of the chat, see
+    Doers: which one, doer says."""
+
+    def do(commands: Commands, words: list[str]) -> Did:
+        doer(commands.doers)(words)
+        return Did.DONE
+
+    return do
 
 
 # In the order /help says them
@@ -361,7 +412,55 @@ LOCALS = (
         "leave this session for an earlier one of the project",
         Commands._resumed,
     ),
-    Local(("/mcp",), "/mcp", "the MCP servers of the session", Commands._mcp),
+    Local(
+        ("/show",),
+        "/show [N]",
+        "a call whole, by its number (7, a2.3), or the latest",
+        _by(lambda doers: doers.show),
+    ),
+    Local(
+        ("/copy",),
+        "/copy [N]",
+        "copy claude's latest reply, or one before, /copy code its code",
+        _by(lambda doers: doers.copy),
+    ),
+    Local(
+        ("/btw",),
+        "/btw QUESTION",
+        "ask claude aside, the conversation is left as it is",
+        _by(lambda doers: doers.aside),
+        whole=True,
+    ),
+    Local(
+        ("/bg",),
+        "/bg",
+        "send the command or subagent claude waits on to the background",
+        _by(lambda doers: doers.background),
+    ),
+    Local(
+        ("/stop",),
+        "/stop [aN]",
+        "stop a task of claude's, picked from those that run",
+        _by(lambda doers: doers.stop),
+    ),
+    Local(
+        ("/rewind",),
+        "/rewind",
+        "put the files claude changed back as they were before a prompt",
+        _by(lambda doers: doers.rewind),
+    ),
+    Local(
+        ("/thinking",),
+        "/thinking on|off",
+        "show claude's thinking as a summary, or not",
+        _by(lambda doers: doers.thinking),
+    ),
+    Local(
+        ("/mcp",),
+        "/mcp",
+        "the MCP servers of the session, with words it is claude's /mcp",
+        Commands._mcp,
+    ),
     Local(
         ("/hosts",),
         "/hosts",
@@ -399,8 +498,8 @@ HELP = [
         for local in LOCALS
         if local.typed
     ),
-    labelled("chat", "claude's own commands that answer in text work as typed:"),
-    "  /model [NAME], /context, /usage, /compact, /clear, and skills",
+]
+TYPING = [
     labelled(
         "chat", "a line can be typed while a turn runs, claude takes it up when it can"
     ),
@@ -410,3 +509,43 @@ HELP = [
     "  runs and a second one stops the session, at the prompt it drops the line",
     "  and a second one leaves, at a question it refuses what is asked too",
 ]
+# What /help says of claude's commands before claude named them, which it
+# does as the first turn starts
+NOT_NAMED_YET = [
+    "  /model [NAME], /context, /usage, /compact, /clear and more,",
+    "  which claude names as the first turn starts",
+]
+# How wide /help has the rows that name claude's commands
+NAMED_WIDTH = 72
+
+
+def claudes_commands(session: Session) -> list[str]:
+    """What /help says of claude's own commands, those that answer in its
+    print mode, as claude named them: not those the chat does itself in
+    their place, nor one whose name starts as an inner one does (_), and
+    of the skills how many there are. They are listed by name alone,
+    claude says no more of them."""
+    heading = labelled(
+        "chat", "claude's own commands that answer in text work as typed:"
+    )
+    if not session.commands:
+        return [heading, *NOT_NAMED_YET]
+    skills = set(session.skills)
+    named = sorted(
+        name
+        for name in set(session.commands) - skills
+        if name not in BY_NAME and not name.startswith("/_")
+    )
+    rows = textwrap.wrap(
+        " ".join(named),
+        NAMED_WIDTH,
+        initial_indent="  ",
+        subsequent_indent="  ",
+        break_on_hyphens=False,
+    )
+    if skills:
+        count = len(skills)
+        rows.append(
+            f"  and {count} skill{'' if count == 1 else 's'}, Tab completes them"
+        )
+    return [heading, *rows]

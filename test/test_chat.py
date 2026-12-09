@@ -80,6 +80,8 @@ class ChatTest(LineModeTest):
         assert "--interactive" in call
         for arg in pipe.CHAT_ARGS:
             assert arg in call
+        # For /rewind, which needs what the files were before a prompt
+        assert "--env=CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1" in call
         # The user's own arguments come last
         assert call[-2:] == ["--model", "opus"]
         assert "--line-mode" not in call
@@ -99,6 +101,8 @@ class ChatTest(LineModeTest):
             assert "--input-format=stream-json" not in call, args
             assert call[-len(args) :] == args
         assert "--entrypoint=bash" in launched("--shell", **on)
+        checkpoints = "--env=CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1"
+        assert checkpoints not in launched("-p", "hi", **on)
         # On unless switched off, and --line-mode is one session with it
         # either way
         assert "--input-format=stream-json" in launched()

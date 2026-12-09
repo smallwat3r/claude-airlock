@@ -321,6 +321,46 @@ class TasksTest:
             "# task        started: Run the tests",
         ]
 
+    def test_a_command_claude_waits_on_is_its_call_until_sent_to_the_background(self):
+        started, said = self.told()
+        waited = {"task_type": "local_bash", "is_backgrounded": False}
+        with written() as lines:
+            # As Claude Code says of a command in the foreground that runs
+            # a few seconds: it is the call it was made for
+            said.system(
+                system("task_started", task_id="b1", description="Sleep", **waited)
+            )
+            assert started.running.others == 0
+            said.system(task_over("b1"))
+            # One that is sent to the background is a task of claude's
+            said.system(
+                system("task_started", task_id="b2", description="Serve", **waited)
+            )
+            (listed,) = started.listed()
+            assert listed[0] == "b2"
+            assert listed[1].waited
+            # What else changes of it is no move
+            said.system(system("task_updated", task_id="b2", patch={"status": "x"}))
+            assert started.running.others == 0
+            moved = {"is_backgrounded": True}
+            said.system(system("task_updated", task_id="b2", patch=moved))
+            assert started.running.others == 1
+            # Not twice, nor of a task not known, nor of a patch that is none
+            said.system(system("task_updated", task_id="b2", patch=moved))
+            said.system(system("task_updated", task_id="zz", patch=moved))
+            said.system(system("task_updated", task_id="b2", patch="moved"))
+            said.system(task_over("b2", "stopped"))
+            # A subagent claude waits on is said as any subagent is
+            said.system(agent_started("a1", "Map the code", is_backgrounded=False))
+            assert started.listed()[0][1].waited
+            said.system(system("task_updated", task_id="a1", patch=moved))
+        assert lines == [
+            "# task        in the background: Serve",
+            "# task        stopped: Serve",
+            "# agent       started: Map the code (Explore)",
+            "# agent       in the background: Map the code (Explore)",
+        ]
+
     def test_how_far_a_subagent_is_follows_what_claude_says_of_it(self):
         started = tasking.Tasks()
         started.started(agent_started("a1", "Map the code"))

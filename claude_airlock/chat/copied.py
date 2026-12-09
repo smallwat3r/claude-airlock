@@ -1,0 +1,137 @@
+"""/copy: a reply of claude's as claude wrote it, for the user to paste.
+
+A reply is written under the gutter, and at a terminal a line of it that
+is longer than a row is cut into rows (see Page.said): what is copied
+from the screen has the gutter on every row and a break in every long
+line. /copy puts the reply on the clipboard instead, with the escape
+that asks the terminal to (OSC 52, see Console.copy): kitty, iTerm2,
+WezTerm, Ghostty, foot, Windows Terminal and eat take it, tmux in a
+session the launcher started (see tmux.py). Whether a terminal took it is
+not known, it says nothing back, and a shell buffer of Emacs or a file is
+written no escape at all: so the text is written to a file of the user's
+too, outside the project, whose path is said.
+
+What is copied is cleaned of control characters and escapes first (see
+clean): a reply is the session's to write, and a text pasted into a
+shell could end its bracketed paste and run what follows. And bounded,
+terminals take no more than about 100 kB of such an escape."""
+
+from __future__ import annotations
+
+import os
+import threading
+from collections import deque
+from typing import NamedTuple, Protocol
+
+from ..events import clean, flat
+from ..files import private_dir, write_whole
+from .page import Page
+from .reply import code_blocks
+from .said import is_number
+
+# The replies kept to copy, the latest, and of each as many characters
+MOST_REPLIES = 20
+MOST_KEPT = 1 << 20
+# Of what is copied, as many bytes as go on the clipboard through the
+# escape: as base64 a third more, under the 100 kB terminals take
+MOST_ESCAPED = 74_000
+CODE = "code"
+
+
+class Reply(NamedTuple):
+    """A reply as kept to copy, with whether that is all of it."""
+
+    text: str
+    whole: bool
+
+
+class Replies:
+    """The latest replies of claude's own as it wrote them, see
+    ReplyStream: taken in by the thread that listens to claude, copied
+    by the one that reads what the user types."""
+
+    def __init__(self, most: int = MOST_REPLIES):
+        self._kept: deque[Reply] = deque(maxlen=most)
+        self._lock = threading.Lock()
+
+    def take(self, text: str) -> None:
+        """Keep a reply, no more of it than MOST_KEPT."""
+        with self._lock:
+            self._kept.append(Reply(text[:MOST_KEPT], len(text) <= MOST_KEPT))
+
+    def latest(self, back: int = 1) -> Reply | None:
+        """The latest reply, or the one so many back from it (2 is the one
+        before), none for one not kept."""
+        with self._lock:
+            return self._kept[-back] if 0 < back <= len(self._kept) else None
+
+
+class Clipboard(Protocol):
+    """What asks the terminal to put a text on its clipboard, see
+    Console.copy."""
+
+    def copy(self, text: str) -> bool: ...
+
+
+class Copier:
+    """/copy, see the module: the latest reply, /copy 2 the one before,
+    /copy code the last block of code of the latest reply. Written to
+    path too, none to write nowhere."""
+
+    def __init__(
+        self, page: Page, clipboard: Clipboard, replies: Replies, path: str | None
+    ):
+        self._page = page
+        self._clipboard = clipboard
+        self._replies = replies
+        self._path = path
+
+    def copy(self, words: list[str]) -> None:
+        """Copy what the words name, see the class."""
+        code = words[:1] == [CODE]
+        back = words[1:] if code else words
+        if len(back) > 1 or (back and not is_number(back[0])):
+            self._page.note("chat", "/copy [N] copies a reply, /copy code its code")
+            return
+        reply = self._replies.latest(int(back[0]) if back else 1)
+        if reply is None:
+            self._page.note("chat", "no such reply of claude's in this chat to copy")
+            return
+        text = reply.text
+        if code:
+            blocks = code_blocks(text)
+            if not blocks:
+                self._page.note("chat", "that reply has no block of code to copy")
+                return
+            text = blocks[-1]
+        self._copied(clean(text), "its code" if code else "the reply", reply.whole)
+
+    def _copied(self, text: str, what: str, whole: bool) -> None:
+        """Put a text on the clipboard and in the file, and say where it
+        went."""
+        lines = text.count("\n") + 1
+        said = [f"{what}, {lines} line{'' if lines == 1 else 's'}"]
+        if not whole:
+            said[0] += f" (its first {MOST_KEPT >> 20} MB)"
+        fits = len(text.encode()) <= MOST_ESCAPED
+        if fits and self._clipboard.copy(text):
+            said.append("the terminal was asked to put it on the clipboard")
+        elif not fits:
+            said.append("too long for the terminal's clipboard")
+        written = self._written(text)
+        if written:
+            said.append(f"written to {flat(written)}")
+        elif len(said) == 1:
+            said.append("not copied, there is no terminal to ask nor a file")
+        self._page.note("chat", ", ".join(said))
+
+    def _written(self, text: str) -> str | None:
+        """The file the text was written to, none where it could not be."""
+        if self._path is None:
+            return None
+        try:
+            private_dir(os.path.dirname(self._path))
+            write_whole(self._path, text)
+        except OSError:
+            return None
+        return self._path

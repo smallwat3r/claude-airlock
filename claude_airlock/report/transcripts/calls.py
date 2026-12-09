@@ -17,7 +17,15 @@ from ...events import Event, Who, Wrong, clean, flat, holds_unseen
 from ...recording.proc.secrets import said
 from ...recording.procwatch import Secrets
 from ...sandbox.plugins import plugin_server, skill_plugin
-from ..brief import PREVIEW_WIDTH, clip, lines_out, output_shown, shortened
+from ..brief import (
+    PREVIEW_WIDTH,
+    SEE_VERBOSE,
+    VERBOSE_OUTPUT,
+    clip,
+    lines_out,
+    output_shown,
+    shortened,
+)
 from ..shown import size
 from .entries import (
     MOST_LISTED,
@@ -564,7 +572,7 @@ def _untold_said(keys: list[str]) -> str:
     count = f"{len(keys)} more argument{'' if len(keys) == 1 else 's'}"
     named = [flat(key)[:PREVIEW_WIDTH] for key in keys[:MOST_LISTED]]
     names = ", ".join(named) + (", ..." if len(keys) > len(named) else "")
-    return f"... {count} ({shortened(names)}), see --verbose"
+    return f"... {count} ({shortened(names)}), {SEE_VERBOSE}"
 
 
 def call_whole(
@@ -649,19 +657,22 @@ def _changed_details(
     if more:
         beyond = any(file.outside for file in more)
         flag = OUTSIDE_FLAG if beyond else ""
-        said = f"changed: ... {len(more)} more files, see --verbose{flag}"
+        said = f"changed: ... {len(more)} more files, {SEE_VERBOSE}{flag}"
         lines.append((said, beyond))
     return lines
 
 
-def _result_details(ended: Outcome | None, verbose: bool) -> list[tuple[str, bool]]:
+def _result_details(
+    ended: Outcome | None, verbose: bool, ends: tuple[int, int] = VERBOSE_OUTPUT
+) -> list[tuple[str, bool]]:
     """The lines for how a tool call ended and how much it put out, each
     with whether it tells of what went wrong: how a call ended that
     failed or was refused, a file changed outside the project, and each
     sign that what it put out was written to instruct the session. None
     for a call that no result was recorded of. Of the output itself the
-    start and the end, when the call failed or with --verbose: never all
-    of it, a command can put out thousands of lines."""
+    start and the end, when the call failed or with --verbose as much of
+    them as ends says: never all of it, a command can put out thousands
+    of lines."""
     if ended is None:
         return [("result: none recorded (interrupted or still running)", False)]
     notes = ["FAILED" if ended.failed else "ok"]
@@ -677,7 +688,7 @@ def _result_details(ended: Outcome | None, verbose: bool) -> list[tuple[str, boo
     output = clean(ended.output).splitlines()
     if output:
         notes.append(lines_out(len(output)))
-    shown = output_shown(output, verbose, ended.failed)
+    shown = output_shown(output, verbose, ended.failed, ends)
     badly = ended.failed or ended.refused
     lines = [
         ("result: " + ", ".join(notes), badly),
@@ -695,10 +706,15 @@ def _result_details(ended: Outcome | None, verbose: bool) -> list[tuple[str, boo
     return lines + _changed_details(ended.changed, verbose)
 
 
-def tell_result(event: Event, ended: Outcome | None, verbose: bool) -> None:
+def tell_result(
+    event: Event,
+    ended: Outcome | None,
+    verbose: bool,
+    ends: tuple[int, int] = VERBOSE_OUTPUT,
+) -> None:
     """Add to an event the lines for how a tool call ended, see
     _result_details, and whether that tells of something gone wrong."""
-    for line, alert in _result_details(ended, verbose):
+    for line, alert in _result_details(ended, verbose, ends):
         event.say(line, alert)
     if ended is not None and ended.wrong:
         event.went_wrong()

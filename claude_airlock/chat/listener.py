@@ -26,10 +26,13 @@ from .said import NAME_KEPT, given, kept_id, own
 from .tasks import Running, still_running
 from .turn import READY, READY_STYLE, ended_badly, turn_line
 
-# The messages of claude a chat knows and has no use for
+# The messages of claude a chat knows and has no use for. Of them
+# command_lifecycle, how a prompt given with an id goes (queued,
+# started, completed), which the turns say, see Chat._send
 PASSED_OVER = frozenset(
     {
         "auth_status",
+        "command_lifecycle",
         "keep_alive",
         "prompt_suggestion",
         "tool_use_summary",

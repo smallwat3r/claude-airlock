@@ -23,7 +23,7 @@ from ...budget import Budget
 from ...events import Event, Kind, Stage, Who, Wrong, clean, flat
 from ...files import Unreadable
 from ...recording.procwatch import Secrets
-from ..brief import TALK_LINES, amount, clip, shortened
+from ..brief import TALK_LINES, VERBOSE_OUTPUT, amount, clip, shortened
 from ..shown import size
 from .calls import (
     SERVER_CALLS,
@@ -690,6 +690,9 @@ class WalkOptions:
     name_results: bool = False
     # Whether what each step of the model used is told without verbose too
     steps: bool = False
+    # With verbose, how many lines of the start and of the end of a
+    # call's output are told, see output_shown
+    output_ends: tuple[int, int] = VERBOSE_OUTPUT
     # Whether the lines of the events are for anyone to read. They are not
     # as JSON Lines, which has the values alone: what takes long to lay
     # out and is no value, the diff of an Edit, is then left out.
@@ -780,6 +783,7 @@ class Walk:
     ):
         self._project_dir = project_dir
         self._verbose = options.verbose
+        self._output_ends = options.output_ends
         # Whether what each step of the model used is told
         self._tell_steps = options.verbose or options.steps
         self._live = options.live
@@ -969,7 +973,7 @@ class Walk:
                 continue
             found = self._other.results.get(call)
             if found is None:
-                tell_result(issued.event, None, self._verbose)
+                tell_result(issued.event, None, self._verbose, self._output_ends)
                 continue
             entry, block = found
             ended = outcome(
@@ -1261,13 +1265,13 @@ class Walk:
             issued.link,
             call=True,
         )
-        tell_result(event, ended, self._verbose)
+        tell_result(event, ended, self._verbose, self._output_ends)
         return [event]
 
     def _ended(self, event: Event, ended: Outcome) -> None:
         """Add how a call ended to its event."""
         self.added += 1
-        tell_result(event, ended, self._verbose)
+        tell_result(event, ended, self._verbose, self._output_ends)
         # Whether it wrote outside the project stays the last value,
         # and is so when the call or what it ran did
         fields, found = event.fields, ended.fields()

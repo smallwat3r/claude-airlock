@@ -14,6 +14,7 @@ from ..projects import sandboxed_root
 from ..settings import Host
 from .asking import Asked, Asker
 from .console import Console
+from .copied import Replies
 from .drift import Drift
 from .followed import Followed
 from .page import Page
@@ -22,6 +23,7 @@ from .said import Session
 from .status import Sandbox, StatusLine
 from .tasks import Tasks
 from .turn import Turns, Usage
+from .whole import SeenCalls
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,8 @@ class Parts:
     # The tasks claude started, its subagents among them
     tasks: Tasks
     replies: ReplyStream
+    # The latest replies as claude wrote them, for /copy
+    kept: Replies
     followed: Followed
     status: StatusLine
     asker: Asker
@@ -49,6 +53,8 @@ class Parts:
     asked: Asked
     # Set when a turn ends, a question is put or claude ends
     wake: threading.Event
+    # The calls shown, for /show
+    seen: SeenCalls
 
     @classmethod
     def made(
@@ -70,9 +76,11 @@ class Parts:
         turns = Turns()
         usage = Usage(drift)
         tasks = Tasks(drift)
-        replies = ReplyStream(page, lambda: followed.show(now=True))
+        kept = Replies()
+        replies = ReplyStream(page, lambda: followed.show(now=True), kept.take)
+        seen = SeenCalls()
         followed = Followed(
-            host, sandbox.name, page, turns, replies, tasks.numbered, interrupted
+            host, sandbox.name, page, turns, replies, tasks.numbered, interrupted, seen
         )
         wake = threading.Event()
         # The paths claude asks about are those of the sandbox: the project
@@ -90,9 +98,11 @@ class Parts:
             usage,
             tasks,
             replies,
+            kept,
             followed,
             status,
             asker,
             Asked(asker, page),
             wake,
+            seen,
         )

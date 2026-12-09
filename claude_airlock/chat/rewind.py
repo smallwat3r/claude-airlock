@@ -1,0 +1,188 @@
+"""/rewind: the files claude changed put back as they were before a prompt
+of this chat, as Claude Code's own /rewind does with the code.
+
+Claude Code keeps what each file was before each prompt when it is told
+to in print mode (see FILE_CHECKPOINTS of sandbox/session.py), by the id
+the prompt was given under: the chat gives each prompt one, see
+Chat._send. Asked (rewind_files), it says first which files would change
+and how much, and puts them back once the user said yes. The
+conversation goes on as it is: claude is not told, and what it said of
+those files is still what it remembers."""
+
+from __future__ import annotations
+
+import queue
+from collections import deque
+from collections.abc import Callable
+from typing import NamedTuple
+
+from ..events import flat, labelled
+from ..report.transcripts.entries import counted
+from .commands import Taken
+from .page import Page
+from .pipe import Request
+from .said import given, is_number
+from .screen import Prompt, as_prompt
+from .turn import Turns
+
+# The prompts kept to rewind to, the latest, and of those how many are
+# offered at once
+MOST_PROMPTS = 100
+OFFERED = 10
+# Of a prompt as it is offered, and of the files said to change, the
+# first so many
+PROMPT_SHOWN = 100
+MOST_FILES_SHOWN = 20
+# Seconds claude is given to answer, which it does at once
+ANSWER_WAIT = 10.0
+REWIND_WHICH = as_prompt(
+    "rewind the files to before which, by its number (none: Enter): "
+)
+REWIND_SURE = as_prompt("put these files back as they were? [y/N] ")
+
+
+class Sent(NamedTuple):
+    """A prompt as it was sent: the id it was given under, and its
+    first line."""
+
+    id: str
+    line: str
+
+
+class Prompts:
+    """The prompts of this chat that claude was given, the latest
+    MOST_PROMPTS: sent and asked for by the thread that reads the user,
+    the one thread that touches them."""
+
+    def __init__(self, most: int = MOST_PROMPTS):
+        self._sent: deque[Sent] = deque(maxlen=most)
+
+    def sent(self, prompt_id: str, text: str) -> None:
+        """Keep a prompt claude was given, under the id it was given."""
+        first = text.strip().splitlines()[0] if text.strip() else ""
+        self._sent.append(Sent(prompt_id, flat(first)[:PROMPT_SHOWN]))
+
+    def latest(self, most: int = OFFERED) -> list[Sent]:
+        """The latest of them, the latest first."""
+        return list(reversed(self._sent))[:most]
+
+
+class Rewind:
+    """/rewind, see the module: given the prompts sent, the turns, what
+    asks claude (see Chat._request) and what reads a line from the user
+    (see Chat._read_line)."""
+
+    def __init__(
+        self,
+        page: Page,
+        prompts: Prompts,
+        turns: Turns,
+        request: Request,
+        read: Callable[[Prompt], str | Taken | None],
+    ):
+        self._page = page
+        self._prompts = prompts
+        self._turns = turns
+        self._request = request
+        self._read = read
+
+    def rewind(self, words: list[str]) -> None:
+        """Put the files back as they were before a prompt picked from
+        the latest, once the user saw which would change and said yes.
+        Not while a turn runs: claude would go on changing them."""
+        if words:
+            self._page.note("chat", "/rewind takes no words, it asks which prompt")
+            return
+        if self._turns.running:
+            self._page.note("chat", "not while a turn runs")
+            return
+        offered = self._prompts.latest()
+        if not offered:
+            self._page.note("chat", "no prompt of this chat to rewind the files to")
+            return
+        width = len(str(len(offered)))
+        self._page.say(
+            [
+                labelled("chat", "the latest prompts of this chat:"),
+                *(
+                    f"  {number:>{width}}. {sent.line}"
+                    for number, sent in enumerate(offered, 1)
+                ),
+            ]
+        )
+        typed = self._answer(REWIND_WHICH)
+        if not is_number(typed) or not 1 <= int(typed) <= len(offered):
+            return
+        prompt = offered[int(typed) - 1]
+        dry = self._asked(prompt.id, dry_run=True)
+        if dry is None:
+            return
+        files = dry.get("filesChanged")
+        listed = files if isinstance(files, list) else []
+        changed = [path for path in listed if isinstance(path, str)]
+        if not changed:
+            self._page.note("chat", "no file claude changed since then to put back")
+            return
+        self._page.say(self._changed_lines(changed, dry))
+        if self._answer(REWIND_SURE).lower() not in ("y", "yes"):
+            self._page.note("chat", "nothing put back")
+            return
+        if self._asked(prompt.id) is not None:
+            self._page.note("chat", "files put back, the conversation goes on as it is")
+
+    def _answer(self, prompt: Prompt) -> str:
+        """A line typed for a question of /rewind's, empty for none. A
+        question claude puts meanwhile takes the place of this one until
+        it is answered, see Resume._picked."""
+        try:
+            typed = self._read(prompt)
+            while typed is Taken.ANSWER:
+                typed = self._read(prompt)
+        except KeyboardInterrupt:
+            return ""
+        return (typed or "").strip()
+
+    def _changed_lines(self, changed: list[str], dry: dict) -> list[str]:
+        """What /rewind says of the files that would be put back: how
+        many, the lines that would come back and go, and the first of
+        them."""
+        sizes = [
+            f"{sign}{count}"
+            for sign, key in (("+", "insertions"), ("-", "deletions"))
+            if (count := counted(dry.get(key))) is not None
+        ]
+        many = f"{len(changed)} file{'' if len(changed) == 1 else 's'}"
+        heading = f"{many} would be put back" + (
+            f" ({' '.join(sizes)})" if sizes else ""
+        )
+        shown = changed[:MOST_FILES_SHOWN]
+        more = len(changed) - len(shown)
+        return [
+            labelled("chat", f"{heading}:"),
+            *(f"  {given(path)}" for path in shown),
+            *([f"  and {more} more"] if more else []),
+        ]
+
+    def _asked(self, prompt_id: str, dry_run: bool = False) -> dict | None:
+        """Ask claude to put the files back, or what that would do, and
+        wait for its answer: what it says, none when it could not, which
+        is said."""
+        answers: queue.Queue[dict] = queue.Queue(maxsize=1)
+        more = {"dry_run": True} if dry_run else {}
+        asked = self._request(
+            "rewind_files", answers.put_nowait, user_message_id=prompt_id, **more
+        )
+        if not asked:
+            return None
+        try:
+            response = answers.get(timeout=ANSWER_WAIT)
+        except queue.Empty:
+            self._page.note("chat", "claude did not answer, nothing put back")
+            return None
+        told = response.get("response")
+        result = told if isinstance(told, dict) else {}
+        if response.get("subtype") != "success" or result.get("canRewind") is not True:
+            reason = given(response.get("error") or result.get("error"))
+            self._page.note("chat", f"nothing put back: {reason or 'claude refused'}")
+            return None
+        return result

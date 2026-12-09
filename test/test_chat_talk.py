@@ -34,7 +34,7 @@ from chat_harness import (
 )
 from harness import LauncherTest
 
-from claude_airlock.chat import commands, pipe, plain, talk
+from claude_airlock.chat import commands, pipe, plain, talk, whole
 from claude_airlock.chat import followed as following
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
@@ -306,7 +306,7 @@ class TalkTest(LauncherTest):
         # A session that does not read what it is told: nothing comes of
         # the prompt, no turn is to run, nor the prompt be held back
         claude = RecordedClaude()
-        claude.prompt = lambda _text: False
+        claude.prompt = lambda _text, _given_as="": False
         chat = a_chat(self.host, claude)
         with written() as lines:
             chat._send("hello")
@@ -794,6 +794,46 @@ class FollowedTest(LauncherTest):
             "  Map the code",
             "  [a1] Read the docs",
         ]
+
+    def test_a_call_of_a_subagent_is_shown_whole_from_its_own_transcript(self):
+        self.write_transcript(SESSION, [])
+        subagents = self.transcripts / SESSION / "subagents"
+        subagents.mkdir(parents=True)
+        chat = a_chat(self.host)
+        parts = chat._parts
+        block = {"type": "tool_use", "id": "toolu_a", "name": "Bash"}
+        block["input"] = {"command": "seq 1 30"}
+        output = "\n".join(map(str, range(1, 31)))
+        result = {"type": "tool_result", "tool_use_id": "toolu_a", "content": output}
+        entries = [
+            {
+                "type": "assistant",
+                "isSidechain": True,
+                "timestamp": "2026-12-09T10:00:00Z",
+                "message": {"content": [block]},
+            },
+            {
+                "type": "user",
+                "isSidechain": True,
+                "timestamp": "2026-12-09T10:00:01Z",
+                "message": {"content": [result]},
+                "toolUseResult": {"stdout": output, "stderr": ""},
+            },
+        ]
+        with written() as lines:
+            chat._listener.heard(agent_started("a5e", "Map the code"))
+            parts.followed.follow(SESSION)
+            parts.followed.show(now=True)
+            text = "".join(json.dumps(entry) + "\n" for entry in entries)
+            (subagents / "agent-a5e.jsonl").write_text(text)
+            for _ in range(4):
+                parts.followed.show(now=True)
+            shown = len(lines_now(lines).splitlines())
+            whole.WholeCalls(self.host, parts.page, parts.seen).show(["a1.1"])
+        said = lines[shown:]
+        assert said[0] == "# chat        call a1.1 whole:"
+        assert "[a1.1] $ seq 1 30" in said[1]
+        assert sum(line.endswith(f"out: {n}") for line in said for n in (1, 30)) == 2
 
     def test_a_reply_left_open_holds_back_what_the_session_did_for_a_while(self):
         # Its end never told, a reply that kept the launcher's own lines

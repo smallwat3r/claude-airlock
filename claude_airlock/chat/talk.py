@@ -29,6 +29,7 @@ import queue
 import signal
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from types import FrameType
 
@@ -46,8 +47,11 @@ from ..report.layout import (
     together,
 )
 from ..settings import Host
-from .commands import LOCAL, Commands, Did, Handover, Resume, Taken
+from .aside import Asides
+from .backgrounded import Background
+from .commands import LOCAL, Commands, Did, Doers, Handover, Resume, Taken
 from .console import Console
+from .copied import Copier
 from .followed import ASK_SETTLE, POLL
 from .guard import Brake, Guard, Interrupt
 from .hosts import HostQuestions, Hosts
@@ -56,11 +60,15 @@ from .page import Page
 from .parts import Parts
 from .pipe import Agent, Answer, Unread
 from .plain import PlainLines
+from .reply import ASIDE, THINKING, THINKING_STYLE
+from .rewind import Prompts, Rewind
 from .screen import Prompt, as_prompt
 from .shell import Shell
 from .status import Sandbox
 from .tasks import Progress
+from .thinking import Thinking
 from .turn import Heartbeat
+from .whole import WholeCalls
 
 # What reaches claude for a chat, given what to tell once claude has ended
 # and the page to write what it still writes to its errors after that
@@ -211,6 +219,21 @@ class Chat:
         resume = Resume(
             page, host, parts.session, parts.turns, self._read_line, handover
         )
+        # The prompts claude was given, by the id each was given under
+        self._prompts = Prompts()
+        self._thinking = Thinking(page, parts.replies, self._request)
+        background = Background(page, parts.tasks, self._request, self._read_line)
+        doers = Doers(
+            show=WholeCalls(host, page, parts.seen).show,
+            copy=Copier(page, console, parts.kept, host.state.line_mode_copy).copy,
+            aside=Asides(page, self._request, parts.replies.make_way).ask,
+            background=background.background,
+            stop=background.stop,
+            rewind=Rewind(
+                page, self._prompts, parts.turns, self._request, self._read_line
+            ).rewind,
+            thinking=self._thinking.command,
+        )
         self._commands = Commands(
             page,
             parts.session,
@@ -220,6 +243,7 @@ class Chat:
             parts.status.show,
             parts.status.refresh,
             self._hosts.command if self._hosts else None,
+            doers,
         )
         # When claude was last asked for something a line of the user's
         # asks of it, see _request
@@ -257,6 +281,7 @@ class Chat:
             listening.start()
             self._parts.asked.start(self._agent)
             self._listener.ask_settings()
+            self._thinking.start()
             if self._parts.console.interactive and not page.redrawn:
                 # Where the first prompt stays as it is written, it
                 # waits a moment for what claude goes by. At a terminal
@@ -499,14 +524,20 @@ class Chat:
             parts.wake.clear()
 
     def _request(
-        self, subtype: str, on_answer: Answer | None = None, **more: object
+        self,
+        subtype: str,
+        on_answer: Answer | None = None,
+        waited: bool = True,
+        **more: object,
     ) -> str:
         """Ask claude for something a line of the user's asks of it
         (/mode, see Commands), and note when: its answer is waited
         for, and the next prompt gives it a moment to come, see
-        _wait_for_answer."""
-        self._requested = time.monotonic()
-        asked = self._agent.request(subtype, on_answer, True, **more)
+        _wait_for_answer. Not when the chat goes on the same without
+        it, see Agent.pending."""
+        if waited:
+            self._requested = time.monotonic()
+        asked = self._agent.request(subtype, on_answer, waited, **more)
         if not asked:
             self._parts.page.note("chat", f"{UNREAD}: /exit, then Ctrl-C stops it")
         return asked
@@ -542,7 +573,10 @@ class Chat:
         marked = started and self._parts.console.claim()
         if marked:
             self._parts.turns.current.marked = True
-        if not self._agent.prompt(text):
+        # What claude keeps the files as they were before it by, see
+        # rewind.py
+        given_as = str(uuid.uuid4())
+        if not self._agent.prompt(text, given_as):
             if started:
                 self._listener.not_begun()
             unread = UNREAD
@@ -555,6 +589,7 @@ class Chat:
                 # Which is what came of it
                 self._parts.console.over(False)
             return
+        self._prompts.sent(given_as, text)
         if self._brake:
             self._brake.sent()
         if not started:
@@ -785,7 +820,11 @@ def chat(
     layout = dataclasses.replace(
         Layout.for_output(os.environ),
         styles=styles,
-        heads={Kind.REPLY: REPLY_HEAD_STYLE},
+        heads={
+            Kind.REPLY: REPLY_HEAD_STYLE,
+            ASIDE.what: REPLY_HEAD_STYLE,
+            THINKING: THINKING_STYLE,
+        },
         labels={"why": REASON_STYLE},
     )
     # The lines typed, kept for the next chat of the project

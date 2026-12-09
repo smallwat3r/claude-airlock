@@ -74,6 +74,10 @@ NO_MORE = "the session wrote more to its errors as it ended, which is not shown"
 STOP_STEP = 2.0
 # What is told the answer claude gives to a request of the chat's
 type Answer = Callable[[dict], None]
+# What asks claude for something a line of the user's asks of it, given
+# the subtype of the request, what is told its answer and what more it
+# says, and gives the id the answer will name, see Chat._request
+type Request = Callable[..., str]
 
 
 class Errors(Protocol):
@@ -379,12 +383,13 @@ class Agent:
             self._waiting_bytes += len(line)
         return True
 
-    def prompt(self, text: str) -> bool:
+    def prompt(self, text: str, given_as: str = "") -> bool:
         """Give claude what the user asks, whether it could be, see
-        send."""
+        send. With the id claude is to know it by, see rewind.py."""
         content = [{"type": "text", "text": text}]
         message = {"role": "user", "content": content}
-        return self.send({"type": "user", "message": message})
+        said = {"type": "user", "message": message}
+        return self.send({**said, "uuid": given_as} if given_as else said)
 
     def request(
         self,

@@ -307,6 +307,10 @@ happen, in the lines of `--trace`:
   possible prompt injections in bold red.
 - The tokens of each step, and the time, cost and network use of each
   turn.
+- Claude's thinking as a summary, `/show 7` for a call whole, `/copy`
+  for a reply without what frames it, `/btw` to ask aside, `/bg` and
+  `/stop` for what runs, and `/rewind` to put the files back as they
+  were before a prompt.
 - Lines are only added, never redrawn, so it reads the same in a
   terminal, an Emacs shell buffer or a file.
 

@@ -579,6 +579,12 @@ class State:
         return os.path.join(self.top, "line-mode-history", project_slug(self.project))
 
     @property
+    def line_mode_copy(self) -> str:
+        # What /copy took last in line mode in the project, for where the
+        # terminal's clipboard cannot be reached, see chat/copied.py
+        return os.path.join(self.top, "line-mode-copy", project_slug(self.project))
+
+    @property
     def login_synced_file(self) -> str:
         # The login the host and the sandbox last had in common, see
         # login.py

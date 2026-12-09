@@ -675,3 +675,61 @@ class ReplyTest:
             "| Credit balance is too low",
             "| one",
         ]
+
+    def test_thinking_is_shown_dimmed_under_a_line_of_its_own_while_asked_for(self):
+        # Claude tells its thinking as it tells a reply, as a summary
+        # when asked for one, under the key of its own kind
+        replies, _ = self.stream(Layout(compact=True, colour=True))
+        thought = {"type": "thinking", "thinking": "", "signature": ""}
+        with written() as lines:
+            replies.thinking = True
+            replies.piece(piece("message_start", message={"id": "m1"}))
+            replies.piece(piece("content_block_start", content_block=thought))
+            delta = {"type": "thinking_delta", "thinking": "Adding them up."}
+            replies.piece(piece("content_block_delta", delta=delta))
+            signed = {"type": "signature_delta", "signature": "abc"}
+            replies.piece(piece("content_block_delta", delta=signed))
+            replies.piece(piece("content_block_stop"))
+            # Its whole is passed over, the pieces were written
+            whole = {"type": "thinking", "thinking": "Adding them up."}
+            replies.whole(message("assistant", whole, message={"id": "m1"}))
+        plain_lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in lines]
+        assert re.search(r"claude   thinking$", plain_lines[1])
+        assert plain_lines[2:] == ["| Adding them up.", ""]
+        # In the style of thinking, under the gutter
+        styled = replying.painted(replying.THINKING_STYLE, "Adding them up.")
+        assert styled in lines[2]
+        # Not shown while it is not asked for, whole or in pieces
+        with written() as lines:
+            replies.thinking = False
+            replies.piece(piece("message_start", message={"id": "m2"}))
+            replies.piece(piece("content_block_start", content_block=thought))
+            replies.piece(piece("content_block_delta", delta=delta))
+            replies.piece(piece("content_block_stop"))
+            replies.whole(message("assistant", whole, message={"id": "m3"}))
+        assert lines == []
+
+    def test_thinking_told_whole_alone_is_written_whole_and_never_copied(self):
+        told: list[str] = []
+        replies = replying.ReplyStream(page(Layout()), lambda: None, told.append)
+        replies.thinking = True
+        thought = {"type": "thinking", "thinking": "First, the tests."}
+        said = {"type": "text", "text": "Done."}
+        with written() as lines:
+            replies.whole(message("assistant", thought, said))
+        assert re.search(r"  claude   thinking +First, the tests\.$", lines[0])
+        assert re.search(r"  claude   reply +Done\.$", lines[1])
+        # What /copy is given is the reply alone, as claude wrote it
+        assert told == ["Done."]
+
+    def test_the_blocks_of_code_of_a_reply_are_as_written_between_their_fences(self):
+        text = (
+            "Run this:\n```sh\nmake test\n  make lint\n```\nthen\n"
+            "~~~\nnot ``` closed\n~~~~\n````\nlast\n"
+        )
+        assert replying.code_blocks(text) == [
+            "make test\n  make lint",
+            "not ``` closed",
+            "last",
+        ]
+        assert replying.code_blocks("no code at all") == []

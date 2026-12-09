@@ -667,7 +667,7 @@ class CommandsTest(LauncherTest):
             assert ours.do("/quit") is commands.Did.LEFT
         assert "#   docs  connected" in lines
         assert (
-            "#   !COMMAND       run a command in the sandbox, claude is not told"
+            "#   !COMMAND          run a command in the sandbox, claude is not told"
             in lines
         )
 
@@ -731,6 +731,9 @@ class CommandsTest(LauncherTest):
             if local.typed:
                 assert f"  {local.typed}" in said
         assert sorted(commands.LOCAL) == [
+            "/bg",
+            "/btw",
+            "/copy",
             "/exit",
             "/help",
             "/hosts",
@@ -739,7 +742,14 @@ class CommandsTest(LauncherTest):
             "/mcp",
             "/mode",
             "/quit",
-        ] + ["/resume", "/status", "/statusline"]
+            "/resume",
+            "/rewind",
+            "/show",
+            "/status",
+            "/statusline",
+            "/stop",
+            "/thinking",
+        ]
 
     def test_hosts_says_where_the_egress_filter_asks_about_none(self):
         with written() as lines:

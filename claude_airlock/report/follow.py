@@ -286,9 +286,21 @@ class TranscriptFollower:
         the id Claude Code gives it (see subagent_id), of those that did
         something since they were begun to be followed. Those let go of
         for being quiet too: they keep it, and may still run."""
+        return {subagent_id(tail.path): tail.agent for tail in self._agent_tails()}
+
+    @property
+    def agent_transcripts(self) -> dict[str, Path]:
+        """The transcript of each subagent followed, by what its events
+        are tied by (a3), of those agents has."""
+        return {tail.agent: tail.path for tail in self._agent_tails()}
+
+    def _agent_tails(self) -> list[TranscriptTail]:
+        """The tails of the subagents followed that did something since
+        they were begun to be followed, those let go of for being quiet
+        too, see agents."""
         tails = [tail for _, tail in self._subagents.values()]
         tails += [resting.tail for resting in self._resting_subagents.values()]
-        return {subagent_id(tail.path): tail.agent for tail in tails if tail.agent}
+        return [tail for tail in tails if tail.agent]
 
     def follow_only(self, path: Path) -> bool:
         """Follow the session of another transcript from here on, and no
@@ -1350,6 +1362,12 @@ class Follower:
         """What the events of each subagent are tied by, by its id, see
         TranscriptFollower.agents."""
         return self.transcripts.agents
+
+    @property
+    def agent_transcripts(self) -> dict[str, Path]:
+        """The transcript of each subagent, by what its events are tied
+        by, see TranscriptFollower.agent_transcripts."""
+        return self.transcripts.agent_transcripts
 
     def follow_only(self, path: Path) -> None:
         """Follow the session of another transcript from here on, and no

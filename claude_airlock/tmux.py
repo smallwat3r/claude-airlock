@@ -75,6 +75,12 @@ QUIET = (
     ("unbind-key", "C-b"),
     ("bind-key", PREFIX, "send-prefix"),
 )
+# And for line mode: what is written in its window may put a text on the
+# clipboard of the terminal (OSC 52), which /copy asks for, see
+# chat/copied.py. Not where a session writes to the terminal as it likes,
+# with Claude Code's own UI: only line mode cleans every escape out of
+# what the session writes, the launcher alone can then ask
+LINE_MODE_TOLD = (("set-option", "-s", "set-clipboard", "on"),)
 # What glob(3) takes in a path for other than itself, which source-file
 # reads its path as, see _as_pattern
 _GLOB_SPECIAL = re.compile(r"[\\*?\[]")
@@ -297,13 +303,15 @@ def _as_pattern(path: str) -> str:
     return _GLOB_SPECIAL.sub(lambda special: "\\" + special.group(), path)
 
 
-def _started(config: str | None) -> list[str]:
-    """What a new tmux server is told before its session is made: what
-    QUIET says, then what config says (see _config), which can change
-    any of it. Before the session is made, with its one window: what is
-    read as a window is made (history-limit) is read then."""
+def _started(config: str | None, action: Action) -> list[str]:
+    """What a new tmux server is told before its session is made, for the
+    action it runs: what QUIET says, and LINE_MODE_TOLD for line mode,
+    then what config says (see _config), which can change any of it.
+    Before the session is made, with its one window: what is read as a
+    window is made (history-limit) is read then."""
     told = ["start-server", COMMAND_END]
-    for command in QUIET:
+    extra = LINE_MODE_TOLD if action is Action.LINE_MODE else ()
+    for command in (*QUIET, *extra):
         told += [*command, COMMAND_END]
     if config is not None:
         told += ["source-file", _as_pattern(config), COMMAND_END]
@@ -347,7 +355,9 @@ def run_in_tmux(
     name = _free_name(directory, _session_name(host, env))
     socket_path = os.path.join(directory, name)
     made = ["new-session", "-s", name, "--", *_launcher_command(argv)]
-    _become(tmux, ["-S", socket_path, "-f", NO_CONFIG, *_started(config), *made])
+    _become(
+        tmux, ["-S", socket_path, "-f", NO_CONFIG, *_started(config, action), *made]
+    )
 
 
 def _done_at_once(action: Action, args: list[str]) -> bool:

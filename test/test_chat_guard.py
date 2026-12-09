@@ -346,7 +346,7 @@ class GuardTest(LauncherTest):
                 since.append(typed_since)
                 return next(answers)
 
-            def prompt(text: str) -> bool:
+            def prompt(text: str, _given_as: str = "") -> bool:
                 sent.append(text)
                 if reset:
                     chat._listener.heard({"type": "conversation_reset"})

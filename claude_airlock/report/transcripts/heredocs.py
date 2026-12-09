@@ -16,6 +16,8 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from ..brief import SEE_VERBOSE
+
 # What starts a here-document in a command: << or <<-, then the word that
 # ends it, quoted or not. Not <<<, which is a here-string. The word is
 # taken only when it ends where a shell ends it too, at a blank, an
@@ -300,7 +302,7 @@ def without_heredocs(lines: list[str]) -> list[str]:
     as a rule most of the command, and the line that starts it tells what
     it is given to. See _read for which are left out."""
     return [
-        part if isinstance(part, str) else f"... here-document of {part}, see --verbose"
+        part if isinstance(part, str) else f"... here-document of {part}, {SEE_VERBOSE}"
         for part in _read(lines)
     ]
 

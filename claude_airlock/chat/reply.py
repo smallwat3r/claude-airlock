@@ -41,13 +41,16 @@ import time
 from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from ..events import Event, Kind, Who, clean
 from ..report.layout import (
     BLANK,
     BOLD,
+    DIM,
     GREEN,
+    ITALIC,
     Shown,
     Style,
     Styled,
@@ -105,6 +108,10 @@ KEPT_CHARACTERS = 1 << 20
 # never told, would keep the launcher's own lines from being written
 HOLD_OPEN = 5.0
 HOLD_QUIET = 2.0
+# What the summary of claude's thinking is shown as, see Voice: under a
+# line of its own, dimmed and in italics, the session's word all the same
+THINKING = "thinking"
+THINKING_STYLE = together(DIM, ITALIC)
 
 
 def wrapped(line: str, width: int, under: str | None = None) -> list[str]:
@@ -553,6 +560,27 @@ def _opening_fence(line: str) -> str:
     return opening[1]
 
 
+def code_blocks(text: str) -> list[str]:
+    """The fenced blocks of code of a reply, each as its lines are
+    between its fences: one that is not closed goes to the end of the
+    reply, as the reply shows it."""
+    blocks: list[str] = []
+    fence = ""
+    block: list[str] = []
+    for line in text.splitlines():
+        if not fence:
+            fence = _opening_fence(line)
+            block = []
+        elif _closes(line, fence):
+            blocks.append("\n".join(block))
+            fence = ""
+        else:
+            block.append(line)
+    if fence:
+        blocks.append("\n".join(block))
+    return blocks
+
+
 def reply_lines(text: str, width: int | None, colour: bool) -> list[Styled]:
     """A reply that is all there as its lines, see ReplyWriter."""
     writer = ReplyWriter(width, colour)
@@ -601,7 +629,46 @@ def _message_id(said: dict) -> str | None:
     return bounded_id(told) if isinstance(told, str) and told else None
 
 
-def said_whole(page: Page, said: Event) -> list[Shown]:
+@dataclass(frozen=True)
+class Voice:
+    """How a block of what claude makes is shown: what the line over it
+    says it is, the key its text is under, in the block and in each
+    piece of it, and the style its lines are in when in colour, none for
+    a reply's, whose Markdown is shown as the module says."""
+
+    what: str
+    key: str
+    style: Style | None = None
+
+    def writer(self, page: Page) -> ReplyWriter:
+        """What lays its lines out on a page."""
+        return ReplyWriter(page.said_width, styled_replies(page) and not self.style)
+
+    def rows(self, page: Page, lines: list[Styled]) -> list[Shown]:
+        """Its lines as the rows they are written as at a terminal, see
+        Page.replied."""
+        if self.style and page.layout.colour:
+            lines = [Styled(painted(self.style, line)) for line in lines]
+        return page.replied(lines)
+
+
+REPLY = Voice(Kind.REPLY, "text")
+THOUGHT = Voice(THINKING, THINKING, THINKING_STYLE)
+# An answer of claude's kept out of the conversation, see aside.py
+ASIDE = Voice("aside", "text")
+# By the type of a block
+_VOICES = {"text": REPLY, THINKING: THOUGHT}
+
+
+def _voice_of(block: object, thinking: bool) -> Voice | None:
+    """How a block of what claude makes is shown, none for one that is
+    not: but text and, when it is shown, thinking (see ReplyStream)."""
+    kind = block.get("type") if isinstance(block, dict) else None
+    voice = _VOICES.get(kind) if isinstance(kind, str) else None
+    return None if voice is THOUGHT and not thinking else voice
+
+
+def said_whole(page: Page, said: Event, voice: Voice = REPLY) -> list[Shown]:
     """What was said with all of its lines, where a trace has a few: a
     chat is where it is read. At a terminal a line says when and who, and
     the text is under it (see Page.replied), wrapped to the terminal less
@@ -609,7 +676,7 @@ def said_whole(page: Page, said: Event) -> list[Shown]:
     when and who, as of any event. As many of its lines as the window of
     what is shown has room for, see windowed: what is said whole is the
     session's to make as long as what is said in pieces."""
-    writer = ReplyWriter(page.said_width, styled_replies(page))
+    writer = voice.writer(page)
     writer.take(said.fields.get("text", ""))
     writer.close()
     if not page.layout.compact:
@@ -617,7 +684,8 @@ def said_whole(page: Page, said: Event) -> list[Shown]:
         whole = dataclasses.replace(said, details=[*lines] or said.details)
         return page.layout.event(whole)
     head = page.layout.event(dataclasses.replace(said, details=[""]))
-    return [*head, *windowed(writer, page.reply_window, page.replied), BLANK]
+    rows = windowed(writer, page.reply_window, lambda lines: voice.rows(page, lines))
+    return [*head, *rows, BLANK]
 
 
 class ReplyStream:
@@ -641,14 +709,30 @@ class ReplyStream:
     an error of the API Claude Code makes itself. Pieces told without an
     id are paired with a whole told without one. What a command of Claude
     Code's said comes whole too, and is left to the transcript, which has
-    it for all of them."""
+    it for all of them. Told is given each reply as claude wrote it once
+    it is whole, written or not, for /copy.
 
-    def __init__(self, page: Page, before: Callable[[], None]):
+    What claude thinks is told the same way, as a summary of it when
+    claude is asked for one (see thinking.py), and written as a reply is
+    while thinking says it is to be: under a line of its own, dimmed
+    (see THOUGHT). Claude tells it with no text when it is not asked."""
+
+    def __init__(
+        self,
+        page: Page,
+        before: Callable[[], None],
+        told: Callable[[str], None] = lambda _text: None,
+    ):
         self._page = page
         # Called ahead of the first line of a reply, for what the session
         # did before it to be written above it
         self._before = before
+        self._told = told
+        # Whether claude's thinking is shown, see Thinking
+        self.thinking = False
+        # What is being written, and how it is shown
         self._writer: ReplyWriter | None = None
+        self._voice = REPLY
         self._started = 0.0
         # Since when it holds back what the session did, and when its
         # last piece came, see holding
@@ -703,21 +787,21 @@ class ReplyStream:
         elif kind == "message_stop":
             self._message = None
         elif kind == "content_block_start":
-            given = event.get("content_block")
-            if isinstance(given, dict) and given.get("type") == "text":
+            voice = _voice_of(event.get("content_block"), self.thinking)
+            if voice is not None:
                 self.finish()
                 # Its whole is owed, whether it comes while its pieces do
                 # or after them
                 owed = self._owed.get(self._message, 0)
                 self._owed[self._message] = owed + 1
-                self._writer = ReplyWriter(
-                    self._page.said_width, styled_replies(self._page)
-                )
+                self._voice = voice
+                self._writer = voice.writer(self._page)
                 self._started = time.time()
                 self._holds_since = self._heard = time.monotonic()
         elif kind == "content_block_delta" and self._writer:
             given = event.get("delta")
-            text = given.get("text") if isinstance(given, dict) else None
+            key = self._voice.key
+            text = given.get(key) if isinstance(given, dict) else None
             if isinstance(text, str):
                 self._heard = time.monotonic()
                 self._writer.take(text)
@@ -732,15 +816,18 @@ class ReplyStream:
             return
         of = _message_id(message)
         for block in content_blocks(message):
-            text = block.get("text")
-            if block.get("type") != "text" or not isinstance(text, str):
+            voice = _voice_of(block, self.thinking)
+            text = block.get(voice.key) if voice else None
+            if voice is None or not isinstance(text, str):
                 continue
+            if voice is REPLY and text.strip():
+                self._told(text)
             if self._owed.get(of):
                 self._owed[of] -= 1
             elif text.strip():
                 self._before()
-                said = Event(time.time(), Who.CLAUDE, Kind.REPLY, [], {"text": text})
-                self._page.put(said_whole(self._page, said))
+                said = Event(time.time(), Who.CLAUDE, voice.what, [], {"text": text})
+                self._page.put(said_whole(self._page, said, voice))
 
     def finish(self) -> None:
         """End the reply that is being written, if one is."""
@@ -779,13 +866,14 @@ class ReplyStream:
                 self._before()
                 self._let_out()
             return
-        shown = windowed(writer, page.reply_window, page.replied)
+        voice = self._voice
+        shown = windowed(writer, page.reply_window, lambda got: voice.rows(page, got))
         if not shown:
             return
         if not self._headed:
             self._before()
             self._headed = True
-            head = Event(self._started, Who.CLAUDE, Kind.REPLY, [""], {})
+            head = Event(self._started, Who.CLAUDE, voice.what, [""], {})
             shown = self._page.layout.event(head) + shown
         self._page.put(shown)
 
@@ -798,5 +886,5 @@ class ReplyStream:
         lines, self._lines, self._kept = self._lines, [], 0
         if not lines:
             return
-        said = Event(self._started, Who.CLAUDE, Kind.REPLY, [*lines], {})
+        said = Event(self._started, Who.CLAUDE, self._voice.what, [*lines], {})
         self._page.put(self._page.layout.event(said))

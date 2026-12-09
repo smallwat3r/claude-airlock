@@ -17,6 +17,7 @@ import pytest
 from harness import FOLDS_CASE, LAUNCH, LAUNCHER, LauncherTest, Result, Terminal
 
 from claude_airlock import tmux
+from claude_airlock.action import Action
 from claude_airlock.sandbox.mounts.withheld import kept_out
 from claude_airlock.settings import Host
 
@@ -443,9 +444,19 @@ def test_the_session_the_launcher_runs_in_is_named_by_its_socket(tmp_path: Path)
 
 def test_a_tmux_conf_is_read_as_it_is_named():
     # source-file takes its path for a glob pattern
-    told = tmux._started("/conf/a[b]*?\\x/tmux.conf")
+    told = tmux._started("/conf/a[b]*?\\x/tmux.conf", Action.RUN)
     assert told[-3:] == ["source-file", "/conf/a\\[b]\\*\\?\\\\x/tmux.conf", ";"]
-    assert "source-file" not in tmux._started(None)
+    assert "source-file" not in tmux._started(None, Action.RUN)
+
+
+def test_line_mode_alone_may_put_a_text_on_the_clipboard():
+    # Line mode cleans every escape of the session's, /copy is the
+    # launcher's own. Claude Code's UI writes to the terminal as it likes
+    clipboard = ["set-option", "-s", "set-clipboard", "on", ";"]
+    told = tmux._started(None, Action.LINE_MODE)
+    assert told[-len(clipboard) :] == clipboard
+    for action in (Action.RUN, Action.SHELL):
+        assert "set-clipboard" not in tmux._started(None, action)
 
 
 def test_held_until_read_says_nothing_without_a_terminal(

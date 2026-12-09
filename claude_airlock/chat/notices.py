@@ -27,7 +27,7 @@ from ..report.transcripts.told import (
 )
 from .page import Page
 from .said import given
-from .tasks import Tasks, ended_line, started_line
+from .tasks import Tasks, ended_line, moved_line, started_line
 
 # Of what an error is said to be about, and of how a task is said to end
 ABOUT_WIDTH = 200
@@ -86,7 +86,6 @@ SYSTEM_PASSED_OVER = frozenset(
         "session_writes_lost",
         "stop_hook_summary",
         "task_summary",
-        "task_updated",
         "thinking",
         "thinking_tokens",
         "turn_duration",
@@ -146,6 +145,7 @@ class Notices:
             # Said in the rows of its own, see Progress of tasks.py
             "task_progress": self._tasks.progressed,
             "task_notification": self._task_ended,
+            "task_updated": self._task_updated,
             "permission_denied": self._denied,
             "model_fallback": self._fell_back,
             "plugin_install": self._plugin,
@@ -249,6 +249,13 @@ class Notices:
         task = self._tasks.started(message)
         if task is not None:
             self._page.say([started_line(task, self._tasks.running)])
+
+    def _task_updated(self, message: dict) -> None:
+        """What changed of a task of claude's: said when one it waited on
+        was sent to the background."""
+        task = self._tasks.updated(message)
+        if task is not None:
+            self._page.say([moved_line(task)])
 
     def _task_ended(self, message: dict) -> None:
         """A task of claude's has ended, in the way claude says it did:
