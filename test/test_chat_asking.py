@@ -239,6 +239,38 @@ class AskingTest:
             screen.ask(None)
             assert screen.asked_for() is None
 
+    def test_keys_that_wait_unread_as_a_question_comes_are_typed_before_it(
+        self, cleanup: contextlib.ExitStack
+    ):
+        # Enter pressed twice for the question before: readline had not
+        # got to the second y as claude asked again, the thread that
+        # reads held up on a busy machine, and reads it with this one as
+        # long after as it was held. Not its answer, however long that is
+        typing, terminal = os.openpty()
+        cleanup.callback(os.close, typing)
+        stdin = cleanup.enter_context(os.fdopen(terminal))
+        cleanup.enter_context(unittest.mock.patch.object(sys, "stdin", stdin))
+        screen = console.Console("/nowhere")
+        screen.interactive = True
+        with written():
+            screen._reading = "> "
+            os.write(typing, b"y\n")
+            assert select.select([terminal], [], [], PATIENCE)[0]
+            screen.ask(screens.as_prompt("allow? "))
+            assert screen.asked_for() is None
+            # Read now, the line they make came before the question; the
+            # next is read with it from when its prompt is set, and what
+            # waits then was typed while nothing read, as above
+            os.read(terminal, 64)
+            with screen._lock:
+                screen._comes_before_the_user()
+            assert screen.asked_for() is not None
+            # Where nothing waits, it is before the user once it is put
+            screen.ask(None)
+            screen._reading = "> "
+            screen.ask(screens.as_prompt("and this? "))
+            assert screen.asked_for() is not None
+
     def test_an_answer_names_options_by_number_or_is_taken_as_said(self):
         options = [{"label": "Red"}, {"label": "Blue"}]
         assert asking.chosen("2", options) == "Blue"

@@ -795,8 +795,9 @@ class Console:
             self._reading = self._entering
             prompt = self._reading if self._asked is None else self._asked
             if self._asked is not None and self._asked_at is None:
-                # Put in the moment before, and written just below
-                self._asked_at = time.monotonic()
+                # Put in the moment before, and written just below: from
+                # now, unless keys typed before it are still to be read
+                self._asked_at = self._came()
             if self._filled:
                 readline.insert_text(self._filled)
                 self._filled = ""
@@ -867,12 +868,36 @@ class Console:
             self._question = asked
             if self._reading is None:
                 return
+            # Looked at before it is written: what waits then was typed
+            # before it could be read
+            came = self._came()
             shown = self._usual if prompt is None else prompt
             self._put("", shown)
             # Also where the prompt is held back and nothing was written
             self._reading = shown
             if prompt is not None:
-                self._asked_at = time.monotonic()
+                self._asked_at = came
+
+    def _keys_waiting(self) -> bool:
+        """Whether keys were typed that nothing has read yet, at a
+        terminal."""
+        if not self.interactive:
+            return False
+        with contextlib.suppress(OSError, ValueError):
+            return bool(select.select([sys.stdin.fileno()], [], [], 0)[0])
+        return False
+
+    def _came(self) -> float | None:
+        """When a question that is put as a line is read comes before
+        the user: now, or none while keys typed before it wait to be
+        read. Readline had not got to them, the thread that reads was
+        held up (a machine that is slow, or busy), and the line they
+        make would be read with the question, as long after it as
+        that thread was held: a yes typed before it would answer it.
+        That line is entered before the question came (see asked_for),
+        and the next is read with it from when its prompt is set, see
+        _comes_before_the_user."""
+        return None if self._keys_waiting() else time.monotonic()
 
     def asked_for(self) -> float | None:
         """The seconds the question asked has been before the user, see
