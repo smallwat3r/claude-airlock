@@ -23,9 +23,9 @@ _BIDI = "".join(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
 # after them. With the controls of the layout of Egyptian hieroglyphs,
 # which show nothing on their own either. A text can be padded with any
 # number of them, which a terminal and what counts its columns need not
-# agree on (see chat/screen.py), and can carry in them what the user is
-# not shown. Not the selectors an emoji takes its colour from (U+FE00 to
-# U+FE0F), which are counted as the nothing they take.
+# agree on (see chat/terminal/screen.py), and can carry in them what the
+# user is not shown. Not the selectors an emoji takes its colour from
+# (U+FE00 to U+FE0F), which are counted as the nothing they take.
 _UNSEEN = (
     "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
     "\u2060-\u206f\u3164\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3"

@@ -9,10 +9,10 @@ shown from then on."""
 
 from __future__ import annotations
 
-from .page import Page
-from .pipe import Answer, Request
-from .reply import ReplyStream
-from .said import given
+from ..pipe import Answer, Request
+from ..reply import ReplyStream
+from ..said import given
+from ..terminal.page import Page
 
 REQUEST = "set_max_thinking_tokens"
 SUMMARIZED = "summarized"

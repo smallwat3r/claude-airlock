@@ -16,7 +16,7 @@ from ..events import flat, labelled
 from ..recording.changes import note_change
 from ..report.layout import Layout, Shown
 from .asking import NOT_ANSWERED
-from .commands import LOCAL
+from .commands.local import LOCAL
 from .followed import ASK_SETTLE
 from .guard import Brake
 from .notices import Notices

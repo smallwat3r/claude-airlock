@@ -13,17 +13,17 @@ from dataclasses import dataclass
 from ..projects import sandboxed_root
 from ..settings import Host
 from .asking import Asked, Asker
-from .console import Console
-from .copied import Replies
+from .commands.copied import Replies
+from .commands.whole import SeenCalls
 from .drift import Drift
 from .followed import Followed
-from .page import Page
 from .reply import ReplyStream
 from .said import Session
 from .status import Sandbox, StatusLine
 from .tasks import Tasks
+from .terminal.console import Console
+from .terminal.page import Page
 from .turn import Turns, Usage
-from .whole import SeenCalls
 
 
 @dataclass(frozen=True)

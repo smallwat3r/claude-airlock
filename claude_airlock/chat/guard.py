@@ -33,10 +33,10 @@ from ..report.transcripts.outcomes import (
 from ..report.transcripts.planted import Planted
 from .asking import ASKED_STYLE, said_yes
 from .followed import ASK_SETTLE
-from .page import Page
 from .parts import Parts
 from .said import NAME_KEPT, keep_open, kept_id
 from .tasks import Running, still_running
+from .terminal.page import Page
 from .turn import READY_STYLE, Turn
 
 # The blocks of what the model replied that are calls: of a tool of

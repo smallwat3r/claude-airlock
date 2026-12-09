@@ -34,11 +34,13 @@ from chat_harness import (
 )
 from harness import LauncherTest
 
-from claude_airlock.chat import commands, pipe, plain, talk, whole
 from claude_airlock.chat import followed as following
+from claude_airlock.chat import pipe, talk
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
+from claude_airlock.chat.commands import local, whole
+from claude_airlock.chat.terminal import plain
 from claude_airlock.chat.turn import Turns
 from claude_airlock.events import Event, Who, labelled
 from claude_airlock.recording.changes import change_events
@@ -135,7 +137,7 @@ class TalkTest(LauncherTest):
         with written(), unittest.mock.patch.object(talk, "ANSWER_WAIT", 0.5):
             # Nothing was asked for by a line: what waits is not waited for
             assert waited() < 0.2
-            assert chat._commands.do("/mode plan") is commands.Did.DONE
+            assert chat._commands.do("/mode plan") is local.Did.DONE
             assert claude.asked == ["set_permission_mode"]
             # A moment, for the answer to be above the prompt. No longer,
             # and once: a claude that does not answer holds up no

@@ -25,9 +25,9 @@ from ..report.transcripts.told import (
     fell_back_event,
     memory_saved_event,
 )
-from .page import Page
 from .said import given
 from .tasks import Tasks, ended_line, moved_line, started_line
+from .terminal.page import Page
 
 # Of what an error is said to be about, and of how a task is said to end
 ABOUT_WIDTH = 200

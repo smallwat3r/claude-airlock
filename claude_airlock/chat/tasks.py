@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from ..events import flat, labelled
 from ..report.transcripts.entries import measured, seconds
 from .drift import Drift
-from .page import Page
 from .said import kept_id
+from .terminal.page import Page
 from .turn import tokens
 
 # Of what a task is said to be about, and of what a subagent is at

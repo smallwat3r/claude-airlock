@@ -23,11 +23,11 @@ import threading
 from collections import deque
 from typing import NamedTuple, Protocol
 
-from ..events import clean, flat
-from ..files import private_dir, write_whole
-from .page import Page
-from .reply import code_blocks
-from .said import is_number
+from ...events import clean, flat
+from ...files import private_dir, write_whole
+from ..reply import code_blocks
+from ..said import is_number
+from ..terminal.page import Page
 
 # The replies kept to copy, the latest, and of each as many characters
 MOST_REPLIES = 20

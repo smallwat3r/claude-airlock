@@ -58,9 +58,9 @@ from ..report.layout import (
 from ..report.transcripts.entries import LATEST, measured
 from ..settings import NAME
 from .drift import Drift
-from .page import Page
 from .said import Session
 from .tasks import Running, rows_in_full
+from .terminal.page import Page
 from .turn import Usage, tokens
 
 # The windows of the limits of the account that are shown, as claude

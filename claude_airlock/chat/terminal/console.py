@@ -73,9 +73,9 @@ from dataclasses import dataclass, field
 from types import CodeType, FrameType
 from typing import Concatenate, TextIO
 
-from ..events import clean
-from ..notice import said
-from ..report.layout import PLAIN, Shown, Style, painted, terminal_size
+from ...events import clean
+from ...notice import said
+from ...report.layout import PLAIN, Shown, Style, painted, terminal_size
 from .libraries import Library, this_library
 from .marks import NO_MARKS, marks_for
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed

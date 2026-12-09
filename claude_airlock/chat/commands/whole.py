@@ -16,16 +16,16 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..events import Event, Stage, flat, labelled
-from ..oldest import forget_oldest
-from ..projects import project_root
-from ..report.brief import SEE_VERBOSE
-from ..report.session_trace import trace_budget, traced_secrets
-from ..report.transcripts.entries import content_blocks, entries_with
-from ..report.transcripts.transcript import WalkOptions, entry_events
-from ..settings import Host
-from .page import Page
-from .said import kept_id
+from ...events import Event, Stage, flat, labelled
+from ...oldest import forget_oldest
+from ...projects import project_root
+from ...report.brief import SEE_VERBOSE
+from ...report.session_trace import trace_budget, traced_secrets
+from ...report.transcripts.entries import content_blocks, entries_with
+from ...report.transcripts.transcript import WalkOptions, entry_events
+from ...settings import Host
+from ..said import kept_id
+from ..terminal.page import Page
 
 # The calls a chat keeps where to find again, the latest
 MOST_SEEN = 1000

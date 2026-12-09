@@ -13,11 +13,12 @@ from datetime import datetime
 from chat_harness import SESSION, page, written
 from harness import LauncherTest
 
-from claude_airlock.chat import console, drift, status, turn
+from claude_airlock.chat import drift, status, turn
 from claude_airlock.chat import said as saying
-from claude_airlock.chat import screen as screens
 from claude_airlock.chat import tasks as tasking
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.terminal import console
+from claude_airlock.chat.terminal import screen as screens
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.recording import started
 from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.mounts.extra_dirs import ExtraDir

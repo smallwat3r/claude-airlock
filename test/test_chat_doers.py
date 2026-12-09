@@ -16,20 +16,20 @@ from collections.abc import Callable
 from chat_harness import SESSION, LineModeTest, page, written
 from harness import LauncherTest
 
-from claude_airlock.chat import (
-    aside,
-    backgrounded,
-    commands,
-    copied,
-    rewind,
-    thinking,
-    turn,
-    whole,
-)
-from claude_airlock.chat import console as consoles
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
+from claude_airlock.chat import turn
+from claude_airlock.chat.commands import (
+    aside,
+    backgrounded,
+    copied,
+    rewind,
+    thinking,
+    whole,
+)
+from claude_airlock.chat.commands import local as commands
+from claude_airlock.chat.terminal import console as consoles
 from claude_airlock.events import Event, Stage, Who
 
 

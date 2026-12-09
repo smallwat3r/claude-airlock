@@ -15,10 +15,10 @@ import subprocess
 import threading
 from collections.abc import Callable
 
-from ..docker import docker_ok, docker_popen, exec_args
-from ..events import flat
-from ..notice import UserLeft
-from .page import Page
+from ...docker import docker_ok, docker_popen, exec_args
+from ...events import flat
+from ...notice import UserLeft
+from ..terminal.page import Page
 
 # Of a line a command of the user's writes, what is shown as one line
 SHELL_WIDTH = 4096

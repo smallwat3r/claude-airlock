@@ -581,7 +581,7 @@ class State:
     @property
     def line_mode_copy(self) -> str:
         # What /copy took last in line mode in the project, for where the
-        # terminal's clipboard cannot be reached, see chat/copied.py
+        # terminal's clipboard cannot be reached, see chat/commands/copied.py
         return os.path.join(self.top, "line-mode-copy", project_slug(self.project))
 
     @property

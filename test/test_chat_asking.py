@@ -15,12 +15,13 @@ from collections.abc import Sequence
 
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
 
-from claude_airlock.chat import asking, console
-from claude_airlock.chat import hosts as asking_hosts
+from claude_airlock.chat import asking
 from claude_airlock.chat import said as saying
-from claude_airlock.chat import screen as screens
-from claude_airlock.chat.hosts import HostQuestions
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.commands import hosts as asking_hosts
+from claude_airlock.chat.commands.hosts import HostQuestions
+from claude_airlock.chat.terminal import console
+from claude_airlock.chat.terminal import screen as screens
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.report.layout import Layout, columns_at_most
 from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details

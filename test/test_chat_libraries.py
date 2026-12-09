@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import ctypes
 
-from claude_airlock.chat import libraries
-from claude_airlock.chat import screen as screens
-from claude_airlock.chat.libraries import Editline, GnuReadline, Read
+from claude_airlock.chat.terminal import libraries
+from claude_airlock.chat.terminal import screen as screens
+from claude_airlock.chat.terminal.libraries import Editline, GnuReadline, Read
 
 HEAD = "\x1b[1m[claude-x]\x1b[0m\n"
 

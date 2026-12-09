@@ -60,11 +60,11 @@ from ..report.transcripts.calls import (
     file_path,
 )
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
-from .console import Console
-from .page import Page
 from .reply import reply_lines, wrapped
 from .said import is_number
-from .screen import as_prompt
+from .terminal.console import Console
+from .terminal.page import Page
+from .terminal.screen import as_prompt
 
 # How a question that must not be missed is put in colour, bold yellow:
 # something waits until the user has answered it

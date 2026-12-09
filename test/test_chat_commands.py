@@ -27,10 +27,13 @@ from chat_harness import (
 )
 from harness import LauncherTest, reads_proc
 
-from claude_airlock.chat import asking, commands, console, shell, talk, turn
+from claude_airlock.chat import asking, talk, turn
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.commands import local, shell
+from claude_airlock.chat.commands import resume as resuming
+from claude_airlock.chat.terminal import console
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.files import HELD_BY_BYTE, HELD_BY_VALUE, HELD_BY_WIDE_BYTE
 from claude_airlock.report.layout import Layout
@@ -60,19 +63,19 @@ ASKS = {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}}
 class CommandsTest(LauncherTest):
     def commands(
         self,
-        handover: commands.Handover | None = None,
+        handover: local.Handover | None = None,
         status=lambda: None,
         changed=lambda: None,
-    ) -> commands.Commands:
+    ) -> local.Commands:
         shown = page()
         self.session, self.turns = saying.Session(), turn.Turns()
         self.shell = shell.Shell(shown, "claude-test")
         # What claude was asked for, each with what is told its answer
         self.requests: list[tuple] = []
-        resume = commands.Resume(
+        resume = resuming.Resume(
             shown, self.host, self.session, self.turns, lambda _: "1", handover
         )
-        return commands.Commands(
+        return local.Commands(
             shown,
             self.session,
             lambda *asked, **more: self.requests.append((*asked, more)),
@@ -86,7 +89,7 @@ class CommandsTest(LauncherTest):
         asked: list[str] = []
         ours = self.commands(status=lambda: asked.append("status"))
         for line in ("/status", "/statusline"):
-            assert ours.do(line) is commands.Did.DONE
+            assert ours.do(line) is local.Did.DONE
         assert asked == ["status", "status"]
 
     def test_what_a_command_of_the_users_writes_is_cleaned(self):
@@ -103,7 +106,7 @@ class CommandsTest(LauncherTest):
             unittest.mock.patch.object(shell, "docker_popen", run),
             written() as lines,
         ):
-            assert ours.do("!make test") is commands.Did.DONE
+            assert ours.do("!make test") is local.Did.DONE
         # The session's word, under the gutter
         assert lines[1:3] == ["| one[2J", "| two"]
         assert "ended with 3" in lines[3]
@@ -159,7 +162,7 @@ class CommandsTest(LauncherTest):
             unittest.mock.patch.object(shell, "docker_popen", run),
             written() as lines,
         ):
-            assert ours.do("!sleep 60") is commands.Did.DONE
+            assert ours.do("!sleep 60") is local.Did.DONE
         assert time.monotonic() - started < 30
         assert "interrupted" in lines[-1]
 
@@ -196,7 +199,7 @@ class CommandsTest(LauncherTest):
             unittest.mock.patch.object(shell, "docker_ok", in_container),
             written() as lines,
         ):
-            assert ours.do("!echo up; sleep 60") is commands.Did.DONE
+            assert ours.do("!echo up; sleep 60") is local.Did.DONE
         assert time.monotonic() - started < 30
         # Its group is not shown, what it wrote is
         assert lines[1] == "| up"
@@ -656,15 +659,15 @@ class CommandsTest(LauncherTest):
     def test_a_line_that_is_not_the_chats_is_for_claude(self):
         ours = self.commands()
         with written() as lines:
-            assert ours.do("fix the build") is commands.Did.NOTHING
-            assert ours.do("/model sonnet") is commands.Did.NOTHING
+            assert ours.do("fix the build") is local.Did.NOTHING
+            assert ours.do("/model sonnet") is local.Did.NOTHING
             # Not /mcp, before claude has listed its servers either
-            assert ours.do("/mcp") is commands.Did.DONE
+            assert ours.do("/mcp") is local.Did.DONE
             assert "not known before the first turn" in lines_now(lines)
             self.session.servers = [("docs", "connected")]
-            assert ours.do("/mcp") is commands.Did.DONE
-            assert ours.do("/help") is commands.Did.DONE
-            assert ours.do("/quit") is commands.Did.LEFT
+            assert ours.do("/mcp") is local.Did.DONE
+            assert ours.do("/help") is local.Did.DONE
+            assert ours.do("/quit") is local.Did.LEFT
         assert "#   docs  connected" in lines
         assert (
             "#   !COMMAND          run a command in the sandbox, claude is not told"
@@ -675,7 +678,7 @@ class CommandsTest(LauncherTest):
         ours = self.commands()
         for line in ("/login", "/logout"):
             with written() as lines:
-                assert ours.do(line) is commands.Did.DONE
+                assert ours.do(line) is local.Did.DONE
             assert (
                 lines[0]
                 == "# chat        line mode cannot log in or out, do it one of two ways:"
@@ -688,9 +691,9 @@ class CommandsTest(LauncherTest):
         told: list[str] = []
         ours = self.commands(changed=lambda: told.append(sys.stdout.getvalue()))
         with written() as lines:
-            assert ours.do("/mode") is commands.Did.DONE
+            assert ours.do("/mode") is local.Did.DONE
             assert self.requests == []
-            assert ours.do("/mode plan") is commands.Did.DONE
+            assert ours.do("/mode plan") is local.Did.DONE
             ((asked, answered, more),) = self.requests
             assert (asked, more) == ("set_permission_mode", {"mode": "plan"})
             answered({"subtype": "error", "error": "no such\x1b[2J mode"})
@@ -724,13 +727,13 @@ class CommandsTest(LauncherTest):
         assert self.session.mode == "m" * saying.NAME_KEPT
 
     def test_what_completes_and_what_help_says_are_the_same_commands(self):
-        said = "\n".join(commands.HELP)
-        for local in commands.LOCALS:
-            for name in local.names:
-                assert commands.BY_NAME[name] is local
-            if local.typed:
-                assert f"  {local.typed}" in said
-        assert sorted(commands.LOCAL) == [
+        said = "\n".join(local.HELP)
+        for row in local.LOCALS:
+            for name in row.names:
+                assert local.BY_NAME[name] is row
+            if row.typed:
+                assert f"  {row.typed}" in said
+        assert sorted(local.LOCAL) == [
             "/bg",
             "/btw",
             "/copy",
@@ -753,15 +756,15 @@ class CommandsTest(LauncherTest):
 
     def test_hosts_says_where_the_egress_filter_asks_about_none(self):
         with written() as lines:
-            assert self.commands().do("/hosts") is commands.Did.DONE
-        assert lines == [f"# net         {commands.NOT_ASKING}"]
+            assert self.commands().do("/hosts") is local.Did.DONE
+        assert lines == [f"# net         {local.NOT_ASKING}"]
 
     def test_a_session_to_resume_is_left_for_the_launcher(self):
         self.write_transcript(SESSION, [{"type": "user", "message": {"content": "hi"}}])
-        handover = commands.Handover()
+        handover = local.Handover()
         ours = self.commands(handover)
         with written() as lines:
-            assert ours.do("/resume nope") is commands.Did.DONE
+            assert ours.do("/resume nope") is local.Did.DONE
             assert handover.session == ""
             self.turns.begin()
             ours.do(f"/resume {SESSION[:6]}")
@@ -769,11 +772,11 @@ class CommandsTest(LauncherTest):
                 lines or ["# chat        not while a turn runs"]
             )
             self.turns.end()
-            assert ours.do(f"/resume {SESSION[:6]}") is commands.Did.LEFT
+            assert ours.do(f"/resume {SESSION[:6]}") is local.Did.LEFT
         assert handover.session == SESSION
         # Nothing to leave it with: said, and not left
         with written() as lines:
-            assert self.commands().do("/resume") is commands.Did.DONE
+            assert self.commands().do("/resume") is local.Did.DONE
         assert lines == ["# chat        nothing here to resume a session with"]
 
     def test_resume_lists_the_other_sessions_by_branch_and_prompts(self):
@@ -787,12 +790,12 @@ class CommandsTest(LauncherTest):
                 for text, branch in said
             ],
         )
-        handover = commands.Handover()
+        handover = local.Handover()
         ours = self.commands(handover)
         # Not the one it is in, once claude said which that is
         self.session.id = SESSION
         with written() as lines:
-            assert ours.do("/resume") is commands.Did.LEFT
+            assert ours.do("/resume") is local.Did.LEFT
         assert handover.session == other
         heading, head, *under, resuming = lines
         assert heading == "# chat        the latest sessions of this project:"
@@ -800,12 +803,12 @@ class CommandsTest(LauncherTest):
         assert under == ["#      fix the build", "#      ... now[2J the docs"]
         assert resuming == f"# chat        resuming {other}, once this session is over"
         # None left to list but this one
-        handover = commands.Handover()
+        handover = local.Handover()
         ours = self.commands(handover)
         self.session.id = other
         (self.transcripts / f"{SESSION}.jsonl").unlink()
         with written() as lines:
-            assert ours.do("/resume") is commands.Did.DONE
+            assert ours.do("/resume") is local.Did.DONE
         assert lines == ["# chat        no other session of this project to resume"]
         assert handover.session == ""
 
@@ -823,8 +826,8 @@ class CommandsTest(LauncherTest):
         screen = console.Console("/nowhere", columns=lambda: 80)
         shown = Page(screen, Layout(compact=True))
         typed = iter(["3", "4", ""])
-        handover = commands.Handover()
-        resume = commands.Resume(
+        handover = local.Handover()
+        resume = resuming.Resume(
             shown,
             self.host,
             saying.Session(),
@@ -838,7 +841,7 @@ class CommandsTest(LauncherTest):
         with written() as lines:
             assert resume.resume([])
         heading, *listing = lines[:10]
-        assert heading == f"# chat        {commands.LISTED_FITTED}"
+        assert heading == f"# chat        {resuming.LISTED_FITTED}"
         assert [line[:7] for line in listing[::3]] == ["#   1. ", "#   2. ", "#   3. "]
         assert handover.session[:8] in listing[6]
         assert lines[10].startswith(f"# chat        resuming {handover.session}")
@@ -852,7 +855,7 @@ class CommandsTest(LauncherTest):
         screen.height = lambda: 20
         with written() as lines:
             assert not resume.resume([])
-        assert lines[0] == f"# chat        {commands.LISTED_ALL}"
+        assert lines[0] == f"# chat        {resuming.LISTED_ALL}"
         assert len(lines) == 19
 
     def test_a_name_that_is_one_id_and_the_start_of_another_resumes_none(self):
@@ -860,10 +863,10 @@ class CommandsTest(LauncherTest):
         self.write_transcript(SESSION, said)
         # A session leaves one named as the start of another's id
         self.write_transcript(SESSION[:8], said)
-        handover = commands.Handover()
+        handover = local.Handover()
         ours = self.commands(handover)
         with written() as lines:
-            assert ours.do(f"/resume {SESSION[:8]}") is commands.Did.DONE
+            assert ours.do(f"/resume {SESSION[:8]}") is local.Did.DONE
         assert handover.session == ""
         [line] = lines
         assert line.startswith(
@@ -873,7 +876,7 @@ class CommandsTest(LauncherTest):
         assert SESSION in line
         assert line.endswith(", none resumed")
         # More of it names the one meant
-        assert ours.do(f"/resume {SESSION[:9]}") is commands.Did.LEFT
+        assert ours.do(f"/resume {SESSION[:9]}") is local.Did.LEFT
         assert handover.session == SESSION
 
     def test_a_question_put_while_a_session_is_picked_is_answered_first(self):
@@ -883,8 +886,8 @@ class CommandsTest(LauncherTest):
         chat = a_chat(self.host)
         claude = AnsweredClaude()
         asks = {"type": "control_request", "request_id": "r1", "request": ASKS}
-        handover = commands.Handover()
-        picks = commands.Resume(
+        handover = local.Handover()
+        picks = resuming.Resume(
             chat._parts.page,
             self.host,
             chat._parts.session,

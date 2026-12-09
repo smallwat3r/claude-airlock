@@ -9,8 +9,8 @@ Claude Code's screen redraws itself and so needs a terminal that keeps up
 with it. Here lines are added at the end and never changed, in a terminal
 window, a shell buffer of Emacs or a file alike. The one exception is the
 line being typed at a terminal, which is written again under what comes
-meanwhile (console.py), whichever library reads it (libraries.py). All
-that is written goes through one place (page.py).
+meanwhile. How a line is read and the rest written is in terminal,
+where all that is written goes through one place (page.py).
 
 Claude Code runs in its print mode, where it speaks JSON Lines over its
 standard input and output (pipe.py). That is how it is told a prompt, how
@@ -29,16 +29,16 @@ not made a path of before it is seen to be one.
 The conversation itself, the threads it takes and how it ends, is in
 talk.py, what it does with each thing claude says in listener.py, and
 what stops a turn for what claude was given to read in guard.py. What a
-chat does itself with a line (/mode, /resume, !COMMAND)
-is in commands.py and shell.py, what it says of claude's doings besides
-answering in notices.py, and of the tasks claude started, how many of
-its subagents run and how far each is, in tasks.py. What the egress
-filter asks the user about a host it does not allow is put by hosts.py.
-What claude says over the pipe is checked for being what it should be in
-said.py, and what the session writes there that is no message of
-claude's is shown by plain.py, no more of it than can be read."""
+chat does itself with a line (/mode, /show, /resume, !COMMAND) is in
+commands, the question the egress filter has the user asked about a host
+it does not allow among it. What the chat says of claude's doings
+besides answering is in notices.py, and of the tasks claude started, how
+many of its subagents run and how far each is, in tasks.py. What claude
+says over the pipe is checked for being what it should be in said.py,
+and what the session writes there that is no message of claude's is
+shown by terminal/plain.py, no more of it than can be read."""
 
-from .commands import Handover
+from .commands.local import Handover
 from .pipe import CHAT_ARGS
 from .status import Sandbox
 from .talk import chat

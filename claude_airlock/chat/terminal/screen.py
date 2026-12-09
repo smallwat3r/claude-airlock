@@ -8,8 +8,8 @@ import re
 import unicodedata
 from typing import NewType
 
-from ..events import clean, flat
-from ..report.layout import MAYBE_WIDE, PLAIN, SGR, TAB_COLUMNS, Style, painted, rows
+from ...events import clean, flat
+from ...report.layout import MAYBE_WIDE, PLAIN, SGR, TAB_COLUMNS, Style, painted, rows
 
 # The control characters readline shows as a caret and a letter, ^[ for
 # an escape, and that a terminal would act on as they are

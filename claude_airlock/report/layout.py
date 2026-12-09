@@ -8,7 +8,7 @@ the start of another event.
 
 A line that is ready to be written is of a kind of its own, Shown, which
 only what lays lines out makes: a header line, the lines of an event, and
-in a chat what the session said (see Page of chat/page.py). What
+in a chat what the session said (see Page of chat/terminal/page.py). What
 writes to a terminal takes no other, so a text of the session's cannot
 be written without having been through one of them, the type check says
 so. And each of those that makes one cleans the text it is given itself,
@@ -102,9 +102,9 @@ Styled = NewType("Styled", str)
 # What starts each row of the session's own words that has nothing of
 # the launcher's ahead of them: a reply of claude's, a line the session
 # wrote, the call or the question claude asks about (see Page of
-# chat/page.py). The mark a trace puts ahead of each line of what was
-# read: a row that starts with it is the session's, and no row of the
-# launcher's does, whatever the session wrote
+# chat/terminal/page.py). The mark a trace puts ahead of each line of
+# what was read: a row that starts with it is the session's, and no row
+# of the launcher's does, whatever the session wrote
 GUTTER = QUOTED
 # A terminal narrower than this is written to as if it were so wide
 NARROWEST = 20
@@ -131,9 +131,9 @@ WIDE_SINCE = ((0x1D360, 0x1D378),)
 def columns_at_most(char: str) -> int:
     """How many columns a character takes in the terminal that gives it
     the most: for what must not be longer than a row, see rows. Not how
-    many it takes, which columns_of of chat/screen.py counts for what is
-    erased, the fewest: the two err to opposite sides, each to the one
-    that is safe for what it is used for."""
+    many it takes, which columns_of of chat/terminal/screen.py counts for
+    what is erased, the fewest: the two err to opposite sides, each to the
+    one that is safe for what it is used for."""
     if char == "\t":
         return TAB_COLUMNS
     if char == EMOJI_SELECTOR:
@@ -223,7 +223,7 @@ def terminal_size(out: IO[str] | None = None) -> os.terminal_size:
 def terminal_width() -> int | None:
     """How many columns a row may take at the terminal the output goes
     to: one short of its edge, as a chat wraps its prose (see Page.width
-    of chat/page.py)."""
+    of chat/terminal/page.py)."""
     return max(NARROWEST, terminal_size().columns - 1)
 
 

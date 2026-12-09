@@ -14,12 +14,12 @@ from ..projects import sandboxed_root
 from ..report.follow import Follower
 from ..report.layout import Shown
 from ..settings import Host
+from .commands.whole import SeenCalls, pointed_to_show
 from .edited import FilesChanged
-from .page import Page
 from .reply import said_whole
 from .said import transcript_of
+from .terminal.page import Page
 from .turn import Turns
-from .whole import SeenCalls, pointed_to_show
 
 # Seconds between two looks at what is followed while a turn runs, and
 # while none does: what a session does on its own then is rare

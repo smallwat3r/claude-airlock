@@ -9,11 +9,11 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from ..events import Event, Who
-from .page import Page
-from .pipe import Request
-from .reply import ASIDE, said_whole
-from .said import given
+from ...events import Event, Who
+from ..pipe import Request
+from ..reply import ASIDE, said_whole
+from ..said import given
+from ..terminal.page import Page
 
 
 class Asides:

@@ -16,14 +16,14 @@ from collections import deque
 from collections.abc import Callable
 from typing import NamedTuple
 
-from ..events import flat, labelled
-from ..report.transcripts.entries import counted
-from .commands import Taken
-from .page import Page
-from .pipe import Request
-from .said import given, is_number
-from .screen import Prompt, as_prompt
-from .turn import Turns
+from ...events import flat, labelled
+from ...report.transcripts.entries import counted
+from ..pipe import Request
+from ..said import given, is_number
+from ..terminal.page import Page
+from ..terminal.screen import Prompt, as_prompt
+from ..turn import Turns
+from .local import Taken
 
 # The prompts kept to rewind to, the latest, and of those how many are
 # offered at once

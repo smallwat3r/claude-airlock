@@ -22,8 +22,9 @@ what is tried again is not asked about again, and another port of the
 host is asked about apart: what lets its HTTPS through lets no SSH
 through. /hosts lists the answers, and /hosts forget HOST:PORT takes one
 back, for the next request to be asked about (see HostQuestions.command):
-a refusal is otherwise the session's whole life. No answer, the user interrupted the turn, pressed Ctrl-C at the
-question or is leaving, refuses the request that waits and nothing more.
+a refusal is otherwise the session's whole life. No answer, the user
+interrupted the turn, pressed Ctrl-C at the question or is leaving,
+refuses the request that waits and nothing more.
 A request of a command of the user's is asked about while the command
 runs, see shell.py. Where nobody is there to answer, lines that are not
 typed, the host is refused."""
@@ -37,13 +38,13 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
-from ..events import labelled
-from ..report.shown import PORT_USES
-from .asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_yes
-from .page import Page
+from ...events import labelled
+from ...report.shown import PORT_USES
+from ..asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_yes
+from ..terminal.page import Page
 
 if TYPE_CHECKING:
-    from ..sandbox.net.asked_hosts import Destination
+    from ...sandbox.net.asked_hosts import Destination
 
 # The label of what a chat says about a host that is asked about
 LABEL = "net"

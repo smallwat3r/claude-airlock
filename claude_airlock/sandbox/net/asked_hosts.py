@@ -3,8 +3,8 @@
 
 The filter refuses what is not on its list. With this, a request of the
 session for such a host is held by the proxy instead, the user is asked
-in line mode (see chat/hosts.py), and a yes lets it through. Nothing is
-looked up or sent for the host before that.
+in line mode (see chat/commands/hosts.py), and a yes lets it through.
+Nothing is looked up or sent for the host before that.
 
 The proxy is shared by every filtered session and knows a session by its
 address alone, which no other session that runs has: each is on a network

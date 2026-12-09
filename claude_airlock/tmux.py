@@ -77,9 +77,9 @@ QUIET = (
 )
 # And for line mode: what is written in its window may put a text on the
 # clipboard of the terminal (OSC 52), which /copy asks for, see
-# chat/copied.py. Not where a session writes to the terminal as it likes,
-# with Claude Code's own UI: only line mode cleans every escape out of
-# what the session writes, the launcher alone can then ask
+# chat/commands/copied.py. Not where a session writes to the terminal as
+# it likes, with Claude Code's own UI: only line mode cleans every escape
+# out of what the session writes, the launcher alone can then ask
 LINE_MODE_TOLD = (("set-option", "-s", "set-clipboard", "on"),)
 # What glob(3) takes in a path for other than itself, which source-file
 # reads its path as, see _as_pattern

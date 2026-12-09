@@ -13,13 +13,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from ..events import flat, labelled
-from .commands import Taken
-from .page import Page
-from .pipe import Request
-from .said import given, is_number
-from .screen import Prompt, as_prompt
-from .tasks import Task, Tasks
+from ...events import flat, labelled
+from ..pipe import Request
+from ..said import given, is_number
+from ..tasks import Task, Tasks
+from ..terminal.page import Page
+from ..terminal.screen import Prompt, as_prompt
+from .local import Taken
 
 STOP_WHICH = as_prompt("stop which, by its number (none: Enter): ")
 # What a subagent is named by at /stop, as its lines are tied by it

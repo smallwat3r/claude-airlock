@@ -20,10 +20,11 @@ from chat_harness import (
     written,
 )
 
-from claude_airlock.chat import console, drift, notices
+from claude_airlock.chat import drift, notices
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.terminal import console
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.report.layout import Layout
 

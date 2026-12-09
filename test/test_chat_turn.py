@@ -11,10 +11,11 @@ import unittest.mock
 import pyte
 from chat_harness import lines_now, page, written
 
-from claude_airlock.chat import console, plain, turn
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
-from claude_airlock.chat.page import Page
+from claude_airlock.chat import turn
+from claude_airlock.chat.terminal import console, plain
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import Event, Who
 from claude_airlock.report.layout import Layout, Styled
 from claude_airlock.report.transcripts import entries

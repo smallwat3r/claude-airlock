@@ -8,8 +8,8 @@ import dataclasses
 import time
 from collections.abc import Callable
 
-from ..events import Event, clean, labelled
-from ..report.layout import (
+from ...events import Event, clean, labelled
+from ...report.layout import (
     DIM,
     GUTTER,
     NARROWEST,

@@ -18,12 +18,13 @@ import pytest
 from chat_harness import PATIENCE, written
 from harness import LauncherTest
 
-from claude_airlock.chat import asking, console, libraries, marks
+from claude_airlock.chat import asking
 from claude_airlock.chat import listener as listening
-from claude_airlock.chat import screen as screens
 from claude_airlock.chat import tasks as tasking
 from claude_airlock.chat import turn as turning
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.terminal import console, libraries, marks
+from claude_airlock.chat.terminal import screen as screens
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import Event, Who
 from claude_airlock.notice import UserLeft
 from claude_airlock.report import layout

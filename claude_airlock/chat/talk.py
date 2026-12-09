@@ -14,10 +14,10 @@ listener.py, a turn is stopped for what claude was given to read by
 guard.py, what the session did is written by followed.py, a turn that is
 quiet is said to run by turn.py, how far the subagents of claude are is
 said by tasks.py, a line that is the chat's own to do is done by
-commands.py. The parts they share are made in parts.py. A command of the
+commands. The parts they share are made in parts.py. A command of the
 user's has a thread more while it runs, which writes what it writes: the
 first waits for it, and reads a line meanwhile only when the user is
-asked something (see shell.py)."""
+asked something (see commands/shell.py)."""
 
 from __future__ import annotations
 
@@ -47,28 +47,29 @@ from ..report.layout import (
     together,
 )
 from ..settings import Host
-from .aside import Asides
-from .backgrounded import Background
-from .commands import LOCAL, Commands, Did, Doers, Handover, Resume, Taken
-from .console import Console
-from .copied import Copier
+from .commands.aside import Asides
+from .commands.backgrounded import Background
+from .commands.copied import Copier
+from .commands.hosts import HostQuestions, Hosts
+from .commands.local import LOCAL, Commands, Did, Doers, Handover, Taken
+from .commands.resume import Resume
+from .commands.rewind import Prompts, Rewind
+from .commands.shell import Shell
+from .commands.thinking import Thinking
+from .commands.whole import WholeCalls
 from .followed import ASK_SETTLE, POLL
 from .guard import Brake, Guard, Interrupt
-from .hosts import HostQuestions, Hosts
 from .listener import Listener
-from .page import Page
 from .parts import Parts
 from .pipe import Agent, Answer, Unread
-from .plain import PlainLines
 from .reply import ASIDE, THINKING, THINKING_STYLE
-from .rewind import Prompts, Rewind
-from .screen import Prompt, as_prompt
-from .shell import Shell
 from .status import Sandbox
 from .tasks import Progress
-from .thinking import Thinking
+from .terminal.console import Console
+from .terminal.page import Page
+from .terminal.plain import PlainLines
+from .terminal.screen import Prompt, as_prompt
 from .turn import Heartbeat
-from .whole import WholeCalls
 
 # What reaches claude for a chat, given what to tell once claude has ended
 # and the page to write what it still writes to its errors after that

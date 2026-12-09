@@ -25,8 +25,10 @@ from chat_harness import (
 )
 from harness import ROOT, Terminal
 
-from claude_airlock.chat import asking, console, hosts, pipe, plain
-from claude_airlock.chat import screen as screens
+from claude_airlock.chat import asking, pipe
+from claude_airlock.chat.commands import hosts
+from claude_airlock.chat.terminal import console, plain
+from claude_airlock.chat.terminal import screen as screens
 from claude_airlock.report.layout import HEADER_INDENT
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
@@ -633,7 +635,7 @@ class TerminalTest(LineModeTest):
 # once some of it is typed: the line and where the cursor is in it
 TYPING = r"""
 import threading, time
-from claude_airlock.chat import console, libraries
+from claude_airlock.chat.terminal import console, libraries
 
 def look():
     typed = ""

@@ -59,10 +59,10 @@ from ..report.layout import (
 )
 from ..report.transcripts.entries import content_blocks
 from ..report.transcripts.transcript import bounded_id
-from .page import Page
-from .plain import Window
-from .screen import columns_of
 from .tables import is_row, table_of
+from .terminal.page import Page
+from .terminal.plain import Window
+from .terminal.screen import columns_of
 
 CODE = GREEN
 # What stands for the start and the end of a span until its line is

@@ -20,8 +20,9 @@ import pytest
 from chat_harness import PATIENCE, page, written
 
 from claude_airlock import files
-from claude_airlock.chat import console, pipe, plain
-from claude_airlock.chat.page import Page
+from claude_airlock.chat import pipe
+from claude_airlock.chat.terminal import console, plain
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.errors import Fatal
 from claude_airlock.events import labelled
 from claude_airlock.report.layout import Layout

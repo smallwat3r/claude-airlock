@@ -15,8 +15,8 @@ from ..report import brief
 from ..report.layout import BOLD, BRIGHT_GREEN, together
 from ..report.transcripts.entries import INPUT_TOKENS, content_blocks, measured
 from .drift import Drift
-from .page import Page
 from .said import NAME_KEPT, given, keep_open, kept_id, own
+from .terminal.page import Page
 
 # Said once a turn is over, and how in colour: bold bright green, see
 # ready_lines of listener.py

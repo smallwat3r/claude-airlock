@@ -16,9 +16,10 @@ from typing import Any
 import pytest
 from harness import FOLDS_CASE, LAUNCH, LauncherTest, Terminal
 
-from claude_airlock.chat import asking, console, libraries, pipe, status, talk
+from claude_airlock.chat import asking, pipe, status, talk
 from claude_airlock.chat import guard as guarding
-from claude_airlock.chat.page import Page
+from claude_airlock.chat.terminal import console, libraries
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.report.layout import Layout
 from claude_airlock.sandbox.net.asked_hosts import Destination
 from claude_airlock.settings import Host
