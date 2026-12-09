@@ -50,7 +50,6 @@ from ..report.layout import (
     BOLD,
     DIM,
     GREEN,
-    ITALIC,
     Shown,
     Style,
     Styled,
@@ -109,9 +108,10 @@ KEPT_CHARACTERS = 1 << 20
 HOLD_OPEN = 5.0
 HOLD_QUIET = 2.0
 # What the summary of claude's thinking is shown as, see Voice: under a
-# line of its own, dimmed and in italics, the session's word all the same
+# line of its own, dimmed, the session's word all the same. Not in
+# italics, which a display without them shows underlined, as Emacs does
 THINKING = "thinking"
-THINKING_STYLE = together(DIM, ITALIC)
+THINKING_STYLE = DIM
 
 
 def wrapped(line: str, width: int, under: str | None = None) -> list[str]:

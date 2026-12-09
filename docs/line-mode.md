@@ -61,7 +61,7 @@ The session's work:
   [The subagents](#the-subagents). A subagent's lines start with its
   number (`[a2]`), its calls with theirs after it (`[a2.3]`).
 - Claude's thinking, as the summary Claude Code is asked for, dimmed
-  and in italics under a `thinking` line. `/thinking off` leaves it out.
+  under a `thinking` line. `/thinking off` leaves it out.
 - What each step of the model used: the tokens it wrote and read, and
   whether it missed the cache. With `CLAUDE_AIRLOCK_API_LOG=1`, each
   request to the model once it is answered, see
