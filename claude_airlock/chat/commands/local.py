@@ -310,8 +310,8 @@ LOCALS = (
     ),
     Local(
         ("/thinking",),
-        "/thinking on|off",
-        "show claude's thinking as a summary, or only its progress notes",
+        "/thinking off|live|on",
+        "claude's progress notes alone, its thinking live above the prompt, or whole",
         _by(lambda doers: doers.thinking),
     ),
     Local(

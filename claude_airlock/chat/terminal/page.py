@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from ...events import Event, clean, labelled
 from ...report.layout import (
@@ -61,9 +61,11 @@ class Page:
         # nothing to say that it still runs
         self.wrote = time.monotonic()
         # What is said above the head while it holds, each as it is
-        # written: that a turn still runs, and how far the subagents are
+        # written: that a turn still runs, how far the subagents are, and
+        # the latest of claude's thinking
         self._working: list[str] = []
         self._progress: list[str] = []
+        self._glimpse: list[str] = []
         # How much is shown of what the session writes as fast as it
         # likes, its rows as wide as said_width: of the lines that are no
         # message of claude's, and of the replies, each in a window of its
@@ -197,14 +199,26 @@ class Page:
         """Say that a turn still runs above the head, as a header line,
         or no longer when empty. See Console.set_working."""
         self._working = self.above_prompt([line] if line else [])
-        self._console.set_working([*self._working, *self._progress])
+        self._above_head()
 
     def progress(self, rows: list[str]) -> None:
         """Say how far the subagents of claude are above the head, under
         the line that says a turn still runs, as header lines, or no
         longer when there are none. See Console.set_working."""
         self._progress = self.above_prompt(rows)
-        self._console.set_working([*self._working, *self._progress])
+        self._above_head()
+
+    def glimpse(self, rows: Sequence[str]) -> None:
+        """Show the latest of claude's thinking right above the head, as
+        the rows it was laid out in, none of them wider than a row of the
+        terminal, or no longer when there are none. See glimpse.py."""
+        self._glimpse = [self._row(row) for row in rows]
+        self._above_head()
+
+    def _above_head(self) -> None:
+        """Have what is said above the head written there, see
+        Console.set_working."""
+        self._console.set_working([*self._working, *self._progress, *self._glimpse])
 
     def above_prompt(self, texts: list[str]) -> list[str]:
         """Texts of the chat's own as the header lines that are written

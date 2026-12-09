@@ -60,12 +60,21 @@ The session's work:
 - Each reply, and what the subagents do, see
   [The subagents](#the-subagents). A subagent's lines start with its
   number (`[a2]`), its calls with theirs after it (`[a2.3]`).
-- The notes Claude writes between its calls, what it found and what it
-  does next, dimmed under a `progress` line.
+- The notes Claude writes between its calls now and then, what it
+  found and what it does next, dimmed under a `progress` line.
+- Claude's thinking as a summary, at a terminal, none of it among the
+  lines: its latest sentences, three rows at most, dimmed under a
+  `# thinking` row right above the status while it comes, and for 10
+  seconds after, the turn over or not. They go sooner when Claude thinks
+  again, the new thinking in their place. In an Emacs shell buffer or a
+  file, where nothing is written again in its place, the notes alone
+  are shown.
 - With `/thinking on`, or `CLAUDE_AIRLOCK_THINKING=1` from the start,
-  Claude's thinking as a summary, dimmed under a `thinking` line. The
-  notes are then part of it. Switching makes the next request read the
-  conversation anew instead of from the cache.
+  the summary whole among the lines instead, dimmed under a `thinking`
+  line. `/thinking off`, or `CLAUDE_AIRLOCK_THINKING=0`, shows the notes
+  alone, and `/thinking live` the latest again. Switching to the notes
+  or from them makes the next request read the conversation anew
+  instead of from the cache.
 - What each step of the model used: the tokens it wrote and read, and
   whether it missed the cache. With `CLAUDE_AIRLOCK_API_LOG=1`, each
   request to the model once it is answered, see
@@ -330,7 +339,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/bg` | Sends the command or subagent claude waits on to the background, as Ctrl+B does in the native UI, and claude goes on meanwhile |
 | `/stop`, `/stop a2` | Stops a task of claude's, picked by its number from those that run, or a subagent by its number |
 | `/rewind` | Puts the files claude changed back as they were before a prompt of this chat, see below |
-| `/thinking on`, `/thinking off` | Shows claude's thinking as a summary, or only its progress notes, the default |
+| `/thinking live`, `/thinking on`, `/thinking off` | Shows the latest of claude's thinking above the prompt for a while, the default at a terminal, or its summary whole among the lines, or only its progress notes, the default elsewhere |
 | `/resume`, `/resume ID` | Leaves this session for an earlier one of the project, picked by its id or from a list of the latest 15 others, the latest as `--trace` has it (see [The transcript](trace.md#the-transcript)), fewer at a terminal without the rows for them all. The list shows each with the git branch it was last on, its title as `--trace list` has it, and under that its latest prompt where that is not its first. It leaves out the sessions started with `--unlisted`, which their id still resumes, see [Usage](../README.md#usage) |
 | `/mcp` | The MCP servers of the session. With words it is Claude Code's own: `/mcp reconnect docs`, `/mcp enable docs`, `/mcp disable docs` |
 | `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you let through or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes one answer back, see below |

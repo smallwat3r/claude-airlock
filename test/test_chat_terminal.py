@@ -359,6 +359,23 @@ class TerminalTest(LineModeTest):
         assert [row for row in rows if row.startswith(head)] == [head], rows
         assert rows.index(head) > rows.index("> again"), rows
 
+    def test_at_a_terminal_live_thinking_is_above_the_status_alone(
+        self,
+    ):
+        said = self.at_a_terminal(
+            ("> ", "think\r"),
+            ("# ready", ""),
+            ("> ", "\x04"),
+            CLAUDE_AIRLOCK_THINKING="live",
+        )
+        # Above the status while claude thought, and not among the lines
+        assert "# thinking\n| Looked under summarized\n[claude-proj]" in said
+        assert "claude   thinking" not in said
+        rows = _screen(said)
+        # The note it wrote after it is among them
+        note = rows.index("| Noted under summarized")
+        assert re.search(r"claude   progress$", rows[note - 1]), rows
+
     def test_at_a_terminal_the_subagents_are_counted_above_the_prompt(self):
         said = self.at_a_terminal(
             ("> ", "agents\r"),

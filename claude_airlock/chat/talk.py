@@ -46,7 +46,7 @@ from ..report.layout import (
     Layout,
     together,
 )
-from ..settings import Host
+from ..settings import Host, ThinkingShown
 from .commands.aside import Asides
 from .commands.backgrounded import Background
 from .commands.copied import Copier
@@ -155,11 +155,11 @@ class Life(enum.Enum):
 class Chosen:
     """What the user chose of a chat by the settings: what stops a turn
     for what claude was given to read, none when that is off (see
-    guard.py), and whether claude's thinking is shown from the start
+    guard.py), and what of claude's thinking is shown from the start
     (see thinking.py)."""
 
     guard: Guard | None = None
-    thinking: bool = False
+    thinking: ThinkingShown = ThinkingShown.LIVE
 
 
 class Chat:
@@ -693,6 +693,7 @@ class Chat:
         has them under it as they are."""
         self._parts.status.refresh()
         self._progress.show()
+        self._parts.replies.look()
         self._parts.followed.show()
         if self._hosts:
             self._hosts.look()
@@ -820,7 +821,7 @@ def chat(
     guarded: bool = False,
     hosts: Hosts | None = None,
     on_started: Callable[[], None] = lambda: None,
-    thinking: bool = False,
+    thinking: ThinkingShown = ThinkingShown.LIVE,
 ) -> int:
     """Talk to the session a docker command runs, given its arguments, in
     the sandbox it was started with. Returns how docker ended. What the
@@ -828,8 +829,9 @@ def chat(
     the sandbox was started is said first, as a trace shows it. Guarded,
     a turn is stopped for what claude was given to read, see guard.py.
     With hosts, the user is asked about those the egress filter does not
-    allow, see hosts.py. on_started is told once docker was started. With
-    thinking, claude's thinking is shown from the start, see thinking.py."""
+    allow, see hosts.py. on_started is told once docker was started.
+    Thinking says what of claude's thinking is shown from the start, see
+    thinking.py."""
     # What is said is dimmed in a trace, where it was read before. Not here.
     styles = {**STYLES, Kind.REPLY: PLAIN, Kind.COMMAND: PLAIN}
     layout = dataclasses.replace(

@@ -19,6 +19,7 @@ from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import Event, Who
 from claude_airlock.report.layout import Layout, Styled
 from claude_airlock.report.transcripts import entries
+from claude_airlock.settings import ThinkingShown
 
 
 def message(kind: str, *blocks: dict, **more) -> dict:
@@ -683,7 +684,7 @@ class ReplyTest:
         replies, _ = self.stream(Layout(compact=True, colour=True))
         thought = {"type": "thinking", "thinking": "", "signature": ""}
         with written() as lines:
-            replies.thinking = True
+            replies.thinking = ThinkingShown.WHOLE
             replies.piece(piece("message_start", message={"id": "m1"}))
             replies.piece(piece("content_block_start", content_block=thought))
             delta = {"type": "thinking_delta", "thinking": "Adding them up."}
@@ -702,7 +703,7 @@ class ReplyTest:
         assert styled in lines[2]
         # Not shown while it is not asked for, whole or in pieces
         with written() as lines:
-            replies.thinking = False
+            replies.thinking = ThinkingShown.NOTES
             replies.piece(piece("message_start", message={"id": "m2"}))
             replies.piece(piece("content_block_start", content_block=thought))
             replies.piece(piece("content_block_delta", delta=delta))
@@ -713,7 +714,7 @@ class ReplyTest:
     def test_thinking_told_whole_alone_is_written_whole_and_never_copied(self):
         told: list[str] = []
         replies = replying.ReplyStream(page(Layout()), lambda: None, told.append)
-        replies.thinking = True
+        replies.thinking = ThinkingShown.WHOLE
         thought = {"type": "thinking", "thinking": "First, the tests."}
         said = {"type": "text", "text": "Done."}
         with written() as lines:
@@ -728,7 +729,7 @@ class ReplyTest:
         # between its calls, and tells each piece and whole of them
         # under that display: shown, the rest of its thinking is not
         replies, _ = self.stream(Layout(compact=True, colour=True))
-        assert not replies.thinking
+        assert replies.thinking is ThinkingShown.NOTES
         thought = {"type": "thinking", "thinking": "", "signature": ""}
         note = "Found the bug in parse(), fixing it next."
         delta = {"type": "thinking_delta", "thinking": note}

@@ -195,7 +195,7 @@ How Claude Code runs:
 | `CLAUDE_AIRLOCK_MODEL=fable` | `opus` | The starting model, as `--model` takes it. Empty leaves it to Claude Code |
 | `CLAUDE_AIRLOCK_EFFORT=xhigh` | `high` | The starting effort, as `--effort` takes it. Empty leaves it to Claude Code |
 | `CLAUDE_AIRLOCK_INJECTION_STOP` | `0` | `1` makes line mode stop a turn when what it read looks forged, see [docs/line-mode.md](docs/line-mode.md#stopping-a-turn-for-what-it-read). `0` only flags it |
-| `CLAUDE_AIRLOCK_THINKING` | `0` | `1` makes line mode show Claude's thinking from the start, as a summary. `0` shows only the notes Claude writes between its calls, `/thinking on` shows it later |
+| `CLAUDE_AIRLOCK_THINKING` | `live` | What line mode shows of Claude's thinking, as a summary. `live` shows its latest sentences above the prompt for a while, at a terminal, elsewhere only the notes Claude writes between its calls. `1` writes it whole among the lines, `0` shows only the notes. `/thinking` switches later |
 | `CLAUDE_AIRLOCK_TELEMETRY` | `0` | `1` lets Claude Code send usage events and crash reports |
 | `CLAUDE_AIRLOCK_TMUX` | `0` | `1` runs each session in a tmux of its own, for `--attach` to reach it from another terminal, see [Reaching a session from elsewhere](#reaching-a-session-from-elsewhere) |
 
@@ -308,8 +308,9 @@ happen, in the lines of `--trace`:
   possible prompt injections in bold red.
 - The tokens of each step, and the time, cost and network use of each
   turn.
-- Claude's progress notes, its thinking as a summary with
-  `/thinking on`, `/show 7` for a call whole, `/copy`
+- Claude's progress notes, and the latest of its thinking above the
+  prompt while it thinks (`/thinking on` writes it whole),
+  `/show 7` for a call whole, `/copy`
   for a reply without what frames it, `/btw` to ask aside, `/bg` and
   `/stop` for what runs, and `/rewind` to put the files back as they
   were before a prompt.

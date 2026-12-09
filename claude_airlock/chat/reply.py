@@ -58,6 +58,8 @@ from ..report.layout import (
 )
 from ..report.transcripts.entries import content_blocks
 from ..report.transcripts.transcript import bounded_id
+from ..settings import ThinkingShown
+from .glimpse import Glimpse
 from .tables import is_row, table_of
 from .terminal.page import Page
 from .terminal.plain import Window
@@ -114,8 +116,8 @@ THINKING = "thinking"
 THINKING_STYLE = DIM
 # The notes claude writes between its calls, what it found and what it
 # does next: blocks of thinking too, told as such by the display Claude
-# Code says it asked for them under. Shown as thinking is, under a line
-# of their own
+# Code says it asked for them under, or by where they are (see
+# _voice_of). Shown as thinking is, under a line of their own
 PROGRESS = "progress"
 UPDATES = "updates"
 
@@ -661,22 +663,45 @@ class Voice:
 REPLY = Voice(Kind.REPLY, "text")
 THOUGHT = Voice(THINKING, THINKING, THINKING_STYLE)
 NOTE = Voice(PROGRESS, THINKING, THINKING_STYLE)
+# Claude's thinking shown above the prompt alone, see glimpse.py
+GLIMPSE = Voice("glimpse", THINKING, THINKING_STYLE)
 # An answer of claude's kept out of the conversation, see aside.py
 ASIDE = Voice("aside", "text")
 # By the type of a block
 _VOICES = {"text": REPLY, THINKING: THOUGHT}
 
 
-def _voice_of(block: object, thinking: bool, display: object) -> Voice | None:
+# How claude's thinking is shown, by what the user chose of it
+_THOUGHTS = {
+    ThinkingShown.NOTES: None,
+    ThinkingShown.LIVE: GLIMPSE,
+    ThinkingShown.WHOLE: THOUGHT,
+}
+
+
+def _block_type(block: object) -> object:
+    """The type of a block of what claude makes, none of what is none."""
+    return block.get("type") if isinstance(block, dict) else None
+
+
+def _voice_of(
+    block: object, shown: ThinkingShown, display: object, after_thinking: bool
+) -> Voice | None:
     """How a block of what claude makes is shown, none for one that is
-    not: but text, the notes claude writes between its calls, and its
-    thinking when that is shown (see ReplyStream). A block of thinking is
-    a note when Claude Code says it asked for notes alone (display)."""
-    kind = block.get("type") if isinstance(block, dict) else None
+    not: text, the notes claude writes between its calls, and its
+    thinking as shown says (see ReplyStream). A block of thinking is a
+    note when Claude Code says it asked for notes alone (display), and
+    when it comes right after another block of thinking of the same
+    message: a note is what claude writes once it thought, and comes as
+    a block of its own after its thinking, whether that is told with no
+    text or as a summary."""
+    kind = _block_type(block)
     voice = _VOICES.get(kind) if isinstance(kind, str) else None
-    if voice is THOUGHT and display == UPDATES:
+    if voice is not THOUGHT:
+        return voice
+    if display == UPDATES or after_thinking:
         return NOTE
-    return None if voice is THOUGHT and not thinking else voice
+    return _THOUGHTS[shown]
 
 
 def said_whole(page: Page, said: Event, voice: Voice = REPLY) -> list[Shown]:
@@ -724,27 +749,38 @@ class ReplyStream:
     it is whole, written or not, for /copy.
 
     What claude thinks is told the same way, as a summary of it when
-    claude is asked for one (see thinking.py), and written as a reply is
-    while thinking says it is to be: under a line of its own, dimmed
-    (see THOUGHT). When claude is asked for no summary, Claude Code asks
-    for the notes claude writes between its calls instead, and tells
-    the pieces and the whole of each under that display: those are
-    written as thinking is, whatever thinking says, under a line of their
-    own (see NOTE). The rest of its thinking is then told with no text."""
+    claude is asked for one (see thinking.py), and shown as thinking says:
+    written as a reply is, under a line of its own, dimmed (see THOUGHT),
+    or its latest sentences above the prompt for a while alone (see
+    glimpse.py). The notes claude writes between its calls come as blocks
+    of thinking too, the pieces and the whole of each: those are written
+    as thinking is, whatever thinking says, under a line of their own
+    (see NOTE). When claude is asked for no summary, Claude Code asks for
+    those notes alone, and the rest of its thinking is told with no
+    text."""
 
     def __init__(
         self,
         page: Page,
         before: Callable[[], None],
         told: Callable[[str], None] = lambda _text: None,
+        glimpse: Glimpse | None = None,
     ):
         self._page = page
         # Called ahead of the first line of a reply, for what the session
         # did before it to be written above it
         self._before = before
         self._told = told
-        # Whether claude's thinking is shown, see Thinking
-        self.thinking = False
+        # What claude's thinking is shown as, see Thinking, and where it
+        # is shown live, while a block of it is told there
+        self._thinking = ThinkingShown.NOTES
+        self.glimpse = glimpse or Glimpse(page, THINKING, THINKING_STYLE)
+        self._glimpsing = False
+        # The type of the block told last of the message whose pieces come
+        # now, and of the message told whole last, by its id: a note comes
+        # after a block of thinking, see _voice_of
+        self._block_before: object = None
+        self._whole_before: tuple[str | None, object] = (None, None)
         # What is being written, and how it is shown
         self._writer: ReplyWriter | None = None
         self._voice = REPLY
@@ -765,6 +801,21 @@ class ReplyStream:
         # come: those of the message before, once another starts, will not
         self._message: str | None = None
         self._owed: dict[str | None, int] = {}
+
+    @property
+    def thinking(self) -> ThinkingShown:
+        """What claude's thinking is shown as."""
+        return self._thinking
+
+    @thinking.setter
+    def thinking(self, shown: ThinkingShown) -> None:
+        """Show claude's thinking as said, from now on: not live, nothing
+        of it is shown above the prompt any more, of the block of it
+        that is told now either."""
+        self._thinking = shown
+        if shown is not ThinkingShown.LIVE:
+            self._glimpsing = False
+            self.glimpse.clear()
 
     @property
     def writing(self) -> bool:
@@ -800,11 +851,19 @@ class ReplyStream:
         if kind == "message_start":
             self._message = _message_id(event)
             self._owed.clear()
+            self._block_before = None
+            self._stop_glimpse()
         elif kind == "message_stop":
             self._message = None
         elif kind == "content_block_start":
-            voice = _voice_of(event.get("content_block"), self.thinking, display)
-            if voice is not None:
+            block = event.get("content_block")
+            after_thinking = self._block_before == THINKING
+            self._block_before = _block_type(block)
+            voice = _voice_of(block, self._thinking, display, after_thinking)
+            if voice is GLIMPSE:
+                self._glimpsing = True
+                self.glimpse.start()
+            elif voice is not None:
                 self.finish()
                 # Its whole is owed, whether it comes while its pieces do
                 # or after them
@@ -814,6 +873,11 @@ class ReplyStream:
                 self._writer = voice.writer(self._page)
                 self._started = time.time()
                 self._holds_since = self._heard = time.monotonic()
+        elif kind == "content_block_delta" and self._glimpsing:
+            given = event.get("delta")
+            text = given.get(THINKING) if isinstance(given, dict) else None
+            if isinstance(text, str):
+                self.glimpse.take(text)
         elif kind == "content_block_delta" and self._writer:
             given = event.get("delta")
             key = self._voice.key
@@ -823,7 +887,20 @@ class ReplyStream:
                 self._writer.take(text)
                 self._take(self._writer)
         elif kind == "content_block_stop":
+            self._stop_glimpse()
             self.finish()
+
+    def _stop_glimpse(self) -> None:
+        """The block of thinking shown live is over, if one was told: its
+        latest stays a while, see Glimpse.stop."""
+        if self._glimpsing:
+            self._glimpsing = False
+            self.glimpse.stop()
+
+    def look(self) -> None:
+        """Have what is shown of claude's thinking live go once its time is
+        up, see Glimpse.look."""
+        self.glimpse.look()
 
     def whole(self, message: dict) -> None:
         """Take in what claude said once it had made it: written when its
@@ -832,10 +909,17 @@ class ReplyStream:
             return
         of = _message_id(message)
         display = message.get("thinking_display")
+        # Claude Code tells the blocks of a message one at a time, each
+        # with its id
+        last_of, before = self._whole_before
+        before = before if of is not None and of == last_of else None
         for block in content_blocks(message):
-            voice = _voice_of(block, self.thinking, display)
+            voice = _voice_of(block, self._thinking, display, before == THINKING)
+            before = _block_type(block)
+            self._whole_before = (of, before)
             text = block.get(voice.key) if voice else None
-            if voice is None or not isinstance(text, str):
+            # What is shown live is never written, its pieces were not
+            if voice is None or voice is GLIMPSE or not isinstance(text, str):
                 continue
             if voice is REPLY and text.strip():
                 self._told(text)
@@ -861,10 +945,13 @@ class ReplyStream:
         self._headed = False
 
     def turn_over(self) -> None:
-        """A turn ended: what was owed of it will not come."""
+        """A turn ended: what was owed of it will not come, and what is
+        shown of claude's thinking stays its while, from now when the
+        end of its block will not come either."""
         self.finish()
         self._message = None
         self._owed.clear()
+        self._stop_glimpse()
 
     def _take(self, writer: ReplyWriter) -> None:
         """Write the lines of the reply that wait in its writer, as many

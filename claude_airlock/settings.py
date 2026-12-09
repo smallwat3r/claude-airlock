@@ -77,6 +77,21 @@ class SocketAccess(enum.Enum):
     FULL = "full"
 
 
+class ThinkingShown(enum.Enum):
+    """What line mode shows of claude's thinking, each by what
+    CLAUDE_AIRLOCK_THINKING and /thinking say for it, see
+    chat/commands/thinking.py. The notes claude writes between its calls
+    are shown whatever it is."""
+
+    # Nothing but those notes
+    NOTES = "0"
+    # A summary of it, its latest sentences above the prompt for a while,
+    # see chat/glimpse.py
+    LIVE = "live"
+    # A summary of it, written whole among the lines
+    WHOLE = "1"
+
+
 @dataclass(frozen=True)
 class Settings:
     """The value of every CLAUDE_AIRLOCK_* setting, a field for each of
@@ -135,10 +150,9 @@ class Settings:
     # positive, the session is in a sandbox already, and what is flagged
     # is flagged and recorded either way
     injection_stop: bool = False
-    # Whether line mode shows claude's thinking from the start, as a
-    # summary, rather than the notes claude writes between its calls
-    # alone, see chat/commands/thinking.py
-    thinking: bool = False
+    # What line mode shows of claude's thinking from the start, besides
+    # the notes it writes between its calls: live where it can be
+    thinking: ThinkingShown = ThinkingShown.LIVE
     # Whether a session runs in a tmux of its own on the host, for
     # --attach to reach it from another terminal, see tmux.py
     tmux: bool = False
@@ -474,8 +488,10 @@ SETTINGS = (
     ),
     Setting(
         "THINKING",
-        Kind.SWITCH,
-        "1 shows claude's thinking in line mode from the start, as a summary",
+        Kind.CHOICE,
+        "0 shows claude's progress notes alone in line mode, 1 its thinking whole",
+        choices=tuple(shown.value for shown in ThinkingShown),
+        of=ThinkingShown,
     ),
     Setting(
         "TMUX",

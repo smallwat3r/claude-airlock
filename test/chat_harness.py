@@ -49,7 +49,8 @@ BUNCH_GAP = 0.12
 # second time once it has the first answer. One that starts with "slow"
 # is answered in pieces, a moment apart. One that starts with "think"
 # tells a block of thinking first, as Claude Code tells one under the
-# display it was last asked for: notes alone when asked for none. A
+# display it was last asked for: notes alone when asked for none, a
+# summary and a note after it when asked for one. A
 # request for a permission mode
 # is answered as claude does, for the two modes it knows here, and one
 # for its settings with the effort and the model it is given here, after
@@ -115,20 +116,24 @@ def reply(text, pieces=()):
         piece("content_block_stop")
 
 def thought(display):
-    text = "Looked under " + str(display)
-    block = {"type": "thinking", "thinking": text, "signature": "s"}
+    texts = ["Looked under " + str(display)]
+    if display == "summarized":
+        # The note claude writes once it thought, a block of its own
+        texts.append("Noted under summarized")
+    of = "m-" + texts[0]
     shown = {"thinking_display": display}
-    started = {"type": "message_start", "message": {"id": "m-" + text}}
+    started = {"type": "message_start", "message": {"id": of}}
     say({"type": "stream_event", "event": started, **shown})
-    empty = {"type": "thinking", "thinking": "", "signature": ""}
-    started = {"type": "content_block_start", "content_block": empty}
-    say({"type": "stream_event", "event": started, **shown})
-    delta = {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": text}}
-    say({"type": "stream_event", "event": delta, **shown})
-    piece("content_block_stop")
-    record("assistant", [block])
-    whole = {"id": "m-" + text, "content": [block]}
-    say({"type": "assistant", "message": whole, **shown})
+    for text in texts:
+        empty = {"type": "thinking", "thinking": "", "signature": ""}
+        started = {"type": "content_block_start", "content_block": empty}
+        say({"type": "stream_event", "event": started, **shown})
+        delta = {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": text}}
+        say({"type": "stream_event", "event": delta, **shown})
+        piece("content_block_stop")
+        block = {"type": "thinking", "thinking": text, "signature": "s"}
+        record("assistant", [block])
+        say({"type": "assistant", "message": {"id": of, "content": [block]}, **shown})
 
 def allowed():
     call = {"type": "tool_use", "id": "t1", "name": "Bash"}

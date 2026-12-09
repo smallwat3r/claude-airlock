@@ -30,7 +30,10 @@ from claude_airlock.chat.commands import (
 )
 from claude_airlock.chat.commands import local as commands
 from claude_airlock.chat.terminal import console as consoles
+from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import Event, Stage, Who
+from claude_airlock.report.layout import Layout
+from claude_airlock.settings import ThinkingShown
 
 
 class Claude:
@@ -331,15 +334,21 @@ class AsksTest:
         # Off from the start: no summary is asked for, which has Claude
         # Code ask for the notes claude writes between its calls
         claude = Claude()
-        replies = replying.ReplyStream(page(), lambda: None)
-        thought = thinking.Thinking(page(), replies, claude.request)
+        shown = redrawn()
+        replies = replying.ReplyStream(shown, lambda: None)
+        thought = thinking.Thinking(shown, replies, claude.request, ThinkingShown.NOTES)
         with written() as lines:
             thought.start()
-            assert not replies.thinking
+            assert replies.thinking is ThinkingShown.NOTES
             thought.command(["on"])
-            assert replies.thinking
+            assert replies.thinking is ThinkingShown.WHOLE
+            # The same summary shown live: nothing more to ask for
+            thought.command(["live"])
+            assert replies.thinking is ThinkingShown.LIVE
             thought.command(["off"])
-            assert not replies.thinking
+            assert replies.thinking is ThinkingShown.NOTES
+            thought.command(["live"])
+            assert replies.thinking is ThinkingShown.LIVE
             thought.command([])
             thought.command(["maybe"])
         displays = [
@@ -349,42 +358,84 @@ class AsksTest:
             ("omitted", False),
             ("summarized", True),
             ("omitted", True),
+            ("summarized", True),
         ]
+        live = (
+            "claude's thinking is shown live, its latest above the prompt for a while"
+        )
         assert lines == [
             "# chat        claude's thinking is shown, as a summary",
+            f"# chat        {live}",
             "# chat        claude's thinking is not shown, its progress notes are",
-            "# chat        claude's thinking is not shown, /thinking on or off",
-            "# chat        claude's thinking is not shown, /thinking on or off",
+            f"# chat        {live}",
+            f"# chat        {live}, /thinking off, live or on",
+            f"# chat        {live}, /thinking off, live or on",
         ]
-        # On from the start when the chat is told so
+
+    def test_thinking_is_asked_for_as_chosen_where_it_can_be_shown(self):
+        # As chosen from the start
+        shown = redrawn()
+        replies = replying.ReplyStream(shown, lambda: None)
+        for chosen, display in (
+            (ThinkingShown.WHOLE, "summarized"),
+            (ThinkingShown.LIVE, "summarized"),
+        ):
+            claude = Claude()
+            thought = thinking.Thinking(shown, replies, claude.request, chosen)
+            with written() as lines:
+                thought.start()
+                assert replies.thinking is chosen
+            assert [more["thinking_display"] for _, more in claude.asked] == [display]
+            assert lines == []
+        # Live by default, where nothing is written again in its place, a
+        # shell buffer of Emacs or a file: there it would be there whole,
+        # the notes alone are shown, which is said when asked for
         claude = Claude()
-        thought = thinking.Thinking(page(), replies, claude.request, on=True)
-        with written() as lines:
-            thought.start()
-            assert replies.thinking
-        assert [more["thinking_display"] for _, more in claude.asked] == ["summarized"]
-        assert lines == []
-        # A claude that refuses the summary shows none, and says why
-        refused = {"subtype": "error", "error": "unknown\x1b[2J"}
-        claude = Claude(set_max_thinking_tokens=refused)
-        thought = thinking.Thinking(page(), replies, claude.request, on=True)
-        with written() as lines:
-            thought.start()
-            thought.command(["on"])
-        assert not replies.thinking
-        assert lines == ["# chat        claude's thinking is not shown: unknown[2J"] * 2
-        # One that refuses being asked for none says so, the notes may
-        # not come
+        replies = replying.ReplyStream(page(), lambda: None)
+        nowhere = (
+            "claude's thinking is shown live at a terminal only, /thinking on writes it"
+        )
         thought = thinking.Thinking(page(), replies, claude.request)
         with written() as lines:
             thought.start()
+            assert replies.thinking is ThinkingShown.NOTES
+            thought.command(["live"])
+            assert replies.thinking is ThinkingShown.NOTES
+        assert [more["thinking_display"] for _, more in claude.asked] == ["omitted"]
+        assert lines == [f"# chat        {nowhere}"]
+        # A claude that refuses the summary shows none, and says why
+        refused = {"subtype": "error", "error": "unknown\x1b[2J"}
+        claude = Claude(set_max_thinking_tokens=refused)
+        thought = thinking.Thinking(
+            page(), replies, claude.request, ThinkingShown.WHOLE
+        )
+        with written() as lines:
+            thought.start()
+            thought.command(["on"])
+        assert replies.thinking is ThinkingShown.NOTES
+        assert lines == ["# chat        claude's thinking is not shown: unknown[2J"] * 2
+        # One that refuses being asked for none says so, the notes may
+        # not come
+        thought = thinking.Thinking(
+            page(), replies, claude.request, ThinkingShown.NOTES
+        )
+        with written() as lines:
+            thought.start()
             thought.command(["off"])
-        assert not replies.thinking
+        assert replies.thinking is ThinkingShown.NOTES
         assert lines == [
             "# chat        claude's progress notes not asked for: unknown[2J",
             "# chat        claude's thinking is not shown, its progress notes are",
             "# chat        claude's progress notes not asked for: unknown[2J",
         ]
+
+
+def redrawn() -> Page:
+    """Somewhere to write to where what is above the prompt is written
+    again in its place, as at a terminal."""
+    screen = consoles.Console("/nowhere")
+    screen._redrawn = True
+    return Page(screen, Layout())
 
 
 def running(waited: bool = False) -> tasking.Tasks:
@@ -596,9 +647,11 @@ class ChatDoersTest(LineModeTest):
         result = self.chat("think\n/thinking on\nthink again\n")
         assert result.returncode == 0, result.stderr
         out = result.stdout
-        # The notes claude writes between its calls, then its thinking
+        # The notes claude writes between its calls, then its thinking,
+        # and the note it wrote after it
         assert re.search(r"claude   progress +Looked under updates\n", out)
         assert re.search(r"claude   thinking +Looked under summarized\n", out)
+        assert re.search(r"claude   progress +Noted under summarized\n", out)
         assert self.requested() == [
             {"thinking": "omitted"},
             {"thinking": "summarized"},
@@ -609,6 +662,22 @@ class ChatDoersTest(LineModeTest):
         assert result.returncode == 0, result.stderr
         assert re.search(r"claude   thinking +Looked under summarized\n", result.stdout)
         assert self.requested() == [{"thinking": "summarized"}]
+
+    def test_the_setting_shows_it_live_at_a_terminal_alone(self):
+        # Where nothing is written again in its place, a file here: the
+        # notes alone, the default or not
+        for chosen in ({}, {"CLAUDE_AIRLOCK_THINKING": "live"}):
+            result = self.chat("think\n", **chosen)
+            assert result.returncode == 0, result.stderr
+            out = result.stdout
+            assert re.search(r"claude   progress +Looked under updates\n", out)
+            said = [line for line in out.splitlines() if line.startswith("# chat")]
+            assert not [line for line in said if "thinking" in line], said
+            assert self.requested()[-1] == {"thinking": "omitted"}
+        # Anything else is refused, before a session starts
+        refused = self.chat("think\n", CLAUDE_AIRLOCK_THINKING="yes")
+        assert refused.returncode != 0
+        assert "CLAUDE_AIRLOCK_THINKING must be 0 or live or 1" in refused.stderr
 
     def transcripts_of_fake(self) -> list[dict]:
         path = self.environment()["FAKE_TRANSCRIPT"]
