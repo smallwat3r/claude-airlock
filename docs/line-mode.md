@@ -66,10 +66,11 @@ The session's work:
   lines: its latest sentences in three rows, more for a latest sentence
   that is longer, shown whole up to eight rows and a third of the
   terminal's height, dimmed under a `# thinking` row right above the
-  status while it comes, and for 10 seconds after, the turn over or not.
+  status while it comes, and for 10 seconds after while the turn runs.
   They go sooner when Claude thinks again, the new thinking in their
-  place. In an Emacs shell buffer or a file, where nothing is written
-  again in its place, the notes alone are shown.
+  place, and as soon as the turn ends. In an Emacs shell buffer or a
+  file, where nothing is written again in its place, the notes alone
+  are shown.
 - With `/thinking on`, or `CLAUDE_AIRLOCK_THINKING=1` from the start,
   the summary whole among the lines instead, dimmed under a `thinking`
   line. `/thinking off`, or `CLAUDE_AIRLOCK_THINKING=0`, shows the notes

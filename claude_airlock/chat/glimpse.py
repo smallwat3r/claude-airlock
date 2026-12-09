@@ -10,8 +10,10 @@ that says what they are and under the gutter of what the session wrote
 (see Page.said), as among the lines: below the other rows there, right
 above the status, written again as more of it comes, at most every
 EVERY seconds. Once claude stops thinking they stay
-LINGER seconds, for the user to read them, then go, the turn over or
-not: sooner when it thinks again, the new thinking in their place.
+LINGER seconds, for the user to read them between the steps of a turn,
+then go: sooner when it thinks again, the new thinking in their place,
+and at once when the turn ends, rows still above the prompt then would
+pass for a turn that runs (see ReplyStream.turn_over).
 
 Nowhere else: a shell buffer of Emacs or a file keeps every line written,
 and the thinking would be there whole, as with /thinking on."""
@@ -35,8 +37,8 @@ ROWS = 3
 # than ROWS, and fewer at a terminal without the rows for them (see
 # Page.rows_above), ROWS at least. Of one that is longer still, its end
 MOST_ROWS = 8
-# Seconds it stays once claude stopped thinking: long enough to read
-# ROWS rows of it
+# Seconds it stays once claude stopped thinking, while the turn runs:
+# long enough to read ROWS rows of it
 LINGER = 10.0
 # Seconds between two times it is written again while it comes, at the
 # least: each time the rows above the prompt are erased and written anew

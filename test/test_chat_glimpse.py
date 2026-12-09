@@ -198,22 +198,32 @@ class LiveThinkingTest:
         head = next(at for at, line in enumerate(lines) if "claude" in line)
         assert re.search(r"claude   progress$", lines[head])
         assert lines[head + 1 :] == [f"| {note}", ""]
-        # Its while, the turn over or not
+        # Its while between the steps of a turn, the next message too
         with written():
-            replies.turn_over()
-            assert shown(screen) == ["# thinking", f"| {summary}"]
-            clock.now += glimpsing.LINGER
-            replies.look()
-        assert shown(screen) == []
-        # A turn that ends while claude thinks, interrupted: from then
-        with written():
-            for event in told(summary)[:3]:
-                replies.piece(event, "summarized")
-            replies.turn_over()
             clock.now += glimpsing.LINGER - 1
             replies.look()
+            replies.piece(piece("message_start", message={"id": "m2"}))
             assert shown(screen) == ["# thinking", f"| {summary}"]
             clock.now += 1
+            replies.look()
+        assert shown(screen) == []
+        # Not once the turn is over: it goes at once
+        with written():
+            for event in told(summary):
+                replies.piece(event, "summarized")
+            assert shown(screen) == ["# thinking", f"| {summary}"]
+            replies.turn_over()
+        assert shown(screen) == []
+        # Of a turn that ends while claude thinks, interrupted, too, and
+        # the end of its block that comes late shows nothing again
+        with written():
+            clock.now += glimpsing.EVERY
+            for event in told(summary)[:3]:
+                replies.piece(event, "summarized")
+            assert shown(screen) == ["# thinking", f"| {summary}"]
+            replies.turn_over()
+            assert shown(screen) == []
+            replies.piece(piece("content_block_stop"))
             replies.look()
         assert shown(screen) == []
         # Nor shown any more once it is not to be shown live

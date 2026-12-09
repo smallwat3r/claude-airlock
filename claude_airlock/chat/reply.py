@@ -946,12 +946,13 @@ class ReplyStream:
 
     def turn_over(self) -> None:
         """A turn ended: what was owed of it will not come, and what is
-        shown of claude's thinking stays its while, from now when the
-        end of its block will not come either."""
+        shown of claude's thinking goes at once, its while or not: left
+        above the prompt, it would pass for a turn that still runs."""
         self.finish()
         self._message = None
         self._owed.clear()
-        self._stop_glimpse()
+        self._glimpsing = False
+        self.glimpse.clear()
 
     def _take(self, writer: ReplyWriter) -> None:
         """Write the lines of the reply that wait in its writer, as many
