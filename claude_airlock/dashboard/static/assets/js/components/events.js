@@ -7,8 +7,8 @@
 // markup, the words looked for marked in it.
 
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import { api, isAbort, Latest, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { api, isAbort, isStale, Latest, Locked, MOST_NAMES, MOST_TEXTS, Stale } from "../api.js";
 import { cx, keep, kept } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
@@ -18,9 +18,17 @@ import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } fro
 import { CopyButton, Empty, ErrorState, Loading } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
-/** @import { EventAnswer, TraceEvent, TraceRead } from "../types" */
+/** @import { EventAnswer, EventsPage, TraceEvent, TraceRead } from "../types" */
 
 const PAGE = 200;
+// The most events asked for at once, as a list is read again from its
+// start: within what the API gives (see MOST_PAGE_EVENTS of api.py)
+const MOST_PAGE = 500;
+// How many times a list is read from its start for all its pages to be
+// of one trace, and how many times an event opened asks again after its
+// list was read again for it
+const START_TRIES = 3;
+const STALE_TRIES = 2;
 const KEYS = ["who", "what", "is"];
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
@@ -167,8 +175,19 @@ function Whole({ event, answer, words }) {
 }
 
 /**
+ * How an event of a list is read whole. read: all of the event at a place
+ * of the trace the list is of. stale(): told that the trace was made
+ * again since, for the list to be read again. listed: what changes as
+ * the list is read again, for an event that waits for it to ask again.
+ * @typedef {object} WholeReader
+ * @property {(index: number, signal: AbortSignal) => Promise<EventAnswer>} read
+ * @property {() => void} stale
+ * @property {string} listed
+ */
+
+/**
  * An event of the log. whole: how all of it is read, for one that opens.
- * @param {{ event: TraceEvent, words: readonly string[], whole: ((index: number, signal: AbortSignal) => Promise<EventAnswer>) | null }} props
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null }} props
  */
 function EventRow({ event, words, whole }) {
   const [open, setOpen] = useState(false);
@@ -178,18 +197,26 @@ function EventRow({ event, words, whole }) {
       problem: null,
     }),
   );
+  // How many times it asked again since the reader opened it
+  const stales = useRef(0);
   useEffect(() => {
     if (!open || !whole || read.answer) return undefined;
     const controller = new AbortController();
     setRead({ answer: null, problem: null });
-    whole(event.i, controller.signal).then(
+    whole.read(event.i, controller.signal).then(
       (answer) => setRead({ answer, problem: null }),
       (problem) => {
-        if (!isAbort(problem)) setRead({ answer: null, problem });
+        if (isAbort(problem)) return;
+        // The place is of a trace made again since: nothing went wrong,
+        // the list is read again and the event asked for with it
+        if (isStale(problem) && stales.current < STALE_TRIES) {
+          stales.current += 1;
+          whole.stale();
+        } else setRead({ answer: null, problem });
       },
     );
     return () => controller.abort();
-  }, [open]);
+  }, [open, whole?.listed]);
 
   const wrong = event.wrong > 0;
   const head = [
@@ -230,7 +257,10 @@ function EventRow({ event, words, whole }) {
             class: "ev__head",
             type: "button",
             "aria-expanded": String(open),
-            onClick: () => setOpen(!open),
+            onClick: () => {
+              stales.current = 0;
+              setOpen(!open);
+            },
           },
           head,
         )
@@ -254,20 +284,104 @@ function EventRow({ event, words, whole }) {
 }
 
 /**
- * What the log shows: the events read so far, how many there are of how
- * many, and what went wrong with the latest reading
- * @typedef {object} Shown
+ * The events of a list read so far: of how many the query takes (total),
+ * of how many there are (all), and when the trace they are of was made,
+ * null before a page of them came
+ * @typedef {object} Held
  * @property {readonly TraceEvent[]} events
- * @property {readonly string[]} words The words looked for, marked in each
+ * @property {number | null} made
  * @property {number} total
  * @property {number} all
+ */
+
+/** @type {Held} */
+const NOTHING = { events: [], made: null, total: 0, all: 0 };
+
+/**
+ * The events held with a further page of them after, each shown once.
+ * Null for a page of another trace than theirs: a live trace is made
+ * again as its session writes, an event has another place in each, and a
+ * page of one put after the pages of another shows events twice, out of
+ * their order, and never those between. The list is then read again from
+ * its start.
+ * @param {Held} held
+ * @param {Pick<EventsPage, "events" | "made" | "total" | "all">} page
+ * @returns {Held | null}
+ */
+export function withPage(held, page) {
+  const same =
+    held.made === null ||
+    (page.made === held.made && page.total === held.total && page.all === held.all);
+  if (!same) return null;
+  const places = new Set(held.events.map((event) => event.i));
+  const further = page.events.filter((event) => !places.has(event.i));
+  return {
+    events: [...held.events, ...further],
+    made: page.made,
+    total: page.total,
+    all: page.all,
+  };
+}
+
+/**
+ * The first events of a list, as many as wanted where there are, all of
+ * one trace: read a page at a time, and from the start again when the
+ * trace was made again between two pages. After a few times, as far as
+ * the pages of one trace went.
+ * @param {(offset: number, limit: number) => Promise<EventsPage>} read
+ * @param {number} want
+ * @returns {Promise<Held>}
+ */
+export async function fromStart(read, want) {
+  let held = NOTHING;
+  for (let tries = 0; tries < START_TRIES; tries += 1) {
+    held = NOTHING;
+    for (;;) {
+      const at = held.events.length;
+      const next = withPage(held, await read(at, Math.min(MOST_PAGE, want - at)));
+      if (next === null) break;
+      held = next;
+      const length = held.events.length;
+      if (length >= want || length >= held.total || length === at) return held;
+    }
+  }
+  return held;
+}
+
+/**
+ * A key for each event of a list, the same as the list is read again
+ * while the event is: when it happened, who did what and what ties it to
+ * others, counted where several say the same. Not its place, which a
+ * record that comes late moves: its row keeps what the reader opened of
+ * it, and asks for all of it by the place it has now.
+ * @param {readonly TraceEvent[]} events
+ */
+export function eventKeys(events) {
+  /** @type {Map<string, number>} */
+  const said = new Map();
+  return events.map((event) => {
+    const what = `${event.t} ${event.who} ${event.what} ${event.link}`;
+    const nth = said.get(what) ?? 0;
+    said.set(what, nth + 1);
+    return `${what} ${nth}`;
+  });
+}
+
+/**
+ * What the log shows: the events read so far, and what went wrong with
+ * the latest reading
+ * @typedef {object} ShownState
+ * @property {readonly string[]} words The words looked for, marked in each
  * @property {"reading" | "read" | "none" | "failed"} state none: a query
  *   no event can match, failed: the reading of it failed
  * @property {unknown} problem
+ * @property {boolean} stuck Whether the latest page added nothing: no
+ *   more is asked for until the reader does
+ * @typedef {Held & ShownState} Shown
  */
 
 /** @type {Shown} */
-const READING = { events: [], words: [], total: 0, all: 0, state: "reading", problem: null };
+const READING = { ...NOTHING, words: [], state: "reading", problem: null, stuck: false };
 
 /**
  * The log of one conversation, its query and its pages. q: the query it
@@ -290,38 +404,42 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   const traced = useRef(trace);
   traced.current = trace;
   const asked = useRef(/** @type {Query} */ ({}));
+  // What is shown now, for what is asked later than it was drawn
+  const latestShown = useRef(shown);
+  latestShown.current = shown;
+  // How many times the list was read again for an event opened of a
+  // trace made again since
+  const [rereads, setRereads] = useState(0);
 
   /**
-   * @param {number} offset
-   * @param {readonly TraceEvent[]} before
+   * A page of the list as the query shown asks for it
+   * @param {AbortSignal} signal
+   * @returns {(offset: number, limit: number) => Promise<EventsPage>}
+   */
+  const pageOf = (signal) => (offset, limit) =>
+    api.events(slug, id, { ...asked.current, order, offset, limit }, signal);
+
+  /**
+   * Show what a reading of the list comes to, in place of what was held,
+   * which stays when the reading fails. The log's one request at a time:
+   * an answer overtaken is dropped.
+   * @param {(signal: AbortSignal) => Promise<Held & { stuck?: boolean }>} work
+   * @param {Held} before
    * @param {readonly string[]} words
    */
-  const read = (offset, before, words) =>
-    requests
-      .run((signal) =>
-        api.events(slug, id, { ...asked.current, order, offset, limit: PAGE }, signal),
-      )
-      .then(
-        (done) => {
-          if (!done) return;
-          const answer = done.value;
-          // Of a live trace read newest first, the events written since
-          // move those read to later pages: each is shown once
-          const held = new Set(before.map((event) => event.i));
-          setShown({
-            events: [...before, ...answer.events.filter((event) => !held.has(event.i))],
-            words,
-            total: answer.total,
-            all: answer.all,
-            state: "read",
-            problem: null,
-          });
-        },
-        (problem) => {
-          if (problem instanceof Locked) go(link.locked());
-          else setShown({ events: before, words, total: 0, all: 0, state: "failed", problem });
-        },
-      );
+  const show = (work, before, words) =>
+    requests.run(work).then(
+      (done) => {
+        if (done) setShown({ stuck: false, ...done.value, words, state: "read", problem: null });
+      },
+      (problem) => {
+        if (problem instanceof Locked) go(link.locked());
+        else {
+          const { events, made } = before;
+          setShown({ ...READING, events, made, words, state: "failed", problem });
+        }
+      },
+    );
 
   useEffect(() => {
     const query = askOf(filter.text, traced.current);
@@ -332,15 +450,42 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     }
     asked.current = query.ask;
     setShown({ ...READING, words: query.free });
-    read(0, [], query.free);
+    show((signal) => fromStart(pageOf(signal), PAGE), NOTHING, query.free);
   }, [filter.text, order, reads]);
   useEffect(() => () => requests.stop(), []);
 
-  const more = () => {
-    if (requests.busy || shown.state !== "read" || shown.events.length >= shown.total) return;
-    read(shown.events.length, shown.events, shown.words);
+  // The page after those shown. A page of a trace made again since is
+  // not put after them: the list is read again from its start, a page
+  // further. asked: whether the reader asked for it, as the end of the
+  // list in view does not once more came to nothing, or it would ask
+  // again each time the page is drawn.
+  const more = (asked = false) => {
+    const held = latestShown.current;
+    if (requests.busy || held.state !== "read" || held.events.length >= held.total) return;
+    if (held.stuck && !asked) return;
+    const at = held.events.length;
+    show(
+      async (signal) => {
+        const read = pageOf(signal);
+        const next = withPage(held, await read(at, PAGE)) ?? (await fromStart(read, at + PAGE));
+        return { ...next, stuck: next.events.length <= at };
+      },
+      held,
+      held.words,
+    );
   };
-  useNearEnd(end, more);
+  useNearEnd(end, () => more());
+
+  // The list as far as it is shown, read again from its start: an event
+  // opened was of a trace made again since
+  const again = () => {
+    const held = latestShown.current;
+    if (held.state !== "read") return;
+    const want = Math.max(PAGE, held.events.length);
+    show((signal) => fromStart(pageOf(signal), want), held, held.words).finally(() =>
+      setRereads((count) => count + 1),
+    );
+  };
 
   const filtered = filter.text.trim() !== "";
   const { events, total, all, state } = shown;
@@ -354,8 +499,19 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
           : total
             ? `${fmt.count(Math.min(events.length, total))}/${fmt.count(total)} events${total !== all ? `, of ${fmt.count(all)}` : ""}`
             : `0/${fmt.count(all)} events`;
-  const whole = (/** @type {number} */ index, /** @type {AbortSignal} */ signal) =>
-    api.event(slug, id, index, signal);
+  /** @type {WholeReader} */
+  const whole = {
+    read: async (index, signal) => {
+      const answer = await api.event(slug, id, index, shown.made, signal);
+      // An event says the trace it is of: of another than the list's,
+      // it is not shown under a row it may not be the event of
+      if (fmt.isNumber(answer.made) && answer.made !== shown.made) throw new Stale();
+      return answer;
+    },
+    stale: again,
+    listed: String(rereads),
+  };
+  const keys = useMemo(() => eventKeys(events), [events]);
 
   return h(
     "section",
@@ -414,7 +570,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "aria-label": "Events",
         "aria-busy": state === "reading" ? "true" : undefined,
       },
-      events.map((event) => h(EventRow, { key: event.i, event, words: shown.words, whole })),
+      events.map((event, at) => h(EventRow, { key: keys[at], event, words: shown.words, whole })),
       state === "none"
         ? h(
             "li",
@@ -450,7 +606,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         class: "btn btn--sm log-more",
         type: "button",
         hidden: state !== "read" || events.length >= total,
-        onClick: more,
+        onClick: () => more(true),
       },
       "more",
     ),

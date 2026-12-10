@@ -43,6 +43,26 @@ export const isAbort = (problem) =>
  */
 export const isMissing = (problem) => problem instanceof ApiError && problem.status === 404;
 
+// The status the dashboard refuses with what was asked of a trace it
+// made again since
+const STALE = 409;
+
+// What the page itself finds to be of another trace than the one asked of
+export class Stale extends ApiError {
+  constructor() {
+    super(STALE, "The trace was read again since its events were listed");
+    this.name = "Stale";
+  }
+}
+
+/**
+ * Whether what went wrong is that what was asked for is of a trace made
+ * again since: nothing wrong, the list it was taken from is to be read
+ * again
+ * @param {unknown} problem
+ */
+export const isStale = (problem) => problem instanceof ApiError && problem.status === STALE;
+
 // Past these the server refuses a query: the names a key is given, and
 // the free words (see MOST_NAMES of web/params.py, MOST_TEXTS of
 // queries.py)
@@ -180,14 +200,18 @@ export const api = {
       get(`${conversationPath(slug, id)}/commands${query(asked)}`, signal)
     ),
   /**
+   * The event at a place of the trace made then, as the list it was
+   * taken from said: refused as stale (see isStale) once the trace was
+   * made again, where the place may be another event's
    * @param {string} slug
    * @param {string} id
    * @param {number} index
+   * @param {number | null} made
    * @param {AbortSignal} [signal]
    */
-  event: (slug, id, index, signal) =>
+  event: (slug, id, index, made, signal) =>
     /** @type {Promise<EventAnswer>} */ (
-      get(`${conversationPath(slug, id)}/events/${index}`, signal)
+      get(`${conversationPath(slug, id)}/events/${index}${query({ made })}`, signal)
     ),
   /**
    * @param {Query} asked

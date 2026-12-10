@@ -640,9 +640,15 @@ export interface WholeEvent extends TraceEvent {
   values: EventValues | null;
 }
 
-/** GET .../events/{i}. */
+/**
+ * GET .../events/{i}?made=: the event at a place of the trace made then.
+ * Once the trace was made again the answer is a 409, an ErrorAnswer with
+ * the made of the trace there is now.
+ */
 export interface EventAnswer {
   schema: Schema;
+  /** When the trace it is of was made. */
+  made: number;
   event: WholeEvent;
   /** Whether its values were kept, see WholeEvent.values. */
   kept: boolean;
