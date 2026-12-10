@@ -1,4 +1,5 @@
-"""/copy: a reply of claude's as claude wrote it, for the user to paste.
+"""/copy: a reply of claude's as the chat showed it, for the user to
+paste.
 
 A reply is written under the gutter, and at a terminal a line of it that
 is longer than a row is cut into rows (see Page.said): what is copied
@@ -14,7 +15,14 @@ too, outside the project, whose path is said.
 What is copied is cleaned of control characters and escapes first (see
 clean): a reply is the session's to write, and a text pasted into a
 shell could end its bracketed paste and run what follows. And bounded,
-terminals take no more than about 100 kB of such an escape."""
+terminals take no more than about 100 kB of such an escape.
+
+And it is what was shown: the text a reply was written from (see
+ReplyStream), never one the screen did not have. Where the window left
+some of a reply out (see Window of plain.py), what is copied is still
+all of it, and the line that says where it went says so: it is pasted
+by someone who read less than that. A reply the window left all of out
+is not kept to copy."""
 
 from __future__ import annotations
 
@@ -25,28 +33,33 @@ from typing import NamedTuple, Protocol
 
 from ...events import clean, flat
 from ...files import private_dir, write_whole
-from ..reply import code_blocks
+from ..reply import MOST_TOLD, code_blocks
 from ..said import is_number
 from ..terminal.page import Page
 
-# The replies kept to copy, the latest, and of each as many characters
+# The replies kept to copy, the latest, and of each as many characters,
+# as many as are kept of one written from its pieces
 MOST_REPLIES = 20
-MOST_KEPT = 1 << 20
+MOST_KEPT = MOST_TOLD
 # Of what is copied, as many bytes as go on the clipboard through the
 # escape: as base64 a third more, under the 100 kB terminals take
 MOST_ESCAPED = 74_000
 CODE = "code"
+# What is said of a reply that is copied and was not shown whole
+NOT_ALL_SHOWN = "NOT all of that reply was shown, it came faster than could be read"
 
 
 class Reply(NamedTuple):
-    """A reply as kept to copy, with whether that is all of it."""
+    """A reply as kept to copy, with whether that is all of it, and
+    whether the window left some of it out of what was shown."""
 
     text: str
     whole: bool
+    cut: bool = False
 
 
 class Replies:
-    """The latest replies of claude's own as it wrote them, see
+    """The latest replies of claude's own as they were written, see
     ReplyStream: taken in by the thread that listens to claude, copied
     by the one that reads what the user types."""
 
@@ -54,10 +67,13 @@ class Replies:
         self._kept: deque[Reply] = deque(maxlen=most)
         self._lock = threading.Lock()
 
-    def take(self, text: str) -> None:
-        """Keep a reply, no more of it than MOST_KEPT."""
+    def take(self, text: str, whole: bool = True, cut: bool = False) -> None:
+        """Keep a reply, no more of it than MOST_KEPT: with whether the
+        text is all of it, and whether the window left some of it out of
+        what was shown."""
+        whole = whole and len(text) <= MOST_KEPT
         with self._lock:
-            self._kept.append(Reply(text[:MOST_KEPT], len(text) <= MOST_KEPT))
+            self._kept.append(Reply(text[:MOST_KEPT], whole, cut))
 
     def latest(self, back: int = 1) -> Reply | None:
         """The latest reply, or the one so many back from it (2 is the one
@@ -97,22 +113,26 @@ class Copier:
         if reply is None:
             self._page.note("chat", "no such reply of claude's in this chat to copy")
             return
-        text = reply.text
+        # Cleaned first, as it was before it was shown: the blocks of
+        # code are then those the screen had
+        text = clean(reply.text)
         if code:
             blocks = code_blocks(text)
             if not blocks:
                 self._page.note("chat", "that reply has no block of code to copy")
                 return
             text = blocks[-1]
-        self._copied(clean(text), "its code" if code else "the reply", reply.whole)
+        self._copied(text, "its code" if code else "the reply", reply)
 
-    def _copied(self, text: str, what: str, whole: bool) -> None:
+    def _copied(self, text: str, what: str, reply: Reply) -> None:
         """Put a text on the clipboard and in the file, and say where it
-        went."""
+        went, and what of the reply it is of was not kept or not shown."""
         lines = text.count("\n") + 1
         said = [f"{what}, {lines} line{'' if lines == 1 else 's'}"]
-        if not whole:
+        if not reply.whole:
             said[0] += f" (its first {MOST_KEPT >> 20} MB)"
+        if reply.cut:
+            said.append(NOT_ALL_SHOWN)
         fits = len(text.encode()) <= MOST_ESCAPED
         if fits and self._clipboard.copy(text):
             said.append("the terminal was asked to put it on the clipboard")

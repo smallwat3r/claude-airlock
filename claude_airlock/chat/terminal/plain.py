@@ -104,6 +104,10 @@ class Window:
         self._left_out = 0
         self._cut = 0
         self._counting = threading.Lock()
+        # How many lines it left out or cut in all, since it was made:
+        # for what writes through it to tell whether all of what it wrote
+        # was shown, see ReplyStream
+        self.dropped = 0
 
     @property
     def room(self) -> int:
@@ -138,6 +142,7 @@ class Window:
             shown = rows[:room]
             self._shown += min(taken, room)
             if len(shown) < len(rows) or not whole:
+                self.dropped += 1
                 if shown:
                     self._cut += 1
                 else:
@@ -148,6 +153,7 @@ class Window:
         """Count lines that were not shown, nor laid out."""
         with self._counting:
             self._left_out += lines
+            self.dropped += lines
 
     def say_left_out(self, now: bool = False) -> None:
         """Say how many lines were left out, once the window they came

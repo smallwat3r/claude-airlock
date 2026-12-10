@@ -35,14 +35,15 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import hashlib
 import re
 import textwrap
 import time
 from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import NamedTuple
+from dataclasses import dataclass, field
+from typing import NamedTuple, Protocol
 
 from ..events import Event, Kind, Who, clean
 from ..report.layout import (
@@ -120,6 +121,14 @@ THINKING_STYLE = DIM
 # _voice_of). Shown as thinking is, under a line of their own
 PROGRESS = "progress"
 UPDATES = "updates"
+# No more of the text of a reply written from its pieces is kept than
+# this, in characters, for its whole to be compared with and for /copy
+# (see copied.py): a reply is as long as the session makes it
+MOST_TOLD = 1 << 20
+# The blocks of one message written from their pieces that are remembered
+# until the whole of each comes, the latest: a message has as many as the
+# session starts
+MOST_OWED = 1000
 
 
 def wrapped(line: str, width: int, under: str | None = None) -> list[str]:
@@ -571,7 +580,9 @@ def _opening_fence(line: str) -> str:
 def code_blocks(text: str) -> list[str]:
     """The fenced blocks of code of a reply, each as its lines are
     between its fences: one that is not closed goes to the end of the
-    reply, as the reply shows it."""
+    reply, as the reply shows it. Of a text that has been through clean,
+    which leaves it no end of a line but its line breaks, where
+    ReplyWriter cuts it: what is a block here is what was shown as one."""
     blocks: list[str] = []
     fence = ""
     block: list[str] = []
@@ -679,6 +690,80 @@ _THOUGHTS = {
 }
 
 
+def _said_by(text: str) -> bytes:
+    """What a text is remembered by, to tell whether another says the
+    same: a digest of it as it is shown, the space around it left out,
+    no more of it than MOST_TOLD. Of a text that has been through
+    clean."""
+    shown = text[:MOST_TOLD].strip()
+    return hashlib.blake2b(shown.encode("utf-8", "replace"), digest_size=16).digest()
+
+
+@dataclass
+class Written:
+    """A block of what claude makes as it was written from its pieces:
+    how it is shown, and of a reply its text as it came, cleaned, no more
+    of it than MOST_TOLD, whether more came, whether any of it was
+    written, and whether the window left some of it out. Once it is over,
+    what its text is remembered by alone (see _said_by): its whole then
+    says the same, or does not."""
+
+    voice: Voice
+    pieces: list[str] = field(default_factory=list)
+    held: int = 0
+    more: bool = False
+    shown: bool = False
+    cut: bool = False
+    # What its text is remembered by once it is over, none while it comes
+    said: bytes | None = None
+
+    def take(self, text: str) -> None:
+        """Take in a piece of it, cleaned here as what writes it cleans
+        it. Not looked at once as much is kept as may be."""
+        room = MOST_TOLD - self.held
+        if room <= 0:
+            self.more = self.more or bool(text)
+            return
+        shown = clean(text)
+        self.pieces.append(shown[:room])
+        self.held += min(len(shown), room)
+        self.more = self.more or len(shown) > room
+
+    @property
+    def text(self) -> str:
+        """Its text as far as it came and is kept, none once it is over."""
+        return "".join(self.pieces)
+
+    def over(self) -> None:
+        """It is over: its text is kept no longer."""
+        self.said = _said_by(self.text)
+        self.pieces = []
+
+    def same(self, voice: Voice, text: str) -> bool:
+        """Whether the whole of a block, shown in a voice, says what
+        these pieces said. Of a reply, by its text, as far as it is kept:
+        what is past that is not copied either. Of anything else, by its
+        being of the same kind, it is never copied."""
+        if voice.key != self.voice.key:
+            return False
+        if self.voice is not REPLY:
+            return True
+        said = self.said if self.said is not None else _said_by(self.text)
+        return _said_by(clean(text)) == said
+
+
+class Tells(Protocol):
+    """What is given each reply of claude's own that was shown, for
+    /copy: its text, whether that is all of it, and whether the window
+    left some of it out of what was shown. See Replies of copied.py."""
+
+    def __call__(self, text: str, whole: bool = True, cut: bool = False, /) -> None: ...
+
+
+def _tell_nobody(_text: str, _whole: bool = True, _cut: bool = False, /) -> None:
+    """A reply that was shown, told to nobody."""
+
+
 def _block_type(block: object) -> object:
     """The type of a block of what claude makes, none of what is none."""
     return block.get("type") if isinstance(block, dict) else None
@@ -748,10 +833,16 @@ class ReplyStream:
     write claude's output, and a reply started and stopped that never
     comes whole would have the next one claude says whole passed over,
     an error of the API Claude Code makes itself. Pieces told without an
-    id are paired with a whole told without one. What a command of Claude
-    Code's said comes whole too, and is left to the transcript, which has
-    it for all of them. Told is given each reply as claude wrote it once
-    it is whole, written or not, for /copy.
+    id are paired with a whole told without one. Nor by the id alone: the
+    whole of a reply is passed over when it says what its pieces said
+    (see Written), and one that says otherwise is written as a reply not
+    shown yet, the same process can tell the two apart. What a command of
+    Claude Code's said comes whole too, and is left to the transcript,
+    which has it for all of them. Told is given each reply that was
+    written, as it was: the text of its pieces, or of the whole that was
+    written, and whether the window left some of it out, for /copy to
+    copy what was shown and nothing else. Not one the window left all of
+    out.
 
     What claude thinks is told the same way, as a summary of it when
     claude is asked for one (see thinking.py), and shown as thinking says:
@@ -768,7 +859,7 @@ class ReplyStream:
         self,
         page: Page,
         before: Callable[[], None],
-        told: Callable[[str], None] = lambda _text: None,
+        told: Tells = _tell_nobody,
         glimpse: Glimpse | None = None,
     ):
         self._page = page
@@ -802,10 +893,12 @@ class ReplyStream:
         self._headed = False
         # The id of the message whose pieces come now, none outside one
         # or of one told without, and of the messages replies were written
-        # from the pieces of, by that id, how many whose whole has not
-        # come: those of the message before, once another starts, will not
+        # from the pieces of, by that id, those whose whole has not come,
+        # each as it was written: those of the message before, once
+        # another starts, will not. And the one that is being written
         self._message: str | None = None
-        self._owed: dict[str | None, int] = {}
+        self._owed: dict[str | None, deque[Written]] = {}
+        self._written: Written | None = None
 
     @property
     def thinking(self) -> ThinkingShown:
@@ -872,8 +965,9 @@ class ReplyStream:
                 self.finish()
                 # Its whole is owed, whether it comes while its pieces do
                 # or after them
-                owed = self._owed.get(self._message, 0)
-                self._owed[self._message] = owed + 1
+                self._written = Written(voice)
+                owed = self._owed.setdefault(self._message, deque(maxlen=MOST_OWED))
+                owed.append(self._written)
                 self._voice = voice
                 self._writer = voice.writer(self._page)
                 self._started = time.time()
@@ -884,16 +978,23 @@ class ReplyStream:
             if isinstance(text, str):
                 self.glimpse.take(text)
         elif kind == "content_block_delta" and self._writer:
-            given = event.get("delta")
-            key = self._voice.key
-            text = given.get(key) if isinstance(given, dict) else None
-            if isinstance(text, str):
-                self._heard = time.monotonic()
-                self._writer.take(text)
-                self._take(self._writer)
+            self._piece_of(self._writer, event.get("delta"))
         elif kind == "content_block_stop":
             self._stop_glimpse()
             self.finish()
+
+    def _piece_of(self, writer: ReplyWriter, given: object) -> None:
+        """Take in a piece of the block that is being written, as its
+        delta gives it: written, and of a reply kept as it came, see
+        Written."""
+        text = given.get(self._voice.key) if isinstance(given, dict) else None
+        if not isinstance(text, str):
+            return
+        self._heard = time.monotonic()
+        writer.take(text)
+        if self._written is not None and self._voice is REPLY:
+            self._written.take(text)
+        self._take(writer)
 
     def _stop_glimpse(self) -> None:
         """The block of thinking shown live is over, if one was told: its
@@ -909,7 +1010,8 @@ class ReplyStream:
 
     def whole(self, message: dict) -> None:
         """Take in what claude said once it had made it: written when its
-        pieces were not, by the id of its message, see ReplyStream."""
+        pieces were not, by the id of its message, or said otherwise, see
+        ReplyStream."""
         if "local_command_run" in message:
             return
         of = _message_id(message)
@@ -926,17 +1028,43 @@ class ReplyStream:
             # What is shown live is never written, its pieces were not
             if voice is None or voice is GLIMPSE or not isinstance(text, str):
                 continue
-            if voice is REPLY and text.strip():
-                self._told(text)
-            if self._owed.get(of):
-                self._owed[of] -= 1
-            elif text.strip():
-                self._before()
-                said = Event(time.time(), Who.CLAUDE, voice.what, [], {"text": text})
-                self._page.put(said_whole(self._page, said, voice))
+            written = self._owed_as(of, voice)
+            if written is not None and written.same(voice, text):
+                continue
+            if text.strip():
+                self._write_whole(voice, text, written)
+
+    def _owed_as(self, of: str | None, voice: Voice) -> Written | None:
+        """What was written from the pieces of a message, by its id, that
+        the whole of a block shown in a voice is owed for: the first of
+        its kind that waits, which waits no longer. None when nothing of
+        that message was written so."""
+        owed = self._owed.get(of) or ()
+        written = next((one for one in owed if one.voice.key == voice.key), None)
+        if written is not None:
+            self._owed[of].remove(written)
+        return written
+
+    def _write_whole(self, voice: Voice, text: str, written: Written | None) -> None:
+        """Write a block that came whole, as a reply not shown yet: one
+        that was not told in pieces, or one whose pieces, given when
+        there were any, said otherwise. Pieces that still come end
+        there, the whole is a reply of its own under them. A reply is
+        told as it was written, see ReplyStream."""
+        if written is not None and written is self._written:
+            self.finish()
+        self._before()
+        said = Event(time.time(), Who.CLAUDE, voice.what, [], {"text": text})
+        window = self._page.reply_window
+        dropped = window.dropped
+        lines = said_whole(self._page, said, voice)
+        self._page.put(lines)
+        if voice is REPLY and lines:
+            self._told(text, True, window.dropped != dropped)
 
     def finish(self) -> None:
-        """End the reply that is being written, if one is."""
+        """End the reply that is being written, if one is, and tell what
+        was written of one of claude's own, see ReplyStream."""
         if self._writer is None:
             return
         self._writer.close()
@@ -948,6 +1076,13 @@ class ReplyStream:
         self._let_out()
         self._writer = None
         self._headed = False
+        written, self._written = self._written, None
+        if written is None:
+            return
+        text = written.text
+        if written.voice is REPLY and written.shown and text.strip():
+            self._told(text, not written.more, written.cut)
+        written.over()
 
     def turn_over(self) -> None:
         """A turn ended: what was owed of it will not come, and what is
@@ -960,32 +1095,46 @@ class ReplyStream:
         self.glimpse.clear()
 
     def _take(self, writer: ReplyWriter) -> None:
+        """Write the lines of the reply that wait in its writer (see
+        _write), and keep whether any was written, and whether the window
+        left any of them out: one that was not shown is not copied, and
+        of one that was shown in part that is said where it is."""
+        window = self._page.reply_window
+        dropped = window.dropped
+        wrote = self._write(writer)
+        if self._written is not None:
+            self._written.shown = self._written.shown or wrote
+            self._written.cut = self._written.cut or window.dropped != dropped
+
+    def _write(self, writer: ReplyWriter) -> bool:
         """Write the lines of the reply that wait in its writer, as many
         as the window has room for (see windowed), at a terminal: under
         the line that says when and who, none of its own does, each row
         of them under the gutter (see Page.replied). In a file they are
-        kept for its end, no more of them than KEPT_LINES says."""
+        kept for its end, no more of them than KEPT_LINES says. Whether
+        there were any."""
         page = self._page
         if not page.layout.compact:
             lines = windowed(writer, page.reply_window, _as_they_are)
             if not lines:
-                return
+                return False
             self._lines += lines
             self._kept += sum(map(len, lines))
             if len(self._lines) >= KEPT_LINES or self._kept >= KEPT_CHARACTERS:
                 self._before()
                 self._let_out()
-            return
+            return True
         voice = self._voice
         shown = windowed(writer, page.reply_window, lambda got: voice.rows(page, got))
         if not shown:
-            return
+            return False
         if not self._headed:
             self._before()
             self._headed = True
             head = Event(self._started, Who.CLAUDE, voice.what, [""], {})
             shown = self._page.layout.event(head) + shown
         self._page.put(shown)
+        return True
 
     def _let_out(self) -> None:
         """Write the lines kept of a reply in a file, each of them saying

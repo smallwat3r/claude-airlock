@@ -368,7 +368,10 @@ in line mode. The terminal does not say whether it did, so the text is
 also written to a file of yours outside the project
 (`~/.local/state/claude-airlock/line-mode-copy`), which the line names.
 What is copied is cleaned of escapes and control characters, the reply
-is the session's to write. Past 74 kB it goes to the file alone.
+is the session's to write. Past 74 kB it goes to the file alone. It is a
+reply as line mode showed it: where replies came faster than they can be
+read and some of one was left out, the line says so (`NOT all of that
+reply was shown`), and a reply left out whole is not copied.
 
 `/rewind` lists the latest 10 prompts of this chat, says for the one you
 pick which files would be put back and how many lines come back and go,
