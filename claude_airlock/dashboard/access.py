@@ -22,13 +22,14 @@ from __future__ import annotations
 import contextlib
 import hmac
 import ipaddress
-import os
 import re
 import secrets
-import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from http.cookies import CookieError, SimpleCookie
+
+from ..files import locked, write_whole
+from ..state import LOCKED
 
 # How many random bytes the token is made of: 256 bits, past guessing.
 # What a token is written as, token_urlsafe's letters, and as many of them
@@ -113,7 +114,7 @@ def _is_port(rest: str) -> bool:
 def read_token(path: str) -> str:
     """The token kept in a file. ValueError for one that holds none, or
     something else besides."""
-    with open(path, encoding="ascii") as file:
+    with open(path, encoding="ascii", errors="replace") as file:
         token = file.read(256).strip()
     if not TOKEN.fullmatch(token):
         raise ValueError(f"{path} holds no token of the dashboard")
@@ -121,21 +122,21 @@ def read_token(path: str) -> str:
 
 
 def made_token(path: str) -> str:
-    """The token kept in a file, made there first when it is not: in a
-    file of the user's alone, linked into place whole, so that two
-    launchers that make it at once keep the one that came first."""
-    with contextlib.suppress(FileNotFoundError):
+    """The token kept in a file, made there first when it is not, and
+    anew when what is there does not read as one: a file the power left
+    empty, or one emptied by hand, would otherwise keep every dashboard
+    from starting until the user removed it. In a file of the user's
+    alone, written whole and on the disk before it has its name, by one
+    launcher at a time: two that make it at once keep the one that came
+    first. Raises OSError when it cannot be written."""
+    with contextlib.suppress(OSError, ValueError):
         return read_token(path)
-    directory, name = os.path.split(path)
-    descriptor, made = tempfile.mkstemp(dir=directory, prefix=f".{name}.")
-    try:
-        with os.fdopen(descriptor, "w", encoding="ascii") as file:
-            file.write(secrets.token_urlsafe(TOKEN_BYTES) + "\n")
-        with contextlib.suppress(FileExistsError):
-            os.link(made, path)
-    finally:
-        os.unlink(made)
-    return read_token(path)
+    with locked(path + LOCKED):
+        with contextlib.suppress(OSError, ValueError):
+            return read_token(path)
+        token = secrets.token_urlsafe(TOKEN_BYTES)
+        write_whole(path, token + "\n", durable=True)
+        return token
 
 
 @dataclass(frozen=True)

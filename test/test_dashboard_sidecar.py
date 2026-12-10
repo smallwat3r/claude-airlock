@@ -587,6 +587,29 @@ class CommandTest(DashboardTest):
         assert self.runs_of(DASHBOARD) == []
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
 
+    @pytest.mark.parametrize("kept", [b"", b"short\n", b"\xff" * 43])
+    def test_a_key_that_does_not_read_is_made_anew(
+        self, kept: bytes, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A file the power left empty kept every dashboard from starting
+        self.images_env(monkeypatch, IMAGE.tag)
+        token = self.place(sidecar.TOKEN_FILE)
+        token.write_bytes(kept)
+        assert sidecar.dashboard(self.host, []) == 0
+        assert TOKEN.fullmatch(read_token(str(token)))
+        assert len(self.runs_of(DASHBOARD)) == 1
+
+    def test_a_key_that_cannot_be_kept_is_fatal_by_its_file_and_lets_go(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        token = self.place(sidecar.TOKEN_FILE)
+        token.mkdir()
+        with pytest.raises(Fatal, match=f"key cannot be kept in {token}: "):
+            sidecar.dashboard(self.host, [])
+        assert self.runs_of(DASHBOARD) == []
+        assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
+
     @pytest.mark.parametrize("number", END_SIGNALS, ids=lambda number: number.name)
     def test_a_kill_or_a_terminal_gone_lets_go_as_ctrl_c_does(
         self, number: int, monkeypatch: pytest.MonkeyPatch

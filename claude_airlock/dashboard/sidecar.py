@@ -349,6 +349,17 @@ def _make_network(name: str, *options: str) -> None:
         raise Fatal(f"the docker network {name} was not made: {why}")
 
 
+def _token(host: Host) -> str:
+    """The dashboard's token, made as needed, see made_token. Fatal, by
+    the file's name, when it cannot be kept there."""
+    path = _place(host, TOKEN_FILE)
+    try:
+        return made_token(path)
+    except OSError as problem:
+        why = problem.strerror or type(problem).__name__
+        raise Fatal(f"the dashboard's key cannot be kept in {path}: {why}") from None
+
+
 def _free_port() -> int:
     """The first port of PORTS_TRIED from PORT that nothing listens on
     at the host's loopback. Fatal when none is free."""
@@ -419,7 +430,7 @@ def _start(host: Host, started: Started) -> int:
             proxy.start(host)
     else:
         docker_ok("rm", "--force", DASHBOARD_DOCKER)
-    made_token(_place(host, TOKEN_FILE))
+    _token(host)
     port = _free_port()
     docker_must(
         "run",
@@ -707,7 +718,7 @@ def _shown(host: Host, ending: _Ending, *, holding: bool) -> None:
                 f"the dashboard does not answer on {LOOPBACK}:{port}, docker logs"
                 f" {DASHBOARD} says why"
             )
-        url = Access(made_token(_place(host, TOKEN_FILE)), port).entry_url(LOOPBACK)
+        url = Access(_token(host), port).entry_url(LOOPBACK)
         if not holding:
             # Alone on the output, for a script to open
             said(sys.stdout, f"{url}\n")
