@@ -14,3 +14,14 @@ class Json(Response):
 
     def render(self, content: object) -> bytes:
         return as_json(content)
+
+
+def being_read(problem: Exception, retry: int) -> Json:
+    """What a route answers of what is still being read: not there yet,
+    with "reading" for a page to tell it from a failure, and after how
+    many seconds to ask again."""
+    return Json(
+        {"error": str(problem), "reading": True},
+        status_code=503,
+        headers={"Retry-After": str(retry)},
+    )

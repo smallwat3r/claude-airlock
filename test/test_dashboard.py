@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from dashboard_harness import a_call, recorded_session, wait_until
 from harness import LauncherTest
 from packets import answer, dns_response, pcap_file, tcp
 
@@ -35,7 +36,6 @@ from claude_airlock.dashboard.traces import (
     Destination,
 )
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
@@ -199,27 +199,6 @@ class RunTranscriptsTest(LauncherTest):
         assert len(listed) == 1
 
 
-def a_call(number: int, command: str = "make") -> dict:
-    """A step of the model that calls Bash, as a transcript has it."""
-    return {
-        "type": "assistant",
-        "uuid": f"a{number}",
-        "timestamp": "2026-12-09T10:00:05Z",
-        "message": {
-            "id": f"m{number}",
-            "role": "assistant",
-            "content": [
-                {
-                    "type": "tool_use",
-                    "id": f"t{number}",
-                    "name": "Bash",
-                    "input": {"command": command},
-                }
-            ],
-        },
-    }
-
-
 class BoundedReadingTest(LauncherTest):
     """What the dashboard reads of a transcript a session made long, and
     what it keeps of the traces, within bounds of its own: it runs in a
@@ -317,6 +296,78 @@ class BoundedReadingTest(LauncherTest):
         assert made.trace(self.host, first, False) is not one
 
 
+class TraceMakerTest(LauncherTest):
+    """A trace is made on a thread of the dashboard's own, and waited
+    for no longer than who asks says."""
+
+    def test_a_trace_that_takes_long_is_said_to_be_read_and_made_once(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        let = threading.Event()
+        makers: list[str] = []
+        made_trace = conversations.made_trace
+
+        def slow(*given: object) -> traces.TraceView:
+            makers.append(threading.current_thread().name)
+            let.wait(30)
+            return made_trace(*given)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "made_trace", slow)
+        made = Conversations(self.host)
+        for _ in range(2):
+            with pytest.raises(conversations.BeingRead, match="is being read"):
+                made.trace(self.host, path, False, wait=0.01)
+        let.set()
+        view = made.trace(self.host, path, False, wait=30)
+        assert [shown.what for shown in view.shown] == ["step", "bash"]
+        # Once for all who asked, on the thread of the traces, which
+        # ends when nothing more is asked for
+        assert makers == ["dashboard-traces"]
+        assert made.trace(self.host, path, False, wait=0) is view
+        wait_until(lambda: made.trace_maker._thread is None)
+
+    def test_one_that_cannot_be_made_fails_for_who_asked_and_the_next_is_made(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        broken, sound = (
+            self.write_transcript(str(uuid.UUID(int=number)), [a_call(number)])
+            for number in (1, 2)
+        )
+        made_trace = conversations.made_trace
+
+        def failing(host: Host, path: Path, made_of: object) -> traces.TraceView:
+            if path == broken:
+                raise RuntimeError("no trace of this one")
+            return made_trace(host, path, made_of)
+
+        monkeypatch.setattr(conversations, "made_trace", failing)
+        made = Conversations(self.host)
+        with pytest.raises(RuntimeError, match="no trace of this one"):
+            made.trace(self.host, broken, False)
+        assert made.trace(self.host, sound, False).path == sound
+
+    def test_a_trace_is_not_made_again_sooner_than_its_making_took(self):
+        view = traces.TraceView(Path("a.jsonl"), 0.0, made_of="as it was")
+        quick = conversations._KeptTrace(view, 0, at=100.0, took=0.5)
+        slow = conversations._KeptTrace(view, 0, at=100.0, took=40.0)
+        # Of a session that is over: as long as its files are as they were
+        assert quick.fresh("as it was", False, 9000.0)
+        assert not quick.fresh("changed", False, 101.0)
+        # Of a running one: its network grows without its transcript
+        changed = 100.0 + conversations.LIVE_TRACE_CHANGED_SECONDS
+        kept = 100.0 + conversations.LIVE_TRACE_SECONDS
+        assert quick.fresh("changed", True, changed - 1)
+        assert not quick.fresh("changed", True, changed + 1)
+        assert quick.fresh("as it was", True, kept - 1)
+        assert not quick.fresh("as it was", True, kept + 1)
+        # One that took long to make is given for as long, whatever
+        # changed: it would be in the making for good, and never given
+        for running in (False, True):
+            assert slow.fresh("changed", running, 139.0)
+            assert not slow.fresh("changed", running, 141.0)
+
+
 class CatalogueTest(LauncherTest):
     def test_a_run_its_launcher_noted_over_ended_whatever_the_note_names(
         self, sandbox: None
@@ -354,64 +405,7 @@ class ApiTest(LauncherTest):
         (self.slug,) = [one["slug"] for one in self.dashboard.projects()["projects"]]
 
     def write_session(self, host: Host, container: str) -> None:
-        """A session as a launcher leaves it: its transcript and the copy
-        it keeps, and the notes of its start and its end."""
-        entries: list[dict] = [
-            {
-                "type": "user",
-                "uuid": "u1",
-                "timestamp": "2026-12-09T10:00:00Z",
-                "message": {"role": "user", "content": "fix the build"},
-            },
-            {
-                "type": "assistant",
-                "uuid": "a1",
-                "timestamp": "2026-12-09T10:00:05Z",
-                "message": {
-                    "id": "m1",
-                    "role": "assistant",
-                    "model": "claude-opus-5-5",
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": "t1",
-                            "name": "Bash",
-                            "input": {"command": "make test"},
-                        }
-                    ],
-                    "usage": {"input_tokens": 10, "output_tokens": 5},
-                },
-            },
-            {
-                "type": "user",
-                "uuid": "u2",
-                "timestamp": "2026-12-09T10:00:07Z",
-                "message": {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "t1",
-                            "content": "error: exit status 2",
-                            "is_error": True,
-                        }
-                    ],
-                },
-            },
-            {"type": "ai-title", "aiTitle": "Fix the build"},
-        ]
-        # Started before its transcript is copied, as a session is: the
-        # trace looks for starts within the times of the copy
-        start = started.Start.of(
-            Settings(), Runtime("runc"), "claude-airlock:0", [], ssh_agent=False
-        )
-        started.note_start(host, container, start)
-        path = self.write_transcript(self.CONVERSATION, entries)
-        copy = copy_path(host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
-        name = transcript_dir_name(str(self.project))
-        started.note_end(host, container, [f"{name}/{self.CONVERSATION}.jsonl"], 0)
+        recorded_session(self, container, self.CONVERSATION)
 
     def test_the_runs_of_every_project(self):
         (run,) = self.dashboard.runs()["runs"]

@@ -13,8 +13,10 @@ while the files it was made of are as they were (see stamp):
     so made one at a time on a thread of their own (see FiguresMaker),
     and a page is given them once they are there.
   - its trace, whole (see traces.py). Made when a page asks for it, one
-    at a time: a trace can take seconds and several times the memory of
-    the transcript, and a page asks for few of them.
+    at a time on a thread of its own (see TraceMaker): a trace can take
+    seconds and several times the memory of the transcript, and a page
+    asks for few of them. A request waits a moment for one, then is told
+    it is being read.
 
 A session writes its transcripts, as long as it likes, and the dashboard
 runs in a container: the figures and the trace are each read within a
@@ -37,6 +39,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -240,12 +243,149 @@ def made_trace(host: Host, path: Path, made_of: object) -> TraceView:
     return pickle.loads(packed)  # noqa: S301, of the line above
 
 
+class BeingRead(Exception):
+    """The trace asked for is in the making, and was not made within what
+    the request waits for one: asked for again in a moment, it is there,
+    or nearer."""
+
+
 @dataclass(frozen=True)
 class _KeptTrace:
-    """A view kept, and how much it holds, counted once."""
+    """A view kept: how much it holds, counted once, when its making
+    ended, by the clock that never goes back, and how long that took."""
 
     view: TraceView
     bytes: int
+    at: float
+    took: float
+
+    def fresh(self, made_of: object, live: bool, now: float) -> bool:
+        """Whether the view is still the one to give: while the files it
+        was made of are as they were, and of a running run's (live) no
+        longer than LIVE_TRACE_SECONDS, its network grows without its
+        transcript, nor than LIVE_TRACE_CHANGED_SECONDS once they
+        changed. None is made again sooner than its making took: a trace
+        that takes long would be in the making for good, and never
+        given."""
+        age = now - self.at
+        if age < self.took:
+            return True
+        same = self.view.made_of == made_of
+        if not live:
+            return same
+        return age < LIVE_TRACE_CHANGED_SECONDS or (same and age < LIVE_TRACE_SECONDS)
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """A trace asked for: of which conversation, and what those who wait
+    for it are given once it is made."""
+
+    host: Host
+    path: Path
+    making: Future[TraceView]
+
+
+class TraceMaker:
+    """Makes the traces of conversations one at a time, on a thread of
+    its own that runs while some are asked for, and keeps the latest
+    within MOST_TRACES_BYTES. Who asks waits for one as long as it says,
+    then is told it is being read (see BeingRead): a trace at its budget
+    takes a minute, and a request that waited it out held a thread of
+    the server, as many as pages asked. reading is held while one is
+    made, see FiguresMaker."""
+
+    def __init__(self, reading: threading.Lock):
+        self._reading = reading
+        self._kept: OrderedDict[str, _KeptTrace] = OrderedDict()
+        # Those asked for and not made yet, the first asked first
+        self._asked: dict[str, _Asked] = {}
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def trace(
+        self, host: Host, path: Path, live: bool, wait: float | None = None
+    ) -> TraceView:
+        """The trace of a conversation, see TraceView: the one kept while
+        it is fresh (see _KeptTrace.fresh), else made anew, and waited
+        for up to wait seconds, as long as it takes without. BeingRead
+        for one not made by then, which is made all the same."""
+        found = self._fresh_or_asked(host, path, live)
+        if isinstance(found, TraceView):
+            return found
+        try:
+            return found.result(wait)
+        except TimeoutError:
+            if found.done():
+                raise
+            raise BeingRead("the conversation is being read") from None
+
+    def _fresh_or_asked(
+        self, host: Host, path: Path, live: bool
+    ) -> TraceView | Future[TraceView]:
+        """The view kept of a conversation while it is fresh, else its
+        making, asked for unless it is already."""
+        key = str(path)
+        made_of = stamps(host, path)
+        with self._lock:
+            kept = self._kept.get(key)
+            if kept is not None:
+                self._kept.move_to_end(key)
+                if kept.fresh(made_of, live, time.monotonic()):
+                    return kept.view
+            asked = self._asked.get(key)
+            if asked is None:
+                asked = self._asked[key] = _Asked(host, path, Future())
+            if self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._make, name="dashboard-traces", daemon=True
+                )
+                self._thread.start()
+            return asked.making
+
+    def _make(self) -> None:
+        """Make what is asked for until nothing is: the thread ends then,
+        and the next trace asked for starts another."""
+        while True:
+            with self._lock:
+                asked = next(iter(self._asked.values()), None)
+                if asked is None:
+                    self._thread = None
+                    return
+            self._made(asked)
+
+    def _made(self, asked: _Asked) -> None:
+        """Make one trace, keep it and give it to those who wait for it.
+        Asked for until it is kept: who asks meanwhile waits for this
+        one."""
+        key = str(asked.path)
+        try:
+            with self._reading:
+                began = time.monotonic()
+                made_of = stamps(asked.host, asked.path)
+                view = made_trace(asked.host, asked.path, made_of)
+                now = time.monotonic()
+        except Exception as problem:  # noqa: BLE001, said to who waits, the next is made
+            with self._lock:
+                del self._asked[key]
+            asked.making.set_exception(problem)
+            return
+        kept = _KeptTrace(view, held_bytes(view), now, now - began)
+        with self._lock:
+            del self._asked[key]
+            self._keep(key, kept)
+        asked.making.set_result(view)
+
+    def _keep(self, key: str, kept: _KeptTrace) -> None:
+        """Keep a view, and let go of those least lately asked for past
+        MOST_TRACES_BYTES, but the one just made."""
+        self._kept[key] = kept
+        self._kept.move_to_end(key)
+        while (
+            len(self._kept) > 1
+            and sum(one.bytes for one in self._kept.values()) > MOST_TRACES_BYTES
+        ):
+            self._kept.popitem(last=False)
 
 
 @dataclass(frozen=True)
@@ -272,8 +412,7 @@ class Conversations:
         # module
         self._making = threading.Lock()
         self.figures_maker = FiguresMaker(reading=self._making)
-        self._traces: OrderedDict[str, _KeptTrace] = OrderedDict()
-        self._traces_lock = threading.Lock()
+        self.trace_maker = TraceMaker(self._making)
 
     def files(self, host: Host) -> list[Path]:
         """The transcripts of a project, see conversation_files, listed
@@ -335,48 +474,8 @@ class Conversations:
                 found.append((copied[0], path))
         return [path for _, path in sorted(found)]
 
-    def trace(self, host: Host, path: Path, live: bool) -> TraceView:
-        """The trace of a conversation, see TraceView, made anew once its
-        files changed, and of a running run's once LIVE_TRACE_SECONDS
-        old: its network grows without its transcript."""
-        made_of = stamps(host, path)
-        found = self._fresh(path, made_of, live)
-        if found is not None:
-            return found
-        with self._making:
-            found = self._fresh(path, made_of, live)
-            if found is not None:
-                return found
-            view = made_trace(host, path, made_of)
-        self._keep(view)
-        return view
-
-    def _keep(self, view: TraceView) -> None:
-        """Keep a view, and let go of those least lately asked for past
-        MOST_TRACES_BYTES, but the one just made."""
-        key = str(view.path)
-        with self._traces_lock:
-            self._traces[key] = _KeptTrace(view, held_bytes(view))
-            self._traces.move_to_end(key)
-            while (
-                len(self._traces) > 1
-                and sum(one.bytes for one in self._traces.values()) > MOST_TRACES_BYTES
-            ):
-                self._traces.popitem(last=False)
-
-    def _fresh(self, path: Path, made_of: tuple, live: bool) -> TraceView | None:
-        with self._traces_lock:
-            kept = self._traces.get(str(path))
-            if kept is None:
-                return None
-            view = kept.view
-            self._traces.move_to_end(str(path))
-        age = time.time() - view.made
-        same = view.made_of == made_of
-        if live:
-            fresh = age < LIVE_TRACE_CHANGED_SECONDS or (
-                same and age < LIVE_TRACE_SECONDS
-            )
-        else:
-            fresh = same
-        return view if fresh else None
+    def trace(
+        self, host: Host, path: Path, live: bool, wait: float | None = None
+    ) -> TraceView:
+        """The trace of a conversation, see TraceMaker.trace."""
+        return self.trace_maker.trace(host, path, live, wait)

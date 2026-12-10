@@ -30,6 +30,11 @@ route reads, none changes anything.
   GET /api/v1/stream                         what the running sessions
                                              do, see live.py
 
+A trace is made as it is first asked for, and again once its transcript
+changed. A route that needs one waits for it a moment (see wait), then
+says it is being read, for the page to ask again: BeingRead of
+conversations.py.
+
 What a value says is what --trace says of it, under the names --trace
 --json gives it where it has one. Times are seconds since the epoch, a
 length of time seconds, a size bytes. A list given a page at a time says
@@ -565,9 +570,13 @@ class Dashboard:
         starts = [run.start for run in snapshot.running if run.project == project]
         return min(starts) if starts else None
 
-    def _trace(self, slug: str, conversation: str) -> tuple[TraceView, bool]:
+    def _trace(
+        self, slug: str, conversation: str, wait: float | None
+    ) -> tuple[TraceView, bool]:
         """The trace of a conversation of the project of a slug, and
-        whether a running session of the project may still write to it."""
+        whether a running session of the project may still write to it.
+        Waited for up to wait seconds while it is made, as long as it
+        takes without, BeingRead of conversations.py past it."""
         snapshot, project = self._project(slug)
         host = project.host(self.catalogue.base)
         path = self.conversations.find(host, conversation)
@@ -575,10 +584,12 @@ class Dashboard:
             raise NotFound("no such conversation")
         running = self._running_since(snapshot, project)
         live = running is not None and last_written(host, path) >= running
-        return self.conversations.trace(host, path, live), live
+        return self.conversations.trace(host, path, live, wait), live
 
-    def conversation(self, slug: str, conversation: str) -> dict:
-        view, live = self._trace(slug, conversation)
+    def conversation(
+        self, slug: str, conversation: str, wait: float | None = None
+    ) -> dict:
+        view, live = self._trace(slug, conversation, wait)
         return {"schema": SCHEMA, "trace": view.summary(), "live": live}
 
     def events(
@@ -589,11 +600,12 @@ class Dashboard:
         offset: int = 0,
         limit: int = PAGE_EVENTS,
         latest_first: bool = False,
+        wait: float | None = None,
     ) -> dict:
         """The events of a trace that a choice takes, limit of them from
         the one at offset, in the order they happened or the latest
         first: past the last, none."""
-        view, _ = self._trace(slug, conversation)
+        view, _ = self._trace(slug, conversation, wait)
         places = view.chosen(choice)
         if latest_first:
             places.reverse()
@@ -614,11 +626,12 @@ class Dashboard:
         query: CommandQuery | None = None,
         offset: int = 0,
         limit: int = PAGE,
+        wait: float | None = None,
     ) -> dict:
         """The commands a conversation ran that a query takes, all of them
         in the order they ran without one, limit of them from the one at
         offset: past the last, none."""
-        view, _ = self._trace(slug, conversation)
+        view, _ = self._trace(slug, conversation, wait)
         chosen = (query or CommandQuery()).chosen(view.commands.kept)
         offset = min(offset, len(chosen))
         return {
@@ -630,8 +643,10 @@ class Dashboard:
             "commands": [one.said() for one in chosen[offset : offset + limit]],
         }
 
-    def event(self, slug: str, conversation: str, place: int) -> dict:
-        view, _ = self._trace(slug, conversation)
+    def event(
+        self, slug: str, conversation: str, place: int, wait: float | None = None
+    ) -> dict:
+        view, _ = self._trace(slug, conversation, wait)
         found = whole_event(view, place)
         if found is None:
             raise NotFound("no such event")

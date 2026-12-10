@@ -1,62 +1,130 @@
 """A conversation of a project: its trace, its events and the commands it
-ran a page at a time, and one of its events whole."""
+ran a page at a time, and one of its events whole.
+
+Each needs the trace of the conversation, which is made as it is first
+asked for, on a thread of the dashboard's own, and can take a minute
+(see TraceMaker of conversations.py). A route waits TRACE_WAIT_SECONDS
+for it, on one of a few threads of their own (see readers), then says the
+trace is being read and when to ask again, which the page does: the
+other routes and the files of the page, which share the threads of the
+pool, never wait behind a trace."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query
+import anyio
+from fastapi import APIRouter, Depends, Path, Query, Request
 
+from ...conversations import BeingRead
 from ..dependencies import DashboardDep, Segment
 from ..params import CommandsAsked, EventsAsked
-from ..responses import Json
+from ..responses import Json, being_read
+
+# Seconds a route waits for a trace in the making, and seconds after
+# which the page is told to ask again: sooner than a trace just made is
+# made anew (see LIVE_TRACE_CHANGED_SECONDS of conversations.py)
+TRACE_WAIT_SECONDS = 3.0
+RETRY_SECONDS = 2
+# The threads the routes of a trace run on, each held for as long as a
+# route waits at the most, and what the app holds them under: past them
+# a request waits its turn, on no thread
+MOST_READERS = 8
+READERS = "trace_readers"
 
 router = APIRouter(prefix="/projects/{project}/conversations/{conversation}")
 
 
+async def readers(request: Request) -> anyio.CapacityLimiter:
+    """The threads the routes of a trace run on, see MOST_READERS: made
+    for the app by the first request that asks, in the loop that runs
+    them."""
+    state = request.app.state
+    if not hasattr(state, READERS):
+        setattr(state, READERS, anyio.CapacityLimiter(MOST_READERS))
+    limiter: anyio.CapacityLimiter = getattr(state, READERS)
+    return limiter
+
+
+ReadersDep = Annotated[anyio.CapacityLimiter, Depends(readers)]
+
+
+async def answered(ask: Callable[[], dict], limiter: anyio.CapacityLimiter) -> Json:
+    """What a route that reads a trace answers: what it asks of the
+    dashboard, asked and written as JSON on a thread of the readers, or
+    that the trace is still being read."""
+    try:
+        return await anyio.to_thread.run_sync(lambda: Json(ask()), limiter=limiter)
+    except BeingRead as reading:
+        return being_read(reading, RETRY_SECONDS)
+
+
 @router.get("")
-def conversation(
-    project: Segment, conversation: Segment, dashboard: DashboardDep
+async def conversation(
+    project: Segment,
+    conversation: Segment,
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
 ) -> Json:
-    return Json(dashboard.conversation(project, conversation))
+    def ask() -> dict:
+        return dashboard.conversation(project, conversation, TRACE_WAIT_SECONDS)
+
+    return await answered(ask, limiter)
 
 
 @router.get("/events")
-def events(
+async def events(
     project: Segment,
     conversation: Segment,
     asked: Annotated[EventsAsked, Query()],
     dashboard: DashboardDep,
+    limiter: ReadersDep,
 ) -> Json:
-    said = dashboard.events(
-        project,
-        conversation,
-        asked.choice(),
-        asked.offset,
-        asked.limit,
-        asked.latest_first,
-    )
-    return Json(said)
+    def ask() -> dict:
+        return dashboard.events(
+            project,
+            conversation,
+            asked.choice(),
+            asked.offset,
+            asked.limit,
+            asked.latest_first,
+            TRACE_WAIT_SECONDS,
+        )
+
+    return await answered(ask, limiter)
 
 
 @router.get("/commands")
-def commands(
+async def commands(
     project: Segment,
     conversation: Segment,
     asked: Annotated[CommandsAsked, Query()],
     dashboard: DashboardDep,
+    limiter: ReadersDep,
 ) -> Json:
-    said = dashboard.commands(
-        project, conversation, asked.query(), asked.offset, asked.limit
-    )
-    return Json(said)
+    def ask() -> dict:
+        return dashboard.commands(
+            project,
+            conversation,
+            asked.query(),
+            asked.offset,
+            asked.limit,
+            TRACE_WAIT_SECONDS,
+        )
+
+    return await answered(ask, limiter)
 
 
 @router.get("/events/{event}")
-def event(
+async def event(
     project: Segment,
     conversation: Segment,
     event: Annotated[int, Path(ge=0)],
     dashboard: DashboardDep,
+    limiter: ReadersDep,
 ) -> Json:
-    return Json(dashboard.event(project, conversation, event))
+    def ask() -> dict:
+        return dashboard.event(project, conversation, event, TRACE_WAIT_SECONDS)
+
+    return await answered(ask, limiter)
