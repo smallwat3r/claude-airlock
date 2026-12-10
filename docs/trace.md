@@ -1544,7 +1544,9 @@ it, so it can be started and stopped at any time.
   so, and what came meanwhile is read from where it was.
 - At the start, a project with no transcript yet says it waits for one,
   and one with no session whose network is recorded says so. Of what
-  happened before, the last 10 events are shown.
+  happened before, the last 10 events are shown, looked for in the
+  last 4 MB of the transcript: a line says how many events that leaves
+  out, and when it leaves some of the transcript unread.
 - A transcript that has not grown for 15 minutes is let go of, and taken
   up again where it was once it grows. While more are written to than
   are followed, the others are not, and a line says so (`NOT ALL

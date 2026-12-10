@@ -1437,17 +1437,29 @@ class Follower:
         return self.network.traffic()
 
     def _keep_latest(self, found: Round) -> None:
-        """Of what happened before the following began, the last few.
-        Said too when not all of a transcript was looked at for them."""
+        """Of what happened before the following began, the last few, and
+        a note of what that leaves out: the events before them, and what
+        a transcript holds before the end that was looked at for them.
+        The note says when they happened, for it is read away from them
+        too, in the notes of a dashboard."""
         earlier = len(found.events) - HISTORY
-        said = []
+        unread = f"what the transcript holds before {LAST_OF_HISTORY}"
         if earlier > 0:
             del found.events[:earlier]
-            said.append(f"{earlier} earlier events")
-        if self.transcripts.cut:
-            said.append(f"what the transcript holds before {LAST_OF_HISTORY}")
-        if said:
-            found.notes.append(f"{' and '.join(said)}, see claude-airlock --trace")
+            events, are = (
+                ("1 event", "is") if earlier == 1 else (f"{earlier} events", "are")
+            )
+            said = (
+                f"{events} from before following began {are} not shown,"
+                f" only the last {HISTORY}"
+            )
+            if self.transcripts.cut:
+                said += f", nor {unread}"
+        elif self.transcripts.cut:
+            said = f"{unread} is not shown"
+        else:
+            return
+        found.notes.append(f"{said}, see claude-airlock --trace")
 
 
 class Output:

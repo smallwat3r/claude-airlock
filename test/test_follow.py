@@ -254,7 +254,10 @@ class FollowTest(LauncherTest):
     def test_only_the_latest_of_what_came_before_is_shown(self):
         add(self.file, *(prompt(f"number {n}", n) for n in range(1, 21)))
         shown = Following(self).until("number 20")
-        assert "# 11 earlier events, see claude-airlock --trace" in shown
+        assert (
+            "# 11 events from before following began are not shown, only the last 10,"
+            " see claude-airlock --trace\n"
+        ) in shown
         assert "number 10\n" not in shown
         assert "number 11\n" in shown
 
@@ -2158,7 +2161,7 @@ class TranscriptTailTest:
         ):
             # What it held before it was followed is read whole
             first = follower.poll()
-            assert any("earlier events" in note for note in first.notes)
+            assert any("from before following began" in note for note in first.notes)
             assert first.events[-1][1].details == ["before 29"]
             add(self.file, *(prompt(f"flood {number}") for number in range(60)))
             rounds = [follower.poll() for _ in range(tails.LATE_AFTER + 2)]
@@ -2362,8 +2365,9 @@ class TranscriptTailTest:
         assert len(first.events) == follow.HISTORY
         (note,) = first.notes
         assert re.search(
-            r"^\d\d earlier events and what the transcript holds before its last"
-            r" 4 MB, see claude-airlock --trace$",
+            r"^\d\d events from before following began are not shown, only the"
+            r" last 10, nor what the transcript holds before its last 4 MB,"
+            r" see claude-airlock --trace$",
             note,
         )
 
