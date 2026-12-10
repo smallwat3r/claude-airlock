@@ -1,6 +1,7 @@
 // A modal dialog, the one every overlay is: focus held in it (Tab goes
-// round), Escape and the backdrop close it, and focus goes back to where
-// it was once it closes.
+// round, from wherever the focus is), what is behind it out of reach
+// while it is open, Escape and the backdrop close it, and focus goes back
+// to where it was once it closes.
 
 import { h } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -20,6 +21,47 @@ const focusable = (box) =>
     /** @returns {one is HTMLElement} */ (one) =>
       one instanceof HTMLElement && !one.closest("[hidden]"),
   );
+
+/**
+ * Where Tab takes the focus in a dialog, null where the browser takes it
+ * to the next that can have it by itself. Round from the last to the
+ * first, and into the dialog from anywhere else: from the dialog itself,
+ * where a click on its text leaves the focus, the browser would go on to
+ * what is behind it.
+ * @param {readonly HTMLElement[]} all What can take the focus in it, in order
+ * @param {HTMLElement} box The dialog
+ * @param {Element | null} active What has the focus
+ * @param {boolean} back Whether Tab goes backwards, with Shift
+ * @returns {HTMLElement | null}
+ */
+export function tabTo(all, box, active, back) {
+  const first = all[0];
+  const last = all.at(-1);
+  if (!first || !last) return box;
+  const among = active !== box && box.contains(active);
+  if (!among) return back ? last : first;
+  if (back && active === first) return last;
+  if (!back && active === last) return first;
+  return null;
+}
+
+/**
+ * Put what is behind a dialog out of reach while it is open, of Tab, of a
+ * click and of a screen reader: all that is beside its backdrop, but what
+ * is read out as it changes (the toasts). Gives what puts it back.
+ * @param {HTMLElement} box The dialog
+ */
+function holdBehind(box) {
+  const backdrop = box.parentElement;
+  const behind = Array.from(backdrop?.parentElement?.children ?? []).filter(
+    /** @returns {one is HTMLElement} */ (one) =>
+      one instanceof HTMLElement && one !== backdrop && !one.inert && !one.matches("[aria-live]"),
+  );
+  for (const one of behind) one.inert = true;
+  return () => {
+    for (const one of behind) one.inert = false;
+  };
+}
 
 /**
  * @param {{ label: string, className?: string, initialFocus?: RefObject<HTMLElement | null>, onClose: () => void, children?: ComponentChildren }} props
@@ -42,26 +84,20 @@ export function Dialog({ label, className, initialFocus, onClose, children }) {
         return;
       }
       if (event.key !== "Tab") return;
-      const all = focusable(element);
-      const first = all[0];
-      const last = all.at(-1);
-      if (!first || !last) {
-        event.preventDefault();
-        element.focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      const to = tabTo(focusable(element), element, document.activeElement, event.shiftKey);
+      if (!to) return;
+      event.preventDefault();
+      to.focus();
     };
     document.addEventListener("keydown", onKey, true);
     document.body.classList.add("has-dialog");
+    const release = holdBehind(element);
     (initialFocus?.current ?? focusable(element)[0] ?? element).focus();
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.body.classList.remove("has-dialog");
+      // Before the focus goes back to what is among it
+      release();
       if (opener instanceof HTMLElement && opener.isConnected)
         opener.focus({ preventScroll: true });
     };
