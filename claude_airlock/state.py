@@ -22,7 +22,8 @@ cannot be read is set aside, not written over (see Document.set_aside).
 
 What sessions are given, and what the launcher claims while it runs (the
 name of a session, the use of a proxy), are directories here too, see
-the properties of State."""
+the properties of State. Each says what the dashboard's container, which
+is given the state directory read-only, has of it, see Seen."""
 
 from __future__ import annotations
 
@@ -149,6 +150,37 @@ DESTINATIONS_BYTES = 8 << 20
 # MOST_REMEMBERED paths of 4096 bytes, each written as JSON escapes it,
 # six for one, with as much for the directories written
 REMEMBERED_BYTES = 2 * 1000 * 6 * 4096
+
+
+class Seen(enum.Enum):
+    """What the dashboard's container has of a place of the state
+    directory, which it is given whole and read-only, less what is
+    covered (see dashboard/sidecar.py). Each place State names says
+    which, see seen: one that said nothing would be given because nobody
+    thought of it."""
+
+    # It reads it, or what holds it
+    READ = "read"
+    # It is kept from it: a directory of the top, or what is in one,
+    # covered by an empty directory. What a session's secrets would be
+    # reached through, and what it has no need of
+    COVERED = "covered"
+    # A file of the top it reads nothing of, which stays in its sight: a
+    # file is not covered for long, the mount over one is gone once the
+    # launcher writes the file anew (under another name first, see
+    # write_whole). Never a key, a login or a socket
+    IN_SIGHT = "in sight"
+
+
+def seen[Place: Callable[..., object]](how: Seen) -> Callable[[Place], Place]:
+    """Say what the dashboard has of the place a property of State
+    names, under the property itself, see Seen."""
+
+    def said(place: Place) -> Place:
+        place.seen = how  # type: ignore[attr-defined]
+        return place
+
+    return said
 
 
 class Lock(enum.StrEnum):
@@ -508,6 +540,19 @@ class State:
             if held is not None:
                 os.close(held)
 
+    def covered(self) -> list[str]:
+        """The directories of the top the dashboard's container is kept
+        from, each once: that of each place that says so (see
+        Seen.COVERED), or the one that holds it."""
+        tops = set()
+        for name, place in vars(State).items():
+            if not isinstance(place, property):
+                continue
+            if getattr(place.fget, "seen", None) is Seen.COVERED:
+                inside = os.path.relpath(getattr(self, name), self.top)
+                tops.add(os.path.join(self.top, inside.split(os.sep)[0]))
+        return sorted(tops)
+
     def _of_project(self, name: str, kept: Kept) -> Lines:
         """The record of Lines of a name for this project, and the one of
         every project an earlier version kept."""
@@ -515,31 +560,37 @@ class State:
         return Lines(os.path.join(directory, name), kept, os.path.join(self.top, name))
 
     @property
+    @seen(Seen.READ)
     def door_uses(self) -> Lines:
         # Each use of the SSH agent and of the Docker socket, see doors.py
         return self._of_project("door-use.jsonl", DOOR_USES)
 
     @property
+    @seen(Seen.READ)
     def changes(self) -> Lines:
         # What chats found changed in what Claude Code says, see changes.py
         return self._of_project("claude-code-changes.jsonl", CHANGES)
 
     @property
+    @seen(Seen.READ)
     def starts(self) -> Lines:
         # How each session's sandbox was started, see started.py
         return self._of_project(STARTS_FILE, STARTS)
 
     @property
+    @seen(Seen.READ)
     def unlisted_sessions(self) -> Lines:
         # The sessions started with --unlisted, see unlisted.py
         return self._of_project("unlisted-sessions.jsonl", UNLISTED_SESSIONS)
 
     @property
+    @seen(Seen.READ)
     def calls(self) -> Lines:
         # A line per request to the model, see api_log.py
         return self._of_project("api-calls.jsonl", CALLS)
 
     @property
+    @seen(Seen.READ)
     def traced_sessions(self) -> Lines:
         # A line per session with a network record, of every project: what
         # tells which session had an address is which had it next, see
@@ -547,6 +598,7 @@ class State:
         return Lines(os.path.join(self.top, "net-sessions.jsonl"), TRACED_SESSIONS)
 
     @property
+    @seen(Seen.READ)
     def destinations(self) -> Document:
         # What the project's sessions are known to reach, see digest.py
         directory = os.path.join(self.top, RECORDS, project_slug(self.project))
@@ -555,30 +607,35 @@ class State:
         )
 
     @property
+    @seen(Seen.READ)
     def destinations_earlier(self) -> str:
         # Where an earlier version kept them for every project, read for
         # the project's until it has a Document of its own
         return os.path.join(self.top, "destinations.json")
 
     @property
+    @seen(Seen.IN_SIGHT)
     def remembered(self) -> Document:
         # What earlier launches left that a session could have turned to
         # its use since, see remembered.py
         return Document(os.path.join(self.top, "remembered.json"), REMEMBERED_BYTES)
 
     @property
+    @seen(Seen.COVERED)
     def sandbox_claude_dir(self) -> str:
         # The ~/.claude of the sandboxed sessions, see home.py. Mounted
         # into every session, with the named parts of the host's on top.
         return os.path.join(self.top, "home")
 
     @property
+    @seen(Seen.IN_SIGHT)
     def users_file(self) -> str:
         # The passwd of a session whose user is not the image's, see
         # user_args of session.py, mounted into it read-only
         return os.path.join(self.top, "passwd")
 
     @property
+    @seen(Seen.COVERED)
     def history_dir(self) -> str:
         # What the sessions of each project remember, see history.py.
         # Mounted into a session too, a project's own store into its
@@ -586,91 +643,107 @@ class State:
         return os.path.join(self.top, "history")
 
     @property
+    @seen(Seen.COVERED)
     def history_store(self) -> str:
         # The project's own store of history_dir, named like its cache
         # volume
         return os.path.join(self.history_dir, project_slug(self.project))
 
     @property
+    @seen(Seen.COVERED)
     def empty_dir(self) -> str:
         # A directory with nothing in it, mounted read-only over one that
         # a session is not to see into, see hidden.py
         return os.path.join(self.history_dir, "empty")
 
     @property
+    @seen(Seen.COVERED)
     def line_mode_history(self) -> str:
         # The lines typed in line mode in the project, for its next chat,
         # see chat/talk.py
         return os.path.join(self.top, "line-mode-history", project_slug(self.project))
 
     @property
+    @seen(Seen.COVERED)
     def line_mode_copy(self) -> str:
         # What /copy took last in line mode in the project, for where the
         # terminal's clipboard cannot be reached, see chat/commands/copied.py
         return os.path.join(self.top, "line-mode-copy", project_slug(self.project))
 
     @property
+    @seen(Seen.IN_SIGHT)
     def login_synced_file(self) -> str:
         # The login the host and the sandbox last had in common, see
         # login.py
         return os.path.join(self.top, "login-synced")
 
     @property
+    @seen(Seen.READ)
     def transcript_copies_dir(self) -> str:
         # The launcher's copy of each transcript, see recording/transcripts
         return os.path.join(self.top, "transcripts")
 
     @property
+    @seen(Seen.READ)
     def process_records_dir(self) -> str:
         # What ran in each session, see processes.py
         return os.path.join(self.top, "processes")
 
     @property
+    @seen(Seen.COVERED)
     def gvisor_dir(self) -> str:
         # What gVisor is told to send what runs in a session to, and where
         # the launcher listens for it, see gvisor.py
         return os.path.join(self.top, "gvisor")
 
     @property
+    @seen(Seen.COVERED)
     def pod_init_config(self) -> str:
         # The file a runtime of gVisor is registered to read as a sandbox
         # starts (--pod-init-config), see gvisor.py
         return os.path.join(self.gvisor_dir, "pod-init.json")
 
     @property
+    @seen(Seen.COVERED)
     def tmux_dir(self) -> str:
         # The socket of the tmux each session of CLAUDE_AIRLOCK_TMUX runs
         # in, named after it, see tmux.py
         return os.path.join(self.top, "tmux")
 
     @property
+    @seen(Seen.COVERED)
     def agent_sockets_dir(self) -> str:
         # Where the sessions' way to the SSH agent listens, see ssh_agent.py
         return os.path.join(self.top, "agents")
 
     @property
+    @seen(Seen.COVERED)
     def pending_checks_dir(self) -> str:
         # A session's starting point for the check of tamper.py
         return os.path.join(self.top, "pending-checks")
 
     @property
+    @seen(Seen.COVERED)
     def checks_dir(self) -> str:
         # The whole of what a check named in part, see tampered.py
         return os.path.join(self.top, "checks")
 
     @property
+    @seen(Seen.COVERED)
     def names_dir(self) -> str:
         # The names the running launchers have claimed for their sessions,
         # see container_name in session.py
         return os.path.join(self.top, "names")
 
     @property
+    @seen(Seen.COVERED)
     def proxies_dir(self) -> str:
         # What a launcher holds while a session of its uses a proxy, see
         # proxy_use.py
         return os.path.join(self.top, "proxies")
 
     @property
+    @seen(Seen.READ)
     def dashboard_dir(self) -> str:
         # The key to the dashboard, what a launcher holds while it wants
         # the dashboard up, and how its image was last built, see
@@ -678,6 +751,7 @@ class State:
         return os.path.join(self.top, "dashboard")
 
     @property
+    @seen(Seen.COVERED)
     def asked_hosts_dir(self) -> str:
         # What the egress filter asks the user about, and what they said,
         # see asked_hosts.py. Mounted into the egress proxy, never into a
@@ -685,18 +759,21 @@ class State:
         return os.path.join(self.top, "asked-hosts")
 
     @property
+    @seen(Seen.IN_SIGHT)
     def access_log_rotated(self) -> str:
         # When a launcher last rotated the egress proxy's log, by when the
         # file was written, see rotate_access_log of egress_proxy.py
         return os.path.join(self.top, "access-log-rotated")
 
     @property
+    @seen(Seen.COVERED)
     def proxy_files_dir(self) -> str:
         # What of the checkout each shared proxy was started from, see
         # shared_proxy.py. Mounted into that proxy, never into a session.
         return os.path.join(self.top, "proxy-files")
 
     @property
+    @seen(Seen.COVERED)
     def watcher_files_dir(self) -> str:
         # The copy of the checkout's watcher each sidecar that records the
         # processes of a session runs, see processes.py. Mounted into that
@@ -704,11 +781,13 @@ class State:
         return os.path.join(self.top, "watcher-files")
 
     @property
+    @seen(Seen.READ)
     def captures_dir(self) -> str:
         # What the capture of each session recorded, see capture.py
         return os.path.join(self.top, "captures")
 
     @property
+    @seen(Seen.COVERED)
     def api_drop_dir(self) -> str:
         # Where Claude Code leaves what it sends to the model and what
         # is answered, see api_log.py: a directory for each session,
@@ -719,6 +798,7 @@ class State:
         return os.path.join(self.top, "api-drop")
 
     @property
+    @seen(Seen.READ)
     def api_bodies_dir(self) -> str:
         # What the launcher took out of there, never mounted into a
         # session

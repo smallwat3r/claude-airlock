@@ -380,3 +380,58 @@ class LockTest(LauncherTest):
         assert order == ["first", "second"]
         assert (self.state / "login.lock").stat().st_mode & 511 == 384
         assert self.state.stat().st_mode & 511 == 448
+
+
+class SeenTest(LauncherTest):
+    """What the dashboard's container has of each place of the state
+    directory, which it is given whole: said where State names it."""
+
+    def places(self) -> dict[str, tuple[state.Seen | None, str]]:
+        """Each place State names: what it says, and where it is."""
+        found = {}
+        for name, place in vars(state.State).items():
+            if isinstance(place, property):
+                value = getattr(self.host.state, name)
+                path = value if isinstance(value, str) else value.path
+                found[name] = (getattr(place.fget, "seen", None), path)
+        return found
+
+    def test_every_place_says_what_the_dashboard_has_of_it(self):
+        # One that said nothing would be given because nobody thought of it
+        places = self.places()
+        assert len(places) > 30
+        silent = [name for name, (seen, _) in places.items() if seen is None]
+        assert silent == []
+
+    def test_a_place_that_says_nothing_is_found(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            state.State,
+            "forgotten_dir",
+            property(lambda self: os.path.join(self.top, "forgotten")),
+            raising=False,
+        )
+        assert self.places()["forgotten_dir"][0] is None
+        assert self.host.state.top + "/forgotten" not in self.host.state.covered()
+
+    def test_what_it_is_kept_from_is_a_directory_of_the_top_and_all_in_it(self):
+        top = self.host.state.top
+        covered = self.host.state.covered()
+        assert covered == sorted(set(covered))
+        assert all(os.path.dirname(path) == top for path in covered)
+        for name, (seen, path) in self.places().items():
+            inside = any(os.path.commonpath([path, each]) == each for each in covered)
+            assert inside == (seen is state.Seen.COVERED), name
+
+    def test_what_stays_in_sight_unread_is_a_file_of_the_top(self):
+        # A directory can be covered, and is
+        in_sight = {
+            os.path.relpath(path, self.host.state.top)
+            for seen, path in self.places().values()
+            if seen is state.Seen.IN_SIGHT
+        }
+        assert in_sight == {
+            "remembered.json",
+            "passwd",
+            "login-synced",
+            "access-log-rotated",
+        }

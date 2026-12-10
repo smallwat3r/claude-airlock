@@ -34,11 +34,16 @@ the launcher's config, read-only, each at the path the host has it at:
 what the records say of a path is then where it is. And the egress
 proxy's log, read-only, in the proxy's group, which the log is readable
 to: what the filtered sessions ask of the proxy shows as they run. Not what the state
-directory holds that the dashboard has no need of, and a session's
-secrets would be reached through: the sockets of the SSH agent and of
-tmux (a read-only mount keeps none from being connected to), the login
-of the sandbox, what is sent to the model before the launcher takes it,
-and what the sessions remember. Each is covered by an empty directory.
+directory holds that a session's secrets would be reached through: the
+sockets of the SSH agent, of tmux and of gVisor's record (a read-only
+mount keeps none from being connected to), the login of the sandbox,
+what is sent to the model before the launcher takes it, and what the
+sessions remember. Nor what the dashboard has no need of: what the
+launchers claim and hold while they run, what their sidecars are started
+from, the checks of what a session left behind, and what the egress
+filter asks. Each is covered by an empty directory, and each place of
+the state directory says which it is, where State names it (see Seen of
+state.py): one that said nothing would be given unseen.
 
 It runs as the user, with no capability, on a root filesystem it cannot
 write, within bounds of memory and processes, as the proxies do (see
@@ -84,6 +89,7 @@ from ..notice import UserLeft, said, warn
 from ..projects import projects_dir
 from ..sandbox.ending import END_SIGNALS
 from ..sandbox.image import id_of
+from ..sandbox.net.asked_hosts import asked_hosts_root
 from ..sandbox.net.egress_proxy import (
     EGRESS_ACCESS_LOG,
     EGRESS_LOG_DIR,
@@ -267,21 +273,16 @@ class DashboardImage:
 
 def _covered(host: Host) -> list[str]:
     """What the dashboard is not given of the state directory, see the
-    module: each is made as the launcher makes it, for the empty
-    directory to be mounted over it. Docker cannot make a place to mount
-    on in what is mounted read-only, and one made later would not be
-    covered."""
-    state = host.state
-    covered = [
-        state.agent_sockets_dir,
-        state.tmux_dir,
-        state.sandbox_claude_dir,
-        state.api_drop_dir,
-        state.history_dir,
-        os.path.dirname(state.line_mode_history),
-        os.path.dirname(state.line_mode_copy),
-    ]
-    return [private_dir(path) for path in covered]
+    module: the directories State says it is kept from (see Seen of
+    state.py), none named here. Each is made as the launcher makes it,
+    for the empty directory to be mounted over it. Docker cannot make a
+    place to mount on in what is mounted read-only, and one made later
+    would not be covered."""
+    # The one that is not the user's alone: the egress proxy gets into it
+    # as a user of its own
+    asked = asked_hosts_root(host)
+    covered = host.state.covered()
+    return [path if path == asked else private_dir(path) for path in covered]
 
 
 def _read(host: Host) -> list[str]:

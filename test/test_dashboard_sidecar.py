@@ -346,23 +346,48 @@ class StartTest(DashboardTest):
         # In its group, as no one else: its user is the user still
         assert f"--user={os.getuid()}:{os.getgid()}" in run[:image]
 
-    def test_what_a_session_holds_secret_is_covered(self):
+    # The directories of the state directory it is kept from, by name
+    COVERED = (
+        "agents",
+        "api-drop",
+        "asked-hosts",
+        "checks",
+        "gvisor",
+        "history",
+        "home",
+        "line-mode-copy",
+        "line-mode-history",
+        "names",
+        "pending-checks",
+        "proxies",
+        "proxy-files",
+        "tmux",
+        "watcher-files",
+    )
+
+    def test_what_it_is_kept_from_is_covered(self):
+        # What a session's secrets would be reached through (sockets, the
+        # sandbox's login, what is typed and copied in line mode), and
+        # what it has no need of
         self.wanted()
         sidecar._brought_up(self.host, IMAGE)
         run = self.run_of(DASHBOARD)
         empty = self.place(sidecar.EMPTY)
-        state = self.host.state
-        for covered in (
-            state.agent_sockets_dir,
-            state.tmux_dir,
-            state.sandbox_claude_dir,
-            state.api_drop_dir,
-            state.history_dir,
-        ):
-            assert f"--volume={empty}:{covered}:ro,z" in run
-            # Made for docker to mount on, as the launcher makes it
-            assert stat.S_IMODE(os.stat(covered).st_mode) == 0o700
+        over = f"--volume={empty}:"
+        covered = [arg.removeprefix(over) for arg in run if arg.startswith(over)]
+        assert covered == [f"{self.state / name}:ro,z" for name in self.COVERED]
+        for name in self.COVERED:
+            # Made for docker to mount on, as the launcher makes it: for
+            # the user alone, but for the one the egress proxy gets into
+            mode = stat.S_IMODE(os.stat(self.state / name).st_mode)
+            assert mode == (0o755 if name == "asked-hosts" else 0o700), name
         assert list(empty.iterdir()) == []
+
+    def test_what_is_covered_is_what_the_state_directory_says(self):
+        assert sidecar._covered(self.host) == self.host.state.covered()
+        assert [os.path.basename(path) for path in self.host.state.covered()] == list(
+            self.COVERED
+        )
 
     def test_reaches_docker_through_its_own_proxy_alone(self):
         self.wanted()
@@ -970,6 +995,13 @@ class LaunchTest(LauncherTest):
         assert result.status == 1
         assert "no session runs with the dashboard to hold it up" in result.stderr
         assert result.calls == []
+
+    def test_its_options_are_one_at_a_time(self):
+        result = self.launch("--dashboard", "--new-key", "--url")
+        assert result.status == 1
+        assert "usage: claude-airlock --dashboard [--url | --new-key]" in result.stderr
+        assert result.calls == []
+        assert not (self.state / "dashboard" / sidecar.TOKEN_FILE).exists()
 
     def test_a_session_over_at_once_asks_no_more_than_whether_one_is_there(self):
         # A one-shot run neither builds, starts nor removes one
