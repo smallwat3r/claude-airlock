@@ -27,6 +27,7 @@ from .bounded import (
     hash_files,
     stamp_files,
     tree_files,
+    within_bytes,
 )
 from .fingerprint import (
     COMMAND_FILES,
@@ -288,7 +289,7 @@ def build_fingerprint(
     if len(watched) > MOST_BUILD_FILES:
         fingerprint[f"more than {MOST_BUILD_FILES} such files, the rest"] = UNWATCHED
     look.into(fingerprint)
-    return fingerprint
+    return within_bytes(fingerprint)
 
 
 def _build_files(

@@ -34,6 +34,7 @@ from .bounded import (
     module_git_dirs,
     sha256_hex,
     tree_files,
+    within_bytes,
 )
 from .git_config import ConfigRead
 from .shared_config import shared_config_hashes
@@ -1045,7 +1046,7 @@ def host_exec_fingerprint(
     if shared_config:
         fingerprint.update(shared_config_hashes(shared_config))
     look.into(fingerprint)
-    return fingerprint
+    return within_bytes(fingerprint)
 
 
 def project_names(claude_dir: str) -> list[str] | None:

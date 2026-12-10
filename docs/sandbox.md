@@ -633,6 +633,7 @@ size. A check of a large project takes a second:
 | Read | 1 GB for what git and Claude follow, 1 GB for the build files |
 | All of the check at one time: directories and entries listed, words of commands and instructions tried as paths | 2 000 000 |
 | Settings, instructions and configs as git lists them, read to be parsed | 32 MB |
+| Paths kept for the check, with the hash of each | 32 MB of what git and Claude follow, 32 MB of the build files |
 | Time | 5 minutes |
 
 Past a bound:

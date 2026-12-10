@@ -20,6 +20,7 @@ such, see NOT_ALL_LOOKED_AT."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from collections.abc import Sequence
@@ -103,6 +104,12 @@ def check_budget() -> Budget:
 
 # How the entry of what a count left out ends, see Bounded
 LEFT_OUT = ", the rest"
+# No more of a fingerprint is kept than this, its paths and what it has
+# of each as a pending check writes them: a session can make every path
+# that is watched 4 kB long, and the check of a session that runs is read
+# whole by every launch of every project. All the counts at their most,
+# with paths of a usual length, come to some 20 MB.
+MOST_FINGERPRINT_BYTES = 32 * 1024 * 1024
 # What comes between a path and what is said of it, in the entry of a
 # fingerprint for what of the path is no file of its own: a part of the
 # config the sandboxed sessions share (see shared_part of
@@ -116,6 +123,30 @@ def entry_within(entry: str, root: str) -> bool:
     path within it, or what is said of the root itself by its path, see
     SAID_OF."""
     return is_within(entry, root) or entry.startswith(root + SAID_OF)
+
+
+def within_bytes(fingerprint: dict[str, str]) -> dict[str, str]:
+    """A fingerprint in no more than MOST_FINGERPRINT_BYTES as a pending
+    check writes it, see PendingCheck of tamper.py: its entries in their
+    order up to that, and the rest said to be left out, as what is past
+    a count is, see left_out. The counts bound how many paths it has,
+    not how long each is. With why its look was cut, when it was, see
+    NOT_ALL_LOOKED_AT, whatever its place: what the fingerprints are
+    compared by. The fingerprint itself when it is within the bound."""
+    size = 0
+    kept: dict[str, str] = {}
+    for path, stamp in fingerprint.items():
+        size += len(json.dumps(path)) + len(json.dumps(stamp))
+        if size > MOST_FINGERPRINT_BYTES:
+            break
+        kept[path] = stamp
+    else:
+        return fingerprint
+    past = f"more than {MOST_FINGERPRINT_BYTES >> 20} MB of paths to watch"
+    kept[past + LEFT_OUT] = UNWATCHED
+    if NOT_ALL_LOOKED_AT in fingerprint:
+        kept[NOT_ALL_LOOKED_AT] = fingerprint[NOT_ALL_LOOKED_AT]
+    return kept
 
 
 def left_out(fingerprint: dict[str, str]) -> list[str]:

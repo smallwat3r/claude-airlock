@@ -2195,6 +2195,52 @@ class BoundedCheckTest:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(name)
 
+    def test_a_fingerprint_is_kept_within_its_bytes_and_says_the_rest_is_left_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The counts bound how many paths a check keeps, a session chooses
+        # how long each is: names as long as a name can be, in what is
+        # watched whole
+        project = tmp_path / "p"
+        commands = project / ".claude" / "commands"
+        commands.mkdir(parents=True)
+        for number in range(40):
+            (commands / f"{number:03}{'n' * 240}.md").write_text("x")
+        whole = watched.host_exec_fingerprint(
+            [str(project)], work=bounded.check_budget()
+        )
+        assert len(whole) == 40
+        assert bounded.within_bytes(whole) is whole
+        written = len(json.dumps(whole))
+        monkeypatch.setattr(bounded, "MOST_FINGERPRINT_BYTES", written // 4)
+        cut = watched.host_exec_fingerprint([str(project)], work=bounded.check_budget())
+        assert len(json.dumps(cut)) < written // 3
+        # Said as what is past a count is, and so told as a session starts
+        [rest] = bounded.left_out(cut)
+        assert rest.endswith("of paths to watch, the rest")
+        # The first of them in their order, the same at each look
+        assert list(cut)[:-1] == list(whole)[: len(cut) - 1]
+        again = watched.host_exec_fingerprint(
+            [str(project)], work=bounded.check_budget()
+        )
+        assert again == cut
+        # Of the build files too
+        for number in range(40):
+            directory = project / f"{number:03}{'d' * 240}"
+            directory.mkdir()
+            (directory / "Makefile").write_text("all:\n")
+        build = build_files.build_fingerprint(
+            [str(project)], work=bounded.check_budget()
+        )
+        assert len(build) < 40
+        assert [each for each in build if each.endswith("to watch, the rest")]
+        # Why a look was cut is kept whatever its place, it is what two
+        # fingerprints are compared by
+        late = {**whole, bounded.NOT_ALL_LOOKED_AT: "past its deadline"}
+        assert bounded.within_bytes(late)[bounded.NOT_ALL_LOOKED_AT] == (
+            "past its deadline"
+        )
+
     def test_the_files_of_a_tree_are_in_one_order(self):
         whole = bounded.tree_files(str(self.root), look=a_look())
         names = [os.path.relpath(path, self.root) for path in whole.found]
