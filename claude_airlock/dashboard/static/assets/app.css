@@ -944,6 +944,17 @@ svg {
   min-width: 0;
 }
 
+/* The projects of a place: a few named, the others counted after them,
+   in no more than the width the column is given */
+.cell-projects .cell-line {
+  max-width: var(--size-cell-projects);
+}
+
+.cell-more {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
 .table--top .cell-project .st {
   margin-right: var(--space-2);
 }

@@ -32,6 +32,11 @@ const PRESETS = [
   { label: "inbound", query: "is:inbound" },
 ];
 
+// The most projects a place's cell names, the others counted after them,
+// and the most its title names
+const MOST_PROJECTS_NAMED = 3;
+const MOST_PROJECTS_TITLED = 40;
+
 // What the API is asked for a query, see PlaceQuery of queries.py
 function askOf(text) {
   const { terms, against, free } = parseQuery(text, KEYS);
@@ -47,6 +52,21 @@ function askOf(text) {
     not_is: names(against.is),
     q: free.slice(0, MOST_TEXTS),
   };
+}
+
+// The projects of a place: the first few by name, how many others after
+// them, and all of them, or the first MOST_PROJECTS_TITLED, in its title
+function projectsCell(projects) {
+  const names = projects.map((each) => each.name);
+  const others = names.length - MOST_PROJECTS_NAMED;
+  const untitled = names.length - MOST_PROJECTS_TITLED;
+  const title = names.slice(0, MOST_PROJECTS_TITLED).join(", ") + (untitled > 0 ? `, and ${fmt.count(untitled)} more` : "");
+  return h(
+    "span",
+    { class: "cell-line", title },
+    h("span", { class: "cell-name" }, names.slice(0, MOST_PROJECTS_NAMED).join(", ")),
+    others > 0 ? h("span", { class: "cell-more" }, `+${fmt.count(others)}`, h("span", { class: "visually-hidden" }, " more")) : null,
+  );
 }
 
 // A host as a query word: its own, quoted where it has to be
@@ -65,7 +85,7 @@ function placeColumns(slug) {
     { id: "port", label: "port", numeric: true, cell: (one) => one.port ?? fmt.NONE },
     { id: "protocol", label: "proto", text: true, cell: (one) => one.protocol },
     { id: "sessions", label: "sessions", numeric: true, cell: (one) => h("a", { href: sessionsOf(one), title: "The sessions that reached it", "aria-label": `${fmt.plural(one.sessions, "session")} that reached ${one.host}` }, fmt.count(one.sessions)) },
-    slug ? null : { id: "projects", label: "projects", text: true, sortable: true, cell: (one) => h("span", { class: "cell-name", title: one.projects.map((each) => each.name).join(", ") }, one.projects.map((each) => each.name).join(", ")) },
+    slug ? null : { id: "projects", label: "projects", text: true, sortable: true, className: "cell-projects", cell: (one) => projectsCell(one.projects) },
     { id: "connections", label: "conns", numeric: true, cell: (one) => fmt.count(one.connections) },
     { id: "failed", label: "fail", numeric: true, cell: (one) => failedCell(one.refused + one.unanswered) },
     { id: "denied", label: "denied", numeric: true, cell: (one) => failedCell(one.denied) },
