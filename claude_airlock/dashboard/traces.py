@@ -4,10 +4,11 @@ in the forms a page asks for.
 
   - Each event as --trace --json writes it, whole (see event_json), for
     the page that shows one event, and its lines as --trace shows them,
-    for the list. What tells events apart for a filter (who, what,
-    whether it is a call, whether it tells of something wrong) is kept
-    on its own, and the lines in small letters for what a page looks
-    for in them.
+    for the list: the first of them (see LINES_KEPT), with how many more
+    it has. What tells events apart for a filter (who, what, whether it
+    is a call, whether it tells of something wrong) is kept on its own,
+    and the lines in small letters for what a page looks for in them,
+    those past the ones kept too (see MOST_SEARCHED).
   - What its events come to: where it connected and how much it carried,
     what it looked up, what it ran, the files of secrets its processes
     opened, how it used its memory and CPU, its uses of the doors.
@@ -45,6 +46,10 @@ MOST_KEPT_BYTES = 96 << 20
 # cuts one without --verbose
 LINES_KEPT = 200
 LINE_KEPT = 4096
+# Of each event, the most characters of its lines a search looks through,
+# from its first: the lines that are not kept and what is cut of a line
+# too, as much as the lines kept hold at the most
+MOST_SEARCHED = LINES_KEPT * LINE_KEPT
 # Of each event, the lines a list gives and how long each is there: the
 # rest is on the event's own page
 LINES_LISTED = 14
@@ -73,13 +78,17 @@ class Shown:
     call: bool
     wrong: int
     link: str
+    # Its first lines, see LINES_KEPT
     lines: tuple[str, ...]
     alerts: tuple[int, ...]
-    # The lines in small letters, for a search
+    # Its lines in small letters, for a search, see MOST_SEARCHED
     text: str
+    # How many lines it has past those kept: --trace has them
+    more: int = 0
 
     def listed(self, index: int) -> dict:
-        """The event as a list of them gives it, its first lines alone."""
+        """The event as a list of them gives it, its first lines alone,
+        with how many more it has."""
         lines = [_cut(line, LINE_LISTED) for line in self.lines[:LINES_LISTED]]
         return {
             "i": index,
@@ -90,13 +99,27 @@ class Shown:
             "wrong": self.wrong,
             "link": self.link,
             "lines": lines,
-            "more_lines": max(0, len(self.lines) - LINES_LISTED),
+            "more_lines": max(0, len(self.lines) - LINES_LISTED) + self.more,
             "alerts": [at for at in self.alerts if at < LINES_LISTED],
         }
 
 
+def _searched(lines: Sequence[str]) -> str:
+    """The lines of an event in small letters, for a search: all of them
+    whole, as far as MOST_SEARCHED characters."""
+    taken = []
+    left = MOST_SEARCHED
+    for line in lines:
+        if left <= 0:
+            break
+        taken.append(line[:left])
+        left -= len(line) + 1
+    return "\n".join(taken).lower()
+
+
 def shown_of(event: Event) -> Shown:
-    lines = tuple(_cut(line, LINE_KEPT) for line in event.lines[:LINES_KEPT])
+    lines = event.lines
+    kept = tuple(_cut(line, LINE_KEPT) for line in lines[:LINES_KEPT])
     return Shown(
         event.when,
         event.who.value,
@@ -104,9 +127,10 @@ def shown_of(event: Event) -> Shown:
         event.call,
         int(event.wrong),
         event.link,
-        lines,
+        kept,
         tuple(sorted(at for at in event.alerts if at < LINES_KEPT)),
-        "\n".join(lines).lower(),
+        _searched(lines),
+        max(0, len(lines) - LINES_KEPT),
     )
 
 
@@ -430,9 +454,10 @@ def made_view(
 
 
 def whole_event(view: TraceView, index: int) -> dict | None:
-    """One event of a trace with all that is kept of it: its lines, and
-    its values as --trace --json writes them, none where they were past
-    what is kept. None for a place that holds none."""
+    """One event of a trace with all that is kept of it: its lines, with
+    how many more it has, and its values as --trace --json writes them,
+    none where they were past what is kept. None for a place that holds
+    none."""
     if not 0 <= index < len(view.shown):
         return None
     shown = view.shown[index]
@@ -440,7 +465,7 @@ def whole_event(view: TraceView, index: int) -> dict | None:
     return {
         **shown.listed(index),
         "lines": list(shown.lines),
-        "more_lines": 0,
+        "more_lines": shown.more,
         "alerts": list(shown.alerts),
         "values": json.loads(whole) if whole is not None else None,
     }
