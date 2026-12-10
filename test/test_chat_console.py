@@ -484,6 +484,51 @@ class ConsoleTest(LauncherTest):
             screen._prompted()
         assert (done.value, screen._ended_for_interrupt) == (1, True)
 
+    def test_what_is_written_before_readline_says_it_wrote_the_prompt_waits(self):
+        # GNU readline writes the prompt, then calls the hook that says so:
+        # written in between, a line would follow the prompt on its row,
+        # and what is written next would erase it with the prompt, leaving
+        # the head above it on the screen
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, columns=lambda: 80)
+        screen._redrawn = screen._hooked = True
+        screen._library = libraries.GnuReadline(point=None, done=None)
+        screen.set_head(["[proj] net:open"])
+        screen._headed, screen._entering = True, "> "
+        screen._shown = screen._above() + "> "
+        writer = threading.Thread(target=screen.write, args=([Shown("hello")],))
+        writer.start()
+        writer.join(0.2)
+        assert writer.is_alive()
+        assert out.getvalue() == ""
+        screen._prompted()
+        writer.join(PATIENCE)
+        assert not writer.is_alive()
+        # Above the prompt, which is erased with its head and written again
+        assert out.getvalue().startswith("\x1b[1A\r\x1b[Jhello\n[proj] net:open\n> ")
+
+    def test_what_is_written_waits_no_longer_for_a_prompt_readline_never_writes(
+        self,
+    ):
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, columns=lambda: 80)
+        screen._redrawn = screen._hooked = True
+        screen._entering = "> "
+        with unittest.mock.patch.object(console, "PROMPT_WAIT", 0.05):
+            screen.write([Shown("hello")])
+        assert out.getvalue() == "hello\n"
+        # Nor at all once the line ended without it
+        screen._entering = "> "
+        writer = threading.Thread(target=screen.write, args=([Shown("again")],))
+        writer.start()
+        writer.join(0.2)
+        assert writer.is_alive()
+        with unittest.mock.patch("builtins.input", side_effect=EOFError):
+            assert screen.read("> ") is None
+        writer.join(PATIENCE)
+        assert not writer.is_alive()
+        assert out.getvalue().endswith("again\n")
+
     def test_a_line_without_a_head_has_none_above_its_prompt(self):
         screen = console.Console(str(self.project))
         screen.set_head(["model x"])

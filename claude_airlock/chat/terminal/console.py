@@ -109,6 +109,11 @@ PASTE_LIMIT = 1 << 20
 # all, takes its time with a great many lines
 WRITTEN_LINES = 100
 WRITTEN_CHARS = 1 << 16
+# How long what is written waits for readline to say it has written the
+# prompt, in seconds, see Console.write: a moment as a rule, the thread
+# that reads waits for the GIL in between. Past it, it is written where
+# the prompt may already be, as it would be without the wait
+PROMPT_WAIT = 1.0
 
 
 def _read_whatever_comes(stream: TextIO) -> None:
@@ -282,6 +287,9 @@ class Console:
         columns: Callable[[], int] | None = None,
     ):
         self._lock = threading.Lock()
+        # Told when readline has written the prompt of the line it was
+        # about to read, or the line ended before it did, see write
+        self._prompt_written = threading.Condition(self._lock)
         self._given_out = out
         # How many columns what is written to has, and how many rows, as
         # the terminal says now, see terminal_size
@@ -549,6 +557,7 @@ class Console:
                     # Enter went to the next line
                     self._on_screen = False
                 self._prompting = Prompting()
+                self._prompt_written.notify_all()
                 # What was pasted goes with a line that was dropped
                 self._begun = self._filled = ""
             # One that came once the line was entered is not for the next
@@ -565,7 +574,9 @@ class Console:
     def _line(self, prompt: str, headed: bool) -> str:
         """Read a line, from when its prompt is on the screen being the
         line that what is written goes above. Not before: what is written
-        in the moment between would put the prompt there twice. Read
+        in the moment between would put the prompt there twice, and once
+        readline has written it, what is written waits for readline to
+        say so, see write. Read
         again while a key of a new line ended it (see Read of
         libraries.py), as many times as it is pressed."""
         while True:
@@ -793,6 +804,7 @@ class Console:
             if self._entering is None:
                 return
             self._reading = self._entering
+            self._prompt_written.notify_all()
             prompt = self._reading if self._asked is None else self._asked
             if self._asked is not None and self._asked_at is None:
                 # Put in the moment before, and written just below: from
@@ -957,10 +969,20 @@ class Console:
         piece at a time (see WRITTEN_LINES), the console let go of in
         between, for whoever else writes to have its turn: what they
         write goes between two pieces, whole lines all of it. The prompt
-        comes after the last, where nothing is erased."""
+        comes after the last, where nothing is erased.
+
+        Not while readline is about to read a line: from when it has
+        written the prompt to when it says so (see _prompted), the
+        console would take the screen to have none, and what is written
+        would follow the prompt on its row, to be erased with it by what
+        is written next, the head above left behind. So it waits until
+        readline says so, or the line ended without it, see PROMPT_WAIT."""
         pieces = _pieces(lines)
         for at, piece in enumerate(pieces, 1):
             with self._lock:
+                self._prompt_written.wait_for(
+                    lambda: self._entering is None, PROMPT_WAIT
+                )
                 self._put(piece, self._reading, prompted=at == len(pieces))
             if at < len(pieces):
                 # Whoever waits for the console is woken as it is let go
