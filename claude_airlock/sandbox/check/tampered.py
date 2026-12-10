@@ -229,7 +229,10 @@ def _entries(
     them as leaves the rest named file by file within those lines: a
     session can put any number of files in one directory, or one file in
     each of any number, see _gathered, and the one that matters
-    elsewhere is still named by its path. Those of always by the
+    elsewhere is still named by its path, where a directory gathers
+    some of them and not all. Where none does they are cut, see
+    _first_lines, and the one that matters can be past the cut: the
+    whole list says it then, see _whole. Those of always by the
     directory each is gathered under."""
     where = _gathered(paths, MOST_NAMED - len(always))
     lines = len(where) + len(always)

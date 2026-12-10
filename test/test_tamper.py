@@ -1837,6 +1837,27 @@ class NamedInOrderTest:
         assert not any("all of them" in line for line in self.said(capsys))
         assert not listed_in.exists()
 
+    def test_a_new_hook_past_the_lines_of_its_part_is_in_the_count_and_the_kept_list(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ):
+        # One new file in each of more directories than a part has lines,
+        # next to a new hook and named to come before it: no directory
+        # gathers some of them and not all, so the part is cut in the
+        # order of the paths, and the hook is said by the count and by
+        # the list kept whole, which is what the docs promise of it
+        hook = "/p/.git/hooks/pre-commit"
+        decoys = [f"/p/.git/hooks/0{n:02}/x" for n in range(tampered.MOST_NAMED + 1)]
+        listed_in = tmp_path / "checks" / "claude-p-1.txt"
+        of = tampered.Whose(listed_in=str(listed_in))
+        tampered.report_tampering({}, dict.fromkeys([*decoys, hook], "1"), of)
+        said = self.said(capsys)
+        assert f"  {hook}" not in said
+        assert said[-2:] == [
+            "  and 2 more new files",
+            f"  all of them are in {listed_in}",
+        ]
+        assert f"  {hook}" in listed_in.read_text().splitlines()
+
     def test_files_many_to_a_directory_are_said_by_it_and_the_rest_by_name(
         self, capsys: pytest.CaptureFixture[str]
     ):

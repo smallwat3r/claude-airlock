@@ -595,9 +595,14 @@ new files: an order a session cannot steer. Each part takes no more than
 not fit, a directory with several is named with how many
 (`.claude/commands/ (4000 new files)`), as is one with files in many
 directories below it, however deep (`.claude/skills/ (20 new files)`), so
-that the one change that matters is still named. A list not named file by file is kept whole
-in `checks` of the launcher's state directory, the last 100 of them, and
-the report names its file (`all of them are in`).
+that what a session made any number of in one place leaves a change
+elsewhere named. Not where no directory holds some of the new files and
+not all: with one new file in each of 21 directories next to a new hook,
+the part is cut after 20 lines in the order of the paths, and the hook
+can be in the count. So a list not named file by file is kept whole in
+`checks` of the launcher's state directory, the last 100 of them, and
+the report names its file (`all of them are in`): read that file when a
+part ends in a count.
 
 The check is bounded, as a session can write any number of files of any
 size. A check of a large project takes a second:
