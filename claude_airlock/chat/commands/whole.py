@@ -6,11 +6,19 @@ and says where it is cut: in a chat that is /show, not another terminal.
 
 What is shown is read again from the transcript the call is in, only
 the lines that hold its id, as a trace reads it whole: the record is the
-session's, and what the chat keeps of each call is where it is."""
+session's, and what the chat keeps of each call is where it is.
+
+Whole, but for what is longer than is read here: of the output, and of
+an argument of hundreds of lines, a file written whole or a command with
+a long here-document, the start and the end are shown, with how many
+lines are between them and where those are (see shortened). A call is
+the session's to make as long as a line of its transcript can be, and
+/show lays it out and writes it on the thread that reads the user."""
 
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import re
 import threading
 from dataclasses import dataclass
@@ -36,6 +44,19 @@ MOST_NAMING = 20
 # shows: more than --verbose, never all of it, a command can put out
 # thousands of lines. The end comes first in worth, see brief.py
 SHOWN_OUTPUT = (100, 300)
+# How many lines of the start and of the end of one argument of a call
+# /show shows, where it has more: of what a call writes to a file, of
+# the lines of its command. And of all the lines of a call together, one
+# can have any number of arguments: more than the diff of an edit takes,
+# which is bounded where it is made (see DIFFED_LINES of calls.py)
+SHOWN_ARGUMENT = (300, 300)
+SHOWN_CALL = (6000, 6000)
+# Where what /show leaves out of a call is whole
+SEE_TRACE = "see --trace --verbose"
+# What a line of a command starts with, the lines after its first too,
+# and what the lines of the diff of an edit are under (see calls.py)
+_COMMAND = "$"
+_DIFF = "diff:"
 # What a call is named by at /show, its number or that of a subagent's,
 # in brackets or not, as a line of the chat shows it
 _LINK = re.compile(r"\[?((?:a\d{1,9}\.)?\d{1,9})\]?")
@@ -105,11 +126,60 @@ def pointed_to_show(event: Event) -> Event:
     return dataclasses.replace(event, details=details)
 
 
+def _of(detail: str) -> str:
+    """What a line of a call is a line of, by how it starts: the mark of
+    a command, or the label it is under with its colon (content:, arg
+    text:). Told by the lines themselves: what is taken for one argument
+    here is only shortened as one."""
+    if detail.startswith(_COMMAND):
+        return _COMMAND
+    label, colon, _ = detail.partition(":")
+    return label + colon
+
+
+def _ends(
+    lines: list[tuple[int | None, str]], ends: tuple[int, int], start: str
+) -> list[tuple[int | None, str]]:
+    """Lines, each with its place in the event it is of, as their first
+    and last few when there are more than ends says: with a line
+    between them, of no place, that starts as given and says how many
+    were left out and where they are."""
+    head, tail = ends
+    left_out = len(lines) - head - tail
+    if left_out <= 0:
+        return lines
+    between = f"{start}... {left_out:,} more lines, {SEE_TRACE}"
+    return [*lines[:head], (None, between), *lines[-tail:]]
+
+
+def shortened(event: Event) -> Event:
+    """The event of a call as /show shows it: of each run of lines that
+    are of one argument (see _of) the first and the last few (see
+    SHOWN_ARGUMENT), and of all its lines no more than SHOWN_CALL. Not
+    of the diff of an edit, which is whole. The same event when it is no
+    longer than that, a copy otherwise, with its alerts at the places
+    their lines now have."""
+    diffed = event.fields.get("tool") == "Edit"
+    kept: list[tuple[int | None, str]] = []
+    runs = itertools.groupby(enumerate(event.details), lambda line: _of(line[1]))
+    for of, run in runs:
+        lines: list[tuple[int | None, str]] = list(run)
+        whole = diffed and of == _DIFF
+        kept += lines if whole else _ends(lines, SHOWN_ARGUMENT, f"{of} ")
+    kept = _ends(kept, SHOWN_CALL, "")
+    if len(kept) == len(event.details):
+        return event
+    alerts = {at for at, (was, _) in enumerate(kept) if was in event.alerts}
+    details = [line for _, line in kept]
+    return dataclasses.replace(event, details=details, alerts=alerts)
+
+
 def whole_call(host: Host, seen: Seen, link: str) -> Event | None:
     """The event of a call as --trace --verbose has it, its call and its
-    result as one, with more of its output (see SHOWN_OUTPUT), tied by
-    the link it was shown with. None for one not found where it was,
-    which a session can take out of its transcript."""
+    result as one, with more of its output (see SHOWN_OUTPUT) and no more
+    of a long argument than its ends (see shortened), tied by the link it
+    was shown with. None for one not found where it was, which a session
+    can take out of its transcript."""
     naming = entries_with(seen.transcript, seen.call, MOST_NAMING)
     entries = [entry for entry in naming if _names(entry, seen.call)]
     if not entries:
@@ -124,7 +194,7 @@ def whole_call(host: Host, seen: Seen, link: str) -> Event | None:
     for event in (event for events in walked for event in events):
         if event.call and event.fields.get("id") == seen.call:
             event.link = link
-            return event
+            return shortened(event)
     return None
 
 

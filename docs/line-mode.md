@@ -344,7 +344,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/help` | Lists what can be typed, and Claude Code's commands that answer here as the session names them |
 | `/model`, `/context`, `/usage`, `/compact`, `/clear`, `/effort`, `/config key=value`, your own commands and skills | Claude Code's commands that answer in text, as typed |
 | `/mode`, `/mode plan` | Shows the permission mode, or changes it (`default`, `acceptEdits`, `plan`) |
-| `/show`, `/show 7`, `/show a2.3` | Shows a call whole by its number, as `--trace --verbose` lays it out: its arguments, the whole diff of an edit, and of its output the first 100 lines and the last 300. Without a number, the latest call. Where the chat cuts a call short, it says `see /show 7` |
+| `/show`, `/show 7`, `/show a2.3` | Shows a call whole by its number, as `--trace --verbose` lays it out: its arguments, the whole diff of an edit, and of its output the first 100 lines and the last 300. Of an argument of more than 600 lines, a file written whole or a long here-document, the first 300 and the last 300, the rest is in `--trace --verbose`. Without a number, the latest call. Where the chat cuts a call short, it says `see /show 7` |
 | `/copy`, `/copy 2`, `/copy code` | Copies claude's latest reply as it wrote it, without the `\| ` and the row breaks, or the one before it, or the last block of code of the latest reply, see below |
 | `/btw QUESTION` | Asks claude aside, from what the conversation holds: neither the question nor the answer is added to it, and a turn that runs goes on. The answer comes under a `claude aside` line |
 | `/bg` | Sends the command or subagent claude waits on to the background, as Ctrl+B does in the native UI, and claude goes on meanwhile |

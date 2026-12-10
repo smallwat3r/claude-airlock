@@ -128,6 +128,67 @@ class ShowTest(LauncherTest):
             show.show([])
         assert "[8] $ echo other" in "\n".join(lines)
 
+    def test_a_long_argument_is_shown_by_its_ends(self):
+        # A file written whole of hundreds of thousands of lines, a
+        # command with a here-document as long: laid out and written on
+        # the thread that reads the user, where Ctrl-C does nothing
+        head, tail = whole.SHOWN_ARGUMENT
+        count = head + tail + 4400
+        content = "".join(f"line {n}\n" for n in range(count))
+        written_to = {"file_path": "/elsewhere/big.txt", "content": content}
+        command = "cat <<EOF\n" + content + "EOF"
+        for tool, tool_input, start in (
+            ("Write", written_to, "content:"),
+            ("Bash", {"command": command}, "$"),
+            ("mcp__chat__post", {"diff": content, "to": "#all"}, "arg diff:"),
+        ):
+            call = called("toolu_1", "")
+            call["message"]["content"][0].update(name=tool, input=tool_input)
+            path = self.write_transcript(SESSION, [call, given("toolu_1", "done")])
+            seen = whole.SeenCalls()
+            assert seen.saw(path, shown_call("7", "toolu_1"))
+            with written() as lines:
+                whole.WholeCalls(self.host, page(), seen).show([])
+            said = "\n".join(lines)
+            assert len(lines) < head + tail + 12, tool
+            left_out = count - head - tail + (tool == "Bash") * 2
+            between = f"{start} ... {left_out:,} more lines, see --trace --verbose"
+            assert sum(line.endswith(between) for line in lines) == 1, tool
+            # Its start and its end, and what came of it under them
+            for n in (0, head - 2, count - tail + 1, count - 1):
+                assert f" line {n}\n" in said, (tool, n)
+            assert f" line {head + 2}\n" not in said
+            assert "out: done" in lines[-1]
+
+    def test_what_is_left_out_of_a_call_keeps_its_alerts_where_they_are(self):
+        head, tail = whole.SHOWN_ARGUMENT
+        lines = [f"content: {n}" for n in range(head + tail + 100)]
+        event = shown_call("7", "c1")
+        event.details = ["file: /etc/x  OUTSIDE PROJECT", *lines, "result: FAILED"]
+        event.alerts = {0, len(lines) + 1}
+        short = whole.shortened(event)
+        assert len(short.details) == head + tail + 3
+        assert short.alerts == {0, len(short.details) - 1}
+        assert short.details[-1] == "result: FAILED"
+        # What the following keeps is left as it was
+        assert len(event.details) == len(lines) + 2
+        # The diff of an edit is whole, it is bounded where it is made
+        edit = shown_call("8", "c2")
+        edit.fields["tool"] = "Edit"
+        edit.details = ["file: a.py", *(f"diff: +{n}" for n in range(2000))]
+        assert whole.shortened(edit) is edit
+        # Not the lines another tool has under that name
+        edit.fields["tool"] = "mcp__x__patch"
+        assert len(whole.shortened(edit).details) == head + tail + 2
+        # And of a call of a great many arguments, no more lines in all
+        many = shown_call("9", "c3")
+        many.details = [f"arg a{n}: x" for n in range(50_000)]
+        short = whole.shortened(many)
+        assert len(short.details) == sum(whole.SHOWN_CALL) + 1
+        left_out = 50_000 - sum(whole.SHOWN_CALL)
+        between = f"... {left_out:,} more lines, see --trace --verbose"
+        assert short.details[whole.SHOWN_CALL[0]] == between
+
     def test_what_show_is_given_is_a_number_of_a_call_shown(self):
         seen = whole.SeenCalls()
         show = whole.WholeCalls(self.host, page(), seen)
