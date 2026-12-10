@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import SupportsIndex
+
 from claude_airlock.dashboard import commands
 from claude_airlock.dashboard.commands import made_commands
 from claude_airlock.dashboard.git_ops import GitOp, git_op
@@ -191,6 +193,147 @@ class GitOpTest:
         assert flags(GIT, "git", "credential", "fill") == [
             ("trust", "asks for stored credentials")
         ]
+
+    def test_a_setting_given_more_than_once_has_each_read(self):
+        # The one that matters is not always the last
+        ssh = (
+            "trust",
+            "runs a command of its own for ssh in the clone: core.sshCommand",
+        )
+        hooks = ("trust", "runs hooks from elsewhere in the clone: core.hooksPath")
+        url = "https://h.test/x.git"
+        quiet = "advice.detachedHead=false"
+        assert flags(
+            GIT, "git", "clone", "-c", "core.sshCommand=/tmp/x", "-c", quiet, url
+        ) == [ssh]
+        assert sorted(
+            flags(
+                GIT,
+                "git",
+                "clone",
+                "--config=core.hooksPath=/tmp/h",
+                "-ccore.sshCommand=/tmp/x",
+                "--config",
+                quiet,
+                url,
+            )
+        ) == sorted([ssh, hooks])
+        # What is given once is still the last of it, as git takes it
+        twice = read(GIT, "git", "push", "--repo=first", "--repo", "last")
+        assert twice.remote == "last"
+
+    def test_the_repository_is_the_one_it_is_given(self):
+        # A push of another repository does not read as this one's
+        pushed = read(
+            GIT, "git", "--git-dir=/other/.git", "--work-tree=/other", "push", "o"
+        )
+        assert (pushed.repo, pushed.remote) == ("/other/.git", "o")
+        assert read(GIT, "git", "--work-tree", "../tree", "status").repo == "/tree"
+        # From where it works, as git reads it
+        moved = read(GIT, "git", "-C", "sub", "--git-dir", ".git", "status")
+        assert moved.repo == "/w/sub/.git"
+
+    def test_the_value_of_an_option_is_not_the_remote(self):
+        for given in (
+            ["-X", "theirs"],
+            ["-s", "ours"],
+            ["--strategy-option", "theirs"],
+            ["--jobs", "4"],
+            ["-j4"],
+            ["-Skey"],
+        ):
+            assert read(GIT, "git", "pull", *given, "origin", "main").remote == "origin"
+        for given in (["--jobs", "4"], ["--negotiation-tip", "main"], ["--depth=1"]):
+            assert read(GIT, "git", "fetch", *given, "origin").remote == "origin"
+        sorted_ = read(GIT, "git", "ls-remote", "--sort", "version:refname", "origin")
+        assert sorted_.remote == "origin"
+        # Nor is the value of one of git's own the operation
+        forced = read(GIT, "git", "--attr-source", "HEAD", "push", "-f", "origin")
+        assert (forced.op, forced.remote) == ("push", "origin")
+        assert ("rewrite", "force push") in [(f.flag, f.why) for f in forced.flags]
+
+    def test_a_push_of_a_subtree_or_of_large_files_goes_out(self):
+        for pushing in (
+            ["subtree", "push", "--prefix=dist", "origin", "gh-pages"],
+            ["subtree", "-P", "dist", "push", "origin", "gh-pages"],
+            ["lfs", "push", "origin", "main", "--all"],
+        ):
+            pushed = read(GIT, "git", *pushing)
+            assert (pushed.remote, pushed.reaches) == ("origin", True), pushing
+            assert flags(GIT, "git", *pushing) == [("out", "pushes")]
+        for reaching in (
+            ["subtree", "pull", "-P", "d", "o", "x"],
+            ["lfs", "fetch", "o"],
+        ):
+            reached = read(GIT, "git", *reaching)
+            assert (reached.remote, reached.reaches, reached.flags) == ("o", True, ())
+        for local in (
+            ["subtree", "split", "--prefix=dist"],
+            ["lfs", "ls-files"],
+            ["lfs"],
+        ):
+            stayed = read(GIT, "git", *local)
+            assert (stayed.remote, stayed.reaches, stayed.flags) == ("", False, ())
+
+    def test_a_checkout_of_paths_from_a_tree_throws_their_changes_away(self):
+        paths = [("rewrite", "throws away changes to paths")]
+        assert flags(GIT, "git", "checkout", "HEAD~2", "src/app.py") == paths
+        assert flags(GIT, "git", "checkout", "main", "a", "b") == paths
+        # A branch, alone or made from where it starts, is none
+        for branch in (
+            ["main"],
+            ["-b", "new", "origin/main"],
+            ["--orphan", "new", "m"],
+        ):
+            assert flags(GIT, "git", "checkout", *branch) == [], branch
+
+    def test_more_that_changes_what_is_trusted_or_where_things_go(self):
+        for name, why in (
+            ("include.path", "trust: takes settings from another file"),
+            ("includeIf.gitdir:/w/.path", "trust: takes settings from another file"),
+            ("gpg.program", "trust: runs a command to sign"),
+            ("gpg.ssh.program", "trust: runs a command to sign"),
+            ("http.proxy", "out: goes through a proxy"),
+            ("http.https://h.test/.proxy", "out: goes through a proxy"),
+        ):
+            ((flag, said),) = flags(GIT, "git", "config", "--global", name, "/tmp/x")
+            assert f"{flag}: {said}" == f"{why} (global): {name}"
+        assert flags(GIT, "git", "clone", "--template=/tmp/t", "u") == [
+            ("trust", "takes its hooks from a template")
+        ]
+        assert flags(GIT, "git", "merge", "--no-verify", "feature") == [
+            ("trust", "skips the hooks")
+        ]
+        # -n is another option of a merge, and a message is not one
+        assert flags(GIT, "git", "merge", "-n", "feature") == []
+        assert flags(GIT, "git", "merge", "-m", "--no-verify", "feature") == []
+
+    def test_a_bunch_of_short_options_is_read_up_to_the_one_given_a_value(self):
+        assert ("rewrite", "deletes untracked and ignored files") in flags(
+            GIT, "git", "clean", "-" + "d" * 600 + "xf"
+        )
+        # The rest of the bunch is the value, not more options
+        assert flags(GIT, "git", "commit", "-nm", "msg") == [
+            ("trust", "skips the hooks")
+        ]
+        assert flags(GIT, "git", "commit", "-mn") == []
+        assert flags(GIT, "git", "commit", "-Sn") == []
+        assert flags(GIT, "git", "clean", "-ef", "-x") == []
+
+    def test_a_long_argument_is_not_gone_through_a_letter_at_a_time(self):
+        # An argument is as long as the session likes, and a command line
+        # has many: its letters are not each cut out of it
+        class Counted(str):
+            cuts = 0
+
+            def __getitem__(self, key: SupportsIndex | slice) -> str:
+                Counted.cuts += 1
+                return super().__getitem__(key)
+
+        long = Counted("-" + "a" * 4000 + "o")
+        assert flags(GIT, "git", "push", long, "value", "origin") == [("out", "pushes")]
+        assert read(GIT, "git", "push", long, "value", "origin").remote == "origin"
+        assert Counted.cuts < 16
 
     def test_operations_that_reach_a_remote_say_which(self):
         for args, remote in (

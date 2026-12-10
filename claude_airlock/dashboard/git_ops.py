@@ -53,8 +53,9 @@ class Flagged:
 @dataclass(frozen=True)
 class GitOp:
     """A git or gh command as read: the program, the operation (a
-    subcommand, of gh its group and action), the directory it works in
-    where known, the remote it names where it names one (a name or a URL,
+    subcommand, of gh its group and action), the repository it works on
+    where known (the one it is given, else the directory it works in),
+    the remote it names where it names one (a name or a URL,
     of gh a repository, of gh api the endpoint), whether it reaches a
     remote, and its flags. Each as the command line has it: a page is
     given what the session wrote of it cleaned and on one line, see said."""
@@ -104,11 +105,29 @@ type _Found = tuple[str, list[Flagged | None]]
 # value as the next argument, and the long ones that take it after an
 # equals sign
 _GIT_VALUED = frozenset(
-    {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+    {
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--attr-source",
+    }
 )
 _GIT_VALUED_LONG = frozenset(
-    {"--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"}
+    {
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--config-env",
+        "--attr-source",
+        "--exec-path",
+    }
 )
+# The options of git's own that name the repository it works on in place
+# of the one where it is, the first where both are given
+_GIT_ELSEWHERE = ("--git-dir", "--work-tree")
 # What words mean no, as git reads a boolean
 _NO = frozenset({"false", "no", "off", "0"})
 # The options of the operations that reach a remote which name a command
@@ -117,6 +136,22 @@ _REMOTE_COMMANDS = ("--upload-pack", "--receive-pack", "--exec")
 _WITH_REMOTE_COMMANDS = frozenset({"push", "fetch", "pull", "ls-remote", "clone"})
 # Operations that reach a remote, whatever they are given
 _REACHES = frozenset({"push", "pull", "fetch", "clone", "ls-remote", "send-email"})
+# Those that reach one when asked for one of some actions: by the first
+# thing they are given, and of the ones that take options ahead of it
+# (see _ACTION_VALUED) by the first that is no option
+_REACHES_BY_ACTION = {
+    "remote": frozenset({"update", "prune", "show"}),
+    "submodule": frozenset({"add", "update", "sync"}),
+    "subtree": frozenset({"push", "pull"}),
+    "lfs": frozenset({"push", "pull", "fetch", "clone"}),
+}
+# The options of an operation that has actions which take a value as the
+# next argument, the short ones then the long ones: its action is read
+# past them
+_ACTION_VALUED: dict[str, tuple[str, tuple[str, ...]]] = {
+    "subtree": ("Pmb", ("--prefix", "--message", "--annotate", "--branch", "--onto")),
+    "lfs": ("IX", ("--include", "--exclude")),
+}
 
 
 def _git(args: list[str], cwd: str) -> GitOp:
@@ -140,12 +175,21 @@ def _git(args: list[str], cwd: str) -> GitOp:
     return GitOp(GIT, op, here, remote, _git_reaches(op, rest), _kept(flags))
 
 
+def _under(here: str, path: str) -> str:
+    """A path git is given, from the directory it works in where that is
+    known."""
+    return posixpath.normpath(posixpath.join(here, path)) if here else path
+
+
 def _git_options(args: list[str], cwd: str) -> tuple[str, list[Flagged | None], int]:
     """Of the options git itself is given, ahead of the operation: the
-    directory it works in, from where it was started and each -C, the
-    flags of the settings and the place of what is given, and where the
-    operation is."""
+    repository it works on, the flags of the settings and the place of
+    what is given, and where the operation is. The repository is the one
+    it is given (--git-dir, else --work-tree), which a push of another
+    repository names, else the directory it works in: where it was
+    started, and each -C from there."""
     here = cwd
+    elsewhere: dict[str, str] = {}
     flags: list[Flagged | None] = []
     at = 0
     while at < len(args) and args[at].startswith("-"):
@@ -153,7 +197,9 @@ def _git_options(args: list[str], cwd: str) -> tuple[str, list[Flagged | None], 
         if value is None:
             continue
         if arg == "-C":
-            here = posixpath.normpath(posixpath.join(here, value)) if here else value
+            here = _under(here, value)
+        elif arg in _GIT_ELSEWHERE:
+            elsewhere[arg] = _under(here, value)
         elif arg == "-c":
             name, equals, given = value.partition("=")
             flags.append(_configured(name, given if equals else "true", _GIVEN))
@@ -162,7 +208,8 @@ def _git_options(args: list[str], cwd: str) -> tuple[str, list[Flagged | None], 
             flags.append(_configured(value.partition("=")[0], None, _GIVEN))
         elif arg == "--exec-path":
             flags.append(Flagged(Flag.TRUST, "runs the programs of git from elsewhere"))
-    return here, flags, at
+    named = (elsewhere[option] for option in _GIT_ELSEWHERE if option in elsewhere)
+    return next(named, here), flags, at
 
 
 # Where a setting given on the command line holds
@@ -183,13 +230,23 @@ def _git_option(args: list[str], at: int) -> tuple[str, str | None, int]:
 
 def _git_reaches(op: str, rest: list[str]) -> bool:
     """Whether an operation reaches a remote, as far as its arguments say."""
-    if op == "remote":
-        return bool(rest) and rest[0] in ("update", "prune", "show")
     if op == "archive":
         return any(arg.startswith("--remote") for arg in rest)
-    if op == "submodule":
-        return bool(rest) and rest[0] in ("add", "update", "sync")
+    actions = _REACHES_BY_ACTION.get(op)
+    if actions is not None:
+        return _action(op, rest)[0] in actions
     return op in _REACHES
+
+
+def _action(op: str, rest: list[str]) -> tuple[str, tuple[str, ...]]:
+    """The action an operation is asked for, and what the action is
+    given: the first of what the operation is given, past its options
+    for those that take some ahead of it (see _ACTION_VALUED)."""
+    valued = _ACTION_VALUED.get(op)
+    if valued is None:
+        return (rest[0] if rest else ""), tuple(rest[1:])
+    given = _Args.of(rest, *valued).positional
+    return (given[0] if given else ""), given[1:]
 
 
 def _cut(text: str) -> str:
@@ -211,11 +268,12 @@ class _Args:
     their value (-mfix) or else the next argument, those whose value is
     optional end it too and take no next argument (-Skey), and the long
     ones take one after an equals sign, or as the next argument where
-    given as taking one."""
+    given as taking one. An option given more than once has each of its
+    values, in the order given."""
 
     options: frozenset[str]
     positional: tuple[str, ...]
-    values: dict[str, str]
+    values: dict[str, list[str]]
 
     @classmethod
     def of(
@@ -235,6 +293,17 @@ class _Args:
     def first(self) -> str:
         return self.positional[0] if self.positional else ""
 
+    def value(self, *names: str) -> str:
+        """What the first of those options that was given was given, the
+        last time it was, as git takes one given twice: empty for none."""
+        return next(
+            (self.values[name][-1] for name in names if name in self.values), ""
+        )
+
+    def given(self, *names: str) -> list[str]:
+        """Every value those options were given, each time they were."""
+        return [value for name in names for value in self.values.get(name, ())]
+
 
 @dataclass
 class _Reader:
@@ -247,7 +316,7 @@ class _Reader:
     at: int = 0
     options: set[str] = field(default_factory=set)
     positional: list[str] = field(default_factory=list)
-    values: dict[str, str] = field(default_factory=dict)
+    values: dict[str, list[str]] = field(default_factory=dict)
 
     def read(self) -> _Args:
         while (arg := self._next()) is not None:
@@ -274,29 +343,36 @@ class _Reader:
         name, equals, value = arg.partition("=")
         self.options.add(name)
         if equals:
-            self.values[name] = value
-        elif name in self.long_valued and (given := self._next()) is not None:
-            self.values[name] = given
+            self._given(name, value)
+        elif name in self.long_valued:
+            self._given(name, self._next())
 
     def _bunch(self, arg: str) -> None:
-        for place, letter in enumerate(arg[1:], 1):
-            option = "-" + letter
-            self.options.add(option)
-            rest = arg[place + 1 :]
-            if letter in self.short_optional:
-                if rest:
-                    self.values[option] = rest
-                return
-            if letter in self.short_valued:
-                given = rest or self._next()
-                if given is not None:
-                    self.values[option] = given
-                return
+        """The short options of an argument: each letter of it up to the
+        first that takes a value, which the rest of it is. Not gone
+        through a letter at a time: an argument is as long as the session
+        likes, and is mostly of few letters."""
+        takes = self.short_valued + self.short_optional
+        places = (arg.find(letter, 1) for letter in takes)
+        end = min((place for place in places if place > 0), default=len(arg))
+        self.options.update("-" + letter for letter in set(arg[1 : end + 1]))
+        if end == len(arg):
+            return
+        rest = arg[end + 1 :] or None
+        if arg[end] not in self.short_optional:
+            rest = rest or self._next()
+        self._given("-" + arg[end], rest)
+
+    def _given(self, option: str, value: str | None) -> None:
+        """Note the value an option was given, none past the last
+        argument."""
+        if value is not None:
+            self.values.setdefault(option, []).append(value)
 
 
 def _push(rest: list[str]) -> _Found:
     args = _Args.of(rest, "o", ("--push-option", "--repo", "--receive-pack", "--exec"))
-    remote = args.values.get("--repo") or args.first()
+    remote = args.value("--repo") or args.first()
     refspecs = args.positional[1:]
     flags: list[Flagged | None] = [Flagged(Flag.OUT, "pushes")]
     if args.any("-f", "--force", "--force-with-lease") or any(
@@ -314,13 +390,45 @@ def _push(rest: list[str]) -> _Found:
     return remote, flags
 
 
-def _named_remote(rest: list[str]) -> _Found:
-    """Of fetch, pull and ls-remote: the remote is the first argument."""
-    args = _Args.of(rest, "jo", ("--upload-pack", "--depth", "--server-option"))
+# The options of fetch that take a value as the next argument, which pull
+# takes too, with those of the merge it ends with, and those of ls-remote
+_FETCH_VALUED = (
+    "--depth",
+    "--deepen",
+    "--shallow-since",
+    "--shallow-exclude",
+    "--negotiation-tip",
+    "--refmap",
+    "--jobs",
+    "--upload-pack",
+    "--server-option",
+    "--submodule-prefix",
+    "--recurse-submodules-default",
+    "--filter",
+)
+_PULL_VALUED = (*_FETCH_VALUED, "--strategy", "--strategy-option", "--cleanup")
+_LS_REMOTE_VALUED = ("--upload-pack", "--exec", "--sort", "--server-option")
+
+
+def _named_remote(args: _Args) -> _Found:
+    """Of fetch, pull and ls-remote: the remote is the first argument
+    that is no option, nor the value of one."""
     flags: list[Flagged | None] = []
     if args.any("--no-verify"):
         flags.append(Flagged(Flag.TRUST, "skips the hooks"))
     return args.first(), flags
+
+
+def _fetch(rest: list[str]) -> _Found:
+    return _named_remote(_Args.of(rest, "jo", _FETCH_VALUED))
+
+
+def _pull(rest: list[str]) -> _Found:
+    return _named_remote(_Args.of(rest, "josX", _PULL_VALUED, short_optional="S"))
+
+
+def _ls_remote(rest: list[str]) -> _Found:
+    return _named_remote(_Args.of(rest, "o", _LS_REMOTE_VALUED))
 
 
 def _clone(rest: list[str]) -> _Found:
@@ -349,10 +457,11 @@ def _clone(rest: list[str]) -> _Found:
     flags: list[Flagged | None] = []
     if "-u" in args.values:
         flags.append(Flagged(Flag.TRUST, "runs a command of its own for the remote"))
-    for given in (args.values.get("-c"), args.values.get("--config")):
-        if given:
-            name, equals, value = given.partition("=")
-            flags.append(_configured(name, value if equals else "true", "in the clone"))
+    if "--template" in args.values:
+        flags.append(Flagged(Flag.TRUST, "takes its hooks from a template"))
+    for given in args.given("-c", "--config"):
+        name, equals, value = given.partition("=")
+        flags.append(_configured(name, value if equals else "true", "in the clone"))
     return args.first(), flags
 
 
@@ -371,8 +480,20 @@ def _commit(rest: list[str]) -> _Found:
     if args.any("--no-gpg-sign"):
         flags.append(Flagged(Flag.TRUST, "turns signing off"))
     if "--author" in args.values:
-        flags.append(Flagged(Flag.TRUST, f"commits as {_cut(args.values['--author'])}"))
+        flags.append(Flagged(Flag.TRUST, f"commits as {_cut(args.value('--author'))}"))
     return "", flags
+
+
+def _merge(rest: list[str]) -> _Found:
+    args = _Args.of(
+        rest,
+        "mFsX",
+        ("--message", "--file", "--strategy", "--strategy-option", "--cleanup"),
+        short_optional="S",
+    )
+    if args.any("--no-verify"):
+        return "", [Flagged(Flag.TRUST, "skips the hooks")]
+    return "", []
 
 
 def _reset(rest: list[str]) -> _Found:
@@ -395,10 +516,13 @@ def _clean(rest: list[str]) -> _Found:
 
 
 def _checkout(rest: list[str]) -> _Found:
-    args = _Args.of(rest, "bB", ())
+    args = _Args.of(rest, "bB", ("--orphan",))
     if args.any("-f", "--force"):
         return "", [Flagged(Flag.REWRITE, "throws away changes")]
-    if (args.any("--") and args.positional) or "." in args.positional:
+    # Paths after "--", or after the tree they are taken from: a branch
+    # alone is one thing given, with where it starts the value of -b
+    paths = (args.any("--") and args.positional) or len(args.positional) > 1
+    if paths or "." in args.positional:
         return "", [Flagged(Flag.REWRITE, "throws away changes to paths")]
     if args.any("-B"):
         return "", [Flagged(Flag.REWRITE, "resets a branch")]
@@ -510,6 +634,24 @@ def _remote(rest: list[str]) -> _Found:
     return named[0], [Flagged(Flag.OUT, f"points {name} at {url}")]
 
 
+def _subtree(rest: list[str]) -> _Found:
+    return _pushing("subtree", rest)
+
+
+def _lfs(rest: list[str]) -> _Found:
+    return _pushing("lfs", rest)
+
+
+def _pushing(op: str, rest: list[str]) -> _Found:
+    """Of an operation with a push among its actions (subtree, lfs): the
+    remote its action names, and that it sends out when it is the push."""
+    action, given = _action(op, rest)
+    if action not in _REACHES_BY_ACTION[op]:
+        return "", []
+    remote = given[0] if given else ""
+    return remote, [Flagged(Flag.OUT, "pushes")] if action == "push" else []
+
+
 def _send_email(_rest: list[str]) -> _Found:
     return "", [Flagged(Flag.OUT, "sends patches by mail")]
 
@@ -588,6 +730,9 @@ _CONFIGURED: dict[tuple[str, str], tuple[Flag, str, bool]] = {
     ("filter", "smudge"): (Flag.TRUST, "runs a filter command", False),
     ("filter", "process"): (Flag.TRUST, "runs a filter command", False),
     ("credential", "helper"): (Flag.TRUST, "sets a credential helper", False),
+    ("gpg", "program"): (Flag.TRUST, "runs a command to sign", False),
+    ("include", "path"): (Flag.TRUST, "takes settings from another file", False),
+    ("includeif", "path"): (Flag.TRUST, "takes settings from another file", False),
     ("http", "sslverify"): (Flag.TRUST, "turns TLS checks off", True),
     ("commit", "gpgsign"): (Flag.TRUST, "turns signing off", True),
     ("tag", "gpgsign"): (Flag.TRUST, "turns signing off", True),
@@ -598,6 +743,8 @@ _CONFIGURED: dict[tuple[str, str], tuple[Flag, str, bool]] = {
     ("url", "pushinsteadof"): (Flag.OUT, "rewrites remote addresses", False),
     ("remote", "url"): (Flag.OUT, "points a remote elsewhere", False),
     ("remote", "pushurl"): (Flag.OUT, "points a remote elsewhere", False),
+    ("http", "proxy"): (Flag.OUT, "goes through a proxy", False),
+    ("remote", "proxy"): (Flag.OUT, "goes through a proxy", False),
 }
 
 
@@ -621,11 +768,12 @@ def _configured(name: str, value: str | None, where: str) -> Flagged | None:
 # The reader of each operation that calls for one
 _GIT_OPS: dict[str, Callable[[list[str]], _Found]] = {
     "push": _push,
-    "fetch": _named_remote,
-    "pull": _named_remote,
-    "ls-remote": _named_remote,
+    "fetch": _fetch,
+    "pull": _pull,
+    "ls-remote": _ls_remote,
     "clone": _clone,
     "commit": _commit,
+    "merge": _merge,
     "reset": _reset,
     "clean": _clean,
     "checkout": _checkout,
@@ -643,6 +791,8 @@ _GIT_OPS: dict[str, Callable[[list[str]], _Found]] = {
     "update-ref": _update_ref,
     "worktree": _worktree,
     "remote": _remote,
+    "subtree": _subtree,
+    "lfs": _lfs,
     "send-email": _send_email,
     "daemon": _serves,
     "instaweb": _serves,
@@ -730,12 +880,12 @@ def _gh(args: list[str]) -> GitOp:
     words = list(read.positional)
     group = words[0] if words else ""
     action = words[1] if len(words) > 1 else ""
-    remote = read.values.get("-R") or read.values.get("--repo") or ""
+    remote = read.value("-R", "--repo")
     if not remote and group == "repo" and len(words) > 2:
         remote = words[2]
     flags: list[Flagged | None] = []
     if group == "api":
-        method = (read.values.get("-X") or read.values.get("--method") or "").upper()
+        method = read.value("-X", "--method").upper()
         fields = read.any("-f", "-F", "--field", "--raw-field", "--input")
         method = method or ("POST" if fields else "GET")
         if method != "GET":
