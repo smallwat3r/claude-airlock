@@ -384,6 +384,21 @@ def said_since(path: str, offset: int) -> tuple[list[str], int]:
     return [line.decode("utf-8", "replace") for line in lines], offset + taken
 
 
+def said_first(path: str) -> str | None:
+    """The first line of a file that is read with said_since, as that
+    gives it: what the file is told by from another of its name. The file
+    a watcher says aloud to is let go of once its session is over, and
+    the next session of the name is given one of that name, with a first
+    line of its own, see _start_watcher. None of a file that cannot be
+    read, or has no whole line within ALOUD_READ."""
+    try:
+        with open(path, "rb") as file:
+            line = file.readline(ALOUD_READ)
+    except OSError:
+        return None
+    return line[:-1].decode("utf-8", "replace") if line.endswith(b"\n") else None
+
+
 def watcher_started(record: Path) -> bool:
     """Whether a watcher got as far as to watch: it says so first."""
     try:

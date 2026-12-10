@@ -785,7 +785,8 @@ class NetworkFollower:
     and how they are doing: the capture of each, until a last look at the
     copy its launcher makes once it ended, what its watcher of the
     processes says or the record its launcher keeps of them from outside,
-    the egress proxy's log for those that are filtered, and what the
+    each looked at a last time once the session is over, the egress
+    proxy's log for those that are filtered, and what the
     launchers note of them. With container, only what the session in the
     container of that name does. Where a session starts in timeline, no
     call from before it runs in it. Without into_sidecars, not what is
@@ -827,6 +828,9 @@ class NetworkFollower:
         # The records the launchers write of the sessions they record from
         # outside, by their path and start time, see host_health.py
         self._records: dict[Started, RecordTail] = {}
+        # Of either, those whose session ended, until the last look at
+        # each, see _last_process_looks
+        self._over: list[ProcessTail] = []
         # The destinations the project was noted to reach before, for
         # those that are new to be said: as they were when the capture
         # of a session was last begun to be followed, a session notes
@@ -1046,12 +1050,18 @@ class NetworkFollower:
         self, watched: dict[Started, tuple[str, SaidSince]], found: Round
     ) -> None:
         """Start to follow how each of the sessions watched is doing, and
-        let go of those no longer watched: without a word on the
+        let go of those no longer watched, with what was said of each up
+        to its end (see _last_process_looks): without a word on the
         following of it, unless what said so is gone and the session is
         not, as far as docker says."""
+        several = self._several()
+        self._last_process_looks(several, found)
         gone = [self._health.pop(key) for key in set(self._health) - set(watched)]
         left = (self._running() if gone else None) or set()
         for health in gone:
+            events = health.last_look()
+            name_container(events, health.session, several)
+            found.events += [(None, event) for event in events]
             if health.session in left:
                 found.notes.append(
                     labelled(
@@ -1063,6 +1073,19 @@ class NetworkFollower:
         for key, (session, said) in watched.items():
             if key not in self._health:
                 self._health[key] = HealthTail(session, said)
+
+    def _last_process_looks(self, several: bool, found: Round) -> None:
+        """Let go of what is read of the processes of the sessions that
+        ended (see _health_sources), each with a last look for what was
+        said after it was last read: the record a launcher wrote from
+        outside as it is kept, all of it, and what a watcher said aloud
+        where its launcher has not let go of the file yet (see
+        ProcessTail.last_look)."""
+        for tail in self._over:
+            events = tail.last_look()
+            name_container(events, tail.session, several)
+            found.events += [(None, event) for event in events]
+        self._over.clear()
 
     def _last_looks(self, found: Round, now: float) -> None:
         """Let go of the captures whose session ended, each once the copy
@@ -1118,7 +1141,9 @@ class NetworkFollower:
         project: its watcher sidecar, or the record its launcher writes
         when there is no watcher (see host_health.py). Each key is the
         watcher's name or the record's path, with the start time. Each
-        value is the session's name and the function that reads it."""
+        value is the session's name and the function that reads it.
+        Those that are gone are kept aside for a last look, see
+        _last_process_looks."""
         sources: dict[Started, tuple[str, SaidSince]] = {}
         project_dir = self._host.project_dir
         listed = self._listed(lambda: Watcher.running(project_dir))
@@ -1133,7 +1158,7 @@ class NetworkFollower:
             }
         )
         for gone in set(self._watchers) - running:
-            del self._watchers[gone]
+            self._over.append(self._watchers.pop(gone))
         for key in running:
             if key not in self._watchers:
                 aloud = aloud_path(self._host, key[0])
@@ -1143,7 +1168,7 @@ class NetworkFollower:
         written = running_health(self._host)
         kept = {(record, started) for record, _, started in written}
         for gone in set(self._records) - kept:
-            del self._records[gone]
+            self._over.append(self._records.pop(gone))
         for record, session, started in written:
             read = self._records.setdefault(
                 (record, started), RecordTail(record, session)

@@ -44,7 +44,14 @@ from ..recording.net.pcap import Capture, Connection, Marks, take_frames
 from ..recording.net.pcap_file import PcapReader
 from ..recording.net.uploads import PAUSE, Upload
 from ..recording.proc.health import Ended, Sample
-from ..recording.proc.processes import SILENT_BEATS, ProcessRecord, Watcher, said_since
+from ..recording.proc.host_health import PART
+from ..recording.proc.processes import (
+    SILENT_BEATS,
+    ProcessRecord,
+    Watcher,
+    said_first,
+    said_since,
+)
 from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
 from .digest import destination_key
 from .records.links import Links
@@ -838,8 +845,10 @@ class ProcessTail:
     def __init__(self, session: str, path: str) -> None:
         self.session = session
         self.path = path
-        # Where it was read to
+        # Where it was read to, and the first line read of it, none before
+        # one was: what the file is told by at the last look
         self._offset = 0
+        self._first: str | None = None
         # What was said so far, as a record of the session's processes
         self.record = ProcessRecord()
         self._listeners = 0
@@ -852,6 +861,28 @@ class ProcessTail:
         started to wait for connections since and the files of secrets
         opened, as events."""
         self._take()
+        return self._newly_noted()
+
+    def last_look(self) -> list[Event]:
+        """What was said from the last time to the end, as poll gives
+        it, once the session is over: all of it, however much, nothing
+        more comes. What was said in its last moment came after the last
+        poll, and is what a session that does something and ends itself
+        did. Nothing where the file is not the one read so far, by its
+        first line: gone, or made anew for the next session of the name
+        (see said_first), whose own tail reads it from its start."""
+        if self._first is None or said_first(self.path) != self._first:
+            return []
+        read_to = -1
+        while self._offset > read_to:
+            read_to = self._offset
+            self._take()
+        return self._newly_noted()
+
+    def _newly_noted(self) -> list[Event]:
+        """The sockets that started to wait for connections and the files
+        of secrets opened since this was last asked, of what was taken
+        in, as events."""
         events = listener_events(self.record, self._listeners)
         events += opened_events(self.record, self._opened, own_too=False)
         self._listeners = len(self.record.listeners)
@@ -861,7 +892,10 @@ class ProcessTail:
     def _take(self) -> None:
         """Take in the lines said since the last time, none of them
         twice."""
-        lines, self._offset = said_since(self.path, self._offset)
+        lines, read_to = said_since(self.path, self._offset)
+        if lines and not self._offset:
+            self._first = lines[0]
+        self._offset = read_to
         for line in lines:
             self.record.take(line)
 
@@ -909,6 +943,13 @@ class RecordTail(ProcessTail):
     def __init__(self, path: str, session: str) -> None:
         super().__init__(session, path)
 
+    def last_look(self) -> list[Event]:
+        """Of the record as it is kept once its session is over: the
+        same file, under its name without what marks one that is still
+        written (see HealthRecord.keep), read on from where it was."""
+        self.path = self.path.removesuffix(PART)
+        return super().last_look()
+
     def health_since(self, since: float) -> list[Sample | Ended]:
         """As far as written, not only as far as polled: the file is the
         launcher's own, cheap to read, and what --trace follows asks for
@@ -946,6 +987,13 @@ class HealthTail:
             self._since = max(one.when for one in found)
             self._heard, self._said_silent = now, False
         return [one.event() for one in found]
+
+    def last_look(self) -> list[Event]:
+        """How the session was doing from the last reading given to its
+        end, whenever that was last asked for, once the session is over:
+        its last readings come with its end, a process of it ended for
+        want of memory among them."""
+        return [one.event() for one in self._said_since(self._since)]
 
     def newly_silent(self) -> float | None:
         """The seconds without a reading, once they are more than

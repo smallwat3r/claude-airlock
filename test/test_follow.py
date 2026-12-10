@@ -47,6 +47,8 @@ from claude_airlock.recording.net import pcap
 from claude_airlock.recording.net.model_api import ModelPlaces
 from claude_airlock.recording.net.pcap_file import PcapReader
 from claude_airlock.recording.proc import processes
+from claude_airlock.recording.proc.host_health import HealthRecord
+from claude_airlock.recording.procwatch import Note
 from claude_airlock.recording.started import Start, note_end, note_start
 from claude_airlock.recording.transcripts.copier import catch_up
 from claude_airlock.recording.transcripts.copies import copy_path
@@ -1303,6 +1305,105 @@ class FollowNetworkTest(LauncherTest):
         # Neither what it still says, nor what is not shown as it is said
         assert "which process makes a connection" not in shown
         assert "programs it starts" not in shown
+
+    @staticmethod
+    def looked(network: follow.NetworkFollower, looks: int = 1) -> list[str]:
+        """What so many looks of what follows the network give, one after
+        the other as the dashboard has it look, without reading into a
+        sidecar: the first line of each event."""
+        shown = []
+        for _ in range(looks):
+            found = follow.Round()
+            network.paced(found, False, False)
+            shown += [event.lines[0] for _, event in found.events]
+        return shown
+
+    def test_what_a_session_recorded_from_outside_did_last_is_shown_once_over(self):
+        record = HealthRecord.begin(self.host, "claude-proj", "runsc")
+        record.note(note=Note.MONITORED)
+        cat = {"pid": 7, "ppid": 1, "exe": "/usr/bin/cat", "argv": ["cat", "x"]}
+        record.note_at(None, False, cat)
+        login = {"opened": "/home/me/.config/gh/hosts.yml", "secret": "gh"}
+        record.note_at(None, True, {**login, "pids": [7]})
+        network = follow.Follower(self.host, True, into_sidecars=False).network
+        gh = "/home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [7] cat x"
+        assert self.looked(network) == [gh]
+        # Its last moment: a key is read, under a name written to draw on
+        # the terminal, it runs out of memory, and its record is kept
+        key = {"opened": "/home/me/.ssh/id_ed25519\n\x1b[2J", "secret": "ssh"}
+        record.note_at(None, True, {**key, "pids": [7]})
+        record.note(oom=1, gone=[[7, 2**33, "cat"]])
+        record.keep(self.host, time.time())
+        last = self.looked(network, follow.LOOK_EVERY)
+        assert last[0] == (
+            "/home/me/.ssh/id_ed25519\\n[2J, a file of SSH, OPENED  by: [7] cat x"
+        )
+        assert last[1:] == [
+            "OUT OF MEMORY, a process was ended for it  gone since: [7] cat 8g"
+        ]
+        # Once: its record is read no more
+        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
+        assert network._records == {}
+        assert network._over == []
+
+    def said_aloud(self, started: float, *lines: dict) -> tuple[Path, str]:
+        """The file the watcher of claude-proj started then says aloud to,
+        as its launcher began it, with what the watcher said since, and
+        what docker lists of that watcher."""
+        watcher = processes.Watcher.name_for("claude-proj")
+        about = {"project": str(self.project), "start": started, "pid": os.getpid()}
+        whose = {"t": started, "note": Note.WHOSE, "session": "claude-proj", **about}
+        aloud = Path(processes.aloud_path(self.host, watcher))
+        aloud.write_text("".join(json.dumps(line) + "\n" for line in (whose, *lines)))
+        return aloud, f"{watcher}\t{json.dumps(about)}"
+
+    def test_what_a_watcher_said_last_is_shown_once_its_session_is_over(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        cat = {"pid": 7, "ppid": 1, "exe": "/usr/bin/cat", "argv": ["cat", "x"]}
+        aloud, listed = self.said_aloud(self.now, {"t": self.now, **cat})
+        monkeypatch.setenv("FAKE_PS", listed)
+        network = follow.Follower(self.host, True, into_sidecars=False).network
+        # Up to the look that asks docker again which watchers run
+        assert self.looked(network, follow.LOOK_EVERY) == []
+        # Its last moment: a key is read, under a name written to draw on
+        # the terminal, and the session ends, its watcher with it
+        key = {"opened": "/home/me/.ssh/id_ed25519\n\x1b[2J", "secret": "ssh"}
+        with open(aloud, "a") as said:
+            said.write(json.dumps({"t": time.time(), **key, "pids": [7]}) + "\n")
+        monkeypatch.setenv("FAKE_PS", "")
+        assert self.looked(network) == [
+            "/home/me/.ssh/id_ed25519\\n[2J, a file of SSH, OPENED  by: [7] cat x"
+        ]
+        assert network._watchers == {}
+        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
+
+    def test_what_the_next_session_of_a_name_says_is_not_read_as_the_last_of_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        cat = {"pid": 7, "ppid": 1, "exe": "/usr/bin/cat", "argv": ["cat", "x"]}
+        aloud, listed = self.said_aloud(self.now, {"t": self.now, **cat})
+        monkeypatch.setenv("FAKE_PS", listed)
+        network = follow.Follower(self.host, True, into_sidecars=False).network
+        assert self.looked(network, follow.LOOK_EVERY) == []
+        # Over, and the next session of the project has its name by the
+        # next look at what docker lists: its watcher was given a file of
+        # the same name, which holds more than was read of the first
+        key = {"opened": "/home/me/.ssh/id_ed25519", "secret": "ssh", "pids": [9]}
+        later = [{"t": self.now + 5, **cat, "pid": 9, "argv": ["cat", "y" * 200]}]
+        later.append({"t": self.now + 6, **key})
+        aloud, listed = self.said_aloud(self.now + 5, *later)
+        monkeypatch.setenv("FAKE_PS", listed)
+        shown = self.looked(network, 2 * follow.LOOK_EVERY)
+        # Said once, by what follows the session it is of
+        assert len(shown) == 1
+        assert shown[0].startswith("/home/me/.ssh/id_ed25519, a file of SSH, OPENED")
+        (tail,) = network._watchers.values()
+        assert [process.pid for process in tail.record.processes] == [9]
+        # Nor is a file that is gone read: its launcher let go of it
+        aloud.unlink()
+        monkeypatch.setenv("FAKE_PS", "")
+        assert self.looked(network, 2 * follow.LOOK_EVERY) == []
 
     def test_a_destination_the_project_did_not_reach_before_is_said_to_be_new(self):
         captured = self.work / "capture.pcap"

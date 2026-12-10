@@ -1536,6 +1536,12 @@ it, so it can be started and stopped at any time.
   when it ended, with what the session did last, the `GAP` of its
   capture and a sidecar that ended early. A capture that could not be
   copied out is `LOST` as soon as its launcher notes it.
+- What was recorded of its processes in its last moment shows once it
+  is over: a file of secrets opened, a socket that started to wait, how
+  it was doing, a process ended for want of memory. Under gVisor all of
+  it, from the record its launcher keeps. Under Docker's own runtime
+  what its watcher said last, where the follow looks before the
+  launcher has collected the sidecar: `--trace` has all of it.
 - The captures and the proxy's log are read through docker, a command
   for each, as often as the transcripts (every second, in line mode half
   a second while a turn runs) while something comes of what is followed,
