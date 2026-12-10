@@ -262,24 +262,51 @@ function lineChart({ title, series, limit, limitLabel = "limit", format = fmt.co
 }
 
 // The largest of a list, a line each: its name, a bar of its share of the
-// largest, and its figure, as a terminal histogram draws them
-export function rankedBars(items, { format = fmt.count, label, most = 8, tone } = {}) {
-  const shown = items.slice(0, most);
-  const top = Math.max(1, ...shown.map((item) => item.value));
-  return h(
-    "ol",
-    { class: "ranked", "aria-label": label },
-    shown.map((item) =>
-      h(
-        "li",
-        { class: "ranked__item", title: item.title || item.name },
-        h("span", { class: "ranked__name" }, item.name),
-        h("span", { class: "ranked__track", "aria-hidden": "true" }, h("span", { class: ["ranked__fill", tone && `ranked__fill--${tone}`], style: { width: `${Math.max(2, (item.value / top) * 100).toFixed(1)}%` } })),
-        h("span", { class: "ranked__value" }, format(item.value)),
-      ),
-    ),
-    items.length > most ? h("li", { class: "ranked__more" }, `+${fmt.count(items.length - most)} more`) : null,
-  );
+// largest, and its figure, as a terminal histogram draws them. Past most,
+// the rest come on a click of the line that counts them, and go again on
+// another. open: whether they are shown, onOpen(open) told of a click,
+// for a list drawn again to keep them as they were. all: how many there
+// are, of a list given cut, those past it said at its end.
+export function rankedBars(items, { format = fmt.count, label, most = 8, tone, open = false, onOpen, all = items.length } = {}) {
+  // Of the whole list, for a bar not to change as the rest come
+  const top = Math.max(1, ...items.map((item) => item.value));
+  const line = (item) =>
+    h(
+      "li",
+      { class: "ranked__item", title: item.title || item.name },
+      h("span", { class: "ranked__name" }, item.name),
+      h("span", { class: "ranked__track", "aria-hidden": "true" }, h("span", { class: ["ranked__fill", tone && `ranked__fill--${tone}`], style: { width: `${Math.max(2, (item.value / top) * 100).toFixed(1)}%` } })),
+      h("span", { class: "ranked__value" }, format(item.value)),
+    );
+  const list = h("ol", { class: "ranked", "aria-label": label }, items.slice(0, most).map(line));
+  const unlisted = all - items.length;
+  const note = unlisted > 0 ? h("span", null, `${fmt.count(unlisted)} not listed`) : null;
+  if (items.length <= most) {
+    if (note) list.appendChild(h("li", { class: "ranked__more" }, note));
+    return list;
+  }
+  const toggle = h("button", { class: "btn btn--sm", type: "button" });
+  const end = h("li", { class: "ranked__more" }, toggle, note);
+  // Made on the first click alone, and kept
+  let rest = null;
+  const show = (on) => {
+    if (on) {
+      rest ??= items.slice(most).map(line);
+      end.before(...rest);
+    } else if (rest) rest.forEach((one) => one.remove());
+    toggle.setAttribute("aria-expanded", String(on));
+    toggle.textContent = on ? "fewer" : `+${fmt.count(items.length - most)} more`;
+  };
+  toggle.addEventListener("click", () => {
+    const on = toggle.getAttribute("aria-expanded") !== "true";
+    show(on);
+    // Folded, the button comes up the page: kept in view
+    if (!on) toggle.scrollIntoView({ block: "nearest" });
+    if (onOpen) onOpen(on);
+  });
+  list.appendChild(end);
+  show(open);
+  return list;
 }
 
 // Memory is read in the binary units its limits are set in

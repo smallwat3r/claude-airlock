@@ -5,11 +5,13 @@ leaves it."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import stat
 import threading
 import uuid
+from collections import Counter
 from http.cookies import SimpleCookie
 from pathlib import Path
 
@@ -21,14 +23,19 @@ from claude_airlock.dashboard import access, api, conversations, live, queries
 from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.catalogue import Project, Run, Status
 from claude_airlock.dashboard.reach import Captures, Reach, summed
-from claude_airlock.dashboard.traces import Destination, Tally
+from claude_airlock.dashboard.traces import (
+    MOST_LISTED,
+    Destination,
+    Tally,
+    figures_said,
+)
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts.copies import copy_path
-from claude_airlock.report.transcripts.summary import Figures
+from claude_airlock.report.transcripts.summary import Figures, Written, session_figures
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.settings import Host, Settings
 
@@ -295,6 +302,40 @@ class TallyTest:
         tally.add(connection("peer", 8080, outcome=Went.REFUSED, inbound=True))
         (listed,) = tally.said()["network"]["listed"]
         assert (listed["refused"], listed["inbound"]) == (0, 1)
+
+
+class CountedTest:
+    """A list of what a trace comes to gives MOST_LISTED of it, the
+    largest first, and says how many there are and what they come to."""
+
+    def test_the_programs_past_the_most_listed(self):
+        tally = Tally()
+        for at in range(MOST_LISTED + 3):
+            ran = Event(1.0, Who.SANDBOX, Kind.EXEC, [f"p{at}"], {"exe": f"/bin/p{at}"})
+            tally.add(ran)
+            tally.add(ran)
+        said = tally.said()
+        assert len(said["programs"]) == MOST_LISTED
+        assert said["counted"] == {
+            "programs": {"all": MOST_LISTED + 3, "count": 2 * (MOST_LISTED + 3)},
+            "secrets": {"all": 0, "count": 0},
+            "listening": {"all": 0, "count": 0},
+        }
+
+    def test_the_files_written_past_the_most_listed(self):
+        paths = [f"/elsewhere/f{at}" for at in range(MOST_LISTED + 2)]
+        figures = dataclasses.replace(
+            session_figures([], "/project"),
+            written=Written(Counter(paths), set(paths[1:])),
+            pages=Counter({"a.test": 3, "b.test": 1}),
+        )
+        said = figures_said(figures)
+        assert len(said["written"]) == len(said["written_outside"]) == MOST_LISTED
+        assert said["counted"] == {
+            "written": {"all": MOST_LISTED + 2, "count": MOST_LISTED + 2},
+            "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
+            "pages": {"all": 2, "count": 4},
+        }
 
 
 class ApiTest(LauncherTest):

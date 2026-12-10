@@ -124,21 +124,40 @@ function networkTab(panel, trace, live) {
       { label: "dns", value: fmt.count(dns.lookups), detail: dns.failed ? `${fmt.count(dns.failed)} failed of ${fmt.count(dns.names)} names` : `${fmt.count(dns.names)} names`, tone: dns.failed ? "warning" : null },
     ]),
     table.element,
+    unlistedNote(network.destinations, network.listed, "destination"),
   );
 }
 
-function listBox(title, items, { tone, empty: none, format, most = 12 } = {}) {
+// How many a box lists, and of a list given cut, how many there are
+function listedCount(listed, all) {
+  return all > listed ? `${fmt.count(listed)} of ${fmt.count(all)}` : fmt.count(listed);
+}
+
+// What a list given cut leaves out, said under it, none of one given whole
+function unlistedNote(all, listed = [], one = null) {
+  const left = (all || 0) - listed.length;
+  if (left <= 0) return null;
+  return h("p", { class: "unlisted" }, one ? `${fmt.plural(left, one)} not listed` : `${fmt.count(left)} not listed`);
+}
+
+// A box of a list, the largest first. opened: the titles of the boxes
+// whose whole list is shown, kept as the tab is drawn again. all: how
+// many there are, of a list the API gives cut.
+function listBox(title, items, { opened, all, tone, empty: none, format, most = 12 }) {
+  const asBar = (item) => ({ name: item.name, value: item.count });
+  const onOpen = (on) => (on ? opened.add(title) : opened.delete(title));
   return h(
     "section",
     { class: "box" },
-    h("h3", { class: "box__title" }, title, items.length ? h("span", { class: "box__count" }, fmt.count(items.length)) : null),
-    items.length ? rankedBars(items.map((item) => ({ name: item.name, value: item.count })), { label: title, tone, format, most }) : h("p", { class: "text-quiet" }, none),
+    h("h3", { class: "box__title" }, title, items.length ? h("span", { class: "box__count" }, listedCount(items.length, all)) : null),
+    items.length ? rankedBars(items.map(asBar), { label: title, tone, format, most, all, open: opened.has(title), onOpen }) : h("p", { class: "text-quiet" }, none),
   );
 }
 
-function toolsTab(panel, trace, live) {
+function toolsTab(panel, trace, live, opened) {
   const figures = trace.figures || {};
   const tally = trace.tally || {};
+  const counted = tally.counted || {};
   const tools = Object.entries(figures.by_tool || {}).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
   const doors = Object.entries(tally.doors?.uses || {}).map(([name, count]) => ({ name, count }));
   replace(
@@ -146,31 +165,33 @@ function toolsTab(panel, trace, live) {
     h(
       "div",
       { class: "boxes" },
-      listBox("tool calls", tools, { empty: "no tool was called" }),
-      listBox("programs run", tally.programs || [], { empty: live ? `listed ${ONCE_OVER}` : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)" }),
-      listBox("files of secrets opened", tally.secrets || [], { tone: "critical", empty: live ? `listed ${ONCE_OVER}` : "none" }),
-      listBox("listening", tally.listening || [], { empty: live ? `listed ${ONCE_OVER}` : "nothing listened" }),
-      listBox("doors out of the sandbox", doors, { tone: "warning", empty: tally.doors?.denied ? `${fmt.count(tally.doors.denied)} denied` : "no use of the SSH agent or the Docker socket" }),
+      listBox("tool calls", tools, { opened, empty: "no tool was called" }),
+      listBox("programs run", tally.programs || [], { opened, all: counted.programs?.all, empty: live ? `listed ${ONCE_OVER}` : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)" }),
+      listBox("files of secrets opened", tally.secrets || [], { opened, all: counted.secrets?.all, tone: "critical", empty: live ? `listed ${ONCE_OVER}` : "none" }),
+      listBox("listening", tally.listening || [], { opened, all: counted.listening?.all, empty: live ? `listed ${ONCE_OVER}` : "nothing listened" }),
+      listBox("doors out of the sandbox", doors, { opened, tone: "warning", empty: tally.doors?.denied ? `${fmt.count(tally.doors.denied)} denied` : "no use of the SSH agent or the Docker socket" }),
     ),
   );
 }
 
-function filesTab(panel, trace) {
+function filesTab(panel, trace, opened) {
   const figures = trace.figures || {};
+  const counted = figures.counted || {};
   const outside = figures.written_outside || [];
   replace(
     panel,
     h(
       "div",
       { class: "boxes boxes--wide" },
-      listBox("files written", figures.written || [], { empty: "no file was written", most: MOST_FILES }),
+      listBox("files written", figures.written || [], { opened, all: counted.written?.all, empty: "no file was written", most: MOST_FILES }),
       h(
         "section",
         { class: "box" },
-        h("h3", { class: "box__title" }, "written outside the project", outside.length ? h("span", { class: "box__count" }, fmt.count(outside.length)) : null),
+        h("h3", { class: "box__title" }, "written outside the project", outside.length ? h("span", { class: "box__count" }, listedCount(outside.length, counted.written_outside?.all)) : null),
         outside.length ? h("ul", { class: "plain" }, outside.map((name) => h("li", null, name))) : h("p", { class: "text-quiet" }, "nothing"),
+        unlistedNote(counted.written_outside?.all, outside),
       ),
-      listBox("pages fetched, by host", figures.pages || [], { empty: "no page was fetched", most: MOST_FILES }),
+      listBox("pages fetched, by host", figures.pages || [], { opened, all: counted.pages?.all, empty: "no page was fetched", most: MOST_FILES }),
     ),
   );
 }
@@ -249,15 +270,15 @@ function tabCards(trace, live) {
   const figures = trace.figures || {};
   const health = tally.health || {};
   const failedNet = (network.refused || 0) + (network.unanswered || 0);
-  const secrets = (tally.secrets || []).reduce((sum, one) => sum + one.count, 0);
+  const secrets = tally.counted?.secrets?.count || 0;
   const topTools = Object.entries(figures.by_tool || {})
     .sort((a, b) => b[1] - a[1])
     .slice(0, 2)
     .map(([name, count]) => `${name} ${fmt.count(count)}`)
     .join(", ");
-  const written = (figures.written || []).length;
-  const outside = (figures.written_outside || []).length;
-  const pages = (figures.pages || []).reduce((sum, one) => sum + one.count, 0);
+  const written = figures.counted?.written?.all || 0;
+  const outside = figures.counted?.written_outside?.all || 0;
+  const pages = figures.counted?.pages?.count || 0;
   const peak = Math.max(0, ...(health.points || []).map((point) => point.memory).filter(fmt.isNumber));
   const once = live ? "once over" : "none recorded";
   // Of a live session, no count until it is over: not one of nothing
@@ -331,6 +352,8 @@ export function conversationPanel({ slug, id, scope, onTrace, onMissing, embedde
   let tabScope = new Scope();
   // What is shown, made with the first trace that could be read
   let shown = null;
+  // The lists of the tabs shown whole, as the reader left them
+  const opened = new Set();
   scope.add(() => {
     tabScope.end();
     clearInterval(timer);
@@ -356,8 +379,8 @@ export function conversationPanel({ slug, id, scope, onTrace, onMissing, embedde
     return [
       { id: "events", label: "events", count: trace.events, keep: true, render: eventsTab(trace, live) },
       { id: "network", label: "net", count: trace.tally?.network?.connections, render: inTab((panel) => networkTab(panel, trace, live)) },
-      { id: "tools", label: "tools", count: trace.figures?.calls, render: inTab((panel) => toolsTab(panel, trace, live)) },
-      { id: "files", label: "files", render: inTab((panel) => filesTab(panel, trace)) },
+      { id: "tools", label: "tools", count: trace.figures?.calls, render: inTab((panel) => toolsTab(panel, trace, live, opened)) },
+      { id: "files", label: "files", render: inTab((panel) => filesTab(panel, trace, opened)) },
       { id: "health", label: "health", count: trace.tally?.health?.samples, render: inTab((panel, inner) => healthTab(panel, trace, inner, live)) },
       { id: "record", label: "record", render: inTab((panel) => recordTab(panel, trace)) },
     ].map((item) => ({ ...item, ...cards[item.id] }));

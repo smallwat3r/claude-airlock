@@ -45,7 +45,8 @@ LINE_KEPT = 4096
 LINES_LISTED = 14
 LINE_LISTED = 1200
 # How many of each list of what a trace comes to are given, the largest
-# first, and the most points of a series of health
+# first (with how many there are in all, see _counted), and the most
+# points of a series of health
 MOST_LISTED = 200
 MOST_POINTS = 720
 # What an event of the network that is no connection holds: one of what
@@ -292,6 +293,12 @@ def _largest(counts: Counter[str], most: int = MOST_LISTED) -> list[dict]:
     return [{"name": name, "count": count} for name, count in counts.most_common(most)]
 
 
+def _counted(counts: Counter[str]) -> dict:
+    """How many names a list has in all and what their counts come to,
+    for a page to say what its MOST_LISTED leave out."""
+    return {"all": len(counts), "count": sum(counts.values())}
+
+
 @dataclass
 class Tally:
     """What the events of a trace come to, made as they are gone through
@@ -395,6 +402,11 @@ class Tally:
             "programs": _largest(self.programs),
             "secrets": _largest(self.secrets),
             "listening": _largest(self.listening),
+            "counted": {
+                "programs": _counted(self.programs),
+                "secrets": _counted(self.secrets),
+                "listening": _counted(self.listening),
+            },
             "doors": {"uses": dict(self.doors), "denied": self.doors_denied},
             "health": {
                 "points": thinned(self.health),
@@ -427,6 +439,11 @@ def figures_said(figures: Figures) -> dict:
         "written": _largest(written.counts),
         "written_outside": sorted(written.outside)[:MOST_LISTED],
         "pages": _largest(figures.pages),
+        "counted": {
+            "written": _counted(written.counts),
+            "written_outside": _counted(Counter(written.outside)),
+            "pages": _counted(figures.pages),
+        },
     }
 
 

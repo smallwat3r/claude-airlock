@@ -264,3 +264,8 @@ query takes a list, `status=running,ended`, and its opposite is
 `not_KEY`: `not_status=ended`. A parameter a route does not take, a
 `sort` its list has not or a value past its bounds is refused with a
 400, a name a key does not know (`status=nothing`) takes nothing.
+
+A conversation's trace gives the 200 largest of each list of what it
+comes to, such as the programs it ran or the files it wrote, and under
+`counted` how many there are (`all`) and what their counts come to
+(`count`).
