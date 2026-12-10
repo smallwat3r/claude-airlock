@@ -7,16 +7,15 @@ import { h, replace } from "../dom.js";
 import * as fmt from "../format.js";
 import { keepQuery, link } from "../router.js";
 import { store } from "../store.js";
-import { pageHeader } from "../components/ui.js";
+import { cursor, pageHeader } from "../components/ui.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { filterInput, presets } from "../components/search.js";
 import { RUN_COLUMNS, RUN_KEYS, runAsk, runRowClass, titled } from "./parts.js";
 
 const PAGE = 100;
 const TYPING_MS = 220;
-// How often the list is asked for again while what the sessions reached
-// is still being read, and how many times
-const PENDING_EVERY = 2500;
+// How many times a query is read again while what the sessions reached
+// is still being read
 const PENDING_TRIES = 40;
 
 const PRESETS = [
@@ -39,8 +38,6 @@ function reachNote(answer) {
 export function runs(main, params, scope) {
   titled("sessions");
   let text = params.q || "";
-  let tries = 0;
-  let timer = 0;
   const counts = h("span", { class: "log-status", role: "status" });
   const note = h("p", { class: "list-note", role: "status" });
 
@@ -58,21 +55,15 @@ export function runs(main, params, scope) {
     rowHref: (run) => link.run(run.id),
     rowClass: runRowClass,
     empty: () => (text.trim() ? "no session matches" : "no session recorded yet"),
-    onAnswer: (answer, shown) => {
-      replace(counts, shownOf(shown, answer.total, answer.all, "session"));
-      replace(note, reachNote(answer));
-      clearTimeout(timer);
-      if (answer.pending && tries < PENDING_TRIES) {
-        tries += 1;
-        timer = setTimeout(list.reload, PENDING_EVERY);
-      }
+    pending: { count: (answer) => answer.pending, tries: PENDING_TRIES, label: "reading where the sessions reached" },
+    onAnswer: (answer, shown, reading) => {
+      replace(counts, reading && !answer.total ? null : shownOf(shown, answer.total, answer.all, "session"));
+      replace(note, reachNote(answer), reading ? cursor() : null);
     },
   });
-  scope.add(() => clearTimeout(timer));
 
   const changed = (value) => {
     text = value;
-    tries = 0;
     bar.sync();
     keepQuery(value);
     list.refresh();

@@ -17,18 +17,26 @@ const LOG_SHOWN = 120;
 const RECENT_SHOWN = 15;
 const LOG_KEYS = ["project", "who", "what", "is"];
 
+const DAY_FIGURES = ["running", "sessions 24h", "prompts 24h", "calls 24h", "cost 24h", "flagged live"];
+const DAY_LABEL = "The last day";
+
+// What the last day came to, each figure being read until the first
+// payload. Those of conversations are being read while what is read of
+// them so far comes to nothing, rather than 0.
 function dayStats(totals, runs) {
+  if (!totals) return stats(DAY_FIGURES.map((label) => ({ label, reading: true })), { label: DAY_LABEL });
   const projects = new Set(runs.filter((run) => run.status === "running").map((run) => run.project.slug)).size;
+  const unread = totals.partial > 0 && !totals.prompts_day && !totals.calls_day && !totals.cost_day;
   return stats(
     [
       { label: "running", value: fmt.count(totals.running), detail: totals.running ? `in ${fmt.plural(projects, "project")}` : null, tone: totals.running ? "good" : null },
       { label: "sessions 24h", value: fmt.count(totals.runs_day), detail: `${fmt.count(totals.active_projects)}/${fmt.count(totals.projects)} projects` },
-      { label: "prompts 24h", value: fmt.count(totals.prompts_day) },
-      { label: "calls 24h", value: fmt.count(totals.calls_day), detail: totals.failed_day ? `${fmt.count(totals.failed_day)} failed` : null, tone: totals.failed_day ? "warning" : null },
-      { label: "cost 24h", value: fmt.cost(totals.cost_day), detail: totals.partial ? `${fmt.count(totals.partial)} still read` : null },
+      { label: "prompts 24h", value: fmt.count(totals.prompts_day), reading: unread },
+      { label: "calls 24h", value: fmt.count(totals.calls_day), detail: totals.failed_day ? `${fmt.count(totals.failed_day)} failed` : null, tone: totals.failed_day ? "warning" : null, reading: unread },
+      { label: "cost 24h", value: fmt.cost(totals.cost_day), detail: totals.partial ? `${fmt.count(totals.partial)} still read` : null, reading: unread },
       { label: "flagged live", value: fmt.count(totals.alerts_live), tone: totals.alerts_live ? "serious" : null },
     ],
-    { label: "The last day" },
+    { label: DAY_LABEL },
   );
 }
 
@@ -250,7 +258,7 @@ function recentTable(runs) {
 
 export function overview(main, params, scope) {
   titled("overview");
-  const day = h("div", { class: "stats-slot" }, stats([{ label: "running", value: fmt.NONE }]));
+  const day = h("div", { class: "stats-slot" }, dayStats(null));
   const running = runningTable();
   const runningCount = h("span");
   const runningBody = h("div", null, running.element);

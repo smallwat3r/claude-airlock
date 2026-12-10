@@ -9,7 +9,7 @@ import { get } from "../api.js";
 import { h, replace } from "../dom.js";
 import * as fmt from "../format.js";
 import { keepQuery, link } from "../router.js";
-import { loading, pageHeader, stats, tag } from "../components/ui.js";
+import { cursor, loading, pageHeader, stats, tag } from "../components/ui.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { filterInput, parseQuery, presets } from "../components/search.js";
 import { projectHeader } from "./projects.js";
@@ -19,7 +19,8 @@ import { store } from "../store.js";
 
 const PAGE = 100;
 const TYPING_MS = 220;
-const PENDING_EVERY = 2500;
+// How many times a query is read again while some captures are still
+// being read
 const PENDING_TRIES = 60;
 const KEYS = ["project", "port", "proto", "is"];
 
@@ -102,7 +103,13 @@ function sessionsSaid(sessions) {
   return parts.join(", ");
 }
 
-function figures(answer) {
+const FIGURES = ["places", "connections", "failed", "denied", "sent"];
+const FIGURES_LABEL = "Where the sessions reached";
+
+// What the places come to. Before the first answer, and while what is
+// read so far holds no place, each is being read rather than 0.
+function figures(answer, reading) {
+  if (!answer || (reading && !answer.total)) return stats(FIGURES.map((label) => ({ label, reading: true })), { label: FIGURES_LABEL });
   const totals = answer.totals;
   const failedCount = totals.refused + totals.unanswered;
   return stats(
@@ -113,16 +120,14 @@ function figures(answer) {
       { label: "denied", value: fmt.count(totals.denied), tone: totals.denied ? "critical" : null },
       { label: "sent", value: fmt.bytes(totals.bytes_out), detail: `${fmt.bytes(totals.bytes_in)} recv` },
     ],
-    { label: "Where the sessions reached" },
+    { label: FIGURES_LABEL },
   );
 }
 
 function drawn(main, params, scope, head) {
   const slug = params.project || "";
   let text = params.q || "";
-  let tries = 0;
-  let timer = 0;
-  const figuresSlot = h("div", { class: "stats-slot" });
+  const figuresSlot = h("div", { class: "stats-slot" }, figures(null));
   const counts = h("span", { class: "log-status", role: "status" });
   const note = h("p", { class: "list-note", role: "status" });
 
@@ -139,20 +144,15 @@ function drawn(main, params, scope, head) {
     rowClass: (one) => (one.denied || one.refused || one.unanswered) && "row--critical",
     columns: placeColumns(slug),
     empty: () => (text.trim() ? "no place matches" : "no place reached yet"),
-    onAnswer: (answer, shown) => {
-      replace(figuresSlot, figures(answer));
-      replace(counts, shownOf(shown, answer.total, answer.all, "place"));
-      replace(note, sessionsSaid(answer.sessions));
-      clearTimeout(timer);
-      if (answer.sessions.pending && tries < PENDING_TRIES) {
-        tries += 1;
-        timer = setTimeout(list.reload, PENDING_EVERY);
-      }
+    pending: { count: (answer) => answer.sessions.pending, tries: PENDING_TRIES, label: "reading the captures" },
+    onAnswer: (answer, shown, reading) => {
+      replace(figuresSlot, figures(answer, reading));
+      replace(counts, reading && !answer.total ? null : shownOf(shown, answer.total, answer.all, "place"));
+      replace(note, sessionsSaid(answer.sessions), reading ? cursor() : null);
     },
   });
   const changed = (value) => {
     text = value;
-    tries = 0;
     bar.sync();
     keepQuery(value);
     list.refresh();
@@ -165,10 +165,7 @@ function drawn(main, params, scope, head) {
     onChange: changed,
   });
   const bar = presets({ items: PRESETS, input: filter.input, known: KEYS, label: "Show places", onChange: changed });
-  scope.add(() => {
-    filter.stop();
-    clearTimeout(timer);
-  });
+  scope.add(() => filter.stop());
   replace(main, ...head, figuresSlot, h("div", { class: "toolbar" }, bar.element, filter.element, h("div", { class: "toolbar__end" }, counts)), note, list.element);
 }
 

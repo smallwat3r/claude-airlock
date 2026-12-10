@@ -50,17 +50,21 @@ export function panel({ title, count, actions, id, className, flush = false, lab
   );
 }
 
-// Figures in a row, each a label over its value and what it is out of
+// Figures in a row, each a label over its value and what it is out of.
+// reading: a figure the server is still making, the cursor in place of a
+// value that would say nothing yet, such as a 0 that is only nothing read
 export function stats(items, { label } = {}) {
   return h(
     "dl",
     { class: "stats", "aria-label": label },
-    items.filter(Boolean).map(({ label: name, value, detail, tone }) =>
+    items.filter(Boolean).map(({ label: name, value, detail, tone, reading = false }) =>
       h(
         "div",
-        { class: ["stat", tone && `stat--${tone}`] },
+        { class: ["stat", tone && !reading && `stat--${tone}`] },
         h("dt", { class: "stat__label" }, name),
-        h("dd", { class: "stat__value", title: detail ? `${value} ${detail}` : null }, value, detail ? h("span", { class: "stat__detail" }, detail) : null),
+        reading
+          ? h("dd", { class: "stat__value", "aria-busy": "true" }, h("span", { class: "visually-hidden" }, "reading"), cursor())
+          : h("dd", { class: "stat__value", title: detail ? `${value} ${detail}` : null }, value, detail ? h("span", { class: "stat__detail" }, detail) : null),
       ),
     ),
   );
@@ -152,8 +156,14 @@ export function errorState(problem, retry) {
   );
 }
 
+// A terminal's cursor, waiting for what comes next: what is still being
+// read
+export function cursor() {
+  return h("span", { class: "loading__cursor", "aria-hidden": "true" });
+}
+
 export function loading(label = "loading") {
-  return h("p", { class: "loading", role: "status", "aria-live": "polite" }, label, h("span", { class: "loading__cursor", "aria-hidden": "true" }));
+  return h("p", { class: "loading", role: "status", "aria-live": "polite" }, label, cursor());
 }
 
 // A list of facts, a term and its value each

@@ -10,7 +10,7 @@ import { get } from "../api.js";
 import { h, replace, uid } from "../dom.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
-import { dialog, keys, status } from "./ui.js";
+import { cursor, dialog, keys, status } from "./ui.js";
 
 const WORD = /(-?)(?:([a-z]+):)?(?:"([^"]*)"|(\S+))/g;
 
@@ -329,7 +329,7 @@ export function openPalette({ commands = [], onClose } = {}) {
     onClose,
   });
   draw();
-  replace(foot, "reading the index", h("span", { class: "loading__cursor", "aria-hidden": "true" }));
+  replace(foot, "reading the index", cursor());
   searchIndex()
     .then((index) => {
       items = [...index.items, ...commandItems];

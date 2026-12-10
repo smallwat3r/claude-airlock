@@ -191,11 +191,14 @@ export function project(main, params, scope) {
     clearTimeout(timer);
   });
 
-  const draw = (said) => {
+  // reading: whether figures are still being read, and asked for again
+  const draw = (said, reading) => {
     const one = said.project;
     titled(one.name);
     const totals = said.totals;
     const partly = said.pending ? `${fmt.count(said.pending)} still read` : null;
+    // Totals of no conversation read yet say nothing, not 0
+    const unread = reading && said.pending === said.conversations;
     replace(
       figures,
       stats(
@@ -203,8 +206,8 @@ export function project(main, params, scope) {
           { label: "running", value: fmt.count(one.running), tone: one.running ? "good" : null },
           { label: "sessions", value: fmt.count(one.runs), detail: one.cut_short ? `${fmt.count(one.cut_short)} cut short` : null, tone: one.cut_short ? "serious" : null },
           { label: "conversations", value: fmt.count(said.conversations) },
-          { label: "calls", value: fmt.count(totals.calls), detail: totals.failed ? `${fmt.count(totals.failed)} failed` : partly, tone: totals.failed ? "warning" : null },
-          { label: "cost", value: fmt.cost(totals.cost), detail: partly },
+          { label: "calls", value: fmt.count(totals.calls), detail: totals.failed ? `${fmt.count(totals.failed)} failed` : partly, tone: totals.failed ? "warning" : null, reading: unread },
+          { label: "cost", value: fmt.cost(totals.cost), detail: partly, reading: unread },
         ],
         { label: "This project" },
       ),
@@ -224,10 +227,11 @@ export function project(main, params, scope) {
   const load = () =>
     get(`/projects/${encodeURIComponent(slug)}`, { signal: scope.signal })
       .then((said) => {
-        draw(said);
         // Figures are read in the background: ask again while some are
         // not, a few times
-        if (said.pending && tries < PENDING_TRIES) {
+        const reading = said.pending > 0 && tries < PENDING_TRIES;
+        draw(said, reading);
+        if (reading) {
           tries += 1;
           timer = setTimeout(() => {
             load();

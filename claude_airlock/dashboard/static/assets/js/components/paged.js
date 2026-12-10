@@ -11,6 +11,9 @@ import { dataTable, errorState, loading } from "./ui.js";
 
 // The most rows the API gives at once, see MOST_PAGE of api.py
 const MOST_PAGE = 500;
+// How often a list is read again while the server still reads what its
+// rows are made of
+const PENDING_EVERY = 2500;
 
 // How many rows of how many a list shows, all of them as one count, and
 // of how many there are when a query left some out: "100/873 sessions,
@@ -23,15 +26,19 @@ export function shownOf(shown, total, all, one = "", many = one ? `${one}s` : ""
 
 // path: the route of the list. ask(): what the page asks of it now, its
 // query as the API takes it. rowsOf(answer): the rows of an answer.
-// onAnswer(answer, shown): told of each answer, with how many rows are
-// shown. endless: more rows as the end of the list comes into view. The
-// rest is the table's, see dataTable.
+// onAnswer(answer, shown, reading): told of each answer, with how many
+// rows are shown and whether it is still being read. endless: more rows
+// as the end of the list comes into view. pending: of a list the server
+// fills in as it reads in the background, count(answer) how many of what
+// it is made of are not read yet, label what an empty list says then,
+// and tries how many times a query is read again for them. The rest is
+// the table's, see dataTable.
 //
 // One request at a time is the list's: a newer one aborts the one before
 // and an answer that comes late is dropped, so rows of an earlier query,
 // sort or page never land on those of the latest. More rows are not asked
 // for while the list is read anew.
-export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, endless = false, ...table }) {
+export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, endless = false, pending = null, ...table }) {
   let rows = [];
   let next = 0;
   let total = 0;
@@ -41,6 +48,11 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
   let generation = 0;
   let busy = false;
   let drawn = false;
+  // Whether the latest answer is still being read, and how many times the
+  // query was read again for it
+  let reading = false;
+  let tries = 0;
+  let timer = 0;
   const keyOf = table.rowKey || ((row) => row.id);
 
   const body = h("div", null, loading("reading"));
@@ -71,6 +83,7 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
     rows = fresh ? unique(got) : rows.concat(unique(got, new Set(rows.map((row) => String(keyOf(row))))));
     next = offset + got.length;
     total = answer.total;
+    reading = Boolean(pending) && pending.count(answer) > 0 && tries < pending.tries;
     grid.update(rows);
     if (!drawn) {
       drawn = true;
@@ -78,7 +91,12 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
     }
     moreButton.hidden = next >= total;
     replace(problem);
-    if (onAnswer) onAnswer(answer, rows.length);
+    if (onAnswer) onAnswer(answer, rows.length, reading);
+    clearTimeout(timer);
+    if (reading) {
+      tries += 1;
+      timer = setTimeout(reload, PENDING_EVERY);
+    }
     // The end still in view after the rows came, as when a reload took
     // the place of a scroll, asks for more again
     if (endless) requestAnimationFrame(() => !busy && next < total && nearEnd() && more());
@@ -105,12 +123,16 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
     }
   };
 
-  // A new query: its first page
-  const refresh = () =>
-    run(async (signal, latest) => {
+  // A new query: its first page, read again for what is still being read
+  // as many times as the first query was
+  const refresh = () => {
+    tries = 0;
+    clearTimeout(timer);
+    return run(async (signal, latest) => {
       const answer = await fetchPage(0, page, signal);
       if (latest()) shown(answer, rowsOf(answer), 0, true);
     });
+  };
 
   // The page after those shown, unless the list is being read
   const more = () => {
@@ -141,6 +163,7 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
 
   const grid = dataTable({
     ...table,
+    empty: () => (reading ? loading(pending.label) : typeof table.empty === "function" ? table.empty() : table.empty),
     rows: [],
     onSort: (key, down) => {
       sort = key;
@@ -156,6 +179,7 @@ export function pagedTable({ path, ask, rowsOf, onAnswer, scope, page = 100, end
   }
   scope.add(() => {
     generation += 1;
+    clearTimeout(timer);
     if (controller) controller.abort();
   });
   refresh();
