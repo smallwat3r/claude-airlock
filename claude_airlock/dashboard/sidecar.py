@@ -27,7 +27,9 @@ for the dashboard the sessions hold up.
 
 It reads the launcher's state directory, Claude Code's transcripts and
 the launcher's config, read-only, each at the path the host has it at:
-what the records say of a path is then where it is. Not what the state
+what the records say of a path is then where it is. And the egress
+proxy's log, read-only, in the proxy's group, which the log is readable
+to: what the filtered sessions ask of the proxy shows as they run. Not what the state
 directory holds that the dashboard has no need of, and a session's
 secrets would be reached through: the sockets of the SSH agent and of
 tmux (a read-only mount keeps none from being connected to), the login
@@ -77,6 +79,12 @@ from ..notice import said, warn
 from ..projects import projects_dir
 from ..sandbox.ending import END_SIGNALS
 from ..sandbox.image import id_of
+from ..sandbox.net.egress_proxy import (
+    EGRESS_ACCESS_LOG,
+    EGRESS_LOG_DIR,
+    EGRESS_LOG_VOLUME,
+    SQUID_GROUP,
+)
 from ..sandbox.net.networks import NETWORK_SUFFIX, internal_reach, network_containers
 from ..sandbox.net.shared_proxy import PROXY_LOG, SIDECAR_CONFIG_LABEL, SharedProxy
 from ..sandbox.net.socket_proxy import (
@@ -259,15 +267,29 @@ def _read(host: Host) -> list[str]:
     return [place for place in places if os.path.isdir(place)]
 
 
-def _options(host: Host, proxied: bool) -> tuple[str, ...]:
+def _proxy_log(logged: bool) -> tuple[str, ...]:
+    """What has the dashboard read the egress proxy's log, when its volume
+    is there: the volume read-only, and the proxy's group, which the log
+    is readable to and no more. Nothing of the dashboard's image is copied
+    into it. Not when it is not, docker would make the volume, which the
+    proxy would then be started with as the dashboard left it."""
+    if not logged:
+        return ()
+    volume = f"type=volume,src={EGRESS_LOG_VOLUME},dst={EGRESS_LOG_DIR}"
+    return (f"--mount={volume},readonly,volume-nocopy", f"--group-add={SQUID_GROUP}")
+
+
+def _options(host: Host, proxied: bool, logged: bool) -> tuple[str, ...]:
     """What the dashboard is started with but for its port: who it runs
-    as, what it reads and what covers what it is not given, where the
-    places of the host are said to be, and its proxy, when it has one."""
+    as, what it reads and what covers what it is not given, the egress
+    proxy's log when it is there, where the places of the host are said
+    to be, and its proxy, when it has one."""
     empty = private_dir(_place(host, EMPTY))
     return (
         f"--user={os.getuid()}:{os.getgid()}",
         *(mount_arg(place, place, "ro,z") for place in _read(host)),
         *(mount_arg(empty, place, "ro,z") for place in _covered(host)),
+        *_proxy_log(logged),
         SCRATCH.arg(),
         env_arg("HOME", host.home),
         env_arg("XDG_STATE_HOME", host.state_home),
@@ -340,23 +362,29 @@ def _free_port() -> int:
 class Started:
     """What the dashboard is started from: its image, whether it has its
     proxy (none where the host has no Docker socket to give it), what it
-    is started with but for its port, and the hash of those."""
+    is started with but for its port, what it is told besides it, and the
+    hash of those. The egress proxy's log is in it once its volume is
+    there, which the first filtered session makes: a dashboard started
+    before is started again by the next session, see current."""
 
     image: DashboardImage
     proxied: bool
     options: tuple[str, ...]
+    command: tuple[str, ...] = ()
 
     @classmethod
     def now(cls, host: Host, image: DashboardImage) -> Started:
         proxied = is_socket(DOCKER_SOCK)
-        return cls(image, proxied, _options(host, proxied))
+        logged = docker_ok("volume", "inspect", EGRESS_LOG_VOLUME)
+        command = (f"--proxy-log={EGRESS_ACCESS_LOG}",) if logged else ()
+        return cls(image, proxied, _options(host, proxied, logged), command)
 
     @property
     def config(self) -> str:
         """The hash of what the dashboard is started from, see
         SIDECAR_CONFIG_LABEL."""
         digest = hashlib.sha256()
-        for part in (self.image.tag, *_bounds(), *self.options):
+        for part in (self.image.tag, *_bounds(), *self.options, *self.command):
             data = part.encode()
             digest.update(len(data).to_bytes(8, "big") + data)
         return digest.hexdigest()[:16]
@@ -399,6 +427,7 @@ def _start(host: Host, started: Started) -> int:
         *started.options,
         started.image.tag,
         f"--port={port}",
+        *started.command,
     )
     docker_must("network", "connect", DASHBOARD_NET, DASHBOARD)
     return port

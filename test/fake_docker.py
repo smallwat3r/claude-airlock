@@ -148,8 +148,11 @@ def inspect(args: list[str]) -> int:
     """What docker says of a container: the addresses of FAKE_IP, the id
     of FAKE_ID, running for a capture sidecar and the names in
     FAKE_RUNNING, there for FAKE_LEFT once removed, and how it is, see
-    container_state. Anything else is not there."""
+    container_state. The volumes FAKE_VOLUMES names are there. Anything
+    else is not there."""
     asked = args[2] if len(args) > 2 else ""
+    if args[0] == "volume":
+        return 0 if asked in os.environ.get("FAKE_VOLUMES", "").split() else 1
     if "IPAddress" in asked and "FAKE_IP" in os.environ:
         put(os.environ["FAKE_IP"])
         return 0

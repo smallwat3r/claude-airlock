@@ -35,6 +35,10 @@ SQUID_IMAGE = "ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38c
 # as from then on. That user owns the logs, which no other can read (the
 # umask of squid is 027), so what reads them runs as that user too.
 SQUID_USER = "proxy"
+# The group of that user in the image, 13 as Ubuntu's base-passwd has it,
+# which the logs are of and readable to: the dashboard, which reads the
+# log where its volume is mounted, is given it (see dashboard/sidecar.py)
+SQUID_GROUP = 13
 # The capabilities squid is given back. It gives up root with setgroups,
 # setgid and setuid (leave_suid of squid's tools.cc), which take SETGID
 # and SETUID, in the entrypoint's squid -Nz, in squid itself and in the

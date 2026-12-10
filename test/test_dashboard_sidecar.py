@@ -24,6 +24,12 @@ from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.sandbox.ending import END_SIGNALS
 from claude_airlock.sandbox.net import socket_proxy
+from claude_airlock.sandbox.net.egress_proxy import (
+    EGRESS_ACCESS_LOG,
+    EGRESS_LOG_DIR,
+    EGRESS_LOG_VOLUME,
+    SQUID_GROUP,
+)
 from claude_airlock.sandbox.net.shared_proxy import SIDECAR_CONFIG_LABEL
 from claude_airlock.settings import Host, Settings
 
@@ -253,6 +259,31 @@ class StartTest(DashboardTest):
             assert f"--volume={place}:{place}:ro,z" in volumes
         assert f"--env=HOME={self.home}" in run
         assert f"--env=XDG_STATE_HOME={self.home / '.local' / 'state'}" in run
+
+    def test_reads_the_proxys_log_read_only_once_its_volume_is_there(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.wanted()
+        before = sidecar.Started.now(self.host, IMAGE)
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        # Not made by the dashboard: the proxy would be started with it
+        assert not [arg for arg in run if arg.startswith(("--mount", "--group-add"))]
+        assert not [arg for arg in run if arg.startswith("--proxy-log")]
+        assert not [c for c in self.calls() if c[:2] == ["volume", "create"]]
+        monkeypatch.setenv("FAKE_VOLUMES", EGRESS_LOG_VOLUME)
+        after = sidecar.Started.now(self.host, IMAGE)
+        # One started before is started again by the next session
+        assert after.config != before.config
+        sidecar._start(self.host, after)
+        run = self.runs_of(DASHBOARD)[-1]
+        image = run.index(IMAGE.tag)
+        mount = f"type=volume,src={EGRESS_LOG_VOLUME},dst={EGRESS_LOG_DIR}"
+        assert f"--mount={mount},readonly,volume-nocopy" in run[:image]
+        assert f"--group-add={SQUID_GROUP}" in run[:image]
+        assert run[image + 2 :] == [f"--proxy-log={EGRESS_ACCESS_LOG}"]
+        # In its group, as no one else: its user is the user still
+        assert f"--user={os.getuid()}:{os.getgid()}" in run[:image]
 
     def test_what_a_session_holds_secret_is_covered(self):
         self.wanted()

@@ -8,11 +8,16 @@ sidecar.py).
 
 --listen says where it listens, everywhere in its container by default:
 docker publishes it on the host's loopback alone. Anywhere else, as a
-check of the dashboard on the host, it is given the loopback."""
+check of the dashboard on the host, it is given the loopback.
+
+--proxy-log says where the egress proxy's log is, the volume it is kept
+in mounted read-only (see sidecar.py): what the filtered sessions ask of
+it is read there, as they run and in their traces (see Host.egress_log)."""
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 import sys
 
@@ -38,8 +43,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--listen", default=EVERYWHERE, help="the address to listen on")
     parser.add_argument("--listen-port", type=int, default=PORT)
+    parser.add_argument("--proxy-log", help="where the egress proxy's log is mounted")
     args = parser.parse_args(argv)
-    host = detect_host(os.environ)
+    found = detect_host(os.environ)
+    host = dataclasses.replace(found, egress_log=args.proxy_log)
     try:
         token = read_token(os.path.join(host.state.dashboard_dir, TOKEN_FILE))
     except (OSError, ValueError) as problem:
