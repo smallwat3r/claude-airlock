@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 import threading
+import time
 import unittest.mock
 import uuid
 from pathlib import Path
@@ -18,8 +19,11 @@ from pathlib import Path
 import pytest
 from dashboard_harness import (
     SESSION,
+    Followed,
     a_call,
     a_prompt,
+    docker_listing,
+    noted_start,
     recorded_session,
     wait_until,
 )
@@ -36,7 +40,7 @@ from claude_airlock.dashboard import (
     traces,
 )
 from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
-from claude_airlock.dashboard.containers import Listing
+from claude_airlock.dashboard.containers import Listing, list_containers
 from claude_airlock.dashboard.conversations import Conversations
 from claude_airlock.dashboard.reach import Reach, summed
 from claude_airlock.dashboard.traces import (
@@ -47,6 +51,7 @@ from claude_airlock.recording import started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.follow import Round
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.runtime import Runtime
@@ -209,6 +214,105 @@ class FeedTest(LauncherTest):
             network = api.wired(host).feed._follower(project).network
             assert network._proxy.mounted is read
             assert network._into_sidecars is False
+
+
+class LiveFeedTest(LauncherTest):
+    """What the feed tells the pages of a session that runs, as docker
+    lists it and as the follower of its project tells of it."""
+
+    def following(self, *rounds: Round) -> tuple[live.LiveFeed, live.Subscription]:
+        """The feed of one session that runs, whose follower gives those
+        rounds, and a page it tells."""
+        noted_start(self, "claude-proj")
+        listed = Catalogue(
+            self.host, lambda: list_containers(docker_listing("claude-proj"))
+        )
+        hub = live.Hub()
+        page = hub.subscribe()
+        assert page is not None
+        followed = Followed(*rounds)
+        feed = live.LiveFeed(
+            listed,
+            hub,
+            lambda snapshot, _: {"at": snapshot.at},
+            follower=lambda _project: followed,  # type: ignore[arg-type, return-value]
+        )
+        return feed, page
+
+    @staticmethod
+    def told(page: live.Subscription, kind: str) -> list[dict]:
+        """What a page was told of a kind since it last read."""
+        messages = page.take(0) or []
+        return [json.loads(one.data) for one in messages if one.kind == kind]
+
+    def test_an_event_of_a_transcript_is_told_no_later_than_now(self, sandbox: None):
+        # A session dates the lines of its transcript as it likes: 2099
+        far = 4_070_908_800.0
+        mine = self.transcripts / "0a1b2c3d-mine.jsonl"
+        # And names its transcripts as it likes
+        other = self.transcripts / "\x1b[2Jevil.jsonl"
+
+        def said(path: Path, when: float, text: str) -> tuple[Path, Event]:
+            return path, Event(when, Who.CLAUDE, Kind.REPLY, [text], {})
+
+        ran = Event(
+            1_000.0, Who.SANDBOX, Kind.EXEC, ["curl"], {"container": "claude-proj"}
+        )
+        before = time.time()
+        feed, page = self.following(
+            Round(
+                events=[
+                    *(said(mine, far + at, f"filler {at}") for at in range(3)),
+                    said(other, far, "filler"),
+                    # Ahead by less than a clock drifts: no word of it
+                    said(mine, before + 600, "soon"),
+                    (None, ran),
+                ]
+            )
+        )
+        feed.step()
+        messages = page.take(0) or []
+        told = [json.loads(one.data) for one in messages if one.kind == "activity"]
+        assert [one["event"]["lines"][0] for one in told] == [
+            "filler 0",
+            "filler 1",
+            "filler 2",
+            "filler",
+            "soon",
+            "curl",
+        ]
+        times = [one["event"]["t"] for one in told]
+        assert all(before <= when <= time.time() for when in times[:5])
+        # What the launcher recorded is dated by its own clock
+        assert times[5] == ran.when
+        # Said once for each conversation, not for each event
+        notes = [json.loads(one.data) for one in messages if one.kind == "note"]
+        assert [note["text"] for note in notes] == [
+            "0a1b2c3d has lines DATED AHEAD, later than now: told as of now",
+            "[2Jevil has lines DATED AHEAD, later than now: told as of now",
+        ]
+
+    def test_no_more_than_so_many_conversations_are_said_to_be_dated_ahead(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(live, "MOST_SAID_AHEAD", 2)
+        far = 4_070_908_800.0
+        events = [
+            (
+                self.transcripts / f"{number}aaaaaaa.jsonl",
+                Event(far, Who.CLAUDE, Kind.REPLY, ["filler"], {}),
+            )
+            for number in range(5)
+        ]
+        feed, page = self.following(Round(events=[*events]))
+        feed.step()
+        assert [note["text"] for note in self.told(page, "note")] == [
+            "0aaaaaaa has lines DATED AHEAD, later than now: told as of now",
+            (
+                "1aaaaaaa has lines DATED AHEAD, later than now: told as of now"
+                ", and no more is said of others of this project"
+            ),
+        ]
 
 
 class RunTranscriptsTest(LauncherTest):

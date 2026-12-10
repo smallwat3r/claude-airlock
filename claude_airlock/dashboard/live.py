@@ -14,8 +14,11 @@ What a page is told:
             something else than it did (see LiveFeed.payload)
   activity  each event of a running session, as a list of events gives
             it (see Shown.listed of traces.py), with its project, its
-            conversation and its run where known
-  note      what the following says of itself (NOT ALL FOLLOWED, LATE)
+            conversation and its run where known. One of a transcript no
+            later than now, whatever time its line gives, see
+            LiveFeed._dated
+  note      what the following says of itself (NOT ALL FOLLOWED, LATE),
+            and of a conversation whose lines are DATED AHEAD
 
 Each page has a queue of its own, bounded: one that does not read what it
 is sent is let go of, and opens its stream anew, asking again for what it
@@ -34,6 +37,8 @@ from pathlib import Path
 
 from ..events import Event, Kind
 from ..report.follow import INTERVAL, Follower
+from ..report.stream import DATED_AHEAD
+from ..report.transcripts.entries import DATED_AHEAD_WITHIN, short_id
 from .catalogue import Catalogue, Project, Run, Snapshot
 from .traces import health_point, shown_of
 
@@ -54,6 +59,9 @@ ENDED_KEPT_SECONDS = 60.0
 HEALTH_KEPT = 160
 # Of each running run, the latest events kept for the list of runs
 LATEST_KEPT = 1
+# Of each project followed, the most conversations said to have lines
+# dated ahead, each once: a session makes as many transcripts as it likes
+MOST_SAID_AHEAD = 20
 
 
 @dataclass(frozen=True)
@@ -182,10 +190,12 @@ class RunLive:
 
 @dataclass
 class _Followed:
-    """A project's follower, and when it last had a run running."""
+    """A project's follower, when it last had a run running, and the
+    conversations of it said to have lines dated ahead."""
 
     follower: Follower
     running_at: float
+    ahead: set[Path] = field(default_factory=set)
 
 
 type Payload = Callable[[Snapshot, dict[str, RunLive]], dict]
@@ -333,11 +343,40 @@ class LiveFeed:
                 Message("note", json.dumps({"project": slug, "text": text}))
             )
         for path, event in found.events:
-            self._tell(slug, path, event)
+            self._tell(slug, followed, path, event)
 
-    def _tell(self, slug: str, path: Path | None, event: Event) -> None:
+    def _dated(self, slug: str, followed: _Followed, path: Path, when: float) -> float:
+        """When an event of a transcript is told to have happened: when
+        its line says, and no later than now. A line is the session's to
+        date, and a page keeps the latest events by their times: those
+        dated ahead would stay in its feed for good, and what happens
+        after them, in any project, be dropped as older. Of a line dated
+        further ahead than a clock drifts (see DATED_AHEAD_WITHIN) a
+        note says so, as its trace does, once for a conversation and of
+        no more than MOST_SAID_AHEAD of a project."""
+        now = time.time()
+        said = followed.ahead
+        if (
+            when > now + DATED_AHEAD_WITHIN
+            and path not in said
+            and len(said) < MOST_SAID_AHEAD
+        ):
+            said.add(path)
+            text = f"{short_id(path)} has lines {DATED_AHEAD}: told as of now"
+            if len(said) == MOST_SAID_AHEAD:
+                text += ", and no more is said of others of this project"
+            self.hub.publish(
+                Message("note", json.dumps({"project": slug, "text": text}))
+            )
+        return min(when, now)
+
+    def _tell(
+        self, slug: str, followed: _Followed, path: Path | None, event: Event
+    ) -> None:
         run = self._run_of(slug, path, event)
         listed = shown_of(event).listed(-1)
+        if path is not None:
+            listed["t"] = self._dated(slug, followed, path, listed["t"])
         said = {
             "project": slug,
             "conversation": path.stem if path is not None else None,

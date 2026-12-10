@@ -1,6 +1,8 @@
 """What the checks of the dashboard share: a session as a launcher leaves
-it (see recorded_session), and the dashboard served on the loopback as
-its container serves it, for a check to ask over HTTP (see ServedTest)."""
+it (see recorded_session), one that runs, as docker lists it and as its
+follower tells of it (see docker_listing and Followed), and the dashboard
+served on the loopback as its container serves it, for a check to ask
+over HTTP (see ServedTest)."""
 
 from __future__ import annotations
 
@@ -20,10 +22,13 @@ from harness import LauncherTest
 from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.api import Wired, wired
+from claude_airlock.docker import Answer as Docker
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.follow import Round
 from claude_airlock.sandbox.runtime import Runtime
+from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Settings
 
 # The token of the dashboard a check serves
@@ -37,6 +42,50 @@ def wait_until(holds: Callable[[], bool], seconds: float = 30.0) -> None:
     while not holds():
         assert time.monotonic() < deadline
         time.sleep(0.01)
+
+
+def noted_start(case: LauncherTest, container: str, **given: object) -> None:
+    """The note a launcher leaves as it starts a session, with those
+    settings."""
+    start = started.Start.of(
+        Settings(**given),  # type: ignore[arg-type]
+        Runtime("runc"),
+        "claude-airlock:0",
+        [],
+        ssh_agent=False,
+    )
+    started.note_start(case.host, container, start)
+
+
+def docker_listing(
+    *sessions: str, state: str = "running", launcher: str = "4242 then"
+) -> Callable[..., Docker]:
+    """What stands for docker where a check lists the containers (see
+    list_containers of containers.py): it lists those sessions in that
+    state, each labelled as its launcher labels it, and no proxy."""
+
+    def asked(*args: str) -> Docker:
+        if f"--filter=label={SESSION_LABEL}" not in args:
+            return Docker("")
+        created = "2026-12-09 10:00:00 +0000 UTC"
+        lines = [
+            "\t".join((name, state, "Up 2 hours", created, f"{name} {launcher}"))
+            for name in sessions
+        ]
+        return Docker("".join(f"{line}\n" for line in lines))
+
+    return asked
+
+
+class Followed:
+    """What stands for the follower of a project in a check: it gives
+    the rounds it was given, one at each look, then nothing."""
+
+    def __init__(self, *rounds: Round) -> None:
+        self.rounds = list(rounds)
+
+    def poll(self) -> Round:
+        return self.rounds.pop(0) if self.rounds else Round()
 
 
 def a_prompt(number: int, text: str, at: str = "2026-12-09T10:00:00Z") -> dict:
@@ -112,10 +161,7 @@ def recorded_session(
     end. Started before its transcript is copied, as a session is: the
     trace looks for starts within the times of the copy."""
     host = case.host
-    start = started.Start.of(
-        Settings(), Runtime("runc"), "claude-airlock:0", [], ssh_agent=False
-    )
-    started.note_start(host, container, start)
+    noted_start(case, container)
     path = case.write_transcript(conversation, list(entries))
     copy = copy_path(host, path)
     copy.parent.mkdir(parents=True, exist_ok=True)
