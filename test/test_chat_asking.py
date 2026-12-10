@@ -281,6 +281,20 @@ class AskingTest:
         # Digits that are no number to int
         assert asking.chosen("²", options) == "²"
         assert not saying.is_number("٢")
+        # Nor a number pasted that int raises on, past 4300 digits
+        long = "1" * 5000
+        assert asking.chosen(long, options) == long
+        assert asking.chosen(f"1, {long}", options) == f"1, {long}"
+
+    def test_a_number_picked_is_one_of_those_there_are(self):
+        assert [saying.picked(typed, 3) for typed in ("1", "3", "03")] == [1, 3, 3]
+        for typed in ("", "0", "4", "-1", "1.0", " 1", "²", "٢", "x"):
+            assert saying.picked(typed, 3) is None, typed
+        # However many there are to pick from, no number longer than a
+        # few digits is read
+        assert saying.picked("9" * saying.MOST_DIGITS, 10**12) is not None
+        assert saying.picked("9" * (saying.MOST_DIGITS + 1), 10**12) is None
+        assert saying.picked("9" * 5000, 10**12) is None
 
     def test_a_question_is_answered_once_and_not_by_a_line_typed_before_it(self):
         asker = an_asker()

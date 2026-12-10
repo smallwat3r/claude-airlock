@@ -19,7 +19,7 @@ from typing import NamedTuple
 from ...events import flat, labelled
 from ...report.transcripts.entries import counted
 from ..pipe import Request
-from ..said import given, is_number
+from ..said import given, picked
 from ..terminal.page import Page
 from ..terminal.screen import Prompt, as_prompt
 from ..turn import Turns
@@ -110,10 +110,10 @@ class Rewind:
                 ),
             ]
         )
-        typed = self._answer(REWIND_WHICH)
-        if not is_number(typed) or not 1 <= int(typed) <= len(offered):
+        number = picked(self._answer(REWIND_WHICH), len(offered))
+        if number is None:
             return
-        prompt = offered[int(typed) - 1]
+        prompt = offered[number - 1]
         dry = self._asked(prompt.id, dry_run=True)
         if dry is None:
             return

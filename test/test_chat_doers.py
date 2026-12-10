@@ -297,14 +297,19 @@ class CopyTest(LauncherTest):
             copier.copy(["3"])
             copier.copy(["two", "words"])
             copier.copy(["٣"])
-            copier.copy([])
-        assert lines[:3] == [
+        assert lines == [
             "# chat        no such reply of claude's in this chat to copy",
             "# chat        /copy [N] copies a reply, /copy code its code",
             "# chat        /copy [N] copies a reply, /copy code its code",
         ]
+        # Nor a number pasted that is too long to be read as one
+        with written() as lines:
+            copier.copy(["9" * 5000])
+        assert lines == ["# chat        no such reply of claude's in this chat to copy"]
+        with written() as lines:
+            copier.copy([])
         # Too long for the escape, in the file all the same
-        assert "too long for the terminal's clipboard" in lines[3]
+        assert "too long for the terminal's clipboard" in lines[0]
         assert clipboard.copied == []
         assert os.path.getsize(path) == copied.MOST_ESCAPED + 1
         # Where no terminal takes it and no file is written
@@ -559,6 +564,13 @@ class BackgroundTest:
         # Only an id claude gave is asked about
         stopped = [more["task_id"] for subtype, more in claude.asked]
         assert stopped == ["a1", "a1"]
+        # A number pasted that is too long to be read picks none
+        stops = backgrounded.Background(
+            page(), tasks, claude.request, answering("1" * 5000)
+        )
+        with written():
+            stops.stop([])
+        assert len(claude.asked) == 2
         with written() as lines:
             backgrounded.Background(
                 page(), tasking.Tasks(), claude.request, answering()
@@ -614,7 +626,7 @@ class RewindTest:
         _, lines = self.rewind(claude, "1", "")
         assert lines[-1] == "# chat        nothing put back"
         assert len(claude.asked) == 1
-        for typed in ("", "3", "x"):
+        for typed in ("", "3", "x", "1" * 5000):
             claude = Claude()
             self.rewind(claude, typed)
             assert claude.asked == []

@@ -61,7 +61,7 @@ from ..report.transcripts.calls import (
 )
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
 from .reply import reply_lines, wrapped
-from .said import is_number
+from .said import picked
 from .terminal.console import Console
 from .terminal.page import Page
 from .terminal.screen import as_prompt
@@ -299,10 +299,10 @@ class Question:
 def chosen(typed: str, options: list[dict]) -> str:
     """The answer to a question: the labels of the options named by their
     numbers, or what was typed as it is."""
-    numbers = [part.strip() for part in typed.split(",")]
-    if all(is_number(n) and 1 <= int(n) <= len(options) for n in numbers):
-        return ", ".join(str(options[int(n) - 1].get("label", "")) for n in numbers)
-    return typed.strip()
+    numbers = [picked(part.strip(), len(options)) for part in typed.split(",")]
+    if None in numbers:
+        return typed.strip()
+    return ", ".join(str(options[n - 1].get("label", "")) for n in numbers if n)
 
 
 def _laid_out(start: str, text: str, width: int | None) -> list[str]:

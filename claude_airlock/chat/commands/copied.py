@@ -34,7 +34,7 @@ from typing import NamedTuple, Protocol
 from ...events import clean, flat
 from ...files import private_dir, write_whole
 from ..reply import MOST_TOLD, code_blocks
-from ..said import is_number
+from ..said import is_number, picked
 from ..terminal.page import Page
 
 # The replies kept to copy, the latest, and of each as many characters,
@@ -109,7 +109,8 @@ class Copier:
         if len(back) > 1 or (back and not is_number(back[0])):
             self._page.note("chat", "/copy [N] copies a reply, /copy code its code")
             return
-        reply = self._replies.latest(int(back[0]) if back else 1)
+        number = picked(back[0], MOST_REPLIES) if back else 1
+        reply = None if number is None else self._replies.latest(number)
         if reply is None:
             self._page.note("chat", "no such reply of claude's in this chat to copy")
             return

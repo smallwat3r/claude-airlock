@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 from ...events import flat, labelled
 from ..pipe import Request
-from ..said import given, is_number
+from ..said import given, picked
 from ..tasks import Task, Tasks
 from ..terminal.page import Page
 from ..terminal.screen import Prompt, as_prompt
@@ -114,10 +114,8 @@ class Background:
                 typed = self._read(STOP_WHICH)
         except KeyboardInterrupt:
             return None
-        number = (typed or "").strip()
-        if not is_number(number) or not 1 <= int(number) <= len(listed):
-            return None
-        return listed[int(number) - 1]
+        number = picked((typed or "").strip(), len(listed))
+        return None if number is None else listed[number - 1]
 
     def _stopped(self, task_id: str, task: Task) -> None:
         """Ask claude to stop a task, said once it answered: how it

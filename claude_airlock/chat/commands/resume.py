@@ -14,7 +14,7 @@ from ...report.session_list import ROW_STYLES, SessionRow, session_rows
 from ...report.transcripts.entries import name_clash, session_files, sessions_named
 from ...report.unlisted import without_unlisted
 from ...settings import Host
-from ..said import Session, is_number, is_session_id
+from ..said import Session, is_session_id, picked
 from ..terminal.page import Page
 from ..terminal.screen import Prompt, as_prompt, columns_of
 from ..turn import Turns
@@ -105,10 +105,8 @@ class Resume:
                 typed = self._read(WHICH_SESSION)
         except KeyboardInterrupt:
             return ""
-        number = (typed or "").strip()
-        if not is_number(number) or not 1 <= int(number) <= len(rows):
-            return ""
-        return rows[int(number) - 1].path.stem
+        number = picked((typed or "").strip(), len(rows))
+        return "" if number is None else rows[number - 1].path.stem
 
     def _listing(self, rows: list[SessionRow]) -> tuple[list[Shown], list[SessionRow]]:
         """What /resume writes of the sessions to list, the latest first,

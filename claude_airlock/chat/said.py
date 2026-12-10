@@ -34,12 +34,29 @@ _COMMAND = re.compile(r"[\w:.-]{1,100}")
 _SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # What /model says of the model it chose, by the name Claude Code shows
 _CHOSEN = re.compile(r"(?:Set model to|Kept model as) `([^`\n]{1,100})`")
+# The most digits of a number typed where a chat asks for one: more than
+# any list it is picked from has, and far fewer than int reads, which
+# raises past 4300 of them
+MOST_DIGITS = 9
 
 
 def is_number(typed: str) -> bool:
     """Whether what was typed is a number as int reads one: isdigit also
-    takes digits of other scripts and a superscript, which int refuses."""
+    takes digits of other scripts and a superscript, which int refuses.
+    Of any length, see picked for the number it is."""
     return typed.isascii() and typed.isdigit()
+
+
+def picked(typed: str, count: int) -> int | None:
+    """The number typed where one of so many is picked by its number,
+    the first being 1: none for what is no number (see is_number), for
+    one that is of none of them, and for one of more digits than
+    MOST_DIGITS, which is of none either. Not read at all: int raises on
+    a number too long, and what is typed here can be pasted."""
+    if not is_number(typed) or len(typed) > MOST_DIGITS:
+        return None
+    number = int(typed)
+    return number if 1 <= number <= count else None
 
 
 def kept_id(value: object) -> str | None:
