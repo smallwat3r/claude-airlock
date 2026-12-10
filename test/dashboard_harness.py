@@ -39,6 +39,16 @@ def wait_until(holds: Callable[[], bool], seconds: float = 30.0) -> None:
         time.sleep(0.01)
 
 
+def a_prompt(number: int, text: str, at: str = "2026-12-09T10:00:00Z") -> dict:
+    """What the user typed, as a transcript has it, dated as said."""
+    return {
+        "type": "user",
+        "uuid": f"p{number}",
+        "timestamp": at,
+        "message": {"role": "user", "content": text},
+    }
+
+
 def a_call(number: int, command: str = "make", tool: str = "Bash") -> dict:
     """A step of the model that calls a tool, as a transcript has it."""
     return {
@@ -84,12 +94,7 @@ def a_failure(number: int) -> dict:
 
 # A prompt, a call of Bash that failed, and a title
 SESSION: tuple[dict, ...] = (
-    {
-        "type": "user",
-        "uuid": "u0",
-        "timestamp": "2026-12-09T10:00:00Z",
-        "message": {"role": "user", "content": "fix the build"},
-    },
+    a_prompt(0, "fix the build"),
     a_call(1, "make test"),
     a_failure(1),
     {"type": "ai-title", "aiTitle": "Fix the build"},

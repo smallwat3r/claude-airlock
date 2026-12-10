@@ -7,7 +7,13 @@ import threading
 import uuid
 
 import pytest
-from dashboard_harness import ServedTest, recorded_session
+from dashboard_harness import (
+    SESSION,
+    ServedTest,
+    a_prompt,
+    recorded_session,
+    wait_until,
+)
 
 from claude_airlock.dashboard import conversations
 from claude_airlock.dashboard.traces import TraceView
@@ -59,3 +65,27 @@ class TraceRoutesTest(RecordedTest):
         let.set()
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 30.0)
         assert self.said(self.of_conversation)["trace"]["events"] == 4
+
+    def test_an_event_of_a_trace_read_again_since_is_refused_with_when(self):
+        listed = self.said(f"{self.of_conversation}/events")
+        made = listed["made"]
+        (bash,) = [one for one in listed["events"] if one["what"] == "bash"]
+        of_event = f"{self.of_conversation}/events/{bash['i']}"
+        whole = self.said(f"{of_event}?made={made!r}")
+        assert (whole["made"], whole["event"]["what"]) == (made, "bash")
+        # The session puts in a line dated ahead of all its transcript
+        # held: every place after it is of another event
+        earlier = a_prompt(9, "first of all", "2026-12-09T09:00:00Z")
+        self.write_transcript(self.CONVERSATION, [earlier, *SESSION])
+        wait_until(lambda: self.said(f"{self.of_conversation}/events")["made"] != made)
+        answer = self.ask(f"/api/v1{of_event}?made={made!r}")
+        assert answer.status == 409
+        now = self.said(f"{self.of_conversation}/events")["made"]
+        assert answer.json() == {
+            "error": "the trace was read again since, its events are other ones",
+            "made": now,
+        }
+        # Without it, whatever is at the place now
+        assert self.said(of_event)["event"]["what"] == "step"
+        # And what is no time is not taken
+        assert self.ask(f"/api/v1{of_event}?made=then").status == 400

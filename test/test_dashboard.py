@@ -16,7 +16,13 @@ import uuid
 from pathlib import Path
 
 import pytest
-from dashboard_harness import a_call, recorded_session, wait_until
+from dashboard_harness import (
+    SESSION,
+    a_call,
+    a_prompt,
+    recorded_session,
+    wait_until,
+)
 from harness import LauncherTest
 from packets import answer, dns_response, pcap_file, tcp
 
@@ -617,6 +623,31 @@ class ApiTest(LauncherTest):
         # Past the last, none
         later = self.dashboard.events(self.slug, self.CONVERSATION, everything, 99)
         assert (later["offset"], later["events"]) == (4, [])
+
+    def test_an_event_is_of_the_trace_its_place_was_read_from(self):
+        everything = api.choice_of([], [], "", "", [])
+        listed = self.dashboard.events(self.slug, self.CONVERSATION, everything)
+        (bash,) = [one for one in listed["events"] if one["what"] == "bash"]
+        place, made = bash["i"], listed["made"]
+        whole = self.dashboard.event(self.slug, self.CONVERSATION, place, made)
+        assert (whole["made"], whole["event"]["what"]) == (made, "bash")
+        # The session puts in a line dated ahead of all its transcript
+        # held: every place after it is of another event
+        earlier = a_prompt(9, "first of all", "2026-12-09T09:00:00Z")
+        self.write_transcript(self.CONVERSATION, [earlier, *SESSION])
+        wait_until(
+            lambda: (
+                self.dashboard.events(self.slug, self.CONVERSATION, everything)["made"]
+                != made
+            )
+        )
+        with pytest.raises(api.Stale, match="read again since") as stale:
+            self.dashboard.event(self.slug, self.CONVERSATION, place, made)
+        now = self.dashboard.events(self.slug, self.CONVERSATION, everything)
+        assert stale.value.made == now["made"]
+        # Without it, whatever is at the place now
+        moved = self.dashboard.event(self.slug, self.CONVERSATION, place)
+        assert (moved["made"], moved["event"]["what"]) == (now["made"], "step")
 
     def test_the_commands_of_a_conversation_as_a_page_chooses(
         self, monkeypatch: pytest.MonkeyPatch

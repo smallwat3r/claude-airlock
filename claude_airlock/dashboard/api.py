@@ -26,7 +26,8 @@ route reads, none changes anything.
                                              its events, those chosen,
                                              a page at a time, the
                                              latest first with order=desc
-  GET .../ID/events/N                        one event, whole
+  GET .../ID/events/N[?made=MADE]            one event, whole: with made,
+                                             of the trace made then alone
   GET /api/v1/stream                         what the running sessions
                                              do, see live.py
 
@@ -101,6 +102,16 @@ MOST_INDEXED_CONVERSATIONS = 2000
 class NotFound(Exception):
     """What a route answers when what it is asked for is not there: why,
     said to the page."""
+
+
+class Stale(Exception):
+    """What a route answers when what it is asked for is named by its
+    place in a trace that was made anew since: when the trace was made
+    now, for the page to read its list again."""
+
+    def __init__(self, made: float):
+        super().__init__("the trace was read again since, its events are other ones")
+        self.made = made
 
 
 def names(given: Iterable[str]) -> frozenset[str]:
@@ -669,13 +680,31 @@ class Dashboard:
         }
 
     def event(
-        self, slug: str, conversation: str, place: int, wait: float | None = None
+        self,
+        slug: str,
+        conversation: str,
+        place: int,
+        made: float | None = None,
+        wait: float | None = None,
     ) -> dict:
+        """The event at a place of a trace, whole. With made, when the
+        trace the place was read from was made (see events): Stale when
+        the trace is another by now. A trace of a session that runs is
+        made anew every few seconds, and a record that comes late, a
+        request the egress proxy logs as it ends, moves every place
+        after it."""
         view, _ = self._trace(slug, conversation, wait)
+        if made is not None and made != view.made:
+            raise Stale(view.made)
         found = whole_event(view, place)
         if found is None:
             raise NotFound("no such event")
-        return {"schema": SCHEMA, "event": found, "kept": found["values"] is not None}
+        return {
+            "schema": SCHEMA,
+            "made": view.made,
+            "event": found,
+            "kept": found["values"] is not None,
+        }
 
 
 def choice_of(

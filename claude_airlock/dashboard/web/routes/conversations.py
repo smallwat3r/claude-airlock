@@ -17,9 +17,10 @@ from typing import Annotated
 import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request
 
+from ...api import Stale
 from ...conversations import BeingRead
 from ..dependencies import DashboardDep, Segment
-from ..params import CommandsAsked, EventsAsked
+from ..params import CommandsAsked, EventAsked, EventsAsked
 from ..responses import Json, being_read
 
 # Seconds a route waits for a trace in the making, and seconds after
@@ -53,11 +54,14 @@ ReadersDep = Annotated[anyio.CapacityLimiter, Depends(readers)]
 async def answered(ask: Callable[[], dict], limiter: anyio.CapacityLimiter) -> Json:
     """What a route that reads a trace answers: what it asks of the
     dashboard, asked and written as JSON on a thread of the readers, or
-    that the trace is still being read."""
+    that the trace is still being read, or that it is another than the
+    one the page read (409, with when it was made)."""
     try:
         return await anyio.to_thread.run_sync(lambda: Json(ask()), limiter=limiter)
     except BeingRead as reading:
         return being_read(reading, RETRY_SECONDS)
+    except Stale as stale:
+        return Json({"error": str(stale), "made": stale.made}, status_code=409)
 
 
 @router.get("")
@@ -121,10 +125,13 @@ async def event(
     project: Segment,
     conversation: Segment,
     event: Annotated[int, Path(ge=0)],
+    asked: Annotated[EventAsked, Query()],
     dashboard: DashboardDep,
     limiter: ReadersDep,
 ) -> Json:
     def ask() -> dict:
-        return dashboard.event(project, conversation, event, TRACE_WAIT_SECONDS)
+        return dashboard.event(
+            project, conversation, event, asked.made, TRACE_WAIT_SECONDS
+        )
 
     return await answered(ask, limiter)

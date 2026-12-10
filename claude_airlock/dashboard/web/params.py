@@ -166,6 +166,13 @@ class CommandsAsked(PageAsked):
         )
 
 
+class EventAsked(Asked):
+    """What GET .../events/N takes: when the trace its place was read
+    from was made, as the list of the events said it."""
+
+    made: float | None = None
+
+
 class EventsAsked(Asked):
     """What GET .../events takes, see choice_of: in the order they
     happened unless asked for the latest first."""
