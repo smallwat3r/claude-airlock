@@ -285,9 +285,24 @@ function RecentTable({ runs }) {
   });
 }
 
+// What the notes are, for they come when nothing on the page says why
+function NotesAbout() {
+  return h(
+    "p",
+    { class: "notes__about text-quiet" },
+    "the log follows the running sessions from when the dashboard picked them up, as it" +
+      " opened or as they started. a note says what that leaves out of the log: of a session" +
+      " already running, all but its last few events, or what was read late or could not be" +
+      " read. ",
+    h("code", null, "claude-airlock --trace"),
+    " shows the whole of a session.",
+  );
+}
+
 function Notes() {
   const notes = store.notes.value;
   if (!notes.length) return null;
+  const names = store.names.value;
   return h(
     "details",
     { class: "notes" },
@@ -295,8 +310,9 @@ function Notes() {
       "summary",
       null,
       `notes ${fmt.count(notes.length)}`,
-      h("span", { class: "text-quiet" }, " from following the sessions"),
+      h("span", { class: "text-quiet" }, ": what the log leaves out, and why"),
     ),
+    h(NotesAbout, null),
     h(
       "ul",
       { class: "notes__list" },
@@ -308,7 +324,7 @@ function Notes() {
             null,
             h(Ago, { epoch: note.at }),
             " ",
-            note.project ? h(Tag, null, note.project) : null,
+            note.project ? h(Tag, null, names.get(note.project) ?? note.project) : null,
             " ",
             note.text,
           ),

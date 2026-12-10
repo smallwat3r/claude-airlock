@@ -1281,6 +1281,17 @@ svg {
   cursor: pointer;
 }
 
+.notes__about {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.notes__about code {
+  font: inherit;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .notes__list {
   margin: 0;
   padding: 0 var(--space-3) var(--space-2) var(--space-6);

@@ -67,9 +67,13 @@ calls, failed calls, cost, network (open or filtered, and the doors
 opened, such as the SSH agent) and the latest thing they did. Under
 them, the sessions that ended, latest first, and a log of every event
 of the running sessions as it comes, which `/` filters and `pause`
-holds still. The figures at the top count the last 24 hours, but for
-the sessions running and what went wrong in them, which are those of
-now.
+holds still. The log starts when the dashboard picks a session up, as
+it opens or as the session starts, so the notes under it say what it
+leaves out: of a session already running, all but its last 10 events
+(see [Following a session](trace.md#following-a-session)), and what
+was read late or could not be read. The figures at the top count the
+last 24 hours, but for the sessions running and what went wrong in
+them, which are those of now.
 
 A session that ended without its launcher, killed, is marked cut short.
 
