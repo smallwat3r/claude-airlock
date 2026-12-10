@@ -7,6 +7,7 @@ trace's events in test_dashboard_traces.py."""
 from __future__ import annotations
 
 import dataclasses
+import functools
 import itertools
 import json
 import os
@@ -32,6 +33,7 @@ from packets import answer, dns_response, pcap_file, tcp
 
 from claude_airlock.dashboard import (
     api,
+    catalogue,
     commands,
     conversations,
     kept,
@@ -180,10 +182,12 @@ class FeedTest(LauncherTest):
     def test_the_runs_are_told_once_they_say_something_else(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
-        # A look at the runs every step, each listed later than the last
+        # A look at the runs every step, each listed anew and later than
+        # the last
         monkeypatch.setattr(live, "RUNS_EVERY", 0.0)
         times = itertools.count(1.0)
         listed = Catalogue(self.host, lambda: Listing(next(times), {}, {}))
+        monkeypatch.setattr(listed, "snapshot", functools.partial(listed.snapshot, 0.0))
         runs: list[str] = []
         hub = live.Hub()
         page = hub.subscribe()
@@ -521,6 +525,23 @@ class TraceMakerTest(LauncherTest):
 
 
 class CatalogueTest(LauncherTest):
+    def test_a_snapshot_is_as_old_as_since_it_was_taken(self, sandbox: None):
+        # A docker that takes longer to list than a snapshot is kept
+        took = 5 * catalogue.FRESH_SECONDS
+        listings = []
+
+        def slow() -> Listing:
+            listings.append(time.time())
+            return Listing(time.time() - took, {}, {})
+
+        listed = Catalogue(self.host, slow)
+        first = listed.snapshot()
+        # Who waited for it is given it, and does not list again
+        assert listed.snapshot() is first
+        assert len(listings) == 1
+        # And one that is to be no older than nothing is taken anew
+        assert listed.snapshot(fresh=0.0) is not first
+
     def test_a_run_its_launcher_noted_over_ended_whatever_the_note_names(
         self, sandbox: None
     ):

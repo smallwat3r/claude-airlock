@@ -226,7 +226,10 @@ def take_snapshot(base: Host, listing: Listing) -> Snapshot:
 class Catalogue:
     """The latest snapshot, taken anew once it is FRESH_SECONDS old by
     the first request that asks for it while the others wait for that
-    one: one listing of docker however many ask at once."""
+    one: one listing of docker however many ask at once. As old as since
+    it was taken, not since its listing began: a docker that takes
+    longer to answer than a snapshot is kept would have each of those
+    who waited list again, one after the other."""
 
     def __init__(
         self,
@@ -237,6 +240,8 @@ class Catalogue:
         self._lister = lister
         self._taking = threading.Lock()
         self._latest: Snapshot | None = None
+        # When the latest was taken, by the clock that never goes back
+        self._taken = 0.0
 
     @property
     def base(self) -> Host:
@@ -246,8 +251,9 @@ class Catalogue:
         """The latest snapshot, taken anew when it is older than fresh."""
         with self._taking:
             latest = self._latest
-            if latest is not None and time.time() - latest.at < fresh:
+            if latest is not None and time.monotonic() - self._taken < fresh:
                 return latest
             latest = take_snapshot(self._base, self._lister())
             self._latest = latest
+            self._taken = time.monotonic()
             return latest
