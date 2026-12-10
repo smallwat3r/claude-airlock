@@ -76,7 +76,7 @@ from ..docker import (
 )
 from ..errors import Fatal
 from ..files import lock_file, private_dir, try_lock_file
-from ..notice import said, warn
+from ..notice import UserLeft, said, warn
 from ..projects import projects_dir
 from ..sandbox.ending import END_SIGNALS
 from ..sandbox.image import id_of
@@ -569,13 +569,25 @@ def _bring_up(host: Host) -> None:
         pass
 
 
+def _there() -> bool:
+    """Whether docker has anything of the dashboard's: a network of its
+    own, which is made before its containers and removed after them.
+    Taken to be when docker does not say."""
+    said = docker_answer(
+        "network", "ls", f"--filter=name={DASHBOARD}", "--format={{.Name}}"
+    )
+    return said is None or not {DASHBOARD_NET, DASHBOARD_WEB}.isdisjoint(said.split())
+
+
 def let_go(host: Host, own: str = "") -> None:
     """Remove the dashboard, its proxy and its networks once nothing
-    wants them, see _in_use. Best effort: what is left is removed with
-    the next session that ends."""
+    wants them, see _in_use. Of docker no more is asked than whether
+    anything of it is there, where no launcher holds it and nothing is:
+    every session asks as it ends, whatever its settings. Best effort:
+    what is left is removed with the next session that ends."""
     try:
         with host.state.locked(Lock.DASHBOARD):
-            if _in_use(host, own):
+            if _held(host) or not _there() or _in_use(host, own):
                 return
             for container in (DASHBOARD, DASHBOARD_DOCKER):
                 docker_ok("rm", "--force", container)
@@ -586,14 +598,10 @@ def let_go(host: Host, own: str = "") -> None:
 
 
 @contextmanager
-def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
-    """For as long as the session of a name lasts, the dashboard up: as
-    it is wanted, started in the background unless it runs, and removed
-    once the session is over, unless something else wants it. Nothing
-    with CLAUDE_AIRLOCK_DASHBOARD=0."""
-    if not settings.dashboard:
-        yield
-        return
+def _wanted(host: Host) -> Iterator[None]:
+    """The dashboard wanted for as long as the block lasts (see USE_FILE),
+    and started in the background unless it runs. Nothing where the file
+    cannot be held."""
     try:
         use = lock_file(_place(host, USE_FILE), shared=True)
     except OSError:
@@ -606,6 +614,21 @@ def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
         yield
     finally:
         os.close(use)
+
+
+@contextmanager
+def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
+    """For as long as the session of a name lasts, the dashboard up: as
+    it is wanted, started in the background unless it runs, and removed
+    once the session is over, unless something else wants it. With
+    CLAUDE_AIRLOCK_DASHBOARD=0 the session neither wants nor starts it,
+    and still removes one nothing wants as it ends: what a --dashboard
+    that was killed left, its proxy with the Docker socket, is not left
+    for good where the sessions run without it."""
+    try:
+        with _wanted(host) if settings.dashboard else contextlib.nullcontext():
+            yield
+    finally:
         let_go(host, name)
 
 
@@ -641,12 +664,17 @@ class _Ending:
     (END_SIGNALS): it ends as on Ctrl-C, and lets go of the dashboard.
     Ended on the spot it would leave the dashboard and its proxy, the
     host's Docker socket with it, until the next session ends. The first
-    one alone, and none once it lets go: that is not cut short."""
+    one alone, and none once it lets go: that is not cut short. Nor by
+    Ctrl-C, which ends what --dashboard does once: pressed again as it
+    lets go, it would leave the same, see interrupts_held of
+    sandbox/ending.py for a session's end."""
 
     def __init__(self) -> None:
         # The signal that told it, none while none did
         self.signal: int | None = None
         self._letting_go = False
+        # Whether a Ctrl-C ended what it did
+        self._interrupted = False
 
     def told(self, number: int, _frame: object) -> None:
         """The handler of the signals."""
@@ -655,13 +683,34 @@ class _Ending:
             if not self._letting_go:
                 raise _Told
 
-    def letting_go(self) -> None:
+    def interrupted(self, _number: int, _frame: object) -> None:
+        """The handler of Ctrl-C: the first ends what is being done, as
+        it does unhandled, any after it is held."""
+        if not self._interrupted and not self._letting_go:
+            self._interrupted = True
+            raise KeyboardInterrupt
+
+    def letting_go(self, *, aloud: bool) -> None:
+        """Nothing cuts it short from here on. Said aloud, for whoever
+        pressed Ctrl-C not to press it again: the removals take a
+        while. To nobody when the terminal is gone."""
         self._letting_go = True
+        if aloud:
+            with contextlib.suppress(UserLeft):
+                said(sys.stderr, f"{NAME}: letting go of the dashboard\n")
 
     @contextmanager
     def handled(self) -> Iterator[None]:
-        """The signals handled by told for as long as the block lasts."""
-        previous = {number: signal.signal(number, self.told) for number in END_SIGNALS}
+        """The signals handled by told, and Ctrl-C by interrupted, for as
+        long as the block lasts."""
+        handlers = {
+            **dict.fromkeys(END_SIGNALS, self.told),
+            signal.SIGINT: self.interrupted,
+        }
+        previous = {
+            number: signal.signal(number, handler)
+            for number, handler in handlers.items()
+        }
         try:
             yield
         finally:
@@ -741,6 +790,6 @@ def _shown(host: Host, ending: _Ending, *, holding: bool) -> None:
         except KeyboardInterrupt:
             pass
     finally:
-        ending.letting_go()
+        ending.letting_go(aloud=holding)
         os.close(use)
         let_go(host)

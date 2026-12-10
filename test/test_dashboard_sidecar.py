@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from harness import LauncherTest
+from harness import LauncherTest, networks_env
 
 from claude_airlock import docker
 from claude_airlock.dashboard import sidecar
@@ -64,8 +64,22 @@ REMOVED = [
 ]
 
 
+# Whether anything of the dashboard's is there, as a launcher asks docker
+# when it lets go of it
+THERE = ["network", "ls", f"--filter=name={DASHBOARD}", "--format={{.Name}}"]
+NETWORKS = (sidecar.DASHBOARD_NET, sidecar.DASHBOARD_WEB)
+
+
 def is_removal(call: list[str]) -> bool:
     return call in REMOVED
+
+
+def networks(*, left: bool) -> dict[str, str]:
+    """What has the fake docker keep the dashboard's networks as a launcher
+    makes and removes them: left by an earlier launcher and there from
+    the start, or there once made."""
+    listed = [(name, "", "") for name in NETWORKS]
+    return networks_env(*listed, made=() if left else NETWORKS)
 
 
 class DashboardTest(LauncherTest):
@@ -79,6 +93,13 @@ class DashboardTest(LauncherTest):
         # Any socket will do, its proxy is started by the fake
         monkeypatch.setattr(socket_proxy, "DOCKER_SOCK", unix_socket)
         monkeypatch.setattr(sidecar, "DOCKER_SOCK", unix_socket)
+        for name, value in networks(left=False).items():
+            monkeypatch.setenv(name, value)
+
+    def left_behind(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A dashboard is there that an earlier launcher left."""
+        for name, value in networks(left=True).items():
+            monkeypatch.setenv(name, value)
 
     def place(self, name: str) -> Path:
         return Path(private_dir(self.host.state.dashboard_dir), name)
@@ -432,34 +453,81 @@ class PortTest(DashboardTest):
 class LetGoTest(DashboardTest):
     def test_removed_with_the_last_session(self, monkeypatch: pytest.MonkeyPatch):
         # Its own container may still be listed as it ends
+        self.left_behind(monkeypatch)
         monkeypatch.setenv("FAKE_SESSIONS", "claude-proj")
         sidecar.let_go(self.host, "claude-proj")
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
 
-    def test_kept_while_a_launcher_wants_it(self):
+    def test_no_more_is_asked_than_whether_it_is_there(self):
+        # Every session asks as it ends, the short ones too
+        sidecar.let_go(self.host, "claude-proj")
+        assert self.calls() == [THERE]
+
+    def test_nothing_is_asked_while_a_launcher_wants_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.left_behind(monkeypatch)
         self.wanted()
         sidecar.let_go(self.host)
-        assert not [call for call in self.calls() if is_removal(call)]
+        assert self.calls() == []
 
     def test_kept_while_another_session_runs(self, monkeypatch: pytest.MonkeyPatch):
+        self.left_behind(monkeypatch)
         monkeypatch.setenv("FAKE_SESSIONS", "claude-proj claude-other")
         sidecar.let_go(self.host, "claude-proj")
         assert not [call for call in self.calls() if is_removal(call)]
 
     def test_kept_when_docker_does_not_say(self, monkeypatch: pytest.MonkeyPatch):
+        self.left_behind(monkeypatch)
         monkeypatch.setenv("FAKE_SESSIONS_FAIL", "1")
         sidecar.let_go(self.host)
         assert not [call for call in self.calls() if is_removal(call)]
 
+    @pytest.mark.parametrize("left", NETWORKS)
+    def test_a_network_left_alone_is_removed_too(
+        self, left: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Of a start that failed before a container was there
+        monkeypatch.setenv(
+            "FAKE_NETWORKS", networks_env((left, "", ""))["FAKE_NETWORKS"]
+        )
+        sidecar.let_go(self.host)
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
 
 class HeldTest(DashboardTest):
-    def test_nothing_when_switched_off(self, monkeypatch: pytest.MonkeyPatch):
+    def test_neither_wanted_nor_started_when_switched_off(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr(sidecar, "_bring_up", pytest.fail)
+        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+            assert not sidecar._held(self.host)
+            assert self.calls() == []
+        assert self.calls() == [THERE]
+
+    def test_one_nobody_holds_is_removed_as_a_session_without_it_ends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # What a --dashboard that was killed left, its proxy with the
+        # Docker socket: where the sessions run without the dashboard,
+        # nothing else removes it
+        self.left_behind(monkeypatch)
+        monkeypatch.setattr(sidecar, "_bring_up", pytest.fail)
+        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+            assert self.calls() == []
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    def test_one_a_launcher_holds_is_kept_by_a_session_without_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.left_behind(monkeypatch)
+        self.wanted()
         with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
             pass
         assert self.calls() == []
 
     def test_wanted_while_held_and_let_go_after(self, monkeypatch: pytest.MonkeyPatch):
+        self.left_behind(monkeypatch)
         brought = threading.Event()
         monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
         with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
@@ -519,6 +587,9 @@ class HeldTest(DashboardTest):
 
         monkeypatch.setattr(docker, "patience", short_for_the_one)
         monkeypatch.setenv("FAKE_HANGS", "network create")
+        # No network is there once asked for: the fake would take the
+        # call that hung for one that made it
+        monkeypatch.delenv("FAKE_NETWORKS")
         logged = self.bring_up(monkeypatch)
         assert capfd.readouterr() == ("", "")
         assert "docker network create did not end within 0 seconds" in logged
@@ -585,7 +656,9 @@ class CommandTest(DashboardTest):
         with pytest.raises(Fatal, match="image was not built"):
             sidecar.dashboard(self.host, [])
         assert self.runs_of(DASHBOARD) == []
-        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+        # Nothing of it is there to remove
+        assert self.calls()[-1] == THERE
+        assert not [call for call in self.calls() if is_removal(call)]
 
     @pytest.mark.parametrize("kept", [b"", b"short\n", b"\xff" * 43])
     def test_a_key_that_does_not_read_is_made_anew(
@@ -640,6 +713,39 @@ class CommandTest(DashboardTest):
         assert sidecar.dashboard(self.host, []) == 128 + signal.SIGTERM
         assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
 
+    def test_a_second_ctrl_c_as_it_lets_go_does_not_cut_that_short(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        # It would leave the proxy, with the Docker socket, and the networks
+        self.images_env(monkeypatch, IMAGE.tag)
+        let_go = sidecar.let_go
+        before = signal.getsignal(signal.SIGINT)
+
+        def pressed_again_first(host: Host, own: str = "") -> None:
+            try:
+                signal.raise_signal(signal.SIGINT)
+            except KeyboardInterrupt:
+                pytest.fail("Ctrl-C was not held as --dashboard let go")
+            let_go(host, own)
+
+        monkeypatch.setattr(sidecar, "let_go", pressed_again_first)
+        assert sidecar.dashboard(self.host, []) == 0
+        assert signal.getsignal(signal.SIGINT) == before
+        assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
+        # Said, for the removals not to be taken for a hang
+        said = capfd.readouterr().err
+        assert said.endswith("claude-airlock: letting go of the dashboard\n")
+
+    def test_the_first_ctrl_c_ends_what_it_does_and_the_next_is_held(self):
+        ending = sidecar._Ending()
+        before = signal.getsignal(signal.SIGINT)
+        with ending.handled():
+            with pytest.raises(KeyboardInterrupt):
+                signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+        assert signal.getsignal(signal.SIGINT) == before
+        assert ending.status == 0
+
     def test_url_prints_the_way_in_alone_and_leaves_it_to_the_sessions(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
     ):
@@ -652,6 +758,7 @@ class CommandTest(DashboardTest):
         out, err = capfd.readouterr()
         assert out == f"http://127.0.0.1:{port}/?token={token}\n"
         assert "keep it to yourself" in err
+        assert "letting go" not in err
         calls = self.calls()
         started = calls.index(self.run_of(DASHBOARD))
         assert not [call for call in calls[started:] if is_removal(call)]
@@ -681,8 +788,10 @@ class LaunchTest(LauncherTest):
         return {"FAKE_IMAGES": json.dumps([image])}
 
     def test_none_with_it_switched_off(self):
+        # But for the one question of whether one is there to remove
         calls = self.launch(**self.images_env()).calls
-        assert not [call for call in calls if any(DASHBOARD in arg for arg in call)]
+        named = [call for call in calls if any(DASHBOARD in arg for arg in call)]
+        assert named == [THERE]
 
     def test_url_is_refused_with_no_session_to_hold_it_up(self):
         result = self.launch("--dashboard", "--url", **self.images_env())
@@ -690,8 +799,13 @@ class LaunchTest(LauncherTest):
         assert "no session runs with the dashboard to hold it up" in result.stderr
         assert result.calls == []
 
-    def test_removed_once_the_last_session_is_over(self):
-        result = self.launch(CLAUDE_AIRLOCK_DASHBOARD="1", **self.images_env())
+    @pytest.mark.parametrize("setting", ["0", "1"])
+    def test_one_nobody_holds_is_removed_once_a_session_is_over(self, setting: str):
+        # Whatever the session's own setting: one left by a --dashboard
+        # that was killed is not left for good
+        result = self.launch(
+            CLAUDE_AIRLOCK_DASHBOARD=setting, **self.images_env(), **networks(left=True)
+        )
         assert result.status == 0, result.stderr
         calls = result.calls
         removals = [n for n, call in enumerate(calls) if is_removal(call)]
