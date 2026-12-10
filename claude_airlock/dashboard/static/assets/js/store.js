@@ -22,9 +22,12 @@ import { batch, signal } from "@preact/signals";
 // The most events of activity kept for the feed, and of notes
 const MOST_ACTIVITY = 300;
 const MOST_NOTES = 50;
+// How long the events the stream tells are gathered before the log
+// changes for them, in milliseconds: no longer than goes unseen
+const GATHER_MS = 100;
 
 export const runs = signal(/** @type {RunsPayload | null} */ (null));
-// The latest first, see addActivity
+// The latest first, see withActivity
 export const activity = signal(/** @type {readonly Activity[]} */ ([]));
 export const notes = signal(/** @type {readonly KeptNote[]} */ ([]));
 export const connection = signal(/** @type {Connection} */ ("connecting"));
@@ -58,22 +61,54 @@ export function setRuns(payload) {
 /** @param {ActivityItem} item */
 const happened = (item) => (Number.isFinite(item.event.t) ? item.event.t : Infinity);
 
-let told = 0;
+/**
+ * The activity kept with more of it, told in that order. The latest first
+ * by when each happened, not by when the stream told of it: what is read
+ * of a sandbox, its health, can come after what its transcript said
+ * later. Of those of the same time, the last told first. One older than
+ * all those kept, when they are as many as are kept, is not. The list
+ * given when nothing of the more is kept.
+ * @param {readonly Activity[]} kept
+ * @param {readonly Activity[]} more
+ * @returns {readonly Activity[]}
+ */
+export function withActivity(kept, more) {
+  const next = [...kept];
+  let added = false;
+  for (const item of more) {
+    const at = next.findIndex((one) => !(happened(one) > happened(item)));
+    const place = at < 0 ? next.length : at;
+    if (place >= MOST_ACTIVITY) continue;
+    next.splice(place, 0, item);
+    next.length = Math.min(next.length, MOST_ACTIVITY);
+    added = true;
+  }
+  return added ? next : kept;
+}
 
-// The latest first by when each happened, not by when the stream told
-// of it: what is read of a sandbox, its health, can come after what
-// its transcript said later. Of those of the same time, the last told
-// first. One older than all those kept, when they are as many as are
-// kept, is not.
+let told = 0;
+// What the stream told since the log last changed, and whether it is
+// due to change
+/** @type {Activity[]} */
+let gathered = [];
+let due = false;
+
+// The log changes once for all the stream told within GATHER_MS, not
+// once for each event: the page draws its lines again at each change,
+// and the server hands a page up to two thousand events at once, which
+// drawn one by one would hold the page still for as many drawings.
 /** @param {ActivityItem} item */
 export function addActivity(item) {
   told += 1;
-  const kept = activity.value;
-  const at = kept.findIndex((one) => !(happened(one) > happened(item)));
-  const place = at < 0 ? kept.length : at;
-  if (place >= MOST_ACTIVITY) return;
-  const next = [...kept.slice(0, place), { ...item, seq: told }, ...kept.slice(place)];
-  activity.value = next.length > MOST_ACTIVITY ? next.slice(0, MOST_ACTIVITY) : next;
+  gathered.push({ ...item, seq: told });
+  if (due) return;
+  due = true;
+  setTimeout(() => {
+    const more = gathered;
+    gathered = [];
+    due = false;
+    activity.value = withActivity(activity.value, more);
+  }, GATHER_MS);
 }
 
 /** @param {Note} note */
