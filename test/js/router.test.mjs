@@ -1,13 +1,17 @@
 // The links of the pages (router.js): each part encoded, and none to a
-// conversation no page opens. And where the reader is taken back to from
-// the page that says the dashboard is locked.
+// conversation no page opens. Where the reader is taken back to from the
+// page that says the dashboard is locked, and what an address keeps of a
+// page: its query and the tab chosen on it.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   conversationHref,
+  currentTab,
   followHash,
   goLocked,
+  keepQuery,
+  keepTab,
   leaveLocked,
   link,
   route,
@@ -71,4 +75,38 @@ test("a page loaded locked, or left once already, goes to the overview", () => {
   leaveLocked();
   leaveLocked();
   assert.deepEqual(went.splice(0), ["#/", "#/"]);
+});
+
+// The address as the page rewrites it without going anywhere
+globalThis.history = {
+  state: null,
+  replaceState: (_state, _title, next) => (location.hash = next),
+};
+
+test("a link says the query of its page and the tab chosen on it", () => {
+  visit("#/projects/web-1/conversations/70c0f35a?q=who%3Aclaude&tab=commands");
+  assert.equal(route.value.name, "conversation");
+  assert.equal(route.value.q, "who:claude");
+  assert.equal(route.value.tab, "commands");
+  assert.equal(currentTab(), "commands");
+  visit("#/runs");
+  assert.equal(route.value.tab, "");
+});
+
+test("a tab chosen is kept in the address with the query, and a query typed with the tab", () => {
+  visit("#/projects/web-1/conversations/70c0f35a?q=who%3Aclaude");
+  keepTab("files");
+  assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a?q=who%3Aclaude&tab=files");
+  keepQuery("is:wrong");
+  assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a?q=is%3Awrong&tab=files");
+  keepQuery("");
+  assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a?tab=files");
+  // The first tab is the one a link without a tab opens on
+  keepTab("");
+  assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a");
+});
+
+test("a tab of a link is cut to what a name of one can be", () => {
+  visit(`#/runs/x?tab=${"t".repeat(500)}`);
+  assert.equal(route.value.tab.length, 40);
 });

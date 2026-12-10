@@ -27,12 +27,25 @@ import * as fmt from "../format.js";
 const MOVES = { ArrowRight: 1, ArrowLeft: -1 };
 
 /**
- * The first tab is selected at first
- * @param {{ items: readonly TabItem[], label: string, cards?: boolean }} props
+ * The place of the tab a page opens on: the one named, the first for a
+ * name none of them has
+ * @param {readonly Pick<TabItem, "id">[]} items
+ * @param {string | undefined} named
  */
-export function Tabs({ items, label, cards = false }) {
+export const tabAt = (items, named) =>
+  Math.max(
+    0,
+    items.findIndex((item) => item.id === named),
+  );
+
+/**
+ * The tab named initial is selected at first, the first without one.
+ * onSelect(id): told of each tab the reader chooses, the first as none.
+ * @param {{ items: readonly TabItem[], label: string, cards?: boolean, initial?: string, onSelect?: (id: string) => void }} props
+ */
+export function Tabs({ items, label, cards = false, initial, onSelect }) {
   const base = useId();
-  const [current, setCurrent] = useState(0);
+  const [current, setCurrent] = useState(() => tabAt(items, initial));
   // The tabs of panels kept, once shown
   const [shown, setShown] = useState(() => new Set([items[current]?.id]));
   const heads = useRef(/** @type {(HTMLButtonElement | null)[]} */ ([]));
@@ -46,6 +59,7 @@ export function Tabs({ items, label, cards = false }) {
     const item = items[at];
     if (!item) return;
     setCurrent(at);
+    if (onSelect) onSelect(at === 0 ? "" : item.id);
     if (item.keep && !shown.has(item.id)) setShown(new Set([...shown, item.id]));
     if (focus) heads.current[at]?.focus();
   };

@@ -1,6 +1,8 @@
 // The pages, each at a route of the hash: #/runs/ID is a run's page, and
 // what follows a ? its query (#/runs?q=status:running), which a page
-// keeps in step with its filter so a search can be linked to. What a
+// keeps in step with its filter so a search can be linked to, and the tab
+// chosen of a page that has tabs (&tab=commands), so a link or a reload
+// opens the page as it was. What a
 // route takes from the hash is decoded and checked against what an id can
 // be, anything else is the page that says there is no such page.
 
@@ -9,9 +11,10 @@ import { signal } from "@preact/signals";
 /** @import { ConversationRef } from "./types" */
 
 /**
- * Where the reader is: the page and what its route names, with its query.
- * visit: the count of hash changes, a page drawn anew for each.
- * @typedef {{ q: string, visit: number }} Visit
+ * Where the reader is: the page and what its route names, with its query
+ * and the tab chosen on it, empty for its first. visit: the count of hash
+ * changes, a page drawn anew for each.
+ * @typedef {{ q: string, tab: string, visit: number }} Visit
  * @typedef {Visit & { name: "overview" | "runs" | "projects" | "network" | "locked" | "missing" }} PlainRoute
  * @typedef {Visit & { name: "run", run: string }} RunRoute
  * @typedef {Visit & { name: "project" | "projectNetwork", project: string }} ProjectRoute
@@ -39,8 +42,10 @@ const ROUTES = [
   ["locked", /^\/locked\/?$/, []],
 ];
 
-// The longest query a page takes from its link
+// The longest query a page takes from its link, and the longest name of
+// a tab
 const MOST_QUERY = 400;
+const MOST_TAB = 40;
 
 /** @param {string} part */
 function decoded(part) {
@@ -66,9 +71,11 @@ function parts(hash) {
 function resolve(hash, visit) {
   const [rawPath = "", rawQuery = ""] = parts(hash);
   const path = decoded(rawPath);
-  const q = (new URLSearchParams(rawQuery).get("q") || "").slice(0, MOST_QUERY);
+  const asked = new URLSearchParams(rawQuery);
+  const q = (asked.get("q") || "").slice(0, MOST_QUERY);
+  const tab = (asked.get("tab") || "").slice(0, MOST_TAB);
   // A path that is not encoded as a link is, is no page there is
-  if (path === null) return { name: "missing", q, visit };
+  if (path === null) return { name: "missing", q, tab, visit };
   for (const [name, pattern, keys] of ROUTES) {
     const matched = pattern.exec(path);
     if (!matched) continue;
@@ -77,9 +84,9 @@ function resolve(hash, visit) {
     keys.forEach((key, at) => {
       params[key] = matched[at + 1] ?? "";
     });
-    return /** @type {Route} */ ({ name, q, visit, ...params });
+    return /** @type {Route} */ ({ name, q, tab, visit, ...params });
   }
-  return { name: "missing", q, visit };
+  return { name: "missing", q, tab, visit };
 }
 
 let visits = 0;
@@ -104,11 +111,17 @@ export function followHash() {
 }
 
 /**
- * The link to a page, with a query where one is given
+ * The link to a page, with a query and a tab where one is given
  * @param {string} path
  * @param {string} [q]
+ * @param {string} [tab]
  */
-const withQuery = (path, q) => (q ? `#${path}?${new URLSearchParams({ q })}` : `#${path}`);
+function withQuery(path, q, tab) {
+  const asked = new URLSearchParams();
+  if (q) asked.set("q", q);
+  if (tab) asked.set("tab", tab);
+  return asked.size ? `#${path}?${asked}` : `#${path}`;
+}
 
 // The link to each page, each part of it encoded
 export const link = {
@@ -182,13 +195,33 @@ export function currentQuery() {
   return resolve(location.hash, visits).q;
 }
 
+// The tab of the page as its link holds it now, as chosen since it opened
+export function currentTab() {
+  return resolve(location.hash, visits).tab;
+}
+
 /**
- * The query of the page as its link, set without going anywhere: the
- * history keeps one entry for the page, whatever was typed
- * @param {string} q
+ * The link of the page with another query or another tab, set without
+ * going anywhere: the history keeps one entry for the page, whatever was
+ * typed or chosen on it
+ * @param {{ q?: string, tab?: string }} changed
  */
-export function keepQuery(q) {
+function keep(changed) {
   const [path] = parts(location.hash);
-  const next = withQuery(path || "/", q.trim());
+  const { q, tab } = { ...resolve(location.hash, visits), ...changed };
+  const next = withQuery(path || "/", q.trim(), tab);
   if (next !== (location.hash || "#/")) history.replaceState(history.state, "", next);
 }
+
+/**
+ * The query of the page kept in its link, see keep
+ * @param {string} q
+ */
+export const keepQuery = (q) => keep({ q });
+
+/**
+ * The tab chosen on the page kept in its link, see keep: none for its
+ * first tab, which a link without one opens on
+ * @param {string} tab
+ */
+export const keepTab = (tab) => keep({ tab });

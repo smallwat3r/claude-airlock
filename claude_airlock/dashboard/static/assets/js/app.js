@@ -365,7 +365,12 @@ function View({ at }) {
     case "network":
       return h(Network, { q: at.q });
     case "conversation":
-      return h(Conversation, { project: at.project, conversation: at.conversation, q: at.q });
+      return h(Conversation, {
+        project: at.project,
+        conversation: at.conversation,
+        q: at.q,
+        tab: at.tab,
+      });
     case "locked":
       return h(Locked, { onUnlocked: unlocked });
     case "missing":

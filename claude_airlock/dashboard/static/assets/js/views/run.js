@@ -9,7 +9,7 @@ import { useEffect } from "preact/hooks";
 import { api, isMissing } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
-import { conversationHref, currentQuery, link } from "../router.js";
+import { conversationHref, currentQuery, currentTab, link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
 import { HealthBoard } from "../components/chart.js";
@@ -282,7 +282,13 @@ function RunConversations({ run }) {
           { title: "conversation", actions: h("a", { class: "link", href }, "open alone") },
           // Each conversation its own panel: another one shown is read
           // anew, with the query the reader typed last
-          h(ConversationPanel, { key: own.id, slug, id: own.id, q: currentQuery() }),
+          h(ConversationPanel, {
+            key: own.id,
+            slug,
+            id: own.id,
+            q: currentQuery(),
+            tab: currentTab(),
+          }),
         )
       : h(Panel, { title: "conversation" }, h(Empty, { text, hint })),
     run.all_conversations.length > 1

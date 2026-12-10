@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
-import { link } from "../router.js";
+import { keepTab, link } from "../router.js";
 import * as store from "../store.js";
 import { HealthBoard, RankedBars } from "../components/chart.js";
 import { Timeline } from "../components/events.js";
@@ -1050,9 +1050,9 @@ function useTrace(slug, id) {
  * query of its events, from the page's link. Read again, what it shows
  * changes in place: the tab open, the lists opened in it, the events
  * where the reader is in them and the focus stay.
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, problem: unknown, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, problem: unknown, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
  */
-function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, embedded, q }) {
+function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, embedded, q, tab }) {
   const opened = useRef(/** @type {Opened} */ (new Set())).current;
   // The same log while the trace is not read again, not drawn anew as
   // the stream says more of the session
@@ -1099,15 +1099,22 @@ function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, e
     h(FlaggedBox, { flagged: trace.flagged }),
     h(FigureStats, { trace, embedded }),
     live ? h(LiveBar, { trace, problem, tagged: embedded, auto, onAuto, onRefresh }) : null,
-    h(Tabs, { items, label: "What the conversation did", cards: true }),
+    // The tab chosen is kept in the page's link, which opens on it again
+    h(Tabs, {
+      items,
+      label: "What the conversation did",
+      cards: true,
+      initial: tab,
+      onSelect: keepTab,
+    }),
   ];
 }
 
 /**
  * The body of a conversation as a reading of its trace has it
- * @param {{ slug: string, id: string, trace: ReturnType<typeof useTrace>, embedded: boolean, q: string }} props
+ * @param {{ slug: string, id: string, trace: ReturnType<typeof useTrace>, embedded: boolean, q: string, tab: string }} props
  */
-function ConversationBody({ slug, id, trace: reading, embedded, q }) {
+function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
   const { answer, problem, reload, auto, setAuto } = reading;
   /** @type {ComponentChildren} */
   let shown;
@@ -1131,6 +1138,7 @@ function ConversationBody({ slug, id, trace: reading, embedded, q }) {
       onRefresh: reload,
       embedded,
       q,
+      tab,
     });
   }
   return h("div", { class: "conversation" }, shown);
@@ -1138,10 +1146,10 @@ function ConversationBody({ slug, id, trace: reading, embedded, q }) {
 
 /**
  * A conversation in the page of its run
- * @param {{ slug: string, id: string, q: string }} props
+ * @param {{ slug: string, id: string, q: string, tab: string }} props
  */
-export function ConversationPanel({ slug, id, q }) {
-  return h(ConversationBody, { slug, id, trace: useTrace(slug, id), embedded: true, q });
+export function ConversationPanel({ slug, id, q, tab }) {
+  return h(ConversationBody, { slug, id, trace: useTrace(slug, id), embedded: true, q, tab });
 }
 
 /**
@@ -1174,8 +1182,8 @@ function ConversationHeader({ name, slug, id, answer }) {
   });
 }
 
-/** @param {{ project: string, conversation: string, q: string }} props */
-export function Conversation({ project: slug, conversation: id, q }) {
+/** @param {{ project: string, conversation: string, q: string, tab: string }} props */
+export function Conversation({ project: slug, conversation: id, q, tab }) {
   const trace = useTrace(slug, id);
   const name = useProjectName(slug);
   if (!trace.answer && isMissing(trace.problem)) {
@@ -1187,6 +1195,6 @@ export function Conversation({ project: slug, conversation: id, q }) {
   }
   return [
     h(ConversationHeader, { name, slug, id, answer: trace.answer }),
-    h(ConversationBody, { slug, id, trace, embedded: false, q }),
+    h(ConversationBody, { slug, id, trace, embedded: false, q, tab }),
   ];
 }
