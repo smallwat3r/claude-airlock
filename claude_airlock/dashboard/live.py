@@ -76,8 +76,8 @@ class Message:
     data: str
 
     @property
-    def bytes(self) -> int:
-        """How much it takes in a queue: its JSON, which is ASCII."""
+    def size(self) -> int:
+        """The bytes it takes in a queue: its JSON, which is ASCII."""
         return len(self.data)
 
     def framed(self) -> bytes:
@@ -101,7 +101,7 @@ class Subscription:
         MOST_QUEUED or by MOST_QUEUED_BYTES: an empty one takes a message
         of any size."""
         with self._ready:
-            held = self._bytes + message.bytes
+            held = self._bytes + message.size
             full = len(self._queue) >= MOST_QUEUED or (
                 bool(self._queue) and held > MOST_QUEUED_BYTES
             )

@@ -100,8 +100,8 @@ class HubTest:
         # An event of a session's making: each character past the BMP
         # is twelve bytes of JSON
         told = live.Message("activity", json.dumps({"lines": ["\U0001f600" * 100]}))
-        assert told.bytes > 1200
-        monkeypatch.setattr(live, "MOST_QUEUED_BYTES", 3 * told.bytes - 1)
+        assert told.size > 1200
+        monkeypatch.setattr(live, "MOST_QUEUED_BYTES", 3 * told.size - 1)
         hub = live.Hub()
         page = hub.subscribe()
         assert page is not None
@@ -112,7 +112,7 @@ class HubTest:
         assert page.take(0) is None
         # One message alone is taken whatever it holds, and counted anew
         # once what was queued is read
-        monkeypatch.setattr(live, "MOST_QUEUED_BYTES", told.bytes - 1)
+        monkeypatch.setattr(live, "MOST_QUEUED_BYTES", told.size - 1)
         reading = hub.subscribe()
         assert reading is not None
         for _ in range(3):
