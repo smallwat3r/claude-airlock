@@ -1529,7 +1529,7 @@ button.ev__head:hover {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.boxes--wide .ranked__item {
+.boxes--wide .ranked {
   grid-template-columns: minmax(0, 1fr) minmax(var(--size-spark-width), 10rem) auto;
 }
 
@@ -1538,10 +1538,13 @@ button.ev__head:hover {
   white-space: normal;
 }
 
+/* The name, the track and the figure of each bar in columns the bars of
+   a list share: every track as long as the others, whatever its figure
+   says */
 .ranked {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-ranked-name)) minmax(var(--size-spark-width), 1fr) auto;
+  gap: var(--space-0) var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1549,8 +1552,8 @@ button.ev__head:hover {
 
 .ranked__item {
   display: grid;
-  grid-template-columns: minmax(0, var(--size-ranked-name)) minmax(var(--size-spark-width), 1fr) auto;
-  gap: var(--space-3);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
 }
 
@@ -1588,6 +1591,7 @@ button.ev__head:hover {
 }
 
 .ranked__more {
+  grid-column: 1 / -1;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
 }
@@ -2399,9 +2403,8 @@ button.ev__head:hover {
     border-right: var(--size-hairline) solid var(--color-border-control);
   }
 
-  .boxes--wide .ranked__item {
+  .boxes--wide .ranked {
     grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 0;
   }
 
   .boxes--wide .ranked__name {
