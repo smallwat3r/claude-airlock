@@ -213,6 +213,25 @@ def _largest(counts: Counter[str], most: int = MOST_LISTED) -> list[dict]:
     ]
 
 
+def _most(counts: Counter[str], most: int = MOST_LISTED) -> dict[str, int]:
+    """The names counted most with the count of each, the largest first,
+    for what a page looks up by its name: a session names as many tools
+    as it likes."""
+    return dict(counts.most_common(most))
+
+
+def _kinds(counts: Counter[str]) -> dict[str, int]:
+    """How many events there are of each kind, of those there are most of
+    (see _most), a call being of the kind its tool names. With every kind
+    that is no tool's name among them, however few events it has: they
+    are few (see Kind), and a page counts the choices it offers by them."""
+    said = _most(counts)
+    for kind in Kind:
+        if counts[kind]:
+            said[kind.value] = counts[kind]
+    return said
+
+
 def _counted(counts: Counter[str]) -> dict:
     """How many names a list has in all and what their counts come to,
     for a page to say what its MOST_LISTED leave out."""
@@ -295,7 +314,7 @@ class Tally:
             self.destinations.values(), key=Destination.rank, reverse=True
         )
         return {
-            "kinds": dict(self.kinds.most_common()),
+            "kinds": _kinds(self.kinds),
             "who": dict(self.who),
             "wrong": self.wrong,
             "first": self.first,
@@ -320,6 +339,7 @@ class Tally:
             "secrets": _largest(self.secrets),
             "listening": _largest(self.listening),
             "counted": {
+                "kinds": _counted(self.kinds),
                 "programs": _counted(self.programs),
                 "secrets": _counted(self.secrets),
                 "listening": _counted(self.listening),
@@ -343,7 +363,7 @@ def figures_said(figures: Figures) -> dict:
         "prompts": figures.prompts,
         "from_outside": dict(figures.from_outside),
         "calls": sum(figures.calls.values()),
-        "by_tool": dict(figures.calls.most_common()),
+        "by_tool": _most(figures.calls),
         "failed": figures.outcomes.failed,
         "refused": figures.outcomes.refused,
         "tokens": {
@@ -359,6 +379,7 @@ def figures_said(figures: Figures) -> dict:
         ],
         "pages": _largest(figures.pages),
         "counted": {
+            "by_tool": _counted(figures.calls),
             "written": _counted(written.counts),
             "written_outside": _counted(Counter(written.outside)),
             "pages": _counted(figures.pages),

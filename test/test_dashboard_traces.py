@@ -327,9 +327,44 @@ class CountedTest:
         said = tally.said()
         assert len(said["programs"]) == MOST_LISTED
         assert said["counted"] == {
+            "kinds": {"all": 1, "count": 2 * (MOST_LISTED + 3)},
             "programs": {"all": MOST_LISTED + 3, "count": 2 * (MOST_LISTED + 3)},
             "secrets": {"all": 0, "count": 0},
             "listening": {"all": 0, "count": 0},
+        }
+
+    def test_the_kinds_past_the_most_listed(self):
+        # A tool is named by the session, as many of them as it likes: the
+        # kinds that are no tool's are given all the same, a page counts
+        # what it offers to choose by them
+        tally = Tally()
+        for at in range(MOST_LISTED + 3):
+            call = Event(1.0, Who.CLAUDE, f"mcp__s__tool{at}", ["x"], {}, call=True)
+            tally.add(call)
+            tally.add(call)
+        tally.add(Event(1.0, Who.SANDBOX, Kind.HEALTH, ["x"], {}))
+        said = tally.said()
+        assert len(said["kinds"]) == MOST_LISTED + 1
+        assert said["kinds"]["health"] == 1
+        assert said["counted"]["kinds"] == {
+            "all": MOST_LISTED + 4,
+            "count": 2 * (MOST_LISTED + 3) + 1,
+        }
+
+    def test_the_tools_past_the_most_listed(self):
+        calls = Counter({f"mcp__s__tool{at}": at + 1 for at in range(MOST_LISTED + 2)})
+        figures = dataclasses.replace(session_figures([], "/project"), calls=calls)
+        said = figures_said(figures)
+        assert len(said["by_tool"]) == MOST_LISTED
+        # The largest first
+        assert next(iter(said["by_tool"].items())) == (
+            f"mcp__s__tool{MOST_LISTED + 1}",
+            MOST_LISTED + 2,
+        )
+        assert said["calls"] == sum(calls.values())
+        assert said["counted"]["by_tool"] == {
+            "all": MOST_LISTED + 2,
+            "count": sum(calls.values()),
         }
 
     def test_the_files_written_past_the_most_listed(self):
@@ -342,6 +377,7 @@ class CountedTest:
         said = figures_said(figures)
         assert len(said["written"]) == len(said["written_outside"]) == MOST_LISTED
         assert said["counted"] == {
+            "by_tool": {"all": 0, "count": 0},
             "written": {"all": MOST_LISTED + 2, "count": MOST_LISTED + 2},
             "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
             "pages": {"all": 2, "count": 4},
