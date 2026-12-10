@@ -104,6 +104,9 @@ class DashboardTest(LauncherTest):
         monkeypatch.setattr(sidecar, "DOCKER_SOCK", unix_socket)
         for name, value in networks(left=False).items():
             monkeypatch.setenv(name, value)
+        # The checks may run in a sandbox themselves, where --dashboard
+        # refuses to go on
+        monkeypatch.delenv(sidecar.IN_SANDBOX, raising=False)
 
     def left_behind(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A dashboard is there that an earlier launcher left."""
@@ -1043,6 +1046,19 @@ class CommandTest(DashboardTest):
             sidecar.dashboard(self.host, ["--url"])
         assert self.calls() == []
 
+    @pytest.mark.parametrize("args", [[], ["--url"], ["--new-key"]])
+    def test_refused_in_a_sandbox_before_anything_is_tried(
+        self, args: list[str], monkeypatch: pytest.MonkeyPatch
+    ):
+        # Its Docker starts no container: docker's own errors would follow
+        self.images_env(monkeypatch, IMAGE.tag)
+        self.wanted()
+        monkeypatch.setenv(sidecar.IN_SANDBOX, "claude-proj")
+        with pytest.raises(Fatal, match="this runs in a sandbox, .* on the host"):
+            sidecar.dashboard(self.host, args)
+        assert self.calls() == []
+        assert not self.place(sidecar.TOKEN_FILE).exists()
+
     def test_takes_no_argument_but_url_or_new_key(self):
         usage = r"usage: .* --dashboard \[--url \| --new-key\]"
         for args in (
@@ -1114,6 +1130,14 @@ class LaunchTest(LauncherTest):
         result = self.launch("--dashboard", "--url", **self.images_env())
         assert result.status == 1
         assert "no session runs with the dashboard to hold it up" in result.stderr
+        assert result.calls == []
+
+    def test_refused_in_a_sandbox(self):
+        result = self.launch("--dashboard", CLAUDE_AIRLOCK_SANDBOX="claude-proj")
+        assert result.status == 1
+        assert "this runs in a sandbox, whose Docker starts no dashboard" in (
+            result.stderr
+        )
         assert result.calls == []
 
     def test_its_options_are_one_at_a_time(self):

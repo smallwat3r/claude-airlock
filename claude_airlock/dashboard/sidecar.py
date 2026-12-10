@@ -198,6 +198,10 @@ LET_GO_EVERY = 0.1
 # started, and between two tries
 ANSWER_SECONDS = 30.0
 ANSWER_EVERY = 0.5
+# What a session's environment says of where it runs, the name of its
+# container: a launcher started in one finds it there, and its Docker,
+# where it has one, starts no container
+IN_SANDBOX = "CLAUDE_AIRLOCK_SANDBOX"
 # The options of --dashboard, see dashboard: the one that prints the
 # address of the dashboard the sessions hold up and ends, and the one
 # that makes the key anew first
@@ -870,13 +874,14 @@ def dashboard(host: Host, args: list[str]) -> int:
     is gone. With --url, print the address and end, for the dashboard a
     session holds up: none would hold it once this ends. With --new-key,
     make its key anew first, and start it again with it: every browser
-    that held the key before is locked out."""
+    that held the key before is locked out. Fatal in a sandbox, before
+    anything is tried there."""
     if args not in ([], [URL], [NEW_KEY]):
         raise Fatal(f"usage: {NAME} --dashboard [{URL} | {NEW_KEY}]")
-    if os.environ.get("CLAUDE_AIRLOCK_SANDBOX"):
-        warn(
-            "this runs in a sandbox, whose Docker cannot start the dashboard:"
-            " run it on the host"
+    if os.environ.get(IN_SANDBOX):
+        raise Fatal(
+            f"this runs in a sandbox, whose Docker starts no dashboard: run {NAME}"
+            " --dashboard on the host"
         )
     if args == [URL] and not _held(host):
         raise Fatal(
