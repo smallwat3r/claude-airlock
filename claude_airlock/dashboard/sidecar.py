@@ -8,8 +8,10 @@ by the first session of the machine, unless one runs, and removed with
 the last, as the proxies the sessions share are (see proxy_use.py): a
 launcher holds a lock on USE_FILE for as long as it wants it up, and what
 is done to it is done by one launcher at a time (Lock.DASHBOARD). A
-session starts it in the background: the first build of its image takes
-a minute or more, and the session is neither held up nor failed for it.
+session starts it in the background, once it has lasted START_AFTER: the
+first build of its image takes a minute or more, and the session is
+neither held up nor failed for it, nor is one that is over at once made
+to start it. It lets go of it last, once what it left behind is checked.
 What went wrong then is in LOG, which --dashboard points to. --dashboard
 holds it up as a session does, builds its image in the foreground when
 it has to, and prints the address to open it at, until Ctrl-C, a kill or
@@ -167,6 +169,17 @@ LOG_LIMIT = 1024 * 1024
 # How long a session leaves a build that failed before it tries again:
 # --dashboard tries at once, and says why it fails
 RETRY_SECONDS = 3600.0
+# The seconds a session lasts before it starts the dashboard: a run that
+# is over at once (claude -p in a script, a loop of them) neither builds
+# its image nor starts it to remove it at once, its networks taken out
+# of docker's pools meanwhile
+START_AFTER = 10.0
+# The seconds a launcher that lets go of the dashboard waits for whoever
+# starts or removes it meanwhile, its own thread or another launcher, and
+# between two tries: a start may have an image fetched first, which the
+# end of a session does not wait out
+LET_GO_SECONDS = 20.0
+LET_GO_EVERY = 0.1
 # Seconds --dashboard waits for the dashboard to answer once it is
 # started, and between two tries
 ANSWER_SECONDS = 30.0
@@ -583,11 +596,16 @@ def let_go(host: Host, own: str = "") -> None:
     """Remove the dashboard, its proxy and its networks once nothing
     wants them, see _in_use. Of docker no more is asked than whether
     anything of it is there, where no launcher holds it and nothing is:
-    every session asks as it ends, whatever its settings. Best effort:
-    what is left is removed with the next session that ends."""
+    every session asks as it ends, whatever its settings. Whoever starts
+    or removes it meanwhile is waited for, LET_GO_SECONDS at the most
+    and with a line that says so. Best effort: what is left is removed
+    with the next session that ends."""
+    held = host.state.locked_within(
+        Lock.DASHBOARD, LET_GO_SECONDS, LET_GO_EVERY, _say_let_go_waits
+    )
     try:
-        with host.state.locked(Lock.DASHBOARD):
-            if _held(host) or not _there() or _in_use(host, own):
+        with held as alone:
+            if not alone or _held(host) or not _there() or _in_use(host, own):
                 return
             for container in (DASHBOARD, DASHBOARD_DOCKER):
                 docker_ok("rm", "--force", container)
@@ -597,11 +615,23 @@ def let_go(host: Host, own: str = "") -> None:
         pass
 
 
+def _say_let_go_waits() -> None:
+    """Say what a launcher that lets go of the dashboard waits for, and
+    for how long at the most. To nobody when the terminal is gone, the
+    dashboard is let go of all the same."""
+    with contextlib.suppress(UserLeft):
+        warn(
+            "waiting for the dashboard, which is being started or removed, to"
+            f" let go of it: {LET_GO_SECONDS:.0f} seconds at the most, then it is"
+            " left for the next session that ends"
+        )
+
+
 @contextmanager
 def _wanted(host: Host) -> Iterator[None]:
     """The dashboard wanted for as long as the block lasts (see USE_FILE),
-    and started in the background unless it runs. Nothing where the file
-    cannot be held."""
+    and started in the background, unless it runs, once the block has
+    lasted START_AFTER. Nothing where the file cannot be held."""
     try:
         use = lock_file(_place(host, USE_FILE), shared=True)
     except OSError:
@@ -609,22 +639,26 @@ def _wanted(host: Host) -> Iterator[None]:
         return
     # Not waited for: what it does once the session is over is let go
     # of, and a build it started goes on for the next session
-    threading.Thread(target=_bring_up, args=(host,), daemon=True).start()
+    start = threading.Timer(START_AFTER, _bring_up, (host,))
+    start.daemon = True
+    start.start()
     try:
         yield
     finally:
+        start.cancel()
         os.close(use)
 
 
 @contextmanager
 def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
     """For as long as the session of a name lasts, the dashboard up: as
-    it is wanted, started in the background unless it runs, and removed
-    once the session is over, unless something else wants it. With
-    CLAUDE_AIRLOCK_DASHBOARD=0 the session neither wants nor starts it,
-    and still removes one nothing wants as it ends: what a --dashboard
-    that was killed left, its proxy with the Docker socket, is not left
-    for good where the sessions run without it."""
+    it is wanted, started in the background once the session has lasted
+    a while, unless it runs, and removed once the session is over,
+    unless something else wants it. With CLAUDE_AIRLOCK_DASHBOARD=0 the
+    session neither wants nor starts it, and still removes one nothing
+    wants as it ends: what a --dashboard that was killed left, its proxy
+    with the Docker socket, is not left for good where the sessions run
+    without it."""
     try:
         with _wanted(host) if settings.dashboard else contextlib.nullcontext():
             yield

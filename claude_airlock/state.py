@@ -43,6 +43,7 @@ from .files import (
     append_line,
     bounded_lines,
     json_object,
+    lock_within,
     locked,
     plain_or_why,
     private_dir,
@@ -490,6 +491,22 @@ class State:
         the launcher to say why it waits."""
         with locked(os.path.join(self.made(), lock.value), waiting):
             yield
+
+    @contextmanager
+    def locked_within(
+        self, lock: Lock, seconds: float, every: float, waiting: Callable[[], None]
+    ) -> Iterator[bool]:
+        """Hold a Lock for as long as the block lasts, waiting for whoever
+        holds it no longer than so many seconds, see lock_within of
+        files.py: whether it is held. waiting is called first when
+        another holds it, for the launcher to say what it waits for."""
+        path = os.path.join(self.made(), lock.value)
+        held = lock_within(path, seconds, every, waiting)
+        try:
+            yield held is not None
+        finally:
+            if held is not None:
+                os.close(held)
 
     def _of_project(self, name: str, kept: Kept) -> Lines:
         """The record of Lines of a name for this project, and the one of

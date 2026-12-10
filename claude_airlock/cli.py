@@ -376,7 +376,15 @@ def session(plan: Plan) -> int:
             container_name(host, os.environ) as name,
             ending_passed_on(name) as ending,
         ):
-            with session_network(settings, host, name) as reach:
+            # The dashboard of every session, up while this one runs, and
+            # let go of last, once what the session left behind is
+            # checked: it may wait for a launcher that starts or removes
+            # the dashboard meanwhile, which the check is not held up by,
+            # and Ctrl-C is no longer held then
+            with (
+                dashboard_held(settings, host, name),
+                session_network(settings, host, name) as reach,
+            ):
                 status = named_session(plan, name, ending, runtime, reach)
             return ending.status(status)
 
@@ -568,9 +576,6 @@ def recorded_session(
     # The container whose network namespace the session is in
     owner = capture or name
     with contextlib.ExitStack() as running:
-        # The dashboard of every session, up while this one runs, let go
-        # of last: removed once nothing else wants it
-        running.enter_context(dashboard_held(settings, host, name))
         # What is done once the recorders are, see where the start is
         # noted
         at_last = running.enter_context(contextlib.ExitStack())

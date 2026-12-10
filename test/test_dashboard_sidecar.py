@@ -23,6 +23,7 @@ from claude_airlock.dashboard import sidecar
 from claude_airlock.dashboard.access import TOKEN, read_token
 from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
+from claude_airlock.notice import UserLeft
 from claude_airlock.sandbox.ending import END_SIGNALS
 from claude_airlock.sandbox.net import socket_proxy
 from claude_airlock.sandbox.net.egress_proxy import (
@@ -33,6 +34,7 @@ from claude_airlock.sandbox.net.egress_proxy import (
 )
 from claude_airlock.sandbox.net.shared_proxy import SIDECAR_CONFIG_LABEL
 from claude_airlock.settings import Host, Settings
+from claude_airlock.state import Lock
 
 # An image as small as a context can be, its tag that of what it holds
 IMAGE = sidecar.DashboardImage(
@@ -483,6 +485,54 @@ class LetGoTest(DashboardTest):
         sidecar.let_go(self.host)
         assert not [call for call in self.calls() if is_removal(call)]
 
+    def held_elsewhere(self) -> int:
+        """Another launcher starts or removes the dashboard meanwhile."""
+        return lock_file(os.path.join(self.host.state.made(), Lock.DASHBOARD.value))
+
+    def test_one_being_started_is_waited_for_with_a_line_that_says_so(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        self.left_behind(monkeypatch)
+        elsewhere = self.held_elsewhere()
+        say = sidecar._say_let_go_waits
+
+        def said_then_done() -> None:
+            say()
+            os.close(elsewhere)
+
+        monkeypatch.setattr(sidecar, "_say_let_go_waits", said_then_done)
+        sidecar.let_go(self.host)
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+        said = capsys.readouterr().err
+        assert said.startswith("claude-airlock: waiting for the dashboard, which is")
+        assert f"{sidecar.LET_GO_SECONDS:.0f} seconds at the most" in said
+        assert said.count("\n") == 1
+
+    def test_one_being_started_for_long_holds_no_end_up(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        # A start can take minutes, an image fetched first
+        self.left_behind(monkeypatch)
+        self.cleanup.callback(os.close, self.held_elsewhere())
+        monkeypatch.setattr(sidecar, "LET_GO_SECONDS", 0.3)
+        sidecar.let_go(self.host)
+        assert self.calls() == []
+        assert "waiting for the dashboard" in capsys.readouterr().err
+
+    def test_a_terminal_that_is_gone_does_not_keep_it_from_being_let_go(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.left_behind(monkeypatch)
+        elsewhere = self.held_elsewhere()
+
+        def gone(message: str) -> None:
+            os.close(elsewhere)
+            raise UserLeft(message)
+
+        monkeypatch.setattr(sidecar, "warn", gone)
+        sidecar.let_go(self.host)
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
     @pytest.mark.parametrize("left", NETWORKS)
     def test_a_network_left_alone_is_removed_too(
         self, left: str, monkeypatch: pytest.MonkeyPatch
@@ -530,11 +580,25 @@ class HeldTest(DashboardTest):
         self.left_behind(monkeypatch)
         brought = threading.Event()
         monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
+        monkeypatch.setattr(sidecar, "START_AFTER", 0.0)
         with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
             assert brought.wait(10)
             assert sidecar._in_use(self.host)
             assert not [call for call in self.calls() if is_removal(call)]
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    def test_a_session_over_at_once_starts_none(self, monkeypatch: pytest.MonkeyPatch):
+        # A one-shot run would build it, start it and remove it at once
+        brought: list[Host] = []
+        monkeypatch.setattr(sidecar, "_bring_up", brought.append)
+        before = set(threading.enumerate())
+        with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
+            assert sidecar._held(self.host)
+            (waiting,) = set(threading.enumerate()) - before
+        waiting.join(10)
+        assert not waiting.is_alive()
+        assert brought == []
+        assert self.calls() == [THERE]
 
     def test_a_start_that_fails_is_logged(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
@@ -799,6 +863,13 @@ class LaunchTest(LauncherTest):
         assert "no session runs with the dashboard to hold it up" in result.stderr
         assert result.calls == []
 
+    def test_a_session_over_at_once_asks_no_more_than_whether_one_is_there(self):
+        # A one-shot run neither builds, starts nor removes one
+        result = self.launch("-p", "hi", CLAUDE_AIRLOCK_DASHBOARD="1")
+        assert result.status == 0, result.stderr
+        named = [c for c in result.calls if any(DASHBOARD in arg for arg in c)]
+        assert named == [THERE]
+
     @pytest.mark.parametrize("setting", ["0", "1"])
     def test_one_nobody_holds_is_removed_once_a_session_is_over(self, setting: str):
         # Whatever the session's own setting: one left by a --dashboard
@@ -808,12 +879,16 @@ class LaunchTest(LauncherTest):
         )
         assert result.status == 0, result.stderr
         calls = result.calls
-        removals = [n for n, call in enumerate(calls) if is_removal(call)]
-        assert [calls[n] for n in removals[-4:]] == REMOVED
-        # Whatever the start in the background did, it did before
-        started = [
-            n
-            for n, call in enumerate(calls)
-            if call[0] == "run" and DASHBOARD in call[2]
-        ]
-        assert all(n < removals[-4] for n in started)
+        assert [call for call in calls if is_removal(call)] == REMOVED
+        assert not [call for call in calls if call[0] == "run" and DASHBOARD in call[2]]
+
+    def test_let_go_of_last_once_what_the_session_left_is_checked(self):
+        # It may wait for a launcher that starts the dashboard, which
+        # the check must not wait for
+        result = self.launch(**networks(left=True))
+        assert result.status == 0, result.stderr
+        calls = result.calls
+        gone = ["ps", "--all", "--filter=name=claude-proj", "--format={{.Names}}"]
+        checked = max(n for n, call in enumerate(calls) if call == gone)
+        assert calls.index(THERE) > checked
+        assert [call for call in calls[checked:] if is_removal(call)] == REMOVED
