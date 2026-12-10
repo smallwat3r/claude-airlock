@@ -25,17 +25,18 @@ from dataclasses import astuple, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import urlsplit
 
 from ..events import Event, Kind, Who, Wrong
-from ..settings import EGRESS_PORT
 from .records.door_events import uses_of
 from .records.net_events import (
+    asked_for,
     made_connection,
     opened_secret,
+    proxied_containers,
     proxy_request,
     stands_out,
     taken_connection,
+    to_the_proxy,
 )
 from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace
@@ -249,7 +250,7 @@ class Network:
         """A connection, or what was sent another way than over TCP, to
         where it went, see add. One left open by what was known of it by
         the end, as its line says, which is the least it carried."""
-        if _to_the_proxy(event, proxied):
+        if to_the_proxy(event, proxied):
             return
         values = event.fields
         out, back = _count(values.get("bytes_out")), _count(values.get("bytes_in"))
@@ -273,19 +274,6 @@ class Network:
         else:
             self.uploads += 1
             self.uploaded += _count(event.fields.get("bytes_out"))
-
-
-def _to_the_proxy(event: Event, proxied: AbstractSet[object]) -> bool:
-    """Whether an event is of a connection a proxied container made to the
-    egress proxy, and that went through to it: one that was refused or
-    not answered asked the proxy for nothing, and is counted as what it
-    is."""
-    values = event.fields
-    return (
-        values.get("port") == EGRESS_PORT
-        and values.get("container") in proxied
-        and event.wrong is Wrong.NO
-    )
 
 
 def _marked(events: list[Event], field: str) -> int:
@@ -355,11 +343,7 @@ class Stats:
         self.flags += flags
         # The containers that went out through the egress proxy, by its
         # requests the trace has of them
-        proxied = {
-            event.fields.get("container")
-            for event in traced.events
-            if proxy_request(event)
-        }
+        proxied = proxied_containers(traced.events)
         for event in traced.events:
             if event.who in FROM_TRANSCRIPTS and event.kind not in NOTED_OF_CLAUDE:
                 self._add_command(event)
@@ -463,15 +447,9 @@ def _destination(values: dict) -> Destination:
 
 
 def _proxied_to(values: dict) -> Destination:
-    """Where a request to the egress proxy asked to go: the host of its
-    URL, or the host it asked to be connected to."""
-    url = str(values.get("url"))
-    try:
-        host = urlsplit(url if "//" in url else f"//{url}").hostname
-    except ValueError:
-        host = None
+    """Where a request to the egress proxy asked to go, see asked_for."""
     return Destination(
-        str(values.get("protocol")), (host or url).lower(), _count(values.get("port"))
+        str(values.get("protocol")), asked_for(values), _count(values.get("port"))
     )
 
 

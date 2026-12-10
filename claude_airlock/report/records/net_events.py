@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from ...events import Event, Kind, Stage, Who, Wrong, clean, flat, labelled
 from ...oldest import forget_oldest
@@ -45,6 +47,7 @@ from ...recording.procwatch import MOST_DESCRIPTORS
 from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
 from ...recording.records import TracedSession, read_traced_sessions
 from ...recording.started import stays_between
+from ...settings import EGRESS_PORT
 from ...state import TRACED_SESSIONS
 from ..shown import (
     DROPPED,
@@ -187,6 +190,38 @@ def proxy_request(event: Event) -> bool:
     """Whether an event is of a request to the egress proxy, see
     proxy_event."""
     return event.kind is Kind.NET and "denied" in event.fields
+
+
+def asked_for(values: Mapping[str, object]) -> str:
+    """Where a request to the egress proxy asked to go, by the values of
+    its event: the host of its URL, or the host it asked to be connected
+    to, the URL itself when it names none."""
+    url = str(values.get("url"))
+    try:
+        host = urlsplit(url if "//" in url else f"//{url}").hostname
+    except ValueError:
+        host = None
+    return (host or url).lower()
+
+
+def proxied_containers(events: Iterable[Event]) -> set[object]:
+    """The containers that went out through the egress proxy, by the
+    requests to it the events have of them, see name_container."""
+    return {event.fields.get("container") for event in events if proxy_request(event)}
+
+
+def to_the_proxy(event: Event, proxied: AbstractSet[object]) -> bool:
+    """Whether an event is of a connection a proxied container made to the
+    egress proxy, and that went through to it: what it asked the proxy
+    for is told by the proxy's log, and counted by where it asked to go.
+    One that was refused or not answered asked the proxy for nothing, and
+    is counted as what it is."""
+    values = event.fields
+    return (
+        values.get("port") == EGRESS_PORT
+        and values.get("container") in proxied
+        and event.wrong is Wrong.NO
+    )
 
 
 def stands_out(event: Event) -> bool:
