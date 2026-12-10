@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from harness import LauncherTest
 
+from claude_airlock import docker
 from claude_airlock.dashboard import sidecar
 from claude_airlock.dashboard.access import TOKEN, read_token
 from claude_airlock.errors import Fatal
@@ -43,6 +44,18 @@ IMAGE = sidecar.DashboardImage(
 )
 DASHBOARD = sidecar.DASHBOARD
 DOCKER = sidecar.DASHBOARD_DOCKER
+# What docker run says as it fetches an image it has not, and of a port
+# taken since it was found free
+FETCHED = (
+    "Unable to find image 'proxy@sha256:be1a' locally\n"
+    "docker.io/proxy@sha256:be1a: Pulling from proxy\n"
+    "Status: Downloaded newer image for proxy@sha256:be1a\n"
+)
+TAKEN = (
+    "docker: Error response from daemon: driver failed programming external"
+    " connectivity on endpoint claude-airlock-dashboard: port is already"
+    " allocated.\n"
+)
 REMOVED = [
     ["rm", "--force", DASHBOARD],
     ["rm", "--force", DOCKER],
@@ -472,6 +485,45 @@ class HeldTest(DashboardTest):
     @staticmethod
     def no_port() -> int:
         raise Fatal("no port is free for the dashboard")
+
+    def bring_up(self, monkeypatch: pytest.MonkeyPatch) -> str:
+        """Start it as a session does, the image there: what the log
+        says of it."""
+        monkeypatch.setattr(sidecar.DashboardImage, "of_checkout", lambda: IMAGE)
+        self.images_env(monkeypatch, IMAGE.tag)
+        self.wanted()
+        sidecar._bring_up(self.host)
+        return self.place(sidecar.LOG).read_text()
+
+    def test_what_docker_says_of_a_start_goes_to_the_log_alone(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        # The session's terminal is the launcher's error output: docker's
+        # progress written there would land in Claude's screen
+        says = {DOCKER: {"says": FETCHED}, DASHBOARD: {"says": TAKEN, "status": 125}}
+        monkeypatch.setenv("FAKE_DETACHED", json.dumps(says))
+        logged = self.bring_up(monkeypatch)
+        assert capfd.readouterr() == ("", "")
+        assert len(self.runs_of(DOCKER)) == len(self.runs_of(DASHBOARD)) == 1
+        # Why it failed, in docker's own words, before what came of it
+        assert logged.index(FETCHED) < logged.index(TAKEN)
+        assert logged.index(TAKEN) < logged.index("the dashboard was not started:")
+
+    def test_a_docker_that_does_not_answer_a_start_is_said_in_the_log_alone(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        its_kind = docker.patience
+
+        def short_for_the_one(args: tuple[str, ...]) -> float:
+            return 0.3 if args[:2] == ("network", "create") else its_kind(args)
+
+        monkeypatch.setattr(docker, "patience", short_for_the_one)
+        monkeypatch.setenv("FAKE_HANGS", "network create")
+        logged = self.bring_up(monkeypatch)
+        assert capfd.readouterr() == ("", "")
+        assert "docker network create did not end within 0 seconds" in logged
+        assert f"{sidecar.DASHBOARD_NET} was not made" in logged
+        assert self.runs_of(DASHBOARD) == []
 
 
 class Interrupted:

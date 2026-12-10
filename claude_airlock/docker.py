@@ -48,8 +48,10 @@ USAGE = "Usage:"
 USAGE_HINT = re.compile(r"(See|Run) 'docker [^']*--help'")
 # For a command given the time of its kind, see patience
 ITS_KIND = -1.0
-# The seconds a thread gives the commands of their kind it runs while it
-# holds a patience of its own, see patient
+# What a thread holds for the docker commands it runs: the seconds it
+# gives them while it holds a patience of its own (see patient), and where
+# what they say of an error goes in place of the launcher's own error
+# output (see errors_in)
 _held = threading.local()
 # What every container the launcher starts is confined by: no capability
 # but those it is given back by name, and nothing it runs gains what it
@@ -150,6 +152,40 @@ def patient(seconds: float) -> Iterator[None]:
         _held.seconds = before
 
 
+@contextmanager
+def errors_in(log: IO[str]) -> Iterator[None]:
+    """Give each docker command this thread runs meanwhile a log as its
+    error output, where it would have the launcher's own, and write there
+    of one that does not end in its time, each still given the time of
+    its kind: for a thread that works behind a session, whose terminal
+    the launcher's error output is. What docker says as it fetches an
+    image or refuses a container would be written into Claude's screen
+    (see _bring_up of dashboard/sidecar.py)."""
+    before = getattr(_held, "errors", None)
+    _held.errors = log
+    try:
+        yield
+    finally:
+        _held.errors = before
+
+
+def _late(args: tuple[str, ...], seconds: float | None) -> None:
+    """Say of a docker command that it did not end in its time: in the
+    log of a thread that holds one (see errors_in), to the user unless
+    the thread holds a patience (see patient)."""
+    late = (
+        f"docker {' '.join(args[:2])} did not end within {seconds:.0f} seconds,"
+        " it is taken to have failed: is the daemon answering?"
+    )
+    log: IO[str] | None = getattr(_held, "errors", None)
+    if log is not None:
+        with suppress(OSError, ValueError):
+            log.write(late + "\n")
+            log.flush()
+    elif getattr(_held, "seconds", None) is None:
+        warn(late)
+
+
 def docker(
     *args: str,
     stdout: int | IO | None = None,
@@ -159,7 +195,8 @@ def docker(
     foreground: bool = False,
 ) -> subprocess.CompletedProcess:
     """Run a docker command, its output going where stdout and stderr say
-    (the launcher's own by default), read as text unless told not to. It
+    (the launcher's own by default, its errors to the log of a thread
+    that holds one, see errors_in), read as text unless told not to. It
     is given the time of its kind to end (see patience), another when
     told, or with None as long as it takes. One that does not end in its
     time is ended and said to have failed, with TIMED_OUT: whoever asked
@@ -178,6 +215,8 @@ def docker(
     group alone: one in the background of the terminal is stopped when it
     writes there, under stty tostop."""
     seconds = patience(args) if timeout == ITS_KIND else timeout
+    if stderr is None:
+        stderr = getattr(_held, "errors", None)
     try:
         return subprocess.run(
             [program(DOCKER), *args],
@@ -192,12 +231,7 @@ def docker(
     except OSError as problem:
         raise unstartable(problem, args) from None
     except subprocess.TimeoutExpired:
-        if getattr(_held, "seconds", None) is None:
-            warn(
-                f"docker {' '.join(args[:2])} did not end within"
-                f" {seconds:.0f} seconds, it is taken to have failed: is the"
-                " daemon answering?"
-            )
+        _late(args, seconds)
         return subprocess.CompletedProcess(
             [program(DOCKER), *args],
             TIMED_OUT,

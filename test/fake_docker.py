@@ -585,10 +585,25 @@ def build(args: list[str]) -> int:
     return 0
 
 
+def detached(args: list[str]) -> int:
+    """A container run detached does nothing, unless FAKE_DETACHED says
+    otherwise of its name, in JSON: what docker writes on its error
+    output as it runs it ("says", as of an image it fetches first), and
+    the status it ends with ("status")."""
+    names = [arg.removeprefix("--name=") for arg in args if arg.startswith("--name=")]
+    told = json.loads(os.environ.get("FAKE_DETACHED", "{}"))
+    of_it = told.get(names[0], {}) if names else {}
+    sys.stderr.write(of_it.get("says", ""))
+    return of_it.get("status", 0)
+
+
 def run(args: list[str]) -> int:
     """The session: FAKE_SESSION, a shell snippet run in place of the
-    container, with its status. A container run detached does nothing."""
-    if "--detach" in args or "FAKE_SESSION" not in os.environ:
+    container, with its status. A container run detached does nothing,
+    but what detached says."""
+    if "--detach" in args:
+        return detached(args)
+    if "FAKE_SESSION" not in os.environ:
         return 0
     import subprocess
 
@@ -612,9 +627,20 @@ ANSWERS: dict[str, Callable[[list[str]], int]] = {
 }
 
 
+def hang() -> None:
+    """A call the daemon does not answer, the one FAKE_HANGS names by its
+    first two words: it does not end before the launcher ends it. Not for
+    ever, should nothing end it."""
+    import time
+
+    time.sleep(60)
+
+
 def main(args: list[str]) -> int:
     """Write a call down, then answer it: the status to end with."""
     write_down(args)
+    if " ".join(args[:2]) == os.environ.get("FAKE_HANGS"):
+        hang()
     # What is run in a container is read the same as whichever user runs it
     if args[:1] == ["exec"] and args[1:2] and args[1].startswith("--user="):
         del args[1]

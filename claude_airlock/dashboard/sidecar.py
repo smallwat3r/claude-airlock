@@ -71,6 +71,7 @@ from ..docker import (
     docker_ok,
     docker_refused,
     env_arg,
+    errors_in,
     mount_arg,
 )
 from ..errors import Fatal
@@ -541,9 +542,12 @@ def _log(host: Host) -> Iterator[IO[str]]:
 def _bring_up(host: Host) -> None:
     """Start the dashboard for a session, building its image as needed,
     with what went wrong written to the log: on a thread of its own, it
-    has no word to say on the session's terminal."""
+    has no word to say on the session's terminal. Nor has docker, whose
+    commands write their errors to the log too (an image it fetches
+    first, a port taken meanwhile), one that does not end in its time
+    among them."""
     try:
-        with _log(host) as log:
+        with _log(host) as log, errors_in(log):
             try:
                 image = DashboardImage.of_checkout()
                 if _have_image(host, image, log, foreground=False):
