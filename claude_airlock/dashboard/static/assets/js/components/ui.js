@@ -78,7 +78,7 @@ export function RowToggle({ open, onToggle, label = "details" }) {
       "data-toggle": "",
       onClick: onToggle,
     },
-    h(Icon, { name: "chevron", className: "row-toggle__icon" }),
+    h(Icon, { name: "chevron", className: "chevron" }),
   );
 }
 

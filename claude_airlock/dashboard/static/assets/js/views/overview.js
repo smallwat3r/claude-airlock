@@ -9,6 +9,7 @@ import { api, isAbort } from "../api.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useTitle } from "../hooks.js";
+import { Icon } from "../icons.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
@@ -309,8 +310,13 @@ function Notes() {
     h(
       "summary",
       null,
-      `notes ${fmt.count(notes.length)}`,
-      h("span", { class: "text-quiet" }, ": what the log leaves out, and why"),
+      h(Icon, { name: "chevron", className: "chevron" }),
+      h(
+        "span",
+        null,
+        `notes ${fmt.count(notes.length)}`,
+        h("span", { class: "text-quiet" }, ": what the log leaves out, and why"),
+      ),
     ),
     h(NotesAbout, null),
     h(

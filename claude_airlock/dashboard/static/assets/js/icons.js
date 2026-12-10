@@ -23,14 +23,16 @@ const C = (cx, cy, r) => h("circle", { cx, cy, r });
  */
 const R = (x, y, width, height, rx) => h("rect", { x, y, width, height, rx });
 
-// The copy button's, and the chevron of a row that opens (see
-// RowToggle): what the dashboard says, it says in words
+// The copy button's, and the chevron of what opens (see RowToggle,
+// EventRow and the notes of the overview): what the dashboard says, it
+// says in words. Each is centred on the grid, the chevron for it to stay
+// where it is as it is turned.
 const SHAPES = {
-  chevron: () => [P("m9 5 7 7-7 7")],
+  chevron: () => [P("m8.5 5 7 7-7 7")],
   xCircle: () => [C(12, 12, 9), P("m15 9-6 6"), P("m9 9 6 6")],
   copy: () => [
-    R(9, 9, 11, 11, 2),
-    P("M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"),
+    R(9.5, 9.5, 11, 11, 2),
+    P("M5.5 15.5H5A1.5 1.5 0 0 1 3.5 14V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5"),
   ],
   check: () => [P("M20 6 9 17l-5-5")],
 };

@@ -12,6 +12,7 @@ import { api, isAbort, Latest, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js"
 import { cx, keep, kept } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
+import { Icon } from "../icons.js";
 import { go, link } from "../router.js";
 import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading } from "./ui.js";
@@ -192,7 +193,11 @@ function EventRow({ event, words, whole }) {
 
   const wrong = event.wrong > 0;
   const head = [
-    h("span", { class: "ev__caret", "aria-hidden": "true" }, whole ? (open ? "▾" : "▸") : " "),
+    h(
+      "span",
+      { class: "ev__caret" },
+      whole ? h(Icon, { name: "chevron", className: "chevron" }) : null,
+    ),
     h(
       "time",
       { class: "ev__time", dateTime: fmt.isoTime(event.t), title: fmt.fullTime(event.t) },

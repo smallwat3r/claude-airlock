@@ -1005,14 +1005,19 @@ svg {
   cursor: pointer;
 }
 
-.row-toggle__icon {
+/* The chevron of what opens: a row, an event, the notes. Turned down
+   while it is open. */
+.chevron {
+  flex: none;
   width: var(--size-icon-toggle);
   height: var(--size-icon-toggle);
   stroke-width: 2.25;
   transition: transform var(--duration-instant) var(--ease-out);
 }
 
-.row-toggle[aria-expanded="true"] .row-toggle__icon {
+.row-toggle[aria-expanded="true"] .chevron,
+.ev__head[aria-expanded="true"] .chevron,
+.notes[open] > summary .chevron {
   transform: rotate(90deg);
 }
 
@@ -1188,7 +1193,10 @@ svg {
   display: grid;
   grid-template-columns: var(--size-target) var(--size-time) var(--size-project) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
   gap: var(--space-3);
-  align-items: baseline;
+  /* Centred, not on the baseline: the chevron has none, and would sit
+     its text on its lower edge. Its cells are all of one size of text,
+     which centred share their baseline. */
+  align-items: center;
   padding: 0 var(--space-3) 0 var(--space-1);
   border-top: var(--size-hairline) solid var(--color-border-subtle);
   white-space: nowrap;
@@ -1271,19 +1279,37 @@ svg {
 }
 
 .notes {
+  --notes-indent: calc(var(--space-3) + var(--size-icon-toggle) + var(--space-1));
   background: var(--color-surface-panel);
   border: var(--size-hairline) solid var(--color-border);
   font-size: var(--text-sm);
 }
 
+/* The chevron in place of the marker of the browser, which is of the
+   font and sits where it puts it */
 .notes summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
+  list-style: none;
+  color: var(--color-text-primary);
   cursor: pointer;
 }
 
+.notes summary::-webkit-details-marker {
+  display: none;
+}
+
+.notes summary .chevron {
+  color: var(--color-text-secondary);
+}
+
+/* Under the words of the summary, after its chevron; a note's bullet
+   before them */
 .notes__about {
   margin: 0;
-  padding: 0 var(--space-3) var(--space-2);
+  padding: 0 var(--space-3) var(--space-2) var(--notes-indent);
 }
 
 .notes__about code {
@@ -1294,7 +1320,7 @@ svg {
 
 .notes__list {
   margin: 0;
-  padding: 0 var(--space-3) var(--space-2) var(--space-6);
+  padding: 0 var(--space-3) var(--space-2) var(--notes-indent);
   color: var(--color-text-secondary);
 }
 
@@ -1327,6 +1353,8 @@ svg {
   background: var(--color-surface-cursor);
 }
 
+/* Its text on one baseline, of a line as high as the row, for the line
+   to be in the middle of it: the link is smaller */
 .ev__head {
   display: flex;
   align-items: baseline;
@@ -1337,6 +1365,7 @@ svg {
   background: transparent;
   border: 0;
   font-size: var(--text-sm);
+  line-height: calc(var(--size-target) - 2 * var(--space-0));
   text-align: left;
   color: var(--color-text-secondary);
 }
@@ -1353,9 +1382,13 @@ button.ev__head:hover {
   outline-offset: calc(-1 * var(--size-ring));
 }
 
+/* Where the chevron of an event that opens is, in the middle of its
+   row: it has no baseline to share */
 .ev__caret {
-  width: 1ch;
+  display: flex;
   flex: none;
+  align-self: center;
+  width: var(--size-icon-toggle);
   color: var(--color-text-tertiary);
 }
 
@@ -1411,7 +1444,7 @@ button.ev__head:hover {
 .ev__lines,
 .ev__more,
 .ev__detail {
-  padding-left: calc(var(--space-2) + 1ch + var(--space-3) + var(--size-time) + var(--space-3));
+  padding-left: calc(var(--space-2) + var(--size-icon-toggle) + var(--space-3) + var(--size-time) + var(--space-3));
 }
 
 .ev__lines {
@@ -2622,8 +2655,11 @@ button.ev__head:hover {
     flex-basis: 45%;
   }
 
-  .logline {
-    grid-template-columns: var(--size-time) minmax(0, 1fr);
+  /* The chevron, the time and the project, the text under them from
+     where the time starts; of one session the text after the time */
+  .logline,
+  .loglines--one .logline {
+    grid-template-columns: var(--size-target) var(--size-time) minmax(0, 1fr);
     row-gap: 0;
   }
 
@@ -2633,11 +2669,7 @@ button.ev__head:hover {
   }
 
   .logline__text {
-    grid-column: 1 / -1;
-  }
-
-  .loglines--one .logline {
-    grid-template-columns: var(--size-time) minmax(0, 1fr);
+    grid-column: 2 / -1;
   }
 
   .loglines--one .logline__text {
@@ -2648,7 +2680,7 @@ button.ev__head:hover {
   .ev__lines,
   .ev__more,
   .ev__detail {
-    padding-left: calc(var(--space-2) + 1ch + var(--space-3));
+    padding-left: calc(var(--space-2) + var(--size-icon-toggle) + var(--space-3));
   }
 
   .help__row {
@@ -2663,7 +2695,7 @@ button.ev__head:hover {
     animation: none;
   }
 
-  .row-toggle__icon {
+  .chevron {
     transition: none;
   }
 }
