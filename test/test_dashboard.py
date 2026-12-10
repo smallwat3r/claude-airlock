@@ -17,7 +17,7 @@ import pytest
 from harness import LauncherTest
 from packets import answer, dns_response, pcap_file, tcp
 
-from claude_airlock.dashboard import access, api, live, queries
+from claude_airlock.dashboard import access, api, conversations, live, queries
 from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.catalogue import Project, Run, Status
 from claude_airlock.dashboard.reach import Captures, Reach, summed
@@ -28,6 +28,7 @@ from claude_airlock.recording import started
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.settings import Host, Settings
 
@@ -375,15 +376,25 @@ class ApiTest(LauncherTest):
         assert run["conversation"]["title"] == "Fix the build"
         assert self.dashboard.run(run["id"])["run"]["id"] == run["id"]
 
-    def test_a_project_and_its_conversations(self):
-        # The figures are made on a thread of their own, the first answer
-        # says they are to come
+    def test_a_project_and_its_conversations(self, monkeypatch: pytest.MonkeyPatch):
+        # The figures are made on a thread of their own, the first answers
+        # say they are to come: held back until both were read, a busy
+        # machine could make them in between
+        let = threading.Event()
+        light_figures = conversations.light_figures
+
+        def held(host: Host, path: Path) -> Figures:
+            let.wait(30)
+            return light_figures(host, path)
+
+        monkeypatch.setattr(conversations, "light_figures", held)
         made = threading.Event()
         self.dashboard.conversations.figures_maker.done = made.set
         said = self.dashboard.project(self.slug)
         assert (said["conversations"], said["pending"]) == (1, 1)
         listed = self.dashboard.project_conversations(self.slug)
         assert listed["conversations"][0]["figures"] is None
+        let.set()
         assert made.wait(30)
         said = self.dashboard.project(self.slug)
         assert said["pending"] == 0
