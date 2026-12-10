@@ -24,9 +24,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
       # ruff, its formatter, shellcheck and mypy, as the Makefile runs them.
-      # Which files and which rules: pyproject.toml. Which versions: uv.lock
-      - run: make lint types
+      # Which files and which rules: pyproject.toml. Which versions: uv.lock.
+      # Then the dashboard's scripts, tsc and prettier at the versions of
+      # package-lock.json, and its copy of Preact
+      - run: make lint types js
 
   test:
     runs-on: ${{ matrix.os }}

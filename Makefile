@@ -28,6 +28,23 @@ SHELL_SOURCES := docker/squid-ask-helper.sh \
 IMAGE_PYTHON := claude_airlock/recording/procwatch \
 	docker/features/excalidraw/excalidraw-export
 
+# The dashboard's scripts, checked by tsc and prettier at the versions of
+# package-lock.json, which npm installs into node_modules
+NPX ?= npx --no-install
+DASHBOARD_JS := claude_airlock/dashboard/static/assets/js
+# Preact as the browser loads it: each file as it is in node_modules, at
+# the same path under VENDOR (see the import map of index.html), with its
+# source map and its licence
+VENDOR := claude_airlock/dashboard/static/assets/vendor
+VENDORED := preact/LICENSE \
+	preact/dist/preact.mjs preact/dist/preact.mjs.map \
+	preact/hooks/dist/hooks.mjs preact/hooks/dist/hooks.mjs.map \
+	@preact/signals/LICENSE \
+	@preact/signals/dist/signals.module.js @preact/signals/dist/signals.module.js.map \
+	@preact/signals-core/LICENSE \
+	@preact/signals-core/dist/signals-core.module.js \
+	@preact/signals-core/dist/signals-core.module.js.map
+
 .DEFAULT_GOAL := help
 
 .PHONY: help
@@ -36,7 +53,7 @@ help: ## List the targets
 		{ printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: check
-check: lint types test bare ## Everything CI checks but the image build
+check: lint types js test bare ## Everything CI checks but the image build
 
 .PHONY: lint
 lint: ## ruff, its formatter and shellcheck
@@ -48,6 +65,28 @@ lint: ## ruff, its formatter and shellcheck
 types: ## mypy, and at the image's Python 3.11 what runs on it
 	$(MYPY)
 	$(MYPY) --python-version 3.11 $(IMAGE_PYTHON)
+
+node_modules: package.json package-lock.json
+	npm ci
+	@touch $@
+
+.PHONY: js
+js: node_modules ## The dashboard's scripts: tsc, prettier, and its copy of Preact against node_modules
+	$(NPX) tsc --project .
+	$(NPX) prettier --check $(DASHBOARD_JS) package.json tsconfig.json .prettierrc.json
+	@for file in $(VENDORED); do \
+		cmp -s "node_modules/$$file" "$(VENDOR)/$$file" \
+			|| { echo "$(VENDOR)/$$file is not the one of node_modules: make vendor"; exit 1; }; \
+	done
+
+# After a version of Preact changed in package.json (npm install
+# preact@VERSION), its files in the package are made those of node_modules
+.PHONY: vendor
+vendor: node_modules ## Copy Preact from node_modules into the dashboard
+	rm -rf $(VENDOR)
+	@for file in $(VENDORED); do \
+		mkdir -p "$(VENDOR)/$$(dirname "$$file")" && cp "node_modules/$$file" "$(VENDOR)/$$file" || exit 1; \
+	done
 
 .PHONY: test
 test: ## The unit tests, the Dockerfile of every feature among them, without Docker. One topic: make test K=trace

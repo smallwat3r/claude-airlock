@@ -483,8 +483,9 @@ claude-airlock --attach --list       # the sessions that run, attached to none
 ## Tests
 
 ```
-make check          # ruff, shellcheck, mypy, the tests and the bare launcher, as CI runs them
+make check          # ruff, shellcheck, mypy, the dashboard's scripts, the tests and the bare launcher, as CI runs them
 make test K=trace   # the tests with trace in their name, K="trace and not follow" too
+make js             # the dashboard's scripts: tsc, prettier, and its copy of Preact
 make coverage       # the tests measured, what they leave unrun least covered first, htmlcov/index.html
 make smoke          # the end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image
@@ -493,7 +494,11 @@ make upgrade        # refresh the pins, then rebuild the image
 The unit tests run the launcher against a fake `docker` that records
 every call. `make` runs the tools through [uv](https://docs.astral.sh/uv/)
 at the versions pinned in `uv.lock`, from `~/.cache/claude-airlock-venv`
-inside a sandbox, as the project's `.venv` is the host's. Run
+inside a sandbox, as the project's `.venv` is the host's. `make js` takes
+Node and npm: it installs TypeScript, Prettier and Preact at the versions
+of `package-lock.json` into `node_modules`, and checks that the copy of
+Preact the dashboard serves is theirs. After Preact is upgraded in
+`package.json`, `make vendor` copies it into the dashboard. Run
 `make smoke` on the host after changing the launcher, the Dockerfile
 parts or the sidecar configuration. CI runs it too, on Linux, and builds
 the image for arm64 as well.

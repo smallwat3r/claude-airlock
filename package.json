@@ -1,0 +1,16 @@
+{
+  "name": "claude-airlock-dashboard",
+  "private": true,
+  "description": "The dashboard's scripts: Preact as the browser loads it, copied into the package by make vendor, and the tools make js checks them with",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@preact/signals": "2.12.0",
+    "@preact/signals-core": "1.15.0",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "prettier": "3.10.2",
+    "typescript": "6.0.3"
+  }
+}

@@ -4,3 +4,4 @@ review*.txt
 .coverage
 .coverage.*
 htmlcov/
+node_modules/
