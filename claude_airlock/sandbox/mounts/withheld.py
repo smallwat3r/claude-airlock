@@ -39,7 +39,7 @@ from ...paths import (
     resolved_overlap,
     resolved_within,
 )
-from ...programs import RUN, use
+from ...programs import RUN, docker_reads, use
 from ...settings import CONTAINER_CLAUDE, Host
 from .hidden import (
     MOST_HELD,
@@ -528,7 +528,9 @@ class OwnFiles:
     see _sessions_own.
 
     And the programs of the host it runs, as it finds them, see running:
-    one a session can write would run on the host as the user."""
+    one a session can write would run on the host as the user. With what
+    docker reads by itself each time it is run, its own config, which
+    says what docker runs in its turn, see _refuse_read_by_docker."""
 
     host: Host
     parts: tuple[str, ...] = ()
@@ -555,15 +557,18 @@ class OwnFiles:
         node_modules/.bin) can hold a docker of its own, which the user's
         shell finds too: refused, not passed over for the next one on
         PATH, for the user to know. What the programs start by name,
-        docker's credential helpers and plugins, is looked for in the
-        directories of path that are neither such a directory nor
-        relative alone, which would be looked for from the project.
+        docker's credential helpers, is looked for in the directories of
+        path that are neither such a directory nor relative alone, which
+        would be looked for from the project. docker's plugins are looked
+        for where its own config says, never on PATH: Fatal for that
+        config where a session can write it, see _refuse_read_by_docker.
         Found again by again."""
         self._path = path
         self._run_found()
 
     def _run_found(self) -> None:
         """Find the programs on the PATH given running, see there."""
+        self._refuse_read_by_docker()
         path = self._path or ""
         found = {}
         for name in RUN:
@@ -588,6 +593,25 @@ class OwnFiles:
             and not self._sessions.reaches(directory, names=False)
         ]
         use(found, os.pathsep.join(kept))
+
+    def _refuse_read_by_docker(self) -> None:
+        """Fatal for what docker reads by itself each time it is run
+        (docker_reads of programs.py) where a session can write it, or
+        could, see Written.reaches: its config in a repository of
+        dotfiles a session is given, by a link or under another name.
+        The session names a directory of plugins there, and the next
+        docker build of the launcher runs the docker-buildx in it, on the
+        host as the user. Before the first docker command, and again by
+        again, as the launcher's own config is."""
+        for path in docker_reads(self.host.home):
+            said = self._sessions.reaches(path)
+            if said:
+                raise Fatal(
+                    f"refusing to run docker, which reads {flat(path)}: {said}."
+                    " It decides which plugins docker runs on the host as you,"
+                    " and which daemon it talks to: keep it, and what it leads"
+                    " to, outside every directory a session is given"
+                )
 
     def reading(self, path: str) -> str:
         """A file about to be read, or a directory about to be looked

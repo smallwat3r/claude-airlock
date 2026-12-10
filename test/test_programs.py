@@ -2,10 +2,13 @@
 and tmux: each found once where PATH leads first and run from there, and
 refused where a session can write it. A docker a session left in a
 directory of the project on PATH (direnv's PATH_add, node_modules/.bin)
-would run on the host as the user."""
+would run on the host as the user. And what docker reads by itself, its
+own config, refused where a session can write it: the plugins it names
+would run the same."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -165,3 +168,133 @@ class ProgramsWrittenTest(LauncherTest):
         own.running(os.pathsep.join(given[:4]))
         assert os.environ["PATH"] == os.defpath
         assert programs.program("docker") == "docker"
+
+
+class DockerConfigWrittenTest(LauncherTest):
+    """What docker reads by itself each time it is run, its own config,
+    where a session can write it: kept in a repository of dotfiles a
+    session is given, as the launcher's own config can be. docker looks
+    for its plugins where that config says, and docker build runs one."""
+
+    @pytest.fixture(autouse=True)
+    def dotfiles_made(self, sandbox: None) -> None:
+        self.dotfiles = self.home / "dotfiles"
+        self.kept = self.dotfiles / "docker"
+        self.kept.mkdir(parents=True)
+        (self.kept / "config.json").write_text("{}\n")
+        self.own = self.home / ".docker"
+
+    def launch(self, *args: str, **options: Any) -> Result:
+        """Launch with nothing noted of the launches before it: these
+        look at more than one."""
+        (self.work / "log").unlink(missing_ok=True)
+        return super().launch(*args, **options)
+
+    def session_names_a_plugin(self) -> Path:
+        """What a session given the dotfiles leaves there: a directory of
+        plugins named in docker's config, and a docker-buildx in it for
+        the next docker build to run. The plugin."""
+        plugins = self.kept / "plugins"
+        plugins.mkdir()
+        plugin = plugins / "docker-buildx"
+        plugin.write_text(PLANTED)
+        plugin.chmod(0o755)
+        config = {"cliPluginsExtraDirs": [str(plugins)]}
+        (self.kept / "config.json").write_text(json.dumps(config))
+        return plugin
+
+    def refused(self, read: Path, leads: Path | None = None) -> str:
+        """What is said of something docker reads that leads into the
+        dotfiles."""
+        return (
+            f"refusing to run docker, which reads {read}: it leads to"
+            f" {leads or os.path.realpath(read)}, in {self.dotfiles}, which a"
+            " session can write, or could at an earlier launch. It decides which"
+            " plugins docker runs on the host as you"
+        )
+
+    def test_a_config_of_docker_a_session_wrote_is_never_read_by_docker(self):
+        # A session was given the dotfiles, and docker's config is kept
+        # there since
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        plugin = self.session_names_a_plugin()
+        self.own.mkdir()
+        (self.own / "config.json").symlink_to(self.kept / "config.json")
+        said = self.refused(self.own / "config.json")
+        # Before docker is run at all, whatever the launcher is asked
+        for action in ((), ("--trace",), ("--dockerfile",), ("--rebuild",)):
+            result = self.launch(*action)
+            assert result.status == 1
+            assert said in result.stderr
+            assert result.calls == []
+        assert not Path(f"{plugin}.ran").exists()
+
+    def test_a_config_of_docker_this_session_is_given_is_refused(self):
+        self.own.mkdir()
+        (self.own / "config.json").symlink_to(self.kept / "config.json")
+        # Never given to a session, it is the user's own
+        assert self.launch().status == 0
+        # Refused before the session starts, which could write it for the
+        # launcher's docker to read as it ends
+        result = self.launch("--add-dir", str(self.dotfiles))
+        self.assert_refused(result, self.refused(self.own / "config.json"))
+
+    def test_each_thing_docker_reads_by_itself_is_held_to_it(self):
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        self.own.mkdir()
+        (self.kept / "cli-plugins").mkdir()
+        (self.kept / "contexts").mkdir()
+        for name in programs.DOCKER_READS:
+            assert (self.kept / name).exists()
+            (self.own / name).symlink_to(self.kept / name)
+            result = self.launch()
+            assert self.refused(self.own / name) in result.stderr
+            assert result.calls == []
+            (self.own / name).unlink()
+        # Or its whole directory a link there
+        self.own.rmdir()
+        self.own.symlink_to(self.kept)
+        result = self.launch()
+        assert self.refused(self.own / "config.json") in result.stderr
+        assert result.calls == []
+
+    def test_a_config_of_docker_under_another_name_is_refused(self):
+        # The same file under two names, as some keep their dotfiles: a
+        # session writes it in place under the other
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        self.own.mkdir()
+        os.link(self.kept / "config.json", self.own / "config.json")
+        self.session_names_a_plugin()
+        result = self.launch()
+        assert result.status == 1
+        assert (
+            f"refusing to run docker, which reads {self.own / 'config.json'}: it"
+            " is a file of 2 names (a hard link)"
+        ) in result.stderr
+        assert result.calls == []
+
+    def test_the_directory_docker_is_told_to_read_is_the_one_asked_about(self):
+        assert self.launch("--add-dir", str(self.dotfiles)).status == 0
+        self.session_names_a_plugin()
+        # Named by the variable docker takes it from, in the dotfiles
+        result = self.launch(DOCKER_CONFIG=str(self.kept))
+        assert self.refused(self.kept / "config.json") in result.stderr
+        assert result.calls == []
+        # Relative, it is looked for from the project, which a session
+        # was given
+        result = self.launch(DOCKER_CONFIG="tools/docker")
+        assert result.status == 1
+        assert (
+            "refusing to run docker, which reads tools/docker/config.json: it"
+            f" leads to {self.project}/tools/docker/config.json, in {self.project},"
+        ) in result.stderr
+        assert result.calls == []
+        # Named elsewhere, the one of the home is not read by docker, and
+        # is not asked about
+        self.own.symlink_to(self.kept)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        assert self.launch(DOCKER_CONFIG=str(elsewhere)).status == 0
+        # Set but empty is not set, to docker
+        result = self.launch(DOCKER_CONFIG="")
+        assert self.refused(self.own / "config.json") in result.stderr
