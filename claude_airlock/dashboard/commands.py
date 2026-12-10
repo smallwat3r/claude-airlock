@@ -4,6 +4,11 @@ it, where it and the programs it started connected, and of git and gh what
 the command does (see git_ops.py). Made once from the events of a trace,
 with the trace's view (see made_commands).
 
+Every name of a command is the session's to choose: a page is given
+each as a line of the trace shows it, cleaned and on one line (see flat
+of events.py), and a search looks through them so. What a command does
+of git is read from the command line as it was given.
+
 A process told of with the program and the command line of the process
 that made it is that process still, made and not yet another program (a
 fork, a subshell): it is not listed, and what it does is put with the one
@@ -20,8 +25,9 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 
-from ..events import Event, Kind, Who
+from ..events import Event, Kind, Who, flat
 from ..report.records.reached import Place
 from .destinations import Destination, add_told
 from .git_ops import Flagged, GitOp, git_op, program_name
@@ -74,11 +80,11 @@ class Command:
     def received(self) -> int:
         return sum(place.bytes_in for place in self.reached)
 
-    @property
+    @cached_property
     def text(self) -> str:
-        """What a search looks in: its command line and its directory, in
-        small letters."""
-        return " ".join((*self.argv, self.cwd)).lower()
+        """What a search looks in: its command line and its directory as
+        a page is given them, in small letters."""
+        return " ".join(map(flat, (*self.argv, self.cwd))).lower()
 
     def said(self) -> dict:
         ranked = sorted(self.reached, key=Destination.rank, reverse=True)
@@ -87,10 +93,10 @@ class Command:
             "t": self.when,
             "pid": self.pid,
             "ppid": self.ppid,
-            "exe": self.program,
-            "argv": list(self.argv),
-            "cwd": self.cwd,
-            "parent": self.parent,
+            "exe": flat(self.program),
+            "argv": [flat(arg) for arg in self.argv],
+            "cwd": flat(self.cwd),
+            "parent": flat(self.parent),
             "git": self.git.said() if self.git is not None else None,
             "bytes_out": self.sent,
             "bytes_in": self.received,

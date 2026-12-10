@@ -20,7 +20,7 @@ import enum
 from collections.abc import Set as AbstractSet
 from typing import NamedTuple
 
-from ...events import Event, Kind, Who
+from ...events import Event, Kind, Who, flat
 from .net_events import (
     asked_for,
     made_connection,
@@ -36,7 +36,9 @@ from .recorded import Recorded
 class Place(NamedTuple):
     """Where a connection went: by what, the name of the host, its
     address and the port. Of a request through the egress proxy, the host
-    it asked for: the proxy's log has no address of it."""
+    it asked for: the proxy's log has no address of it. The name as a
+    line of the trace shows it, cleaned and on one line (see flat): it is
+    the session's to choose."""
 
     protocol: str
     name: str
@@ -60,10 +62,10 @@ def place_of(event: Event) -> Place:
     values = event.fields
     protocol = str(values.get("protocol") or values.get("transport") or "?")
     if proxy_request(event):
-        return Place(protocol, asked_for(values), "", values.get("port"))
+        return Place(protocol, flat(asked_for(values)), "", values.get("port"))
     return Place(
         protocol,
-        str(values.get("name") or ""),
+        flat(values.get("name") or ""),
         str(values.get("address") or ""),
         values.get("port"),
     )

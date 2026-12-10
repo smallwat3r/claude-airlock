@@ -17,6 +17,8 @@ import posixpath
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
+from ..events import flat
+
 # The programs read here, by the name of the file they run
 GIT = "git"
 GH = "gh"
@@ -45,7 +47,7 @@ class Flagged:
     why: str
 
     def said(self) -> dict:
-        return {"flag": self.flag, "why": self.why}
+        return {"flag": self.flag, "why": flat(self.why)}
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,8 @@ class GitOp:
     subcommand, of gh its group and action), the directory it works in
     where known, the remote it names where it names one (a name or a URL,
     of gh a repository, of gh api the endpoint), whether it reaches a
-    remote, and its flags."""
+    remote, and its flags. Each as the command line has it: a page is
+    given what the session wrote of it cleaned and on one line, see said."""
 
     tool: str
     op: str
@@ -66,9 +69,9 @@ class GitOp:
     def said(self) -> dict:
         return {
             "tool": self.tool,
-            "op": self.op,
-            "repo": self.repo,
-            "remote": self.remote,
+            "op": flat(self.op),
+            "repo": flat(self.repo),
+            "remote": flat(self.remote),
             "reaches": self.reaches,
             "flags": [flagged.said() for flagged in self.flags],
         }

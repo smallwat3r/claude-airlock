@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from ..events import Event, Kind, Who, Wrong
+from ..events import Event, Kind, Who, Wrong, flat
 from ..report.layout import event_json
 from ..report.records.net_events import proxied_containers
 from ..report.records.reached import Place
@@ -206,7 +206,11 @@ def thinned[Point](points: Sequence[Point], most: int = MOST_POINTS) -> list[Poi
 
 
 def _largest(counts: Counter[str], most: int = MOST_LISTED) -> list[dict]:
-    return [{"name": name, "count": count} for name, count in counts.most_common(most)]
+    """The names counted most, each as a line of the trace shows it,
+    cleaned and on one line: a name is the session's to choose."""
+    return [
+        {"name": flat(name), "count": count} for name, count in counts.most_common(most)
+    ]
 
 
 def _counted(counts: Counter[str]) -> dict:
@@ -350,7 +354,9 @@ def figures_said(figures: Figures) -> dict:
         },
         "cost": figures.cost,
         "written": _largest(written.counts),
-        "written_outside": sorted(written.outside)[:MOST_LISTED],
+        "written_outside": [
+            flat(path) for path in sorted(written.outside)[:MOST_LISTED]
+        ],
         "pages": _largest(figures.pages),
         "counted": {
             "written": _counted(written.counts),
