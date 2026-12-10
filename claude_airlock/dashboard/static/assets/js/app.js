@@ -12,7 +12,7 @@ import { openWhileShown, Stream } from "./api.js";
 import { startClock } from "./clock.js";
 import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
-import { followHash, go, link, route } from "./router.js";
+import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
 import * as store from "./store.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
@@ -327,6 +327,23 @@ function Topbar({ name }) {
   );
 }
 
+// The stream of what the running sessions do, told to the store
+const stream = new Stream({
+  onRuns: store.setRuns,
+  onActivity: store.addActivity,
+  onNote: store.addNote,
+  onConnection: (state) => {
+    store.connection.value = state;
+  },
+});
+
+// The browser has the key again: the stream that was refused for want
+// of it is opened anew, and the reader taken back to where they were
+function unlocked() {
+  if (store.connection.value === "locked") stream.open();
+  leaveLocked();
+}
+
 /**
  * The page a route names
  * @param {{ at: Route }} props
@@ -350,7 +367,7 @@ function View({ at }) {
     case "conversation":
       return h(Conversation, { project: at.project, conversation: at.conversation, q: at.q });
     case "locked":
-      return h(Locked, null);
+      return h(Locked, { onUnlocked: unlocked });
     case "missing":
       return h(Missing, null);
   }
@@ -550,7 +567,7 @@ function App() {
   // Locked out, the page that says how to get in
   const locked = store.connection.value === "locked";
   useEffect(() => {
-    if (locked && at.name !== "locked") go(link.locked());
+    if (locked && at.name !== "locked") goLocked();
   }, [locked, at.name]);
 
   const shown = overlay.value;
@@ -583,14 +600,6 @@ function App() {
 function start() {
   const root = document.getElementById("app");
   if (!root) return;
-  const stream = new Stream({
-    onRuns: store.setRuns,
-    onActivity: store.addActivity,
-    onNote: store.addNote,
-    onConnection: (state) => {
-      store.connection.value = state;
-    },
-  });
   followHash();
   startClock();
   render(h(App, null), root);

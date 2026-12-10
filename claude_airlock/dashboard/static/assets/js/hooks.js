@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
-import { go, link } from "./router.js";
+import { goLocked } from "./router.js";
 
 /** @import { RefObject } from "preact" */
 
@@ -46,7 +46,7 @@ export function useAnswer(read, deps) {
       },
       (problem) => {
         if (controller.signal.aborted) return;
-        if (problem instanceof Locked) go(link.locked());
+        if (problem instanceof Locked) goLocked();
         else setState((was) => ({ ...was, problem, reading: false }));
       },
     );

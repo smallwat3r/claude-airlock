@@ -12,7 +12,7 @@ import { now } from "../clock.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useThrottled } from "../hooks.js";
-import { go, link } from "../router.js";
+import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
 import { Lines } from "../components/events.js";
 import { parseQuery } from "../components/search.js";
@@ -173,7 +173,7 @@ export function RunCommand({ run }) {
 export function Failed({ problem, retry }) {
   const locked = problem instanceof Locked;
   useEffect(() => {
-    if (locked) go(link.locked());
+    if (locked) goLocked();
   }, [locked]);
   if (locked) return null;
   return h(ErrorState, { problem, retry });

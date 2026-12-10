@@ -87,11 +87,19 @@ let visits = 0;
 // The page the hash names now
 export const route = signal(resolve(location.hash, visits));
 
+// Where the reader was before the page that says the dashboard is
+// locked, as a link: where to go back to once it is not (see leaveLocked)
+let beforeLocked = "";
+
 // Follow the hash as the reader goes from page to page
 export function followHash() {
-  window.addEventListener("hashchange", () => {
+  window.addEventListener("hashchange", (event) => {
     visits += 1;
-    route.value = resolve(location.hash, visits);
+    const next = resolve(location.hash, visits);
+    if (next.name === "locked" && route.value.name !== "locked") {
+      beforeLocked = new URL(event.oldURL).hash;
+    }
+    route.value = next;
   });
 }
 
@@ -150,6 +158,23 @@ export function conversationHref(slug, conversation) {
  */
 export function go(href) {
   location.hash = href.slice(1);
+}
+
+// Go to the page that says the dashboard is locked, in the place in the
+// history of the page that was refused, which leaveLocked puts back
+export function goLocked() {
+  location.replace(link.locked());
+}
+
+/**
+ * Leave the page that says the dashboard is locked for where the reader
+ * was before it, the overview when nowhere, as a page loaded locked: in
+ * its place in the history, where it took the place of that page
+ */
+export function leaveLocked() {
+  const to = beforeLocked.startsWith("#") ? beforeLocked : link.overview();
+  beforeLocked = "";
+  location.replace(to);
 }
 
 // The query of the page as its link holds it now, as typed since it opened

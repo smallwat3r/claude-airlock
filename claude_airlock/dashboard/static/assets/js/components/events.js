@@ -13,7 +13,7 @@ import { cx, keep, kept } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
-import { go, link } from "../router.js";
+import { goLocked } from "../router.js";
 import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading } from "./ui.js";
 
@@ -436,7 +436,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         if (done) setShown({ stuck: false, ...done.value, words, state: "read", problem: null });
       },
       (problem) => {
-        if (problem instanceof Locked) go(link.locked());
+        if (problem instanceof Locked) goLocked();
         else {
           const { events, made } = before;
           setShown({ ...READING, events, made, words, state: "failed", problem });

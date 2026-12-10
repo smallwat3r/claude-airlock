@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Latest, Locked } from "../api.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
-import { go, link } from "../router.js";
+import { goLocked } from "../router.js";
 import { dataTable } from "./table.js";
 import { ErrorState, Loading } from "./ui.js";
 
@@ -167,7 +167,7 @@ class Pages {
       await this.requests.run(work);
     } catch (error) {
       if (error instanceof Locked) {
-        go(link.locked());
+        goLocked();
         return;
       }
       this.failed = true;
