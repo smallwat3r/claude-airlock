@@ -6,16 +6,14 @@
 import { get } from "../api.js";
 import { h, reconcile, replace } from "../dom.js";
 import * as fmt from "../format.js";
-import { keepQuery, link } from "../router.js";
+import { link } from "../router.js";
 import { store } from "../store.js";
+import { activityLog } from "../components/activity.js";
 import { bar, dataTable, empty, pageHeader, panel, sparkline, stats, tag } from "../components/ui.js";
-import { filterInput, highlighted, holdsAll, parseQuery } from "../components/search.js";
 import { RUN_COLUMNS, ago, failed, failedCell, healthMissing, latestHealth, length, netOf, openTags, runName, runRowClass, titled } from "./parts.js";
 
-// The most lines the log shows, and the most ended sessions listed
-const LOG_SHOWN = 120;
+// The most ended sessions listed
 const RECENT_SHOWN = 15;
-const LOG_KEYS = ["project", "who", "what", "is"];
 
 const DAY_FIGURES = ["running", "sessions 24h", "prompts 24h", "calls 24h", "cost 24h", "flagged live"];
 const DAY_LABEL = "The last day";
@@ -134,113 +132,6 @@ function runningTable() {
   return { element: h("div", { class: "table-wrap" }, table), update };
 }
 
-// A line of the log: when, where, who, what, and its first line
-function logLine(item, names, words) {
-  const event = item.event;
-  const where = names.get(item.project) || item.project;
-  const target = item.run ? link.run(item.run) : link.project(item.project);
-  return h(
-    "li",
-    { class: ["logline", event.wrong && "logline--wrong"], dataset: { row: "" } },
-    h("time", { class: "logline__time", datetime: fmt.isNumber(event.t) ? new Date(event.t * 1000).toISOString() : null, title: fmt.fullTime(event.t) }, fmt.time(event.t)),
-    h("a", { class: "logline__project", href: target, "aria-label": `${where}, ${item.run ? "its session" : "the project"}, ${event.who} ${event.what} at ${fmt.time(event.t)}` }, highlighted(where, words)),
-    h("span", { class: ["logline__who", `ev__who--${event.who}`] }, event.who),
-    h("span", { class: "logline__what" }, event.what),
-    h("span", { class: "logline__text", title: event.lines[0] || null }, event.wrong ? h("span", { class: "logline__flag" }, "! ") : null, highlighted(event.lines[0] || "", words)),
-  );
-}
-
-// The words is: takes for a line that tells of something wrong
-const isWrong = (one) => one === "wrong" || one === "failed" || one === "flagged";
-
-// What a query of the log takes: project:, who:, what:, is:wrong, a minus
-// for the opposite of each, and words each line holds
-function logMatcher(text, names) {
-  const { terms, against, free } = parseQuery(text, LOG_KEYS);
-  const has = (list, value) => (list || []).some((one) => value.includes(one));
-  return (item) => {
-    const event = item.event;
-    const project = `${names.get(item.project) || ""} ${item.project}`.toLowerCase();
-    if (terms.project && !has(terms.project, project)) return false;
-    if (has(against.project, project)) return false;
-    if (terms.who && !terms.who.includes(event.who)) return false;
-    if ((against.who || []).includes(event.who)) return false;
-    if (terms.what && !terms.what.includes(event.what)) return false;
-    if ((against.what || []).includes(event.what)) return false;
-    if ((terms.is || []).some(isWrong) && !event.wrong) return false;
-    if ((against.is || []).some(isWrong) && event.wrong) return false;
-    if (!free.length) return true;
-    if (item.hay === undefined) item.hay = `${project} ${event.who} ${event.what} ${event.lines.join(" ")}`.toLowerCase();
-    return holdsAll(item.hay, free);
-  };
-}
-
-function activityLog(scope, q) {
-  let paused = false;
-  let waiting = 0;
-  let text = q;
-  const names = new Map();
-  const list = h("ol", { class: "loglines", "aria-label": "Latest events of the running sessions" });
-  const count = h("span", { class: "log-status" });
-  const pause = h("button", { class: "btn btn--sm", type: "button", "aria-pressed": "false" }, "pause");
-
-  const draw = () => {
-    for (const run of store.runs?.runs || []) names.set(run.project.slug, run.project.name);
-    const test = logMatcher(text, names);
-    const words = parseQuery(text, LOG_KEYS).free;
-    const items = [];
-    let matched = 0;
-    for (const item of store.activity) {
-      if (!test(item)) continue;
-      matched += 1;
-      if (items.length < LOG_SHOWN) items.push(item);
-    }
-    replace(count, text.trim() ? `${fmt.count(matched)}/${fmt.count(store.activity.length)}` : fmt.count(store.activity.length));
-    if (!items.length) {
-      const said = text.trim() ? "no line matches" : store.runs?.totals.running ? "waiting for activity" : "no session is running";
-      replace(list, h("li", { class: "loglines__empty" }, empty(said, text.trim() ? null : "what the running sessions do shows here as they do it")));
-      return;
-    }
-    if (list.querySelector(".loglines__empty")) replace(list);
-    // The words looked for are in what each line shows: made again when
-    // they change, kept otherwise
-    reconcile(list, items, (item) => `${item.seq}:${words.join(" ")}`, (item) => logLine(item, names, words), () => {});
-  };
-  const filter = filterInput({
-    value: q,
-    placeholder: "project:api who:claude what:bash is:wrong words",
-    label: "Filter the log: project:, who:, what:, is:wrong, a minus for the opposite, and words",
-    delay: 120,
-    onChange: (value) => {
-      text = value;
-      keepQuery(value);
-      draw();
-    },
-  });
-  scope.add(filter.stop);
-  pause.addEventListener("click", () => {
-    paused = !paused;
-    pause.setAttribute("aria-pressed", String(paused));
-    waiting = 0;
-    replace(pause, paused ? "resume" : "pause");
-    if (!paused) draw();
-  });
-  scope.add(
-    store.on("activity", () => {
-      if (!paused) return draw();
-      waiting += 1;
-      replace(pause, `resume +${fmt.count(waiting)}`);
-    }),
-  );
-  scope.add(store.on("runs", () => !paused && !store.activity.length && draw()));
-  draw();
-  return panel(
-    { title: "log", className: "panel--log", actions: [count, pause] },
-    h("div", { class: "toolbar toolbar--tight" }, filter.element),
-    list,
-  );
-}
-
 function recentTable(runs) {
   const { status, project, title, start, length: up, calls, failed: fail, cost } = RUN_COLUMNS;
   return dataTable({
@@ -275,7 +166,12 @@ export function overview(main, params, scope) {
       "div",
       { class: "split" },
       panel({ title: "ended", actions: h("a", { class: "link", href: link.runs() }, "all sessions"), flush: true }, recentBody),
-      activityLog(scope, params.q || ""),
+      activityLog({
+        scope,
+        q: params.q || "",
+        label: "Latest events of the running sessions",
+        idle: () => [store.runs?.totals.running ? "waiting for activity" : "no session is running", "what the running sessions do shows here as they do it"],
+      }),
     ),
     notes,
   );

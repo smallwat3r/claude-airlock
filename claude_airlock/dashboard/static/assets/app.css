@@ -467,10 +467,16 @@ svg {
 
 /* Two boxes of facts side by side once both have room, as high as each
    other */
-.pair {
+/* A session and its sandbox side by side, and while it runs how it does
+   now: beside them where there is room for three, under them otherwise */
+.about {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+}
+
+.about > .slot {
+  display: contents;
 }
 
 /* A part of a page drawn only at times, which takes no gap while empty */
@@ -479,8 +485,22 @@ svg {
 }
 
 @media (min-width: 48rem) {
-  .pair {
+  .about {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .about > .slot > * {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 80rem) {
+  .about:has(> .slot > *) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .about > .slot > * {
+    grid-column: auto;
   }
 }
 
@@ -1115,6 +1135,16 @@ svg {
 .logline--wrong .logline__text,
 .logline__flag {
   color: var(--color-critical);
+}
+
+/* The log of one session: its lines without a project, and fewer of them
+   in view, above its charts */
+.loglines--one {
+  max-height: var(--size-feed-one);
+}
+
+.loglines--one .logline {
+  grid-template-columns: var(--size-time) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
 }
 
 .loglines__empty .empty {
@@ -2474,6 +2504,14 @@ button.ev__head:hover {
 
   .logline__text {
     grid-column: 1 / -1;
+  }
+
+  .loglines--one .logline {
+    grid-template-columns: var(--size-time) minmax(0, 1fr);
+  }
+
+  .loglines--one .logline__text {
+    grid-column: auto;
   }
 
   /* An event's lines under its time rather than after it */

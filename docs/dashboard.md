@@ -76,15 +76,17 @@ A session that ended without its launcher, killed, is marked cut short.
 ### A session
 
 ![A running session: the command that follows it in a terminal, the
-session and how its sandbox was started side by side, its memory,
-processes and CPU now and since the page opened, with the peaks of a
-build and of end-to-end tests, and the start of its
+session, how its sandbox was started and its memory, processes and CPU
+now side by side, the log of what it does as it comes, a page of the
+Vite docs it fetched at the top, its health since the page opened, with
+the peaks of a build and of end-to-end tests, and the start of its
 conversation](img/dashboard-session.png)
 
 One sandbox, from its start to its end: how it was started (runtime,
 image, limits, network, what was recorded, the doors opened), its
-memory, processes and CPU, live while it runs, and its conversation,
-as on the page of a conversation. At the top, the `--trace` command
+memory, processes and CPU, live while it runs, with the log of what it
+does as it comes, and its conversation, as on the page of a
+conversation. At the top, the `--trace` command
 that shows it in a terminal, to copy.
 
 `sessions` lists them all, the latest first, a hundred at a time and
@@ -163,7 +165,7 @@ values:
 | Ctrl-K | `is`, `project`, `status` | `is:conv project:api redis` |
 | The sessions, and a project's | `status`, `net`, `project`, `reached` | `status:running reached:pypi.org` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
-| The overview's log | `project`, `who`, `what`, `is` | `project:api what:bash` |
+| The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
 | The events | `who`, `what`, `is` | `who:claude what:bash,read -is:call is:wrong` |
 
 - A comma between values for any of them: `what:bash,read`.

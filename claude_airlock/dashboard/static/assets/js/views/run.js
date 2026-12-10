@@ -1,7 +1,8 @@
 // One run of claude-airlock: the command that reaches it from a terminal,
-// the session and how its sandbox was started, side by side, its health
-// while it runs, and its conversation as --trace tells of it, last: one
-// that is long would push what comes after it out of reach.
+// the session and how its sandbox was started side by side, with how it
+// does now while it runs, then the log of what it does and its health,
+// and its conversation as --trace tells of it, last: one that is long
+// would push what comes after it out of reach.
 
 import { get } from "../api.js";
 import { h, replace } from "../dom.js";
@@ -9,6 +10,7 @@ import * as fmt from "../format.js";
 import { currentQuery, link } from "../router.js";
 import { Scope } from "../scope.js";
 import { store } from "../store.js";
+import { activityLog } from "../components/activity.js";
 import { healthBoard } from "../components/chart.js";
 import { bar, dataTable, empty, facts, loading, pageHeader, panel, status, tag } from "../components/ui.js";
 import { conversationPanel } from "./conversation.js";
@@ -111,6 +113,7 @@ export function run(main, params, scope) {
   const commandSlot = h("div");
   const factsSlot = h("div");
   const liveSlot = h("div", { class: "slot" });
+  const logSlot = h("div", { class: "slot" });
   const chartsSlot = h("div", { class: "slot" });
   const conversationsSlot = h("div");
   let current = null;
@@ -119,6 +122,8 @@ export function run(main, params, scope) {
   // The charts of a running run, made once, given samples every so often
   let health = null;
   let chartsAt = 0;
+  // The log of a running run, made once, in a scope that ends as it does
+  let log = null;
   // The conversation shown, and the scope it lives in
   let shownConversation = null;
 
@@ -148,14 +153,36 @@ export function run(main, params, scope) {
     );
   };
 
+  const drawLog = (shown) => {
+    if (log) return;
+    log = new Scope();
+    const own = log;
+    scope.add(() => own.end());
+    replace(
+      logSlot,
+      activityLog({
+        scope: own,
+        of: (item) => item.run === shown.id,
+        named: false,
+        kept: false,
+        label: "Latest events of this session",
+        idle: () => ["waiting for activity", "what this session does shows here as it does it, from when the dashboard opened"],
+      }),
+    );
+  };
+
   const drawLive = (shown) => {
     if (shown.status !== "running") {
       replace(liveSlot);
+      replace(logSlot);
       replace(chartsSlot);
       health = null;
+      log?.end();
+      log = null;
       return;
     }
     replace(liveSlot, panel({ title: "now" }, liveNow(shown)));
+    drawLog(shown);
     const points = shown.live?.health || [];
     const counted = `${fmt.count(points.length)} samples since this page opened`;
     if (!health) {
@@ -207,11 +234,12 @@ export function run(main, params, scope) {
     drawLive(shown);
     if (!whole) return;
     replace(commandSlot, runCommand(shown));
-    replace(factsSlot, h("section", { class: "pair", "aria-label": "About this session" }, panel({ title: "session" }, sessionFacts(shown)), panel({ title: "sandbox" }, sandboxFacts(shown))));
+    // How it does now beside them, its slot kept with what it holds
+    replace(factsSlot, h("section", { class: "about", "aria-label": "About this session" }, panel({ title: "session" }, sessionFacts(shown)), panel({ title: "sandbox" }, sandboxFacts(shown)), liveSlot));
     drawConversations(shown);
     if (!drawn) {
       drawn = true;
-      replace(main, headerSlot, commandSlot, factsSlot, liveSlot, chartsSlot, conversationsSlot);
+      replace(main, headerSlot, commandSlot, factsSlot, logSlot, chartsSlot, conversationsSlot);
     }
   };
 
