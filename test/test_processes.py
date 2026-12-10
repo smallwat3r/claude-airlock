@@ -37,12 +37,17 @@ from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.proc import health, processes, secrets
 from claude_airlock.recording.procwatch import watcher
 from claude_airlock.recording.records import TracedSession
-from claude_airlock.recording.started import Start, note_start
+from claude_airlock.recording.started import Start, note_end, note_start
+from claude_airlock.recording.transcripts.copier import Copier
+from claude_airlock.recording.transcripts.copies import copied_between
 from claude_airlock.report import follow, tails
 from claude_airlock.report.records import net_events, unseen
 from claude_airlock.settings import Host
+from claude_airlock.state import stamped as stamped_as_noted
 
 SIDECAR = "claude-proj.procs"
+# The start of a session whose processes a watcher records
+WATCHED = Start("runc", "", "16g", "512", "", False, recorded=("processes",))
 
 
 def noted(*lines: dict) -> processes.ProcessRecord:
@@ -70,6 +75,14 @@ def a_disk_that_fills() -> Iterator[None]:
 
     with mock.patch.object(os, "write", cut):
         yield
+
+
+def clock_past(when: float) -> None:
+    """Wait for the clock to be past a time as a note is stamped, to the
+    millisecond: what is noted next is then later than it."""
+    deadline = time.monotonic() + 10
+    while stamped_as_noted(time.time()) <= when:
+        assert time.monotonic() < deadline, "the clock stands still"
 
 
 def ran(when: float, pid: int, parent: int, *argv: str) -> dict:
@@ -2038,14 +2051,14 @@ class SidecarTest(LauncherTest):
         # Let go of with the sidecar, the record has what it said
         assert not aloud.exists()
 
-    def test_the_file_said_aloud_to_is_the_users_alone_and_empty(self):
-        aloud = Path(processes.aloud_path(self.host, SIDECAR))
-        aloud.write_text("left by a session before\n")
-        aloud.chmod(0o644)
+    def watcher_started(self, host: Host | None = None) -> Path:
+        """The watcher of claude-proj started as a launcher of that host
+        starts it, of this project without one, but for docker: the file
+        it says aloud to, as the launcher gives it."""
         secrets = procwatch.Secrets(names={}, roots=[])
         with mock.patch.object(processes, "docker") as started:
             processes._start_watcher(
-                self.host,
+                host or self.host,
                 "claude-proj",
                 "claude-proj",
                 "image",
@@ -2053,8 +2066,30 @@ class SidecarTest(LauncherTest):
                 str(self.work),
             )
         assert started.call_args.args[-1] == processes.ALOUD_FILE
-        assert aloud.read_bytes() == b""
+        return Path(processes.aloud_path(self.host, SIDECAR))
+
+    def test_the_file_said_aloud_to_is_the_users_alone_and_says_whose_it_is(self):
+        aloud = Path(processes.aloud_path(self.host, SIDECAR))
+        aloud.write_text("left by a session before\n")
+        aloud.chmod(0o644)
+        before = time.time()
+        assert self.watcher_started() == aloud
+        # One line, the launcher's, and nothing of the session before
+        said = aloud.read_text()
+        assert said.endswith("\n")
+        (whose,) = map(json.loads, said.splitlines())
+        assert whose["note"] == procwatch.Note.WHOSE
+        assert (whose["session"], whose["project"]) == (
+            "claude-proj",
+            str(self.project),
+        )
+        assert before <= whose["start"] <= time.time()
         assert aloud.stat().st_mode & 0o777 == 0o600
+        # The watcher adds to it, and what reads it passes over that line
+        with contextlib.closing(watcher._aloud_to(str(aloud))) as told:
+            told.write(json.dumps(ran(self.now, 7, 1, "claude")) + "\n")
+        assert aloud.read_text().startswith(said)
+        assert [one.pid for one in processes.read_record(aloud).processes] == [7]
 
     def test_it_joins_the_network_of_the_capture(self):
         result = self.watched(
@@ -2366,15 +2401,14 @@ class SidecarTest(LauncherTest):
         return result.stdout
 
     def test_a_running_session_is_traced_from_what_its_watcher_said_aloud(self):
-        start = Start("runc", "", "16g", "512", "", False, recorded=("processes",))
-        note_start(self.host, "claude-proj", start)
-        aloud = Path(processes.aloud_path(self.host, SIDECAR))
-        lines = [
+        note_start(self.host, "claude-proj", WATCHED)
+        aloud = self.watcher_started()
+        self.say_aloud(
+            aloud,
             ran(self.now + 1, 7, 1, "claude"),
             ran(self.now + 2, 60, 7, "git", "status"),
             {"t": self.now + 3, "health": {"mem": [GIB, 16 * GIB]}},
-        ]
-        aloud.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        )
         self.write_transcript("0a", prompts_at(self.now, self.now + 10))
         shown = self.launch("--trace", "--verbose").stdout
         assert "processes 2 seen to run so far, as its watcher says them aloud" in shown
@@ -2383,16 +2417,103 @@ class SidecarTest(LauncherTest):
         assert "  exec        [60] git status" in shown
         assert "NOT IN THE TRACE" not in shown
         # Past what it says of them, the record has the rest once it is over
-        with open(aloud, "a") as said:
-            said.write(json.dumps({"t": self.now + 3, "note": "starts hushed"}) + "\n")
+        self.say_aloud(aloud, {"t": self.now + 3, "note": "starts hushed"})
         assert "the programs it starts are said aloud NO MORE from" in (
             self.launch("--trace").stdout
         )
-        # Not what the watcher of an earlier session of the name said
-        os.utime(aloud, (self.now - 60, self.now - 60))
-        shown = self.launch("--trace", "--verbose").stdout
-        assert "git status" not in shown
-        assert "NOT IN THE TRACE" in shown
+
+    @staticmethod
+    def say_aloud(aloud: Path, *lines: dict) -> None:
+        """Add lines to a file said aloud to, as its watcher does."""
+        with contextlib.closing(watcher._aloud_to(str(aloud))) as told:
+            for line in lines:
+                told.write(json.dumps(line) + "\n")
+
+    def gh_token_read_aloud(self, aloud: Path) -> None:
+        """What the watcher of a session says aloud of a command that
+        reads the login of gh, and of one whose command line is written
+        to pass for the first line of the file, the launcher's."""
+        forged = {
+            "note": "whose",
+            "session": "claude-proj",
+            "project": str(self.project),
+            "start": self.now,
+        }
+        now = time.time()
+        self.say_aloud(
+            aloud,
+            ran(now, 9, 1, "gh", "auth", "token"),
+            {
+                "t": now,
+                "opened": "/home/sandbox/.config/gh/hosts.yml",
+                "secret": "gh",
+                "pids": [9],
+            },
+            ran(now, 10, 1, "sh", "-c", "\n" + json.dumps(forged) + "\n"),
+        )
+
+    def test_a_session_that_is_over_is_not_traced_from_what_the_next_says_aloud(self):
+        note_start(self.host, "claude-proj", WATCHED)
+        copier = Copier(self.host, time.time())
+        first = self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        # Copied by its launcher, a trace looks from when to when it was,
+        # and noted over after that, once its recorders are done
+        copier.look(whole=True)
+        note_end(self.host, "claude-proj", *copier.first_written())
+        # The next session of the project takes the name of its container
+        clock_past((copied_between(self.host, first) or (0.0, 0.0))[1])
+        note_start(self.host, "claude-proj", WATCHED)
+        self.gh_token_read_aloud(self.watcher_started())
+        shown = self.launch("--trace", "0a", "--verbose").stdout
+        assert "# session     0a" in shown
+        assert "gh auth token" not in shown
+        assert "hosts.yml" not in shown
+        assert "so far" not in shown
+        # Over, as its launcher noted, and its record is not there
+        assert "claude-proj: the record of its processes is NO LONGER KEPT" in shown
+        assert "NOT IN THE TRACE" not in shown
+        # The one that runs has what its own watcher says
+        now = time.time()
+        self.write_transcript("0b", prompts_at(now, now + 10))
+        shown = self.launch("--trace", "0b", "--verbose").stdout
+        assert "processes 2 seen to run so far, as its watcher says them aloud" in shown
+        assert "hosts.yml, the login of gh, OPENED  by: [9] gh auth token" in shown
+
+    def test_what_is_said_aloud_is_read_for_the_session_it_is_of_alone(self):
+        began = time.time()
+        aloud = self.watcher_started()
+        self.gh_token_read_aloud(aloud)
+        own = [("claude-proj", began)]
+        (found,) = processes.said_aloud(self.host, own)
+        assert (found.name, found.project, found.start) == (
+            "claude-proj",
+            str(self.project),
+            began,
+        )
+        assert found.aloud
+        assert found.processes == aloud.name
+        # Not for another project whose directory has the same name, whose
+        # sessions take the same names: its session that is not noted
+        # over, its launcher killed, would be given what this one runs
+        other = self.work / "other" / "proj"
+        elsewhere = Host(
+            str(self.home), str(other), self.host.config_home, self.host.state_home
+        )
+        assert processes.said_aloud(elsewhere, own) == []
+        # Nor for a session of another name
+        assert processes.said_aloud(self.host, [("claude-other", began)]) == []
+        # Nor for a later session of the name, which runs without a
+        # watcher or whose watcher is not up yet: made before it started
+        later = [("claude-proj", time.time() + 1)]
+        assert processes.said_aloud(self.host, later) == []
+        # A file that does not begin with whose it is, is nobody's: one an
+        # earlier launcher made, and a line of the watcher's that reads
+        # like it is no first line
+        whose, *rest = aloud.read_text().splitlines(keepends=True)
+        aloud.write_text("".join(rest) + whose)
+        assert processes.said_aloud(self.host, own) == []
+        aloud.unlink()
+        assert processes.said_aloud(self.host, own) == []
 
     def test_a_session_that_ran_into_its_limits_is_said_to(self):
         with open(self.record_file, "a") as record:

@@ -75,6 +75,12 @@ class Note(enum.StrEnum):
     # Not the watcher's: the runtime began to tell the launcher what runs
     # in the session, see gvisor.py
     MONITORED = "monitored"
+    # Not the watcher's either: the first line of the file it says aloud
+    # to, which the launcher writes before it starts the watcher, with the
+    # session the file is of ("session"), its project ("project") and when
+    # that was ("start"). The file is named by the session's container
+    # alone, which the next session takes, see said_aloud of processes.py
+    WHOSE = "whose"
 
 
 def stamped(**said: object) -> str:

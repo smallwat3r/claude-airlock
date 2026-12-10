@@ -63,11 +63,11 @@ from ...background import in_background, wait_for
 from ...docker import container_running, docker, mount_arg
 from ...errors import Fatal
 from ...events import flat
-from ...files import open_plain, private_dir, whole_lines, write_whole
+from ...files import json_object, open_plain, private_dir, whole_lines, write_whole
 from ...settings import Host, Settings, variable
 from .. import procwatch
-from ..procwatch import Note, Secrets, is_loopback, started_last
-from ..records import TracedSession
+from ..procwatch import Note, Secrets, is_loopback, stamped, started_last
+from ..records import TracedSession, moment
 from ..sidecar import Sidecar
 from .health import Ended, Sample, read_health
 from .secrets import CLAUDE_PROGRAM
@@ -220,16 +220,14 @@ def said_aloud(host: Host, running: Iterable[tuple[str, float]]) -> list[TracedS
     """Of this project's sessions that run, each by its container and its
     start, what their watchers said aloud so far (see procwatch), each as
     a session of the record with no end, whose processes are those said.
-    None of a session whose watcher said nothing since it started: the
-    file of an earlier session of the name is made anew once its watcher
-    starts, after the session itself."""
+    None of a session the file of its container is not of, see _said_of:
+    the file is named by the container alone, a name the next session of
+    the project takes, and a session of another project whose directory
+    is named the same."""
     found = []
     for container, start in running:
         aloud = _aloud_file(host, Watcher.name_for(container))
-        try:
-            if os.stat(aloud).st_mtime < start:
-                continue
-        except OSError:
+        if not _said_of(aloud, host.project_dir, container, start):
             continue
         found.append(
             TracedSession(
@@ -241,6 +239,30 @@ def said_aloud(host: Host, running: Iterable[tuple[str, float]]) -> list[TracedS
             )
         )
     return found
+
+
+def _said_of(aloud: str, project: str, container: str, start: float) -> bool:
+    """Whether a file said aloud to is that of a project's session in a
+    container, started at a time: by its first line, the launcher's own
+    (see _start_watcher), which names the session and its project, and
+    says when the file was made for its watcher, which is after the
+    session started. The file of an earlier session of the name was made
+    before that: it is there until the watcher of the next starts, and
+    for as long as that one runs without a watcher. Not a file that
+    cannot be read, nor one without that line: it is nobody's."""
+    try:
+        with open(aloud, encoding="utf-8", errors="replace") as file:
+            whose = json_object(file.readline()) or {}
+    except OSError:
+        return False
+    made = moment(whose.get("start"))
+    return (
+        whose.get("note") == Note.WHOSE
+        and whose.get("session") == container
+        and whose.get("project") == project
+        and made is not None
+        and made >= start
+    )
 
 
 def _watcher_copy(host: Host, watcher: str) -> str:
@@ -308,14 +330,18 @@ def _start_watcher(
     capture sidecar). It runs the sandbox image, which has Python, as root
     with the two capabilities it takes to read as the session's user, and
     lets go of those itself. It is told which files hold secrets, see
-    secrets.py, and given the file it says aloud to, empty, see
-    aloud_path. It runs the copy of the watcher's package made for it
-    (package, see _watcher_copy)."""
+    secrets.py, and given the file it says aloud to, see aloud_path,
+    with whose it is as its first line and nothing else, see Note.WHOSE
+    of procwatch: the watcher adds to it. It runs the copy of the
+    watcher's package made for it (package, see _watcher_copy)."""
     watcher = Watcher.for_session(session, host.project_dir)
     aloud = aloud_path(host, watcher.name)
+    whose = stamped(
+        note=Note.WHOSE, session=session, project=watcher.project, start=watcher.start
+    )
     # Made anew, the user's alone: a watcher of an earlier session of the
     # name may have left one, with what it said and the mode it had
-    write_whole(aloud, "")
+    write_whole(aloud, whose)
     docker(
         "run",
         "--detach",

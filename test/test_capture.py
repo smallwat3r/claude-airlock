@@ -55,6 +55,7 @@ from claude_airlock.recording.net import lookups as lookups_module
 from claude_airlock.recording.net.pcap_file import Ended, PcapReader, ring_joined
 from claude_airlock.recording.proc import processes
 from claude_airlock.recording.reader import NotThis
+from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.report import layout
 from claude_airlock.report.records import net_events
 from claude_airlock.report.records.recorded import Recorded
@@ -2834,8 +2835,12 @@ class CaptureSessionTest(LauncherTest):
 
     def test_a_session_whose_record_is_not_there_says_why(self):
         self.start_noted(("connections", "processes"))
+        copier = Copier(self.host, time.time())
         now = time.time()
         self.write_transcript("0a", prompts_at(now, now + 10))
+        # Copied by its launcher, as the transcript of a sandboxed session
+        # is: a trace looks from when to when it was
+        copier.look(whole=True)
         stdout = self.launch("--trace").stdout
         for what in ("its capture", "the record of its processes"):
             assert (
@@ -2843,8 +2848,9 @@ class CaptureSessionTest(LauncherTest):
                 " over: see --trace --follow while it runs\n"
             ) in stdout
         assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
-        # Over, its line went with older ones or was not written
-        started.note_end(self.host, "claude-proj")
+        # Over, which a launcher notes once its recorders are done, after
+        # the last copy: its line went with older ones or was not written
+        started.note_end(self.host, "claude-proj", *copier.first_written())
         stdout = self.launch("--trace").stdout
         assert (
             "#   claude-proj: its capture is NO LONGER KEPT, its line of the record"

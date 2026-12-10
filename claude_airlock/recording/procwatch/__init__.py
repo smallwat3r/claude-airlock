@@ -45,7 +45,8 @@ aloud is kept until the session is over. And the first, as it is noted,
 for what runs in the session to be listed as it runs, no more of it than
 MOST_ALOUD_STARTED: a session that starts many programs does not hush
 what is said of its connections. It is said to a file of the launcher's,
-which no session has. The seventh when looks came much
+which no session has, after the line the launcher began it with, which
+says whose it is (see Note.WHOSE). The seventh when looks came much
 later than they are meant to, which is the session's doing: how many did
 since it was last said, how long after the look before them in all, and
 the longest of those. What lived shorter than that, then, was not seen.

@@ -526,17 +526,25 @@ def stays_between(host: Host, start: float, end: float) -> list[Stay]:
     as the record of starts has them, in the order they began: for a
     trace to tell a session whose record is not written yet, or no longer
     kept, from one that was not recorded, and where the model's API of
-    each was. From start as a note is stamped, see running_between."""
-    notes = start_record(host).read(host.project_dir, 0.0, end)
+    each was. From start as a note is stamped, see running_between.
+
+    Each is over when the record says it was, however long after the
+    second of the two times: all of the record is read for that, not
+    what was noted up to then alone. A trace looks from when to when the
+    transcript of a session was copied, and the end of a session is
+    noted after its last copy, once its recorders are done: read up to
+    there, every session that is over would be one that still runs, to
+    be told as that, and given what the session that runs now in a
+    container of its name says aloud (see said_aloud of processes.py)."""
+    notes = start_record(host).read(host.project_dir, 0.0, math.inf)
     since = stamped(start)
     found = []
     for note, over in _stays(notes):
-        if float(note["t"]) >= since or over is None or over >= since:
+        began = float(note["t"])
+        if began <= end and (began >= since or over is None or over >= since):
             said = Start.from_note(note)
             container = _text(note, "session")
-            found.append(
-                Stay(container, said.recorded, float(note["t"]), over, said.model_hosts)
-            )
+            found.append(Stay(container, said.recorded, began, over, said.model_hosts))
     return found
 
 

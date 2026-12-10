@@ -61,7 +61,8 @@ class Recorded:
         between start and end, and of those that run, what was recorded of
         their processes so far: the record of one recorded from outside
         (see being_recorded), what the watcher of another said aloud (see
-        said_aloud)."""
+        said_aloud). One runs that the record of starts does not have
+        over, however long after end that was noted, see stays_between."""
         running = [session for session in being_recorded(host) if session.start <= end]
         stays = stays_between(host, start, end)
         running += said_aloud(
