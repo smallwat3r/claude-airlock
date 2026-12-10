@@ -1,23 +1,18 @@
-"""What the dashboard is made of besides its HTTP server: who may reach it
-(access.py), the queues of the pages that follow it (live.py) and what
-its API says (api.py), read from a state directory as the launcher
-leaves it."""
+"""What the dashboard is made of besides its HTTP server: the queues of
+the pages that follow it (live.py), its catalogue of runs and what its
+API says (api.py), read from a state directory as the launcher leaves
+it. Who may reach it is in test_dashboard_access.py, what it makes of a
+trace's events in test_dashboard_traces.py."""
 
 from __future__ import annotations
 
-import base64
 import dataclasses
-import hashlib
 import itertools
 import json
 import os
-import re
-import stat
 import threading
 import unittest.mock
 import uuid
-from collections import Counter
-from http.cookies import SimpleCookie
 from pathlib import Path
 
 import pytest
@@ -25,7 +20,6 @@ from harness import LauncherTest
 from packets import answer, dns_response, pcap_file, tcp
 
 from claude_airlock.dashboard import (
-    access,
     api,
     commands,
     conversations,
@@ -33,188 +27,22 @@ from claude_airlock.dashboard import (
     queries,
     traces,
 )
-from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
 from claude_airlock.dashboard.containers import Listing
 from claude_airlock.dashboard.conversations import Conversations
-from claude_airlock.dashboard.reach import Captures, Reach, summed
+from claude_airlock.dashboard.reach import Reach, summed
 from claude_airlock.dashboard.traces import (
-    MOST_LISTED,
     Destination,
-    Tally,
-    figures_said,
 )
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
-from claude_airlock.recording.net.connection import Went
-from claude_airlock.recording.net.egress_log import ProxyRequest
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copies import copy_path
-from claude_airlock.report.records.net_events import (
-    name_container,
-    proxied_containers,
-    proxy_event,
-)
-from claude_airlock.report.transcripts.summary import Figures, Written, session_figures
+from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.runtime import Runtime
-from claude_airlock.settings import EGRESS_PORT, Host, Settings
-
-GIVEN = "A" * 43
-PORT = 29480
-
-
-class AccessTest:
-    @pytest.mark.parametrize(
-        ("header", "name"),
-        [
-            ("127.0.0.1:29480", "127.0.0.1"),
-            ("LocalHost", "localhost"),
-            ("[::1]:29480", "[::1]"),
-            ("[::1]", "[::1]"),
-            ("evil.example:29480", "evil.example"),
-            ("[::1]x", None),
-            ("[::1", None),
-            ("localhost:http", None),
-            ("", None),
-            (None, None),
-        ],
-    )
-    def test_the_name_of_a_host_header(self, header: str | None, name: str | None):
-        assert access.host_name(header) == name
-
-    @pytest.mark.parametrize(
-        "header", ["localhost:29480", "127.0.0.1:29480", "[::1]:29480", "LOCALHOST"]
-    )
-    def test_a_name_of_the_loopback_is_answered(self, header: str):
-        assert Access(GIVEN, PORT).allowed_host(header)
-
-    @pytest.mark.parametrize(
-        "header",
-        [
-            # A name an attacker has resolve to the loopback (DNS rebinding)
-            "127.0.0.1.nip.io:29480",
-            "localhost.evil.example",
-            "evil.example",
-            # Docker Desktop's name of the host, which a session reaches
-            "host.docker.internal:29480",
-            "0.0.0.0:29480",
-            "[::ffff:127.0.0.1]:29480",
-            None,
-        ],
-    )
-    def test_any_other_name_is_not(self, header: str | None):
-        assert not Access(GIVEN, PORT).allowed_host(header)
-
-    def test_the_token_as_a_bearer_or_in_the_cookie_of_its_port(self):
-        given = Access(GIVEN, PORT)
-        assert given.authorised(f"Bearer {GIVEN}", None)
-        assert given.authorised(f"bearer  {GIVEN} ", None)
-        assert given.authorised(None, f"other=1; airlock_dashboard_{PORT}={GIVEN}")
-
-    @pytest.mark.parametrize(
-        ("authorization", "cookie"),
-        [
-            (None, None),
-            ("", ""),
-            (f"Basic {GIVEN}", None),
-            (f"Bearer {GIVEN[:-1]}", None),
-            (f"Bearer {GIVEN}x", None),
-            ("Bearer", None),
-            # The cookie of a dashboard of another port
-            (None, f"airlock_dashboard_{PORT + 1}={GIVEN}"),
-            (None, f"airlock_dashboard_{PORT}="),
-            (None, 'airlock_dashboard_29480="; broken'),
-        ],
-    )
-    def test_without_the_token_none_gets_in(
-        self, authorization: str | None, cookie: str | None
-    ):
-        assert not Access(GIVEN, PORT).authorised(authorization, cookie)
-
-    def test_the_cookie_is_for_this_site_alone_and_no_script(self):
-        set_cookie = Access(GIVEN, PORT).cookie()
-        jar: SimpleCookie = SimpleCookie()
-        jar.load(set_cookie)
-        morsel = jar[f"airlock_dashboard_{PORT}"]
-        assert morsel.value == GIVEN
-        assert morsel["httponly"]
-        assert morsel["samesite"] == "Strict"
-        assert morsel["path"] == "/"
-        assert morsel["max-age"] == str(access.COOKIE_SECONDS)
-        assert "Domain" not in set_cookie
-
-    def test_the_way_in(self):
-        assert (
-            Access(GIVEN, PORT).entry_url("127.0.0.1")
-            == f"http://127.0.0.1:{PORT}/?token={GIVEN}"
-        )
-        assert Access(GIVEN, PORT).entry_url("::1").startswith(f"http://[::1]:{PORT}/")
-
-    def test_every_answer_keeps_what_it_shows_to_this_page(self):
-        policy = access.SECURITY_HEADERS["Content-Security-Policy"]
-        directives = dict(
-            part.strip().split(" ", 1) for part in policy.split(";") if part.strip()
-        )
-        assert directives["default-src"] == "'none'"
-        assert directives["script-src"] == f"'self' '{access.IMPORT_MAP_HASH}'"
-        assert directives["frame-ancestors"] == "'none'"
-        assert directives["require-trusted-types-for"] == "'script'"
-        assert directives["trusted-types"] == "'none'"
-        assert "unsafe" not in policy
-
-    def test_the_one_script_of_the_page_runs_by_its_hash(self):
-        page = (Path(access.__file__).parent / "static" / "index.html").read_text()
-        scripts = re.findall(r"<script([^>]*)>(.*?)</script>", page, re.DOTALL)
-        inline = [(attributes, text) for attributes, text in scripts if text]
-        assert [attributes for attributes, _ in inline] == [' type="importmap"']
-        digest = hashlib.sha256(inline[0][1].encode()).digest()
-        assert access.IMPORT_MAP_HASH == f"sha256-{base64.b64encode(digest).decode()}"
-
-
-class TokenTest:
-    def test_made_once_for_the_user_alone(self, tmp_path: Path):
-        path = str(tmp_path / "token")
-        made = access.made_token(path)
-        assert access.TOKEN.fullmatch(made)
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-        assert access.made_token(path) == made
-        assert os.listdir(tmp_path) == ["token"]
-
-    def test_launchers_that_make_it_at_once_keep_one(self, tmp_path: Path):
-        path = str(tmp_path / "token")
-        made: list[str] = []
-        ready = threading.Barrier(8)
-
-        def make() -> None:
-            ready.wait()
-            made.append(access.made_token(path))
-
-        threads = [threading.Thread(target=make) for _ in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        assert len(made) == 8
-        assert len(set(made)) == 1
-        assert os.listdir(tmp_path) == ["token"]
-
-    @pytest.mark.parametrize(
-        "kept", ["", "short", GIVEN + "x", GIVEN + " " + GIVEN, "A" * 42 + "!"]
-    )
-    def test_a_file_that_holds_no_token_is_refused(self, tmp_path: Path, kept: str):
-        path = tmp_path / "token"
-        path.write_text(kept)
-        with pytest.raises(ValueError, match="holds no token"):
-            access.read_token(str(path))
-        with pytest.raises(ValueError, match="holds no token"):
-            access.made_token(str(path))
-
-    def test_read_with_its_line_end(self, tmp_path: Path):
-        path = tmp_path / "token"
-        path.write_text(GIVEN + "\n")
-        assert access.read_token(str(path)) == GIVEN
+from claude_airlock.settings import Host, Settings
 
 
 class HubTest:
@@ -292,132 +120,6 @@ class JsonTest:
         assert api.choice_of([], [], "x", "0", []).call is None
         assert api.choice_of([], [], "", "0", []).wrong is False
         assert api.choice_of([], [], "", "", []).wrong is None
-
-
-def connection(name: str, port: int, **fields: object) -> Event:
-    """A connection as the record of the network gives it."""
-    values = {
-        "protocol": "tcp/https",
-        "name": name,
-        "address": "10.0.0.7",
-        "port": port,
-    }
-    return Event(1.0, Who.SANDBOX, Kind.NET, [name], values | fields)
-
-
-class TallyTest:
-    def test_connections_not_made_are_counted_by_destination(self):
-        tally = Tally()
-        for event in (
-            connection("db", 5432, outcome=Went.REFUSED),
-            connection("db", 5432, outcome=Went.REFUSED),
-            connection("db", 5432, outcome=Went.NO_ANSWER),
-            connection("db", 5432, outcome=Went.CLOSED, bytes_out=10, bytes_in=20),
-            connection("pypi.org", 443, outcome=Went.CLOSED, bytes_out=900),
-        ):
-            tally.add(event)
-        network = tally.said()["network"]
-        assert (network["refused"], network["unanswered"]) == (2, 1)
-        # Those that failed first, whatever the others carried
-        db, pypi = network["listed"]
-        assert (db["name"], db["count"], db["refused"], db["unanswered"]) == (
-            "db",
-            4,
-            2,
-            1,
-        )
-        assert (pypi["refused"], pypi["unanswered"]) == (0, 0)
-
-    def test_requests_to_the_egress_proxy_are_counted_where_they_asked_to_go(self):
-        # As --trace counts them: the connections of a proxied container
-        # to the proxy are what its requests went over, not counted again,
-        # and the proxy's log has no address of where they went
-        def asked(url: str, denied: bool = False) -> Event:
-            request = ProxyRequest(
-                10.0, 0.5, "172.20.0.5", denied, "CONNECT", url, 4000, 300
-            )
-            event = proxy_event(request)
-            name_container([event], "claude-proj", True)
-            return event
-
-        def to_the_proxy(container: str) -> Event:
-            return connection(
-                "egress-proxy",
-                EGRESS_PORT,
-                transport="tcp",
-                container=container,
-                outcome=Went.CLOSED,
-                bytes_out=700,
-                bytes_in=9000,
-            )
-
-        events = [
-            asked("Vite.dev:443"),
-            asked("vite.dev:443"),
-            asked("http://denied.test/x", denied=True),
-            to_the_proxy("claude-proj"),
-            to_the_proxy("claude-other"),
-        ]
-        tally = Tally(proxied_containers(events))
-        for event in events:
-            tally.add(event)
-        network = tally.said()["network"]
-        listed = {(one["name"], one["port"]): one for one in network["listed"]}
-        assert set(listed) == {
-            ("vite.dev", 443),
-            ("denied.test", 80),
-            ("egress-proxy", EGRESS_PORT),
-        }
-        vite = listed["vite.dev", 443]
-        assert (vite["protocol"], vite["address"], vite["count"]) == (
-            "proxy/https",
-            "",
-            2,
-        )
-        assert (vite["bytes_out"], vite["bytes_in"]) == (600, 8000)
-        assert (network["connections"], network["denied"]) == (4, 1)
-        # Of a container that asked the proxy for nothing, as it is
-        assert listed["egress-proxy", EGRESS_PORT]["bytes_in"] == 9000
-
-    def test_a_connection_refused_by_the_session_is_not_its_failure(self):
-        tally = Tally()
-        tally.add(connection("peer", 8080, outcome=Went.REFUSED, inbound=True))
-        (listed,) = tally.said()["network"]["listed"]
-        assert (listed["refused"], listed["inbound"]) == (0, 1)
-
-
-class CountedTest:
-    """A list of what a trace comes to gives MOST_LISTED of it, the
-    largest first, and says how many there are and what they come to."""
-
-    def test_the_programs_past_the_most_listed(self):
-        tally = Tally()
-        for at in range(MOST_LISTED + 3):
-            ran = Event(1.0, Who.SANDBOX, Kind.EXEC, [f"p{at}"], {"exe": f"/bin/p{at}"})
-            tally.add(ran)
-            tally.add(ran)
-        said = tally.said()
-        assert len(said["programs"]) == MOST_LISTED
-        assert said["counted"] == {
-            "programs": {"all": MOST_LISTED + 3, "count": 2 * (MOST_LISTED + 3)},
-            "secrets": {"all": 0, "count": 0},
-            "listening": {"all": 0, "count": 0},
-        }
-
-    def test_the_files_written_past_the_most_listed(self):
-        paths = [f"/elsewhere/f{at}" for at in range(MOST_LISTED + 2)]
-        figures = dataclasses.replace(
-            session_figures([], "/project"),
-            written=Written(Counter(paths), set(paths[1:])),
-            pages=Counter({"a.test": 3, "b.test": 1}),
-        )
-        said = figures_said(figures)
-        assert len(said["written"]) == len(said["written_outside"]) == MOST_LISTED
-        assert said["counted"] == {
-            "written": {"all": MOST_LISTED + 2, "count": MOST_LISTED + 2},
-            "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
-            "pages": {"all": 2, "count": 4},
-        }
 
 
 class FeedTest(LauncherTest):
@@ -982,25 +684,3 @@ class PlaceQueryTest:
         assert (said["connections"], said["bytes_out"], said["sessions"]) == (3, 15, 2)
         assert [one["name"] for one in said["projects"]] == ["api", "web"]
         assert said["latest_session"] == later.id
-
-
-class CapturesTest:
-    def test_a_runs_captures_are_those_of_its_container_in_its_time(self):
-        path = "/home/me/code/api"
-
-        def line(
-            name: str, start: float, end: float | None, file: str = "c"
-        ) -> TracedSession:
-            return TracedSession(name, path, start, capture=file, end=end)
-
-        before = line("claude-api", 10.0, 90.0, "before")
-        own = line("claude-api", 99.0, 200.0, "own")
-        other = line("claude-web", 120.0, 150.0, "other")
-        after = line("claude-api", 300.0, 400.0, "after")
-        unrecorded = TracedSession("claude-api", path, 100.0, ip="172.20.0.5")
-        captures = Captures([after, other, own, before, unrecorded])
-        # A capture starts before its run is noted to
-        assert captures.of(a_run(start=100.0, over=200.0)) == (own,)
-        assert captures.of(a_run(start=300.0, over=None)) == (after,)
-        assert captures.of(a_run(container="claude-none")) == ()
-        assert captures.of(a_run("/home/me/code/elsewhere")) == ()
