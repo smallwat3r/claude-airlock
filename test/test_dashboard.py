@@ -5,10 +5,13 @@ leaves it."""
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import hashlib
 import itertools
 import json
 import os
+import re
 import stat
 import threading
 import unittest.mock
@@ -147,10 +150,19 @@ class AccessTest:
             part.strip().split(" ", 1) for part in policy.split(";") if part.strip()
         )
         assert directives["default-src"] == "'none'"
-        assert directives["script-src"] == "'self'"
+        assert directives["script-src"] == f"'self' '{access.IMPORT_MAP_HASH}'"
         assert directives["frame-ancestors"] == "'none'"
         assert directives["require-trusted-types-for"] == "'script'"
+        assert directives["trusted-types"] == "'none'"
         assert "unsafe" not in policy
+
+    def test_the_one_script_of_the_page_runs_by_its_hash(self):
+        page = (Path(access.__file__).parent / "static" / "index.html").read_text()
+        scripts = re.findall(r"<script([^>]*)>(.*?)</script>", page, re.DOTALL)
+        inline = [(attributes, text) for attributes, text in scripts if text]
+        assert [attributes for attributes, _ in inline] == [' type="importmap"']
+        digest = hashlib.sha256(inline[0][1].encode()).digest()
+        assert access.IMPORT_MAP_HASH == f"sha256-{base64.b64encode(digest).decode()}"
 
 
 class TokenTest:

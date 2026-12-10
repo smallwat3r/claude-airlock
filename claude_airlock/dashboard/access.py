@@ -47,6 +47,10 @@ LOOPBACK_NAMES = frozenset(("localhost", "127.0.0.1", "[::1]"))
 # The cookie lasts thirty days: the token outlives the dashboard's
 # container, which comes and goes with the sessions
 COOKIE_SECONDS = 30 * 24 * 3600
+# The one script of the page that is not a file: the import map of
+# index.html, which says where Preact's modules are, by the hash of its
+# text, a script of the same text alone runs
+IMPORT_MAP_HASH = "sha256-49z4pYFsmIwZiK671w57NA2G0a9eMYrAFTYW3tr+W0Y="
 
 # What every answer says about itself. Nothing but the dashboard's own
 # files may run or be loaded, nothing may frame it, nothing is sent
@@ -57,8 +61,8 @@ COOKIE_SECONDS = 30 * 24 * 3600
 # slip that would not is refused by the browser.
 SECURITY_HEADERS: Mapping[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self';"
-        " img-src 'self' data:; font-src 'self'; connect-src 'self';"
+        f"default-src 'none'; script-src 'self' '{IMPORT_MAP_HASH}';"
+        " style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self';"
         " manifest-src 'self'; base-uri 'none'; form-action 'none';"
         " frame-ancestors 'none'; require-trusted-types-for 'script';"
         " trusted-types 'none'"

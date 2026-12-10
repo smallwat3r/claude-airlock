@@ -127,6 +127,21 @@ class PageTest(AppTest):
         assert answer.headers["Content-Type"].startswith("text/javascript")
         self.assert_secured(answer, "no-cache")
 
+    def test_the_modules_its_import_map_names_are_scripts(self):
+        page = self.ask("/").body.decode()
+        text = page.split('<script type="importmap">', 1)[1].split("</script>", 1)[0]
+        imports = json.loads(text)["imports"]
+        assert set(imports) == {
+            "preact",
+            "preact/hooks",
+            "@preact/signals",
+            "@preact/signals-core",
+        }
+        for path in imports.values():
+            answer = self.ask(path)
+            assert answer.status == 200, path
+            assert answer.headers["Content-Type"].startswith("text/javascript"), path
+
     @pytest.mark.parametrize(
         "path",
         [
