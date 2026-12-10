@@ -22,6 +22,7 @@ from ...words import shell_words
 from ..mounts.withheld import Written
 from ..plugins import INSTALLED
 from .bounded import (
+    LEFT_OUT,
     MOST_STAMPED_FILES,
     NOT_READ,
     UNWATCHED,
@@ -149,6 +150,9 @@ GIT_FILE_PREFIX = b"gitdir: "
 # The entry of a git config that has git take the hooks from another
 # directory than the hooks of the git directory, as git lists it
 HOOKS_PATH = b"core.hookspath"
+# No more entries of the home are listed for its dotfiles than this, see
+# _home_dotfiles: a home holds some hundreds
+MOST_HOME_ENTRIES = 5000
 # The entry that names the directory git makes every repository from
 # (git init, git clone), its hooks and its config with it, as git lists it
 TEMPLATE_DIR = b"init.templatedir"
@@ -833,6 +837,56 @@ def _user_hooks_files(
     return watched
 
 
+def _could_be_written(entry: os.DirEntry[str]) -> bool:
+    """Whether an entry of the home can be a file a session writes
+    elsewhere: a link, or a plain file of more than one name. Not one
+    that cannot be told."""
+    try:
+        if entry.is_symlink():
+            return True
+        plain = entry.is_file(follow_symlinks=False)
+        return plain and entry.stat(follow_symlinks=False).st_nlink > 1
+    except OSError:
+        return False
+
+
+def _home_dotfiles(
+    home: str, directories: Sequence[str], fingerprint: dict[str, str], look: Look
+) -> list[str]:
+    """The dotfiles of the home a session could have written, by their
+    paths there: each file directly in it whose name starts with a dot
+    that is a link, or has more than one name, and leads to a plain file
+    a session given the directories can write, see Written.reaches of
+    withheld.py. ~/.zshrc, ~/.profile, ~/.vimrc or ~/.tmux.conf kept as
+    links into a repository of dotfiles, as the git config often is: a
+    line a session adds there runs in the next shell, editor or tmux on
+    the host. One listing of the home, no more of it than
+    MOST_HOME_ENTRIES, the rest said to be left out, and each entry
+    asked about a step of the work of the look. No directory: a link to
+    one is as often the project itself, which every ordinary edit
+    changes, and a check that names all of it is one nobody reads. Nor
+    what the fingerprint has already, the git config, which is compared
+    as git lists it."""
+    listing = look.listing(home, MOST_HOME_ENTRIES)
+    if listing is None:
+        return []
+    if listing.more:
+        past = f"{home}: more than {MOST_HOME_ENTRIES} entries"
+        fingerprint[past + LEFT_OUT] = UNWATCHED
+    written = Written.of(directories)
+    found = []
+    for entry in listing.entries:
+        if not entry.name.startswith(".") or not _could_be_written(entry):
+            continue
+        if entry.path in fingerprint:
+            continue
+        if not look.step():
+            break
+        if os.path.isfile(entry.path) and written.reaches(entry.path):
+            found.append(entry.path)
+    return found
+
+
 def _user_template_files(
     configs: Sequence[str],
     directories: Sequence[str],
@@ -912,6 +966,7 @@ def host_exec_fingerprint(
     memory: Sequence[str] = (),
     shared_config: str = "",
     git_configs: Sequence[str] = (),
+    home: str = "",
     *,
     work: Budget,
 ) -> dict[str, str]:
@@ -932,7 +987,9 @@ def host_exec_fingerprint(
     names, see _user_hooks_files, and a relative one in each mounted
     directory, see git_dir_files, the directory their init.templateDir
     names, see _user_template_files, and the programs their commands
-    name, see _user_programs. Not seen: a CLAUDE.md below the top
+    name, see _user_programs. And the dotfiles of the home (home, none
+    looked for when it is empty) that lead where a session writes, see
+    _home_dotfiles. Not seen: a CLAUDE.md below the top
     of a project, and what a script goes on to run. The git directories
     and the trees of all of it together are looked at within one Look:
     the plugins and the memory directories, bounded on their own, apart.
@@ -945,6 +1002,8 @@ def host_exec_fingerprint(
     watched = _user_hooks_files(user_hooks, directories, fingerprint, look)
     watched += _user_template_files(git_configs, directories, fingerprint, look)
     watched += _user_programs(git_configs, directories, look)
+    if home:
+        watched += _home_dotfiles(home, directories, fingerprint, look)
     for directory in directories:
         watched += repository_files(
             directory, fingerprint, directories, look, user_hooks

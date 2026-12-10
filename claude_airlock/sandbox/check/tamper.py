@@ -94,6 +94,9 @@ class HostCheck:
     # that ended before it without a check that could be run
     next_to: tuple[str, ...] = ()
     ended_before: tuple[str, ...] = ()
+    # The home whose dotfiles are watched, empty in a check saved by a
+    # version that did not watch them
+    home: str = ""
 
     @classmethod
     def take(
@@ -104,12 +107,13 @@ class HostCheck:
         shared_config: str,
         own_projects: Sequence[str] = (),
         git_configs: Sequence[str] = (),
+        home: str = "",
     ) -> HostCheck:
         """The check of a session about to start, its fingerprints within
         one budget of work, see check_budget."""
         work = check_budget()
         before = host_exec_fingerprint(
-            watched, claude_dir, memory, shared_config, git_configs, work=work
+            watched, claude_dir, memory, shared_config, git_configs, home, work=work
         )
         build = build_fingerprint(watched, git_configs, work=work)
         return cls(
@@ -123,6 +127,7 @@ class HostCheck:
             tuple(sorted(own_projects)),
             projects_taken=True,
             git_configs=tuple(git_configs),
+            home=home,
         )
 
     def as_fields(self) -> dict[str, object]:
@@ -134,6 +139,7 @@ class HostCheck:
             "memory": self.memory,
             "shared_config": self.shared_config,
             "git_configs": list(self.git_configs),
+            "home": self.home,
             "next_to": list(self.next_to),
             "ended_before": list(self.ended_before),
             **(
@@ -161,14 +167,25 @@ class HostCheck:
             git_configs=tuple(_texts(pending.get("git_configs", []))),
             next_to=tuple(_texts(pending.get("next_to", []))),
             ended_before=tuple(_texts(pending.get("ended_before", []))),
+            home=str(pending.get("home", "")),
         )
+
+    def _dotfiles(self) -> list[str]:
+        """The dotfiles of the home the check watches, see _home_dotfiles
+        of fingerprint.py: what its fingerprint has directly in the home,
+        none in a check that does not watch them."""
+        if not self.home:
+            return []
+        return [path for path in self.before if os.path.dirname(path) == self.home]
 
     def _roots(self) -> list[str]:
         """Where what the check watches is: the mounted directories,
         ~/.claude, the memory directories, the config the sandboxed
-        sessions share and the user's git configs."""
+        sessions share, the user's git configs and the dotfiles of the
+        home it watches."""
         own = [self.claude_dir, self.shared_config]
-        return [*self.watched, *self.memory, *self.git_configs, *filter(None, own)]
+        files = [*self.git_configs, *self._dotfiles()]
+        return [*self.watched, *self.memory, *files, *filter(None, own)]
 
     def since(self, earlier: Sequence[Earlier]) -> HostCheck:
         """This check, going back to the start of each earlier one for what
@@ -230,6 +247,7 @@ class HostCheck:
             self.memory,
             self.shared_config,
             self.git_configs,
+            self.home,
             work=work,
         )
         report_tampering(
@@ -336,6 +354,7 @@ class PendingCheck:
                 shared_config,
                 sorted(own_names(host)),
                 home_git_configs(host),
+                host.home,
             )
         except Exception as problem:  # noqa: BLE001
             # Unforeseen, as for a check that is run: a traceback would end

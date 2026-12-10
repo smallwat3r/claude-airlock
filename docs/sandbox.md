@@ -485,6 +485,13 @@ rather than locked: the launcher warns when a session changed one.
   script one of its commands names by its whole path (`core.pager`,
   `core.editor`, an alias, a credential helper, a filter or a diff
   driver).
+- The dotfiles of your home that a session could write the same way:
+  `~/.zshrc`, `~/.profile`, `~/.vimrc` or `~/.tmux.conf` as a link to a
+  file of the project or of an extra directory, or as another name of
+  one. A line added there runs in the next shell, editor or tmux. The
+  files directly in your home whose name starts with a dot, not a
+  directory that is such a link (`~/.vim`, `~/.config`), nor what is
+  below one.
 
 Listed apart, to read before you build, test or commit there:
 
