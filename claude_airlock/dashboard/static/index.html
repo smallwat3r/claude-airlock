@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="dark light">
+    <title>airlock</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/assets/tokens.css">
+    <link rel="stylesheet" href="/assets/app.css">
+    <script src="/assets/js/theme.js"></script>
+    <script type="module" src="/assets/js/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" id="skip" href="#main">skip to content</a>
+    <header class="topbar">
+      <a class="brand" href="#/" aria-label="airlock, overview"><span class="brand__mark" aria-hidden="true">[</span>airlock<span class="brand__mark" aria-hidden="true">]</span></a>
+      <nav class="nav" id="nav" aria-label="Pages"></nav>
+      <button class="search-trigger" id="search" type="button" aria-keyshortcuts="Control+K Meta+K">
+        <span class="search-trigger__prompt" aria-hidden="true">&gt;</span>
+        <span class="search-trigger__text">search<span class="visually-hidden"> every project, session and conversation</span></span>
+        <span class="keys" aria-hidden="true"><kbd class="kbd">ctrl</kbd><kbd class="kbd">k</kbd></span>
+      </button>
+      <button class="btn btn--sm topbar__theme" id="theme" type="button" aria-label="Switch the theme"></button>
+    </header>
+    <main class="page" id="main" tabindex="-1"></main>
+    <footer class="statusline" id="statusline" aria-label="Status"></footer>
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+    <noscript><p class="noscript">The dashboard needs JavaScript.</p></noscript>
+  </body>
+</html>

@@ -1,0 +1,192 @@
+"""Who may reach the dashboard, and what every answer of it says about
+itself.
+
+A request is answered only with the dashboard's token, in a cookie or as
+a bearer token, and only under a name of the loopback: the address alone
+keeps the network out, not a session on Docker Desktop, whose
+host.docker.internal is the host's loopback, nor a page of another site,
+which the browser lets send requests to it. The token is made once, kept
+in a file of the user's alone in the launcher's state directory, which
+the dashboard's container reads (see sidecar.py). The user is given it
+in the address claude-airlock --dashboard prints, and it is set as a
+cookie the browser sends to this host alone, never to another site's
+page (SameSite=Strict) and never to a script (HttpOnly).
+
+The name a request is made to is checked too: a site whose name the
+attacker has resolve to 127.0.0.1 (DNS rebinding) is then the
+dashboard's origin to the browser, and its scripts read what it
+answers."""
+
+from __future__ import annotations
+
+import contextlib
+import hmac
+import ipaddress
+import os
+import re
+import secrets
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
+
+# How many random bytes the token is made of: 256 bits, past guessing.
+# What a token is written as, token_urlsafe's letters, and as many of them
+TOKEN_BYTES = 32
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+# The cookie the token is kept in, with the port the dashboard listens on
+# after it: a cookie is the host's, whatever its port, and two dashboards
+# would share one name
+COOKIE_PREFIX = "airlock_dashboard_"
+# What a request may give the token as, in the address of the first page
+TOKEN_PARAMETER = "token"  # noqa: S105, the name of a parameter, not a token
+# The names of the loopback a request may be made to, with any port: one
+# forwarded over SSH (ssh -L) reaches the dashboard from a port of the
+# user's choice
+LOOPBACK_NAMES = frozenset(("localhost", "127.0.0.1", "[::1]"))
+# The cookie lasts thirty days: the token outlives the dashboard's
+# container, which comes and goes with the sessions
+COOKIE_SECONDS = 30 * 24 * 3600
+
+# What every answer says about itself. Nothing but the dashboard's own
+# files may run or be loaded, nothing may frame it, nothing is sent
+# elsewhere as where it came from, and nothing is cached: what it shows
+# of the sessions stays out of the browser's disk. Where the browser has
+# Trusted Types, no text can be made markup or script at all: the pages
+# build their elements and put a session's values in as text alone, a
+# slip that would not is refused by the browser.
+SECURITY_HEADERS: Mapping[str, str] = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self';"
+        " img-src 'self' data:; font-src 'self'; connect-src 'self';"
+        " manifest-src 'self'; base-uri 'none'; form-action 'none';"
+        " frame-ancestors 'none'; require-trusted-types-for 'script';"
+        " trusted-types 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": (
+        "camera=(), microphone=(), geolocation=(), usb=(), payment=(),"
+        " clipboard-read=()"
+    ),
+    "Cache-Control": "no-store",
+}
+
+
+def is_loopback(address: str) -> bool:
+    """Whether an address to listen on is one of the loopback."""
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def host_name(header: str | None) -> str | None:
+    """The name of a Host header without its port, in small letters, none
+    for a header that is not there or holds no name. An address of IPv6
+    keeps its brackets."""
+    if not header:
+        return None
+    header = header.strip().lower()
+    if header.startswith("["):
+        name, found, rest = header.partition("]")
+        if not found or (rest and not _is_port(rest)):
+            return None
+        return name + "]"
+    name, _, port = header.partition(":")
+    if port and not port.isdigit():
+        return None
+    return name or None
+
+
+def _is_port(rest: str) -> bool:
+    return rest.startswith(":") and rest[1:].isdigit()
+
+
+def read_token(path: str) -> str:
+    """The token kept in a file. ValueError for one that holds none, or
+    something else besides."""
+    with open(path, encoding="ascii") as file:
+        token = file.read(256).strip()
+    if not TOKEN.fullmatch(token):
+        raise ValueError(f"{path} holds no token of the dashboard")
+    return token
+
+
+def made_token(path: str) -> str:
+    """The token kept in a file, made there first when it is not: in a
+    file of the user's alone, linked into place whole, so that two
+    launchers that make it at once keep the one that came first."""
+    with contextlib.suppress(FileNotFoundError):
+        return read_token(path)
+    directory, name = os.path.split(path)
+    descriptor, made = tempfile.mkstemp(dir=directory, prefix=f".{name}.")
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as file:
+            file.write(secrets.token_urlsafe(TOKEN_BYTES) + "\n")
+        with contextlib.suppress(FileExistsError):
+            os.link(made, path)
+    finally:
+        os.unlink(made)
+    return read_token(path)
+
+
+@dataclass(frozen=True)
+class Access:
+    """The token of the dashboard and the port of the host it is reached
+    at."""
+
+    token: str
+    port: int
+
+    @property
+    def cookie_name(self) -> str:
+        return f"{COOKIE_PREFIX}{self.port}"
+
+    def entry_url(self, address: str) -> str:
+        """The address the user opens first, which gives the browser the
+        token."""
+        shown = f"[{address}]" if ":" in address else address
+        return f"http://{shown}:{self.port}/?{TOKEN_PARAMETER}={self.token}"
+
+    def matches(self, given: str | None) -> bool:
+        """Whether a token is the dashboard's, compared in a time that does
+        not tell how much of it was right."""
+        if not given:
+            return False
+        return hmac.compare_digest(given.encode(), self.token.encode())
+
+    def allowed_host(self, header: str | None) -> bool:
+        """Whether a request was made to a name of the loopback, see
+        LOOPBACK_NAMES."""
+        return host_name(header) in LOOPBACK_NAMES
+
+    def authorised(self, authorization: str | None, cookie: str | None) -> bool:
+        """Whether a request has the token, by its Authorization and its
+        Cookie headers: in the cookie, or as a bearer token for what is
+        not a browser (curl, a script of the user's)."""
+        scheme, _, given = (authorization or "").partition(" ")
+        if scheme.lower() == "bearer" and self.matches(given.strip()):
+            return True
+        return self.matches(self._cookie_token(cookie))
+
+    def _cookie_token(self, header: str | None) -> str | None:
+        if not header:
+            return None
+        jar: SimpleCookie = SimpleCookie()
+        try:
+            jar.load(header)
+        except CookieError:
+            return None
+        morsel = jar.get(self.cookie_name)
+        return morsel.value if morsel is not None else None
+
+    def cookie(self) -> str:
+        """The Set-Cookie value that gives the browser the token."""
+        return (
+            f"{self.cookie_name}={self.token}; Path=/; HttpOnly; SameSite=Strict;"
+            f" Max-Age={COOKIE_SECONDS}"
+        )

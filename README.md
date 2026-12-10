@@ -15,8 +15,10 @@ a custom `claude` program.
 ![The launcher on the host starts the session container with a capture
 sidecar and a process sidecar, on a docker network of its own, and reads
 their records and the transcript as the session runs. The egress proxy,
-the Docker socket proxy, the SSH agent and gVisor are
-opt-in](docs/img/architecture.excalidraw.png)
+the Docker socket proxy, the SSH agent and gVisor are opt-in. The
+dashboard runs in a container of its own, on networks no session is on,
+reads the records read-only and answers your browser on the host's
+loopback alone](docs/img/architecture.excalidraw.png)
 
 What you get:
 
@@ -34,8 +36,15 @@ What you get:
   file that runs commands on the host, such as a git hook or a Makefile.
 - **Line mode.** Claude Code with a simpler UI that shows more than the
   native one, see [Line mode](#line-mode).
+- **A dashboard.** Every session of the machine in a browser, those that
+  run as they run, see [The dashboard](#the-dashboard).
 - **Opt-in doors.** An egress filter, the SSH agent and the Docker socket,
   each off until you switch it on.
+
+![The dashboard's overview: two sessions running, with their memory,
+CPU, processes, calls, failures, cost and network, the sessions that
+ended, one of them cut short, and the log of what the running sessions
+do](docs/img/dashboard-overview.png)
 
 Contents:
 
@@ -48,6 +57,7 @@ Contents:
 - [What the sandbox does](#what-the-sandbox-does)
 - [Known limits](#known-limits)
 - [Reviewing a session](#reviewing-a-session), with `--trace`
+- [The dashboard](#the-dashboard), every session in a browser
 - [Line mode](#line-mode), Claude Code without its native UI
 - [The image](#the-image) and its features
 - [Statusline](#statusline)
@@ -124,6 +134,8 @@ claude-airlock --trace --failed      # just what went wrong
 claude-airlock --trace --follow      # what the sessions here do, as they do it
 claude-airlock --trace stats --since 7d   # this week's sessions here, summed up
 claude-airlock --trace --json | jq 'select(.what == "net")'   # as JSON Lines
+claude-airlock --dashboard           # every session of the machine, in a browser
+claude-airlock --dashboard --url     # its address alone, while a session runs
 
 # Claude Code's native UI instead of line mode, see "Line mode"
 CLAUDE_AIRLOCK_LINE_MODE=0 claude-airlock  # or in the config file, for every session
@@ -185,6 +197,7 @@ What is recorded, for `--trace`:
 | `CLAUDE_AIRLOCK_PROC_LOG` | `1` | Records the processes that run, which one made each connection, the secret files they open, and the memory and CPU used. `0` turns it off |
 | `CLAUDE_AIRLOCK_API_LOG` | `0` | `1` keeps every request Claude Code sends to the model and each answer, see [docs/trace.md](docs/trace.md#the-requests-to-the-model) |
 | `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS=90` | `30` | Days `--trace` can still show a session whose transcript is gone, from the launcher's copy, see [docs/trace.md](docs/trace.md#the-transcript). From 1 to 36500 |
+| `CLAUDE_AIRLOCK_DASHBOARD` | `1` | The first session of the machine starts [the dashboard](#the-dashboard), the last removes it. `0` leaves it to `--dashboard` |
 
 How Claude Code runs:
 
@@ -295,6 +308,48 @@ and the egress filter, are in [docs/sandbox.md](docs/sandbox.md#known-limits).
 in order: what it ran and why, what it wrote, and what it reached on the
 network. `--trace --follow` shows it live, and `--trace stats` sums up
 all the sessions of the project. See [docs/trace.md](docs/trace.md).
+
+## The dashboard
+
+Every session of the machine, of every project, in a browser: those that
+run, with their memory, CPU and processes and what Claude does as it does
+it, and those that are over. Each conversation opens on its trace as
+`--trace` tells it, with its events, network, tools, files and health,
+and the network page lists every place the sessions reached, with the
+sessions that reached each.
+
+```
+claude-airlock --dashboard           # prints the address to open, Ctrl-C lets go of it
+claude-airlock --dashboard --url     # prints it alone and ends, while a session runs
+```
+
+- **When it runs.** The first session of the machine starts it, and the
+  last one to end removes it, unless `--dashboard` holds it up. `CLAUDE_AIRLOCK_DASHBOARD=0` leaves it to
+  `--dashboard`.
+- **Outside the sessions.** It runs beside them, never in one: in a
+  container of its own, on networks no session is on. Its key is kept in
+  the launcher's state directory, which no session mounts, so a session
+  that reaches its port is refused like any other request without it.
+  What a session wrote is shown as text and never run, so a transcript
+  cannot run anything in your browser.
+- **Where.** On the host's loopback alone, at `http://127.0.0.1:29480` or
+  the next port that is free. The address `--dashboard` prints holds a
+  key, which the browser keeps, and a request without it is refused.
+- **What it reaches.** It reads the launcher's records, Claude Code's
+  transcripts and the config file, read-only, and none of what a session
+  holds secret. It lists Docker's containers through a proxy that allows
+  nothing else, and acts on nothing.
+- **Ctrl-K** searches every project, session and conversation, `/`
+  filters the page, and `?` lists the keys.
+
+See [docs/dashboard.md](docs/dashboard.md) for the pages, the queries,
+the keys and the API.
+
+![A conversation on the dashboard, its commands and the connections
+each made: a package install reaching pypi.org and
+files.pythonhosted.org, each connection under the process that made it,
+then a test run that fails, in red, with the three connections to a
+database it was refused](docs/img/dashboard-conversation.png)
 
 ## Line mode
 

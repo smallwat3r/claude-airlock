@@ -1,0 +1,71 @@
+"""What the dashboard's container runs (docker/dashboard/Dockerfile):
+python -m claude_airlock.dashboard --port PORT, PORT the port of the host
+the container is published at, which the cookie is named by (see
+access.py). It serves the app of web/ with uvicorn on PORT of
+sidecar.py in the container, for every session of the state directory
+HOME and XDG_STATE_HOME name, with the token kept there (see
+sidecar.py).
+
+--listen says where it listens, everywhere in its container by default:
+docker publishes it on the host's loopback alone. Anywhere else, as a
+check of the dashboard on the host, it is given the loopback."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+import uvicorn
+
+from ..settings import detect_host
+from .access import Access, read_token
+from .api import wired
+from .sidecar import PORT, TOKEN_FILE
+from .web import MOST_CONNECTIONS, create_app
+
+# Where it listens in its container, where docker publishes it from
+EVERYWHERE = "0.0.0.0"  # noqa: S104, in its own network namespace
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m claude_airlock.dashboard")
+    parser.add_argument(
+        "--port",
+        type=int,
+        required=True,
+        help="the port of the host it is reached at",
+    )
+    parser.add_argument("--listen", default=EVERYWHERE, help="the address to listen on")
+    parser.add_argument("--listen-port", type=int, default=PORT)
+    args = parser.parse_args(argv)
+    host = detect_host(os.environ)
+    try:
+        token = read_token(os.path.join(host.state.dashboard_dir, TOKEN_FILE))
+    except (OSError, ValueError) as problem:
+        print(f"the dashboard has no token: {problem}", file=sys.stderr)
+        return 1
+    app = create_app(wired(host), Access(token, args.port))
+    uvicorn.run(
+        app,
+        host=args.listen,
+        port=args.listen_port,
+        http="h11",
+        loop="asyncio",
+        ws="none",
+        lifespan="on",
+        # It is reached through docker's port alone: no header of a
+        # proxy in front of it is taken for where a request came from
+        proxy_headers=False,
+        server_header=False,
+        access_log=False,
+        log_level="warning",
+        limit_concurrency=MOST_CONNECTIONS,
+        timeout_keep_alive=5,
+        timeout_graceful_shutdown=2,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,242 @@
+/* The one token layer of the dashboard. Every colour, size, radius,
+   duration and font of app.css comes from here: the themes swap the
+   semantic layer alone. A terminal's materials: one monospace family,
+   square corners, hairlines, no shadow. Dark is the default, as the
+   terminal it runs next to; light follows the system or the toggle,
+   which wins both ways. Every text pair is measured against each surface
+   it sits on to WCAG AA or better, the dim text against a selected row. */
+
+:root {
+  color-scheme: dark;
+
+  /* One family, the system's own: nothing is loaded */
+  --font-mono: Monaco, "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  /* Type: a dense body, the title one step above it */
+  --text-xs: 0.6875rem;
+  --text-sm: 0.75rem;
+  --text-base: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --leading-tight: 1.25;
+  --leading-row: 1.4;
+  --leading-normal: 1.5;
+  --weight-regular: 400;
+  --weight-bold: 700;
+  --measure: 96ch;
+
+  /* Spacing: 2px steps where it is dense, 4px past them */
+  --space-0: 0.125rem;
+  --space-1: 0.25rem;
+  --space-2: 0.375rem;
+  --space-3: 0.5rem;
+  --space-4: 0.75rem;
+  --space-5: 1rem;
+  --space-6: 1.25rem;
+  --space-8: 1.75rem;
+
+  /* Sizes */
+  --size-hairline: 1px;
+  --size-indicator: 2px;
+  --size-stroke: 1.5px;
+  --size-ring: 1px;
+  --size-ring-offset: 1px;
+  --size-icon-sm: 0.8125rem;
+  --size-bar: 0.5rem;
+  --size-bar-cell: 3px;
+  --size-bar-gap: 1px;
+  --size-bar-width: 6rem;
+  --size-control: 1.625rem;
+  --size-control-sm: 1.5rem;
+  --size-input-lg: 2.5rem;
+  --size-row: 1.625rem;
+  /* The least a control is high, WCAG 2.5.8 */
+  --size-target: 1.5rem;
+  --size-event: 2.75rem;
+  --size-topbar: 2.25rem;
+  --size-statusline: 1.5rem;
+  --size-page: 120rem;
+  --size-feed: 32rem;
+  --size-chart: 8.5rem;
+  --size-chart-min: 16rem;
+  --size-spark-width: 4.5rem;
+  --size-spark-height: 1rem;
+  --size-palette: 42rem;
+  --size-palette-list: 60vh;
+  --size-tooltip: 15rem;
+  --size-toast: 24rem;
+  --size-swatch: 0.625rem;
+  --size-time: 4.25rem;
+  --size-who: 5.5rem;
+  --size-what: 6.5rem;
+  --size-log-who: 3.75rem;
+  --size-log-what: 4.5rem;
+  --size-term: 9rem;
+  --size-search: 18rem;
+  --size-stat-min: 8rem;
+  --size-cell-title: 26rem;
+  --size-cell-min: 12rem;
+  --size-ranked-name: 14rem;
+  --size-kind: 2.75rem;
+  --size-project: 7rem;
+  --size-json: 24rem;
+  --size-help: 38rem;
+  --size-help-term: 11rem;
+  --size-state: 22rem;
+  --size-box-min: 18rem;
+  --size-link-max: 12rem;
+  --size-cursor: 0.55em;
+  --size-palette-top: 12vh;
+
+  /* Radius: square, a hair off the corner where a control is pressed */
+  --radius-1: 2px;
+
+  /* Motion: feedback alone, nothing travels */
+  --duration-instant: 60ms;
+  --duration-pulse: 1600ms;
+  --duration-blink: 1060ms;
+  --duration-toast: 400ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Layers */
+  --layer-bars: 20;
+  --layer-tooltip: 40;
+  --layer-dialog: 60;
+  --layer-toast: 70;
+
+  /* Dark, the default: cool off-black, a cyan signal */
+  --color-surface-page: #0e1013;
+  --color-surface-panel: #12151a;
+  --color-surface-sunken: #0a0c0f;
+  --color-surface-hover: #181c22;
+  --color-surface-cursor: #1b2733;
+  --color-surface-bar: #0b0d10;
+  --color-border-subtle: #1d2128;
+  --color-border: #272c34;
+  --color-border-strong: #39404a;
+  /* The edge of a field or a button, 3:1 against each surface (WCAG 1.4.11) */
+  --color-border-control: #626a75;
+  --color-text-primary: #d4d8de;
+  --color-text-secondary: #a8b0ba;
+  --color-text-tertiary: #8a929d;
+  --color-text-on-accent: #0e1013;
+  --color-accent: #5cc8e0;
+  --color-accent-hover: #86d8ea;
+  --color-accent-subtle: rgba(92, 200, 224, 0.12);
+  /* What is pressed, the accent over the panel made opaque */
+  --color-accent-wash: #1b2b32;
+  --color-mark: rgba(229, 192, 123, 0.28);
+  --color-focus-ring: #5cc8e0;
+  --color-backdrop: rgba(4, 5, 7, 0.72);
+
+  /* Status, reserved for state and always with a glyph and a word */
+  --color-good: #62d088;
+  --color-warning: #e5c07b;
+  --color-serious: #f29a62;
+  --color-serious-subtle: rgba(242, 154, 98, 0.12);
+  --color-critical: #ff7b72;
+  --color-critical-subtle: rgba(255, 123, 114, 0.13);
+  --color-neutral: #8a929d;
+
+  /* Data: one series per chart, its limit, and the chrome */
+  --color-series-1: #5cc8e0;
+  --color-series-2: #e76624;
+  --color-series-3: #00a888;
+  --color-series-wash: rgba(92, 200, 224, 0.1);
+  --color-bar-empty: #1f242b;
+  --color-grid: #1f242b;
+  --color-axis: #3a414b;
+  --color-limit: #a8b0ba;
+}
+
+/* Light, as the system asks, unless the toggle says dark */
+@media (prefers-color-scheme: light) {
+  :root:where(:not([data-theme="dark"])) {
+    color-scheme: light;
+    --color-surface-page: #f6f6f3;
+    --color-surface-panel: #fdfdfb;
+    --color-surface-sunken: #efefeb;
+    --color-surface-hover: #f0f0ec;
+    --color-surface-cursor: #e4eef1;
+    --color-surface-bar: #f1f1ed;
+    --color-border-subtle: #e6e6e1;
+    --color-border: #d9d9d3;
+    --color-border-strong: #b5b5ae;
+    --color-border-control: #82868d;
+    --color-text-primary: #1b1e22;
+    --color-text-secondary: #4c525a;
+    --color-text-tertiary: #5f656d;
+    --color-text-on-accent: #fcfcfa;
+    --color-accent: #0b6a80;
+    --color-accent-hover: #08566a;
+    --color-accent-subtle: rgba(11, 106, 128, 0.1);
+    --color-accent-wash: #e5eeef;
+    --color-mark: rgba(214, 160, 0, 0.26);
+    --color-focus-ring: #0b6a80;
+    --color-backdrop: rgba(27, 30, 34, 0.32);
+    --color-good: #1b7438;
+    --color-warning: #835c00;
+    --color-serious: #a0460f;
+    --color-serious-subtle: rgba(160, 70, 15, 0.1);
+    --color-critical: #bb2f28;
+    --color-critical-subtle: rgba(187, 47, 40, 0.09);
+    --color-neutral: #5f656d;
+    --color-series-1: #0b6a80;
+    --color-series-2: #f47230;
+    --color-series-3: #00b894;
+    --color-series-wash: rgba(11, 106, 128, 0.09);
+    --color-bar-empty: #e6e6e1;
+    --color-grid: #ebebe6;
+    --color-axis: #c4c4bd;
+    --color-limit: #4c525a;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-surface-page: #f6f6f3;
+  --color-surface-panel: #fdfdfb;
+  --color-surface-sunken: #efefeb;
+  --color-surface-hover: #f0f0ec;
+  --color-surface-cursor: #e4eef1;
+  --color-surface-bar: #f1f1ed;
+  --color-border-subtle: #e6e6e1;
+  --color-border: #d9d9d3;
+  --color-border-strong: #b5b5ae;
+  --color-border-control: #82868d;
+  --color-text-primary: #1b1e22;
+  --color-text-secondary: #4c525a;
+  --color-text-tertiary: #5f656d;
+  --color-text-on-accent: #fcfcfa;
+  --color-accent: #0b6a80;
+  --color-accent-hover: #08566a;
+  --color-accent-subtle: rgba(11, 106, 128, 0.1);
+  --color-accent-wash: #e5eeef;
+  --color-mark: rgba(214, 160, 0, 0.26);
+  --color-focus-ring: #0b6a80;
+  --color-backdrop: rgba(27, 30, 34, 0.32);
+  --color-good: #1b7438;
+  --color-warning: #835c00;
+  --color-serious: #a0460f;
+  --color-serious-subtle: rgba(160, 70, 15, 0.1);
+  --color-critical: #bb2f28;
+  --color-critical-subtle: rgba(187, 47, 40, 0.09);
+  --color-neutral: #5f656d;
+  --color-series-1: #0b6a80;
+  --color-series-2: #f47230;
+  --color-series-3: #00b894;
+  --color-series-wash: rgba(11, 106, 128, 0.09);
+  --color-bar-empty: #e6e6e1;
+  --color-grid: #ebebe6;
+  --color-axis: #c4c4bd;
+  --color-limit: #4c525a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-pulse: 0ms;
+    --duration-blink: 0ms;
+    --duration-toast: 0ms;
+  }
+}

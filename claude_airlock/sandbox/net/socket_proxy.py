@@ -77,14 +77,14 @@ def socket_decided() -> Iterator[None]:
     disagree: the proxy given and its uses not watched, or the start said
     to be without it."""
     before = _FOUND.socket
-    _FOUND.socket = _is_socket(DOCKER_SOCK)
+    _FOUND.socket = is_socket(DOCKER_SOCK)
     try:
         yield
     finally:
         _FOUND.socket = before
 
 
-def _is_socket(path: str) -> bool:
+def is_socket(path: str) -> bool:
     try:
         return stat.S_ISSOCK(os.stat(path).st_mode)
     except OSError:
@@ -102,7 +102,7 @@ def has_socket_proxy(settings: Settings) -> bool:
     if not _asks_for_socket(settings):
         return False
     found = _FOUND.socket
-    return _is_socket(DOCKER_SOCK) if found is None else found
+    return is_socket(DOCKER_SOCK) if found is None else found
 
 
 def say_without_socket(settings: Settings) -> None:
@@ -130,11 +130,11 @@ def _socket_proxy(settings: Settings, network: str) -> SharedProxy:
         PROXY_IMAGE,
         {RULES_TEMPLATE: rules.read_bytes()},
         PROXY_MEMORY,
-        options=_socket_proxy_options(),
+        options=socket_proxy_options(),
     )
 
 
-def _socket_proxy_options() -> tuple[str, ...]:
+def socket_proxy_options() -> tuple[str, ...]:
     """What the socket proxy of the session's mode is started with, for a
     session that has one, see has_socket_proxy. A write call to the host
     daemon (which runs as root) would let the session spawn a sibling that

@@ -1,0 +1,164 @@
+"""What each list of the API takes of a query string, as a model FastAPI
+reads it into: lists of names (see lowered) and words (see searched), the
+name of what the list is put in order by, which way, from where and how
+many. A parameter none of them names is refused, as one past its bounds
+or a sort the list has not (400, see problems.py), and each model is made
+into the query of queries.py or the choice of traces.py it stands for.
+
+A name a list does not know (status:nothing, is:nothing) takes nothing
+rather than being refused: a page asks as its filter is typed."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from ..api import MOST_PAGE, MOST_PAGE_EVENTS, PAGE, PAGE_EVENTS, SEGMENT, choice_of
+from ..queries import (
+    CONVERSATION_SORTS,
+    MOST_TEXTS,
+    PLACE_SORTS,
+    RUN_SORTS,
+    ConversationQuery,
+    PlaceQuery,
+    RunQuery,
+    lowered,
+    searched,
+)
+from ..traces import Choice
+
+# The most names a parameter takes
+MOST_NAMES = 50
+
+Names = Annotated[list[str], Field(max_length=MOST_NAMES)]
+Words = Annotated[list[str], Field(max_length=MOST_TEXTS)]
+Order = Literal["asc", "desc"]
+Offset = Annotated[int, Field(ge=0)]
+# A project by its slug, or every one
+Slug = Annotated[str, Field(pattern=f"^({SEGMENT.pattern})?$")]
+Switch = Literal["0", "1"] | None
+
+
+def _sorted_by(sorts: Mapping[str, object]) -> AfterValidator:
+    """What a sort of a list is checked by: the name of one it has."""
+
+    def known(sort: str) -> str:
+        if sort not in sorts:
+            raise ValueError("not a sort of this list")
+        return sort
+
+    return AfterValidator(known)
+
+
+class Asked(BaseModel):
+    """A query string: nothing it does not name."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class PageAsked(Asked):
+    """A query string of a list given a page at a time: which way it is
+    put in order, from where and how many."""
+
+    order: Order = "desc"
+    offset: Offset = 0
+    limit: Annotated[int, Field(ge=1, le=MOST_PAGE)] = PAGE
+
+    @property
+    def descending(self) -> bool:
+        return self.order == "desc"
+
+
+class RunsAsked(PageAsked):
+    """What GET /runs takes, see RunQuery."""
+
+    slug: Slug = ""
+    status: Names = []
+    not_status: Names = []
+    net: Names = []
+    not_net: Names = []
+    project: Names = []
+    not_project: Names = []
+    reached: Names = []
+    not_reached: Names = []
+    q: Words = []
+    sort: Annotated[str, _sorted_by(RUN_SORTS)] = "start"
+
+    def query(self) -> RunQuery:
+        return RunQuery(
+            statuses=lowered(self.status),
+            not_statuses=lowered(self.not_status),
+            nets=lowered(self.net),
+            not_nets=lowered(self.not_net),
+            projects=lowered(self.project),
+            not_projects=lowered(self.not_project),
+            reached=lowered(self.reached),
+            not_reached=lowered(self.not_reached),
+            texts=searched(self.q),
+            sort=self.sort,
+            descending=self.descending,
+        )
+
+
+class ConversationsAsked(PageAsked):
+    """What GET /projects/SLUG/conversations takes, see ConversationQuery."""
+
+    q: Words = []
+    sort: Annotated[str, _sorted_by(CONVERSATION_SORTS)] = "last"
+
+    def query(self) -> ConversationQuery:
+        return ConversationQuery(searched(self.q), self.sort, self.descending)
+
+
+class PlacesAsked(PageAsked):
+    """What GET /network takes, see PlaceQuery."""
+
+    slug: Slug = ""
+    project: Names = []
+    not_project: Names = []
+    port: Names = []
+    not_port: Names = []
+    protocol: Names = []
+    not_protocol: Names = []
+    is_: Annotated[Names, Field(alias="is")] = []
+    not_is: Names = []
+    q: Words = []
+    sort: Annotated[str, _sorted_by(PLACE_SORTS)] = "last"
+
+    def query(self) -> PlaceQuery:
+        return PlaceQuery(
+            projects=lowered(self.project),
+            not_projects=lowered(self.not_project),
+            ports=lowered(self.port),
+            not_ports=lowered(self.not_port),
+            protocols=lowered(self.protocol),
+            not_protocols=lowered(self.not_protocol),
+            is_=lowered(self.is_),
+            not_is=lowered(self.not_is),
+            texts=searched(self.q),
+            sort=self.sort,
+            descending=self.descending,
+        )
+
+
+class EventsAsked(Asked):
+    """What GET .../events takes, see choice_of: in the order they
+    happened unless asked for the latest first."""
+
+    who: Names = []
+    what: Names = []
+    call: Switch = None
+    wrong: Switch = None
+    q: Words = []
+    order: Order = "asc"
+    offset: Offset = 0
+    limit: Annotated[int, Field(ge=1, le=MOST_PAGE_EVENTS)] = PAGE_EVENTS
+
+    @property
+    def latest_first(self) -> bool:
+        return self.order == "desc"
+
+    def choice(self) -> Choice:
+        return choice_of(self.who, self.what, self.call or "", self.wrong or "", self.q)

@@ -1,0 +1,266 @@
+# The dashboard
+
+Every session of the machine, of every project, in a browser. The
+sessions that run show what Claude does as it does it, with the memory,
+CPU and processes of their sandbox. The sessions that are over show each
+conversation as `--trace` tells it: its events, network, tools, files
+and health. And every place the sessions reached, with the sessions
+that reached each.
+
+![The overview: two sessions running, with their uptime, memory, CPU,
+processes, calls, failures, cost and network, the sessions that ended,
+one of them cut short, and the log of what the running sessions
+do](img/dashboard-overview.png)
+
+It reads what the launcher already records, and acts on nothing: it
+starts, stops and changes no session.
+
+## Opening it
+
+```
+claude-airlock --dashboard           # prints the address to open, Ctrl-C lets go of it
+claude-airlock --dashboard --url     # prints it alone and ends, while a session runs
+```
+
+`--dashboard` prints an address such as
+`http://127.0.0.1:29480/?token=...`. Open it once: the browser keeps the
+key it holds as a cookie, and the address bar drops it. A bookmark of
+`http://127.0.0.1:29480` then opens it again, for 30 days.
+
+`--dashboard --url` prints the address alone on the output, for a
+script, and ends: `xdg-open "$(claude-airlock --dashboard --url)"`, or
+`open` on macOS. It refuses when no session runs to hold the dashboard
+up, which would then be removed as it ends.
+
+- **When it runs.** The first session of the machine starts it, in a
+  container of its own, and the last one to end removes it, unless
+  `--dashboard` holds it up, until Ctrl-C, a kill or a closed terminal.
+  `CLAUDE_AIRLOCK_DASHBOARD=0` keeps the sessions from starting it, and
+  leaves it to `--dashboard`.
+- **Its image** is built from your checkout the first time, which takes a
+  minute or so: in the background of a session, whose start is not held
+  up, and in the foreground with `--dashboard`. It is built again once
+  the checkout changes, and the image of the earlier checkout is removed.
+  What went wrong at a session's start is in
+  `~/.local/state/claude-airlock/dashboard/log`.
+- **Where.** On the host's loopback alone, at `http://127.0.0.1:29480`,
+  or the next port that is free up to 29499: ports IANA has not
+  assigned, below those Linux and macOS give outgoing connections.
+- **From another machine**, forward the port over SSH and open the
+  address `--dashboard` printed:
+
+  ```
+  ssh -L 29480:127.0.0.1:29480 you@host
+  ```
+
+## The pages
+
+Each page has an address of its own, its filter included, so a link or
+a bookmark opens it again as it was. The line at the bottom says whether
+the page is live, whether Docker and the egress proxy answer, how many
+sessions run, and which state directory the dashboard reads.
+
+### The overview
+
+The sessions that run, with their uptime, memory, CPU, processes, tool
+calls, failed calls, cost, network (open or filtered, and the doors
+opened, such as the SSH agent) and the latest thing they did. Under
+them, the sessions that ended, latest first, and a log of every event
+of the running sessions as it comes, which `/` filters and `pause`
+holds still. The figures at the top count the last 24 hours, but for
+the sessions running and what went wrong in them, which are those of
+now.
+
+A session that ended without its launcher, killed, is marked cut short.
+
+### A session
+
+![A running session: the command that follows it in a terminal, the
+session and how its sandbox was started side by side, its memory,
+processes and CPU now and since the page opened, with the peaks of a
+build and of end-to-end tests, and the start of its
+conversation](img/dashboard-session.png)
+
+One sandbox, from its start to its end: how it was started (runtime,
+image, limits, network, what was recorded, the doors opened), its
+memory, processes and CPU, live while it runs, and its conversation,
+as on the page of a conversation. At the top, the `--trace` command
+that shows it in a terminal, to copy.
+
+`sessions` lists them all, the latest first, a hundred at a time and
+more as the list is scrolled. Its filter and its sort are of all of
+them, not of those shown: `reached:pypi.org` lists the sessions that
+reached a host.
+
+### A project, and a conversation
+
+`projects` lists every directory a session ran in, and the page of one
+its sessions and conversations, with their branch, calls, failures and
+cost, 25 of each at a time and more on a click, and its network.
+
+A conversation shows its figures (prompts, calls, tokens, cost, events,
+how long it took), what `--trace` flagged in it, and its tabs, each a
+card that says what it holds: the events that went wrong, the
+destinations and the connections that failed, the tools called most,
+the files written outside the project, the peak of memory. Here its
+events, filtered with `what:bash,net`: each command, then the
+connections it made, with the process behind each.
+
+![A conversation's commands and their connections: a package install
+reaching pypi.org and files.pythonhosted.org, each connection under the
+process that made it, then a test run that fails, in red, with the
+three connections to a database it was refused](img/dashboard-conversation.png)
+
+- **events**, as `--trace` lists them, the oldest or the newest first as
+  you last chose, each opening whole on a click. The buttons above
+  choose the chat alone, the tool calls, the network, the processes, the
+  health, the doors or what went wrong.
+- **net**, where the session connected: each destination with its port,
+  protocol, connections and bytes sent and received, in red those the
+  egress filter denied and those refused or never answered, hosts not
+  seen in earlier sessions marked new, and its DNS lookups.
+- **tools**, the tool calls by tool, the programs run, files of secrets
+  opened, what listened, and each use of the SSH agent or the Docker
+  socket.
+- **files**, the files written, by their whole paths, those outside the
+  project apart, and the pages fetched, by host.
+- **health**, the memory, CPU and processes of the sandbox over the
+  session, as charts or as a table.
+- **record**, the header of the trace as `--trace` writes it.
+
+A conversation that a running session still writes to reads its trace
+again on `refresh`, or every 15 seconds once that is ticked: its calls,
+the files it wrote and the pages it fetched as they come. Its health
+tab draws the sandbox as the dashboard follows it. Its connections and
+the programs it ran show once the session is over, see
+[what it reaches](#the-key-and-what-it-reaches).
+
+### The network
+
+`network` lists every place the sessions of the machine reached, as
+their captures saw: its host, port and protocol, how many sessions
+reached it and of which projects, its connections, those refused or
+never answered, those the egress filter denied, the bytes sent and
+received, and when it was last reached. Its count of sessions leads to
+them, as `reached:` on the list of sessions. The page of a project has
+its own, under `network`.
+
+A session's capture is read once it is over, in the background, and
+kept: the page says how many are still being read, and fills in as they
+are. It sums up the latest 2,000 sessions.
+
+## Searching
+
+Ctrl-K searches every project, session and conversation, and the
+dashboard's commands, such as switching the theme. `/` filters the page
+you are on, or searches where it has nothing to filter.
+
+A query takes words, each of which must be found, and keys with their
+values:
+
+| Where | Keys | Example |
+| --- | --- | --- |
+| Ctrl-K | `is`, `project`, `status` | `is:conv project:api redis` |
+| The sessions, and a project's | `status`, `net`, `project`, `reached` | `status:running reached:pypi.org` |
+| The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
+| The overview's log | `project`, `who`, `what`, `is` | `project:api what:bash` |
+| The events | `who`, `what`, `is` | `who:claude what:bash,read -is:call is:wrong` |
+
+- A comma between values for any of them: `what:bash,read`.
+- A minus before a key for its opposite: `-is:call`.
+- Quotes keep words together: `"rate limit"`.
+- `status` takes `running`, `ended` or `cut`, `net` takes `open` or
+  `filtered`, `is` takes `call` and `wrong` in the events, `failed`,
+  `denied`, `flagged` or `inbound` in the network, and in Ctrl-K
+  `project`, `session`, `conversation` or `command`.
+- `project`, `reached` and `proto` take a part of the name: `proto:https`
+  is `tcp/https`.
+
+## Keys
+
+| Keys | |
+| --- | --- |
+| Ctrl-K | search every project, session and conversation |
+| `/` | filter this page, or search |
+| `j`, `k` | next row, previous row |
+| Enter | open the row |
+| Esc | leave the filter |
+| `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
+| `t` | switch the theme: the system's, light or dark |
+| `?` | list the keys |
+
+## The key, and what it reaches
+
+- **Outside the sessions.** The dashboard runs beside the sessions,
+  never in one: in a container of its own, on two networks of its own,
+  one its port is published from, on the host's loopback alone, and an
+  internal one with no way out, to the proxy it lists the containers
+  through. No session is on either. Its key is in the launcher's state
+  directory, which no session mounts, so a session that reaches its
+  port, as one on Docker Desktop reaches the host's loopback, is refused
+  like any other request without it. What a session wrote is put in the
+  page as text, never as markup, and the page runs no script but the
+  dashboard's own: a transcript cannot run anything in your browser.
+- **The key.** The address `--dashboard` prints holds a key, made once
+  and kept in `~/.local/state/claude-airlock/dashboard/token`, which only
+  you can read. The browser keeps it as a cookie that no other site's
+  page sends, and a request without it is refused. So is a request made
+  to a name other than the loopback's, as a site that has its name lead
+  to 127.0.0.1 makes them. Keep the address to yourself: it opens the
+  transcripts of every project.
+- **What it reads.** The launcher's records, Claude Code's transcripts
+  and the config file, read-only, and none of what a session holds
+  secret: the sockets of the SSH agent and of tmux, the sandbox's login,
+  the requests to the model before the launcher takes them, and what the
+  sessions remember.
+- **How it runs.** As you, with no capability, on a filesystem it cannot
+  write, within bounds of memory and processes. It asks Docker which
+  sessions run through a proxy of its own, which lets it list the
+  containers and nothing else.
+- **The network of a session that runs** shows once the session is
+  over, and so do the programs it ran and the whole of its health: their
+  records stay in the session's sidecars until the launcher copies them
+  out as it ends, and reading them before that takes `docker exec`,
+  which the dashboard is not given. Its memory, CPU and processes show
+  as the dashboard follows them, on the page of the session and on the
+  health tab of its conversation, and `--trace --follow` shows its
+  network as it happens.
+
+## The API
+
+What the pages show is JSON under `/api/v1`, with the same key, sent as
+a bearer token:
+
+```
+TOKEN=$(cat ~/.local/state/claude-airlock/dashboard/token)
+curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
+  jq '.runs[] | select(.status == "running") | .project.name'
+```
+
+| Route | What it gives |
+| --- | --- |
+| `GET /api/v1/overview` | the host, the totals, the sessions and the projects |
+| `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&q=...]` | the sessions a query takes, the latest first |
+| `GET /api/v1/runs/RUN` | one session and its conversations |
+| `GET /api/v1/projects` | every project |
+| `GET /api/v1/projects/SLUG` | one project, and what its conversations come to |
+| `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query takes, the latest first |
+| `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
+| `GET /api/v1/index` | what Ctrl-K searches, in brief |
+| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures and what its events come to |
+| `GET .../ID/events[?who=&what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
+| `GET .../ID/events/N` | one event, whole |
+| `GET /api/v1/stream` | server-sent events of what the running sessions do |
+
+Every route reads, none changes anything. A value says what `--trace`
+says, under the name `--trace --json` gives it where it has one. Times
+are seconds since the epoch, lengths of time seconds, and sizes bytes.
+
+A list is given a page at a time: `offset` and `limit`, 100 at a time
+and 500 at the most, `sort` by a column's name, and `order` of `asc` or
+`desc`. Its answer says how many the query took (`total`), how many
+there are (`all`) and where the page starts (`offset`). Each key of a
+query takes a list, `status=running,ended`, and its opposite is
+`not_KEY`: `not_status=ended`. A parameter a route does not take, a
+`sort` its list has not or a value past its bounds is refused with a
+400, a name a key does not know (`status=nothing`) takes nothing.

@@ -988,6 +988,8 @@ def default_paths() -> list[Path]:
             for lock in LOCKS
             for path in sorted(place.glob(f"*/{lock.source}"))
         ),
+        # The dashboard's image, its packages among the locks above
+        HERE / "dashboard" / "Dockerfile",
         HERE.parent / "claude_airlock" / "sandbox" / "net" / "egress_proxy.py",
         HERE.parent / "claude_airlock" / "sandbox" / "net" / "socket_proxy.py",
         HERE.parent / ".github" / "workflows" / "ci.yml",

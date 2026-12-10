@@ -1,0 +1,661 @@
+"""The JSON API of the dashboard, version 1: what each route answers, a
+method of Dashboard each, with no HTTP in it (web/ serves them). Every
+route reads, none changes anything.
+
+  GET /api/v1/overview                       the host, the totals, the
+                                             runs and the projects
+  GET /api/v1/runs[?slug=SLUG&...]           the runs a query takes, a
+                                             page at a time
+  GET /api/v1/runs/RUN                       one run, its conversations
+  GET /api/v1/projects                       every project
+  GET /api/v1/projects/SLUG                  one, and what its
+                                             conversations come to
+  GET /api/v1/projects/SLUG/conversations[?q=...]
+                                             its conversations a query
+                                             takes, a page at a time
+  GET /api/v1/network[?slug=SLUG&...]        the places the runs
+                                             reached, a page at a time
+  GET /api/v1/index                          what a page searches: the
+                                             projects, runs and latest
+                                             conversations of all, in
+                                             brief
+  GET /api/v1/projects/SLUG/conversations/ID the trace of a conversation:
+                                             its header, figures and
+                                             what its events come to
+  GET .../ID/events[?who=&what=&call=&wrong=&q=...&order=&offset=&limit=]
+                                             its events, those chosen,
+                                             a page at a time, the
+                                             latest first with order=desc
+  GET .../ID/events/N                        one event, whole
+  GET /api/v1/stream                         what the running sessions
+                                             do, see live.py
+
+What a value says is what --trace says of it, under the names --trace
+--json gives it where it has one. Times are seconds since the epoch, a
+length of time seconds, a size bytes. A list given a page at a time says
+how many of all it holds the query took (total), how many it holds
+(all), and from where the page starts (offset), see queries.py."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+
+from .. import __version__
+from ..recording.started import Start
+from ..recording.transcripts.copies import last_written
+from ..report.session_list import SessionRow
+from ..sandbox.net.networks import EGRESS_PROXY
+from ..settings import Host
+from .catalogue import Catalogue, Project, Run, Snapshot, Status
+from .conversations import Conversations
+from .live import Hub, LiveFeed, RunLive
+from .queries import (
+    ConversationFacts,
+    ConversationQuery,
+    PlaceQuery,
+    RunFacts,
+    RunQuery,
+    figures_brief,
+    searched,
+)
+from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, summed
+from .traces import Choice, TraceView, listed_events, whole_event
+
+API = "/api/v1"
+# The version of what the API answers: within it a value keeps its name
+# and its type, and values can be added
+SCHEMA = 1
+# The ended runs the overview and the live feed give
+RECENT_RUNS = 60
+# Of a list given a page at a time (the runs, the conversations of a
+# project, the places reached), how many a page holds by default and at
+# the most
+PAGE = 100
+MOST_PAGE = 500
+# Of the events of a trace, how many a page of them holds by default and
+# at the most
+PAGE_EVENTS = 200
+MOST_PAGE_EVENTS = 1000
+# What a part of a path a route takes is made of: the ids of runs,
+# projects and conversations, and the place of an event
+SEGMENT = re.compile(r"[A-Za-z0-9_.~-]{1,400}")
+# Seconds a day has, for the totals of the last one
+DAY = 86400.0
+# The most runs and conversations the index of the search holds, the
+# latest of each: the conversations within what the cache of their rows
+# keeps (MOST_KEPT of kept.py), with room for the pages' own
+MOST_INDEXED_RUNS = 2000
+MOST_INDEXED_CONVERSATIONS = 2000
+
+
+class NotFound(Exception):
+    """What a route answers when what it is asked for is not there: why,
+    said to the page."""
+
+
+def names(given: Iterable[str]) -> frozenset[str]:
+    """A list of names as a query gives them, name=a,b or name=a&name=b."""
+    return frozenset(part for value in given for part in value.split(",") if part)
+
+
+def finite(value: object) -> object:
+    """A value with null for each number JSON has no way to write."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: finite(inner) for key, inner in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite(inner) for inner in value]
+    return value
+
+
+def as_json(value: object) -> bytes:
+    try:
+        text = json.dumps(value, allow_nan=False, separators=(",", ":"))
+    except ValueError:
+        text = json.dumps(finite(value), separators=(",", ":"))
+    return text.encode()
+
+
+def _start_said(start: Start | None) -> dict | None:
+    if start is None:
+        return None
+    return {**start.fields(), "network": start.network, "limits": start.limits}
+
+
+def _row_said(row: SessionRow) -> dict:
+    return {
+        "id": row.path.stem,
+        "title": row.title,
+        "latest": row.latest,
+        "branch": row.branch,
+        "last": row.last.timestamp() if row.last else None,
+        "bytes": row.bytes,
+        "whole": row.whole,
+        "removed": row.removed,
+    }
+
+
+def _last_seen(run: Run, now: float) -> float:
+    """When a run was last known to be there: now while it runs."""
+    if run.running:
+        return now
+    return run.over or run.start
+
+
+class Dashboard:
+    """What the routes read: the catalogue of runs, the conversations and
+    the live feed, see the module."""
+
+    def __init__(
+        self, catalogue: Catalogue, conversations: Conversations, reaches: Reaches
+    ):
+        self.catalogue = catalogue
+        self.conversations = conversations
+        self.reaches = reaches
+        self.feed: LiveFeed | None = None
+        self.started = time.time()
+
+    def _live(self) -> dict[str, RunLive]:
+        return self.feed.live() if self.feed is not None else {}
+
+    def _reach(self) -> Callable[[Run], Reach | None]:
+        """What each run reached, as last read, the record of captures
+        read once, when first asked for."""
+        read: list[Captures] = []
+
+        def reach(run: Run) -> Reach | None:
+            if not read:
+                read.append(self.reaches.captures())
+            return self.reaches.of(run, read[0])
+
+        return reach
+
+    def _facts(
+        self, run: Run, now: float, reach: Callable[[Run], Reach | None] | None = None
+    ) -> RunFacts:
+        base = self.catalogue.base
+        return RunFacts(run, self.conversations, base, now, reach or self._reach())
+
+    # What each run says
+
+    def run_said(
+        self, run: Run, live: Mapping[str, RunLive], whole: bool = False
+    ) -> dict:
+        """A run as the list of them says it, see said_of."""
+        return self.said_of(self._facts(run, time.time()), live, whole)
+
+    def said_of(
+        self, facts: RunFacts, live: Mapping[str, RunLive], whole: bool = False
+    ) -> dict:
+        """A run as the list of them says it: how it was started, its
+        own conversation, the figures of that one once they were made,
+        and what the feed saw of it while it runs. With whole, each of
+        its conversations."""
+        run, host, paths, row = facts.run, facts.host, facts.paths, facts.row
+        seen = live.get(run.id)
+        said = {
+            "id": run.id,
+            "project": {
+                "slug": run.project.slug,
+                "name": run.project.name,
+                "path": run.project.path,
+            },
+            "container": run.container,
+            "status": run.status.value,
+            "start": run.start,
+            "over": run.over,
+            "started": _start_said(run.started),
+            "launcher": run.launcher.pid if run.launcher else None,
+            "conversation": _row_said(row) if row is not None else None,
+            "conversations": len(paths),
+            "written": run.many,
+            "figures": facts.figures,
+            "live": seen.said() if seen is not None else None,
+        }
+        if whole:
+            said["all_conversations"] = [
+                {
+                    **_row_said(self.conversations.row(host, path)),
+                    "figures": figures_brief(
+                        self.conversations.figures(host, path, run.running)
+                    ),
+                }
+                for path in paths
+            ]
+        return said
+
+    def runs_said(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> list[dict]:
+        """The running runs and the latest RECENT_RUNS others."""
+        running = snapshot.running
+        others = [run for run in snapshot.runs if not run.running][:RECENT_RUNS]
+        return [self.run_said(run, live) for run in (*running, *others)]
+
+    def payload(self, snapshot: Snapshot, live: dict[str, RunLive]) -> dict:
+        """What the live feed tells a page of the runs, see live.py."""
+        return {
+            "at": snapshot.at,
+            "host": self._host_said(snapshot),
+            "totals": self._totals(snapshot, live),
+            "runs": self.runs_said(snapshot, live),
+        }
+
+    def _host_said(self, snapshot: Snapshot) -> dict:
+        listing = snapshot.listing
+        proxies = {
+            name: {"state": one.state, "status": one.status}
+            for name, one in sorted(listing.proxies.items())
+        }
+        return {
+            "docker": {"answered": listing.answered, "why": listing.why},
+            "proxies": proxies if listing.proxies_known else None,
+            "egress_proxy": EGRESS_PROXY,
+            "state_dir": self.catalogue.base.state.top,
+            "version": __version__,
+        }
+
+    def _totals(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> dict:
+        """What the runs of the last day come to, of those whose figures
+        were made: partial says how many were not yet."""
+        since = snapshot.at - DAY
+        day = [run for run in snapshot.runs if (run.over or snapshot.at) >= since]
+        cost = 0.0
+        calls = failed = prompts = partial = 0
+        for run in day:
+            host = run.project.host(self.catalogue.base)
+            paths = self.conversations.of_run(run)
+            figures = (
+                self.conversations.figures(host, paths[0], run.running)
+                if paths
+                else None
+            )
+            if figures is None:
+                partial += bool(paths)
+                continue
+            cost += figures.cost or 0.0
+            calls += sum(figures.calls.values())
+            failed += figures.outcomes.failed
+            prompts += figures.prompts
+        return {
+            "running": len(snapshot.running),
+            "projects": len(snapshot.projects),
+            "active_projects": len({run.project.slug for run in day}),
+            "runs_day": len(day),
+            "cost_day": cost,
+            "calls_day": calls,
+            "failed_day": failed,
+            "prompts_day": prompts,
+            "partial": partial,
+            "alerts_live": sum(one.wrong for one in live.values()),
+        }
+
+    # The routes
+
+    def meta(self) -> dict:
+        return {"schema": SCHEMA, "version": __version__, "started": self.started}
+
+    def overview(self) -> dict:
+        snapshot = self.catalogue.snapshot()
+        return {
+            "schema": SCHEMA,
+            **self.payload(snapshot, self._live()),
+            "projects": self._projects_said(snapshot),
+        }
+
+    def _scope(self, slug: str) -> tuple[Snapshot, list[Run]]:
+        """The runs of the project of a slug, or of all when none is
+        given, the running first, then the latest."""
+        snapshot = self.catalogue.snapshot()
+        if not slug:
+            return snapshot, list(snapshot.runs)
+        project = snapshot.project(slug)
+        if project is None:
+            raise NotFound("no such project")
+        return snapshot, snapshot.runs_of(project)
+
+    def runs(
+        self,
+        slug: str = "",
+        query: RunQuery | None = None,
+        offset: int = 0,
+        limit: int = PAGE,
+    ) -> dict:
+        """The runs of the project of a slug, or of all, that a query
+        takes, limit of them from the one at offset. Of a query that asks
+        what they reached, only the latest MOST_RUNS_READ are looked
+        through, the others left out, and those whose captures are not
+        read yet are pending."""
+        query = query or RunQuery()
+        snapshot, runs = self._scope(slug)
+        looked, left_out = runs, 0
+        if query.asks_reach:
+            looked, left_out = runs[:MOST_RUNS_READ], max(0, len(runs) - MOST_RUNS_READ)
+        reach = self._reach()
+        facts = [self._facts(run, snapshot.at, reach) for run in looked]
+        chosen, pending = query.chosen(facts)
+        offset = min(offset, len(chosen))
+        live = self._live()
+        return {
+            "schema": SCHEMA,
+            "at": snapshot.at,
+            "total": len(chosen),
+            "all": len(runs),
+            "offset": offset,
+            "pending": pending,
+            "left_out": left_out,
+            "runs": [
+                self.said_of(one, live) for one in chosen[offset : offset + limit]
+            ],
+        }
+
+    def run(self, run_id: str) -> dict:
+        snapshot = self.catalogue.snapshot()
+        found = snapshot.run(run_id)
+        if found is None:
+            raise NotFound("no such run")
+        return {"schema": SCHEMA, "run": self.run_said(found, self._live(), whole=True)}
+
+    def _projects_said(self, snapshot: Snapshot) -> list[dict]:
+        said = []
+        for project in snapshot.projects:
+            runs = snapshot.runs_of(project)
+            said.append(
+                {
+                    "slug": project.slug,
+                    "name": project.name,
+                    "path": project.path,
+                    "runs": len(runs),
+                    "running": sum(run.running for run in runs),
+                    "last": max(
+                        (_last_seen(run, snapshot.at) for run in runs), default=None
+                    ),
+                    "cut_short": sum(run.status is Status.CUT_SHORT for run in runs),
+                }
+            )
+        said.sort(key=lambda one: (one["running"], one["last"] or 0.0), reverse=True)
+        return said
+
+    def projects(self) -> dict:
+        snapshot = self.catalogue.snapshot()
+        return {"schema": SCHEMA, "projects": self._projects_said(snapshot)}
+
+    def index(self) -> dict:
+        """What the search of a page looks through, see MOST_INDEXED_RUNS:
+        each project, each run by its own conversation's title, and the
+        latest conversations of every project, by when each was last
+        written, read no further than that for those left out."""
+        snapshot = self.catalogue.snapshot()
+        base = self.catalogue.base
+        runs = []
+        for run in snapshot.runs[:MOST_INDEXED_RUNS]:
+            host = run.project.host(base)
+            paths = self.conversations.of_run(run)
+            row = self.conversations.row(host, paths[0]) if paths else None
+            runs.append(
+                {
+                    "id": run.id,
+                    "project": run.project.slug,
+                    "container": run.container,
+                    "status": run.status.value,
+                    "start": run.start,
+                    "title": row.title if row is not None else "",
+                    "latest": row.latest if row is not None else "",
+                }
+            )
+        written = [
+            (last_written(host, path), project.slug, host, path)
+            for project in snapshot.projects
+            for host in (project.host(base),)
+            for path in self.conversations.files(host)
+        ]
+        written.sort(key=lambda one: one[0], reverse=True)
+        conversations = [
+            {"project": slug, **_row_said(self.conversations.row(host, path))}
+            for _, slug, host, path in written[:MOST_INDEXED_CONVERSATIONS]
+        ]
+        return {
+            "schema": SCHEMA,
+            "at": snapshot.at,
+            "projects": self._projects_said(snapshot),
+            "runs": runs,
+            "conversations": conversations,
+            "left_out": {
+                "runs": max(0, len(snapshot.runs) - MOST_INDEXED_RUNS),
+                "conversations": max(0, len(written) - MOST_INDEXED_CONVERSATIONS),
+            },
+        }
+
+    def _project(self, slug: str) -> tuple[Snapshot, Project]:
+        snapshot = self.catalogue.snapshot()
+        project = snapshot.project(slug)
+        if project is None:
+            raise NotFound("no such project")
+        return snapshot, project
+
+    def _conversation_facts(
+        self, snapshot: Snapshot, project: Project
+    ) -> list[ConversationFacts]:
+        """Every conversation of a project, the latest first, with its
+        figures once they were made."""
+        host = project.host(self.catalogue.base)
+        running = self._running_since(snapshot, project)
+        found = []
+        for path in self.conversations.files(host):
+            live = running is not None and last_written(host, path) >= running
+            figures = self.conversations.figures(host, path, live)
+            row = self.conversations.row(host, path)
+            found.append(ConversationFacts(path, row, figures_brief(figures), live))
+        return found
+
+    def project(self, slug: str) -> dict:
+        """A project, and what its conversations come to, of those whose
+        figures were made: pending says how many were not yet."""
+        snapshot, project = self._project(slug)
+        conversations = self._conversation_facts(snapshot, project)
+        figures = [one.figures for one in conversations if one.figures is not None]
+        return {
+            "schema": SCHEMA,
+            "project": next(
+                one
+                for one in self._projects_said(snapshot)
+                if one["slug"] == project.slug
+            ),
+            "conversations": len(conversations),
+            "totals": {
+                name: sum(one[name] or 0 for one in figures)
+                for name in ("prompts", "calls", "failed", "cost")
+            },
+            "pending": len(conversations) - len(figures),
+        }
+
+    def project_conversations(
+        self,
+        slug: str,
+        query: ConversationQuery | None = None,
+        offset: int = 0,
+        limit: int = PAGE,
+    ) -> dict:
+        """The conversations of a project a query takes, limit of them
+        from the one at offset."""
+        query = query or ConversationQuery()
+        snapshot, project = self._project(slug)
+        conversations = self._conversation_facts(snapshot, project)
+        chosen = query.chosen(conversations)
+        offset = min(offset, len(chosen))
+        return {
+            "schema": SCHEMA,
+            "at": snapshot.at,
+            "total": len(chosen),
+            "all": len(conversations),
+            "offset": offset,
+            "pending": sum(one.figures is None for one in conversations),
+            "conversations": [
+                {**_row_said(one.row), "live": one.live, "figures": one.figures}
+                for one in chosen[offset : offset + limit]
+            ],
+        }
+
+    def network(
+        self,
+        slug: str = "",
+        query: PlaceQuery | None = None,
+        offset: int = 0,
+        limit: int = PAGE,
+    ) -> dict:
+        """The places the runs of the project of a slug, or of all, that a
+        query takes reached, limit of them from the one at offset, with
+        what was done at those it takes in all. Of the latest
+        MOST_RUNS_READ runs, the others left out: what the others reached
+        is read in the background, as a page asks, see reach.py."""
+        query = query or PlaceQuery()
+        snapshot, runs = self._scope(slug)
+        runs = [run for run in runs if query.takes_run(run)]
+        looked = runs[:MOST_RUNS_READ]
+        captures = self.reaches.captures()
+        read: list[tuple[Run, Reach]] = []
+        pending = running = not_recorded = not_kept = 0
+        for run in looked:
+            reach = self.reaches.of(run, captures)
+            if reach is None:
+                pending += 1
+                continue
+            if not reach.recorded:
+                running += run.running
+                not_recorded += not run.running
+            elif not reach.kept:
+                not_kept += 1
+            read.append((run, reach))
+        places = summed(read)
+        chosen = query.chosen(places)
+        offset = min(offset, len(chosen))
+        return {
+            "schema": SCHEMA,
+            "at": snapshot.at,
+            "total": len(chosen),
+            "all": len(places),
+            "offset": offset,
+            "totals": {
+                "connections": sum(one.place.count for one in chosen),
+                "refused": sum(one.place.refused for one in chosen),
+                "unanswered": sum(one.place.unanswered for one in chosen),
+                "denied": sum(one.place.denied for one in chosen),
+                "bytes_out": sum(one.place.bytes_out for one in chosen),
+                "bytes_in": sum(one.place.bytes_in for one in chosen),
+            },
+            "sessions": {
+                "all": len(runs),
+                "read": len(read) - running - not_recorded - not_kept,
+                "pending": pending,
+                "running": running,
+                "not_recorded": not_recorded,
+                "not_kept": not_kept,
+                "left_out": len(runs) - len(looked),
+                "places_left_out": sum(reach.left_out for _, reach in read),
+            },
+            "places": [one.said() for one in chosen[offset : offset + limit]],
+        }
+
+    @staticmethod
+    def _running_since(snapshot: Snapshot, project: Project) -> float | None:
+        """When the earliest of a project's running runs started, none when
+        none runs."""
+        starts = [run.start for run in snapshot.running if run.project == project]
+        return min(starts) if starts else None
+
+    def _trace(self, slug: str, conversation: str) -> tuple[TraceView, bool]:
+        """The trace of a conversation of the project of a slug, and
+        whether a running session of the project may still write to it."""
+        snapshot, project = self._project(slug)
+        host = project.host(self.catalogue.base)
+        path = self.conversations.find(host, conversation)
+        if path is None:
+            raise NotFound("no such conversation")
+        running = self._running_since(snapshot, project)
+        live = running is not None and last_written(host, path) >= running
+        return self.conversations.trace(host, path, live), live
+
+    def conversation(self, slug: str, conversation: str) -> dict:
+        view, live = self._trace(slug, conversation)
+        return {"schema": SCHEMA, "trace": view.summary(), "live": live}
+
+    def events(
+        self,
+        slug: str,
+        conversation: str,
+        choice: Choice,
+        offset: int = 0,
+        limit: int = PAGE_EVENTS,
+        latest_first: bool = False,
+    ) -> dict:
+        """The events of a trace that a choice takes, limit of them from
+        the one at offset, in the order they happened or the latest
+        first: past the last, none."""
+        view, _ = self._trace(slug, conversation)
+        places = view.chosen(choice)
+        if latest_first:
+            places.reverse()
+        offset = min(offset, len(places))
+        return {
+            "schema": SCHEMA,
+            "made": view.made,
+            "total": len(places),
+            "all": len(view.shown),
+            "offset": offset,
+            "events": listed_events(view, places[offset : offset + limit]),
+        }
+
+    def event(self, slug: str, conversation: str, place: int) -> dict:
+        view, _ = self._trace(slug, conversation)
+        found = whole_event(view, place)
+        if found is None:
+            raise NotFound("no such event")
+        return {"schema": SCHEMA, "event": found, "kept": found["values"] is not None}
+
+
+def choice_of(
+    who: Iterable[str],
+    what: Iterable[str],
+    call: str,
+    wrong: str,
+    texts: Iterable[str],
+) -> Choice:
+    """The events of a trace a page chooses, by the values of its query:
+    who and what as lists of names, call 1 for those of a call and 0 for
+    the others (anything else for both), wrong 1 for those that tell of
+    something wrong and 0 for the others, and texts they hold every one
+    of, see searched."""
+    return Choice(
+        who=names(who),
+        what=names(what),
+        call=None if call not in ("0", "1") else call == "1",
+        wrong=None if wrong not in ("0", "1") else wrong == "1",
+        texts=searched(texts),
+    )
+
+
+@dataclass(frozen=True)
+class Wired:
+    """The dashboard of a host's state directory, with the hub of the
+    pages that follow it and the feed that tells them, not yet started."""
+
+    dashboard: Dashboard
+    hub: Hub
+    feed: LiveFeed
+
+
+def wired(host: Host) -> Wired:
+    """The dashboard of a host's state directory, see Wired."""
+    catalogue = Catalogue(host)
+    hub = Hub()
+    conversations = Conversations(host)
+    made = Dashboard(catalogue, conversations, Reaches(host))
+    feed = LiveFeed(catalogue, hub, made.payload)
+    made.feed = feed
+    # Figures made since the runs were last said have them said again
+    conversations.figures_maker.done = feed.refresh
+    return Wired(made, hub, feed)

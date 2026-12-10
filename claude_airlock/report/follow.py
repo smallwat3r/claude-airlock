@@ -43,7 +43,10 @@ The transcripts are followed by a TranscriptFollower, the other records
 by a NetworkFollower, and a Follower puts what the two give together.
 What is read by docker is read less often while nothing comes of what
 is followed (see Pace), and docker that fails is said, and asked again
-later, see NetworkFollower.
+later, see NetworkFollower. What reaches docker through a proxy that
+lets it list containers alone, as the dashboard does, follows without
+reading into the sidecars: neither the captures nor the proxy's log,
+which the trace of a session has once it is over.
 
 What is said in transcript.py of whom to trust holds here too: the transcript is
 the session's own word, the capture and the proxy's log are the launcher's."""
@@ -785,7 +788,9 @@ class NetworkFollower:
     the egress proxy's log for those that are filtered, and what the
     launchers note of them. With container, only what the session in the
     container of that name does. Where a session starts in timeline, no
-    call from before it runs in it.
+    call from before it runs in it. Without into_sidecars, not what is
+    read out of a sidecar by docker exec (the captures and the proxy's
+    log): docker is asked to list containers alone, see paced.
 
     What is read by docker is read as often as the pace says, see paced.
     Docker that fails is said once while it does, with its own words,
@@ -798,10 +803,12 @@ class NetworkFollower:
         verbose: bool,
         timeline: Timeline,
         container: str | None = None,
+        into_sidecars: bool = True,
     ):
         self._host = host
         self._verbose = verbose
         self._timeline = timeline
+        self._into_sidecars = into_sidecars
         # The one session whose network and doors are followed, by the
         # name of its container, when not all of the project's are
         self._container = container
@@ -865,6 +872,9 @@ class NetworkFollower:
         wait as long again. What is read without docker, of the watchers
         and of the records of sessions, is read at every look, and has
         the network read at the next once something comes of it."""
+        if not self._into_sidecars:
+            self._paced_listing(found)
+            return
         if stirred and not self._unanswered:
             self._pace.stir()
         before = len(found.events)
@@ -885,6 +895,19 @@ class NetworkFollower:
             self._pace.hold(UNANSWERED_WAIT)
         else:
             self._pace.read(took or len(found.events) > before)
+
+    def _paced_listing(self, found: Round) -> None:
+        """paced without into_sidecars: what is read without docker at
+        every look, and every LOOK_EVERY of them (at each while docker
+        fails) which sessions are watched, by what docker lists."""
+        looked = self._reads % LOOK_EVERY == 0 or self._said_failed
+        self._reads += 1
+        if looked:
+            self._failing, self._unanswered = "", False
+            with patient(FOLLOW_SECONDS):
+                self._follow_health(self._health_sources(), found)
+            self._say_failed(found, looked)
+        self.poll(found, read=False)
 
     def _asked[Given](self, ask: Callable[[], Given], otherwise: Given) -> Given:
         """What a docker command of a read of the network gives, otherwise
@@ -1315,7 +1338,9 @@ class Follower:
     container, of the network and the doors only what the session in the
     container of that name does, as a chat wants of its own. With steps,
     what each step of the model used is told without verbose too. Without
-    lines, the events are for their values alone, see WalkOptions."""
+    lines, the events are for their values alone, see WalkOptions.
+    Without into_sidecars, docker is asked to list containers alone, see
+    NetworkFollower."""
 
     def __init__(
         self,
@@ -1326,6 +1351,7 @@ class Follower:
         container: str | None = None,
         steps: bool = False,
         lines: bool = True,
+        into_sidecars: bool = True,
     ):
         self._chosen = chosen
         # The calls running, of the transcripts, and when each session
@@ -1352,7 +1378,9 @@ class Follower:
         )
         # What is followed, in two parts that each are read on their own
         self.transcripts = TranscriptFollower(host, walked, only)
-        self.network = NetworkFollower(host, verbose, self._timeline, container)
+        self.network = NetworkFollower(
+            host, verbose, self._timeline, container, into_sidecars
+        )
 
     def title(self, path: Path) -> str:
         return self.transcripts.title(path)

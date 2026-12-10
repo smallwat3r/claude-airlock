@@ -31,6 +31,7 @@ from claude_airlock.launcher import Launcher
 from claude_airlock.recording.net import capture, egress_log
 from claude_airlock.recording.proc import processes
 from claude_airlock.sandbox.net import networks
+from claude_airlock.sandbox.session import SESSION_LABEL
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = ROOT / "bin" / "claude-airlock"
@@ -70,8 +71,9 @@ FAKE_PYTHON = f"{sys.executable} -S" if MEASURED else sys.executable
 # The fake docker, see fake_docker.py, run on FAKE_PYTHON
 FAKE_DOCKER = f"#!{FAKE_PYTHON}\n" + (ROOT / "test" / "fake_docker.py").read_text()
 # What it knows of the launcher, taken from the package: the scripts the
-# launcher runs in its containers, by what each does, and the label of
-# each kind of sidecar with the end of the names it gives them
+# launcher runs in its containers, by what each does, the label of each
+# kind of sidecar with the end of the names it gives them, and the label
+# of a session's container
 FAKE_KNOWN = json.dumps(
     {
         "scripts": {
@@ -84,6 +86,7 @@ FAKE_KNOWN = json.dumps(
             kind.LABEL: SIDECAR_SEPARATOR + kind.SUFFIX
             for kind in (capture.CaptureSidecar, processes.Watcher)
         },
+        "session_label": SESSION_LABEL,
     }
 )
 
@@ -382,12 +385,17 @@ class LauncherTest:
             monkeypatch.setenv(name, value)
 
     def fake_docker_env(self) -> dict[str, str]:
+        """What a launch here runs with for its docker to be the fake.
+        Without the dashboard, which every session would start in the
+        background, with calls of its own among those a check reads: see
+        test_dashboard_sidecar.py for it."""
         return {
             **MEASURED,
             "PATH": f"{self.work / 'bin'}{os.pathsep}{self._path}",
             "FAKE_LOG": str(self.work / "log"),
             "FAKE_OUT": str(self.work / "out"),
             "FAKE_KNOWN": FAKE_KNOWN,
+            "CLAUDE_AIRLOCK_DASHBOARD": "0",
         }
 
     def calls(self) -> list[list[str]]:

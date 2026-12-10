@@ -1,0 +1,399 @@
+"""The dashboard's HTTP server (web/) as a browser, a script and a
+stranger reach it: served by uvicorn on the loopback as its container
+serves it, and asked over HTTP."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from email.message import Message
+from http.cookies import SimpleCookie
+
+import pytest
+import uvicorn
+from harness import LauncherTest
+
+from claude_airlock.dashboard import web
+from claude_airlock.dashboard.access import SECURITY_HEADERS, Access
+from claude_airlock.dashboard.api import wired
+from claude_airlock.dashboard.live import MOST_SUBSCRIBERS
+from claude_airlock.dashboard.web.routes import pages, stream
+
+GIVEN = "B" * 43
+
+
+class Answer:
+    """What the dashboard answered: its status, headers and body."""
+
+    def __init__(self, status: int, headers: Message, body: bytes) -> None:
+        self.status = status
+        self.headers = headers
+        self.body = body
+
+    def json(self) -> dict:
+        assert self.headers["Content-Type"] == "application/json"
+        return json.loads(self.body)
+
+
+class AppTest(LauncherTest):
+    """A check of the dashboard served for the state directory of the
+    check's home, the fake docker answering what the feed asks."""
+
+    @pytest.fixture(autouse=True)
+    def served(self, sandbox: None) -> Iterator[None]:
+        listening = socket.socket()
+        listening.bind(("127.0.0.1", 0))
+        self.port = listening.getsockname()[1]
+        self.wired = wired(self.host)
+        made = web.create_app(self.wired, Access(GIVEN, self.port))
+        config = uvicorn.Config(
+            made,
+            http="h11",
+            loop="asyncio",
+            ws="none",
+            lifespan="on",
+            proxy_headers=False,
+            server_header=False,
+            access_log=False,
+            log_level="critical",
+            limit_concurrency=web.MOST_CONNECTIONS,
+            timeout_graceful_shutdown=1,
+        )
+        server = uvicorn.Server(config)
+        thread = threading.Thread(
+            target=server.run, kwargs={"sockets": [listening]}, daemon=True
+        )
+        thread.start()
+        deadline = time.monotonic() + 30
+        while not server.started:
+            assert thread.is_alive()
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        try:
+            yield
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            listening.close()
+
+    def ask(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        host: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Answer:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            connection.putrequest(method, path, skip_host=True)
+            connection.putheader("Host", host or f"127.0.0.1:{self.port}")
+            for name, value in (headers or {}).items():
+                connection.putheader(name, value)
+            connection.endheaders()
+            response = connection.getresponse()
+            return Answer(response.status, response.headers, response.read())
+        finally:
+            connection.close()
+
+    def with_token(self, path: str, **asked) -> Answer:
+        return self.ask(path, headers={"Authorization": f"Bearer {GIVEN}"}, **asked)
+
+    def assert_secured(self, answer: Answer, cache: str) -> None:
+        for name, value in SECURITY_HEADERS.items():
+            expected = cache if name == "Cache-Control" else value
+            assert answer.headers.get_all(name) == [expected], name
+
+
+class PageTest(AppTest):
+    def test_the_page_is_given_to_any_request_of_the_loopback(self):
+        page = self.ask("/")
+        assert page.status == 200
+        assert page.headers["Content-Type"].startswith("text/html")
+        assert b'<script type="module"' in page.body
+        # Asked about each time, by its tag
+        self.assert_secured(page, "no-cache")
+        assert page.headers["ETag"]
+
+    def test_its_scripts_are_scripts(self):
+        page = self.ask("/").body.decode()
+        script = page.split('src="', 1)[1].split('"', 1)[0]
+        answer = self.ask(script)
+        assert answer.status == 200
+        assert answer.headers["Content-Type"].startswith("text/javascript")
+        self.assert_secured(answer, "no-cache")
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/nothing.js",
+            "/../claude_airlock/dashboard/api.py",
+            "/assets/..%2F..%2Fapi.py",
+            "/assets/%2e%2e/%2e%2e/web/factory.py",
+            "/.%2e/access.py",
+        ],
+    )
+    def test_nothing_else_is_given(self, path: str):
+        answer = self.ask(path)
+        assert answer.status == 404
+        assert answer.json() == {"error": "Not Found"}
+        self.assert_secured(answer, "no-cache")
+        assert b"import" not in answer.body
+
+    def test_no_server_says_what_it_is(self):
+        answer = self.ask("/")
+        assert "Server" not in answer.headers
+
+
+class GuardTest(AppTest):
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "evil.example",
+            "127.0.0.1.nip.io:{port}",
+            "host.docker.internal:{port}",
+            "localhost.evil.example:{port}",
+        ],
+    )
+    @pytest.mark.parametrize("path", ["/", "/api/v1/meta", "/?token=" + GIVEN])
+    def test_a_name_that_is_not_the_loopbacks_is_refused(self, host: str, path: str):
+        # As DNS rebinding makes them, with the token too
+        answer = self.with_token(path, host=host.format(port=self.port))
+        assert answer.status == 421
+        assert answer.body == b"this dashboard answers on localhost alone\n"
+        assert "Set-Cookie" not in answer.headers
+        self.assert_secured(answer, "no-store" if "api" in path else "no-cache")
+
+    @pytest.mark.parametrize("host", ["localhost:{port}", "[::1]:{port}"])
+    def test_every_name_of_the_loopback_is_answered(self, host: str):
+        answer = self.with_token("/api/v1/meta", host=host.format(port=self.port))
+        assert answer.status == 200
+
+    @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+    def test_nothing_but_get_is_answered(self, method: str):
+        answer = self.with_token("/api/v1/meta", method=method)
+        assert answer.status == 405
+        assert answer.headers["Allow"] == "GET"
+        self.assert_secured(answer, "no-store")
+
+
+class TokenTest(AppTest):
+    def test_the_api_is_locked_without_it(self):
+        answer = self.ask("/api/v1/overview")
+        assert answer.status == 401
+        assert answer.json() == {
+            "error": "locked: open the address claude-airlock --dashboard prints"
+        }
+        self.assert_secured(answer, "no-store")
+
+    def test_the_stream_is_locked_without_it(self):
+        answer = self.ask("/api/v1/stream")
+        assert answer.status == 401
+        assert self.wired.hub.count == 0
+
+    def test_the_way_in_sets_it_as_a_cookie_and_drops_it_from_the_address(self):
+        entered = self.ask(f"/?token={GIVEN}")
+        assert entered.status == 303
+        assert entered.headers["Location"] == "/"
+        (set_cookie,) = entered.headers.get_all("Set-Cookie")
+        jar: SimpleCookie = SimpleCookie()
+        jar.load(set_cookie)
+        morsel = jar[f"airlock_dashboard_{self.port}"]
+        assert morsel.value == GIVEN
+        assert morsel["httponly"]
+        assert morsel["samesite"] == "Strict"
+        cookie = f"airlock_dashboard_{self.port}={GIVEN}"
+        answer = self.ask("/api/v1/meta", headers={"Cookie": cookie})
+        assert answer.status == 200
+        assert answer.json()["schema"] == 1
+
+    def test_a_wrong_token_is_sent_to_the_locked_page(self):
+        entered = self.ask(f"/?token={'C' * 43}")
+        assert entered.status == 303
+        assert entered.headers["Location"] == "/#/locked"
+        assert "Set-Cookie" not in entered.headers
+
+    def test_a_token_too_long_to_be_one_is_not_read(self):
+        answer = self.ask(f"/?token={'C' * (pages.MOST_TOKEN + 1)}")
+        assert answer.status == 400
+        assert "Set-Cookie" not in answer.headers
+
+    def test_the_cookie_of_another_dashboard_does_not_open_this_one(self):
+        cookie = f"airlock_dashboard_{self.port + 1}={GIVEN}"
+        assert self.ask("/api/v1/meta", headers={"Cookie": cookie}).status == 401
+
+
+class ApiTest(AppTest):
+    def test_what_is_answered_is_never_kept(self):
+        answer = self.with_token("/api/v1/overview")
+        assert answer.status == 200
+        assert answer.json()["totals"]["running"] == 0
+        self.assert_secured(answer, "no-store")
+
+    def test_the_index_of_the_search_is_behind_the_token(self):
+        assert self.ask("/api/v1/index").status == 401
+        said = self.with_token("/api/v1/index").json()
+        assert said["projects"] == []
+        assert said["conversations"] == []
+
+    @pytest.mark.parametrize(
+        ("path", "error"),
+        [
+            ("/api/v1/nothing", "Not Found"),
+            ("/api/v1/runs/nothing", "no such run"),
+            ("/api/v1/projects/nothing", "no such project"),
+            ("/api/v1/runs?slug=nothing", "no such project"),
+            ("/api/v1/network?slug=nothing", "no such project"),
+            ("/api/v1/projects/nothing/conversations", "no such project"),
+        ],
+    )
+    def test_what_is_not_there_is_said_as_json(self, path: str, error: str):
+        answer = self.with_token(path)
+        assert answer.status == 404
+        assert answer.json() == {"error": error}
+        self.assert_secured(answer, "no-store")
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/runs?limit=-1",
+            "/api/v1/runs?limit=0",
+            "/api/v1/runs?limit=many",
+            f"/api/v1/runs?limit={10**6}",
+            "/api/v1/runs?offset=-1",
+            "/api/v1/runs?sort=../start",
+            "/api/v1/runs?order=up",
+            "/api/v1/runs?sort=nothing",
+            # A sort of another list
+            "/api/v1/runs?sort=host",
+            "/api/v1/runs?nothing=1",
+            "/api/v1/runs?slug=a%20b",
+            "/api/v1/runs?" + "status=a&" * 51,
+            "/api/v1/runs?" + "q=a&" * 21,
+            "/api/v1/runs/a%20b",
+            "/api/v1/network?" + "is=failed&" * 51,
+            "/api/v1/network?limit=501",
+            # The name of the parameter is, not the field's
+            "/api/v1/network?is_=failed",
+            "/api/v1/projects/p/conversations?order=sideways",
+            "/api/v1/projects/p/conversations?sort=start",
+            "/api/v1/projects/p/conversations/c/events?order=up",
+            "/api/v1/projects/p/conversations/c/events?offset=-1",
+            "/api/v1/projects/p/conversations/c/events?limit=0",
+            "/api/v1/projects/p/conversations/c/events?call=yes",
+            "/api/v1/projects/p/conversations/c/events?sort=last",
+            "/api/v1/projects/p/conversations/c/events/-1",
+            "/api/v1/projects/p/conversations/c/events?" + "who=a&" * 51,
+            "/api/v1/projects/p/conversations/c/events?" + "q=a&" * 21,
+        ],
+    )
+    def test_a_request_out_of_bounds_is_refused_as_json(self, path: str):
+        answer = self.with_token(path)
+        assert answer.status == 400
+        assert answer.json() == {"error": "the request is not one the API takes"}
+        self.assert_secured(answer, "no-store")
+        # Nothing is said of a request without the token but that it is
+        # locked
+        assert self.ask(path).status == 401
+
+    def test_the_lists_say_what_a_query_took_of_how_many(self):
+        for path, rows in (
+            (
+                "/api/v1/runs?status=running&not_net=open&q=x&sort=cost&order=asc",
+                "runs",
+            ),
+            (
+                "/api/v1/network?is=failed&port=443&protocol=https&sort=connections",
+                "places",
+            ),
+            # A name the list does not know takes nothing, as one is typed
+            ("/api/v1/network?is=fail&not_is=denied&slug=", "places"),
+            ("/api/v1/runs?status=runn&order=desc&offset=0&limit=500", "runs"),
+        ):
+            said = self.with_token(path).json()
+            assert (said["total"], said["all"], said["offset"], said[rows]) == (
+                0,
+                0,
+                0,
+                [],
+            )
+
+    def test_a_failure_says_where_to_look_and_nothing_of_itself(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        def failing() -> dict:
+            raise RuntimeError("/home/someone/secret went wrong")
+
+        monkeypatch.setattr(self.wired.dashboard, "meta", failing)
+        answer = self.with_token("/api/v1/meta")
+        assert answer.status == 500
+        assert answer.json() == {
+            "error": "the dashboard failed, docker logs claude-airlock-dashboard says why"
+        }
+        self.assert_secured(answer, "no-store")
+        # And it goes on answering
+        assert self.with_token("/api/v1/overview").status == 200
+
+
+class StreamTest(AppTest):
+    def open_stream(
+        self,
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection.request(
+            "GET",
+            "/api/v1/stream",
+            headers={
+                "Host": f"127.0.0.1:{self.port}",
+                "Authorization": f"Bearer {GIVEN}",
+            },
+        )
+        return connection, connection.getresponse()
+
+    def wait_for(self, count: int) -> None:
+        deadline = time.monotonic() + 30
+        while self.wired.hub.count != count:
+            assert time.monotonic() < deadline, self.wired.hub.count
+            time.sleep(0.02)
+
+    def test_a_page_is_told_the_runs_first(self):
+        connection, response = self.open_stream()
+        try:
+            assert response.status == 200
+            assert response.headers["Content-Type"].startswith("text/event-stream")
+            assert response.headers["Cache-Control"] == "no-store"
+            assert response.readline() == f"retry: {stream.RETRY_MS}\n".encode()
+            assert response.readline() == b"\n"
+            assert response.readline() == b"event: runs\n"
+            data = response.readline()
+            assert data.startswith(b"data: ")
+            assert json.loads(data[6:])["runs"] == []
+            assert self.wired.hub.count == 1
+        finally:
+            connection.close()
+        # Let go of as the page goes
+        self.wait_for(0)
+
+    def test_no_stream_past_the_most_and_the_api_still_answers(self):
+        opened = [self.open_stream() for _ in range(MOST_SUBSCRIBERS)]
+        try:
+            assert all(response.status == 200 for _, response in opened)
+            self.wait_for(MOST_SUBSCRIBERS)
+            refused = self.with_token("/api/v1/stream")
+            assert refused.status == 503
+            assert refused.json() == {"error": "too many pages are open"}
+            # The streams wait on threads of their own
+            assert self.with_token("/api/v1/overview").status == 200
+        finally:
+            for connection, _ in opened:
+                connection.close()
+        self.wait_for(0)
+        connection, response = self.open_stream()
+        try:
+            assert response.status == 200
+        finally:
+            connection.close()

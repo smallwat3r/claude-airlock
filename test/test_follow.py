@@ -635,6 +635,32 @@ class FollowTest(LauncherTest):
             assert new.poll() == []
             assert read.call_count == 5
 
+    def test_without_into_sidecars_nothing_is_read_out_of_one(self):
+        # As the dashboard follows, through a proxy that lets it list the
+        # containers alone: a session's capture is not read while it runs
+        capture = self.work / "capture.pcap"
+        capture.write_bytes(pcap_file([]))
+        about = {"project": str(self.project), "start": time.time() - 60, "pid": 1}
+        listed = {
+            "FAKE_PS": f"claude-proj.capture\t{json.dumps(about)}",
+            "FAKE_CAPTURE": str(capture),
+        }
+
+        def read_out(into_sidecars: bool) -> list[list[str]]:
+            follower = follow.Follower(
+                self.host, verbose=True, into_sidecars=into_sidecars
+            )
+            before = len(self.calls())
+            with mock.patch.dict(os.environ, listed):
+                for _ in range(follow.LOOK_EVERY + 1):
+                    follower.poll()
+            calls = self.calls()[before:]
+            assert any(call[0] == "ps" for call in calls)
+            return [call for call in calls if call[0] in ("exec", "cp", "logs")]
+
+        assert read_out(into_sidecars=False) == []
+        assert read_out(into_sidecars=True)
+
     def test_a_named_session_is_followed_alone(self):
         other = self.write_transcript("0a", [prompt("the other one")])
         following = Following(self, "3fa9")

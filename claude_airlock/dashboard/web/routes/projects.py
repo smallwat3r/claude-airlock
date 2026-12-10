@@ -1,0 +1,34 @@
+"""Every project, one, and its conversations a page at a time."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Query
+
+from ..dependencies import DashboardDep, Segment
+from ..params import ConversationsAsked
+from ..responses import Json
+
+router = APIRouter(prefix="/projects")
+
+
+@router.get("")
+def projects(dashboard: DashboardDep) -> Json:
+    return Json(dashboard.projects())
+
+
+@router.get("/{project}")
+def project(project: Segment, dashboard: DashboardDep) -> Json:
+    return Json(dashboard.project(project))
+
+
+@router.get("/{project}/conversations")
+def conversations(
+    project: Segment,
+    asked: Annotated[ConversationsAsked, Query()],
+    dashboard: DashboardDep,
+) -> Json:
+    query = asked.query()
+    said = dashboard.project_conversations(project, query, asked.offset, asked.limit)
+    return Json(said)

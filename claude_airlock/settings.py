@@ -67,7 +67,7 @@ NAME = "claude-airlock"
 
 class SocketAccess(enum.Enum):
     """What of the host's Docker daemon a session reaches, each by what
-    CLAUDE_AIRLOCK_DOCKER_SOCKET says for it, see _socket_proxy_options of
+    CLAUDE_AIRLOCK_DOCKER_SOCKET says for it, see socket_proxy_options of
     socket_proxy.py."""
 
     OFF = "0"
@@ -156,6 +156,9 @@ class Settings:
     # Whether a session runs in a tmux of its own on the host, for
     # --attach to reach it from another terminal, see tmux.py
     tmux: bool = False
+    # Whether a session starts the dashboard of every session, unless one
+    # runs, which is removed with the last of them, see dashboard/sidecar.py
+    dashboard: bool = True
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -497,6 +500,11 @@ SETTINGS = (
         "TMUX",
         Kind.SWITCH,
         "1 runs a session in tmux, for --attach to reach it from another terminal",
+    ),
+    Setting(
+        "DASHBOARD",
+        Kind.SWITCH,
+        "0 keeps the sessions from starting the dashboard, --dashboard still does",
     ),
     Setting(
         "SHARED_DIR",

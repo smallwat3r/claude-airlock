@@ -23,6 +23,8 @@ class Action(enum.Enum):
     TRACE = "trace"
     # This terminal attached to a session that runs in tmux, see tmux.py
     ATTACH = "attach"
+    # Every session of the machine in a browser, see dashboard/
+    DASHBOARD = "dashboard"
 
     @property
     def option(self) -> str:

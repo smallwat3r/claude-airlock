@@ -1,0 +1,696 @@
+"""The dashboard's containers as the launchers keep them, and the
+--dashboard command. The standard library alone, as the launcher: what
+runs in the containers is web/, on the packages of their image.
+
+The dashboard runs in a container of its own, from an image of its own
+(docker/dashboard/Dockerfile) built here from the checkout. It is started
+by the first session of the machine, unless one runs, and removed with
+the last, as the proxies the sessions share are (see proxy_use.py): a
+launcher holds a lock on USE_FILE for as long as it wants it up, and what
+is done to it is done by one launcher at a time (Lock.DASHBOARD). A
+session starts it in the background: the first build of its image takes
+a minute or more, and the session is neither held up nor failed for it.
+What went wrong then is in LOG, which --dashboard points to. --dashboard
+holds it up as a session does, builds its image in the foreground when
+it has to, and prints the address to open it at, until Ctrl-C, a kill or
+a terminal that is gone. --dashboard --url prints the address and ends,
+for the dashboard the sessions hold up.
+
+  DASHBOARD         the dashboard, on DASHBOARD_WEB, where its port is
+                    published on the host's loopback, and on
+                    DASHBOARD_NET, where it reaches its proxy
+  DASHBOARD_DOCKER  the Docker socket proxy it lists the containers of
+                    the sessions through, which lets nothing else
+                    through (docker/dashboard-socket-proxy.cfg), on
+                    DASHBOARD_NET alone: an internal network, with no
+                    way out
+
+It reads the launcher's state directory, Claude Code's transcripts and
+the launcher's config, read-only, each at the path the host has it at:
+what the records say of a path is then where it is. Not what the state
+directory holds that the dashboard has no need of, and a session's
+secrets would be reached through: the sockets of the SSH agent and of
+tmux (a read-only mount keeps none from being connected to), the login
+of the sandbox, what is sent to the model before the launcher takes it,
+and what the sessions remember. Each is covered by an empty directory.
+
+It runs as the user, with no capability, on a root filesystem it cannot
+write, within bounds of memory and processes, as the proxies do (see
+SharedProxy). Every request to it needs the token, see access.py."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import http.client
+import os
+import signal
+import socket
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO
+
+from ..docker import (
+    DROP_CAPABILITIES,
+    NO_NEW_PRIVILEGES,
+    SIDECAR_SEPARATOR,
+    Tmpfs,
+    container_label,
+    container_running,
+    docker,
+    docker_answer,
+    docker_must,
+    docker_ok,
+    docker_refused,
+    env_arg,
+    mount_arg,
+)
+from ..errors import Fatal
+from ..files import lock_file, private_dir, try_lock_file
+from ..notice import said, warn
+from ..projects import projects_dir
+from ..sandbox.ending import END_SIGNALS
+from ..sandbox.image import id_of
+from ..sandbox.net.networks import NETWORK_SUFFIX, internal_reach, network_containers
+from ..sandbox.net.shared_proxy import PROXY_LOG, SIDECAR_CONFIG_LABEL, SharedProxy
+from ..sandbox.net.socket_proxy import (
+    CONNECTION_KILOBYTES,
+    DOCKER_SOCK,
+    PROXY_BASE_MEGABYTES,
+    PROXY_IMAGE,
+    RULES_TEMPLATE,
+    is_socket,
+    socket_proxy_options,
+)
+from ..sandbox.session import SESSION_LABEL
+from ..settings import DOCKERFILE_DIR, NAME, Host, Settings
+from ..state import Lock
+from .access import Access, made_token
+
+# The containers and the networks, see the module
+DASHBOARD = "claude-airlock-dashboard"
+DASHBOARD_DOCKER = DASHBOARD + SIDECAR_SEPARATOR + "docker"
+DASHBOARD_NET = DASHBOARD + NETWORK_SUFFIX
+DASHBOARD_WEB = DASHBOARD + SIDECAR_SEPARATOR + "web"
+# The image, by a tag of what it is built from, and the label every one
+# of them has, for those of an earlier checkout to be removed
+IMAGE = "claude-airlock-dashboard"
+IMAGE_LABEL = "claude-airlock.dashboard"
+# What the image is built from: the Dockerfile and the lock of its
+# packages, and the package, by where each is in the context
+IMAGE_DIR = Path(DOCKERFILE_DIR, "dashboard")
+IMAGE_FILES = ("Dockerfile", "requirements.txt")
+PACKAGE = Path(__file__).resolve().parent.parent
+# What the dashboard is labelled with besides the hash of what it is
+# started from (SIDECAR_CONFIG_LABEL, as a proxy is): the port of the host
+# it is published at, which is not in the hash, it is the first free one,
+# and another launcher may find it taken by the dashboard
+PORT_LABEL = "claude-airlock.dashboard-port"
+# The port the dashboard listens on in its container, and the first of
+# those of the host's loopback it is published at, with how many after it
+# are tried: none that IANA has assigned, none of the ranges a system
+# takes the port of an outgoing connection from (Linux from 32768, macOS
+# from 49152), none a common tool of development takes by default
+PORT = 29480
+PORTS_TRIED = 20
+LOOPBACK = "127.0.0.1"
+# Of the dashboard's container: the megabytes of memory it may use, the
+# traces it keeps of the conversations looked at the most of it, and the
+# most processes and threads, those of the docker CLI it runs among them
+DASHBOARD_MEMORY = 1024
+DASHBOARD_PIDS = 256
+# Where the docker CLI keeps what it would write, the one place the
+# dashboard writes to
+SCRATCH = Tmpfs("/tmp", 16)  # noqa: S108, in the container
+# The docker proxy holds as many connections as its rules let HAProxy
+# (maxconn), sized as the sessions' is
+PROXY_RULES = "dashboard-socket-proxy.cfg"
+PROXY_CONNECTIONS = 32
+DOCKER_PROXY_MEMORY = (
+    PROXY_BASE_MEGABYTES + PROXY_CONNECTIONS * CONNECTION_KILOBYTES // 1024
+)
+# What docker restarts a dashboard that failed so many times at the most:
+# one built from a checkout where the package does not run fails at once
+RESTARTS = 5
+# In the dashboard's directory of the state directory: the token, the
+# file a launcher holds a lock on while it wants the dashboard up, what
+# the last starts and builds said, the empty directory that covers what
+# the dashboard is not given, and the tag of the build that failed last
+TOKEN_FILE = "token"  # noqa: S105, the name of a file
+USE_FILE = "in-use"
+LOG = "log"
+EMPTY = "empty"
+FAILED = "build-failed"
+# The log is begun anew once it is past this, at the next start
+LOG_LIMIT = 1024 * 1024
+# How long a session leaves a build that failed before it tries again:
+# --dashboard tries at once, and says why it fails
+RETRY_SECONDS = 3600.0
+# Seconds --dashboard waits for the dashboard to answer once it is
+# started, and between two tries
+ANSWER_SECONDS = 30.0
+ANSWER_EVERY = 0.5
+# The option of --dashboard that prints the address of the dashboard the
+# sessions hold up and ends, see dashboard
+URL = "--url"
+
+
+def _place(host: Host, name: str) -> str:
+    """A file of the dashboard's directory of the state directory."""
+    return os.path.join(private_dir(host.state.dashboard_dir), name)
+
+
+@dataclass(frozen=True)
+class DashboardImage:
+    """The image as it is built from the checkout now: each file of its
+    context, by where it is there."""
+
+    files: Mapping[str, bytes]
+
+    @classmethod
+    def of_checkout(cls) -> DashboardImage:
+        """The files of the context: the Dockerfile and the lock, and the
+        package, but for what Python compiled and hidden files. Not
+        through a link: one in the checkout, which a session can write,
+        could lead to a file of the user's for it to be built into the
+        image."""
+        files = {name: (IMAGE_DIR / name).read_bytes() for name in IMAGE_FILES}
+        for path in sorted(PACKAGE.rglob("*")):
+            parts = path.relative_to(PACKAGE).parts
+            if any(part == "__pycache__" or part.startswith(".") for part in parts):
+                continue
+            if path.is_symlink() or not path.is_file():
+                continue
+            files[Path(PACKAGE.name, *parts).as_posix()] = path.read_bytes()
+        return cls(files)
+
+    @property
+    def tag(self) -> str:
+        """The tag of the image, by a hash of every file and where it is."""
+        digest = hashlib.sha256()
+        for name, content in sorted(self.files.items()):
+            for part in (name.encode(), content):
+                digest.update(len(part).to_bytes(8, "big") + part)
+        return f"{IMAGE}:{digest.hexdigest()[:16]}"
+
+    def there(self) -> bool:
+        """Whether docker has it, false when docker did not say."""
+        return bool(id_of(self.tag))
+
+    def build(self, out: IO[str], foreground: bool) -> bool:
+        """Build it, what docker says going to out. In the foreground,
+        Ctrl-C ends the build as it ends a build of the sandbox's image.
+        Whether it was built."""
+        with tempfile.TemporaryDirectory() as context:
+            for name, content in self.files.items():
+                path = Path(context, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+                # Read by the image's user, whatever the umask made of it
+                path.chmod(0o644)
+            for directory in Path(context).rglob("*"):
+                if directory.is_dir():
+                    directory.chmod(0o755)
+            done = docker(
+                "build",
+                f"--tag={self.tag}",
+                f"--label={IMAGE_LABEL}={self.tag}",
+                context,
+                stdout=out,
+                stderr=out,
+                timeout=None,
+                foreground=foreground,
+            )
+        return done.returncode == 0
+
+
+def _covered(host: Host) -> list[str]:
+    """What the dashboard is not given of the state directory, see the
+    module: each is made as the launcher makes it, for the empty
+    directory to be mounted over it. Docker cannot make a place to mount
+    on in what is mounted read-only, and one made later would not be
+    covered."""
+    state = host.state
+    covered = [
+        state.agent_sockets_dir,
+        state.tmux_dir,
+        state.sandbox_claude_dir,
+        state.api_drop_dir,
+        state.history_dir,
+        os.path.dirname(state.line_mode_history),
+        os.path.dirname(state.line_mode_copy),
+    ]
+    return [private_dir(path) for path in covered]
+
+
+def _read(host: Host) -> list[str]:
+    """What the dashboard reads, each that is there: the state directory,
+    Claude Code's transcripts and the launcher's config, where the hidden
+    names a trace flags are set (see traced_secrets of session_trace.py).
+    One that is not there yet is mounted once a dashboard is started
+    after it is: it is in what the dashboard is started from."""
+    places = (host.state.top, str(projects_dir(host)), host.user_conf)
+    return [place for place in places if os.path.isdir(place)]
+
+
+def _options(host: Host, proxied: bool) -> tuple[str, ...]:
+    """What the dashboard is started with but for its port: who it runs
+    as, what it reads and what covers what it is not given, where the
+    places of the host are said to be, and its proxy, when it has one."""
+    empty = private_dir(_place(host, EMPTY))
+    return (
+        f"--user={os.getuid()}:{os.getgid()}",
+        *(mount_arg(place, place, "ro,z") for place in _read(host)),
+        *(mount_arg(empty, place, "ro,z") for place in _covered(host)),
+        SCRATCH.arg(),
+        env_arg("HOME", host.home),
+        env_arg("XDG_STATE_HOME", host.state_home),
+        env_arg("XDG_CONFIG_HOME", host.config_home),
+        env_arg("DOCKER_CONFIG", f"{SCRATCH.target}/docker"),
+        *(
+            [env_arg("DOCKER_HOST", f"tcp://{DASHBOARD_DOCKER}:2375")]
+            if proxied
+            else []
+        ),
+    )
+
+
+def _bounds() -> tuple[str, ...]:
+    """What confines the dashboard, as SharedProxy.bounds confines a
+    proxy."""
+    memory = f"{DASHBOARD_MEMORY}m"
+    return (
+        DROP_CAPABILITIES,
+        NO_NEW_PRIVILEGES,
+        "--read-only",
+        f"--memory={memory}",
+        f"--memory-swap={memory}",
+        f"--pids-limit={DASHBOARD_PIDS}",
+        *PROXY_LOG,
+    )
+
+
+def _docker_proxy() -> SharedProxy:
+    """The dashboard's socket proxy, as it is to be started now, its
+    rules as they are on disk."""
+    rules = Path(DOCKERFILE_DIR, PROXY_RULES).read_bytes()
+    return SharedProxy(
+        DASHBOARD_DOCKER,
+        DASHBOARD_NET,
+        PROXY_IMAGE,
+        {RULES_TEMPLATE: rules},
+        DOCKER_PROXY_MEMORY,
+        options=socket_proxy_options(),
+    )
+
+
+def _make_network(name: str, *options: str) -> None:
+    """Make a network of the dashboard's unless it is there. Fatal when
+    docker does not make it."""
+    if network_containers(name) is not None:
+        return
+    why = docker_refused("network", "create", *options, name)
+    if why is not None and network_containers(name) is None:
+        raise Fatal(f"the docker network {name} was not made: {why}")
+
+
+def _free_port() -> int:
+    """The first port of PORTS_TRIED from PORT that nothing listens on
+    at the host's loopback. Fatal when none is free."""
+    for port in range(PORT, PORT + PORTS_TRIED):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            # One that a dashboard just removed left waiting is free
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((LOOPBACK, port))
+            except OSError:
+                continue
+            return port
+    last = PORT + PORTS_TRIED - 1
+    raise Fatal(f"no port is free for the dashboard on {LOOPBACK}, {PORT} to {last}")
+
+
+@dataclass(frozen=True)
+class Started:
+    """What the dashboard is started from: its image, whether it has its
+    proxy (none where the host has no Docker socket to give it), what it
+    is started with but for its port, and the hash of those."""
+
+    image: DashboardImage
+    proxied: bool
+    options: tuple[str, ...]
+
+    @classmethod
+    def now(cls, host: Host, image: DashboardImage) -> Started:
+        proxied = is_socket(DOCKER_SOCK)
+        return cls(image, proxied, _options(host, proxied))
+
+    @property
+    def config(self) -> str:
+        """The hash of what the dashboard is started from, see
+        SIDECAR_CONFIG_LABEL."""
+        digest = hashlib.sha256()
+        for part in (self.image.tag, *_bounds(), *self.options):
+            data = part.encode()
+            digest.update(len(data).to_bytes(8, "big") + data)
+        return digest.hexdigest()[:16]
+
+    def current(self) -> int | None:
+        """The port of the host the dashboard is published at, when it
+        runs as it would be started now."""
+        if not container_running(DASHBOARD):
+            return None
+        if container_label(DASHBOARD, SIDECAR_CONFIG_LABEL) != self.config:
+            return None
+        port = container_label(DASHBOARD, PORT_LABEL)
+        return int(port) if port.isdigit() else None
+
+
+def _start(host: Host, started: Started) -> int:
+    """(Re)create the dashboard's networks and containers, see Started.
+    Returns the port of the host it is published at."""
+    docker_ok("rm", "--force", DASHBOARD)
+    _make_network(DASHBOARD_NET, *internal_reach().options)
+    _make_network(DASHBOARD_WEB)
+    if started.proxied:
+        proxy = _docker_proxy()
+        if not proxy.current():
+            proxy.start(host)
+    else:
+        docker_ok("rm", "--force", DASHBOARD_DOCKER)
+    made_token(_place(host, TOKEN_FILE))
+    port = _free_port()
+    docker_must(
+        "run",
+        "--detach",
+        f"--name={DASHBOARD}",
+        f"--network={DASHBOARD_WEB}",
+        f"--publish={LOOPBACK}:{port}:{PORT}",
+        f"--restart=on-failure:{RESTARTS}",
+        f"--label={SIDECAR_CONFIG_LABEL}={started.config}",
+        f"--label={PORT_LABEL}={port}",
+        *_bounds(),
+        *started.options,
+        started.image.tag,
+        f"--port={port}",
+    )
+    docker_must("network", "connect", DASHBOARD_NET, DASHBOARD)
+    return port
+
+
+def _in_use(host: Host, own: str = "") -> bool:
+    """Whether the dashboard is wanted: a launcher says so (see USE_FILE),
+    or a session runs, which one that outlived its launcher does, but
+    for the session of the name own. Taken to be when docker does not
+    say."""
+    if _held(host):
+        return True
+    said = docker_answer(
+        "ps",
+        f"--filter=label={SESSION_LABEL}",
+        "--filter=status=running",
+        "--format={{.Names}}",
+    )
+    return said is None or bool(set(said.split()) - {own})
+
+
+def _held(host: Host) -> bool:
+    """Whether a launcher holds the dashboard up, see USE_FILE."""
+    alone = try_lock_file(_place(host, USE_FILE))
+    if alone is None:
+        return True
+    os.close(alone)
+    return False
+
+
+def _brought_up(host: Host, image: DashboardImage) -> int | None:
+    """Start the dashboard from the image, unless it runs as it would be
+    started now, or it is no longer wanted: what started the build may
+    be over. Returns the port of the host it is published at, none when
+    it is not wanted."""
+    with host.state.locked(Lock.DASHBOARD):
+        if not _in_use(host):
+            return None
+        started = Started.now(host, image)
+        port = started.current()
+        if port is not None:
+            return port
+        port = _start(host, started)
+    _drop_earlier_images(image)
+    return port
+
+
+def _drop_earlier_images(image: DashboardImage) -> None:
+    """Remove the images earlier checkouts built, but for those in use.
+    Best effort, without force: what is left goes at a later start."""
+    said = docker_answer(
+        "images", f"--filter=label={IMAGE_LABEL}", "--format={{.Repository}}:{{.Tag}}"
+    )
+    for tag in (said or "").split():
+        if tag != image.tag and tag.startswith(f"{IMAGE}:"):
+            docker_ok("image", "rm", tag)
+
+
+def _have_image(
+    host: Host, image: DashboardImage, out: IO[str], *, foreground: bool
+) -> bool:
+    """Build the image unless docker has it, one launcher at a time.
+    Not in the background when a build of the same failed within
+    RETRY_SECONDS: --dashboard says why. Whether docker has it."""
+    if image.there():
+        return True
+    failed = _place(host, FAILED)
+
+    def waiting() -> None:
+        if foreground:
+            said(sys.stderr, f"{NAME}: waiting for another launcher's build\n")
+
+    with host.state.locked(Lock.DASHBOARD_IMAGE, waiting):
+        if image.there():
+            return True
+        with contextlib.suppress(OSError):
+            recent = time.time() - os.stat(failed).st_mtime < RETRY_SECONDS
+            if not foreground and recent and Path(failed).read_text() == image.tag:
+                return False
+        if foreground:
+            said(sys.stderr, f"{NAME}: building the dashboard's image {image.tag}\n")
+        if image.build(out, foreground):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(failed)
+            return True
+        Path(failed).write_text(image.tag)
+        return False
+
+
+@contextmanager
+def _log(host: Host) -> Iterator[IO[str]]:
+    """The dashboard's log, to append what a start in the background said
+    to, begun anew once past LOG_LIMIT."""
+    path = _place(host, LOG)
+    with contextlib.suppress(OSError):
+        if os.stat(path).st_size > LOG_LIMIT:
+            os.truncate(path, 0)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8", errors="replace") as log:
+        log.write(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}\n")
+        log.flush()
+        yield log
+
+
+def _bring_up(host: Host) -> None:
+    """Start the dashboard for a session, building its image as needed,
+    with what went wrong written to the log: on a thread of its own, it
+    has no word to say on the session's terminal."""
+    try:
+        with _log(host) as log:
+            try:
+                image = DashboardImage.of_checkout()
+                if _have_image(host, image, log, foreground=False):
+                    _brought_up(host, image)
+            except Exception as problem:  # noqa: BLE001, kept for --dashboard
+                log.write(f"the dashboard was not started: {problem}\n")
+    except OSError:
+        pass
+
+
+def let_go(host: Host, own: str = "") -> None:
+    """Remove the dashboard, its proxy and its networks once nothing
+    wants them, see _in_use. Best effort: what is left is removed with
+    the next session that ends."""
+    try:
+        with host.state.locked(Lock.DASHBOARD):
+            if _in_use(host, own):
+                return
+            for container in (DASHBOARD, DASHBOARD_DOCKER):
+                docker_ok("rm", "--force", container)
+            for network in (DASHBOARD_WEB, DASHBOARD_NET):
+                docker_ok("network", "rm", network)
+    except (OSError, Fatal):
+        pass
+
+
+@contextmanager
+def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
+    """For as long as the session of a name lasts, the dashboard up: as
+    it is wanted, started in the background unless it runs, and removed
+    once the session is over, unless something else wants it. Nothing
+    with CLAUDE_AIRLOCK_DASHBOARD=0."""
+    if not settings.dashboard:
+        yield
+        return
+    try:
+        use = lock_file(_place(host, USE_FILE), shared=True)
+    except OSError:
+        yield
+        return
+    # Not waited for: what it does once the session is over is let go
+    # of, and a build it started goes on for the next session
+    threading.Thread(target=_bring_up, args=(host,), daemon=True).start()
+    try:
+        yield
+    finally:
+        os.close(use)
+        let_go(host, name)
+
+
+def _answers(port: int) -> bool:
+    """Whether the dashboard answers its first page."""
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=2.0)
+    try:
+        connection.request("GET", "/", headers={"Host": f"{LOOPBACK}:{port}"})
+        return connection.getresponse().status == 200
+    except OSError:
+        return False
+    finally:
+        connection.close()
+
+
+def _answering(port: int) -> bool:
+    """Wait for the dashboard to answer, ANSWER_SECONDS at the most."""
+    deadline = time.monotonic() + ANSWER_SECONDS
+    while not _answers(port):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(ANSWER_EVERY)
+    return True
+
+
+class _Told(BaseException):
+    """What a signal of END_SIGNALS raises in --dashboard, see _Ending.
+    Not an Exception, which what handles a failure would take."""
+
+
+class _Ending:
+    """--dashboard told to end by a kill or a terminal that is gone
+    (END_SIGNALS): it ends as on Ctrl-C, and lets go of the dashboard.
+    Ended on the spot it would leave the dashboard and its proxy, the
+    host's Docker socket with it, until the next session ends. The first
+    one alone, and none once it lets go: that is not cut short."""
+
+    def __init__(self) -> None:
+        # The signal that told it, none while none did
+        self.signal: int | None = None
+        self._letting_go = False
+
+    def told(self, number: int, _frame: object) -> None:
+        """The handler of the signals."""
+        if self.signal is None:
+            self.signal = number
+            if not self._letting_go:
+                raise _Told
+
+    def letting_go(self) -> None:
+        self._letting_go = True
+
+    @contextmanager
+    def handled(self) -> Iterator[None]:
+        """The signals handled by told for as long as the block lasts."""
+        previous = {number: signal.signal(number, self.told) for number in END_SIGNALS}
+        try:
+            yield
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+
+    @property
+    def status(self) -> int:
+        """What --dashboard ends with: 0, or the way a shell reports the
+        signal that ended it."""
+        return 0 if self.signal is None else 128 + self.signal
+
+
+def dashboard(host: Host, args: list[str]) -> int:
+    """--dashboard: hold the dashboard up, start it as needed, and print
+    the address to open it at, until Ctrl-C, a kill or a terminal that
+    is gone. With --url, print the address and end, for the dashboard a
+    session holds up: none would hold it once this ends."""
+    if args not in ([], [URL]):
+        raise Fatal(f"usage: {NAME} --dashboard [{URL}]")
+    if os.environ.get("CLAUDE_AIRLOCK_SANDBOX"):
+        warn(
+            "this runs in a sandbox, whose Docker cannot start the dashboard:"
+            " run it on the host"
+        )
+    if args and not _held(host):
+        raise Fatal(
+            f"no session runs with the dashboard to hold it up: {NAME}"
+            " --dashboard does, until Ctrl-C"
+        )
+    ending = _Ending()
+    try:
+        with ending.handled():
+            _shown(host, ending, holding=not args)
+    except _Told:
+        pass
+    return ending.status
+
+
+def _shown(host: Host, ending: _Ending, *, holding: bool) -> None:
+    """Bring the dashboard up and print the address to open it at, then,
+    holding, hold it up until Ctrl-C. Let go of it however that ends,
+    see let_go."""
+    use = lock_file(_place(host, USE_FILE), shared=True)
+    try:
+        image = DashboardImage.of_checkout()
+        if not _have_image(host, image, sys.stderr, foreground=True):
+            raise Fatal("the dashboard's image was not built, docker says why above")
+        port = _brought_up(host, image)
+        if port is None:
+            raise Fatal("the dashboard was not started")
+        if not _answering(port):
+            raise Fatal(
+                f"the dashboard does not answer on {LOOPBACK}:{port}, docker logs"
+                f" {DASHBOARD} says why"
+            )
+        url = Access(made_token(_place(host, TOKEN_FILE)), port).entry_url(LOOPBACK)
+        if not holding:
+            # Alone on the output, for a script to open
+            said(sys.stdout, f"{url}\n")
+            said(
+                sys.stderr,
+                f"{NAME}: the dashboard's address holds the key to it, keep it to"
+                f" yourself. It runs while a session does, {NAME} --dashboard"
+                " holds it up after the last.\n",
+            )
+            return
+        said(
+            sys.stderr,
+            f"{NAME}: the dashboard of every session on this machine, open in a"
+            f" browser here:\n  {url}\nIts address holds the key to it, keep it"
+            " to yourself. It runs while this does and while a session does,"
+            " Ctrl-C lets go of it.\n",
+        )
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+    finally:
+        ending.letting_go()
+        os.close(use)
+        let_go(host)

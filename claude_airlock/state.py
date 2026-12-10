@@ -59,6 +59,9 @@ LOCKED = ".lock"
 SET_ASIDE = ".unreadable-"
 # Where each project's records of Lines are, a directory for each
 RECORDS = "records"
+# The name of each project's record of how its sessions were started, see
+# State.starts: the dashboard looks for it in every directory of RECORDS
+STARTS_FILE = "session-starts.jsonl"
 # The longest line a record of Lines is written or read with. Well past
 # the longest note (LONGEST_NOTE of recording/notes.py) with the path of
 # its project, as JSON escapes it
@@ -169,6 +172,11 @@ class Lock(enum.StrEnum):
     # Rotating the egress proxy's log, see rotate_access_log of
     # sandbox/net/egress_proxy.py
     ACCESS_LOG = "access-log.lock"
+    # What is done to the dashboard's containers and networks, which the
+    # sessions of every project share, and the build of its image, each
+    # held on its own: a build takes minutes, see dashboard/sidecar.py
+    DASHBOARD = "dashboard.lock"
+    DASHBOARD_IMAGE = "dashboard-image.lock"
 
 
 @dataclass(frozen=True)
@@ -502,7 +510,7 @@ class State:
     @property
     def starts(self) -> Lines:
         # How each session's sandbox was started, see started.py
-        return self._of_project("session-starts.jsonl", STARTS)
+        return self._of_project(STARTS_FILE, STARTS)
 
     @property
     def unlisted_sessions(self) -> Lines:
@@ -644,6 +652,13 @@ class State:
         # What a launcher holds while a session of its uses a proxy, see
         # proxy_use.py
         return os.path.join(self.top, "proxies")
+
+    @property
+    def dashboard_dir(self) -> str:
+        # The key to the dashboard, what a launcher holds while it wants
+        # the dashboard up, and how its image was last built, see
+        # dashboard/sidecar.py
+        return os.path.join(self.top, "dashboard")
 
     @property
     def asked_hosts_dir(self) -> str:

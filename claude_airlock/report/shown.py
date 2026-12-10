@@ -29,13 +29,15 @@ PORT_USES = {
 
 
 def size(count: int) -> str:
-    """A number of bytes as shown: 950 B, 1 kB, 2.3 GB."""
+    """A number of bytes as shown: 950 B, 1 kB, 2.3 GB, in the unit its
+    figure is under 1000 in once rounded (999,600 B is 1 MB)."""
     left = float(count)
-    for unit in ("B", "kB", "MB"):
-        if left < 1000:
-            return f"{left:.0f} {unit}"
+    for unit, digits in (("B", 0), ("kB", 0), ("MB", 0), ("GB", 1)):
+        text = f"{left:.{digits}f}"
+        if float(text) < 1000:
+            return f"{text} {unit}"
         left /= 1000
-    return f"{left:.1f} GB"
+    return f"{left:.1f} TB"
 
 
 @functools.cache

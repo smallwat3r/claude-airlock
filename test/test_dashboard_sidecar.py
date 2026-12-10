@@ -1,0 +1,599 @@
+"""The dashboard's containers as the launchers keep them (sidecar.py):
+its image built from the checkout, started by the first launcher that
+wants it, confined and published on the loopback alone, and removed with
+the last, against the fake docker."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import socket
+import stat
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from harness import LauncherTest
+
+from claude_airlock.dashboard import sidecar
+from claude_airlock.dashboard.access import TOKEN, read_token
+from claude_airlock.errors import Fatal
+from claude_airlock.files import lock_file, private_dir
+from claude_airlock.sandbox.ending import END_SIGNALS
+from claude_airlock.sandbox.net import socket_proxy
+from claude_airlock.sandbox.net.shared_proxy import SIDECAR_CONFIG_LABEL
+from claude_airlock.settings import Host, Settings
+
+# An image as small as a context can be, its tag that of what it holds
+IMAGE = sidecar.DashboardImage(
+    {
+        "Dockerfile": b"FROM scratch\n",
+        "requirements.txt": b"",
+        "claude_airlock/__init__.py": b'"""The package."""\n',
+    }
+)
+DASHBOARD = sidecar.DASHBOARD
+DOCKER = sidecar.DASHBOARD_DOCKER
+REMOVED = [
+    ["rm", "--force", DASHBOARD],
+    ["rm", "--force", DOCKER],
+    ["network", "rm", sidecar.DASHBOARD_WEB],
+    ["network", "rm", sidecar.DASHBOARD_NET],
+]
+
+
+def is_removal(call: list[str]) -> bool:
+    return call in REMOVED
+
+
+class DashboardTest(LauncherTest):
+    """A check of the dashboard's containers, in-process, the fake docker
+    answering, with a Docker socket to give its proxy unless told."""
+
+    @pytest.fixture(autouse=True)
+    def docker_socket(
+        self, sandbox: None, unix_socket: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Any socket will do, its proxy is started by the fake
+        monkeypatch.setattr(socket_proxy, "DOCKER_SOCK", unix_socket)
+        monkeypatch.setattr(sidecar, "DOCKER_SOCK", unix_socket)
+
+    def place(self, name: str) -> Path:
+        return Path(private_dir(self.host.state.dashboard_dir), name)
+
+    def wanted(self) -> None:
+        """A launcher that wants the dashboard up, as dashboard_held is."""
+        use = lock_file(str(self.place(sidecar.USE_FILE)), shared=True)
+        self.cleanup.callback(os.close, use)
+
+    def runs_of(self, name: str) -> list[list[str]]:
+        return [c for c in self.calls() if c[0] == "run" and f"--name={name}" in c]
+
+    def run_of(self, name: str) -> list[str]:
+        runs = self.runs_of(name)
+        assert len(runs) == 1, runs
+        return runs[0]
+
+    def builds(self) -> list[list[str]]:
+        return [call for call in self.calls() if call[0] == "build"]
+
+    def have(self, image: sidecar.DashboardImage, *, foreground: bool) -> bool:
+        with open(self.work / "build.log", "a") as out:
+            return sidecar._have_image(self.host, image, out, foreground=foreground)
+
+    def images_env(self, monkeypatch: pytest.MonkeyPatch, *tags: str) -> None:
+        """Docker has images of these tags, each labelled as the
+        dashboard's are."""
+        images = [
+            {
+                "id": f"sha256:{number:064x}",
+                "tags": [tag],
+                "labels": {sidecar.IMAGE_LABEL: tag},
+            }
+            for number, tag in enumerate(tags, 1)
+        ]
+        monkeypatch.setenv("FAKE_IMAGES", json.dumps(images))
+
+
+class ImageTest(DashboardTest):
+    def test_the_context_is_the_dockerfile_its_lock_and_the_package(self):
+        files = sidecar.DashboardImage.of_checkout().files
+        assert {"Dockerfile", "requirements.txt"} <= set(files)
+        assert "claude_airlock/dashboard/web/factory.py" in files
+        assert "claude_airlock/dashboard/static/index.html" in files
+        assert all(
+            name.startswith("claude_airlock/")
+            for name in set(files)
+            - {
+                "Dockerfile",
+                "requirements.txt",
+            }
+        )
+
+    def test_nothing_compiled_hidden_or_linked_is_built_in(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A link a session planted in the checkout would bake a file of
+        # the user's into the image
+        package = self.work / "checkout" / "claude_airlock"
+        (package / "__pycache__").mkdir(parents=True)
+        (package / "__pycache__" / "kept.cpython-313.pyc").write_bytes(b"\0")
+        (package / "kept.py").write_text("ANSWER = 42\n")
+        (package / ".hidden").write_text("")
+        (package / "secret.py").symlink_to(self.home / ".claude" / "CLAUDE.md")
+        (package / "linked").symlink_to(self.home / ".claude", target_is_directory=True)
+        monkeypatch.setattr(sidecar, "PACKAGE", package)
+        files = sidecar.DashboardImage.of_checkout().files
+        kept = f"{package.name}/kept.py"
+        assert sorted(files) == ["Dockerfile", kept, "requirements.txt"]
+
+    def test_the_tag_is_of_every_file_and_where_it_is(self):
+        tags = {
+            sidecar.DashboardImage(files).tag
+            for files in (
+                {"a": b"bc"},
+                {"ab": b"c"},
+                {"a": b"bd"},
+                {"b": b"bc"},
+                {"a": b"bc", "b": b""},
+            )
+        }
+        assert len(tags) == 5
+        assert all(tag.startswith(f"{sidecar.IMAGE}:") for tag in tags)
+        assert sidecar.DashboardImage({"a": b"bc"}).tag in tags
+
+    def test_built_when_docker_has_it_not(self):
+        assert self.have(IMAGE, foreground=False)
+        (build,) = self.builds()
+        assert f"--tag={IMAGE.tag}" in build
+        assert f"--label={sidecar.IMAGE_LABEL}={IMAGE.tag}" in build
+        built = self.work / "out" / "claude_airlock" / "__init__.py"
+        assert built.read_bytes() == IMAGE.files["claude_airlock/__init__.py"]
+        # Read by the image's user, whatever the umask made of it
+        assert stat.S_IMODE(built.stat().st_mode) == 0o644
+        assert stat.S_IMODE(built.parent.stat().st_mode) == 0o755
+
+    def test_not_built_when_docker_has_it(self, monkeypatch: pytest.MonkeyPatch):
+        self.images_env(monkeypatch, IMAGE.tag)
+        assert self.have(IMAGE, foreground=False)
+        assert self.builds() == []
+
+    def test_a_failed_build_waits_an_hour_in_the_background(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
+        assert not self.have(IMAGE, foreground=False)
+        assert not self.have(IMAGE, foreground=False)
+        assert len(self.builds()) == 1
+        # Another checkout is tried at once
+        other = sidecar.DashboardImage({**IMAGE.files, "Dockerfile": b"FROM other\n"})
+        assert not self.have(other, foreground=False)
+        assert len(self.builds()) == 2
+        # And so is the same an hour on
+        failed = self.place(sidecar.FAILED)
+        long_ago = time.time() - sidecar.RETRY_SECONDS - 1
+        os.utime(failed, (long_ago, long_ago))
+        assert not self.have(other, foreground=False)
+        assert len(self.builds()) == 3
+
+    def test_dashboard_builds_at_once_and_says_so(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
+        assert not self.have(IMAGE, foreground=False)
+        assert not self.have(IMAGE, foreground=True)
+        assert len(self.builds()) == 2
+        assert f"building the dashboard's image {IMAGE.tag}" in capsys.readouterr().err
+        # Its failure holds the background off too, until it builds
+        monkeypatch.delenv("FAKE_BUILD_FAILS")
+        assert not self.have(IMAGE, foreground=False)
+        assert self.have(IMAGE, foreground=True)
+        assert not self.place(sidecar.FAILED).exists()
+
+
+class StartTest(DashboardTest):
+    def test_started_for_a_launcher_that_wants_it(self):
+        self.wanted()
+        port = sidecar._brought_up(self.host, IMAGE)
+        assert port is not None
+        assert sidecar.PORT <= port < sidecar.PORT + sidecar.PORTS_TRIED
+        run = self.run_of(DASHBOARD)
+        assert run[-2:] == [IMAGE.tag, f"--port={port}"]
+        assert f"--label={sidecar.PORT_LABEL}={port}" in run
+        calls = self.calls()
+        connect = ["network", "connect", sidecar.DASHBOARD_NET, DASHBOARD]
+        assert calls.index(connect) > calls.index(run)
+
+    def test_published_on_the_loopback_alone(self):
+        self.wanted()
+        port = sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        published = [arg for arg in run if arg.startswith(("--publish", "-p"))]
+        assert published == [f"--publish=127.0.0.1:{port}:{sidecar.PORT}"]
+        assert f"--network={sidecar.DASHBOARD_WEB}" in run
+
+    def test_confined(self):
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        for option in (
+            f"--user={os.getuid()}:{os.getgid()}",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+            f"--memory={sidecar.DASHBOARD_MEMORY}m",
+            f"--memory-swap={sidecar.DASHBOARD_MEMORY}m",
+            f"--pids-limit={sidecar.DASHBOARD_PIDS}",
+            f"--restart=on-failure:{sidecar.RESTARTS}",
+            "--log-opt=max-size=10m",
+        ):
+            assert option in run
+        assert not [arg for arg in run if arg.startswith(("--cap-add", "--privileged"))]
+        tmpfs = [arg for arg in run if arg.startswith("--tmpfs")]
+        assert len(tmpfs) == 1
+        assert tmpfs[0].startswith("--tmpfs=/tmp:")
+
+    def test_reads_the_state_the_transcripts_and_the_config_read_only(self):
+        self.transcripts.mkdir(parents=True)
+        self.write_config("CLAUDE_AIRLOCK_NET_LOG=1")
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        volumes = [arg for arg in run if arg.startswith("--volume=")]
+        assert volumes
+        assert all(volume.endswith(":ro,z") for volume in volumes)
+        for place in (
+            self.state,
+            self.home / ".claude" / "projects",
+            self.home / ".config" / "claude-airlock",
+        ):
+            assert f"--volume={place}:{place}:ro,z" in volumes
+        assert f"--env=HOME={self.home}" in run
+        assert f"--env=XDG_STATE_HOME={self.home / '.local' / 'state'}" in run
+
+    def test_what_a_session_holds_secret_is_covered(self):
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        empty = self.place(sidecar.EMPTY)
+        state = self.host.state
+        for covered in (
+            state.agent_sockets_dir,
+            state.tmux_dir,
+            state.sandbox_claude_dir,
+            state.api_drop_dir,
+            state.history_dir,
+        ):
+            assert f"--volume={empty}:{covered}:ro,z" in run
+            # Made for docker to mount on, as the launcher makes it
+            assert stat.S_IMODE(os.stat(covered).st_mode) == 0o700
+        assert list(empty.iterdir()) == []
+
+    def test_reaches_docker_through_its_own_proxy_alone(self):
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        assert f"--env=DOCKER_HOST=tcp://{DOCKER}:2375" in run
+        assert not [arg for arg in run if "docker.sock" in arg]
+        proxy = self.run_of(DOCKER)
+        assert f"--network={sidecar.DASHBOARD_NET}" in proxy
+        assert not [arg for arg in proxy if arg.startswith("--publish")]
+        rules = (Path(sidecar.DOCKERFILE_DIR) / sidecar.PROXY_RULES).read_bytes()
+        copies = [
+            Path(arg.removeprefix("--volume=").split(":")[0])
+            for arg in proxy
+            if arg.startswith(f"--volume={self.state}/")
+        ]
+        assert [copy.read_bytes() for copy in copies] == [rules]
+        created = [c for c in self.calls() if c[:2] == ["network", "create"]]
+        internal = next(c for c in created if c[-1] == sidecar.DASHBOARD_NET)
+        assert "--internal" in internal
+        web = next(c for c in created if c[-1] == sidecar.DASHBOARD_WEB)
+        assert "--internal" not in web
+
+    def test_without_a_docker_socket_it_has_no_proxy(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(sidecar, "DOCKER_SOCK", str(self.home / "none"))
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        run = self.run_of(DASHBOARD)
+        assert not [arg for arg in run if arg.startswith("--env=DOCKER_HOST")]
+        assert self.runs_of(DOCKER) == []
+        assert ["rm", "--force", DOCKER] in self.calls()
+
+    def test_its_token_is_made_once_for_the_user_alone(self):
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        token = self.place(sidecar.TOKEN_FILE)
+        assert TOKEN.fullmatch(read_token(str(token)))
+        assert stat.S_IMODE(token.stat().st_mode) == 0o600
+        kept = token.read_text()
+        sidecar._start(self.host, sidecar.Started.now(self.host, IMAGE))
+        assert token.read_text() == kept
+        assert [p.name for p in token.parent.iterdir() if p.name.startswith(".")] == []
+
+    def test_not_started_again_when_it_runs_as_it_would_be(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        config = sidecar.Started.now(self.host, IMAGE).config
+        labels = {SIDECAR_CONFIG_LABEL: config, sidecar.PORT_LABEL: "29483"}
+        monkeypatch.setenv("FAKE_RUNNING", DASHBOARD)
+        monkeypatch.setenv("FAKE_LABELS", json.dumps({DASHBOARD: labels}))
+        self.wanted()
+        assert sidecar._brought_up(self.host, IMAGE) == 29483
+        assert [c for c in self.calls() if c[0] in ("run", "rm")] == []
+
+    def test_started_again_from_another_checkout(self, monkeypatch: pytest.MonkeyPatch):
+        labels = {SIDECAR_CONFIG_LABEL: "0" * 16, sidecar.PORT_LABEL: "29483"}
+        monkeypatch.setenv("FAKE_RUNNING", DASHBOARD)
+        monkeypatch.setenv("FAKE_LABELS", json.dumps({DASHBOARD: labels}))
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        calls = self.calls()
+        run = self.run_of(DASHBOARD)
+        assert calls.index(["rm", "--force", DASHBOARD]) < calls.index(run)
+
+    def test_the_images_of_earlier_checkouts_go(self, monkeypatch: pytest.MonkeyPatch):
+        earlier = f"{sidecar.IMAGE}:{'0' * 16}"
+        self.images_env(monkeypatch, earlier, IMAGE.tag, "elsewhere:1")
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        removed = [call[2] for call in self.calls() if call[:2] == ["image", "rm"]]
+        assert removed == [earlier]
+
+    def test_not_started_when_nothing_wants_it(self):
+        assert sidecar._brought_up(self.host, IMAGE) is None
+        assert self.runs_of(DASHBOARD) == []
+
+    def test_started_for_a_session_that_outlived_its_launcher(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FAKE_SESSIONS", "claude-proj")
+        assert sidecar._brought_up(self.host, IMAGE) is not None
+        assert len(self.runs_of(DASHBOARD)) == 1
+
+
+class PortTest(DashboardTest):
+    def listening(self) -> int:
+        """A port something listens on, held for the check."""
+        taken = socket.socket()
+        self.cleanup.callback(taken.close)
+        taken.bind((sidecar.LOOPBACK, 0))
+        taken.listen()
+        return taken.getsockname()[1]
+
+    def test_none_a_system_gives_out(self):
+        # Below where Linux (32768) and macOS (49152) take the ports of
+        # outgoing connections from, and none that takes root
+        assert sidecar.PORT >= 1024
+        assert sidecar.PORT + sidecar.PORTS_TRIED <= 32768
+
+    def test_a_port_taken_is_passed_over(self, monkeypatch: pytest.MonkeyPatch):
+        taken = self.listening()
+        monkeypatch.setattr(sidecar, "PORT", taken)
+        monkeypatch.setattr(sidecar, "PORTS_TRIED", 2)
+        assert sidecar._free_port() == taken + 1
+
+    def test_fatal_when_none_is_free(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sidecar, "PORT", self.listening())
+        monkeypatch.setattr(sidecar, "PORTS_TRIED", 1)
+        with pytest.raises(Fatal, match="no port is free for the dashboard"):
+            sidecar._free_port()
+
+
+class LetGoTest(DashboardTest):
+    def test_removed_with_the_last_session(self, monkeypatch: pytest.MonkeyPatch):
+        # Its own container may still be listed as it ends
+        monkeypatch.setenv("FAKE_SESSIONS", "claude-proj")
+        sidecar.let_go(self.host, "claude-proj")
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    def test_kept_while_a_launcher_wants_it(self):
+        self.wanted()
+        sidecar.let_go(self.host)
+        assert not [call for call in self.calls() if is_removal(call)]
+
+    def test_kept_while_another_session_runs(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("FAKE_SESSIONS", "claude-proj claude-other")
+        sidecar.let_go(self.host, "claude-proj")
+        assert not [call for call in self.calls() if is_removal(call)]
+
+    def test_kept_when_docker_does_not_say(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("FAKE_SESSIONS_FAIL", "1")
+        sidecar.let_go(self.host)
+        assert not [call for call in self.calls() if is_removal(call)]
+
+
+class HeldTest(DashboardTest):
+    def test_nothing_when_switched_off(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sidecar, "_bring_up", pytest.fail)
+        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+            pass
+        assert self.calls() == []
+
+    def test_wanted_while_held_and_let_go_after(self, monkeypatch: pytest.MonkeyPatch):
+        brought = threading.Event()
+        monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
+        with sidecar.dashboard_held(Settings(), self.host, "claude-p"):
+            assert brought.wait(10)
+            assert sidecar._in_use(self.host)
+            assert not [call for call in self.calls() if is_removal(call)]
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    def test_a_start_that_fails_is_logged(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
+        monkeypatch.setattr(sidecar.DashboardImage, "of_checkout", lambda: IMAGE)
+        self.wanted()
+        sidecar._bring_up(self.host)
+        assert "failed to solve" in self.place(sidecar.LOG).read_text()
+        monkeypatch.delenv("FAKE_BUILD_FAILS")
+        monkeypatch.setattr(sidecar, "_free_port", self.no_port)
+        os.unlink(self.place(sidecar.FAILED))
+        sidecar._bring_up(self.host)
+        logged = self.place(sidecar.LOG).read_text()
+        assert "the dashboard was not started: no port" in logged
+        assert stat.S_IMODE(self.place(sidecar.LOG).stat().st_mode) == 0o600
+
+    @staticmethod
+    def no_port() -> int:
+        raise Fatal("no port is free for the dashboard")
+
+
+class Interrupted:
+    """What --dashboard waits on, interrupted at once as by Ctrl-C."""
+
+    def wait(self) -> None:
+        raise KeyboardInterrupt
+
+
+def handled_signal(number: int) -> None:
+    """Send this process a signal, as a kill or a terminal that is gone
+    does, once it is handled: unhandled it would end the tests."""
+    assert signal.getsignal(number) not in (signal.SIG_DFL, signal.SIG_IGN)
+    signal.raise_signal(number)
+
+
+class Signalled:
+    """What --dashboard waits on, ended at once by a signal to it."""
+
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+    def wait(self) -> None:
+        handled_signal(self.number)
+        pytest.fail("the signal did not end the wait")
+
+
+def never() -> None:
+    pytest.fail("--dashboard --url waited")
+
+
+class CommandTest(DashboardTest):
+    @pytest.fixture(autouse=True)
+    def interrupted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sidecar.DashboardImage, "of_checkout", lambda: IMAGE)
+        monkeypatch.setattr(sidecar, "_answering", lambda port: True)
+        monkeypatch.setattr(
+            sidecar, "threading", SimpleNamespace(Event=Interrupted, Thread=None)
+        )
+
+    def test_prints_the_way_in_and_lets_go_on_ctrl_c(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        assert sidecar.dashboard(self.host, []) == 0
+        token = read_token(str(self.place(sidecar.TOKEN_FILE)))
+        port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
+        said = capfd.readouterr().err
+        assert f"http://127.0.0.1:{port}/?token={token}" in said
+        calls = self.calls()
+        removals = [n for n, call in enumerate(calls) if is_removal(call)]
+        assert [calls[n] for n in removals[-4:]] == REMOVED
+        assert removals[-4] > calls.index(self.run_of(DASHBOARD))
+
+    def test_a_build_that_fails_is_fatal_and_lets_go(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
+        with pytest.raises(Fatal, match="image was not built"):
+            sidecar.dashboard(self.host, [])
+        assert self.runs_of(DASHBOARD) == []
+        assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    @pytest.mark.parametrize("number", END_SIGNALS, ids=lambda number: number.name)
+    def test_a_kill_or_a_terminal_gone_lets_go_as_ctrl_c_does(
+        self, number: int, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        monkeypatch.setattr(
+            sidecar, "threading", SimpleNamespace(Event=lambda: Signalled(number))
+        )
+        before = signal.getsignal(number)
+        assert sidecar.dashboard(self.host, []) == 128 + number
+        assert signal.getsignal(number) == before
+        calls = self.calls()
+        removals = [n for n, call in enumerate(calls) if is_removal(call)]
+        assert [calls[n] for n in removals[-4:]] == REMOVED
+        assert removals[-4] > calls.index(self.run_of(DASHBOARD))
+
+    def test_a_kill_as_it_lets_go_does_not_cut_that_short(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        let_go = sidecar.let_go
+
+        def killed_first(host: Host, own: str = "") -> None:
+            handled_signal(signal.SIGTERM)
+            let_go(host, own)
+
+        monkeypatch.setattr(sidecar, "let_go", killed_first)
+        assert sidecar.dashboard(self.host, []) == 128 + signal.SIGTERM
+        assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
+
+    def test_url_prints_the_way_in_alone_and_leaves_it_to_the_sessions(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        monkeypatch.setattr(sidecar, "threading", SimpleNamespace(Event=never))
+        self.wanted()
+        assert sidecar.dashboard(self.host, ["--url"]) == 0
+        token = read_token(str(self.place(sidecar.TOKEN_FILE)))
+        port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
+        out, err = capfd.readouterr()
+        assert out == f"http://127.0.0.1:{port}/?token={token}\n"
+        assert "keep it to yourself" in err
+        calls = self.calls()
+        started = calls.index(self.run_of(DASHBOARD))
+        assert not [call for call in calls[started:] if is_removal(call)]
+
+    def test_url_is_refused_when_no_session_holds_it_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        # One that outlived its launcher has no launcher to let go of it
+        monkeypatch.setenv("FAKE_SESSIONS", "claude-proj")
+        with pytest.raises(Fatal, match="no session runs with the dashboard"):
+            sidecar.dashboard(self.host, ["--url"])
+        assert self.calls() == []
+
+    def test_takes_no_argument_but_url(self):
+        for args in (["--port=1"], ["--url", "--url"], ["url"]):
+            with pytest.raises(Fatal, match=r"usage: .* --dashboard \[--url\]"):
+                sidecar.dashboard(self.host, args)
+
+
+class LaunchTest(LauncherTest):
+    """The dashboard as a session has it, through the launcher."""
+
+    def images_env(self) -> dict[str, str]:
+        tag = sidecar.DashboardImage.of_checkout().tag
+        image = {"id": "sha256:" + "1" * 64, "tags": [tag], "labels": {}}
+        return {"FAKE_IMAGES": json.dumps([image])}
+
+    def test_none_with_it_switched_off(self):
+        calls = self.launch(**self.images_env()).calls
+        assert not [call for call in calls if any(DASHBOARD in arg for arg in call)]
+
+    def test_url_is_refused_with_no_session_to_hold_it_up(self):
+        result = self.launch("--dashboard", "--url", **self.images_env())
+        assert result.status == 1
+        assert "no session runs with the dashboard to hold it up" in result.stderr
+        assert result.calls == []
+
+    def test_removed_once_the_last_session_is_over(self):
+        result = self.launch(CLAUDE_AIRLOCK_DASHBOARD="1", **self.images_env())
+        assert result.status == 0, result.stderr
+        calls = result.calls
+        removals = [n for n, call in enumerate(calls) if is_removal(call)]
+        assert [calls[n] for n in removals[-4:]] == REMOVED
+        # Whatever the start in the background did, it did before
+        started = [
+            n
+            for n, call in enumerate(calls)
+            if call[0] == "run" and DASHBOARD in call[2]
+        ]
+        assert all(n < removals[-4] for n in started)

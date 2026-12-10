@@ -19,6 +19,7 @@ from typing import NamedTuple
 from . import __version__
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
+from .dashboard.sidecar import dashboard, dashboard_held
 from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
 from .notice import UserLeft, warn
@@ -300,6 +301,8 @@ def _without_a_session(action: Action, host: Host, args: list[str]) -> int | Non
         return 0
     if action is Action.ATTACH:
         return attach(host, args)
+    if action is Action.DASHBOARD:
+        return dashboard(host, args)
     return None
 
 
@@ -565,6 +568,9 @@ def recorded_session(
     # The container whose network namespace the session is in
     owner = capture or name
     with contextlib.ExitStack() as running:
+        # The dashboard of every session, up while this one runs, let go
+        # of last: removed once nothing else wants it
+        running.enter_context(dashboard_held(settings, host, name))
         # What is done once the recorders are, see where the start is
         # noted
         at_last = running.enter_context(contextlib.ExitStack())

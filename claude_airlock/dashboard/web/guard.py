@@ -1,0 +1,84 @@
+"""What every request passes first, before FastAPI sees it.
+
+It wraps the whole app rather than being one of its middlewares: an
+error FastAPI does not handle is answered by Starlette's outermost
+middleware, which would answer it without the headers a middleware of
+the app adds."""
+
+from __future__ import annotations
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from ..access import SECURITY_HEADERS, Access
+from ..api import API
+
+type Headers = list[tuple[bytes, bytes]]
+
+
+def _header_pairs(cache: str) -> Headers:
+    """The headers every answer has, with how it may be cached."""
+    named = {**SECURITY_HEADERS, "Cache-Control": cache}
+    return [(name.lower().encode(), value.encode()) for name, value in named.items()]
+
+
+# Those headers of an answer the guard sets, whatever the app said: the
+# API's is never kept, the pages' is asked about each time, by its tag
+OURS = frozenset(name for name, _ in _header_pairs(""))
+OF_API = _header_pairs("no-store")
+OF_PAGES = _header_pairs("no-cache")
+
+
+class Guard:
+    """One request made to a name that is not the loopback's is refused
+    (421), as DNS rebinding makes them, one of a method that is not GET
+    too (405), and the headers of every answer are set."""
+
+    def __init__(self, app: ASGIApp, access: Access) -> None:
+        self.app = app
+        self.access = access
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path: str = scope["path"]
+        headers = OF_API if path == API or path.startswith(API + "/") else OF_PAGES
+        hosts = [value for name, value in scope["headers"] if name == b"host"]
+        named = hosts[0].decode("latin-1") if len(hosts) == 1 else None
+        if not self.access.allowed_host(named):
+            await _plain(
+                send, headers, 421, "this dashboard answers on localhost alone"
+            )
+            return
+        if scope["method"] != "GET":
+            await _plain(send, headers, 405, "only GET is answered", (b"allow", b"GET"))
+            return
+
+        async def secured(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                given = message.get("headers", [])
+                kept = [(name, value) for name, value in given if name not in OURS]
+                message = {**message, "headers": [*kept, *headers]}
+            await send(message)
+
+        await self.app(scope, receive, secured)
+
+
+async def _plain(
+    send: Send, headers: Headers, status: int, text: str, *extra: tuple[bytes, bytes]
+) -> None:
+    """Answer with a line of text, before the app sees the request."""
+    body = (text + "\n").encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                *headers,
+                *extra,
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})

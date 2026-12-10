@@ -8,8 +8,9 @@ and so everything is made.
 
 What it knows of the launcher is given by the harness in FAKE_KNOWN,
 taken from the package: the scripts the launcher runs in its containers,
-each held whole against what an exec runs, and the label of each kind of
-sidecar with the end of the names it gives them.
+each held whole against what an exec runs, the label of each kind of
+sidecar with the end of the names it gives them, and the label of a
+session's container.
 
 The standard library alone, and what a few calls use imported by those:
 a launch calls it many times."""
@@ -29,6 +30,8 @@ KNOWN = json.loads(os.environ["FAKE_KNOWN"])
 SCRIPTS: dict[str, str] = KNOWN["scripts"]
 # The label of each kind of sidecar, and the end of the names it has
 SIDECARS: dict[str, str] = KNOWN["sidecars"]
+# What a session's container is run with, see running_sessions
+SESSION_FILTER = "--filter=label=" + KNOWN["session_label"]
 
 # The parts of a capture that are not the main one have a file of their
 # own, given by these: one not given has the header alone, as tcpdump
@@ -50,6 +53,10 @@ PART_FILES = {
     **{file[1:].removesuffix(".pcap"): file for file in OTHER_PARTS},
 }
 PCAP_HEADER = bytes.fromhex("d4c3b2a10200040000000000000000000000040014010000")
+
+
+# Where the builds that failed are written down, see failed_builds
+FAILED_BUILDS = os.environ["FAKE_LOG"] + ".failed"
 
 
 def write_down(args: list[str]) -> None:
@@ -150,6 +157,8 @@ def inspect(args: list[str]) -> int:
     if container and asked == "--format={{.Id}}" and "FAKE_ID" in os.environ:
         put(os.environ["FAKE_ID"])
         return 0
+    if container and "Config.Labels" in asked:
+        return label_of(args[3], asked.split('"')[1])
     if "Running" in asked:
         running = os.environ.get("FAKE_RUNNING", "").split()
         if args[3].endswith(".capture") or args[3] in running:
@@ -160,6 +169,17 @@ def inspect(args: list[str]) -> int:
     if container and asked == "--format={{json .State}}":
         return container_state(args[3])
     return 1
+
+
+def label_of(name: str, label: str) -> int:
+    """A label of a container as FAKE_LABELS has it (a JSON object of
+    each container's labels by its name), empty for none it has, and
+    none of a container it does not name: that is not there."""
+    labels = json.loads(os.environ.get("FAKE_LABELS", "{}"))
+    if name not in labels:
+        return 1
+    put(labels[name].get(label, ""))
+    return 0
 
 
 def container_state(name: str) -> int:
@@ -201,7 +221,10 @@ def ps(args: list[str]) -> int:
     daemon that does not say. Of the label of a session, those run with
     it. Else those of FAKE_PS, that are running, and with --all those of
     FAKE_PS_STOPPED too. Of the label of a kind of sidecar alone those of
-    that kind, in the format asked for."""
+    that kind, in the format asked for. The sessions that run, see
+    running_sessions."""
+    if SESSION_FILTER in args and "--filter=status=running" in args:
+        return running_sessions()
     if args[:2] == ["ps", "--all"] and args[2].startswith("--filter=name="):
         if "FAKE_DOWN" in os.environ:
             return 1
@@ -222,6 +245,16 @@ def ps(args: list[str]) -> int:
         label = sidecar_label(name) if value else ""
         if all(each == label for each in labels):
             put(shown(form, name, label, value))
+    return 0
+
+
+def running_sessions() -> int:
+    """The names of the sessions' containers that run, FAKE_SESSIONS, or
+    a daemon that does not say with FAKE_SESSIONS_FAIL."""
+    if "FAKE_SESSIONS_FAIL" in os.environ:
+        return refuse(UNREACHABLE)
+    for name in os.environ.get("FAKE_SESSIONS", "").split():
+        put(name)
     return 0
 
 
@@ -285,12 +318,22 @@ def images_now(args: list[str]) -> list[dict]:
     tags and labels) as the builds and the rmi calls before this one left
     them, under the FAKE_RUNNING_IMAGES of this one."""
     images = json.loads(os.environ.get("FAKE_IMAGES", "[]"))
+    failed = failed_builds()
     for number, call in enumerate(before(args), 1):
         if call[0] == "rmi":
             removing(images, call[1])
-        elif call[0] == "build":
+        elif call[0] == "build" and number not in failed:
             built(images, number, call)
     return images
+
+
+def failed_builds() -> set[int]:
+    """Where the builds that failed are among the calls, from one."""
+    try:
+        with open(FAILED_BUILDS) as failed:
+            return {int(line) for line in failed}
+    except FileNotFoundError:
+        return set()
 
 
 def image_list(args: list[str]) -> int:
@@ -527,7 +570,12 @@ def run_in(args: list[str]) -> int:
 
 
 def build(args: list[str]) -> int:
-    """What a build was given, kept in FAKE_OUT."""
+    """What a build was given, kept in FAKE_OUT, unless it fails with
+    FAKE_BUILD_FAILS: then it built nothing, see failed_builds."""
+    if "FAKE_BUILD_FAILS" in os.environ:
+        with open(FAILED_BUILDS, "a") as failed:
+            failed.write(f"{len(before(args)) + 1}\n")
+        return refuse("failed to solve: process did not complete successfully")
     import shutil
 
     shutil.copytree(args[-1], os.environ["FAKE_OUT"], dirs_exist_ok=True)

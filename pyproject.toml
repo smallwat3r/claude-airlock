@@ -9,7 +9,9 @@ version = "0.1.0"
 requires-python = ">=3.13"
 
 [dependency-groups]
-test = ["pyte", "pytest", "pytest-timeout", "pytest-xdist"]
+# FastAPI and uvicorn run the dashboard in its own image (docker/dashboard),
+# never on the host: the tests and mypy see them here
+test = ["fastapi", "pyte", "pytest", "pytest-timeout", "pytest-xdist", "uvicorn"]
 lint = ["mypy", "ruff"]
 coverage = ["coverage"]
 dev = [{ include-group = "test" }, { include-group = "lint" }, { include-group = "coverage" }]
