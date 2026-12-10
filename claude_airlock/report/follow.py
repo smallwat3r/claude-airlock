@@ -1209,7 +1209,9 @@ class NetworkFollower:
     def _poll_processes(self, several: bool, found: Round) -> dict[str, ProcessRecord]:
         """What was said of the processes of the sessions since the last
         look, by their watchers and in the records of those recorded from
-        outside, and what each was said to run so far, by its session."""
+        outside, and what each was said to run so far, by its session.
+        With what a watcher says no more of from now on, once it said as
+        much of it as it says aloud, see NoMore of net_events.py."""
         records: dict[str, ProcessRecord] = {}
         tails: list[ProcessTail] = [*self._watchers.values(), *self._records.values()]
         for tail in tails:
@@ -1217,15 +1219,10 @@ class NetworkFollower:
             records[tail.session] = tail.record
             name_container(events, tail.session, several)
             found.events += [(None, event) for event in events]
-            if tail.newly_hushed():
-                found.notes.append(
-                    labelled(
-                        "processes",
-                        "which process makes a connection is no longer said as"
-                        f" {clean(tail.session)} runs, its watcher said as much"
-                        " as it says aloud: --trace has it once the session is over",
-                    )
-                )
+            found.notes += [
+                labelled("processes", no_more.told(tail.session))
+                for no_more in tail.newly_hushed()
+            ]
         return records
 
     def _poll_captures(

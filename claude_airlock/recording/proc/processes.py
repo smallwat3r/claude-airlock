@@ -153,7 +153,8 @@ LOOKED_WITHIN = 5.0
 ALOUD_FILE = "/aloud.jsonl"
 ALOUD_DIR = "aloud"
 # The most of what a watcher said aloud that is read at a time: more than
-# it says in one look, MOST_ALOUD bounds the most of it
+# it says in one look, and what it says in all is bounded, by MOST_ALOUD
+# of watcher.py of procwatch and the like of it
 ALOUD_READ = 4 * 1024 * 1024
 
 
@@ -708,10 +709,13 @@ class ProcessRecord:
     # Each time lines could not be written to it, in the order it said so
     unwritten: list[Unwritten] = field(default_factory=list)
     # When it said it would say no more aloud of connections and their
-    # processes, and of the programs started, none for one that did not:
-    # of what is read while a session runs, see procwatch
+    # processes, of the programs started, of the files of secrets opened
+    # and of the sockets that wait for connections, each none for one
+    # that did not: of what is read while a session runs, see procwatch
     hushed_at: float | None = None
     starts_hushed_at: float | None = None
+    opened_hushed_at: float | None = None
+    listeners_hushed_at: float | None = None
     # Every how many seconds the watcher said it was there, none for one
     # that did not say it would, and the time of the last line it wrote
     beat: float | None = None
@@ -785,24 +789,30 @@ class ProcessRecord:
         Docker's own, what the session tried to start did not."""
         return bool(self.outside)
 
+    # The notes that say something is so from then on, each with what of
+    # the record keeps when
+    _SINCE: ClassVar[dict[str, str]] = {
+        Note.FULL: "full_at",
+        Note.HUSHED: "hushed_at",
+        Note.STARTS_HUSHED: "starts_hushed_at",
+        Note.OPENED_HUSHED: "opened_hushed_at",
+        Note.LISTENERS_HUSHED: "listeners_hushed_at",
+        Note.MONITORED: "monitored_from",
+    }
+
     def _note(self, when: float, said: dict) -> None:
         note = said["note"]
         self.unreadable |= note == Note.UNREADABLE
         self.too_many_sockets |= note == Note.TOO_MANY_SOCKETS
         self.too_many_found |= note == Note.TOO_MANY_FOUND
         # Each as first said, should a line say it again
-        if note == Note.FULL and self.full_at is None:
-            self.full_at = when
-        if note == Note.HUSHED and self.hushed_at is None:
-            self.hushed_at = when
-        if note == Note.STARTS_HUSHED and self.starts_hushed_at is None:
-            self.starts_hushed_at = when
+        since = self._SINCE.get(note)
+        if since is not None and getattr(self, since) is None:
+            setattr(self, since, when)
         if note == Note.TOO_MANY_OPENED:
             self.too_many_opened.add(str(said.get("secret", "")))
         if note == Note.TOO_MANY_DESCRIPTORS and self.too_many_descriptors is None:
             self.too_many_descriptors = int(said.get("pid", 0))
-        if note == Note.MONITORED and self.monitored_from is None:
-            self.monitored_from = when
         if note == Note.UNWRITTEN:
             gap = Unwritten(
                 float(said["since"]), float(said["until"]), int(said["lines"])

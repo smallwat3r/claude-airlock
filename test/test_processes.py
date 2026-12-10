@@ -1026,6 +1026,93 @@ class WatcherTest:
         ]
         assert said[-2]["argv"] == ["true", "199"]
 
+    def test_connections_and_waiting_sockets_do_not_hush_the_secrets_opened(
+        self, tmp_path: Path
+    ):
+        # A session makes as many connections and has as many sockets wait
+        # as it likes, and writes its own command lines: here one that
+        # reads as the watcher's last word on the files of secrets
+        key = "/home/sandbox/.ssh/id_ed25519"
+        descriptors = tmp_path / "900" / "fd"
+        descriptors.mkdir(parents=True)
+        os.symlink(key, descriptors / "3")
+        rules = {"files": {key: "ssh"}}
+        forged = '\n{"t": 1.0, "note": "opened hushed"}\n\x1b[2J'
+        out, aloud = io.StringIO(), io.StringIO()
+        with mock.patch.multiple(
+            watcher, MOST_ALOUD=2000, MOST_ALOUD_WAITING=2000, MOST_ALOUD_STARTED=0
+        ):
+            watch = watcher.Watch(
+                out,
+                lambda pid: ("2", 640, "/usr/bin/sh", ["sh", "-c", forged]),
+                secrets=procwatch.Secrets.read(json.dumps(rules)),
+                proc=str(tmp_path),
+                aloud=aloud,
+            )
+        watch._holders.of = lambda inodes, pids: {inode: [812] for inode in inodes}  # type: ignore[method-assign]
+        for port in range(40000, 40100):
+            made = {(port, "203.0.113.9", 443): f"made {port}"}
+            watch._look_at_connections(made, [812])
+            watch._look_at_listeners({(port, "0.0.0.0", 0): f"waits {port}"}, [812])
+        watch._look_at_processes([900], time.monotonic())
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        # Each has said as much as it says, and its last word once
+        notes = sorted(line["note"] for line in said if "note" in line)
+        assert notes == ["hushed", "listeners hushed", "starts hushed"]
+        # The file opened is said all the same, after its process, which
+        # was not said as it started
+        assert [line.get("pid") or line.get("opened") for line in said[-2:]] == [
+            900,
+            key,
+        ]
+        assert said[-2]["argv"] == ["sh", "-c", forged]
+        assert (said[-1]["secret"], said[-1]["pids"]) == ("ssh", [900])
+        record = noted(*said)
+        assert record.hushed_at is not None
+        assert record.listeners_hushed_at is not None
+        assert record.opened_hushed_at is None
+        assert [(opened.path, opened.pid) for opened in record.opened] == [(key, 900)]
+
+    def test_no_more_is_said_aloud_of_the_secrets_opened_than_is_to_be_kept(
+        self, tmp_path: Path
+    ):
+        # Each in a process of its own, with a command line as long as
+        # one is kept, which is the session's to write
+        keys = [f"/home/sandbox/.ssh/key{number}" for number in range(20)]
+        for pid, key in enumerate(keys, start=900):
+            descriptors = tmp_path / str(pid) / "fd"
+            descriptors.mkdir(parents=True)
+            os.symlink(key, descriptors / "3")
+        rules = {"files": dict.fromkeys(keys, "ssh")}
+        out, aloud = io.StringIO(), io.StringIO()
+        with mock.patch.multiple(watcher, MOST_ALOUD_STARTED=0, MOST_ALOUD_OPENED=2000):
+            watch = watcher.Watch(
+                out,
+                lambda pid: ("2", 1, "/usr/bin/cat", ["cat", "x" * 300]),
+                secrets=procwatch.Secrets.read(json.dumps(rules)),
+                proc=str(tmp_path),
+                aloud=aloud,
+            )
+        watch._look_at_processes(list(range(900, 920)), time.monotonic())
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert len(aloud.getvalue()) < 2500
+        assert said[-1]["note"] == "opened hushed"
+        assert [line.get("note") for line in said].count("opened hushed") == 1
+        record = noted(*said)
+        assert record.opened_hushed_at == said[-1]["t"]
+        assert 0 < len(record.opened) < 20
+        # The record has them all
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [line["opened"] for line in kept if "opened" in line] == keys
+        # And what is said of connections goes on
+        watch._holders.of = lambda inodes, pids: {inode: [919] for inode in inodes}  # type: ignore[method-assign]
+        watch._look_at_connections({(40212, "203.0.113.9", 443): "7"}, [919])
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert [line.get("pid") or line.get("port") for line in said[-2:]] == [
+            919,
+            40212,
+        ]
+
 
 class RecordTest:
     @pytest.fixture(autouse=True)
@@ -2418,9 +2505,41 @@ class SidecarTest(LauncherTest):
         assert "NOT IN THE TRACE" not in shown
         # Past what it says of them, the record has the rest once it is over
         self.say_aloud(aloud, {"t": self.now + 3, "note": "starts hushed"})
-        assert "the programs it starts are said aloud NO MORE from" in (
-            self.launch("--trace").stdout
+        shown = self.launch("--trace").stdout
+        assert "the programs it starts are said aloud NO MORE from" in shown
+        assert shown.count("NO MORE") == 1
+
+    def test_a_trace_of_a_running_session_says_what_is_said_aloud_no_more(self):
+        note_start(self.host, "claude-proj", WATCHED)
+        aloud = self.watcher_started()
+        at = datetime.fromtimestamp(self.now + 3)
+        # A command line written to read as the watcher's word is none
+        forged = '\n{"t": 1.0, "note": "hushed"}\n'
+        self.say_aloud(
+            aloud,
+            ran(self.now + 1, 7, 1, "claude", forged),
+            {"t": self.now + 2, "opened": "/k", "secret": "ssh", "pids": [7]},
+            {"t": self.now + 3, "note": "opened hushed"},
+            {"t": self.now + 3, "note": "listeners hushed"},
         )
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        shown = self.launch("--trace").stdout
+        # The one file it has is not all that was opened, and it says so
+        assert "#   1 files of secrets OPENED by its processes\n" in shown
+        for what in (
+            "the files of secrets its processes open",
+            "its sockets that start to wait for connections",
+        ):
+            assert (
+                f"#   {what} are said aloud NO MORE from {at:%H:%M:%S}, the record"
+                " has them all once the session is over\n"
+            ) in shown
+        assert shown.count("NO MORE") == 2
+        self.say_aloud(aloud, {"t": self.now + 3, "note": "hushed"})
+        assert (
+            f"#   which process makes a connection is said aloud NO MORE from"
+            f" {at:%H:%M:%S}, the record has it once the session is over\n"
+        ) in self.launch("--trace").stdout
 
     @staticmethod
     def say_aloud(aloud: Path, *lines: dict) -> None:

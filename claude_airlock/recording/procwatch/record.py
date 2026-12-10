@@ -51,6 +51,12 @@ class Note(enum.StrEnum):
     # And as the last of what is said there of the programs started, see
     # MOST_ALOUD_STARTED of watcher.py
     STARTS_HUSHED = "starts hushed"
+    # Of the files of secrets opened and their processes, see
+    # MOST_ALOUD_OPENED there
+    OPENED_HUSHED = "opened hushed"
+    # And of the sockets that wait for connections and their processes,
+    # see MOST_ALOUD_WAITING there
+    LISTENERS_HUSHED = "listeners hushed"
     # There were more sockets at once than are kept, see MOST_SOCKETS of
     # tables.py: the processes of the rest were not looked for
     TOO_MANY_SOCKETS = "too many sockets"

@@ -997,11 +997,17 @@ sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  closed after 0.4s
 
 While the session runs the record stays in the sidecar, out of its
 reach, and which process holds each connection is said as it happens for
-`--trace --follow` and line mode. So is each program it starts, for a
-trace made meanwhile, whose header says so (`processes 12 seen to run so
-far, as its watcher says them aloud`): past 4 MB of them it says `the
-programs it starts are said aloud NO MORE from 14:02:11`, the record has
-them all once the session is over. There Claude Code itself is named
+`--trace --follow` and line mode. So are each file of secrets a process
+opens and each socket that starts to wait for connections, and each
+program the session starts, for a trace made meanwhile, whose header
+says so (`processes 12 seen to run so far, as its watcher says them
+aloud`). Each of the four is said up to a size of its own (see
+[Limits](#limits)), so a session that connects, listens or starts
+programs without end does not silence what is said of the secrets its
+processes open. Past it the trace says `the programs it starts are said
+aloud NO MORE from 14:02:11`, and `--trace --follow` and line mode say
+once `the files of secrets its processes open are no longer said`: the
+record has them all once the session is over. There Claude Code itself is named
 `Claude Code` (`by: [812] curl -sS https://example.com < bash < Claude
 Code`): the first process of the image's program, started by the
 container's init, which the session cannot replace.
@@ -1634,7 +1640,9 @@ what the last column shows says so.
 | Transcripts a launcher follows | 2000 in one session, 2000 others looked at at a time | not copied, said when the session ends |
 | A transcript rewritten shorter | Past the fifth time, a copy is added to the last one put aside, up to 512 MB | `NOT ALL KEPT` |
 | Files of secrets a process opens | 500 noted of each kind, 1000 known by their inode in one session, of each directory of them the first 256 at a look | `NOT NOTED`, `NOT LOOKED FOR` |
-| Which process holds a connection, said while a session runs | 2 MB in one session | `which process makes a connection is no longer said` |
+| Which process holds a connection, said while a session runs | 2 MB in one session | `which process makes a connection is no longer said`, `said aloud NO MORE` in a trace |
+| The files of secrets its processes open, said while it runs | 2 MB in one session, with their processes | `the files of secrets its processes open are no longer said`, `said aloud NO MORE` in a trace |
+| Its sockets that start to wait for connections, said while it runs | 1 MB in one session, with their processes | `its sockets that start to wait for connections are no longer said`, `said aloud NO MORE` in a trace |
 | The programs a session starts, said while it runs | 4 MB in one session | `said aloud NO MORE` |
 | Sockets open at once, what is read of a process | 20,000, 32 kB of its command line, its first 65536 descriptors (as many as it can hold open, see [Hardening](sandbox.md#hardening)) | `NOT LOOKED FOR` |
 | Under gVisor, a program's arguments, one place connected to | 1 MB, 256 times within 5 seconds | cut, `and more` |

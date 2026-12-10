@@ -40,11 +40,14 @@ sidecar until the session is over. So are the second and the third, of
 what is not on the session's own loopback, each after the first of the
 process that holds the socket and of those it comes from, unless that was
 said as it is: which process made a connection is then known while the
-session runs. No more of that than MOST_ALOUD of watcher.py, what is said
-aloud is kept until the session is over. And the first, as it is noted,
-for what runs in the session to be listed as it runs, no more of it than
-MOST_ALOUD_STARTED: a session that starts many programs does not hush
-what is said of its connections. It is said to a file of the launcher's,
+session runs. No more of the second than MOST_ALOUD of watcher.py, nor of
+the third than MOST_ALOUD_WAITING, what is said aloud is kept until the
+session is over. And the first, as it is noted, for what runs in the
+session to be listed as it runs, no more of it than MOST_ALOUD_STARTED.
+Each of those has a bound of its own, as the eighth has: a session that
+starts many programs does not hush what is said of its connections, nor
+one that makes many connections what is said of the files of secrets its
+processes open. It is said to a file of the launcher's,
 which no session has, after the line the launcher began it with, which
 says whose it is (see Note.WHOSE). The seventh when looks came much
 later than they are meant to, which is the session's doing: how many did
@@ -54,9 +57,9 @@ The eighth when a process is seen to hold a file of secrets open (see
 Secrets of rules.py), with the kind of secrets it holds, once for each
 process and file, or program and file of one of a name hidden from the
 session, and no more than so many of each kind (see OpenedOnce there),
-and said aloud with the process as a connection is: by
-its name, or by what the kernel knows it by, held under another name (see
-linked.py). A file a process opened and closed again between two looks is
+and said aloud with the process as a connection is, no more of it than
+MOST_ALOUD_OPENED: by its name, or by what the kernel knows it by, held
+under another name (see linked.py). A file a process opened and closed again between two looks is
 not seen. The last, a note of the watcher's own: among them that it
 started, with how often it says it is still there, and how often at most
 its looks touch the record, whose time then tells when it last looked

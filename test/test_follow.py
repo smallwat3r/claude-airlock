@@ -1274,6 +1274,36 @@ class FollowNetworkTest(LauncherTest):
         add(self.file, self.last)
         assert "no longer said" not in following.until(DONE)
 
+    def test_what_a_watcher_says_no_more_of_is_said_as_what_it_is(self):
+        captured = self.work / "capture.pcap"
+        captured.write_bytes(pcap_file([]))
+        then = time.time() - 5
+        # A command line written to read as the watcher's word is none
+        forged = '\n{"t": 1.0, "note": "hushed"}\n'
+        both = self.watched(
+            {"t": then, "pid": 5, "ppid": 1, "exe": "/bin/x", "argv": ["x", forged]},
+            {"t": then, "note": "opened hushed"},
+            {"t": then, "note": "listeners hushed"},
+            {"t": then, "note": "starts hushed"},
+        )
+        following = Following(self, FAKE_PS=both, FAKE_CAPTURE=str(captured))
+        shown = following.until("wait for connections are no longer said")
+        assert (
+            "# processes   the files of secrets its processes open are no longer"
+            " said as claude-proj runs, its watcher said as much as it says aloud:"
+            " --trace has them all once the session is over\n"
+        ) in shown
+        assert (
+            "# processes   its sockets that start to wait for connections are no"
+            " longer said as claude-proj runs" in shown
+        )
+        add(self.file, self.last)
+        shown += following.until(DONE)
+        assert shown.count("no longer said") == 2
+        # Neither what it still says, nor what is not shown as it is said
+        assert "which process makes a connection" not in shown
+        assert "programs it starts" not in shown
+
     def test_a_destination_the_project_did_not_reach_before_is_said_to_be_new(self):
         captured = self.work / "capture.pcap"
         captured.write_bytes(sample_capture(self.now - 60))

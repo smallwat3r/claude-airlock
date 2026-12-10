@@ -49,6 +49,8 @@ from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
 from .digest import destination_key
 from .records.links import Links
 from .records.net_events import (
+    SAID_NO_MORE,
+    NoMore,
     capture_events,
     listener_events,
     name_container,
@@ -842,7 +844,8 @@ class ProcessTail:
         self.record = ProcessRecord()
         self._listeners = 0
         self._opened = 0
-        self._said_hushed = False
+        # What it was said to say aloud no more of, see newly_hushed
+        self._said_hushed: set[NoMore] = set()
 
     def poll(self) -> list[Event]:
         """Take in what was said since the last time. The sockets that
@@ -869,13 +872,20 @@ class ProcessTail:
             (one for one in said if one.when > since), key=lambda one: one.when
         )
 
-    def newly_hushed(self) -> bool:
-        """Whether it was said that no more is said aloud of connections
-        and their processes, once."""
-        if self._said_hushed or self.record.hushed_at is None:
-            return False
-        self._said_hushed = True
-        return True
+    def newly_hushed(self) -> list[NoMore]:
+        """What it was said that no more is said aloud of, each once: of
+        connections and their processes, of the files of secrets opened
+        and of the sockets that wait, what is shown as it is said (see
+        NoMore)."""
+        new = [
+            no_more
+            for no_more in SAID_NO_MORE
+            if no_more.followed
+            and no_more not in self._said_hushed
+            and no_more.since(self.record) is not None
+        ]
+        self._said_hushed.update(new)
+        return new
 
 
 class WatcherTail(ProcessTail):

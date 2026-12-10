@@ -79,13 +79,21 @@ MOST_HOLDERS = 8
 # Of the process that holds a socket, how many of those it comes from are
 # said aloud with it: as many as are shown next to a connection
 SAID_PARENTS = 3
-# What is said aloud of the connections, of the sockets that wait and of
-# their processes stops at this size, with a last word that it did. The
-# record goes on, it is what is said aloud that is kept on the host.
+# What is said aloud of the connections and of their processes stops at
+# this size, with a last word that it did. The record goes on, it is what
+# is said aloud that is kept on the host.
 MOST_ALOUD = 2 * 1024 * 1024
 # And of the programs started, apart: a session that starts many does not
 # hush what is said of its connections
 MOST_ALOUD_STARTED = 4 * 1024 * 1024
+# And of the files of secrets opened, and of the sockets that wait for
+# connections, each apart and with the processes that hold them: a
+# session makes as many connections and has as many sockets wait as it
+# likes, and is not to hush what is said of the secrets its processes
+# open that way. A file opened is a few hundred bytes with its process,
+# and no more than MOST_OPENED of rules.py of each kind are noted
+MOST_ALOUD_OPENED = 2 * 1024 * 1024
+MOST_ALOUD_WAITING = 1024 * 1024
 # The version of the header capset is given, see _take_identity
 _CAPABILITY_VERSION_3 = 0x20080522
 
@@ -190,12 +198,15 @@ class Watch:
         # aloud, as it started or next to a socket it holds, see _say_who
         self._parents: dict[int, int] = {}
         self._said: dict[int, tuple] = {}
-        # What is said aloud: how the session is doing, always, of its
-        # connections and the processes that hold them, and of the
-        # programs it starts, each no more than so much, see Voice
+        # What is said aloud: how the session is doing, always, and of
+        # its connections, of the programs it starts, of the files of
+        # secrets it opens and of its sockets that wait, each with the
+        # processes it is said with and no more than so much, see Voice
         self._always = Voice(math.inf, "")
-        self._of_sockets = Voice(MOST_ALOUD, Note.HUSHED)
+        self._of_connections = Voice(MOST_ALOUD, Note.HUSHED)
         self._of_starts = Voice(MOST_ALOUD_STARTED, Note.STARTS_HUSHED)
+        self._of_opened = Voice(MOST_ALOUD_OPENED, Note.OPENED_HUSHED)
+        self._of_waiting = Voice(MOST_ALOUD_WAITING, Note.LISTENERS_HUSHED)
         # The connections and the sockets that wait for them that were
         # noted and are still there, see _new, and how often the holder
         # of each connection not noted yet was looked for
@@ -284,36 +295,37 @@ class Watch:
             return False
         return allowed is line
 
-    def _say_who(self, held_by: list[int]) -> None:
-        """Say aloud which processes hold a socket, ahead of the line of
-        the socket: the one started last of those that hold it and those
-        it comes from, then the others that hold it, each as the record
-        has it, unless it was said as that before, as it started or next
-        to another socket. Of what is said of connections, as what is said
-        of the programs started may be hushed by then. Given the holders in
-        the order they started, see _by_start, no more of them than
-        MOST_HOLDERS."""
+    def _say_who(self, held_by: list[int], voice: Voice) -> None:
+        """Say aloud which processes hold a socket or a file of secrets,
+        ahead of its line: the one started last of those that hold it and
+        those it comes from, then the others that hold it, each as the
+        record has it, unless it was said as that before, as it started or
+        next to something else it holds. By the voice of what they hold,
+        as what is said of the programs started may be hushed by then, and
+        of the rest that is held. Given the holders in the order they
+        started, see _by_start, no more of them than MOST_HOLDERS."""
         pid = started_last(held_by) if held_by else 0
         line: list[int] = []
         for _ in range(SAID_PARENTS + 1):
-            if pid in line or not self._say_process(pid):
+            if pid in line or not self._say_process(pid, voice):
                 break
             line.append(pid)
             pid = self._parents.get(pid, 0)
         for other in held_by:
             if other not in line:
-                self._say_process(other)
+                self._say_process(other, voice)
 
-    def _say_process(self, pid: int) -> bool:
-        """Say aloud a process as the record has it, unless it was said
-        as that before, see _say_who. False for one that is not known, or
-        once nothing more is said, see _speak."""
+    def _say_process(self, pid: int, voice: Voice) -> bool:
+        """Say aloud a process as the record has it, by the voice of what
+        it holds, unless it was said as that before, see _say_who. False
+        for one that is not known, or once that voice says nothing more,
+        see _speak. One that was not said, as the last word came in its
+        place, is said next to what else it holds, by the voice of that."""
         known = self._processes.get(pid)
-        if not known or self._of_sockets.hushed:
+        if not known or voice.hushed:
             return False
         what = known[0]
         if self._said.get(pid) != what:
-            self._said[pid] = what
             _, program, argv = what
             said = stamped(
                 pid=pid,
@@ -322,7 +334,8 @@ class Watch:
                 argv=argv,
                 **self._of_image(pid),
             )
-            self._speak(said, self._of_sockets)
+            if self._speak(said, voice):
+                self._said[pid] = what
         return True
 
     def _in_directory(self, pid: int) -> InDirectory:
@@ -510,10 +523,10 @@ class Watch:
                 continue
             if telling is Telling.KNOWN:
                 continue
-            self._say_who([pid])
+            self._say_who([pid], self._of_opened)
             self.note(
                 reserved=True,
-                aloud=self._of_sockets,
+                aloud=self._of_opened,
                 opened=kept_path(path),
                 secret=kind,
                 pids=[pid],
@@ -626,10 +639,10 @@ class Watch:
             port, to, to_port = key
             self._looked_at_again(held_by)
             held_by, more = self._by_start(held_by)
-            self._say_who(held_by)
+            self._say_who(held_by, self._of_connections)
             self.note(
                 reserved=True,
-                aloud=self._of_sockets,
+                aloud=self._of_connections,
                 port=port,
                 to=to,
                 to_port=to_port,
@@ -669,10 +682,10 @@ class Watch:
             self._looked_at_again(held_by)
             held_by, more = self._by_start(held_by)
             if reachable:
-                self._say_who(held_by)
+                self._say_who(held_by, self._of_waiting)
             self.note(
                 reserved=reachable,
-                aloud=self._of_sockets if reachable else None,
+                aloud=self._of_waiting if reachable else None,
                 listen=port,
                 on=on,
                 pids=held_by,

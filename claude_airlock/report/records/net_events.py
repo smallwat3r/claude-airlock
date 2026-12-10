@@ -12,6 +12,7 @@ import math
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -1009,13 +1010,76 @@ def slowed(record: ProcessRecord) -> str:
     return SLOWED.format(longest, sum(noted.seconds for noted in late))
 
 
+@dataclass(frozen=True)
+class NoMore:
+    """Something the watcher of a session that runs says aloud no more
+    of, once it said as much of it as it says (see Voice of watcher.py of
+    procwatch): a trace made meanwhile and what follows the session do
+    not have what came after, the record has it once the session is
+    over."""
+
+    # From when, as what the watcher said aloud has it, none while it is
+    # still said
+    since: Callable[[ProcessRecord], float | None]
+    # What it is, as what is or are said no more, and what the record has
+    # of it
+    what: str
+    rest: str
+    # Whether what follows a session shows it as it is said, and so says
+    # when it no longer is: not the programs started, which a trace lists
+    followed: bool = True
+
+    def traced(self, since: float) -> str:
+        """As the header of a trace of a session that runs says it."""
+        return (
+            f"{self.what} said aloud NO MORE from"
+            f" {datetime.fromtimestamp(since):%H:%M:%S}, the record has"
+            f" {self.rest} once the session is over"
+        )
+
+    def told(self, session: str) -> str:
+        """As what follows a session says it, of the session in the
+        container of that name."""
+        return (
+            f"{self.what} no longer said as {clean(session)} runs, its watcher"
+            f" said as much as it says aloud: --trace has {self.rest} once the"
+            " session is over"
+        )
+
+
+# Each thing a watcher says aloud no more of past its bound, in the order
+# a header says them
+SAID_NO_MORE = (
+    NoMore(
+        lambda record: record.starts_hushed_at,
+        "the programs it starts are",
+        "them all",
+        followed=False,
+    ),
+    NoMore(
+        lambda record: record.hushed_at, "which process makes a connection is", "it"
+    ),
+    NoMore(
+        lambda record: record.opened_hushed_at,
+        "the files of secrets its processes open are",
+        "them all",
+    ),
+    NoMore(
+        lambda record: record.listeners_hushed_at,
+        "its sockets that start to wait for connections are",
+        "them all",
+    ),
+)
+
+
 def _seen_lines(
     record: ProcessRecord, verbose: bool, session: TracedSession | None
 ) -> list[str]:
     """The first lines of the header on what a session's watcher noted:
     how many processes ran, and who told. Of a session that runs, as its
     watcher says them aloud (see said_aloud), which may stop before its
-    record does, which stays in the sidecar until the session is over."""
+    record does, which stays in the sidecar until the session is over:
+    what it says no more of is said, see NoMore."""
     hint = "" if verbose else ", each one shown with --verbose"
     seen = len(record.processes)
     if session is None or not session.aloud:
@@ -1024,12 +1088,10 @@ def _seen_lines(
     lines = [
         f"  processes {seen} seen to run so far, as its watcher says them aloud{hint}"
     ]
-    if record.starts_hushed_at is not None:
-        at = datetime.fromtimestamp(record.starts_hushed_at)
-        lines.append(
-            f"  the programs it starts are said aloud NO MORE from {at:%H:%M:%S},"
-            " the record has them all once the session is over"
-        )
+    for no_more in SAID_NO_MORE:
+        since = no_more.since(record)
+        if since is not None:
+            lines.append(f"  {no_more.traced(since)}")
     return lines
 
 
