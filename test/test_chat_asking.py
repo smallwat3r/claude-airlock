@@ -13,6 +13,7 @@ import time
 import unittest.mock
 from collections.abc import Sequence
 
+import pyte
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
 
 from claude_airlock.chat import asking
@@ -574,6 +575,53 @@ class AskingTest:
         # Written to no settings, whatever claude suggested
         assert decision["updatedPermissions"] == [
             {**suggested, "destination": "session"}
+        ]
+
+    def test_what_always_allows_takes_a_few_rows_with_the_question_at_most(self):
+        # A rule is claude's to word, and what always allows is on the
+        # rows written with the question, erased and written again with
+        # each line that comes while it waits: 490 tabs were 64 rows at
+        # 80 columns, the call they are about off a screen of 24
+        def decided(content: str, tool: str = "Bash") -> tuple[list[str], dict]:
+            screen = console.Console("/nowhere", columns=lambda: 80)
+            asker = self.asker(["a"])
+            asker._page = Page(screen, Layout(compact=True))
+            rule = {"toolName": tool, "ruleContent": content}
+            suggested = {"type": "addRules", "rules": [rule], "behavior": "allow"}
+            asked = self.request(permission_suggestions=[suggested])
+            with written():
+                decision = asker.decide({**asked, "tool_name": tool})
+            return self.about[-1], decision
+
+        most = 1 + asking.MOST_RULE_ROWS
+        words = "\t" * 20 + "$ rm -rf ~" + "\t" * 300
+        for content in ("\t" * 490, "\u4e2d" * 490, "x" * 490, words):
+            about, decision = decided(content)
+            # Not offered: a is for the whole tool, which is said
+            assert about[-1].endswith("for every call of bash"), content
+            assert "updatedPermissions" not in decision
+            assert len(about) <= most
+        # As a terminal of 80 by 24 has them: each on a row of its own,
+        # under the call, whatever the tool is named
+        for content, tool in (
+            ("git status", "Bash"),
+            ("a\tb" * 30, "Bash"),
+            ("x", "\t" * 100 + "T"),
+        ):
+            about, decision = decided(content, tool)
+            assert len(about) <= most
+            assert not any("\t" in row for row in about)
+            terminal = pyte.Screen(80, 24)
+            pyte.Stream(terminal).feed("\r\n".join(["| $ git status", *about]))
+            rows = [row.rstrip() for row in terminal.display]
+            assert rows[0] == "| $ git status"
+            assert rows[1 : len(about) + 1] == about
+            assert not any(rows[len(about) + 1 :])
+        # One that is said in so many rows is offered, a tab of it a space
+        about, decision = decided("git\tstatus")
+        assert about[-1].endswith("for Bash(git status)")
+        assert decision["updatedPermissions"][0]["rules"] == [
+            {"toolName": "Bash", "ruleContent": "git\tstatus"}
         ]
 
     def test_always_without_a_rule_is_for_the_whole_tool_and_remembered(self):

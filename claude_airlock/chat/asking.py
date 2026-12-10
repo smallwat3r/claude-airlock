@@ -126,8 +126,14 @@ TOO_LONG_REFUSED = {
 # Of the name of a tool in a question, in its prompt and in the line that
 # says what always allows
 NAME_WIDTH = 80
-# A rule longer than this is not offered: it could not be read whole
+# A rule longer than this is not offered: it could not be read whole.
+# Nor one that takes more rows than this to say at a terminal, as wide
+# as it is: what always allows is on the rows written with the question
+# (see Console.ask), erased and written again with each line that comes
+# while it waits, and a rule of hundreds of wide characters would take
+# the call it is about off the screen
 RULE_WIDTH = 500
+MOST_RULE_ROWS = 3
 # Seconds between two looks at whether there is still someone to ask
 LOOK_EVERY = 0.2
 # Where what is being typed cannot be seen (see sees_typing of Console), a
@@ -322,6 +328,16 @@ def asked_name(tool: str) -> str:
     return "".join(char if " " < char < "\x7f" else "?" for char in name)
 
 
+def _on_a_row(value: object) -> str:
+    """What claude gives, a rule or the name of a tool, as it is said on
+    the rows written with a question: on one line, each tab a space, as
+    in the prompt itself (see as_prompt). A tab takes as many columns as
+    are left to its stop, up to eight for the one character it is, and
+    so many rows of them push what the question is about off the
+    screen."""
+    return flat(value).replace("\t", " ")
+
+
 def _apart(lines: list[str], tool_input: dict) -> tuple[list[str], list[str]]:
     """The lines of a call, those call_parts ends with, as the session's
     word and what the launcher says of it: that some of what it is made
@@ -352,8 +368,8 @@ def _suggested_rule(request: dict) -> tuple[str, dict] | None:
         if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
             continue
         said = ", ".join(
-            flat(rule.get("toolName", "?"))
-            + (f"({flat(rule['ruleContent'])})" if rule.get("ruleContent") else "")
+            _on_a_row(rule.get("toolName", "?"))
+            + (f"({_on_a_row(rule['ruleContent'])})" if rule.get("ruleContent") else "")
             for rule in rules
         )
         if not rules or len(said) > RULE_WIDTH:
@@ -703,7 +719,7 @@ class Asker:
         rest, unseen = _apart(rest, tool_input)
         # On one line: a name is claude's to give, and what followed a
         # line break in it would read as a line of the chat's own
-        label = flat(tool).lower()[:WHAT_WIDTH]
+        label = _on_a_row(tool).lower()[:WHAT_WIDTH]
         # Of an Edit, what call_details tells of it has its diff, in
         # colour. Not the arguments it has besides, nor those of any other
         # tool, whatever they are named: one named diff would pass for the
@@ -787,11 +803,7 @@ class Asker:
         called = self._reviewed(tool, tool_input)
         if called is None:
             return TOO_LONG_REFUSED
-        # On one line and no longer than a name: it is claude's to give
-        scope = rule[0] if rule else f"every call of {flat(tool).lower()[:NAME_WIDTH]}"
-        always = self._page.header(
-            [labelled("chat", f"a: not asked again in this session for {scope}")]
-        )
+        always, rule = self._always(tool, rule)
         path = file_path(tool_input)
         flag = ""
         if tool in FILE_TOOLS and path is not None:
@@ -805,6 +817,28 @@ class Asker:
             self._allowed.add(tool)
             return allowed
         return allowed if said_yes(typed) else REFUSED
+
+    def _always(
+        self, tool: str, rule: tuple[str, dict] | None
+    ) -> tuple[list[Shown], tuple[str, dict] | None]:
+        """What always allows, as the rows that say it with the question,
+        and the rule it then takes: the one claude suggests, none for
+        the whole tool. The whole tool too where the rule takes more
+        rows to say than MOST_RULE_ROWS at this width, it is not offered
+        then. The name is on one line and no longer than a name: it is
+        claude's to give."""
+        if rule is not None:
+            rows = self._always_said(rule[0])
+            if len(rows) <= MOST_RULE_ROWS:
+                return rows, rule
+        name = _on_a_row(tool).lower()[:NAME_WIDTH]
+        return self._always_said(f"every call of {name}"), None
+
+    def _always_said(self, scope: str) -> list[Shown]:
+        """The rows that say what always allows, see _always."""
+        return self._page.header(
+            [labelled("chat", f"a: not asked again in this session for {scope}")]
+        )
 
     def _questions(self, tool_input: dict) -> dict:
         """Put the questions claude has for the user, each with its

@@ -404,7 +404,10 @@ The question itself names the tool alone, with `OUTSIDE PROJECT` for a
 file written outside the project: what it asks about is on the rows
 above it. The two right above it, the first line of the call and what
 `a` allows, go with the question: whatever is written while it waits
-comes above them, never between them and the question.
+comes above them, never between them and the question. What `a` allows
+is the rule Claude Code suggests for the call, a tab in it shown as a
+space, when that line takes three rows at most, or 500 characters in a
+file. Otherwise it is every call of the tool, and the line says so.
 
 You are asked one call at a time. A call is refused at once, and a line
 says so (`REFUSED bash unasked`), when 100 calls already wait to be asked
