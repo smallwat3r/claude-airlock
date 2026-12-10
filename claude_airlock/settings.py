@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import math
 import os
 import re
 import textwrap
@@ -338,6 +339,37 @@ def _days(value: str) -> int | None:
     return days if 1 <= days <= MOST_DAYS else None
 
 
+def _strict_on(value: str) -> float:
+    """How much a switch restricts a session that does when it is on,
+    for Setting.strict."""
+    return float(value == "1")
+
+
+def _strict_off(value: str) -> float:
+    """The same of a switch that restricts a session when it is off."""
+    return float(value != "1")
+
+
+def _strict_socket(value: str) -> float:
+    """The same of what a session reaches of the Docker daemon: the
+    less the more, in the order of SocketAccess."""
+    return -float([access.value for access in SocketAccess].index(value))
+
+
+def _strict_memory(value: str) -> float:
+    """The same of a memory limit: the lower the more, none the least."""
+    megabytes = memory_megabytes(value)
+    return -megabytes if megabytes else -math.inf
+
+
+def _strict_count(value: str) -> float:
+    """The same of a limit that is a number, of processes or of CPUs:
+    the lower the more, and none the least, as each is written for it
+    (0, -1, nothing)."""
+    count = float(value.strip() or 0)
+    return -count if count > 0 else -math.inf
+
+
 class Kind(enum.Enum):
     """How a setting is read, see load_settings."""
 
@@ -377,6 +409,10 @@ class Setting:
     # was meant would lift a limit without a word, or fail a launch late
     reads: Callable[[str], object | None] | None = None
     wanted: str = ""
+    # How much a value of it restricts a session, the more the higher,
+    # none for a setting that restricts nothing: what the config file
+    # sets and the environment sets to less is said, see loosened
+    strict: Callable[[str], float] | None = None
 
     @property
     def variable(self) -> str:
@@ -393,40 +429,67 @@ class Setting:
 # it can run into, test/test_settings.py holds both to this list.
 SETTINGS = (
     Setting("FEATURES", Kind.NAME, "features to build in, space or comma separated"),
-    Setting("NET_FILTER", Kind.SWITCH, "1 restricts egress to allowed-domains.txt"),
+    Setting(
+        "NET_FILTER",
+        Kind.SWITCH,
+        "1 restricts egress to allowed-domains.txt",
+        strict=_strict_on,
+    ),
     Setting(
         "NET_ASK",
         Kind.SWITCH,
         "1 has line mode ask before the filter refuses a host",
     ),
-    Setting("NET_LOG", Kind.SWITCH, "0 stops recording what a session connects to"),
-    Setting("PROC_LOG", Kind.SWITCH, "0 stops recording the processes of a session"),
+    Setting(
+        "NET_LOG",
+        Kind.SWITCH,
+        "0 stops recording what a session connects to",
+        strict=_strict_on,
+    ),
+    Setting(
+        "PROC_LOG",
+        Kind.SWITCH,
+        "0 stops recording the processes of a session",
+        strict=_strict_on,
+    ),
     Setting(
         "API_LOG",
         Kind.SWITCH,
         "1 keeps what Claude Code sends to the model, and the answers",
+        strict=_strict_on,
     ),
     Setting(
-        "TELEMETRY", Kind.SWITCH, "1 lets Claude Code send usage and crash reports"
+        "TELEMETRY",
+        Kind.SWITCH,
+        "1 lets Claude Code send usage and crash reports",
+        strict=_strict_off,
     ),
     Setting(
-        "CONNECTORS", Kind.SWITCH, "1 loads the connectors of the claude.ai account"
+        "CONNECTORS",
+        Kind.SWITCH,
+        "1 loads the connectors of the claude.ai account",
+        strict=_strict_off,
     ),
-    Setting("SSH_AGENT", Kind.SWITCH, "1 forwards the SSH agent"),
+    Setting("SSH_AGENT", Kind.SWITCH, "1 forwards the SSH agent", strict=_strict_off),
     Setting(
         "DOCKER_SOCKET",
         Kind.CHOICE,
         "1 allows docker ps and logs, full adds inspect",
         choices=tuple(access.value for access in SocketAccess),
         of=SocketAccess,
+        strict=_strict_socket,
     ),
     Setting(
-        "RW_CONFIG", Kind.SWITCH, "1 leaves the protected ~/.claude config writable"
+        "RW_CONFIG",
+        Kind.SWITCH,
+        "1 leaves the protected ~/.claude config writable",
+        strict=_strict_off,
     ),
     Setting(
         "SHARED_HISTORY",
         Kind.SWITCH,
         "1 lets a session see what Claude Code remembers of other projects",
+        strict=_strict_off,
     ),
     Setting(
         "SHADOW",
@@ -444,6 +507,7 @@ SETTINGS = (
         Kind.SWITCH,
         "1 starts a session where a file to hide or protect is in a directory"
         " that folds case, as macOS has them by default",
+        strict=_strict_off,
     ),
     Setting(
         "MEMORY",
@@ -452,6 +516,7 @@ SETTINGS = (
         reads=_memory_limit,
         wanted=f"a size as docker writes it (16g, 512m), {LEAST_MEMORY}m at least,"
         " or 0 for none",
+        strict=_strict_memory,
     ),
     Setting(
         "PIDS",
@@ -459,6 +524,7 @@ SETTINGS = (
         "process limit, -1 for none",
         reads=_process_limit,
         wanted="a number of processes, or -1 for none",
+        strict=_strict_count,
     ),
     Setting(
         "CPUS",
@@ -466,6 +532,7 @@ SETTINGS = (
         "CPU limit, e.g. 4 or 1.5, all of them when not set",
         reads=_cpu_limit,
         wanted="a number of CPUs (4, 1.5), or 0 for all of them",
+        strict=_strict_count,
     ),
     Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
     Setting(
@@ -476,7 +543,12 @@ SETTINGS = (
         wanted=f"a number of days, from 1 to {MOST_DAYS}",
     ),
     Setting("RUNTIME", Kind.TEXT, "container runtime, e.g. runsc-hostnet for gVisor"),
-    Setting("ASK", Kind.SWITCH, "1 has Claude Code ask before it uses a tool"),
+    Setting(
+        "ASK",
+        Kind.SWITCH,
+        "1 has Claude Code ask before it uses a tool",
+        strict=_strict_on,
+    ),
     Setting(
         "MODEL",
         Kind.NAME,
@@ -492,6 +564,7 @@ SETTINGS = (
         "INJECTION_STOP",
         Kind.SWITCH,
         "1 stops a turn in line mode once it read what looks forged",
+        strict=_strict_on,
     ),
     Setting(
         "THINKING",
@@ -706,3 +779,28 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
     # Each as its kind gives it, which the fields of Settings are typed for
     values = {setting.field: read(setting) for setting in SETTINGS}
     return dataclasses.replace(defaults, **values)
+
+
+def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
+    """What is said of each setting the environment loosens against the
+    user's config file, a line each, none where it loosens none: a
+    restriction the file sets, the filter on, the SSH agent off or a
+    limit, which a variable of the environment switches off or widens
+    (see Setting.strict). The environment wins, see load_settings, and
+    it is not always the user's own word: a tool that loads the .env of
+    a project into a terminal sets what that file says, and a session
+    writes that file. Of values load_settings has read: one it refuses
+    never gets here."""
+    file_values = _read_config_file(config_file)
+    lines = []
+    for setting in SETTINGS:
+        said, kept = env.get(setting.variable), file_values.get(setting.variable)
+        if setting.strict is None or not said or kept is None:
+            continue
+        if setting.strict(said) < setting.strict(kept):
+            lines.append(
+                f"{setting.variable}={said} of the environment restricts this"
+                f" session less than {setting.variable}={kept} of {config_file},"
+                " and wins: unset it if it is not yours"
+            )
+    return lines

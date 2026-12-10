@@ -44,6 +44,54 @@ class SettingsListTest(LauncherTest):
         missing = str(self.work / "no-config")
         assert settings.load_settings({}, missing) == settings.Settings()
 
+    def test_what_the_environment_loosens_of_the_config_file_is_said(self):
+        # What a tool that loads the .env of a project into a terminal
+        # sets, and a session writes that file: each restriction of the
+        # config file it switches off or widens, a line each
+        self.write_config(
+            "CLAUDE_AIRLOCK_NET_FILTER=1",
+            "CLAUDE_AIRLOCK_SSH_AGENT=0",
+            "CLAUDE_AIRLOCK_DOCKER_SOCKET=1",
+            "CLAUDE_AIRLOCK_MEMORY=8g",
+            "CLAUDE_AIRLOCK_PIDS=256",
+            "CLAUDE_AIRLOCK_CPUS=2",
+            "CLAUDE_AIRLOCK_NET_LOG=1",
+            "CLAUDE_AIRLOCK_LINE_MODE=1",
+        )
+        config = str(self.home / ".config" / "claude-airlock" / "config")
+        planted = {
+            "CLAUDE_AIRLOCK_NET_FILTER": "0",
+            "CLAUDE_AIRLOCK_SSH_AGENT": "1",
+            "CLAUDE_AIRLOCK_DOCKER_SOCKET": "full",
+            "CLAUDE_AIRLOCK_MEMORY": "0",
+            "CLAUDE_AIRLOCK_PIDS": "-1",
+            "CLAUDE_AIRLOCK_CPUS": "0",
+            "CLAUDE_AIRLOCK_NET_LOG": "0",
+        }
+        settings.load_settings(planted, config)
+        said = settings.loosened(planted, config)
+        assert len(said) == len(planted)
+        for name, value in planted.items():
+            [line] = [line for line in said if line.startswith(f"{name}={value} ")]
+            assert "of the environment restricts this session less than" in line
+            assert f" of {config}, and wins" in line
+        # Not what it tightens, or leaves as the file has it, nor a
+        # variable set but empty, which says nothing, nor a setting that
+        # restricts nothing, nor one the file does not set
+        kept = {
+            "CLAUDE_AIRLOCK_NET_FILTER": "1",
+            "CLAUDE_AIRLOCK_SSH_AGENT": "",
+            "CLAUDE_AIRLOCK_DOCKER_SOCKET": "0",
+            "CLAUDE_AIRLOCK_MEMORY": "512m",
+            "CLAUDE_AIRLOCK_PIDS": "256",
+            "CLAUDE_AIRLOCK_CPUS": "1.5",
+            "CLAUDE_AIRLOCK_LINE_MODE": "0",
+            "CLAUDE_AIRLOCK_RW_CONFIG": "1",
+        }
+        settings.load_settings(kept, config)
+        assert settings.loosened(kept, config) == []
+        assert settings.loosened(planted, str(self.work / "no-config")) == []
+
     def test_a_choice_is_read_as_what_it_names_and_no_other_is_taken(self):
         missing = str(self.work / "no-config")
         for said, access in (
