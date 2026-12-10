@@ -46,7 +46,7 @@ from ...files import json_object, last_lines, open_plain, private_dir, write_who
 from ...projects import own_transcript_dirs, project_roots, transcript_dirs, worktree_of
 from ...settings import CONTAINER_CLAUDE, Host, Settings, variable
 from .hidden import empty_dir
-from .withheld import HostMounts, untold
+from .withheld import HostMounts, Kind, untold
 
 # Where Claude Code keeps the transcripts, a directory for each project
 TRANSCRIPTS = "projects"
@@ -275,10 +275,13 @@ def history_args(settings: Settings, host: Host, from_host: HostMounts) -> list[
     if settings.shared_history:
         _prepare_shared(host)
         for name in (TRANSCRIPTS, *kept):
-            from_host.claude_part(name, "z", needed=True)
+            takes = Kind.FILE if name == PROMPT_HISTORY else Kind.DIRECTORY
+            from_host.claude_part(name, "z", needed=True, takes=takes)
         # Said in docker/CLAUDE-airlock.md
         return [env_arg(variable("shared_history"), 1)]
-    from_host.claude_part(TRANSCRIPTS, "z", needed=True, passed_over=others)
+    from_host.claude_part(
+        TRANSCRIPTS, "z", needed=True, passed_over=others, takes=Kind.DIRECTORY
+    )
     args: list[RunArg] = []
     if others:
         empty = empty_dir(host)

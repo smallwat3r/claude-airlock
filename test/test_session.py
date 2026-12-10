@@ -1248,6 +1248,83 @@ class HomeTest(LauncherTest):
                 else:
                     kept.write_text("# Rules\n")
 
+    def test_what_a_session_left_of_another_kind_where_claudes_config_leads_has_a_stand_in(
+        self, subtests: pytest.Subtests
+    ):
+        # Parts of ~/.claude kept as links into dotfiles, which a session
+        # was given: it left a directory where a file was, a pipe where a
+        # file was, a file where a directory was. docker mounts no
+        # directory over a file, and Claude Code would wait on the pipe
+        claude = self.home / ".claude"
+        empty = self.state / "history" / "empty"
+        stand_ins = self.state / "history" / "stand-ins"
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        assert self.launch("--add-dir", str(dotfiles)).status == 0
+        for name, left, found, takes in (
+            ("CLAUDE.md", Path.mkdir, "a directory", "a file"),
+            ("settings.json", Path.mkdir, "a directory", "a file"),
+            ("CLAUDE.md", os.mkfifo, "no plain file", "a file"),
+            ("skills", Path.touch, "a file", "a directory"),
+        ):
+            with subtests.test(name=name, found=found):
+                kept = claude / name
+                shutil.rmtree(kept) if kept.is_dir() else kept.unlink()
+                os.symlink(dotfiles / name, kept)
+                left(dotfiles / name)
+                cover = empty if name == "skills" else stand_ins / name
+                (self.work / "log").unlink(missing_ok=True)
+                result = self.launch()
+                assert result.status == 0, result.stderr
+                why = (
+                    f"it is, or leads to, {found}, where a session has {takes}, and"
+                    " nothing of another kind is mounted there"
+                )
+                assert (
+                    f"{kept} is not mounted, the session has an empty one: {why}"
+                ) in result.stderr
+                assert f"--volume={cover}:{self.CLAUDE}/{name}:ro,z" in result.flags
+                assert not [f for f in result.flags if f"={kept}:" in f]
+                # Where a session writes it, it ends the launch, said
+                (self.work / "log").unlink(missing_ok=True)
+                result = self.launch(CLAUDE_AIRLOCK_RW_CONFIG="1")
+                assert result.status == 1
+                assert f"refusing to mount {kept}: {why}" in result.stderr
+                assert "Traceback" not in result.stderr
+                # As it was, for the next part's launches
+                kept.unlink()
+                if name == "skills":
+                    (dotfiles / name).unlink()
+                    kept.mkdir()
+                else:
+                    shutil.rmtree(dotfiles / name, ignore_errors=True)
+                    (dotfiles / name).unlink(missing_ok=True)
+                    kept.write_text("{}\n" if name.endswith(".json") else "")
+
+    def test_a_file_where_a_part_of_claude_a_session_writes_leads_ends_the_launch(
+        self,
+    ):
+        # The plugins, which a session cannot go without
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        plugins = self.home / ".claude" / "plugins"
+        if plugins.exists():
+            shutil.rmtree(plugins)
+        (dotfiles / "plugins").mkdir()
+        os.symlink(dotfiles / "plugins", plugins)
+        assert self.launch("--add-dir", str(dotfiles)).status == 0
+        (dotfiles / "plugins").rmdir()
+        (dotfiles / "plugins").write_text("no directory\n")
+        (self.work / "log").unlink()
+        result = self.launch()
+        assert result.status == 1
+        assert (
+            f"refusing to mount {plugins}: it is, or leads to, a file, where a"
+            " session has a directory"
+        ) in result.stderr
+        assert "Traceback" not in result.stderr
+        assert [call for call in result.calls if call[0] == "run"] == []
+
     def test_a_link_in_the_base_where_a_directory_of_claude_goes_ends_the_launch(
         self,
     ):

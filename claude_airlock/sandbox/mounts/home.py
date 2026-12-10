@@ -38,7 +38,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from ...docker import Origin, RunArg, Tmpfs, bind, env_arg, not_there
+from ...docker import Origin, RunArg, Tmpfs, bind, env_arg
 from ...errors import Fatal
 from ...events import flat
 from ...files import json_object, private_dir, write_whole
@@ -55,7 +55,7 @@ from ...settings import (
 from ..login import LOGIN
 from .hidden import empty_dir
 from .history import PER_PROJECT_DIRS, PROMPT_HISTORY, TRANSCRIPTS
-from .withheld import HostMounts, untold
+from .withheld import HostMounts, Kind
 
 CONFIG = ".claude.json"
 # What the agents remember for every project (their memory of the user's
@@ -165,17 +165,18 @@ def _make_missing(
     something else where a directory is to be: a session or the user put
     it there, and nothing could be mounted over it. Where what is mounted
     of the directory is asked of withheld (asked, the host's ~/.claude),
-    not for a link whose way cannot be told, nor one that leads nowhere,
-    see not_there: withheld keeps it back and says why, and a stand-in is
-    mounted in its place, see HostMounts.claude_part. Dotfiles a session
-    was given can have lost what it leads to, or have a loop of links in
-    its place."""
+    not for a link: one whose way cannot be told, one that leads nowhere
+    (see not_there of docker.py) and one that leads to what is no
+    directory are each kept back as they are mounted, which says why,
+    and a stand-in is mounted in its place, see HostMounts.claude_part.
+    Dotfiles a session was given can have lost what it leads to, or
+    have a loop of links or a file in its place."""
     for name in trees:
         path = os.path.join(directory, name)
         try:
             os.makedirs(path, exist_ok=True)
         except (FileExistsError, NotADirectoryError):
-            if asked and os.path.islink(path) and (untold(path) or not_there(path)):
+            if asked and os.path.islink(path):
                 continue
             raise Fatal(
                 f"{path} is not a directory, where Claude Code keeps its {name}:"
@@ -316,7 +317,7 @@ def home_args(host: Host, from_host: HostMounts) -> list[RunArg]:
     is not prevented, it is said when the session ends, see tamper.py.
     The transcripts, which a session writes too, go with the history,
     see history_args."""
-    from_host.claude_part(PLUGINS, "z", needed=True)
+    from_host.claude_part(PLUGINS, "z", needed=True, takes=Kind.DIRECTORY)
     return [bind(host.state.sandbox_claude_dir, CONTAINER_CLAUDE, Origin.LAUNCHER, "z")]
 
 
@@ -400,18 +401,21 @@ def protect_config_args(
     the host's and writable.
 
     Each through from_host, see HostMounts.claude_part. One that withheld
-    keeps back has a stand-in in its place, empty and read-only, and the
-    launch says why: without one, the session would have the base's,
+    keeps back, or that is not of the kind its place takes, a directory
+    where CLAUDE.md is to be, has a stand-in in its place, empty and
+    read-only, and the launch says why: without one, the session would
+    have the base's,
     which every sandboxed session writes and follows. Writable, it ends
     the launch instead, as what a session wrote to a stand-in would be
     lost. What is returned is the stand-ins, and what the session is
     told."""
     args: list[RunArg] = []
     for item in PROTECTED_CONFIG:
+        takes = Kind.FILE if item in CONFIG_FILES else Kind.DIRECTORY
         if settings.rw_config:
-            from_host.claude_part(item, "z", needed=True)
+            from_host.claude_part(item, "z", needed=True, takes=takes)
             continue
-        refused = from_host.claude_part(item, "ro,z")
+        refused = from_host.claude_part(item, "ro,z", takes=takes)
         if refused is None:
             continue
         path = os.path.join(host.claude_dir, item)

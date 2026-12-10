@@ -421,6 +421,7 @@ class Rule(enum.Enum):
     UNSAFE = enum.auto()
     SECRETS = enum.auto()
     KEPT_OUT = enum.auto()
+    KIND = enum.auto()
 
 
 @dataclass(frozen=True)
@@ -429,6 +430,40 @@ class Refusal:
 
     rule: Rule
     said: str
+
+
+class Kind(enum.Enum):
+    """What the place a path of the host is mounted over takes, by what
+    is said of it: docker mounts a directory over a directory and a file
+    over a file, and refuses the one over the other."""
+
+    DIRECTORY = "a directory"
+    FILE = "a file"
+
+
+def _other_kind(path: str, takes: Kind) -> Refusal | None:
+    """Why a path of the host is not mounted over a place that takes one
+    kind, none when it is of that kind: a directory where a file goes, a
+    file where a directory goes, which docker refuses in its own words at
+    every launch, or a pipe where a file goes, which docker mounts, for
+    Claude Code to open and wait on. A session leaves one where a link of
+    ~/.claude leads, in dotfiles it is given. None for what cannot be
+    looked at, which the other rules say."""
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return None
+    if (stat.S_ISDIR if takes is Kind.DIRECTORY else stat.S_ISREG)(mode):
+        return None
+    if stat.S_ISDIR(mode):
+        found = Kind.DIRECTORY.value
+    else:
+        found = Kind.FILE.value if stat.S_ISREG(mode) else "no plain file"
+    return Refusal(
+        Rule.KIND,
+        f"it is, or leads to, {found}, where a session has {takes.value}, and"
+        " nothing of another kind is mounted there: a session may have left it",
+    )
 
 
 def withheld(
@@ -871,6 +906,7 @@ class HostMounts:
         *,
         needed: bool = False,
         passed_over: Sequence[str] = (),
+        takes: Kind | None = None,
     ) -> Refusal | None:
         """Mount a part of the host's ~/.claude, by its name there, over
         its place in the session's. One that is a link is the user's,
@@ -879,13 +915,24 @@ class HostMounts:
         link a session could have made, out of a directory it can write
         or could, nor to what no session is to have, the user's keys or
         the home: see withheld, which asks the rest as of any path of the
-        host. With what is hidden in it, but in the directories passed
-        over, see mount. What a session cannot go without (needed) ends
-        the launch when it is kept back, see must_mount. Why another is,
-        none when it is mounted."""
+        host. Nor one that is not of the kind its place takes (takes,
+        when it is told), see _other_kind, said where the rules of
+        withheld keep nothing back, which say more of what a session
+        did. With what is hidden
+        in it, but in the directories passed over, see mount. What a
+        session cannot go without (needed) ends the launch when it is
+        kept back, see must_mount. Why another is, none when it is
+        mounted."""
         path = os.path.join(self.host.claude_dir, name)
         target = f"{CONTAINER_CLAUDE}/{name}"
         but = (self.host.claude_dir,)
+        other = None
+        if takes is not None and self.refused(path, but) is None:
+            other = _other_kind(path, takes)
+        if other is not None and needed:
+            raise Fatal(f"refusing to mount {flat(path)}: {other.said}")
+        if other is not None:
+            return other
         if needed:
             self.must_mount(path, target, options, but, passed_over)
             return None

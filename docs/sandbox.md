@@ -134,8 +134,9 @@ holds for:
 - Each part of your `~/.claude` that is mounted, which can be a link of
   yours. One that breaks the rule, or leads to a directory no session is
   given or to your home, or to nothing (in dotfiles a session removed it
-  from, or left a loop of links in its place), or has the name of a
-  secrets file, or is hidden
+  from, or left a loop of links in its place), or to what is of another
+  kind (a directory or a pipe where `CLAUDE.md` was, a file where
+  `skills` was), or has the name of a secrets file, or is hidden
   in a directory a session is given, or cannot be searched for secrets
   files, has an empty stand-in in its place, read-only, and the launch
   says why. Where a session writes that part (`plugins`, `projects`, the
