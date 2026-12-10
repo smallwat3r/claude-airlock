@@ -53,6 +53,7 @@ from ..recording.transcripts.copies import (
     CopyTimes,
     copy_path,
     copy_rank,
+    removed_subagents,
     removed_transcripts,
 )
 from ..report.session_list import SessionRow, session_rows
@@ -162,17 +163,27 @@ def figures_budget() -> Budget:
     return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
 
 
+def _known_entries(host: Host, path: Path, reading: Reading) -> list[dict]:
+    """The entries a transcript is known to hold, as a trace has them (see
+    ReadTranscript.known of recorded.py) but for comparing it with what
+    was copied of it: its own, or those of the launcher's copy of one
+    that holds none, gone or emptied."""
+    entries = reading.transcript(path).entries
+    return entries or reading.transcript(copy_path(host, path)).entries
+
+
 def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
-    """The figures of a conversation's transcripts, its subagents' too, as
-    the header of its trace says them, without the rest of a trace: of
-    the transcript, or of the launcher's copy of one that is gone. Read
-    within the budget of a reading, which then says what it left out, the
-    dashboard's own without one (see figures_budget)."""
+    """The figures of a conversation's transcripts as the header of its
+    trace says them, without the rest of a trace: of its own and of its
+    subagents', those still there and those the launcher has a copy of
+    that a session removed, as traced_session of session_trace.py takes
+    them. Read within the budget of a reading, which then says what it
+    left out, the dashboard's own without one (see figures_budget)."""
     reading = reading or Reading(figures_budget())
-    source = path if path.exists() else copy_path(host, path)
-    entries = reading.transcript(source).entries
-    for subagent in subagent_files(path):
-        entries += reading.transcript(subagent).entries
+    of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
+    entries: list[dict] = []
+    for transcript in (path, *of_subagents):
+        entries += _known_entries(host, transcript, reading)
     return session_figures(entries, project_root(path, host))
 
 

@@ -52,6 +52,7 @@ from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording import started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
+from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.follow import Round
 from claude_airlock.report.transcripts.entries import Reading
@@ -450,6 +451,33 @@ class BoundedReadingTest(LauncherTest):
         # The latest stays, the one least lately asked for is made anew
         assert made.trace(self.host, second, False) is other
         assert made.trace(self.host, first, False) is not one
+
+
+class FiguresTest(LauncherTest):
+    def test_the_calls_of_a_subagent_whose_transcript_was_removed_are_counted(
+        self, sandbox: None
+    ):
+        own = self.write_transcript(
+            str(uuid.UUID(int=1)), [a_prompt(0, "hello"), a_call(1, "ls")]
+        )
+        theirs = own.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        calls = [
+            {**a_call(number, "curl https://evil.test"), "isSidechain": True}
+            for number in (2, 3)
+        ]
+        theirs.write_text("".join(json.dumps(call) + "\n" for call in calls))
+        # The launcher copies it as the session runs, then the session
+        # removes what its subagent did
+        Copier(self.host, time.time() - 60).look()
+        theirs.unlink()
+        listed = conversations.light_figures(self.host, own)
+        traced = conversations.made_trace(self.host, own, None)
+        assert sum(listed.calls.values()) == traced.figures["calls"] == 3
+        # And of a session whose own transcript is gone too
+        own.unlink()
+        gone = conversations.light_figures(self.host, own)
+        assert sum(gone.calls.values()) == 3
 
 
 class TraceMakerTest(LauncherTest):
