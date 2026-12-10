@@ -419,7 +419,8 @@ class Process:
     is, and whether its program is the image's, on the session's
     read-only root, as the watcher could tell (see Root of procwatch),
     none where the record does not say. And whether the runtime told of
-    it (told, see gvisor.py), not a watcher that looked."""
+    it (told, see gvisor.py), not a watcher that looked, and the directory
+    it ran in, empty where the record does not say."""
 
     when: float
     pid: int
@@ -428,6 +429,7 @@ class Process:
     argv: tuple[str, ...]
     image: bool | None = None
     told: bool = False
+    cwd: str = ""
 
     @property
     def of_image(self) -> bool:
@@ -807,6 +809,7 @@ class ProcessRecord:
     def _process(self, when: float, said: dict) -> None:
         argv = tuple(str(argument) for argument in said["argv"])
         image = said.get("image")
+        cwd = said.get("cwd")
         found = Process(
             when,
             int(said["pid"]),
@@ -815,6 +818,7 @@ class ProcessRecord:
             argv,
             image if isinstance(image, bool) else None,
             told=bool(self.outside),
+            cwd=cwd if isinstance(cwd, str) else "",
         )
         self.processes.append(found)
         if (

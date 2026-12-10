@@ -12,7 +12,7 @@ line is kept, the rules of what holds secrets, what a cgroup says and how
 an address is written. Not the other way round, the sidecar has nothing
 of the launcher.
 
-    {"t": 1.5, "pid": 812, "ppid": 640, "exe": "/usr/bin/curl", "argv": [...]}
+    {"t": 1.5, "pid": 812, "ppid": 640, "exe": "/usr/bin/curl", "argv": [...], "cwd": "/w"}
     {"t": 1.6, "port": 40212, "to": "203.0.113.9", "to_port": 443, "pids": [812]}
     {"t": 1.7, "listen": 8080, "on": "0.0.0.0", "pids": [812]}
     {"t": 2.0, "limit": "pids", "hits": 3}
@@ -23,8 +23,9 @@ of the launcher.
     {"t": 9.0, "note": "..."}
 
 The first when a process is first seen or has become another program,
-with whether its program is the image's ("image"), on the session's
-read-only root, where that can be told (see Root of proc.py), the second
+with the directory it runs in ("cwd") and whether its program is the
+image's ("image"), on the session's read-only root, each where that can
+be told (see Root of proc.py), the second
 when a connection is, with the processes that hold its socket, the
 third when a socket starts to wait for connections, the fourth when the
 session could not start a process for its limit of them, with how often

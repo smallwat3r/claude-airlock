@@ -509,7 +509,7 @@ The values of each kind of event, besides those above:
 | `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers`, `model_hosts` |
 | `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`, `not_named`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
 | `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
-| `exec` | `pid`, `ppid`, `exe`, `argv`, `container` |
+| `exec` | `pid`, `ppid`, `exe`, `argv`, `cwd` (the directory it started in, where that was recorded), `container` |
 | `listen` | `address`, `port`, `open`, `pids`, `not_named`, `process` |
 | `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
 | `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `busiest_unread`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |

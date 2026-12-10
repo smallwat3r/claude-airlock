@@ -252,6 +252,18 @@ class ToldTest:
         # Each when the point was, of the part of the record of processes
         assert {(when, reserved) for when, reserved, _ in lines} == {(1000.0, False)}
 
+    def test_a_program_started_is_told_with_the_directory_it_was_started_in(self):
+        sandbox = self.told()
+        git = execed(40, "/usr/bin/git", "git", "push", parent=2, cwd="/home/me/proj")
+        deep = execed(41, "/usr/bin/ls", "ls", parent=2, cwd="/" + "d" * 600)
+        made = cloned(40, 42)
+        lines = sandbox.take(told.SENTRY_EXEC, git)
+        lines += sandbox.take(told.SENTRY_EXEC, deep)
+        lines += sandbox.take(told.SENTRY_CLONE, made)
+        cwds = [line.get("cwd") for line in said(lines)]
+        # Of a task made, not told: the directory is of a program started
+        assert cwds == ["/home/me/proj", "/" + "d" * 511 + procwatch.CUT, None]
+
     def test_a_process_is_known_until_the_last_of_its_tasks_ends(self):
         sandbox = self.told()
         python = execed(50, "/usr/bin/python3", "python3", "x.py", parent=1)
@@ -689,6 +701,9 @@ class PodInitConfigTest:
         assert {point["name"] for point in session["points"]} == self.KNOWN
         for point in session["points"]:
             assert set(point["context_fields"]) <= self.CONTEXT
+        # Where a program was started
+        (execve,) = (p for p in session["points"] if p["name"] == "sentry/execve")
+        assert "cwd" in execve["context_fields"]
         (sink,) = session["sinks"]
         assert sink["name"] == "remote"
         assert sink["config"]["endpoint"] == "/s/gvisor/x.sock"

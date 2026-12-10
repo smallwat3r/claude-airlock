@@ -96,11 +96,11 @@ class WatcherTest:
             assert procwatch.tables.address(encoded) == address
 
     @reads_proc
-    def test_a_process_and_the_holder_of_a_connection_are_seen(self):
+    def test_a_process_and_the_holder_of_a_connection_are_seen(self, tmp_path: Path):
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0))
             server.listen(1)
-            sleeper = subprocess.Popen(["sleep", "30"])
+            sleeper = subprocess.Popen(["sleep", "30"], cwd=tmp_path)
             try:
                 with socket.create_connection(server.getsockname()) as client:
                     port = client.getsockname()[1]
@@ -119,6 +119,8 @@ class WatcherTest:
                 assert slept["argv"] == ["sleep", "30"]
                 assert slept["ppid"] == os.getpid()
                 assert slept["exe"].endswith("sleep")
+                # With the directory it runs in
+                assert slept["cwd"] == str(tmp_path)
                 # Not the watcher itself
                 assert not [l for l in seen if l.get("pid") == os.getpid()]
             finally:
@@ -1114,6 +1116,26 @@ class RecordTest:
             {"t": 1, "pid": 5, "ppid": 1, "exe": "/usr/bin/x", "argv": ["sshd", "-D"]}
         )
         assert record.processes[0].command == "x -D"
+
+    def test_the_directory_a_program_ran_in_is_in_its_event_where_noted(self):
+        git = {"pid": 812, "ppid": 1, "exe": "/usr/bin/git", "argv": ["git", "push"]}
+        record = noted(
+            {"t": 1, **git, "cwd": "/home/me/proj"},
+            {"t": 2, **git, "pid": 813},
+            # What is no path is no directory
+            {"t": 3, **git, "pid": 814, "cwd": ["/x"]},
+        )
+        assert [process.cwd for process in record.processes] == [
+            "/home/me/proj",
+            "",
+            "",
+        ]
+        events = net_events._process_events(record)
+        assert [event.fields.get("cwd") for event in events] == [
+            "/home/me/proj",
+            None,
+            None,
+        ]
 
     def test_a_program_the_session_could_have_put_there_is_named_by_its_path(self):
         init = {"pid": 1, "ppid": 0, "exe": "/sbin/docker-init", "argv": ["init"]}

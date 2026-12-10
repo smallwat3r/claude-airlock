@@ -877,6 +877,8 @@ def _process_events(record: ProcessRecord) -> list[Event]:
             "exe": process.program,
             "argv": list(process.argv),
         }
+        if process.cwd:
+            fields["cwd"] = process.cwd
         events.append(Event(process.when, Who.SANDBOX, Kind.EXEC, details, fields))
     return events
 

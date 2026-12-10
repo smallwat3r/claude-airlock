@@ -80,6 +80,15 @@ def process(pid: int) -> ProcessRead | None:
     return started, parent, kept_path(program), argv
 
 
+def working_directory(proc: str, pid: int) -> str:
+    """The directory a process runs in, as kept (see kept_path), empty for
+    one that is gone or not the user's to look into, as its program is."""
+    try:
+        return kept_path(os.readlink(f"{proc}/{pid}/cwd"))
+    except OSError:
+        return ""
+
+
 def kept_path(path: str) -> str:
     """A path as it is kept, of a program or of a file of secrets: its
     first MOST_ARGUMENT characters, and CUT in the place of the rest.

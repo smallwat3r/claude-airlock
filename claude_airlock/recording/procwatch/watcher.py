@@ -21,12 +21,20 @@ import os
 import sys
 import time
 from collections.abc import Callable
-from typing import TextIO
+from typing import TextIO, TypedDict
 
 from .addresses import RESOLVER, is_loopback
 from .cgroup import LIMITS_EVERY, Health, limit_hits
 from .linked import Linked, identity
-from .proc import NAME_LENGTH, Descriptors, ProcessRead, Root, kept_path, process
+from .proc import (
+    NAME_LENGTH,
+    Descriptors,
+    ProcessRead,
+    Root,
+    kept_path,
+    process,
+    working_directory,
+)
 from .record import HEARTBEAT_EVERY, LineFile, Made, Note, Room, Unwritten, stamped
 from .rules import OpenedOnce, Secrets, Telling
 from .tables import Holders, Socket, Sockets, sockets, started_last, watched
@@ -117,6 +125,13 @@ def _new(current: Sockets, noted: set[Socket]) -> Sockets:
     process of its own may hold."""
     noted.intersection_update(current.items())
     return {key: inode for key, inode in current.items() if (key, inode) not in noted}
+
+
+class InDirectory(TypedDict, total=False):
+    """What a line of a process says of the directory it runs in, see
+    Watch._in_directory."""
+
+    cwd: str
 
 
 class Watch:
@@ -290,6 +305,13 @@ class Watch:
             )
             self._speak(said, counted=True)
         return True
+
+    def _in_directory(self, pid: int) -> InDirectory:
+        """What a line of a process says of the directory it runs in, as it
+        is when the process is looked at: nothing where that could not be
+        read."""
+        cwd = working_directory(self._proc, pid)
+        return {"cwd": cwd} if cwd else {}
 
     def _of_image(self, pid: int) -> dict[str, bool]:
         """What a line of a process says of whether its program is the
@@ -529,7 +551,12 @@ class Watch:
             else:
                 self._images[pid] = image
             self.note(
-                pid=pid, ppid=parent, exe=program, argv=argv, **self._of_image(pid)
+                pid=pid,
+                ppid=parent,
+                exe=program,
+                argv=argv,
+                **self._in_directory(pid),
+                **self._of_image(pid),
             )
             known = (what, now, now)
             # The files of secrets it holds are noted again, as held by

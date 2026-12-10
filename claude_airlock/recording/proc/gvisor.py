@@ -158,12 +158,13 @@ SYSCALL_LISTEN = 37
 
 # What each point is to say of the task it happened in (ContextData)
 CONTEXT = ["time", "thread_id", "group_id", "container_id", "parent_thread_group_id"]
-# With the directory a task is in, for a path from there
+# With the directory a task is in, for a path from there, and for where a
+# program was started
 WITH_CWD = [*CONTEXT, "cwd"]
 POINTS = [
     {"name": "container/start", "context_fields": CONTEXT},
     {"name": "sentry/clone", "context_fields": CONTEXT},
-    {"name": "sentry/execve", "context_fields": CONTEXT},
+    {"name": "sentry/execve", "context_fields": WITH_CWD},
     {"name": "sentry/task_exit", "context_fields": CONTEXT},
     {"name": "syscall/connect/exit", "context_fields": CONTEXT},
     # Of runsc release-20260727.0 and later, an older one passes over it
@@ -505,7 +506,11 @@ class Told:
         if not self._reader_passed and argv == list(READER_ARGV):
             self._reader_passed = True
             return []
-        return [self._process(context.when, context.process, parent, program, argv)]
+        return [
+            self._process(
+                context.when, context.process, parent, program, argv, context.cwd
+            )
+        ]
 
     def _exited(self, _message: Message, context: Context) -> list[Line]:
         """A task ended: a process is let go of with the last of its
@@ -515,15 +520,26 @@ class Told:
         return []
 
     def _process(
-        self, when: float, pid: int, parent: int, program: str, argv: list[str]
+        self,
+        when: float,
+        pid: int,
+        parent: int,
+        program: str,
+        argv: list[str],
+        cwd: str = "",
     ) -> Line:
+        """A line of a process, with the directory it was started in where
+        that was told: of a program it became, not of a task made."""
         if pid in self._known or len(self._known) < MOST_KNOWN:
             self._known[pid] = (program, argv, parent)
             self._tasks.began(pid)
         # A process that is told of again is another one: its files are
         # told of again as well
         self._opened.forget(pid)
-        return when, False, {"pid": pid, "ppid": parent, "exe": program, "argv": argv}
+        said: dict = {"pid": pid, "ppid": parent, "exe": program, "argv": argv}
+        if cwd:
+            said["cwd"] = kept_path(cwd)
+        return when, False, said
 
     def _connected(self, message: Message, context: Context) -> list[Line]:
         """A connection was made, or begun: by where it went alone, not
