@@ -670,10 +670,8 @@ class CommandsTest(LauncherTest):
             assert ours.do("/help") is local.Did.DONE
             assert ours.do("/quit") is local.Did.LEFT
         assert "#   docs  connected" in lines
-        assert (
-            "#   !COMMAND          run a command in the sandbox, claude is not told"
-            in lines
-        )
+        shell = f"{'!COMMAND':<{local.TYPED_WIDTH}}"
+        assert f"#   {shell}run a command in the sandbox, claude is not told" in lines
 
     def test_a_login_is_not_asked_of_claude_which_has_none_over_the_pipe(self):
         ours = self.commands()
