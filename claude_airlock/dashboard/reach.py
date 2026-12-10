@@ -1,31 +1,48 @@
 """Where the sessions reached, for the page of the network: the places
-each run connected to, from its capture (see capture.py), counted as the
+each run connected to, by the events a trace makes of what the launcher
+kept of its network (see network_events of reached.py), its capture and
+of a filtered run what it asked the egress proxy for, counted as the
 network tab of a conversation counts them (see Tally of traces.py), and
 those of many runs summed up, each place with the runs that reached it.
 
-A run's capture is named by a line of the record of captures as the run
-ends (see records.py): a run that runs has none yet. Reading a capture
-takes a while, so each run's is read on a thread of its own, one at a
-time (see Maker), and kept while the lines that name it are as they
-were. A page is given what was read, with how many runs are not yet, and
-asks again.
+What was kept of a run is named by the lines of the record of it (see
+records.py): its capture as the run ends, so a run that runs is not read
+yet. Reading a capture takes a while, so each run's is read on a thread
+of its own, one at a time (see Maker), and kept while the lines that
+name it are as they were. A page is given what was read, with how many
+runs are not yet, and asks again.
 
-The places a capture holds are the session's doing, any number of them:
+The places a run reached are the session's doing, any number of them:
 no more than MOST_PLACES of a run's are kept, those the network tab lists
 first, the others counted as left out."""
 
 from __future__ import annotations
 
 import bisect
+import dataclasses
 import functools
 import math
+import subprocess
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
-from ..recording.net.capture import session_capture
-from ..recording.records import TracedSession, read_traced_sessions
-from ..report.records.net_events import capture_events
+from ..errors import Fatal
+from ..recording.net.egress_log import ProxyLog, proxy_log
+from ..recording.records import (
+    TracedSession,
+    read_traced_sessions,
+    recorded_sessions,
+)
+from ..report.records.net_events import (
+    made_connection,
+    proxied_containers,
+    to_the_proxy,
+)
+from ..report.records.reached import network_events
+from ..report.records.recorded import Recorded
 from ..settings import Host
 from .catalogue import Project, Run
 from .conversations import stamp
@@ -53,10 +70,10 @@ def place_of(key: Place) -> Place:
 
 @dataclass(frozen=True)
 class Reach:
-    """The places a run reached, by its captures: each with what was done
-    there, the first MOST_PLACES as the network tab lists them, how many
-    more there were, whether its network was recorded, and whether what
-    was recorded is still kept."""
+    """The places a run reached, by what the launcher kept of its
+    network: each with what was done there, the first MOST_PLACES as the
+    network tab lists them, how many more there were, whether its network
+    was recorded, and whether what was recorded is still kept."""
 
     places: tuple[Destination, ...] = ()
     left_out: int = 0
@@ -64,42 +81,120 @@ class Reach:
     kept: bool = False
 
 
-# What is said of a run whose network no capture tells of: it was not
+# What is said of a run whose network nothing kept tells of: it was not
 # recorded, or it runs and its capture is named as it ends
 NOT_RECORDED = Reach()
 
 
-def read_reach(host: Host, lines: Sequence[TracedSession]) -> Reach:
-    """What the captures named by those lines of the record say a run
-    reached, see Reach."""
+class Logged:
+    """The egress proxy's log, read once for the filtered runs whose
+    reach is read one after the other: each would read all of it, tens of
+    megabytes once it is at its limit, and it says the same of every run
+    that was over by then. Let go of once they are read: how much it
+    holds is the sessions' doing."""
+
+    def __init__(self, host: Host):
+        self._host = host
+        # When it was read, and what was: none for one that cannot be
+        self._read: tuple[float, ProxyLog | None] | None = None
+
+    def read_after(self, over: float) -> ProxyLog | None:
+        """The log as last read, where that was after a run was over:
+        nothing of the run is added to it since. Read anew for any other
+        run, and once it was let go of. None when it cannot be read, see
+        proxy_log."""
+        if self._read is None or self._read[0] <= over:
+            at = time.time()
+            log = proxy_log(stderr=subprocess.DEVNULL, mounted=self._host.egress_log)
+            self._read = at, log
+        return self._read[1]
+
+    def let_go(self) -> None:
+        self._read = None
+
+
+@dataclass(frozen=True)
+class RunRecorded(Recorded):
+    """What the launcher kept of one run, as a trace reads it (see
+    Recorded), but for the egress proxy's log, which is read once for
+    several runs, see Logged."""
+
+    logged: Logged
+
+    @cached_property
+    def proxy_log(self) -> ProxyLog | None:
+        return self.logged.read_after(self.end) if self.filtered else None
+
+
+def read_reach(
+    host: Host,
+    lines: Sequence[TracedSession],
+    start: float,
+    end: float,
+    logged: Logged,
+) -> Reach:
+    """What those lines of the record say a run reached from start to
+    end, see Reach: its events of the network as a trace makes them, so
+    the requests of a filtered run through the egress proxy by where each
+    asked to go, with those the proxy denied, and not its connections to
+    the proxy, which they went over."""
+    recorded = RunRecorded(host, list(lines), start, end, logged)
+    try:
+        events = network_events(recorded)
+    except Fatal:
+        # Of the egress proxy's log where its volume is not mounted: it
+        # is then asked of docker, which the dashboard is not given
+        return Reach(recorded=bool(lines))
+    proxied = proxied_containers(events)
     places: dict[Place, Destination] = {}
-    kept = False
-    for line in lines:
-        capture = session_capture(host, line)
-        if capture is None:
+    for event in events:
+        if not is_connection(event):
             continue
-        kept = True
-        for event in capture_events(capture, False):
-            if not is_connection(event):
-                continue
-            key = place_of(destination_key(event))
-            found = places.get(key)
-            if found is None:
-                found = places[key] = Destination(*key)
-            found.add(event)
+        if made_connection(event) and to_the_proxy(event, proxied):
+            continue
+        key = place_of(destination_key(event))
+        found = places.get(key)
+        if found is None:
+            found = places[key] = Destination(*key)
+        found.add(event)
     ranked = sorted(places.values(), key=Destination.rank, reverse=True)
     left_out = max(0, len(ranked) - MOST_PLACES)
-    return Reach(tuple(ranked[:MOST_PLACES]), left_out, bool(lines), kept)
+    return Reach(tuple(ranked[:MOST_PLACES]), left_out, bool(lines), _kept(recorded))
+
+
+def _kept(recorded: Recorded) -> bool:
+    """Whether something of what was recorded of some sessions' network
+    is still kept: a capture, or the egress proxy's log for a filtered
+    one."""
+    if any(found.capture is not None for found in recorded.traced):
+        return True
+    return bool(recorded.filtered) and recorded.requests is not None
+
+
+def _over(line: TracedSession) -> float:
+    """When what a line of the record tells of was over: a capture when
+    it ended, the address of a filtered session when it was given again,
+    as far as the record tells (see recorded_sessions)."""
+    return line.end if line.end is not None else line.until
+
+
+def _may_be_filtered(run: Run) -> bool:
+    """Whether a run may have been filtered, which it was unless its
+    start says not: an address of the record is then an earlier run's of
+    its name."""
+    return run.started is None or run.started.net_filter
 
 
 class Captures:
-    """The lines of the record of captures (see records.py), of each
-    project's container by its name, in the order they began."""
+    """The lines of the record of what was kept of the network (see
+    records.py): the captures, and the addresses the filtered sessions
+    asked the egress proxy from, of each project's container by its name,
+    in the order they began."""
 
     def __init__(self, sessions: Iterable[TracedSession]):
         named: dict[tuple[str, str], list[TracedSession]] = {}
         for session in sessions:
-            if session.capture or session.capture_lost:
+            if session.capture or session.capture_lost or session.ip:
                 named.setdefault((session.project, session.name), []).append(session)
         self._named: dict[tuple[str, str], tuple[list[float], list[TracedSession]]] = {}
         for key, lines in named.items():
@@ -107,10 +202,17 @@ class Captures:
             self._named[key] = ([line.start for line in lines], lines)
 
     def of(self, run: Run) -> tuple[TracedSession, ...]:
-        """The lines of the captures of a run: of its container, begun by
-        the time it was over and ended after it started. A capture is
-        started before its run's start is noted (see Stay.holds), and the
-        captures of one name follow each other."""
+        """The lines of the record that are a run's: of its container,
+        begun by the time it was over and over after it started. A
+        capture is started before its run's start is noted (see
+        Stay.holds), and the captures of one name follow each other.
+
+        An address is noted before the start too, and is over only once
+        it is given again, which may be never: one of an earlier run of
+        the name can be among them. So each is given as of the run's time
+        alone, the session asks the proxy for nothing before its start is
+        noted nor once it is over, and none is given of a run that was
+        not filtered."""
         found = self._named.get((run.project.path, run.container))
         if found is None:
             return ()
@@ -121,44 +223,80 @@ class Captures:
         while at > 0:
             at -= 1
             line = lines[at]
-            if (line.end if line.end is not None else math.inf) <= run.start:
+            if _over(line) <= run.start:
                 break
-            held.append(line)
+            if not line.ip:
+                held.append(line)
+            elif _may_be_filtered(run):
+                began, ended = max(line.start, run.start), min(line.until, until)
+                held.append(dataclasses.replace(line, start=began, until=ended))
         return tuple(reversed(held))
 
 
-def _made(host: Host, lines: tuple[TracedSession, ...]) -> tuple[object, Reach]:
-    return lines, read_reach(host, lines)
+def _recorded(base: Host) -> list[TracedSession]:
+    """Every session of the record, of each project in turn, with until
+    when it ran as far as the record tells, see recorded_sessions: an
+    address is over once it is given again, to a session of any
+    project."""
+    projects = sorted({session.project for session in read_traced_sessions(base)})
+    return [
+        session
+        for project in projects
+        for session in recorded_sessions(
+            dataclasses.replace(base, project_dir=project), 0.0, math.inf
+        )
+    ]
+
+
+def _made(
+    host: Host,
+    lines: tuple[TracedSession, ...],
+    start: float,
+    end: float,
+    logged: Logged,
+) -> tuple[object, Reach]:
+    return lines, read_reach(host, lines, start, end, logged)
 
 
 class Reaches:
     """The reach of each run of a state directory, see Reach, read in the
-    background and kept while the lines of the record that name its
-    captures are as they were."""
+    background and kept while the lines of the record that tell of its
+    network are as they were."""
 
     def __init__(self, base: Host):
         self._base = base
-        self.maker: Maker[Reach] = Maker("dashboard-reach", MOST_RUNS_READ)
+        # The proxy's log is read once for the runs that are asked for
+        # together, and let go of once they are read
+        self._logged = Logged(base)
+        self.maker: Maker[Reach] = Maker(
+            "dashboard-reach", MOST_RUNS_READ, self._logged.let_go
+        )
         self._captures: Kept[str, Captures] = Kept(1)
 
     def captures(self) -> Captures:
-        """The record of captures, read again once its file changed."""
+        """The record of what was kept of the network, read again once
+        its file changed."""
         path = self._base.state.traced_sessions.path
         made_of = stamp(Path(path))
         found = self._captures.get(path)
         if found is not None and found[0] == made_of:
             return found[2]
-        captures = Captures(read_traced_sessions(self._base))
+        captures = Captures(_recorded(self._base))
         self._captures.keep(path, made_of, captures)
         return captures
 
     def of(self, run: Run, captures: Captures) -> Reach | None:
-        """The reach of a run as last read, none before it first is."""
+        """The reach of a run as last read, none before it first is. Of
+        one that runs, that nothing tells of it yet: its capture is named
+        as it ends, and what it asks the egress proxy for is counted
+        once, with it."""
         lines = captures.of(run)
-        if not lines:
+        if not lines or run.running:
             return NOT_RECORDED
         host = run.project.host(self._base)
-        return self.maker.get(run.id, lines, functools.partial(_made, host, lines))
+        over = run.over if run.over is not None else math.inf
+        make = functools.partial(_made, host, lines, run.start, over, self._logged)
+        return self.maker.get(run.id, lines, make)
 
 
 @dataclass(slots=True)

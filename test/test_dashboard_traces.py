@@ -1,14 +1,29 @@
 """What the dashboard makes of the events of a trace (traces.py) and of
-the captures of the runs (reach.py): what a conversation comes to, by
-destination, tool, program and file, and which captures are a run's."""
+what was kept of the network of the runs (reach.py): what a conversation
+comes to, by destination, tool, program and file, which lines of the
+record are a run's, and what a run reached by them."""
 
 from __future__ import annotations
 
 import dataclasses
+import math
+import threading
 from collections import Counter
+from pathlib import Path
 
+import pytest
+from harness import LauncherTest
+from packets import answer, dns_response, pcap_file, tcp
+
+from claude_airlock.dashboard import reach as reach_module
 from claude_airlock.dashboard.catalogue import Project, Run, Status
-from claude_airlock.dashboard.reach import Captures
+from claude_airlock.dashboard.reach import (
+    NOT_RECORDED,
+    Captures,
+    Logged,
+    Reach,
+    Reaches,
+)
 from claude_airlock.dashboard.traces import (
     MOST_LISTED,
     Tally,
@@ -16,15 +31,22 @@ from claude_airlock.dashboard.traces import (
 )
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.recording.net.connection import Went
-from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.recording.net.egress_log import (
+    ProxyLog,
+    ProxyRequest,
+    proxy_log,
+)
 from claude_airlock.recording.records import TracedSession
+from claude_airlock.recording.started import Start
 from claude_airlock.report.records.net_events import (
     name_container,
     proxied_containers,
     proxy_event,
 )
 from claude_airlock.report.transcripts.summary import Written, session_figures
-from claude_airlock.settings import EGRESS_PORT
+from claude_airlock.sandbox.net.networks import EGRESS_PROXY
+from claude_airlock.sandbox.runtime import Runtime
+from claude_airlock.settings import EGRESS_PORT, Host, Settings
 
 
 def connection(name: str, port: int, **fields: object) -> Event:
@@ -158,29 +180,261 @@ def a_run(
     container: str = "claude-api",
     start: float = 100.0,
     over: float | None = 200.0,
+    status: Status = Status.ENDED,
+    net_filter: bool | None = None,
 ) -> Run:
-    """A run as the record of captures tells one: by its project, its
-    container and when it was there."""
-    return Run(Project.at(path), container, start, over, Status.ENDED)
+    """A run as the record of what was kept of the network tells one: by
+    its project, its container and when it was there, with how its start
+    says it reached the network, when it says."""
+    began = None
+    if net_filter is not None:
+        began = Start.of(
+            Settings(net_filter=net_filter),
+            Runtime("runc"),
+            "claude-airlock:0",
+            [],
+            ssh_agent=False,
+        )
+    return Run(Project.at(path), container, start, over, status, began)
 
 
 class CapturesTest:
+    PATH = "/home/me/code/api"
+
+    def line(
+        self, name: str, start: float, end: float | None, file: str = "c"
+    ) -> TracedSession:
+        return TracedSession(name, self.PATH, start, capture=file, end=end)
+
     def test_a_runs_captures_are_those_of_its_container_in_its_time(self):
-        path = "/home/me/code/api"
-
-        def line(
-            name: str, start: float, end: float | None, file: str = "c"
-        ) -> TracedSession:
-            return TracedSession(name, path, start, capture=file, end=end)
-
-        before = line("claude-api", 10.0, 90.0, "before")
-        own = line("claude-api", 99.0, 200.0, "own")
-        other = line("claude-web", 120.0, 150.0, "other")
-        after = line("claude-api", 300.0, 400.0, "after")
-        unrecorded = TracedSession("claude-api", path, 100.0, ip="172.20.0.5")
-        captures = Captures([after, other, own, before, unrecorded])
+        before = self.line("claude-api", 10.0, 90.0, "before")
+        own = self.line("claude-api", 99.0, 200.0, "own")
+        other = self.line("claude-web", 120.0, 150.0, "other")
+        after = self.line("claude-api", 300.0, 400.0, "after")
+        captures = Captures([after, other, own, before])
         # A capture starts before its run is noted to
         assert captures.of(a_run(start=100.0, over=200.0)) == (own,)
         assert captures.of(a_run(start=300.0, over=None)) == (after,)
         assert captures.of(a_run(container="claude-none")) == ()
         assert captures.of(a_run("/home/me/code/elsewhere")) == ()
+
+    def test_a_filtered_runs_address_is_given_as_of_its_time(self):
+        own = self.line("claude-api", 98.0, 201.0, "own")
+        # Noted before the start is, and over once it is given again
+        address = TracedSession(
+            "claude-api", self.PATH, 99.0, ip="172.20.0.5", until=250.0
+        )
+        captures = Captures([own, address])
+        run = a_run(start=100.0, over=200.0, net_filter=True)
+        within = dataclasses.replace(address, start=100.0, until=200.0)
+        assert captures.of(run) == (own, within)
+        # Given again by the time a later run of the name started
+        assert captures.of(a_run(start=300.0, over=400.0, net_filter=True)) == ()
+
+    def test_an_address_never_given_again_is_no_later_runs(self):
+        # Of an earlier run of the name, and over as far as the record
+        # tells never: of a run its start says was not filtered it is
+        # left out, and of any other given from that run's start alone
+        earlier = TracedSession("claude-api", self.PATH, 99.0, ip="172.20.0.5")
+        captures = Captures([earlier])
+        assert captures.of(a_run(start=300.0, over=400.0, net_filter=False)) == ()
+        (line,) = captures.of(a_run(start=300.0, over=400.0))
+        assert (line.start, line.until) == (300.0, 400.0)
+
+
+def squid_line(
+    ended: float, address: str, result: str, url: str, size: int = 4000
+) -> bytes:
+    """A line of the egress proxy's log, as squid writes one: when it
+    ended, how long it took, who asked, what became of it, its size, and
+    after the URL what the session sent, the last of its fields."""
+    return (
+        f"{ended:.3f}    100 {address} {result} {size} CONNECT ".encode()
+        + url.encode()
+        + b" - HIER_DIRECT/203.0.113.9 - 900\n"
+    )
+
+
+class ReachTest(LauncherTest):
+    """What a run reached, read from what a launcher leaves of it."""
+
+    ADDRESS = "172.20.0.5"
+    PROXY = "172.20.0.2"
+
+    def filtered_run(
+        self,
+        start: float,
+        over: float,
+        container: str = "claude-proj",
+        address: str = ADDRESS,
+    ) -> Run:
+        """A filtered run that is over, as its launcher leaves it: its
+        address and its capture in the record, the capture holding its
+        two connections to the egress proxy."""
+        captures = Path(self.host.state.captures_dir)
+        captures.mkdir(parents=True, exist_ok=True)
+        to_proxy = (self.PROXY, EGRESS_PORT)
+        (captures / f"{container}.pcap").write_bytes(
+            pcap_file(
+                [
+                    (start + 0.1, dns_response(EGRESS_PROXY, self.PROXY), False),
+                    (start + 0.2, tcp(*to_proxy), True),
+                    (start + 0.3, answer(*to_proxy), False),
+                    (start + 0.4, tcp(*to_proxy, 0x11, sequence=1), True),
+                    (start + 1.2, tcp(*to_proxy), True),
+                    (start + 1.3, answer(*to_proxy), False),
+                    (start + 1.4, tcp(*to_proxy, 0x11, sequence=1), True),
+                ]
+            )
+        )
+        project = str(self.project)
+        for line in (
+            TracedSession(container, project, start - 0.5, ip=address),
+            TracedSession(
+                container,
+                project,
+                start - 1,
+                capture=f"{container}.pcap",
+                end=over + 1,
+            ),
+        ):
+            self.host.state.traced_sessions.add(line.as_line())
+        return a_run(project, container, start, over, net_filter=True)
+
+    def read(self, host: Host, run: Run) -> Reach:
+        """What a run reached, once it is read: on a thread of its own,
+        the first answer is that it is to come."""
+        reaches = Reaches(host)
+        made = threading.Event()
+        reaches.maker.done = made.set
+        captures = reaches.captures()
+        assert reaches.of(run, captures) is None
+        assert made.wait(30)
+        reach = reaches.of(run, captures)
+        assert reach is not None
+        return reach
+
+    def test_a_filtered_run_reached_what_it_asked_the_proxy_for(self):
+        # As its trace counts it: by where each request asked to go, those
+        # the proxy denied among them, and not by its connections to the
+        # proxy, which the requests went over. A URL is the session's to
+        # write: what would drive a terminal or turn the text round is in
+        # no name of a place.
+        run = self.filtered_run(1000.0, 1060.0)
+        log = self.work / "access.log"
+        log.write_bytes(
+            squid_line(1001.0, self.ADDRESS, "TCP_TUNNEL/200", "Vite.dev:443")
+            + squid_line(1002.0, self.ADDRESS, "TCP_TUNNEL/200", "vite.dev:443")
+            + squid_line(
+                1003.0,
+                self.ADDRESS,
+                "TCP_DENIED/403",
+                "http://evil.test/\x1b[2J\u202egnp.exe",
+            )
+            # Of another container, and of this address once the run is over
+            + squid_line(1004.0, "172.20.0.9", "TCP_TUNNEL/200", "other.test:443")
+            + squid_line(2000.0, self.ADDRESS, "TCP_TUNNEL/200", "later.test:443")
+        )
+        reach = self.read(dataclasses.replace(self.host, egress_log=str(log)), run)
+        assert (reach.recorded, reach.kept, reach.left_out) == (True, True, 0)
+        places = {(place.name, place.port): place for place in reach.places}
+        assert set(places) == {("vite.dev", 443), ("evil.test", 80)}
+        vite, evil = places["vite.dev", 443], places["evil.test", 80]
+        assert (vite.protocol, vite.count, vite.denied) == ("proxy/https", 2, 0)
+        assert (vite.bytes_out, vite.bytes_in) == (1800, 8000)
+        assert (evil.count, evil.denied) == (1, 1)
+
+    def test_a_run_whose_requests_the_log_no_longer_has_reached_the_proxy(self):
+        # All that is known of it then, and what its trace says
+        run = self.filtered_run(1000.0, 1060.0)
+        log = self.work / "access.log"
+        log.write_bytes(b"")
+        reach = self.read(dataclasses.replace(self.host, egress_log=str(log)), run)
+        (place,) = reach.places
+        assert (place.name, place.port, place.count) == (EGRESS_PROXY, EGRESS_PORT, 2)
+
+    def test_a_log_that_is_not_mounted_is_not_asked_of_docker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The dashboard has no docker: what the run reached is said to be
+        # kept no longer, and is not asked for again and again
+        run = self.filtered_run(1000.0, 1060.0)
+        nowhere = self.work / "nowhere"
+        nowhere.mkdir()
+        monkeypatch.setenv("PATH", str(nowhere))
+        assert self.read(self.host, run) == Reach(recorded=True)
+
+    def test_the_proxys_log_is_read_once_for_the_runs_read_together(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Each would read all of it, and it is let go of once they are read
+        other = "172.20.0.6"
+        first = self.filtered_run(1000.0, 1060.0)
+        second = self.filtered_run(2000.0, 2060.0, "claude-web", other)
+        log = self.work / "access.log"
+        log.write_bytes(
+            squid_line(1001.0, self.ADDRESS, "TCP_TUNNEL/200", "one.test:443")
+            + squid_line(2001.0, other, "TCP_TUNNEL/200", "two.test:443")
+        )
+        asked, made = threading.Event(), threading.Event()
+        read: list[ProxyLog | None] = []
+
+        def read_once_asked(
+            stderr: int | None = None, mounted: str | None = None
+        ) -> ProxyLog | None:
+            # Not before both runs are asked for, the first would be read
+            # and the log let go of meanwhile
+            assert asked.wait(30)
+            read.append(proxy_log(stderr, mounted))
+            return read[-1]
+
+        monkeypatch.setattr(reach_module, "proxy_log", read_once_asked)
+        reaches = Reaches(dataclasses.replace(self.host, egress_log=str(log)))
+        let_go = reaches.maker.done
+
+        def done() -> None:
+            let_go()
+            made.set()
+
+        reaches.maker.done = done
+        captures = reaches.captures()
+        assert reaches.of(first, captures) is None
+        assert reaches.of(second, captures) is None
+        asked.set()
+        assert made.wait(30)
+        reached = [reaches.of(run, captures) for run in (first, second)]
+        assert [[place.name for place in one.places] for one in reached if one] == [
+            ["one.test"],
+            ["two.test"],
+        ]
+        assert len(read) == 1
+
+    def test_the_proxys_log_is_read_anew_for_a_run_over_since(self):
+        log = self.work / "access.log"
+        log.write_bytes(
+            squid_line(1001.0, self.ADDRESS, "TCP_TUNNEL/200", "a.test:443")
+        )
+        logged = Logged(dataclasses.replace(self.host, egress_log=str(log)))
+        read = logged.read_after(1060.0)
+        assert read is not None
+        assert logged.read_after(2060.0) is read
+        # One not known to be over may ask for more
+        again = logged.read_after(math.inf)
+        assert again is not read
+        logged.let_go()
+        assert logged.read_after(1060.0) is not again
+
+    def test_a_run_that_runs_is_not_read_yet(self):
+        # What it asks the proxy for is counted once, when it is over
+        self.host.state.traced_sessions.add(
+            TracedSession(
+                "claude-proj", str(self.project), 999.5, ip=self.ADDRESS
+            ).as_line()
+        )
+        running = a_run(
+            str(self.project), "claude-proj", 1000.0, None, Status.RUNNING, True
+        )
+        reaches = Reaches(self.host)
+        captures = reaches.captures()
+        assert captures.of(running)
+        assert reaches.of(running, captures) is NOT_RECORDED
