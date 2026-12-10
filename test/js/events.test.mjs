@@ -1,10 +1,11 @@
-// The events of a conversation (components/events.js): the joining of a
-// page to those shown, of a trace that a running session makes grow
-// between two pages.
+// The events of a conversation (components/events.js): what a query of
+// them asks the API, and the joining of a page to those shown, of a trace
+// that a running session makes grow between two pages.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventKeys, fromStart, withPage } from "/assets/js/components/events.js";
+import { query } from "/assets/js/api.js";
+import { askOf, eventKeys, fromStart, withPage } from "/assets/js/components/events.js";
 
 const event = (i) => ({
   i,
@@ -185,4 +186,58 @@ test("what a session names its tools cannot give two events one key", () => {
     { ...event(1), i: 2, what: "a", link: "b " },
   ];
   assert.equal(new Set(eventKeys(forged)).size, 2);
+});
+
+test("a minus on who or what is asked of the server, not made into a list of all the others", () => {
+  assert.deepEqual(askOf("-what:health -who:sandbox").ask, {
+    who: [],
+    not_who: ["sandbox"],
+    what: [],
+    not_what: ["health"],
+    q: [],
+  });
+  assert.equal(query(askOf("-what:health,net").ask), "?not_what=health&not_what=net");
+});
+
+test("what is asked for and what is left out are sent side by side", () => {
+  const { ask, free } = askOf("who:claude,agent what:bash -what:read is:call -is:wrong two words");
+  assert.deepEqual(ask, {
+    who: ["claude", "agent"],
+    not_who: [],
+    what: ["bash"],
+    not_what: ["read"],
+    q: ["two", "words"],
+    call: "1",
+    wrong: "0",
+  });
+  assert.deepEqual(free, ["two", "words"]);
+});
+
+test("a kind named with a comma is chosen whole in quotes, a parameter of its own", () => {
+  const { ask } = askOf('what:"exfil,data",bash -what:"a,b"');
+  assert.deepEqual(ask.what, ["exfil,data"]);
+  assert.deepEqual(ask.not_what, ["a,b"]);
+  assert.equal(query(ask), "?what=exfil%2Cdata&not_what=a%2Cb&q=%2Cbash");
+  // Without quotes a comma is between two names
+  assert.deepEqual(askOf("what:exfil,data").ask.what, ["exfil", "data"]);
+});
+
+test("a session's many kinds do not cut what a minus leaves out", () => {
+  // 71 kinds of tools: nothing of them is in what is asked, the one left out alone
+  const asked = query(askOf("-what:health").ask);
+  assert.equal(asked, "?not_what=health");
+  // And of a list typed past what the server takes, its first names
+  const many = Array.from({ length: 60 }, (_, at) => `tool${at}`).join(",");
+  assert.equal(askOf(`-what:${many}`).ask.not_what.length, 50);
+});
+
+test("is:call and is:wrong ask for them, a minus for those that are not, neither for all", () => {
+  assert.deepEqual(
+    [askOf("is:call").ask.call, askOf("-is:call").ask.call, askOf("").ask.call],
+    ["1", "0", undefined],
+  );
+  for (const word of ["wrong", "failed", "flagged"]) {
+    assert.equal(askOf(`is:${word}`).ask.wrong, "1");
+    assert.equal(askOf(`-is:${word}`).ask.wrong, "0");
+  }
 });

@@ -1,10 +1,11 @@
 // Search, one syntax everywhere: words that must all be found, a word
 // key:value that a page knows the key of (status:running, who:claude),
 // its value a list (what:bash,read), a minus first for its opposite
-// (-is:call), and "quoted words" kept together. The palette (Ctrl-K)
-// looks through every project, session and conversation of the machine
-// at once, from the index the API gives, held in memory: a key pressed
-// asks the server nothing.
+// (-is:call), and "quoted words" kept together, as is a value in quotes
+// with its commas (what:"a,b"). The palette (Ctrl-K) looks through every
+// project, session and conversation of the machine at once, from the
+// index the API gives, held in memory: a key pressed asks the server
+// nothing.
 
 import { h } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
@@ -45,7 +46,9 @@ export function parseQuery(text, known = []) {
     const value = (quoted ?? plain ?? "").toLowerCase();
     if (key && known.includes(key)) {
       const into = minus ? against : terms;
-      into[key] = [...(into[key] ?? []), ...value.split(",").filter(Boolean)];
+      // A list after a comma, but in quotes: one value, its commas with it
+      const values = quoted === undefined ? value.split(",") : [value];
+      into[key] = [...(into[key] ?? []), ...values.filter(Boolean)];
     } else if (quoted !== undefined || plain !== undefined) {
       // A key no page knows is a word of the text, as is a minus before
       // a word: only a key is turned round by it

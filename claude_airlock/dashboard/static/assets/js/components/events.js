@@ -77,33 +77,29 @@ function presetCount(preset, trace, live) {
 }
 
 /**
- * The names of a key with those against it taken out, of all there are
- * when none is asked for: none when nothing is left, which no event takes
- * @param {readonly string[] | undefined} asked
- * @param {readonly string[] | undefined} against
- * @param {Record<string, number>} all
- */
-function namesOf(asked, against, all) {
-  if (!against?.length) return (asked ?? []).slice(0, MOST_NAMES);
-  const left = (asked?.length ? asked : Object.keys(all)).filter((one) => !against.includes(one));
-  return left.length ? left.slice(0, MOST_NAMES) : null;
-}
-
-/**
- * What the API is asked for a query, none for one no event can match
+ * What the API is asked for a query (see EventQuery of queries.py): who:
+ * and what: as the lists they are, those with a minus as not_who and
+ * not_what for the events of none of them, is:call and is:wrong, and the
+ * words. The server leaves out what a minus names: the names of tools
+ * are the session's, as many as it likes, and a list of all the others
+ * made here would be cut short without a sign.
  * @param {string} text
- * @param {TraceRead} trace
- * @returns {{ ask: Query, free: string[] } | null}
+ * @returns {{ ask: Query, free: string[] }}
  */
-function askOf(text, trace) {
+export function askOf(text) {
   const { terms, against, free } = parseQuery(text, KEYS);
-  const who = namesOf(terms.who, against.who, trace.tally.who);
-  const what = namesOf(terms.what, against.what, trace.tally.kinds);
-  if (who === null || what === null) return null;
+  /** @param {readonly string[] | undefined} list */
+  const names = (list) => (list ?? []).slice(0, MOST_NAMES);
   const is = terms.is ?? [];
   const isNot = against.is ?? [];
   /** @type {Query} */
-  const ask = { who, what, q: free.slice(0, MOST_TEXTS) };
+  const ask = {
+    who: names(terms.who),
+    not_who: names(against.who),
+    what: names(terms.what),
+    not_what: names(against.what),
+    q: free.slice(0, MOST_TEXTS),
+  };
   if (is.includes("call")) ask.call = "1";
   else if (isNot.includes("call")) ask.call = "0";
   if (is.some(isWrong)) ask.wrong = "1";
@@ -375,8 +371,8 @@ export function eventKeys(events) {
  * the latest reading
  * @typedef {object} ShownState
  * @property {readonly string[]} words The words looked for, marked in each
- * @property {"reading" | "read" | "none" | "failed"} state none: a query
- *   no event can match, failed: the reading of it failed
+ * @property {"reading" | "read" | "failed"} state failed: the reading of
+ *   it failed
  * @property {unknown} problem
  * @property {boolean} stuck Whether the latest page added nothing: no
  *   more is asked for until the reader does
@@ -402,10 +398,8 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   const [requests] = useState(() => new Latest());
   const end = useRef(/** @type {HTMLDivElement | null} */ (null));
   const order = latest ? "desc" : "asc";
-  // The trace the next query is asked of, and the query the pages shown
-  // were asked with, which more of them are asked with too
-  const traced = useRef(trace);
-  traced.current = trace;
+  // The query the pages shown were asked with, which more of them are
+  // asked with too
   const asked = useRef(/** @type {Query} */ ({}));
   // What is shown now, for what is asked later than it was drawn
   const latestShown = useRef(shown);
@@ -445,12 +439,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     );
 
   useEffect(() => {
-    const query = askOf(filter.text, traced.current);
-    if (query === null) {
-      requests.stop();
-      setShown({ ...READING, state: "none" });
-      return;
-    }
+    const query = askOf(filter.text);
     asked.current = query.ask;
     setShown({ ...READING, words: query.free });
     show((signal) => fromStart(pageOf(signal), PAGE), NOTHING, query.free);
@@ -495,13 +484,11 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   const status =
     state === "reading"
       ? h(Loading, { label: "reading" })
-      : state === "none"
-        ? "0 events"
-        : state === "failed"
-          ? ""
-          : total
-            ? `${fmt.count(Math.min(events.length, total))}/${fmt.count(total)} events${total !== all ? `, of ${fmt.count(all)}` : ""}`
-            : `0/${fmt.count(all)} events`;
+      : state === "failed"
+        ? ""
+        : total
+          ? `${fmt.count(Math.min(events.length, total))}/${fmt.count(total)} events${total !== all ? `, of ${fmt.count(all)}` : ""}`
+          : `0/${fmt.count(all)} events`;
   /** @type {WholeReader} */
   const whole = {
     read: async (index, signal) => {
@@ -574,16 +561,6 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "aria-busy": state === "reading" ? "true" : undefined,
       },
       events.map((event, at) => h(EventRow, { key: keys[at], event, words: shown.words, whole })),
-      state === "none"
-        ? h(
-            "li",
-            { class: "evs__empty" },
-            h(Empty, {
-              text: "no event matches",
-              hint: "what is left out with a minus leaves nothing",
-            }),
-          )
-        : null,
       state === "read" && !total
         ? h(
             "li",

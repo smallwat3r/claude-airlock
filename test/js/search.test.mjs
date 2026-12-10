@@ -68,6 +68,14 @@ test("the values of a key are in small letters, the empty ones left out", () => 
   });
 });
 
+test("a value in quotes is one value, its commas and its spaces with it", () => {
+  assert.deepEqual(parseQuery('what:"exfil,data" -what:"a b",c what:x,y', ["what"]), {
+    terms: { what: ["exfil,data", "x", "y"] },
+    against: { what: ["a b"] },
+    free: [",c"],
+  });
+});
+
 test("a status goes by its other words, and any other word is itself", () => {
   assert.equal(statusWord("cut"), "cut-short");
   assert.equal(statusWord("short"), "cut-short");
