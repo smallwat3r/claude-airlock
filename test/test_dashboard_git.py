@@ -280,6 +280,7 @@ def connected(pid: int, name: str, when: float = 2.0, **fields: object) -> Event
     """A connection held by a process, as the record of the network gives it."""
     values = {
         "protocol": "tcp/ssh",
+        "transport": "tcp",
         "name": name,
         "address": "10.0.0.7",
         "port": 22,
@@ -337,6 +338,23 @@ class CommandsTest:
         assert [p.name for p in clone.reached] == ["github.com"]
         assert [p.name for p in helper.reached] == ["github.com"]
         assert gh.reached == ()
+
+    def test_what_stands_out_of_a_connection_is_no_connection_more(self):
+        # An event of its own in a trace, as a request of plain HTTP and
+        # what was sent over a connection are: a command connected once
+        stood_out = connected(11, "github.com", flagged="its hello asks for x.test")
+        del stood_out.fields["transport"]
+        sent = connected(11, "github.com", upload=True, bytes_out=9000)
+        del sent.fields["transport"]
+        events = [
+            ran(11, 1, "curl", "https://github.com"),
+            connected(11, "github.com", bytes_out=600),
+            stood_out,
+            sent,
+        ]
+        (curl,) = made_commands(events).kept
+        (place,) = curl.reached
+        assert (place.count, place.flagged, place.bytes_out) == (1, 1, 600)
 
     def test_what_is_asked_for_is_chosen_searched_and_put_in_order(self):
         events = [

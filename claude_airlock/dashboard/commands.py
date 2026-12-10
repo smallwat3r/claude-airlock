@@ -10,7 +10,10 @@ fork, a subshell): it is not listed, and what it does is put with the one
 it was made by. A connection is put with the command of the process that
 held it, as the record names that, and with the git or gh command that
 process comes from where one does: what a git push opens, the ssh it
-starts or the helper of HTTPS opens."""
+starts or the helper of HTTPS opens. Which events are of a connection is
+the trace's to say (see told_of of reached.py). In a filtered session a
+command connects to the egress proxy, and is said to: the proxy's log
+does not tell which process asked it for what."""
 
 from __future__ import annotations
 
@@ -19,7 +22,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..events import Event, Kind, Who
-from .destinations import Destination, destination_key, is_connection
+from ..report.records.reached import Place
+from .destinations import Destination, add_told
 from .git_ops import Flagged, GitOp, git_op, program_name
 
 # The most commands of a trace kept, the first ones: a build starts tens
@@ -149,7 +153,7 @@ class _Made:
 
     command: Command
     parent: int | None
-    reached: dict[tuple, Destination] = field(default_factory=dict)
+    reached: dict[Place, Destination] = field(default_factory=dict)
 
 
 @dataclass
@@ -187,9 +191,8 @@ class _Making:
         at = self.of_pid.get(_int(process.get("pid")))
         if at is None:
             return
-        key = destination_key(event)
         for one in self._with(at):
-            one.reached.setdefault(key, Destination(*key)).add(event)
+            add_told(one.reached, event)
 
     def _with(self, at: int) -> Iterator[_Made]:
         """The command at a place, and the nearest git or gh command among
@@ -230,7 +233,7 @@ def made_commands(events: Sequence[Event]) -> Commands:
             continue
         if event.kind is Kind.EXEC:
             making.started(place, event)
-        elif is_connection(event):
+        elif event.kind is Kind.NET:
             making.connected(event)
     return making.commands()
 

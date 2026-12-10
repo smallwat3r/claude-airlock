@@ -31,15 +31,12 @@ from pathlib import Path
 
 from ..events import Event, Kind, Who, Wrong
 from ..report.layout import event_json
-from ..report.records.net_events import (
-    made_connection,
-    proxied_containers,
-    to_the_proxy,
-)
+from ..report.records.net_events import proxied_containers
+from ..report.records.reached import Place
 from ..report.session_trace import SessionTrace
 from ..report.transcripts.summary import Figures, Flagged
 from .commands import Commands, made_commands
-from .destinations import Destination, destination_key, is_connection
+from .destinations import Destination, add_told
 
 # The most bytes of the events of one trace kept whole, as JSON: past it,
 # those after are kept without their one page, see TraceView.full
@@ -197,15 +194,16 @@ def _counted(counts: Counter[str]) -> dict:
 @dataclass
 class Tally:
     """What the events of a trace come to, made as they are gone through
-    once, see add. proxied: the containers that went out through the
-    egress proxy, see proxied_containers, whose connections to it are
-    counted by what they asked it for, as --trace counts them."""
+    once, see add. Its connections are those the trace takes for one,
+    each where it went, see add_told. proxied: the containers that went
+    out through the egress proxy, see proxied_containers, whose
+    connections to it are counted by what they asked it for."""
 
     proxied: AbstractSet[object] = frozenset()
     kinds: Counter[str] = field(default_factory=Counter)
     who: Counter[str] = field(default_factory=Counter)
     wrong: int = 0
-    destinations: dict[tuple, Destination] = field(default_factory=dict)
+    destinations: dict[Place, Destination] = field(default_factory=dict)
     lookups: int = 0
     lookups_failed: int = 0
     names: set[str] = field(default_factory=set)
@@ -233,9 +231,9 @@ class Tally:
         name a tool after its kinds and pass for one here."""
         values = event.fields
         kind = event.kind
-        if is_connection(event):
-            self._add_connection(event)
-        elif kind is Kind.DNS:
+        if add_told(self.destinations, event, self.proxied):
+            return
+        if kind is Kind.DNS:
             self.lookups += 1
             self.lookups_failed += bool(values.get("error"))
             if isinstance(values.get("name"), str):
@@ -256,15 +254,6 @@ class Tally:
         elif event.what in ("ssh-agent", "docker"):
             self.doors[event.what] += 1
             self.doors_denied += bool(values.get("denied"))
-
-    def _add_connection(self, event: Event) -> None:
-        if made_connection(event) and to_the_proxy(event, self.proxied):
-            return
-        key = destination_key(event)
-        found = self.destinations.get(key)
-        if found is None:
-            found = self.destinations[key] = Destination(*key)
-        found.add(event)
 
     def _add_health(self, event: Event) -> None:
         point = health_point(event)

@@ -36,17 +36,13 @@ from ..recording.records import (
     read_traced_sessions,
     recorded_sessions,
 )
-from ..report.records.net_events import (
-    made_connection,
-    proxied_containers,
-    to_the_proxy,
-)
-from ..report.records.reached import network_events
+from ..report.records.net_events import proxied_containers
+from ..report.records.reached import Place, network_events
 from ..report.records.recorded import Recorded
 from ..settings import Host
 from .catalogue import Project, Run
 from .conversations import stamp
-from .destinations import Destination, destination_key, is_connection
+from .destinations import Destination, add_told
 from .kept import Kept, Maker
 from .traces import MOST_LISTED
 
@@ -56,16 +52,14 @@ MOST_PLACES = MOST_LISTED
 # the network sums up no more than as many
 MOST_RUNS_READ = 2000
 
-type Place = tuple[str, str, str, object]
 
-
-def place_of(key: Place) -> Place:
-    """Where a connection went, as the page of the network tells places
+def listed_as(place: Destination) -> Place:
+    """Where connections went, as the page of the network tells places
     apart: by the protocol, the name of the host in small letters, the
     address of one that has no name alone (a host is at many) and the
     port."""
-    protocol, name, address, port = key
-    return (protocol, name.lower(), "" if name else address, port)
+    name = place.name.lower()
+    return Place(place.protocol, name, "" if name else place.address, place.port)
 
 
 @dataclass(frozen=True)
@@ -146,17 +140,13 @@ def read_reach(
         # is then asked of docker, which the dashboard is not given
         return Reach(recorded=bool(lines))
     proxied = proxied_containers(events)
-    places: dict[Place, Destination] = {}
+    told: dict[Place, Destination] = {}
     for event in events:
-        if not is_connection(event):
-            continue
-        if made_connection(event) and to_the_proxy(event, proxied):
-            continue
-        key = place_of(destination_key(event))
-        found = places.get(key)
-        if found is None:
-            found = places[key] = Destination(*key)
-        found.add(event)
+        add_told(told, event, proxied)
+    places: dict[Place, Destination] = {}
+    for one in told.values():
+        key = listed_as(one)
+        places.setdefault(key, Destination(*key)).merge(one)
     ranked = sorted(places.values(), key=Destination.rank, reverse=True)
     left_out = max(0, len(ranked) - MOST_PLACES)
     return Reach(tuple(ranked[:MOST_PLACES]), left_out, bool(lines), _kept(recorded))
@@ -345,7 +335,7 @@ def summed(reached: Iterable[tuple[Run, Reach]]) -> list[Reached]:
     places: dict[Place, Reached] = {}
     for run, reach in reached:
         for one in reach.places:
-            key = (one.protocol, one.name, one.address, one.port)
+            key = Place(one.protocol, one.name, one.address, one.port)
             found = places.get(key)
             if found is None:
                 found = places[key] = Reached(Destination(*key))

@@ -13,7 +13,14 @@ from pathlib import Path
 
 import pytest
 from harness import LauncherTest
-from packets import answer, dns_response, pcap_file, tcp
+from packets import (
+    answer,
+    client_hello,
+    dns_response,
+    pcap_file,
+    read_parts,
+    tcp,
+)
 
 from claude_airlock.dashboard import reach as reach_module
 from claude_airlock.dashboard.catalogue import Project, Run, Status
@@ -29,7 +36,7 @@ from claude_airlock.dashboard.traces import (
     Tally,
     figures_said,
 )
-from claude_airlock.events import Event, Kind, Who
+from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.net.egress_log import (
     ProxyLog,
@@ -39,10 +46,12 @@ from claude_airlock.recording.net.egress_log import (
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.started import Start
 from claude_airlock.report.records.net_events import (
+    capture_events,
     name_container,
     proxied_containers,
     proxy_event,
 )
+from claude_airlock.report.stats import Network
 from claude_airlock.report.transcripts.summary import Written, session_figures
 from claude_airlock.sandbox.net.networks import EGRESS_PROXY
 from claude_airlock.sandbox.runtime import Runtime
@@ -50,12 +59,27 @@ from claude_airlock.settings import EGRESS_PORT, Host, Settings
 
 
 def connection(name: str, port: int, **fields: object) -> Event:
-    """A connection as the record of the network gives it."""
+    """A connection the session made, as the record of the network gives
+    it."""
     values = {
         "protocol": "tcp/https",
+        "transport": "tcp",
         "name": name,
         "address": "10.0.0.7",
         "port": port,
+    }
+    return Event(1.0, Who.SANDBOX, Kind.NET, [name], values | fields)
+
+
+def taken(name: str, port: int, **fields: object) -> Event:
+    """A connection made to the session, as the record gives it."""
+    values = {
+        "protocol": "tcp",
+        "name": name,
+        "address": "10.0.0.8",
+        "port": port,
+        "inbound": True,
+        "peer_port": 50000,
     }
     return Event(1.0, Who.SANDBOX, Kind.NET, [name], values | fields)
 
@@ -99,7 +123,6 @@ class TallyTest:
             return connection(
                 "egress-proxy",
                 EGRESS_PORT,
-                transport="tcp",
                 container=container,
                 outcome=Went.CLOSED,
                 bytes_out=700,
@@ -136,9 +159,91 @@ class TallyTest:
 
     def test_a_connection_refused_by_the_session_is_not_its_failure(self):
         tally = Tally()
-        tally.add(connection("peer", 8080, outcome=Went.REFUSED, inbound=True))
+        tally.add(taken("peer", 8080, outcome=Went.REFUSED))
         (listed,) = tally.said()["network"]["listed"]
         assert (listed["refused"], listed["inbound"]) == (0, 1)
+
+    def test_what_a_trace_tells_of_a_connection_besides_is_no_connection(self):
+        # A connection of plain HTTP that sends a request, and one whose
+        # hello asks for another name than it was reached by: the request
+        # and what stands out are events of their own, as are the lookups.
+        # Two connections to two places, as --trace stats counts them,
+        # and what stood out said of the place it stood out at.
+        plain, tls = "198.51.100.7", "198.51.100.8"
+        request = b"GET /install.sh HTTP/1.1\r\nHost: plain.test\r\n\r\n"
+        hello = client_hello("other.test")
+        capture = read_parts(
+            [
+                (1.1, dns_response("plain.test", plain), False),
+                (1.2, tcp(plain, 80), True),
+                (1.3, answer(plain, 80), False),
+                (1.4, tcp(plain, 80, 0x18, request, 1, 1), True),
+                (1.5, tcp(plain, 80, 0x11, b"", 1 + len(request), 1), True),
+                (2.1, dns_response("looked-up.test", tls), False),
+                (2.2, tcp(tls, 443), True),
+                (2.3, answer(tls, 443), False),
+                (2.4, tcp(tls, 443, 0x18, hello, 1, 1), True),
+                (2.5, tcp(tls, 443, 0x11, b"", 1 + len(hello), 1), True),
+            ]
+        )
+        events = capture_events(capture, True)
+        assert sum(event.kind is Kind.NET for event in events) == 4
+        stats = Network()
+        tally = Tally()
+        for event in events:
+            stats.add(event)
+            tally.add(event)
+        network = tally.said()["network"]
+        assert (network["connections"], network["destinations"]) == (2, 2)
+        assert stats.destinations.totals["connections"] == 2
+        assert (len(stats.destinations), stats.stand_out) == (2, 1)
+        listed = {one["name"]: one for one in network["listed"]}
+        assert set(listed) == {"plain.test", "looked-up.test"}
+        counted = {name: (one["count"], one["flagged"]) for name, one in listed.items()}
+        assert counted == {"plain.test": (1, 0), "looked-up.test": (1, 1)}
+
+    def test_what_stands_out_of_a_connection_to_the_proxy_is_said_there(self):
+        # Of a proxied container the connection is not counted, its
+        # requests are: what stood out of it is still found at the proxy
+        asked = proxy_event(
+            ProxyRequest(10.0, 0.5, "172.20.0.5", False, "CONNECT", "a.test:443", 9)
+        )
+        over = connection("egress-proxy", EGRESS_PORT, outcome=Went.CLOSED)
+        stood_out = Event(
+            1.5,
+            Who.SANDBOX,
+            Kind.NET,
+            ["FLAGGED"],
+            {
+                "protocol": "tcp/https",
+                "name": "egress-proxy",
+                "address": "10.0.0.7",
+                "port": EGRESS_PORT,
+                "source_port": 40000,
+                "flagged": "it asked the proxy for what cannot be read",
+            },
+            wrong=Wrong.THROUGHOUT,
+        )
+        events = [asked, over, stood_out]
+        name_container(events, "claude-proj", False)
+        tally = Tally(proxied_containers(events))
+        for event in events:
+            tally.add(event)
+        network = tally.said()["network"]
+        assert network["connections"] == 1
+        places = {one["name"]: one for one in network["listed"]}
+        proxy = places["egress-proxy"]
+        assert (proxy["count"], proxy["flagged"], proxy["last"]) == (0, 1, 1.5)
+        assert places["a.test"]["count"] == 1
+
+    def test_a_tool_named_as_a_connection_is_none(self):
+        # What the session writes: only what the launcher recorded of the
+        # sandbox tells of a place
+        tally = Tally()
+        forged = connection("forged.test", 443)
+        tally.add(dataclasses.replace(forged, who=Who.CLAUDE))
+        tally.add(dataclasses.replace(forged, call=True))
+        assert tally.said()["network"]["listed"] == []
 
 
 class CountedTest:

@@ -1,53 +1,27 @@
-"""Where a session connected, as the dashboard puts it together: what is
-a connection among the events of a trace, where each went, and what was
-done at each place in all (see Destination), for the network of a trace
-and for the commands that made the connections (see commands.py)."""
+"""Where a session connected, as the dashboard puts it together: what was
+done at each place in all (see Destination), for the network of a trace,
+for the commands that made the connections (see commands.py) and for the
+page of the network (see reach.py). Which events of a trace are of a
+connection, and where each went, is the trace's to say, see told_of of
+reached.py."""
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
-from ..events import Event, Kind, Who
+from ..events import Event
 from ..recording.net.connection import Went
-from ..report.records.net_events import asked_for, proxy_request
-
-# What an event of the network that is no connection holds: one of what
-# was sent to the model, or of an upload
-_UPLOAD_KEYS = ("upload", "answer")
-
-
-def is_connection(event: Event) -> bool:
-    """Whether an event the launcher recorded is of a connection, made by
-    the session or to it, or of a request through the egress proxy: not
-    of an upload, nor of what was sent to the model."""
-    return (
-        event.who is Who.SANDBOX
-        and event.kind is Kind.NET
-        and not any(key in event.fields for key in _UPLOAD_KEYS)
-    )
-
-
-def destination_key(event: Event) -> tuple[str, str, str, object]:
-    """Where a connection went: by what, the name of the host, its
-    address and the port. Of a request to the egress proxy, the host it
-    asked for, the proxy's log has no address of it."""
-    values = event.fields
-    protocol = str(values.get("protocol") or values.get("transport") or "?")
-    if proxy_request(event):
-        return protocol, asked_for(values), "", values.get("port")
-    return (
-        protocol,
-        str(values.get("name") or ""),
-        str(values.get("address") or ""),
-        values.get("port"),
-    )
+from ..report.records.net_events import proxy_request
+from ..report.records.reached import Place, Tells, place_of, told_of
 
 
 @dataclass(slots=True)
 class Destination:
     """Where a session connected, what it did there in all: of what it
     opened, how many were refused and how many never answered, which
-    --trace says in red, as it does those the egress proxy denied."""
+    --trace says in red, as it does those the egress proxy denied, and
+    how many times something stood out of one."""
 
     protocol: str
     name: str
@@ -77,11 +51,19 @@ class Destination:
             outcome = values.get("outcome")
             self.refused += outcome == Went.REFUSED
             self.unanswered += outcome == Went.NO_ANSWER
-        self.flagged += bool(values.get("flagged"))
         self.inbound += bool(values.get("inbound"))
         self.new = self.new or bool(values.get("new"))
-        self.first = min(self.first or event.when, event.when)
-        self.last = max(self.last, event.when)
+        self._seen(event.when)
+
+    def notice(self, event: Event) -> None:
+        """Add what stands out of a connection made here: its connection
+        is counted by the event of its own."""
+        self.flagged += 1
+        self._seen(event.when)
+
+    def _seen(self, when: float) -> None:
+        self.first = min(self.first or when, when)
+        self.last = max(self.last, when)
 
     def merge(self, other: Destination) -> None:
         """Add what was done at the same place another time."""
@@ -125,6 +107,30 @@ class Destination:
             "first": self.first,
             "last": self.last,
         }
+
+
+def add_told(
+    places: dict[Place, Destination],
+    event: Event,
+    proxied: AbstractSet[object] = frozenset(),
+) -> bool:
+    """Add what an event tells of the place it names to what was done
+    there, see told_of: a connection, or what stands out of one, which
+    is no connection more. Whether it told of a place. proxied: the
+    containers whose connections to the egress proxy are counted by what
+    they asked it for, see proxied_containers."""
+    told = told_of(event, proxied)
+    if told is None:
+        return False
+    place = place_of(event)
+    found = places.get(place)
+    if found is None:
+        found = places[place] = Destination(*place)
+    if told is Tells.CONNECTION:
+        found.add(event)
+    else:
+        found.notice(event)
+    return True
 
 
 def _count(value: object) -> int:
