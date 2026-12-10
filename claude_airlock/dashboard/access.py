@@ -5,12 +5,20 @@ A request is answered only with the dashboard's token, in a cookie or as
 a bearer token, and only under a name of the loopback: the address alone
 keeps the network out, not a session on Docker Desktop, whose
 host.docker.internal is the host's loopback, nor a page of another site,
-which the browser lets send requests to it. The token is made once, kept
-in a file of the user's alone in the launcher's state directory, which
-the dashboard's container reads (see sidecar.py). The user is given it
-in the address claude-airlock --dashboard prints, and it is set as a
-cookie the browser sends to this host alone, never to another site's
-page (SameSite=Strict) and never to a script (HttpOnly).
+which the browser lets send requests to it. The token is made once, or
+anew when asked (--dashboard --new-key), and kept in a file of the
+user's alone in the launcher's state directory, which the dashboard's
+container reads (see sidecar.py). It is set as a cookie the browser
+sends to this host alone, never to another site's page (SameSite=Strict)
+and never to a script (HttpOnly).
+
+The token is never in an address: the arguments of a browser are read
+by every user of the machine, and an address stays in its history. The
+address claude-airlock --dashboard prints holds a code of one use
+instead, good for CODE_SECONDS. The launcher writes it down in a
+directory of the user's alone (see made_code), and the dashboard, which
+reads that directory and cannot write it, takes it once for the cookie
+and remembers that it did (see Codes).
 
 The name a request is made to is checked too: a site whose name the
 attacker has resolve to 127.0.0.1 (DNS rebinding) is then the
@@ -20,10 +28,15 @@ answers."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import hmac
 import ipaddress
+import math
+import os
 import re
 import secrets
+import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -38,8 +51,14 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 # after it: a cookie is the host's, whatever its port, and two dashboards
 # would share one name
 COOKIE_PREFIX = "airlock_dashboard_"
-# What a request may give the token as, in the address of the first page
-TOKEN_PARAMETER = "token"  # noqa: S105, the name of a parameter, not a token
+# What a request gives a code of one use as, in the address of the first
+# page, what one is written as, as a token is, and the seconds one lasts
+CODE_PARAMETER = "code"
+CODE = TOKEN
+CODE_SECONDS = 60.0
+# No more of the file of a code is read than this, the time it lasts
+# until, see made_code
+MOST_CODE_FILE = 64
 # The names of the loopback a request may be made to, with any port: one
 # forwarded over SSH (ssh -L) reaches the dashboard from a port of the
 # user's choice
@@ -120,22 +139,109 @@ def read_token(path: str) -> str:
     return token
 
 
-def made_token(path: str) -> str:
+def made_token(path: str, *, anew: bool = False) -> str:
     """The token kept in a file, made there first when it is not, and
-    anew when what is there does not read as one: a file the power left
-    empty, or one emptied by hand, would otherwise keep every dashboard
-    from starting until the user removed it. In a file of the user's
-    alone, written whole and on the disk before it has its name, by one
-    launcher at a time: two that make it at once keep the one that came
-    first. Raises OSError when it cannot be written."""
-    with contextlib.suppress(OSError, ValueError):
-        return read_token(path)
-    with locked(path + LOCKED):
+    anew when what is there does not read as one, or when told: a file
+    the power left empty, or one emptied by hand, would otherwise keep
+    every dashboard from starting until the user removed it. In a file
+    of the user's alone, written whole and on the disk before it has its
+    name, by one launcher at a time: two that make it at once keep the
+    one that came first. Raises OSError when it cannot be written."""
+    if not anew:
         with contextlib.suppress(OSError, ValueError):
             return read_token(path)
+    with locked(path + LOCKED):
+        if not anew:
+            with contextlib.suppress(OSError, ValueError):
+                return read_token(path)
         token = secrets.token_urlsafe(TOKEN_BYTES)
         write_whole(path, token + "\n", durable=True)
         return token
+
+
+def token_mark(token: str) -> str:
+    """What tells one token from another and gives neither back: a hash
+    of it, for what the dashboard's container is started from to say
+    which token it read as it started (see Started of sidecar.py). The
+    token itself is in no label, argument or variable of the container,
+    where docker inspect would show it."""
+    return hashlib.sha256(
+        b"claude-airlock dashboard token\0" + token.encode()
+    ).hexdigest()
+
+
+def _code_file(directory: str, code: str) -> str:
+    """Where a code is written down: under a hash of it, so that the one
+    a request gives is looked for by name, and compared with no other."""
+    return os.path.join(directory, hashlib.sha256(code.encode()).hexdigest())
+
+
+def _code_until(path: str) -> float | None:
+    """Until when the code of a file lasts, none for a file that is not
+    there or does not say."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as file:
+            until = float(file.read(MOST_CODE_FILE))
+    except (OSError, ValueError):
+        return None
+    return until if math.isfinite(until) else None
+
+
+def made_code(directory: str) -> str:
+    """A new code of one use, written down in a directory of the user's
+    alone for the dashboard to take (see Codes): a file named by its
+    hash, which says until when it lasts, CODE_SECONDS from now. Those
+    whose time is over are removed, the dashboard cannot. Raises OSError
+    when it cannot be written."""
+    now = time.time()
+    for entry in os.scandir(directory):
+        until = _code_until(entry.path)
+        if until is None or until <= now:
+            with contextlib.suppress(OSError):
+                os.unlink(entry.path)
+    code = secrets.token_urlsafe(TOKEN_BYTES)
+    write_whole(_code_file(directory, code), f"{now + CODE_SECONDS}\n")
+    return code
+
+
+def entry_url(address: str, port: int, code: str) -> str:
+    """The address the user opens first, which has the dashboard give the
+    browser the token for a code of one use."""
+    shown = f"[{address}]" if ":" in address else address
+    return f"http://{shown}:{port}/?{CODE_PARAMETER}={code}"
+
+
+class Codes:
+    """The codes of one use as the dashboard takes them: those the
+    launcher wrote down in a directory (see made_code), each once and
+    within its time. The dashboard reads the directory and cannot write
+    it, so it remembers those it took, for as long as each lasts. Not
+    past its own end: a dashboard started again takes a code once more,
+    within the same minute. None is taken without a directory."""
+
+    def __init__(self, directory: str | None = None) -> None:
+        self._directory = directory
+        # Until when each code taken lasts, by its file
+        self._taken: dict[str, float] = {}
+        # The requests are answered on several threads
+        self._lock = threading.Lock()
+
+    def take(self, given: str) -> bool:
+        """Whether a code is one of the launcher's, in its time and not
+        taken before. It is taken from then on."""
+        if self._directory is None or not CODE.fullmatch(given):
+            return False
+        path = _code_file(self._directory, given)
+        now = time.time()
+        with self._lock:
+            self._taken = {
+                name: until for name, until in self._taken.items() if until > now
+            }
+            until = _code_until(path)
+            if until is None or until <= now or path in self._taken:
+                return False
+            self._taken[path] = until
+            return True
 
 
 @dataclass(frozen=True)
@@ -149,12 +255,6 @@ class Access:
     @property
     def cookie_name(self) -> str:
         return f"{COOKIE_PREFIX}{self.port}"
-
-    def entry_url(self, address: str) -> str:
-        """The address the user opens first, which gives the browser the
-        token."""
-        shown = f"[{address}]" if ":" in address else address
-        return f"http://{shown}:{self.port}/?{TOKEN_PARAMETER}={self.token}"
 
     def matches(self, given: str | None) -> bool:
         """Whether a token is the dashboard's, compared in a time that does

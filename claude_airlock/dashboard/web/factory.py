@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp
 
-from ..access import Access
+from ..access import Access, Codes
 from ..api import Wired
 from ..live import MOST_SUBSCRIBERS
 from . import problems
@@ -31,7 +31,7 @@ MOST_CONNECTIONS = 64
 type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[dict[str, Served]]]
 
 
-def _lifespan(wired: Wired, access: Access, static: Path) -> Lifespan:
+def _lifespan(wired: Wired, access: Access, codes: Codes, static: Path) -> Lifespan:
     """What the app holds from as it starts to as it stops, see Served."""
 
     @asynccontextmanager
@@ -41,6 +41,7 @@ def _lifespan(wired: Wired, access: Access, static: Path) -> Lifespan:
             hub=wired.hub,
             feed=wired.feed,
             access=access,
+            codes=codes,
             static=static,
             # The threads the streams wait on, one for each page there
             # can be: made in the loop that runs them
@@ -55,16 +56,22 @@ def _lifespan(wired: Wired, access: Access, static: Path) -> Lifespan:
     return lifespan
 
 
-def create_app(wired: Wired, access: Access, static: Path = STATIC_DIR) -> ASGIApp:
+def create_app(
+    wired: Wired,
+    access: Access,
+    static: Path = STATIC_DIR,
+    codes: Codes | None = None,
+) -> ASGIApp:
     """The dashboard of a wired state directory behind its guard, see the
     package: the routes of the page and of the API, then the static
-    files. The guard wraps the app, see guard.py."""
+    files. The guard wraps the app, see guard.py. Without codes it has
+    no way in but the token itself, as a bearer token or in a cookie."""
     app = FastAPI(
         title="claude-airlock dashboard",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=_lifespan(wired, access, static),
+        lifespan=_lifespan(wired, access, codes or Codes(), static),
         default_response_class=Json,
     )
     problems.install(app)

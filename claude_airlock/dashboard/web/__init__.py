@@ -2,9 +2,10 @@
 FastAPI on uvicorn, in the dashboard's image alone. The launcher, which
 starts the container (see sidecar.py), imports none of it.
 
-  GET /                 the page, and with ?token= the way in: the token
-                        is set as a cookie, and the address the browser
-                        is sent on to holds it no more
+  GET /                 the page, and with ?code= the way in: for a code
+                        of one use the launcher made, the token is set
+                        as a cookie, and the address the browser is sent
+                        on to holds the code no more
   GET /assets/...       the scripts, styles and icons of the page
   GET /api/v1/...       the JSON API of api.py, with the token alone
   GET /api/v1/stream    what the running sessions do, as server-sent
@@ -13,7 +14,8 @@ starts the container (see sidecar.py), imports none of it.
 Of a request, before anything else (see Guard): the name it was made to
 (see Access.allowed_host), then its method, GET alone, every route reads.
 Every answer has the headers of SECURITY_HEADERS, one that says what
-failed among them. The static files hold nothing of a session and are
+failed among them, and none to a request with a query is kept by the
+browser. The static files hold nothing of a session and are
 given to any request made to the loopback, for a page to say how to get
 in.
 

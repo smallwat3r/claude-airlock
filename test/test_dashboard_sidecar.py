@@ -20,7 +20,13 @@ from harness import LauncherTest, networks_env
 
 from claude_airlock import docker
 from claude_airlock.dashboard import sidecar
-from claude_airlock.dashboard.access import TOKEN, read_token
+from claude_airlock.dashboard.access import (
+    CODE,
+    TOKEN,
+    Codes,
+    read_token,
+    token_mark,
+)
 from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft
@@ -121,6 +127,25 @@ class DashboardTest(LauncherTest):
 
     def builds(self) -> list[list[str]]:
         return [call for call in self.calls() if call[0] == "build"]
+
+    def token(self) -> str:
+        return read_token(str(self.place(sidecar.TOKEN_FILE)))
+
+    def runs_as_started(self, monkeypatch: pytest.MonkeyPatch, port: int) -> None:
+        """The dashboard runs, as it would be started now, published on a
+        port."""
+        config = sidecar.Started.now(self.host, IMAGE).config
+        labels = {SIDECAR_CONFIG_LABEL: config, sidecar.PORT_LABEL: str(port)}
+        monkeypatch.setenv("FAKE_RUNNING", DASHBOARD)
+        monkeypatch.setenv("FAKE_LABELS", json.dumps({DASHBOARD: labels}))
+
+    def way_in(self, said: str, port: str) -> str:
+        """The code of the one address something said, of the port."""
+        head = f"http://127.0.0.1:{port}/?code="
+        assert said.count(head) == 1, said
+        code = said.split(head)[1][:43]
+        assert CODE.fullmatch(code)
+        return code
 
     def have(self, image: sidecar.DashboardImage, *, foreground: bool) -> bool:
         with open(self.work / "build.log", "a") as out:
@@ -386,13 +411,39 @@ class StartTest(DashboardTest):
     def test_not_started_again_when_it_runs_as_it_would_be(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        config = sidecar.Started.now(self.host, IMAGE).config
-        labels = {SIDECAR_CONFIG_LABEL: config, sidecar.PORT_LABEL: "29483"}
-        monkeypatch.setenv("FAKE_RUNNING", DASHBOARD)
-        monkeypatch.setenv("FAKE_LABELS", json.dumps({DASHBOARD: labels}))
+        self.runs_as_started(monkeypatch, 29483)
         self.wanted()
         assert sidecar._brought_up(self.host, IMAGE) == 29483
         assert [c for c in self.calls() if c[0] in ("run", "rm")] == []
+
+    def test_started_again_when_it_read_another_key_than_the_one_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # It would refuse the key every address then leads to: one whose
+        # file was removed, or emptied, is made anew by the next start
+        self.runs_as_started(monkeypatch, 29483)
+        before = self.token()
+        self.place(sidecar.TOKEN_FILE).unlink()
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        assert self.token() != before
+        calls = self.calls()
+        assert calls.index(["rm", "--force", DASHBOARD]) < calls.index(
+            self.run_of(DASHBOARD)
+        )
+
+    def test_the_key_is_in_nothing_docker_is_given(self):
+        # Not in a label, an argument or a variable, which docker inspect
+        # shows, to a session with the Docker socket too
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE)
+        token = self.token()
+        given = [arg for call in self.calls() for arg in call]
+        assert not [arg for arg in given if token in arg]
+        assert not [arg for arg in given if token_mark(token) in arg]
+        started = sidecar.Started.now(self.host, IMAGE)
+        assert token not in repr(started)
+        assert f"--label={SIDECAR_CONFIG_LABEL}={started.config}" in given
 
     def test_started_again_from_another_checkout(self, monkeypatch: pytest.MonkeyPatch):
         labels = {SIDECAR_CONFIG_LABEL: "0" * 16, sidecar.PORT_LABEL: "29483"}
@@ -704,10 +755,16 @@ class CommandTest(DashboardTest):
     ):
         self.images_env(monkeypatch, IMAGE.tag)
         assert sidecar.dashboard(self.host, []) == 0
-        token = read_token(str(self.place(sidecar.TOKEN_FILE)))
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
-        said = capfd.readouterr().err
-        assert f"http://127.0.0.1:{port}/?token={token}" in said
+        out, said = capfd.readouterr()
+        # A code of one use, as the dashboard takes it, never the key:
+        # the arguments of a browser are every user's to read
+        codes = Codes(str(self.place(sidecar.CODES)))
+        code = self.way_in(said, port)
+        assert codes.take(code)
+        assert not codes.take(code)
+        assert self.token() not in out + said
+        assert stat.S_IMODE(self.place(sidecar.CODES).stat().st_mode) == 0o700
         calls = self.calls()
         removals = [n for n, call in enumerate(calls) if is_removal(call)]
         assert [calls[n] for n in removals[-4:]] == REMOVED
@@ -736,7 +793,7 @@ class CommandTest(DashboardTest):
         assert TOKEN.fullmatch(read_token(str(token)))
         assert len(self.runs_of(DASHBOARD)) == 1
 
-    def test_a_key_that_cannot_be_kept_is_fatal_by_its_file_and_lets_go(
+    def test_a_key_that_cannot_be_kept_is_fatal_by_its_file(
         self, monkeypatch: pytest.MonkeyPatch
     ):
         self.images_env(monkeypatch, IMAGE.tag)
@@ -744,8 +801,10 @@ class CommandTest(DashboardTest):
         token.mkdir()
         with pytest.raises(Fatal, match=f"key cannot be kept in {token}: "):
             sidecar.dashboard(self.host, [])
-        assert self.runs_of(DASHBOARD) == []
-        assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
+        # Before anything of it is started
+        assert [call for call in self.calls() if call[0] in ("run", "network")] == [
+            THERE
+        ]
 
     @pytest.mark.parametrize("number", END_SIGNALS, ids=lambda number: number.name)
     def test_a_kill_or_a_terminal_gone_lets_go_as_ctrl_c_does(
@@ -817,11 +876,13 @@ class CommandTest(DashboardTest):
         monkeypatch.setattr(sidecar, "threading", SimpleNamespace(Event=never))
         self.wanted()
         assert sidecar.dashboard(self.host, ["--url"]) == 0
-        token = read_token(str(self.place(sidecar.TOKEN_FILE)))
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
         out, err = capfd.readouterr()
-        assert out == f"http://127.0.0.1:{port}/?token={token}\n"
-        assert "keep it to yourself" in err
+        code = self.way_in(out, port)
+        assert out == f"http://127.0.0.1:{port}/?code={code}\n"
+        assert Codes(str(self.place(sidecar.CODES))).take(code)
+        assert self.token() not in out + err
+        assert "lets one browser in, once and within 60 seconds" in err
         assert "letting go" not in err
         calls = self.calls()
         started = calls.index(self.run_of(DASHBOARD))
@@ -837,10 +898,57 @@ class CommandTest(DashboardTest):
             sidecar.dashboard(self.host, ["--url"])
         assert self.calls() == []
 
-    def test_takes_no_argument_but_url(self):
-        for args in (["--port=1"], ["--url", "--url"], ["url"]):
-            with pytest.raises(Fatal, match=r"usage: .* --dashboard \[--url\]"):
+    def test_takes_no_argument_but_url_or_new_key(self):
+        usage = r"usage: .* --dashboard \[--url \| --new-key\]"
+        for args in (
+            ["--port=1"],
+            ["--url", "--url"],
+            ["url"],
+            ["--url", "--new-key"],
+            ["--new-key", "--url"],
+            ["--new-key=x"],
+        ):
+            with pytest.raises(Fatal, match=usage):
                 sidecar.dashboard(self.host, args)
+        assert self.calls() == []
+        assert not self.place(sidecar.TOKEN_FILE).exists()
+
+    def test_new_key_makes_one_and_starts_the_dashboard_again_with_it(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        # Under a dashboard that runs, held by a session: it read the key
+        # before as it started, and would refuse the new one
+        self.images_env(monkeypatch, IMAGE.tag)
+        self.runs_as_started(monkeypatch, 29483)
+        before = self.token()
+        self.wanted()
+        assert sidecar.dashboard(self.host, ["--new-key"]) == 0
+        after = self.token()
+        assert TOKEN.fullmatch(after)
+        assert after != before
+        calls = self.calls()
+        run = self.run_of(DASHBOARD)
+        assert calls.index(["rm", "--force", DASHBOARD]) < calls.index(run)
+        started = sidecar.Started.now(self.host, IMAGE)
+        assert f"--label={SIDECAR_CONFIG_LABEL}={started.config}" in run
+        out, said = capfd.readouterr()
+        assert "the dashboard has a new key" in said
+        code = self.way_in(said, run[-1].removeprefix("--port="))
+        assert Codes(str(self.place(sidecar.CODES))).take(code)
+        assert before not in out + said
+        assert after not in out + said
+        # Held up as --dashboard holds it, and left to the session after
+        assert not [call for call in calls if call[:2] == ["network", "rm"]]
+
+    def test_an_address_that_cannot_be_made_is_fatal_by_where_its_code_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        codes = self.place(sidecar.CODES)
+        codes.write_text("")
+        with pytest.raises(Fatal, match=f"no code is kept in {codes}: "):
+            sidecar.dashboard(self.host, [])
+        assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
 
 
 class LaunchTest(LauncherTest):

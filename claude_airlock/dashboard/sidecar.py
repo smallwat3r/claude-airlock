@@ -16,7 +16,9 @@ What went wrong then is in LOG, which --dashboard points to. --dashboard
 holds it up as a session does, builds its image in the foreground when
 it has to, and prints the address to open it at, until Ctrl-C, a kill or
 a terminal that is gone. --dashboard --url prints the address and ends,
-for the dashboard the sessions hold up.
+for the dashboard the sessions hold up. --dashboard --new-key makes the
+key anew first, and the dashboard is started again with it. An address
+holds a code of one use, never the key, see access.py.
 
   DASHBOARD         the dashboard, on DASHBOARD_WEB, where its port is
                     published on the host's loopback, and on
@@ -107,7 +109,7 @@ from ..sandbox.net.socket_proxy import (
 from ..sandbox.session import SESSION_LABEL
 from ..settings import DOCKERFILE_DIR, NAME, Host, Settings
 from ..state import Lock
-from .access import Access, made_token
+from .access import CODE_SECONDS, entry_url, made_code, made_token, token_mark
 
 # The containers and the networks, see the module: the dashboard's own
 # name is kept with those no session is given (see RESERVED_NAMES of
@@ -156,10 +158,13 @@ DOCKER_PROXY_MEMORY = (
 # one built from a checkout where the package does not run fails at once
 RESTARTS = 5
 # In the dashboard's directory of the state directory: the token, the
-# file a launcher holds a lock on while it wants the dashboard up, what
-# the last starts and builds said, the empty directory that covers what
-# the dashboard is not given, and the tag of the build that failed last
+# codes of one use an address is printed with (see made_code of
+# access.py), the file a launcher holds a lock on while it wants the
+# dashboard up, what the last starts and builds said, the empty directory
+# that covers what the dashboard is not given, and the tag of the build
+# that failed last
 TOKEN_FILE = "token"  # noqa: S105, the name of a file
+CODES = "codes"
 USE_FILE = "in-use"
 LOG = "log"
 EMPTY = "empty"
@@ -184,9 +189,11 @@ LET_GO_EVERY = 0.1
 # started, and between two tries
 ANSWER_SECONDS = 30.0
 ANSWER_EVERY = 0.5
-# The option of --dashboard that prints the address of the dashboard the
-# sessions hold up and ends, see dashboard
+# The options of --dashboard, see dashboard: the one that prints the
+# address of the dashboard the sessions hold up and ends, and the one
+# that makes the key anew first
 URL = "--url"
+NEW_KEY = "--new-key"
 
 
 def _place(host: Host, name: str) -> str:
@@ -362,15 +369,30 @@ def _make_network(name: str, *options: str) -> None:
         raise Fatal(f"the docker network {name} was not made: {why}")
 
 
-def _token(host: Host) -> str:
-    """The dashboard's token, made as needed, see made_token. Fatal, by
-    the file's name, when it cannot be kept there."""
+def _token(host: Host, *, anew: bool = False) -> str:
+    """The dashboard's token, made as needed, or anew when told, see
+    made_token. Fatal, by the file's name, when it cannot be kept
+    there."""
     path = _place(host, TOKEN_FILE)
     try:
-        return made_token(path)
+        return made_token(path, anew=anew)
     except OSError as problem:
         why = problem.strerror or type(problem).__name__
         raise Fatal(f"the dashboard's key cannot be kept in {path}: {why}") from None
+
+
+def _way_in(host: Host, port: int) -> str:
+    """The address to open the dashboard at, with a new code of one use,
+    see made_code. Fatal when the code cannot be written down."""
+    try:
+        code = made_code(private_dir(_place(host, CODES)))
+    except OSError as problem:
+        why = problem.strerror or type(problem).__name__
+        kept = _place(host, CODES)
+        raise Fatal(
+            f"the dashboard's address cannot be made, no code is kept in {kept}: {why}"
+        ) from None
+    return entry_url(LOOPBACK, port, code)
 
 
 def _free_port() -> int:
@@ -393,29 +415,37 @@ def _free_port() -> int:
 class Started:
     """What the dashboard is started from: its image, whether it has its
     proxy (none where the host has no Docker socket to give it), what it
-    is started with but for its port, what it is told besides it, and the
-    hash of those. The egress proxy's log is in it once its volume is
-    there, which the first filtered session makes: a dashboard started
-    before is started again by the next session, see current."""
+    is started with but for its port, what it is told besides it, the
+    mark of the token it reads as it starts, and the hash of those. The
+    egress proxy's log is in it once its volume is there, which the
+    first filtered session makes: a dashboard started before is started
+    again by the next session, see current. So is one that read another
+    token than the one kept now, which it would refuse: the mark tells
+    one from another and gives none back, see token_mark."""
 
     image: DashboardImage
     proxied: bool
     options: tuple[str, ...]
     command: tuple[str, ...] = ()
+    key: str = ""
 
     @classmethod
     def now(cls, host: Host, image: DashboardImage) -> Started:
+        """As it would be started now, the token made first when there
+        is none."""
         proxied = is_socket(DOCKER_SOCK)
         logged = docker_ok("volume", "inspect", EGRESS_LOG_VOLUME)
         command = (f"--proxy-log={EGRESS_ACCESS_LOG}",) if logged else ()
-        return cls(image, proxied, _options(host, proxied, logged), command)
+        options = _options(host, proxied, logged)
+        return cls(image, proxied, options, command, token_mark(_token(host)))
 
     @property
     def config(self) -> str:
         """The hash of what the dashboard is started from, see
         SIDECAR_CONFIG_LABEL."""
         digest = hashlib.sha256()
-        for part in (self.image.tag, *_bounds(), *self.options, *self.command):
+        parts = (self.image.tag, *_bounds(), *self.options, *self.command, self.key)
+        for part in parts:
             data = part.encode()
             digest.update(len(data).to_bytes(8, "big") + data)
         return digest.hexdigest()[:16]
@@ -443,7 +473,6 @@ def _start(host: Host, started: Started) -> int:
             proxy.start(host)
     else:
         docker_ok("rm", "--force", DASHBOARD_DOCKER)
-    _token(host)
     port = _free_port()
     docker_must(
         "run",
@@ -762,15 +791,17 @@ def dashboard(host: Host, args: list[str]) -> int:
     """--dashboard: hold the dashboard up, start it as needed, and print
     the address to open it at, until Ctrl-C, a kill or a terminal that
     is gone. With --url, print the address and end, for the dashboard a
-    session holds up: none would hold it once this ends."""
-    if args not in ([], [URL]):
-        raise Fatal(f"usage: {NAME} --dashboard [{URL}]")
+    session holds up: none would hold it once this ends. With --new-key,
+    make its key anew first, and start it again with it: every browser
+    that held the key before is locked out."""
+    if args not in ([], [URL], [NEW_KEY]):
+        raise Fatal(f"usage: {NAME} --dashboard [{URL} | {NEW_KEY}]")
     if os.environ.get("CLAUDE_AIRLOCK_SANDBOX"):
         warn(
             "this runs in a sandbox, whose Docker cannot start the dashboard:"
             " run it on the host"
         )
-    if args and not _held(host):
+    if args == [URL] and not _held(host):
         raise Fatal(
             f"no session runs with the dashboard to hold it up: {NAME}"
             " --dashboard does, until Ctrl-C"
@@ -778,21 +809,36 @@ def dashboard(host: Host, args: list[str]) -> int:
     ending = _Ending()
     try:
         with ending.handled():
-            _shown(host, ending, holding=not args)
+            _shown(host, ending, holding=args != [URL], anew=args == [NEW_KEY])
     except _Told:
         pass
     return ending.status
 
 
-def _shown(host: Host, ending: _Ending, *, holding: bool) -> None:
-    """Bring the dashboard up and print the address to open it at, then,
-    holding, hold it up until Ctrl-C. Let go of it however that ends,
-    see let_go."""
+def _new_key(host: Host) -> None:
+    """Make the dashboard's key anew, under the lock of what is done to
+    the dashboard: one that runs is then started again, see Started, by
+    whoever brings it up next."""
+    with host.state.locked(Lock.DASHBOARD):
+        _token(host, anew=True)
+    said(
+        sys.stderr,
+        f"{NAME}: the dashboard has a new key: a browser that held the one"
+        " before is locked out until it opens a new address\n",
+    )
+
+
+def _shown(host: Host, ending: _Ending, *, holding: bool, anew: bool = False) -> None:
+    """Bring the dashboard up, its key made anew first when told, and
+    print the address to open it at, then, holding, hold it up until
+    Ctrl-C. Let go of it however that ends, see let_go."""
     use = lock_file(_place(host, USE_FILE), shared=True)
     try:
         image = DashboardImage.of_checkout()
         if not _have_image(host, image, sys.stderr, foreground=True):
             raise Fatal("the dashboard's image was not built, docker says why above")
+        if anew:
+            _new_key(host)
         port = _brought_up(host, image)
         if port is None:
             raise Fatal("the dashboard was not started")
@@ -801,23 +847,24 @@ def _shown(host: Host, ending: _Ending, *, holding: bool) -> None:
                 f"the dashboard does not answer on {LOOPBACK}:{port}, docker logs"
                 f" {DASHBOARD} says why"
             )
-        url = Access(_token(host), port).entry_url(LOOPBACK)
+        url = _way_in(host, port)
         if not holding:
             # Alone on the output, for a script to open
             said(sys.stdout, f"{url}\n")
             said(
                 sys.stderr,
-                f"{NAME}: the dashboard's address holds the key to it, keep it to"
-                f" yourself. It runs while a session does, {NAME} --dashboard"
-                " holds it up after the last.\n",
+                f"{NAME}: the dashboard's address lets one browser in, once and"
+                f" within {CODE_SECONDS:.0f} seconds. It runs while a session does,"
+                f" {NAME} --dashboard holds it up after the last.\n",
             )
             return
         said(
             sys.stderr,
             f"{NAME}: the dashboard of every session on this machine, open in a"
-            f" browser here:\n  {url}\nIts address holds the key to it, keep it"
-            " to yourself. It runs while this does and while a session does,"
-            " Ctrl-C lets go of it.\n",
+            f" browser here:\n  {url}\nThe address lets one browser in, once and"
+            f" within {CODE_SECONDS:.0f} seconds, {NAME} --dashboard {URL} prints"
+            " another. It runs while this does and while a session does, Ctrl-C"
+            " lets go of it.\n",
         )
         try:
             threading.Event().wait()

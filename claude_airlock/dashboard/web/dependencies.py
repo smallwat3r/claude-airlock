@@ -12,7 +12,7 @@ import anyio
 from fastapi import Depends, HTTPException, Request
 from fastapi import Path as InPath
 
-from ..access import Access
+from ..access import Access, Codes
 from ..api import SEGMENT, Dashboard
 from ..live import Hub, LiveFeed
 
@@ -24,13 +24,15 @@ SERVED = "served"
 class Served:
     """What the app holds while it runs, made as it starts: the dashboard
     of a state directory, the hub of the pages that follow it and the feed
-    that tells them, who may reach it, where its pages are, and the
-    threads the pages' streams wait on."""
+    that tells them, who may reach it, the codes of one use it takes for
+    the way in, where its pages are, and the threads the pages' streams
+    wait on."""
 
     dashboard: Dashboard
     hub: Hub
     feed: LiveFeed
     access: Access
+    codes: Codes
     static: Path
     streams: anyio.CapacityLimiter
 

@@ -22,7 +22,10 @@ def _header_pairs(cache: str) -> Headers:
 
 
 # Those headers of an answer the guard sets, whatever the app said: the
-# API's is never kept, the pages' is asked about each time, by its tag
+# API's is never kept, nor is the answer to any request that has a query
+# (the way in has a code of one use in it, and the answer that drops it
+# is not to be kept with it), the pages' is asked about each time, by
+# its tag
 OURS = frozenset(name for name, _ in _header_pairs(""))
 OF_API = _header_pairs("no-store")
 OF_PAGES = _header_pairs("no-cache")
@@ -42,7 +45,8 @@ class Guard:
             await self.app(scope, receive, send)
             return
         path: str = scope["path"]
-        headers = OF_API if path == API or path.startswith(API + "/") else OF_PAGES
+        of_api = path == API or path.startswith(API + "/")
+        headers = OF_API if of_api or scope.get("query_string") else OF_PAGES
         hosts = [value for name, value in scope["headers"] if name == b"host"]
         named = hosts[0].decode("latin-1") if len(hosts) == 1 else None
         if not self.access.allowed_host(named):

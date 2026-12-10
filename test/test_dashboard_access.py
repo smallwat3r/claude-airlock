@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import threading
+import time
 from http.cookies import SimpleCookie
 from pathlib import Path
 
@@ -141,12 +142,13 @@ class AccessTest:
         assert morsel["max-age"] == str(access.COOKIE_SECONDS)
         assert "Domain" not in set_cookie
 
-    def test_the_way_in(self):
+    def test_the_way_in_holds_a_code_and_never_the_token(self):
         assert (
-            Access(GIVEN, PORT).entry_url("127.0.0.1")
-            == f"http://127.0.0.1:{PORT}/?token={GIVEN}"
+            access.entry_url("127.0.0.1", PORT, GIVEN)
+            == f"http://127.0.0.1:{PORT}/?code={GIVEN}"
         )
-        assert Access(GIVEN, PORT).entry_url("::1").startswith(f"http://[::1]:{PORT}/")
+        assert access.entry_url("::1", PORT, GIVEN).startswith(f"http://[::1]:{PORT}/")
+        assert not hasattr(Access(GIVEN, PORT), "entry_url")
 
     def test_every_answer_keeps_what_it_shows_to_this_page(self):
         policy = access.SECURITY_HEADERS["Content-Security-Policy"]
@@ -260,3 +262,135 @@ class TokenTest:
         path = tmp_path / "token"
         path.write_text(GIVEN + "\n")
         assert access.read_token(str(path)) == GIVEN
+
+    def test_made_anew_when_told(self, tmp_path: Path):
+        path = tmp_path / "token"
+        first = access.made_token(str(path))
+        second = access.made_token(str(path), anew=True)
+        assert access.TOKEN.fullmatch(second)
+        assert second != first
+        assert access.read_token(str(path)) == second
+        assert access.made_token(str(path)) == second
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert sorted(os.listdir(tmp_path)) == LEFT
+
+    def test_its_mark_tells_one_from_another_and_gives_none_back(self):
+        other = "B" * 43
+        mark = access.token_mark(GIVEN)
+        assert mark == access.token_mark(GIVEN)
+        assert mark != access.token_mark(other)
+        assert GIVEN not in mark
+        assert re.fullmatch(r"[0-9a-f]{64}", mark)
+        # Not the plain hash of it, which another tool may have printed
+        assert mark != hashlib.sha256(GIVEN.encode()).hexdigest()
+
+
+class CodesTest:
+    """The codes of one use an address holds in place of the token: made
+    by the launcher, taken by the dashboard."""
+
+    def test_made_for_the_user_alone_under_a_name_that_is_not_the_code(
+        self, tmp_path: Path
+    ):
+        code = access.made_code(str(tmp_path))
+        assert access.CODE.fullmatch(code)
+        (written,) = tmp_path.iterdir()
+        assert code not in written.name
+        assert stat.S_IMODE(written.stat().st_mode) == 0o600
+        lasts = float(written.read_text()) - time.time()
+        assert 0 < lasts <= access.CODE_SECONDS
+
+    def test_taken_once(self, tmp_path: Path):
+        codes = access.Codes(str(tmp_path))
+        first, second = (access.made_code(str(tmp_path)) for _ in range(2))
+        assert codes.take(first)
+        assert not codes.take(first)
+        assert codes.take(second)
+        assert not codes.take(second)
+        assert not codes.take(first)
+
+    def test_taken_by_one_of_many_that_ask_at_once(self, tmp_path: Path):
+        codes = access.Codes(str(tmp_path))
+        code = access.made_code(str(tmp_path))
+        ready = threading.Barrier(16)
+        took: list[bool] = []
+
+        def take() -> None:
+            ready.wait()
+            took.append(codes.take(code))
+
+        threads = [threading.Thread(target=take) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert sorted(took) == [False] * 15 + [True]
+
+    def test_not_taken_past_its_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        codes = access.Codes(str(tmp_path))
+        code = access.made_code(str(tmp_path))
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + access.CODE_SECONDS + 1)
+        assert not codes.take(code)
+        monkeypatch.setattr(time, "time", lambda: now + access.CODE_SECONDS - 1)
+        assert codes.take(code)
+
+    def test_those_past_their_time_are_removed_as_one_is_made(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        old = access.made_code(str(tmp_path))
+        (tmp_path / "left").write_text("not a time\n")
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + access.CODE_SECONDS / 2)
+        kept = access.made_code(str(tmp_path))
+        assert len(list(tmp_path.iterdir())) == 2
+        monkeypatch.setattr(time, "time", lambda: now + access.CODE_SECONDS + 1)
+        new = access.made_code(str(tmp_path))
+        assert len(list(tmp_path.iterdir())) == 2
+        codes = access.Codes(str(tmp_path))
+        assert not codes.take(old)
+        assert codes.take(kept)
+        assert codes.take(new)
+
+    @pytest.mark.parametrize(
+        "given",
+        [
+            "",
+            "short",
+            GIVEN,
+            GIVEN + "x",
+            "../token",
+            "/etc/passwd",
+            "A" * 42 + "/",
+            "A" * 42 + "\0",
+            "A" * 42 + "\n",
+            "\x1b[2J" + "A" * 39,
+            "A" * 100_000,
+        ],
+    )
+    def test_one_nobody_made_is_not_taken(self, tmp_path: Path, given: str):
+        kept = tmp_path / "codes"
+        kept.mkdir()
+        access.made_code(str(kept))
+        # What is next to the codes is no code, whatever it says
+        (tmp_path / "token").write_text(f"{time.time() + 30}\n")
+        codes = access.Codes(str(kept))
+        assert not codes.take(given)
+
+    @pytest.mark.parametrize(
+        "written", ["", "soon", "nan", "inf", "-inf", "1e999", "\xff", "0", "-1"]
+    )
+    def test_a_file_that_says_no_time_ahead_gives_no_code(
+        self, tmp_path: Path, written: str
+    ):
+        code = access.made_code(str(tmp_path))
+        (file,) = tmp_path.iterdir()
+        file.write_text(written, encoding="latin-1")
+        assert not access.Codes(str(tmp_path)).take(code)
+
+    def test_none_is_taken_without_a_directory(self, tmp_path: Path):
+        code = access.made_code(str(tmp_path))
+        assert not access.Codes().take(code)
+        assert not access.Codes(str(tmp_path / "none")).take(code)

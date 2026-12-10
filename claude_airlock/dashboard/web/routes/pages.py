@@ -7,13 +7,13 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from ...access import TOKEN_PARAMETER
+from ...access import CODE_PARAMETER
 from ..dependencies import ServedDep
 
 # The first of the pages
 INDEX = "index.html"
-# The longest token a request may give to get in
-MOST_TOKEN = 200
+# The longest code a request may give to get in
+MOST_CODE = 200
 
 router = APIRouter()
 
@@ -21,15 +21,18 @@ router = APIRouter()
 @router.get("/")
 def page(
     held: ServedDep,
-    token: Annotated[
-        str | None, Query(alias=TOKEN_PARAMETER, max_length=MOST_TOKEN)
+    code: Annotated[
+        str | None, Query(alias=CODE_PARAMETER, max_length=MOST_CODE)
     ] = None,
 ) -> Response:
-    """The page, or with the token the way in: the token is set as a
-    cookie, and the address the browser is sent on to holds it no more."""
-    if token is None:
+    """The page, or with a code of one use the way in (see Codes of
+    access.py): the token is set as a cookie, and the address the
+    browser is sent on to holds the code no more. A code taken before,
+    past its time or never made leads to the page that says how to get
+    in."""
+    if code is None:
         return FileResponse(held.static / INDEX)
-    if not held.access.matches(token):
+    if not held.codes.take(code):
         return RedirectResponse("/#/locked", status_code=303)
     entered = RedirectResponse("/", status_code=303)
     entered.headers.append("set-cookie", held.access.cookie())

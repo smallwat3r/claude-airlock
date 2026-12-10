@@ -3,8 +3,8 @@ python -m claude_airlock.dashboard --port PORT, PORT the port of the host
 the container is published at, which the cookie is named by (see
 access.py). It serves the app of web/ with uvicorn on PORT of
 sidecar.py in the container, for every session of the state directory
-HOME and XDG_STATE_HOME name, with the token kept there (see
-sidecar.py).
+HOME and XDG_STATE_HOME name, with the token kept there and the codes
+of one use the launcher writes there (see sidecar.py and access.py).
 
 --listen says where it listens, everywhere in its container by default:
 docker publishes it on the host's loopback alone. Anywhere else, as a
@@ -24,9 +24,9 @@ import sys
 import uvicorn
 
 from ..settings import detect_host
-from .access import Access, read_token
+from .access import Access, Codes, read_token
 from .api import wired
-from .sidecar import PORT, TOKEN_FILE
+from .sidecar import CODES, PORT, TOKEN_FILE
 from .web import MOST_CONNECTIONS, Connection, create_app
 
 # Where it listens in its container, where docker publishes it from
@@ -47,12 +47,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     found = detect_host(os.environ)
     host = dataclasses.replace(found, egress_log=args.proxy_log)
+    kept = host.state.dashboard_dir
     try:
-        token = read_token(os.path.join(host.state.dashboard_dir, TOKEN_FILE))
+        token = read_token(os.path.join(kept, TOKEN_FILE))
     except (OSError, ValueError) as problem:
         print(f"the dashboard has no token: {problem}", file=sys.stderr)
         return 1
-    app = create_app(wired(host), Access(token, args.port))
+    codes = Codes(os.path.join(kept, CODES))
+    app = create_app(wired(host), Access(token, args.port), codes=codes)
     uvicorn.run(
         app,
         host=args.listen,

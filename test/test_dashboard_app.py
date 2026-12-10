@@ -19,7 +19,13 @@ import uvicorn
 from harness import LauncherTest
 
 from claude_airlock.dashboard import web
-from claude_airlock.dashboard.access import SECURITY_HEADERS, Access
+from claude_airlock.dashboard.access import (
+    CODE_SECONDS,
+    SECURITY_HEADERS,
+    Access,
+    Codes,
+    made_code,
+)
 from claude_airlock.dashboard.api import wired
 from claude_airlock.dashboard.live import MOST_SUBSCRIBERS
 from claude_airlock.dashboard.web import connections
@@ -51,7 +57,12 @@ class AppTest(LauncherTest):
         listening.bind(("127.0.0.1", 0))
         self.port = listening.getsockname()[1]
         self.wired = wired(self.host)
-        made = web.create_app(self.wired, Access(GIVEN, self.port))
+        # Where a launcher writes the codes of one use down
+        self.codes = self.work / "codes"
+        self.codes.mkdir()
+        made = web.create_app(
+            self.wired, Access(GIVEN, self.port), codes=Codes(str(self.codes))
+        )
         config = uvicorn.Config(
             made,
             http=web.Connection,
@@ -190,14 +201,17 @@ class GuardTest(AppTest):
             "localhost.evil.example:{port}",
         ],
     )
-    @pytest.mark.parametrize("path", ["/", "/api/v1/meta", "/?token=" + GIVEN])
+    @pytest.mark.parametrize("path", ["/", "/api/v1/meta", "/?code="])
     def test_a_name_that_is_not_the_loopbacks_is_refused(self, host: str, path: str):
-        # As DNS rebinding makes them, with the token too
+        # As DNS rebinding makes them, with the token too, and with a
+        # code that would let in
+        if path.endswith("="):
+            path += made_code(str(self.codes))
         answer = self.with_token(path, host=host.format(port=self.port))
         assert answer.status == 421
         assert answer.body == b"this dashboard answers on localhost alone\n"
         assert "Set-Cookie" not in answer.headers
-        self.assert_secured(answer, "no-store" if "api" in path else "no-cache")
+        self.assert_secured(answer, "no-cache" if path == "/" else "no-store")
 
     @pytest.mark.parametrize("host", ["localhost:{port}", "[::1]:{port}"])
     def test_every_name_of_the_loopback_is_answered(self, host: str):
@@ -226,8 +240,9 @@ class TokenTest(AppTest):
         assert answer.status == 401
         assert self.wired.hub.count == 0
 
-    def test_the_way_in_sets_it_as_a_cookie_and_drops_it_from_the_address(self):
-        entered = self.ask(f"/?token={GIVEN}")
+    def test_the_way_in_takes_a_code_once_for_the_cookie(self):
+        code = made_code(str(self.codes))
+        entered = self.ask(f"/?code={code}")
         assert entered.status == 303
         assert entered.headers["Location"] == "/"
         (set_cookie,) = entered.headers.get_all("Set-Cookie")
@@ -241,17 +256,65 @@ class TokenTest(AppTest):
         answer = self.ask("/api/v1/meta", headers={"Cookie": cookie})
         assert answer.status == 200
         assert answer.json()["schema"] == 1
+        # Whoever reads the address later, in the browser's history or
+        # in the arguments it was started with, gets nothing for it
+        again = self.ask(f"/?code={code}")
+        assert again.status == 303
+        assert again.headers["Location"] == "/#/locked"
+        assert "Set-Cookie" not in again.headers
 
-    def test_a_wrong_token_is_sent_to_the_locked_page(self):
-        entered = self.ask(f"/?token={'C' * 43}")
+    def test_the_token_in_an_address_opens_nothing(self):
+        answer = self.ask(f"/?token={GIVEN}")
+        assert "Set-Cookie" not in answer.headers
+        locked = self.ask(f"/?code={GIVEN}")
+        assert locked.headers["Location"] == "/#/locked"
+        assert "Set-Cookie" not in locked.headers
+
+    @pytest.mark.parametrize(
+        "given",
+        [
+            "C" * 43,
+            "",
+            "token",
+            "..%2Ftoken",
+            "%2E%2E%2F%2E%2E%2Fcodes%2F" + "C" * 43,
+            "%00",
+            "C" * 44,
+        ],
+    )
+    def test_a_code_nobody_made_is_sent_to_the_locked_page(self, given: str):
+        made_code(str(self.codes))
+        (self.work / "token").write_text(f"{time.time() + CODE_SECONDS}\n")
+        entered = self.ask(f"/?code={given}")
         assert entered.status == 303
         assert entered.headers["Location"] == "/#/locked"
         assert "Set-Cookie" not in entered.headers
+        self.assert_secured(entered, "no-store")
 
-    def test_a_token_too_long_to_be_one_is_not_read(self):
-        answer = self.ask(f"/?token={'C' * (pages.MOST_TOKEN + 1)}")
+    def test_a_code_past_its_time_lets_nobody_in(self):
+        code = made_code(str(self.codes))
+        (written,) = self.codes.iterdir()
+        written.write_text(f"{time.time() - 1}\n")
+        entered = self.ask(f"/?code={code}")
+        assert entered.headers["Location"] == "/#/locked"
+        assert "Set-Cookie" not in entered.headers
+
+    def test_a_code_too_long_to_be_one_is_not_read(self):
+        answer = self.ask(f"/?code={'C' * (pages.MOST_CODE + 1)}")
         assert answer.status == 400
         assert "Set-Cookie" not in answer.headers
+
+    @pytest.mark.parametrize(
+        "path", ["/?code=", "/?x=1", "/?", "/index.html?v=2", "/assets/app.css?v=2"]
+    )
+    def test_no_answer_to_a_request_with_a_query_is_kept(self, path: str):
+        # The address with the code would stay in the browser's cache
+        # with the answer that drops it
+        if path.endswith("code="):
+            path += made_code(str(self.codes))
+        kept = "no-cache" if path == "/?" else "no-store"
+        self.assert_secured(self.ask(path), kept)
+        self.assert_secured(self.ask(path.partition("?")[0]), "no-cache")
 
     def test_the_cookie_of_another_dashboard_does_not_open_this_one(self):
         cookie = f"airlock_dashboard_{self.port + 1}={GIVEN}"
