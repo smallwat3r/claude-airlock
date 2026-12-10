@@ -48,8 +48,6 @@ NOT_ASKING = (
 # What a line starts with that is a command for the sandbox, not a word of
 # its own: the command follows it
 SHELL = "!"
-# How wide /help has what is typed, before what it does
-TYPED_WIDTH = 18
 
 
 @dataclass
@@ -350,6 +348,9 @@ LOCALS = (
 BY_NAME = {name: local for local in LOCALS for name in local.names}
 # The words a line can start with that the chat does itself
 LOCAL = tuple(name for name in BY_NAME if name != SHELL)
+# How wide /help has what is typed, before what it does: two columns more
+# than the longest of them, none runs into what it does
+TYPED_WIDTH = max(len(local.typed) for local in LOCALS) + 2
 HELP = [
     labelled("chat", "what the chat does itself, any other line is for claude:"),
     *(

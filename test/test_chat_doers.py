@@ -641,6 +641,17 @@ class RewindTest:
 
 
 class HelpTest:
+    def test_help_has_what_is_typed_apart_from_what_it_does(self):
+        for local in commands.LOCALS:
+            if not local.typed:
+                continue
+            (row,) = [row for row in commands.HELP if local.about in row]
+            start = row[: 2 + commands.TYPED_WIDTH]
+            # In its column, with space between it and what it does
+            assert start.rstrip() == f"  {local.typed}"
+            assert start.endswith("  ")
+            assert row[len(start) :] == local.about
+
     def test_help_names_claudes_own_commands_as_claude_named_them(self):
         session = saying.Session()
         before = commands.claudes_commands(session)
