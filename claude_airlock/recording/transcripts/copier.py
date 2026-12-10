@@ -752,7 +752,12 @@ class Copier:
         next to its copy, the time one is not seen from when it was last
         seen, and to when it is seen again, or to the last look, which
         sees no more (see Unseen). Kept as it is of one this look did not
-        look at, it is listed only now and then (see LISTING_SHARE)."""
+        look at, it is listed only now and then (see LISTING_SHARE).
+
+        Why it is not seen is what the first look found, but gone gives
+        way to the first thing a later look finds in its place: a session
+        that moves a transcript away and leaves a link takes two steps,
+        and a look between them finds nothing there."""
         now = time.time()
         for key, why in self._looked.items():
             sight = self._sights.get(key)
@@ -767,6 +772,8 @@ class Copier:
                 sight.unseen = Unseen(sight.seen, None, why.value)
                 self.unseen.add(key)
                 self._note(key, None, None)
+            elif sight.unseen.why == Unopened.GONE.value and why is not Unopened.GONE:
+                self._unseen_for(key, sight.unseen, why)
         if last:
             for key, sight in self._sights.items():
                 if sight.unseen is not None:
@@ -786,6 +793,12 @@ class Copier:
             return
         now = dataclasses.replace(unseen, until=until)
         self._noted(key, lambda beyond: beyond.with_unseen(began, now))
+
+    def _unseen_for(self, key: tuple[str, ...], began: Unseen, why: Unopened) -> None:
+        """Note next to the copy of a transcript that the time it is not
+        seen, as it began, goes on for another reason, see _sighted."""
+        told = self._sights[key].unseen = dataclasses.replace(began, why=why.value)
+        self._noted(key, lambda beyond: beyond.with_unseen(began, told))
 
     def _found_twice(self, key: tuple[str, ...], twice: bool, now: float) -> None:
         """Note next to the copy of a transcript the time it is found in

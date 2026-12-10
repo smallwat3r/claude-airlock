@@ -1428,6 +1428,31 @@ class RecorderTest(LauncherTest):
             ended = dataclasses.replace(began, until=time.time())
             assert beyond.with_unseen(began, ended) == beyond
 
+    def test_a_time_out_of_sight_says_what_was_put_in_the_place(self):
+        copier = Copier(self.host, time.time() - 60)
+        copier.look()
+        # Moved away, then a link left in its place: a look between the
+        # two steps finds nothing there
+        away = self.work / "away"
+        self.transcripts.rename(away)
+        copier.look()
+        [unseen] = Beyond.of(self.copy).unseen
+        assert (unseen.until, unseen.why) == (None, files.Unopened.GONE.value)
+        self.transcripts.symlink_to("/nowhere/on/the/host")
+        copier.look()
+        # Noted so while it goes on, for a launcher killed then
+        [unseen] = Beyond.of(self.copy).unseen
+        assert (unseen.until, unseen.why) == (None, files.Unopened.LINK.value)
+        # Put back in two steps too, a look between them finding nothing
+        self.transcripts.unlink()
+        copier.look()
+        away.rename(self.transcripts)
+        copier.look()
+        [unseen] = Beyond.of(self.copy).unseen
+        assert unseen.why == files.Unopened.LINK.value
+        assert unseen.until is not None
+        assert len(copier.unseen) == 1
+
     def test_what_is_noted_next_to_a_copy_is_read_back_whole(self):
         copier_module.catch_up(self.transcript, self.copy)
         # The most that is noted, with the longest reason, is within what
