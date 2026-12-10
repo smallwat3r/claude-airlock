@@ -5,6 +5,10 @@
 // The most events of activity kept for the feed
 const MOST_ACTIVITY = 300;
 
+// When an event of activity happened, one that does not say taken for
+// the latest
+const happened = (item) => (Number.isFinite(item.event?.t) ? item.event.t : Infinity);
+
 class Store {
   constructor() {
     this.runs = null;
@@ -46,10 +50,18 @@ class Store {
     this.emit("runs", payload);
   }
 
+  // The latest first by when each happened, not by when the stream told
+  // of it: what is read of a sandbox, its health, can come after what
+  // its transcript said later. Of those of the same time, the last told
+  // first. One older than all those kept, when they are as many as are
+  // kept, is not.
   addActivity(item) {
     this.seen += 1;
     item.seq = this.seen;
-    this.activity.unshift(item);
+    const at = this.activity.findIndex((kept) => !(happened(kept) > happened(item)));
+    const place = at < 0 ? this.activity.length : at;
+    if (place >= MOST_ACTIVITY) return;
+    this.activity.splice(place, 0, item);
     if (this.activity.length > MOST_ACTIVITY) this.activity.length = MOST_ACTIVITY;
     this.emit("activity", item);
   }
