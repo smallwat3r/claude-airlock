@@ -323,6 +323,8 @@ class StartTest(DashboardTest):
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--read-only",
+            # No core of what holds the token and read the transcripts
+            "--ulimit=core=0",
             f"--memory={sidecar.DASHBOARD_MEMORY}m",
             f"--memory-swap={sidecar.DASHBOARD_MEMORY}m",
             f"--pids-limit={sidecar.DASHBOARD_PIDS}",
@@ -331,6 +333,13 @@ class StartTest(DashboardTest):
         ):
             assert option in run
         assert not [arg for arg in run if arg.startswith(("--cap-add", "--privileged"))]
+        # Its image is built here: never asked of a registry by its name,
+        # should it be removed since it was looked for. Its proxy's is
+        # one of a registry, fetched by its digest
+        assert [arg for arg in run if arg.startswith("--pull")] == ["--pull=never"]
+        assert run.index("--pull=never") < run.index(IMAGE.tag)
+        proxy = self.run_of(DOCKER)
+        assert not [arg for arg in proxy if arg.startswith("--pull")]
         tmpfs = [arg for arg in run if arg.startswith("--tmpfs")]
         assert len(tmpfs) == 1
         assert tmpfs[0].startswith("--tmpfs=/tmp:")

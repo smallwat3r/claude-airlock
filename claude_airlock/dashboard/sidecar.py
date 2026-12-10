@@ -392,12 +392,15 @@ def _options(
 
 def _bounds() -> tuple[str, ...]:
     """What confines the dashboard, as SharedProxy.bounds confines a
-    proxy."""
+    proxy, and no core of it once it crashed, as of a session (see
+    base_args of sandbox/session.py): it would hold the token and what
+    it read of the transcripts, in a file of the host's collector."""
     memory = f"{DASHBOARD_MEMORY}m"
     return (
         DROP_CAPABILITIES,
         NO_NEW_PRIVILEGES,
         "--read-only",
+        "--ulimit=core=0",
         f"--memory={memory}",
         f"--memory-swap={memory}",
         f"--pids-limit={DASHBOARD_PIDS}",
@@ -541,6 +544,9 @@ def _start(host: Host, started: Started) -> int:
     docker_must(
         "run",
         "--detach",
+        # The image built here or none: one removed since it was looked
+        # for is not asked of a registry by its name
+        "--pull=never",
         f"--name={DASHBOARD}",
         f"--network={DASHBOARD_WEB}",
         f"--publish={LOOPBACK}:{port}:{PORT}",
