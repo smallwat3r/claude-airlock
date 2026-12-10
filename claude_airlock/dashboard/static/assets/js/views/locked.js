@@ -1,13 +1,16 @@
 // The pages for a reader the dashboard does not know (no key, or not the
-// one it keeps), for a route that leads nowhere and for what the dashboard
-// has not, or no longer: a session, a project, a conversation.
+// one it keeps), for a route that leads nowhere, for what the dashboard
+// has not, or no longer (a session, a project, a conversation), and for a
+// page that failed as it was drawn.
 
-import { h } from "preact";
+import { Component, h } from "preact";
 import { useEffect } from "preact/hooks";
 import { api } from "../api.js";
 import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
-import { Command, Empty } from "../components/ui.js";
+import { Command, Empty, ErrorState, said } from "../components/ui.js";
+
+/** @import { ComponentChildren } from "preact" */
 
 // How often the locked page asks whether the browser has the key again
 const UNLOCK_EVERY = 4000;
@@ -102,4 +105,60 @@ export function Missing() {
     what: "page",
     hint: "the link may be of an older version of the dashboard",
   });
+}
+
+/**
+ * The page in the place of one that threw as it was drawn: that it
+ * failed, with what was thrown, and a way to draw it again. Not that
+ * there is no such page, there is one.
+ * @param {{ problem: unknown, retry: () => void }} props
+ */
+function Broken({ problem, retry }) {
+  useTitle("failed");
+  return h(
+    "section",
+    { class: "locked" },
+    h("h1", { class: "head__title", tabIndex: -1 }, "this page failed"),
+    h(ErrorState, {
+      problem: new Error(`the page could not be drawn: ${said(problem)}`),
+      retry,
+    }),
+    h("a", { class: "btn", href: link.overview() }, "overview"),
+  );
+}
+
+/**
+ * A page that throws as it is drawn, such as one the guard stopped, is
+ * the page that says it failed, with what was thrown and a way to draw
+ * it again
+ * @extends {Component<{ children?: ComponentChildren }, { failed: boolean, problem: unknown }>}
+ */
+export class Boundary extends Component {
+  /** @override */
+  state = { failed: false, problem: /** @type {unknown} */ (null) };
+
+  /**
+   * @override
+   * @param {unknown} problem
+   */
+  static getDerivedStateFromError(problem) {
+    return { failed: true, problem };
+  }
+
+  /**
+   * @override
+   * @param {unknown} problem
+   */
+  componentDidCatch(problem) {
+    console.error(problem);
+  }
+
+  /** @override */
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return h(Broken, {
+      problem: this.state.problem,
+      retry: () => this.setState({ failed: false, problem: null }),
+    });
+  }
 }

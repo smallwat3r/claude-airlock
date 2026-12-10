@@ -5,7 +5,7 @@
 // First, for every element of every page to go through it
 import "./guard.js";
 
-import { Component, h, render } from "preact";
+import { h, render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { openWhileShown, Stream } from "./api.js";
@@ -19,7 +19,7 @@ import { Palette } from "./components/search.js";
 import { Toasts } from "./components/toasts.js";
 import { Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
-import { Locked, Missing } from "./views/locked.js";
+import { Boundary, Locked, Missing } from "./views/locked.js";
 import { Network, ProjectNetwork } from "./views/network.js";
 import { Overview } from "./views/overview.js";
 import { ProjectPage, Projects } from "./views/projects.js";
@@ -370,34 +370,6 @@ function View({ at }) {
       return h(Locked, { onUnlocked: unlocked });
     case "missing":
       return h(Missing, null);
-  }
-}
-
-/**
- * A page that throws as it is drawn, such as one the guard stopped, is
- * the page that says there is no such page
- * @extends {Component<{ children?: ComponentChildren }, { failed: boolean }>}
- */
-class Boundary extends Component {
-  /** @override */
-  state = { failed: false };
-
-  /** @override */
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  /**
-   * @override
-   * @param {unknown} problem
-   */
-  componentDidCatch(problem) {
-    console.error(problem);
-  }
-
-  /** @override */
-  render() {
-    return this.state.failed ? h(Missing, null) : this.props.children;
   }
 }
 

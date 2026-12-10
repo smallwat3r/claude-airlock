@@ -1,10 +1,11 @@
 // The page of a browser without the key (views/locked.js): it asks by
 // itself whether the key is there again, while it is shown, and tells
-// once. The page, fetch and the timers are stood in for.
+// once. The page, fetch and the timers are stood in for. And what stands
+// in the place of a page that threw as it was drawn.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { untilUnlocked } from "/assets/js/views/locked.js";
+import { Boundary, untilUnlocked } from "/assets/js/views/locked.js";
 
 // How long the page waits between two asks, and more than that
 const EVERY = 4000;
@@ -121,4 +122,27 @@ test("two answers that come together tell once", async () => {
   assert.equal(asked, 2);
   assert.equal(told, 1);
   stop();
+});
+
+// The boundary of a page, as Preact drives it: told what was thrown, then
+// asked what to draw
+function thrownIn(problem) {
+  const boundary = new Boundary({ children: "the page" });
+  boundary.setState = (state) => Object.assign(boundary.state, state);
+  assert.equal(boundary.render(), "the page");
+  boundary.setState(Boundary.getDerivedStateFromError(problem));
+  return boundary;
+}
+
+test("a page that throws as it is drawn is said to have failed, with what was thrown", () => {
+  const problem = new Error("refused <script>");
+  const shown = thrownIn(problem).render();
+  assert.equal(shown.type.name, "Broken");
+  assert.equal(shown.props.problem, problem);
+});
+
+test("retry draws the page that failed again", () => {
+  const boundary = thrownIn(new Error("no figures"));
+  boundary.render().props.retry();
+  assert.equal(boundary.render(), "the page");
 });
