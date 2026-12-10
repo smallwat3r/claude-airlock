@@ -19,7 +19,7 @@ import { dataTable } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Empty, Facts, Loading, PageHeader, said, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
-import { Failed, healthMissing, useLiveHealth, useProjectName } from "./parts.js";
+import { Failed, healthMissing, samplesSaid, useLiveHealth, useProjectName } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Query } from "../api.js" */
@@ -835,7 +835,7 @@ function LiveHealth({ id }) {
     h(
       "p",
       { class: "text-quiet" },
-      `${fmt.plural(points.length, "sample")} since the dashboard followed it, the whole of its health shows ${ONCE_OVER}`,
+      `${samplesSaid(points.length)}, the whole of its health shows ${ONCE_OVER}`,
     ),
     h(HealthBoard, { points, empty: healthMissing(run) }),
   ];

@@ -15,12 +15,12 @@ import { useThrottled } from "../hooks.js";
 import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
 import { Lines } from "../components/events.js";
-import { parseQuery } from "../components/search.js";
+import { parseQuery, statusWord } from "../components/search.js";
 import { Command, ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 
 /** @import { Column } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
-/** @import { ConversationRef, HealthPoint, Run, RunStatus, Started, TraceEvent } from "../types" */
+/** @import { ConversationRef, HealthPoint, Run, Started, TraceEvent } from "../types" */
 
 /**
  * A run as several pages name it: its conversation, or when it started
@@ -117,6 +117,15 @@ export function openTags(started) {
     h(Tag, { tone: "warning", title: "Open to this session, closed by default" }, name),
   );
 }
+
+/**
+ * How many samples of a running run's health a page draws, in words: the
+ * feed keeps the latest of them alone, from when the dashboard began to
+ * follow the run, whichever page is open and since whenever
+ * @param {number} samples
+ */
+export const samplesSaid = (samples) =>
+  `${fmt.plural(samples, "sample")}, the latest the dashboard followed`;
 
 /**
  * The latest point of a run's health, as the live feed saw it
@@ -222,21 +231,6 @@ export function useRunReloads(test = () => true) {
   }, [running]);
   return reloads;
 }
-
-/** @type {Record<string, RunStatus>} */
-const STATUS_WORDS = {
-  cut: "cut-short",
-  cutshort: "cut-short",
-  short: "cut-short",
-  live: "running",
-  run: "running",
-  up: "running",
-  done: "ended",
-  over: "ended",
-};
-
-/** @param {string} word */
-const statusWord = (word) => STATUS_WORDS[word] ?? word;
 
 // The keys a filter of runs knows
 export const RUN_KEYS = ["status", "net", "project", "reached"];

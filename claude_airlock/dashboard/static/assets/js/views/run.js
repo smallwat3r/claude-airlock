@@ -40,6 +40,7 @@ import {
   openTags,
   RunCommand,
   runName,
+  samplesSaid,
   useLiveHealth,
 } from "./parts.js";
 
@@ -164,7 +165,7 @@ function LiveNow({ run }) {
       ? h(
           "p",
           { class: "now__seen" },
-          `${fmt.plural(seen.events, "event")} seen since this page opened`,
+          `${fmt.plural(seen.events, "event")} seen since the dashboard followed it`,
           seen.wrong
             ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`)
             : null,
@@ -334,7 +335,7 @@ export function RunPage({ run: id }) {
         Panel,
         {
           title: "health",
-          count: h("span", null, `${fmt.count(points.length)} samples since this page opened`),
+          count: h("span", null, samplesSaid(points.length)),
         },
         h(HealthBoard, { points, empty: healthMissing(run) }),
       )

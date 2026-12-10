@@ -96,6 +96,27 @@ export const holdsAll = (hay, words) => words.every((word) => hay.includes(word)
  */
 export const isWrong = (one) => one === "wrong" || one === "failed" || one === "flagged";
 
+// The words a status goes by besides its own, wherever status: is a key
+/** @type {ReadonlyMap<string, RunStatus>} */
+const STATUS_WORDS = new Map([
+  ["cut", "cut-short"],
+  ["cutshort", "cut-short"],
+  ["short", "cut-short"],
+  ["live", "running"],
+  ["run", "running"],
+  ["up", "running"],
+  ["done", "ended"],
+  ["over", "ended"],
+]);
+
+/**
+ * The status a word of status: asks for, the word itself when it is no
+ * other word for one
+ * @param {string} word
+ * @returns {string}
+ */
+export const statusWord = (word) => STATUS_WORDS.get(word) ?? word;
+
 /**
  * A page's query: as typed, and as it settled once typing paused, which
  * is what the page shows. Kept in the page's link as it settles, unless
@@ -223,6 +244,32 @@ function score(hay, words) {
 }
 
 /**
+ * A text in small letters, and for each place in it where the letter
+ * there starts and ends in the text. A letter can take more room once
+ * small (the dotted capital I of Turkish takes two places for one), so a
+ * word found in the one is not at the same places in the other.
+ * @param {string} source
+ */
+function lowered(source) {
+  const lower = source.toLowerCase();
+  // The same places in both, as for nearly every text
+  if (lower.length === source.length) return { lower, starts: null, ends: null };
+  /** @type {number[]} */
+  const starts = [];
+  /** @type {number[]} */
+  const ends = [];
+  let at = 0;
+  for (const letter of source) {
+    for (let unit = 0; unit < letter.toLowerCase().length; unit += 1) {
+      starts.push(at);
+      ends.push(at + letter.length);
+    }
+    at += letter.length;
+  }
+  return { lower, starts, ends };
+}
+
+/**
  * A text with the words found in it marked
  * @param {unknown} text
  * @param {readonly string[]} words
@@ -231,13 +278,14 @@ function score(hay, words) {
 export function highlighted(text, words) {
   const source = String(text ?? "");
   if (!words.length || !source) return source;
-  const lower = source.toLowerCase();
+  const { lower, starts, ends } = lowered(source);
   /** @type {[number, number][]} */
   const ranges = [];
   for (const word of words) {
     if (!word) continue;
     for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
-      ranges.push([at, at + word.length]);
+      const end = at + word.length;
+      ranges.push([starts?.[at] ?? at, ends?.[end - 1] ?? end]);
     }
   }
   if (!ranges.length) return source;
@@ -390,7 +438,7 @@ const PAGE_STEP = 10;
  * @param {readonly Found[]} items
  * @param {string} text
  */
-function search(items, text) {
+export function search(items, text) {
   const { terms, against, free } = parseQuery(text, PALETTE_KEYS);
   // A kind by its name, its short name or its plural
   /** @param {string} one */
@@ -401,7 +449,7 @@ function search(items, text) {
   const kinds = (terms.is ?? []).map(kindOf);
   const notKinds = (against.is ?? []).map(kindOf);
   const projects = terms.project ?? [];
-  const statuses = terms.status ?? [];
+  const statuses = (terms.status ?? []).map(statusWord);
   /** @type {[number, Found][]} */
   const ranked = [];
   for (const item of items) {
