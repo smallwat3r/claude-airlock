@@ -178,8 +178,9 @@ def _starts_of(host: Host) -> dict[tuple[str, float], Start]:
 def _status(stay: NotedStay, listing: Listing) -> tuple[Status, Container | None]:
     """What became of a run, and its container as docker listed it."""
     if stay.over is not None:
-        ended = stay.written is not None
-        return (Status.ENDED if ended else Status.CUT_SHORT), None
+        # By the launcher's word, not by what its note holds: one of
+        # before a launcher named the transcripts names none
+        return (Status.ENDED if stay.ended else Status.CUT_SHORT), None
     container = listing.sessions.get(stay.container)
     if not listing.answered:
         return Status.UNKNOWN, None

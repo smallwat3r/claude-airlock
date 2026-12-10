@@ -479,9 +479,24 @@ class LaunchTest(LauncherTest):
         old, running = started.noted_stays(self.host)
         assert (old.over is not None, old.written) == (True, None)
         assert (running.over, running.written) == (None, None)
+        # Its launcher noted it over all the same, which the one that
+        # runs is not
+        assert (old.ended, running.ended) == (True, False)
         started.note_end(self.host, "claude-proj", ["a/x.jsonl", "a/\x1by.jsonl"], 7)
         _, ended = started.noted_stays(self.host)
         assert (ended.written, ended.many) == (("a/x.jsonl", "a/y.jsonl"), 7)
+        assert ended.ended
+
+    def test_a_session_over_by_the_next_of_its_name_was_not_noted_over(self):
+        start = started.Start.of(
+            settings.Settings(), runtime.DOCKERS_OWN, "", [], ssh_agent=False
+        )
+        # Its launcher was killed: the next session took its name
+        started.note_start(self.host, "claude-proj", start)
+        started.note_start(self.host, "claude-proj", start)
+        killed, running = started.noted_stays(self.host)
+        assert (killed.over is not None, killed.ended) == (True, False)
+        assert (running.over, running.ended) == (None, False)
 
     def test_an_end_that_cannot_be_noted_is_said_and_holds_up_nothing(self, capsys):
         start = started.Start.of(

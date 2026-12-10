@@ -496,6 +496,31 @@ class RunTranscriptsTest(LauncherTest):
         assert len(listed) == 1
 
 
+class CatalogueTest(LauncherTest):
+    def test_a_run_its_launcher_noted_over_ended_whatever_the_note_names(
+        self, sandbox: None
+    ):
+        start = started.Start.of(
+            Settings(), Runtime("runc"), "claude-airlock:0", [], ssh_agent=False
+        )
+        record = started.start_record(self.host)
+        # Noted over by a launcher of before an end named the transcripts
+        started.note_start(self.host, "claude-old", start)
+        record.add(str(self.host.project_dir), "claude-old", did=started.ENDED)
+        # Over by the next session of its name alone: its launcher was
+        # killed
+        started.note_start(self.host, "claude-proj", start)
+        started.note_start(self.host, "claude-proj", start)
+        started.note_end(self.host, "claude-proj", ["a/x.jsonl"], 1)
+        listed = Catalogue(self.host, lambda: Listing(1.0, {}, {}))
+        runs = sorted(listed.snapshot().runs, key=lambda run: run.start)
+        assert [(run.container, run.status) for run in runs] == [
+            ("claude-old", Status.ENDED),
+            ("claude-proj", Status.CUT_SHORT),
+            ("claude-proj", Status.ENDED),
+        ]
+
+
 class ApiTest(LauncherTest):
     """What the API says of a session the launcher recorded."""
 

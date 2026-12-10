@@ -290,16 +290,19 @@ class NotedStay:
     """A session of the record of starts, with what its launcher noted
     when it was over: the container it ran in, when it started, when it
     was over (none for one not noted to be, see _stays: it still runs,
-    or its launcher was killed), and the transcripts its launcher saw
-    written while it ran, the first first, and how many they were (see
-    note_end). None of those for one whose launcher noted none, one not
-    over or of before a launcher did."""
+    or its launcher was killed), whether its launcher noted it over
+    (not one that is over by the next session's taking its name alone),
+    and the transcripts its launcher saw written while it ran, the first
+    first, and how many they were (see note_end). None of those for one
+    whose launcher noted none, one not over or of before a launcher
+    did."""
 
     container: str
     start: float
     over: float | None
     written: tuple[str, ...] | None = None
     many: int = 0
+    ended: bool = False
 
 
 def noted_stays(host: Host) -> list[NotedStay]:
@@ -323,6 +326,7 @@ def noted_stays(host: Host) -> list[NotedStay]:
                 over=over,
                 written=written,
                 many=many if type(many) is int and many > 0 else len(written or ()),
+                ended=ended,
             )
         if note.get("did") == STARTED:
             there[session] = len(found)
