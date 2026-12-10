@@ -439,8 +439,9 @@ export class Stream {
  * @param {Pick<Stream, "open" | "close">} stream
  * @param {(since: number) => void} missed
  * @param {Pick<Document, "hidden" | "addEventListener">} [page]
+ * @param {() => number} [clock] The time it is, the browser's unless given
  */
-export function openWhileShown(stream, missed, page = document) {
+export function openWhileShown(stream, missed, page = document, clock = () => Date.now() / 1000) {
   // When the stream was let go of, null while it is open or was never
   let since = /** @type {number | null} */ (null);
   let open = false;
@@ -453,7 +454,7 @@ export function openWhileShown(stream, missed, page = document) {
       since = null;
     } else {
       stream.close();
-      since = Date.now() / 1000;
+      since = clock();
     }
   };
   page.addEventListener("visibilitychange", follow);

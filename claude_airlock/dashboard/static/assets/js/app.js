@@ -9,7 +9,7 @@ import { h, render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { openWhileShown, Stream } from "./api.js";
-import { startClock } from "./clock.js";
+import { serverNow, startClock } from "./clock.js";
 import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
@@ -578,11 +578,15 @@ function start() {
   // What the sessions did while the page was out of sight is not in its
   // log: a note says from when to when, as the notes say what else it
   // leaves out
-  openWhileShown(stream, (since) =>
-    store.addNote({
-      project: null,
-      text: `the log has nothing from ${fmt.time(since)} to ${fmt.time(Date.now() / 1000)}, while this page was out of sight`,
-    }),
+  openWhileShown(
+    stream,
+    (since) =>
+      store.addNote({
+        project: null,
+        text: `the log has nothing from ${fmt.time(since)} to ${fmt.time(serverNow())}, while this page was out of sight`,
+      }),
+    document,
+    serverNow,
   );
 }
 

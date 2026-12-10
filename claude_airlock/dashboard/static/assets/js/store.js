@@ -4,6 +4,7 @@
 // stream is open, and the name of each project.
 
 import { batch, signal } from "@preact/signals";
+import { serverNow, toldAt } from "./clock.js";
 
 /** @import { Connection } from "./api.js" */
 /** @import { ActivityItem, Note, ProjectRef, RunsPayload } from "./types" */
@@ -49,6 +50,7 @@ export function nameProjects(projects) {
 
 /** @param {RunsPayload} payload */
 export function setRuns(payload) {
+  toldAt(payload.at);
   batch(() => {
     runs.value = payload;
     nameProjects(payload.runs.map((run) => run.project));
@@ -113,5 +115,5 @@ export function addActivity(item) {
 
 /** @param {Note} note */
 export function addNote(note) {
-  notes.value = [{ ...note, at: Date.now() / 1000 }, ...notes.value].slice(0, MOST_NOTES);
+  notes.value = [{ ...note, at: serverNow() }, ...notes.value].slice(0, MOST_NOTES);
 }

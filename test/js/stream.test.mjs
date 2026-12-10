@@ -59,6 +59,20 @@ test("a page out of sight lets go of its stream, and opens it again once shown",
   assert.ok(missed[0] >= before && missed[0] <= Date.now() / 1000);
 });
 
+test("when a page stopped following is told by the clock it is given", () => {
+  const page = new Page();
+  const missed = [];
+  openWhileShown(
+    noting(),
+    (since) => missed.push(since),
+    page,
+    () => 1234.5,
+  );
+  page.show(false);
+  page.show(true);
+  assert.deepEqual(missed, [1234.5]);
+});
+
 test("a change that changes nothing asks nothing of the stream", () => {
   const page = new Page();
   const stream = noting();

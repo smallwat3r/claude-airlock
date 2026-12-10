@@ -8,7 +8,7 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useComputed } from "@preact/signals";
 import { api, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js";
-import { now } from "../clock.js";
+import { now, serverNow } from "../clock.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useThrottled } from "../hooks.js";
@@ -81,7 +81,7 @@ export function Ago({ epoch }) {
  * @param {{ run: Pick<Run, "status" | "start" | "over"> }} props
  */
 export function Length({ run }) {
-  const at = run.status === "running" ? now.value : Date.now() / 1000;
+  const at = run.status === "running" ? now.value : serverNow();
   return h("span", { class: "length" }, fmt.duration(runLength(run, at)));
 }
 
@@ -347,7 +347,7 @@ export const RUN_COLUMNS = {
     id: "length",
     label: "up",
     numeric: true,
-    sort: (run) => runLength(run, Date.now() / 1000),
+    sort: (run) => runLength(run, serverNow()),
     cell: (run) => h(Length, { run }),
   },
   network: {
