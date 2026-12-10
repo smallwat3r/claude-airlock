@@ -829,7 +829,7 @@ class ProcessTail:
     """What is said of the processes of a running session, read as it is
     said from the file it is said to, path: how the session is doing,
     each connection and each socket that waits for them with the
-    processes that hold it, the files of secrets they open, and those
+    processes that hold it, the files of secrets they open, and the
     processes (see procwatch/watcher.py). A line still being written is taken
     once it is whole, see said_since of processes.py."""
 
@@ -881,9 +881,10 @@ class ProcessTail:
 class WatcherTail(ProcessTail):
     """What the watcher of a running session says aloud, read as it grows
     from the file it says it to, path (see aloud_path of processes.py):
-    of the processes, only those that hold a socket or a file of
-    secrets. Not the record of all that ran, which stays in the
-    sidecar."""
+    of the processes, each as it starts, until what is said of them
+    reaches MOST_ALOUD_STARTED of watcher.py, and those that hold a socket
+    or a file of secrets. Not the record of all that ran, which stays in
+    the sidecar."""
 
     def __init__(self, watcher: str, path: str) -> None:
         super().__init__(Watcher.session_of(watcher), path)

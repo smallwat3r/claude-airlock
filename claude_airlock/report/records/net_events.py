@@ -33,7 +33,6 @@ from ...recording.net.pcap import (
 )
 from ...recording.net.uploads import LEAST
 from ...recording.proc.health import health_summary
-from ...recording.proc.host_health import being_recorded
 from ...recording.proc.processes import (
     SHOWN_PARENTS,
     Opened,
@@ -1010,6 +1009,30 @@ def slowed(record: ProcessRecord) -> str:
     return SLOWED.format(longest, sum(noted.seconds for noted in late))
 
 
+def _seen_lines(
+    record: ProcessRecord, verbose: bool, session: TracedSession | None
+) -> list[str]:
+    """The first lines of the header on what a session's watcher noted:
+    how many processes ran, and who told. Of a session that runs, as its
+    watcher says them aloud (see said_aloud), which may stop before its
+    record does, which stays in the sidecar until the session is over."""
+    hint = "" if verbose else ", each one shown with --verbose"
+    seen = len(record.processes)
+    if session is None or not session.aloud:
+        told = f", as {clean(record.outside)} told" if record.outside else ""
+        return [f"  processes {seen} seen to run{told}{hint}"]
+    lines = [
+        f"  processes {seen} seen to run so far, as its watcher says them aloud{hint}"
+    ]
+    if record.starts_hushed_at is not None:
+        at = datetime.fromtimestamp(record.starts_hushed_at)
+        lines.append(
+            f"  the programs it starts are said aloud NO MORE from {at:%H:%M:%S},"
+            " the record has them all once the session is over"
+        )
+    return lines
+
+
 def watched_summary(
     record: ProcessRecord,
     verbose: bool,
@@ -1021,7 +1044,8 @@ def watched_summary(
     processes, and how it was doing. With until, when the session ended,
     a watcher that had stopped noting before then is said, and with the
     line of the record of it, a sidecar that ended before its session
-    did (see sidecar_ended)."""
+    did (see sidecar_ended). Of a session that runs, what its watcher
+    said aloud so far, see said_aloud."""
     under = clean(record.outside)
     ended = sidecar_ended("the record of its processes", session) if session else []
     if not record.processes_known:
@@ -1032,9 +1056,7 @@ def watched_summary(
             *_limit_lines(record),
             *health_summary(record.samples, record.ended),
         ]
-    hint = "" if verbose else ", each one shown with --verbose"
-    told = f", as {under} told" if record.outside else ""
-    lines = [f"  processes {len(record.processes)} seen to run{told}{hint}"]
+    lines = _seen_lines(record, verbose, session)
     lines += [f"  {line}" for line in ended]
     if record.dropped:
         lines.append(
@@ -1204,8 +1226,8 @@ def not_in_record(recorded: Recorded) -> list[str]:
     their processes were recorded, and whose record of it has no line:
     of one that is not noted to be over, the line is written as it ends,
     what was recorded is in its sidecar meanwhile, and --trace --follow
-    reads it as it runs. A record the launcher writes on the host is read
-    as it is written (see being_recorded), it is not said of. One whose
+    reads it as it runs. What was recorded of its processes so far is not
+    said of, it is in the trace, see Recorded.running. One whose
     launcher is gone has its sidecar collected by a later launch. Of one
     that is over the line went with older ones, past the most the record
     keeps, or could not be written as it ended."""
@@ -1216,7 +1238,7 @@ def not_in_record(recorded: Recorded) -> list[str]:
         for session in read_traced_sessions(host)
         if session.project == host.project_dir
     ]
-    noted += being_recorded(host)
+    noted += recorded.running
     for stay in stays_between(host, recorded.start, recorded.end):
         for recorded_as, what, of_it in RECORDED_BY:
             if recorded_as not in stay.recorded or any(

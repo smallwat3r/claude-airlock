@@ -573,9 +573,6 @@ class ApiTest(LauncherTest):
         assert run["status"] == "ended"
         assert run["project"]["path"] == str(self.project)
         assert run["conversation"]["title"] == "Fix the build"
-        # Under Docker's own runtime its processes are in a sidecar until
-        # it is over
-        assert run["started"]["recorded_outside"] is False
         assert self.dashboard.run(run["id"])["run"]["id"] == run["id"]
 
     def test_a_project_and_its_conversations(self, monkeypatch: pytest.MonkeyPatch):

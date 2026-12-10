@@ -366,8 +366,8 @@ def being_recorded(host: Host) -> list[TracedSession]:
     """This project's sessions whose record is still being written, each
     as the line its launcher writes once the record is kept (see keep),
     with no end yet: what a trace of a session that runs reads of it so
-    far. Not under a runtime a sidecar can see into, whose record stays
-    in the sidecar until the session is over."""
+    far. Under a runtime a sidecar sees into, the record stays in the
+    sidecar until the session is over, see said_aloud of processes.py."""
     return [
         TracedSession(
             record.session, record.project, record.start, processes=record.path.name

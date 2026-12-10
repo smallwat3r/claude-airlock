@@ -50,11 +50,10 @@ const FLAG_TONES = { out: "warning", rewrite: "critical", trust: "serious" };
 // The most places a command's cell names, the others counted after them
 const MOST_PLACES_NAMED = 2;
 
-// What a session's capture and the record of its processes hold shows
-// once it is over, as its launcher copies them out of its sidecars and
-// notes them: none of it while it runs, but for what a filtered session
-// asks the egress proxy (see filteredRun), and what runs in a session
-// recorded from outside (see toldAsItRuns)
+// What a session's capture holds shows once it is over, as its launcher
+// copies it out of its sidecar and notes it: none of it while it runs,
+// but for what a filtered session asks the egress proxy (see
+// filteredRun). The programs it starts show as it runs (see programsLive)
 const ONCE_OVER = "once the session is over";
 const IN_SIDECARS =
   "its launcher copies it out of the session's sidecars as it ends, claude-airlock --trace --follow shows it as it happens";
@@ -91,15 +90,20 @@ function filteredRun(id, live) {
 }
 
 /**
- * Whether a conversation's trace has what runs in its session and its
- * health as the session runs: recorded on the host, under a runtime no
- * sidecar sees into (gVisor), not in a sidecar until it is over
+ * Whether the launcher records that of a session, as its start says
+ * @param {Run | null} run
+ * @param {string} what connections, processes...
+ */
+const records = (run, what) => (run?.started?.recorded ?? []).includes(what);
+
+/**
+ * Whether a conversation's trace has the programs its session starts as
+ * the session runs: those its process watcher says aloud, or gVisor tells
+ * the host, whose record has them all once it is over
  * @param {string} id
  * @param {boolean} live
  */
-function toldAsItRuns(id, live) {
-  return live && (runningOf(id)?.started?.recorded_outside ?? false);
-}
+const programsLive = (id, live) => live && records(runningOf(id), "processes");
 
 /**
  * What is said of the capture of a filtered session that runs, after
@@ -107,9 +111,7 @@ function toldAsItRuns(id, live) {
  * @param {Run} run
  */
 function captureLater(run) {
-  return (run.started?.recorded ?? []).includes("connections")
-    ? `, what its capture holds shows ${ONCE_OVER}`
-    : "";
+  return records(run, "connections") ? `, what its capture holds shows ${ONCE_OVER}` : "";
 }
 
 /**
@@ -419,7 +421,8 @@ const ranked = (counts) =>
 function ToolsTab({ trace, live, opened }) {
   const { tally } = trace;
   const { counted, doors } = tally;
-  const later = live && !toldAsItRuns(trace.id, live) ? `listed ${ONCE_OVER}` : null;
+  // Of a session whose programs show as it runs, none so far
+  const yet = programsLive(trace.id, live);
   return h(
     "div",
     { class: "boxes" },
@@ -434,7 +437,7 @@ function ToolsTab({ trace, live, opened }) {
       items: tally.programs,
       opened,
       all: counted.programs.all,
-      empty: later ?? "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
+      empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
     }),
     h(ListBox, {
       title: "files of secrets opened",
@@ -442,14 +445,14 @@ function ToolsTab({ trace, live, opened }) {
       opened,
       all: counted.secrets.all,
       tone: "critical",
-      empty: later ?? "none",
+      empty: yet ? "none yet" : "none",
     }),
     h(ListBox, {
       title: "listening",
       items: tally.listening,
       opened,
       all: counted.listening.all,
-      empty: later ?? "nothing listened",
+      empty: yet ? "nothing yet" : "nothing listened",
     }),
     h(ListBox, {
       title: "doors out of the sandbox",
@@ -598,19 +601,13 @@ function CommandsTab({ slug, id, trace, live }) {
   );
   const reloads = useReadsSince(trace.made);
   const { commands } = trace;
-  if (!commands.all) {
-    if (toldAsItRuns(trace.id, live))
-      return h(Empty, {
-        text: "no command yet",
-        hint: "they show as its trace is read again",
-      });
-    return live
-      ? h(Empty, { text: `the commands show ${ONCE_OVER}`, hint: IN_SIDECARS })
+  if (!commands.all)
+    return programsLive(trace.id, live)
+      ? h(Empty, { text: "no command yet", hint: "they show as its trace is read again" })
       : h(Empty, {
           text: "no command recorded",
           hint: "the programs a session starts are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
         });
-  }
   return [
     h(
       "div",
@@ -823,7 +820,6 @@ function tabCards(trace, live) {
   const fetched = pages ? `${fmt.plural(pages, "page")} fetched` : null;
   const peak = Math.max(0, ...health.points.map((point) => point.memory).filter(fmt.isNumber));
   const once = live ? "once over" : "none recorded";
-  const asItRuns = toldAsItRuns(trace.id, live);
   // Of a live session, no count until it is over: not one of nothing
   const unknown = live ? { count: null } : {};
   return {
@@ -849,9 +845,9 @@ function tabCards(trace, live) {
       ? { count: commands.all, detail: `${fmt.count(commands.flagged)} flagged`, tone: "serious" }
       : commands.all
         ? { count: commands.all, detail: `${fmt.count(commands.git)} of git or gh` }
-        : asItRuns
+        : programsLive(trace.id, live)
           ? { count: 0, detail: "live" }
-          : { ...unknown, detail: once },
+          : { detail: "none recorded" },
     files: outside
       ? { count: written, detail: `${fmt.count(outside)} outside the project`, tone: "warning" }
       : {
@@ -877,18 +873,13 @@ function tabCards(trace, live) {
 function LiveBar({ trace, problem, tagged, auto, onAuto, onRefresh }) {
   const run = runningOf(trace.id);
   const filtered = run?.started?.net_filter ?? false;
-  const outside = run?.started?.recorded_outside ?? false;
   /** @type {string[]} */
   const asItRuns = [
     ...(filtered ? ["requests through the egress proxy"] : []),
-    ...(outside ? ["programs"] : []),
+    ...(records(run, "processes") ? ["programs"] : []),
     "health",
   ];
-  const later = filtered
-    ? "the rest"
-    : outside
-      ? "its connections"
-      : "its connections and programs";
+  const later = filtered ? "the rest" : "its connections";
   const shown = run
     ? `the sandbox's ${fmt.listed(asItRuns)} ${asItRuns.length > 1 ? "show" : "shows"} as it runs, ${later} ${ONCE_OVER}`
     : `the sandbox's connections, programs and health show ${ONCE_OVER}`;

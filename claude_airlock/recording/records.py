@@ -83,6 +83,10 @@ class TracedSession:
     # stopped looking before its session ended, see ProcessRecord. None
     # when docker did not say, or it ended otherwise
     ended_with_session: float | None = None
+    # Of a session that runs, that its processes are those its watcher
+    # said aloud so far (see said_aloud of processes.py), not its record,
+    # which stays in the sidecar until it is over. Never on a line
+    aloud: bool = False
 
     def as_line(self) -> dict[str, object]:
         """The session as its line of the record."""

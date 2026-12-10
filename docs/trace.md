@@ -644,7 +644,7 @@ a session that made no connection:
 | `DAMAGED` | A part holds a packet tcpdump cannot have written as it is, what a failed write leaves (a full disk): what comes after is not read. It says after how many packets and at what time |
 | `EMPTY` | A part could not be copied out of its sidecar when the others were |
 | `LOST` | The capture could not be copied out of its sidecar as the session ended, said then with what the sidecar said last. Of a session whose launcher was killed, when a launcher next runs |
-| `NOT IN THE TRACE` | The session still runs: its record is copied out of its sidecar as it ends, and `--trace --follow` reads it meanwhile. What gVisor tells of what runs in a session is in the trace as it is written |
+| `NOT IN THE TRACE` | The session still runs: its record is copied out of its sidecar as it ends, and `--trace --follow` reads it meanwhile. What runs in a session is in the trace as it runs, as its watcher says it aloud (see [What ran](#what-ran)) or gVisor tells it |
 | `NO LONGER KEPT` | The record let go of it, or it could not be written as the session ended. Said of the record of processes too |
 | `STOPPED at its packet limit`, `GAP` | A part of the capture filled up, see below |
 
@@ -997,7 +997,11 @@ sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  closed after 0.4s
 
 While the session runs the record stays in the sidecar, out of its
 reach, and which process holds each connection is said as it happens for
-`--trace --follow` and line mode. There Claude Code itself is named
+`--trace --follow` and line mode. So is each program it starts, for a
+trace made meanwhile, whose header says so (`processes 12 seen to run so
+far, as its watcher says them aloud`): past 4 MB of them it says `the
+programs it starts are said aloud NO MORE from 14:02:11`, the record has
+them all once the session is over. There Claude Code itself is named
 `Claude Code` (`by: [812] curl -sS https://example.com < bash < Claude
 Code`): the first process of the image's program, started by the
 container's init, which the session cannot replace.
@@ -1629,6 +1633,7 @@ what the last column shows says so.
 | A transcript rewritten shorter | Past the fifth time, a copy is added to the last one put aside, up to 512 MB | `NOT ALL KEPT` |
 | Files of secrets a process opens | 500 noted of each kind, 1000 known by their inode in one session, of each directory of them the first 256 at a look | `NOT NOTED`, `NOT LOOKED FOR` |
 | Which process holds a connection, said while a session runs | 2 MB in one session | `which process makes a connection is no longer said` |
+| The programs a session starts, said while it runs | 4 MB in one session | `said aloud NO MORE` |
 | Sockets open at once, what is read of a process | 20,000, 32 kB of its command line, its first 65536 descriptors (as many as it can hold open, see [Hardening](sandbox.md#hardening)) | `NOT LOOKED FOR` |
 | Under gVisor, a program's arguments, one place connected to | 1 MB, 256 times within 5 seconds | cut, `and more` |
 | Plugins of a start | 100 by name, 100 characters of a name, 40 of a version, 32 kB of the note | `and 3 more`, `...`, `NOT NOTED, too long to be: plugins` |

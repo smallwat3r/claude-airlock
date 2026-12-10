@@ -22,7 +22,7 @@ from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, reque
 from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
 from ...recording.net.pcap import Capture
 from ...recording.proc.host_health import being_recorded
-from ...recording.proc.processes import ProcessRecord, session_record
+from ...recording.proc.processes import ProcessRecord, said_aloud, session_record
 from ...recording.records import TracedSession, recorded_sessions
 from ...recording.started import Stay, stay_between, stays_between
 from ...recording.transcripts.compared import Compared
@@ -58,9 +58,15 @@ class Recorded:
     @classmethod
     def between(cls, host: Host, start: float, end: float) -> Recorded:
         """What is kept of this project's sessions that ran at some point
-        between start and end, and what is written so far of those that
-        run, where that is on the host (see being_recorded)."""
+        between start and end, and of those that run, what was recorded of
+        their processes so far: the record of one recorded from outside
+        (see being_recorded), what the watcher of another said aloud (see
+        said_aloud)."""
         running = [session for session in being_recorded(host) if session.start <= end]
+        stays = stays_between(host, start, end)
+        running += said_aloud(
+            host, [(stay.container, stay.start) for stay in stays if stay.over is None]
+        )
         return cls(host, [*recorded_sessions(host, start, end), *running], start, end)
 
     @cached_property
@@ -129,6 +135,16 @@ class Recorded:
         if begins is None or started is None or begins <= started:
             return None
         return begins
+
+    @property
+    def running(self) -> list[TracedSession]:
+        """The sessions that run whose processes were recorded so far, see
+        between: a line of the record that tells of processes has an end."""
+        return [
+            session
+            for session in self.sessions
+            if session.processes and session.end is None
+        ]
 
     @property
     def filtered(self) -> list[TracedSession]:

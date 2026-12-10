@@ -52,7 +52,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -200,10 +200,47 @@ class Watcher(Sidecar):
 
 def aloud_path(host: Host, watcher: str) -> str:
     """The file the watcher of that name says aloud to, see procwatch:
-    among the records, where no session is given anything. Its name is
+    among the records, where no session is given anything, its directory
+    made the user's alone where it is not there."""
+    private_dir(_aloud_dir(host))
+    return _aloud_file(host, watcher)
+
+
+def _aloud_dir(host: Host) -> str:
+    return os.path.join(host.state.process_records_dir, ALOUD_DIR)
+
+
+def _aloud_file(host: Host, watcher: str) -> str:
+    """The file the watcher of that name says aloud to. Its name is
     docker's, which has no slash."""
-    directory = private_dir(os.path.join(host.state.process_records_dir, ALOUD_DIR))
-    return os.path.join(directory, os.path.basename(watcher) + ".jsonl")
+    return os.path.join(_aloud_dir(host), os.path.basename(watcher) + ".jsonl")
+
+
+def said_aloud(host: Host, running: Iterable[tuple[str, float]]) -> list[TracedSession]:
+    """Of this project's sessions that run, each by its container and its
+    start, what their watchers said aloud so far (see procwatch), each as
+    a session of the record with no end, whose processes are those said.
+    None of a session whose watcher said nothing since it started: the
+    file of an earlier session of the name is made anew once its watcher
+    starts, after the session itself."""
+    found = []
+    for container, start in running:
+        aloud = _aloud_file(host, Watcher.name_for(container))
+        try:
+            if os.stat(aloud).st_mtime < start:
+                continue
+        except OSError:
+            continue
+        found.append(
+            TracedSession(
+                container,
+                host.project_dir,
+                start,
+                processes=os.path.basename(aloud),
+                aloud=True,
+            )
+        )
+    return found
 
 
 def _watcher_copy(host: Host, watcher: str) -> str:
@@ -645,9 +682,10 @@ class ProcessRecord:
     # Each time lines could not be written to it, in the order it said so
     unwritten: list[Unwritten] = field(default_factory=list)
     # When it said it would say no more aloud of connections and their
-    # processes, none for one that did not: of what is read while a
-    # session runs, see procwatch
+    # processes, and of the programs started, none for one that did not:
+    # of what is read while a session runs, see procwatch
     hushed_at: float | None = None
+    starts_hushed_at: float | None = None
     # Every how many seconds the watcher said it was there, none for one
     # that did not say it would, and the time of the last line it wrote
     beat: float | None = None
@@ -731,6 +769,8 @@ class ProcessRecord:
             self.full_at = when
         if note == Note.HUSHED and self.hushed_at is None:
             self.hushed_at = when
+        if note == Note.STARTS_HUSHED and self.starts_hushed_at is None:
+            self.starts_hushed_at = when
         if note == Note.TOO_MANY_OPENED:
             self.too_many_opened.add(str(said.get("secret", "")))
         if note == Note.TOO_MANY_DESCRIPTORS and self.too_many_descriptors is None:
@@ -745,18 +785,25 @@ class ProcessRecord:
             if gap.lines > 0 and gap.since <= gap.until < math.inf:
                 self.unwritten.append(gap)
         if note == Note.STARTED:
-            beat = said.get("beat")
-            if isinstance(beat, (int, float)) and not isinstance(beat, bool):
-                self.beat = float(beat) if beat > 0 else None
-            touched = said.get("touched")
-            self.touches = (
-                isinstance(touched, (int, float))
-                and not isinstance(touched, bool)
-                and touched > 0
-            )
-            self.outside = str(said.get("outside", ""))
-            if self.watched_from is None:
-                self.watched_from = when
+            self._started(when, said)
+
+    def _started(self, when: float, said: dict) -> None:
+        """Take the note that the watcher started, or the launcher of a
+        record of its own: how often it says it is there, whether its
+        looks touch the record, and who it is told by of a session it
+        records from outside."""
+        beat = said.get("beat")
+        if isinstance(beat, (int, float)) and not isinstance(beat, bool):
+            self.beat = float(beat) if beat > 0 else None
+        touched = said.get("touched")
+        self.touches = (
+            isinstance(touched, (int, float))
+            and not isinstance(touched, bool)
+            and touched > 0
+        )
+        self.outside = str(said.get("outside", ""))
+        if self.watched_from is None:
+            self.watched_from = when
 
     def _limit(self, _when: float, said: dict) -> None:
         if said["limit"] == "pids":
@@ -1139,8 +1186,9 @@ def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:
     wrote it ended, none when it has none or it is no longer kept."""
     if not session.processes:
         return None
+    directory = _aloud_dir(host) if session.aloud else host.state.process_records_dir
     try:
-        record = read_record(Path(host.state.process_records_dir, session.processes))
+        record = read_record(Path(directory, session.processes))
     except OSError:
         return None
     record.sidecar_ended(session)

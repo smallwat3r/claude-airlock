@@ -37,6 +37,7 @@ from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.proc import health, processes, secrets
 from claude_airlock.recording.procwatch import watcher
 from claude_airlock.recording.records import TracedSession
+from claude_airlock.recording.started import Start, note_start
 from claude_airlock.report import follow, tails
 from claude_airlock.report.records import net_events, unseen
 from claude_airlock.settings import Host
@@ -112,10 +113,15 @@ class WatcherTest:
                     inode = waiting[(server.getsockname()[1], "127.0.0.1", 0)]
                     holders = procwatch.tables.Holders().of({inode}, [os.getpid()])
                     assert holders == {inode: [os.getpid()]}
-                out = io.StringIO()
-                watcher.Watch(out, aloud=io.StringIO()).look()
+                out, aloud = io.StringIO(), io.StringIO()
+                watcher.Watch(out, aloud=aloud).look()
                 seen = [json.loads(line) for line in out.getvalue().splitlines()]
                 (slept,) = (line for line in seen if line.get("pid") == sleeper.pid)
+                # And said aloud as it is noted, for what follows the session
+                said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+                assert [line for line in said if line.get("pid") == sleeper.pid] == [
+                    slept
+                ]
                 assert slept["argv"] == ["sleep", "30"]
                 assert slept["ppid"] == os.getpid()
                 assert slept["exe"].endswith("sleep")
@@ -670,10 +676,11 @@ class WatcherTest:
             (812, True),
             (813, False),
         ]
+        # Said aloud as they are noted, not again for the connection
         said = [json.loads(line) for line in aloud.getvalue().splitlines()]
         assert [(line["pid"], line["image"]) for line in said if "exe" in line] == [
-            (813, False),
             (812, True),
+            (813, False),
         ]
         # Not where it cannot tell
         out = io.StringIO()
@@ -962,8 +969,8 @@ class WatcherTest:
 
     def test_no_more_is_said_aloud_of_connections_than_docker_is_to_keep(self):
         out, aloud = io.StringIO(), io.StringIO()
-        watch = self.holding(out, aloud)
         with mock.patch.object(watcher, "MOST_ALOUD", 2000):
+            watch = self.holding(out, aloud)
             for port in range(40000, 40100):
                 watch._look_at_connections({(port, "203.0.113.9", 443): str(port)}, [])
             # How the session is doing is still said, every so often
@@ -977,6 +984,34 @@ class WatcherTest:
         # The record has them all
         kept = [json.loads(line) for line in out.getvalue().splitlines()]
         assert len([line for line in kept if "port" in line]) == 100
+
+    def test_no_more_is_said_aloud_of_programs_started_than_docker_is_to_keep(self):
+        out, aloud = io.StringIO(), io.StringIO()
+        with mock.patch.object(watcher, "MOST_ALOUD_STARTED", 2000):
+            watch = watcher.Watch(
+                out,
+                lambda pid: ("2", 1, "/usr/bin/true", ["true", str(pid)]),
+                aloud=aloud,
+            )
+            watch._look_at_processes(list(range(100, 200)), 0.0)
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert len(aloud.getvalue()) < 2500
+        assert [line.get("note") for line in said].count("starts hushed") == 1
+        assert said[-1]["note"] == "starts hushed"
+        assert noted(*said).starts_hushed_at == said[-1]["t"]
+        # The record has them all
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert len([line for line in kept if "exe" in line]) == 100
+        # What is said of connections is not hushed for it: one not said
+        # as it started is said with the connection it holds
+        watch._holders.of = lambda inodes, pids: {inode: [199] for inode in inodes}
+        watch._look_at_connections({(40212, "203.0.113.9", 443): "7"}, [199])
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert [line.get("pid") or line.get("port") for line in said[-2:]] == [
+            199,
+            40212,
+        ]
+        assert said[-2]["argv"] == ["true", "199"]
 
 
 class RecordTest:
@@ -1771,7 +1806,7 @@ class HealthWatchTest:
         ]
 
     def test_it_is_said_aloud_too_for_who_follows_the_session(self):
-        self.watch.note(aloud=True, health={"cpu": 1.0})
+        self.watch.say(health={"cpu": 1.0})
         self.watch.note(pid=5, argv=["quiet"])
         assert self.aloud.getvalue() == self.out.getvalue().splitlines(True)[0]
 
@@ -2329,6 +2364,35 @@ class SidecarTest(LauncherTest):
         result = self.launch("--trace", *args)
         assert result.status == 0, result.stderr
         return result.stdout
+
+    def test_a_running_session_is_traced_from_what_its_watcher_said_aloud(self):
+        start = Start("runc", "", "16g", "512", "", False, recorded=("processes",))
+        note_start(self.host, "claude-proj", start)
+        aloud = Path(processes.aloud_path(self.host, SIDECAR))
+        lines = [
+            ran(self.now + 1, 7, 1, "claude"),
+            ran(self.now + 2, 60, 7, "git", "status"),
+            {"t": self.now + 3, "health": {"mem": [GIB, 16 * GIB]}},
+        ]
+        aloud.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        shown = self.launch("--trace", "--verbose").stdout
+        assert "processes 2 seen to run so far, as its watcher says them aloud" in shown
+        # How it is doing too, which it says aloud as it notes it
+        assert "memory 1g of 16g (6%) at most" in shown
+        assert "  exec        [60] git status" in shown
+        assert "NOT IN THE TRACE" not in shown
+        # Past what it says of them, the record has the rest once it is over
+        with open(aloud, "a") as said:
+            said.write(json.dumps({"t": self.now + 3, "note": "starts hushed"}) + "\n")
+        assert "the programs it starts are said aloud NO MORE from" in (
+            self.launch("--trace").stdout
+        )
+        # Not what the watcher of an earlier session of the name said
+        os.utime(aloud, (self.now - 60, self.now - 60))
+        shown = self.launch("--trace", "--verbose").stdout
+        assert "git status" not in shown
+        assert "NOT IN THE TRACE" in shown
 
     def test_a_session_that_ran_into_its_limits_is_said_to(self):
         with open(self.record_file, "a") as record:

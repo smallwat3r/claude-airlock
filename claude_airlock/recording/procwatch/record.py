@@ -48,6 +48,9 @@ class Note(enum.StrEnum):
     # and their processes, see MOST_ALOUD of watcher.py: the record has
     # the rest
     HUSHED = "hushed"
+    # And as the last of what is said there of the programs started, see
+    # MOST_ALOUD_STARTED of watcher.py
+    STARTS_HUSHED = "starts hushed"
     # There were more sockets at once than are kept, see MOST_SOCKETS of
     # tables.py: the processes of the rest were not looked for
     TOO_MANY_SOCKETS = "too many sockets"

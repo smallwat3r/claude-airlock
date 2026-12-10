@@ -146,12 +146,12 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 
 A conversation that a running session still writes to reads its trace
 again on `refresh`, or every 15 seconds once that is ticked: its calls,
-the files it wrote and the pages it fetched as they come. Its health
-tab draws the sandbox as the dashboard follows it, and the net tab of a
-filtered session its requests through the egress proxy. Under gVisor,
-the programs and the commands it ran and its health come as they do
-too. Its other connections, and the programs and commands of a session
-under Docker's own runtime, show once the session is over, see
+the files it wrote and the pages it fetched as they come, and the
+programs and commands it runs, as the sandbox's watcher says them or
+gVisor tells them (see [What ran](trace.md#what-ran)). Its health tab
+draws the sandbox as the dashboard follows it, and the net tab of a
+filtered session its requests through the egress proxy. Its other
+connections show once the session is over, see
 [what it reaches](#the-key-and-what-it-reaches).
 
 ### The network
@@ -239,18 +239,17 @@ values:
   sessions run through a proxy of its own, which lets it list the
   containers and nothing else.
 - **The network of a session that runs** shows once the session is
-  over, and so do the programs it ran and the whole of its health: their
-  records stay in the session's sidecars until the launcher copies them
-  out as it ends, and reading them before that takes `docker exec`,
-  which the dashboard is not given. Under gVisor no sidecar sees into
-  the session, and the launcher writes what gVisor tells of what runs in
-  it and its health on the host as it runs: those show as they come. What a filtered session asks of the
-  egress proxy shows as it happens, read from the proxy's log: in the
-  log of its page, and in the net tab of its conversation, counted by
-  where it asked to go. Its memory, CPU and processes show as the
-  dashboard follows them, on the page of the session and on the health
-  tab of its conversation, and `--trace --follow` shows its network as
-  it happens.
+  over: its capture stays in the session's sidecar until the launcher
+  copies it out as it ends, and reading it before that takes
+  `docker exec`, which the dashboard is not given. What runs in the
+  session and its health show as they come: its watcher says them to a
+  file of the launcher's as it notes them, and under gVisor the launcher
+  writes what gVisor tells on the host. What a filtered session asks of the egress
+  proxy shows as it happens, read from the proxy's log: in the log of
+  its page, and in the net tab of its conversation, counted by where it
+  asked to go. Its memory, CPU and processes show as the dashboard
+  follows them, on the page of the session and on the health tab of its
+  conversation, and `--trace --follow` shows its network as it happens.
 
 ## The API
 

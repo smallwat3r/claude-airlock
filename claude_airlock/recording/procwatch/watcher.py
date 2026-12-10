@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import math
 import os
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TextIO, TypedDict
 
 from .addresses import RESOLVER, is_loopback
@@ -81,6 +83,9 @@ SAID_PARENTS = 3
 # their processes stops at this size, with a last word that it did. The
 # record goes on, it is what is said aloud that is kept on the host.
 MOST_ALOUD = 2 * 1024 * 1024
+# And of the programs started, apart: a session that starts many does not
+# hush what is said of its connections
+MOST_ALOUD_STARTED = 4 * 1024 * 1024
 # The version of the header capset is given, see _take_identity
 _CAPABILITY_VERSION_3 = 0x20080522
 
@@ -127,6 +132,29 @@ def _new(current: Sockets, noted: set[Socket]) -> Sockets:
     return {key: inode for key, inode in current.items() if (key, inode) not in noted}
 
 
+@dataclass
+class Voice:
+    """What is said aloud of one kind of line, which the session chooses
+    how many of there are and which is kept until it is over: no more of
+    them than most, then a last word that no more come (see Note)."""
+
+    most: float
+    last_word: str
+    spoken: int = 0
+    hushed: bool = False
+
+    def allows(self, line: str) -> str | None:
+        """What is said for a line: itself while there is room for it, the
+        last word once there is not, nothing after that."""
+        if self.hushed:
+            return None
+        if self.spoken + len(line) > self.most:
+            self.hushed = True
+            line = stamped(note=self.last_word)
+        self.spoken += len(line)
+        return line
+
+
 class InDirectory(TypedDict, total=False):
     """What a line of a process says of the directory it runs in, see
     Watch._in_directory."""
@@ -159,13 +187,15 @@ class Watch:
         # it was last looked at
         self._processes: dict[int, tuple[tuple, float, float]] = {}
         # The parent of each, and what each was when it was last said
-        # aloud next to a socket it holds, see _say_who
+        # aloud, as it started or next to a socket it holds, see _say_who
         self._parents: dict[int, int] = {}
         self._said: dict[int, tuple] = {}
-        # How much was said aloud of connections and their processes,
-        # and whether that has stopped, see MOST_ALOUD
-        self._spoken = 0
-        self._hushed = False
+        # What is said aloud: how the session is doing, always, of its
+        # connections and the processes that hold them, and of the
+        # programs it starts, each no more than so much, see Voice
+        self._always = Voice(math.inf, "")
+        self._of_sockets = Voice(MOST_ALOUD, Note.HUSHED)
+        self._of_starts = Voice(MOST_ALOUD_STARTED, Note.STARTS_HUSHED)
         # The connections and the sockets that wait for them that were
         # noted and are still there, see _new, and how often the holder
         # of each connection not noted yet was looked for
@@ -219,61 +249,50 @@ class Watch:
         return os.path.basename(program or (argv[0] if argv else "?"))[:NAME_LENGTH]
 
     def note(
-        self,
-        reserved: bool = False,
-        aloud: bool = False,
-        counted: bool = False,
-        **said: object,
-    ) -> None:
+        self, reserved: bool = False, aloud: Voice | None = None, **said: object
+    ) -> bool:
         """Add a line to the record, of the part that is reserved or of
         the other, while there is room for it, see Room of record.py. A
-        line said aloud goes to the file to say aloud to too, no more of
-        them than to the record, and of those that are counted no more
-        than MOST_ALOUD, see _speak. The word that the record is full is
-        the record's alone."""
+        line said aloud goes to the file to say aloud to too, as its voice
+        allows, no more of them than to the record. The word that the
+        record is full is the record's alone. Whether it was said aloud."""
         line = stamped(**said)
         fitted = self._room.fitted(line, reserved)
         if fitted is None:
-            return
+            return False
         self._write(fitted)
-        if aloud and fitted is line:
-            self._speak(line, counted)
+        return aloud is not None and fitted is line and self._speak(line, aloud)
 
     def _write(self, line: str) -> None:
         """Write a line to the record, one that cannot be written counted
         and said once one can be, see Unwritten."""
         self._unwritten.write(self._out, self._room, line)
 
-    def _speak(self, line: str, counted: bool = False) -> None:
+    def _speak(self, line: str, voice: Voice) -> bool:
         """Say a line aloud, for what follows the session as it runs: to
-        the file it was given. One that is counted, a connection or a
-        process next to it, only while less than MOST_ALOUD of them was
-        said: how many there are is the session's to choose, and what is
-        said is kept until the session is over. Past that a last word
-        says so, and no more of them come."""
-        if counted:
-            if self._hushed:
-                return
-            if self._spoken + len(line) > MOST_ALOUD:
-                self._hushed = True
-                line = stamped(note=Note.HUSHED)
-            self._spoken += len(line)
+        the file it was given, as its voice allows. Whether it was said:
+        a line not written is one nobody listens to, the record has it."""
+        allowed = voice.allows(line)
+        if allowed is None:
+            return False
         try:
-            self._aloud.write(line)
+            self._aloud.write(allowed)
             self._aloud.flush()
         except (OSError, ValueError):
-            # Not written, or the file is closed: nobody listens, the
-            # record has it. A line cut short is ended by the next
-            pass
+            # Not written, or the file is closed. A line cut short is
+            # ended by the next
+            return False
+        return allowed is line
 
     def _say_who(self, held_by: list[int]) -> None:
         """Say aloud which processes hold a socket, ahead of the line of
         the socket: the one started last of those that hold it and those
         it comes from, then the others that hold it, each as the record
-        has it, unless it was said as that before. The record has every
-        process, the output only those a connection is tied to. Given the
-        holders in the order they started, see _by_start, no more of them
-        than MOST_HOLDERS."""
+        has it, unless it was said as that before, as it started or next
+        to another socket. Of what is said of connections, as what is said
+        of the programs started may be hushed by then. Given the holders in
+        the order they started, see _by_start, no more of them than
+        MOST_HOLDERS."""
         pid = started_last(held_by) if held_by else 0
         line: list[int] = []
         for _ in range(SAID_PARENTS + 1):
@@ -290,7 +309,7 @@ class Watch:
         as that before, see _say_who. False for one that is not known, or
         once nothing more is said, see _speak."""
         known = self._processes.get(pid)
-        if not known or self._hushed:
+        if not known or self._of_sockets.hushed:
             return False
         what = known[0]
         if self._said.get(pid) != what:
@@ -303,7 +322,7 @@ class Watch:
                 argv=argv,
                 **self._of_image(pid),
             )
-            self._speak(said, counted=True)
+            self._speak(said, self._of_sockets)
         return True
 
     def _in_directory(self, pid: int) -> InDirectory:
@@ -344,7 +363,7 @@ class Watch:
     def say(self, **said: object) -> None:
         """Write a line to the record and say it aloud, see note. The
         line does not use the reserved part of the record."""
-        self.note(reserved=False, aloud=True, counted=False, **said)
+        self.note(reserved=False, aloud=self._always, **said)
 
     def start(self) -> None:
         """Note that the watcher got as far as to watch, and how it tells
@@ -494,8 +513,7 @@ class Watch:
             self._say_who([pid])
             self.note(
                 reserved=True,
-                aloud=True,
-                counted=True,
+                aloud=self._of_sockets,
                 opened=kept_path(path),
                 secret=kind,
                 pids=[pid],
@@ -550,14 +568,19 @@ class Watch:
                 self._images.pop(pid, None)
             else:
                 self._images[pid] = image
-            self.note(
+            # Said aloud as it is noted, for what follows the session to
+            # list what it runs: not again as it holds a socket, see
+            # _say_who
+            if self.note(
+                aloud=self._of_starts,
                 pid=pid,
                 ppid=parent,
                 exe=program,
                 argv=argv,
                 **self._in_directory(pid),
                 **self._of_image(pid),
-            )
+            ):
+                self._said[pid] = what
             known = (what, now, now)
             # The files of secrets it holds are noted again, as held by
             # what it is now: a shell that opens a key and becomes the
@@ -606,8 +629,7 @@ class Watch:
             self._say_who(held_by)
             self.note(
                 reserved=True,
-                aloud=True,
-                counted=True,
+                aloud=self._of_sockets,
                 port=port,
                 to=to,
                 to_port=to_port,
@@ -650,8 +672,7 @@ class Watch:
                 self._say_who(held_by)
             self.note(
                 reserved=reachable,
-                aloud=reachable,
-                counted=True,
+                aloud=self._of_sockets if reachable else None,
                 listen=port,
                 on=on,
                 pids=held_by,

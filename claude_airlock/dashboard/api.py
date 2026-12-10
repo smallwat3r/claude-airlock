@@ -50,7 +50,6 @@ from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
 from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
-from ..sandbox.runtime import recorded_outside
 from ..settings import Host
 from .catalogue import Catalogue, Project, Run, Snapshot, Status
 from .conversations import Conversations
@@ -127,12 +126,7 @@ def as_json(value: object) -> bytes:
 def _start_said(start: Start | None) -> dict | None:
     if start is None:
         return None
-    return {
-        **start.fields(),
-        "network": start.network,
-        "limits": start.limits,
-        "recorded_outside": recorded_outside(start.runtime),
-    }
+    return {**start.fields(), "network": start.network, "limits": start.limits}
 
 
 def _row_said(row: SessionRow) -> dict:

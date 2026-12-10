@@ -172,12 +172,6 @@ export interface Started {
   network: "open" | "filtered" | "filtered, asks";
   /** The limits said for people, memory 4g, processes 512, all CPUs. */
   limits: string;
-  /**
-   * Whether what runs in it and its health are recorded on the host as it
-   * runs, under a runtime no sidecar sees into (gVisor): its trace has them
-   * then, not once it is over.
-   */
-  recorded_outside: boolean;
 }
 
 /** A point of the series of a session's health, each figure null where the sample had none. */

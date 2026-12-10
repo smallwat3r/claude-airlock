@@ -84,11 +84,6 @@ class RuntimeTest:
         assert (hostnet.JOINABLE, hostnet.no_host_sockets) == (False, "")
         assert not [n for n in hostnet.notes(asked) if "resolve" in n]
         assert gvisor("--host-uds=create").no_host_sockets
-        # What runs under it is recorded from outside, as the name it is
-        # shown by tells
-        assert runtime.recorded_outside(plain.shown)
-        assert not runtime.recorded_outside("crun")
-        assert not runtime.recorded_outside(runtime.DOCKERS_OWN.shown)
 
     def test_arguments_that_are_not_visible_are_assumed_to_be_right(self):
         said = {"runtimeType": "io.containerd.runsc.v1"}

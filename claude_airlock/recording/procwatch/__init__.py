@@ -38,11 +38,14 @@ memory, with the large ones that are gone since. Those two are said aloud
 as well, for what follows a session as it runs: the record stays in the
 sidecar until the session is over. So are the second and the third, of
 what is not on the session's own loopback, each after the first of the
-process that holds the socket and of those it comes from: which process
-made a connection is then known while the session runs, without all its
-processes being said aloud. No more of that than MOST_ALOUD of watcher.py,
-what is said aloud is kept until the session is over. It is said to a file
-of the launcher's, which no session has. The seventh when looks came much
+process that holds the socket and of those it comes from, unless that was
+said as it is: which process made a connection is then known while the
+session runs. No more of that than MOST_ALOUD of watcher.py, what is said
+aloud is kept until the session is over. And the first, as it is noted,
+for what runs in the session to be listed as it runs, no more of it than
+MOST_ALOUD_STARTED: a session that starts many programs does not hush
+what is said of its connections. It is said to a file of the launcher's,
+which no session has. The seventh when looks came much
 later than they are meant to, which is the session's doing: how many did
 since it was last said, how long after the look before them in all, and
 the longest of those. What lived shorter than that, then, was not seen.
