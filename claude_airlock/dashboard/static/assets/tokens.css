@@ -10,7 +10,7 @@
   color-scheme: dark;
 
   /* One family, the system's own: nothing is loaded */
-  --font-mono: Monaco, "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --font-mono: Monaco, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
 
   /* Type: a dense body, the title one step above it */
   --text-xs: 0.6875rem;
