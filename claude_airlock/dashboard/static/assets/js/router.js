@@ -6,6 +6,8 @@
 
 import { signal } from "@preact/signals";
 
+/** @import { ConversationRef } from "./types" */
+
 /**
  * Where the reader is: the page and what its route names, with its query.
  * visit: the count of hash changes, a page drawn anew for each.
@@ -131,6 +133,16 @@ export const link = {
     withQuery(`/projects/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(id)}`, q),
   locked: () => "#/locked",
 };
+
+/**
+ * The link to a conversation's page, null for one no page opens by its
+ * id, which --trace alone shows (see CONVERSATION_ID of conversations.py)
+ * @param {string} slug
+ * @param {Pick<ConversationRef, "id" | "opens">} conversation
+ */
+export function conversationHref(slug, conversation) {
+  return conversation.opens === false ? null : link.conversation(slug, conversation.id);
+}
 
 /**
  * Go to a page by its link

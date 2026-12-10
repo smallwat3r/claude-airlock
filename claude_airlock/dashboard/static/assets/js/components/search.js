@@ -12,9 +12,9 @@ import { useSignal, useSignalEffect } from "@preact/signals";
 import { api } from "../api.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { go, keepQuery, link } from "../router.js";
+import { conversationHref, go, keepQuery, link } from "../router.js";
 import { Dialog } from "./dialog.js";
-import { Cursor, Keys, said, Status } from "./ui.js";
+import { Cursor, Keys, said, Status, TRACE_ALONE } from "./ui.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Signal } from "@preact/signals" */
@@ -339,14 +339,18 @@ function indexed(answer) {
   }
   for (const one of answer.conversations) {
     const name = names.get(one.project) ?? one.project;
+    // One no page opens is found all the same, and says where it shows
+    const href = conversationHref(one.project, one);
     items.push(
       found({
         kind: "conversation",
         key: `c:${one.project}/${one.id}`,
         title: one.title || one.latest || fmt.shortId(one.id),
-        sub: [name, fmt.shortId(one.id), one.branch].filter(Boolean).join("  "),
+        sub: [name, fmt.shortId(one.id), one.branch, href ? null : TRACE_ALONE.word]
+          .filter(Boolean)
+          .join("  "),
         project: name,
-        href: link.conversation(one.project, one.id),
+        href: href ?? undefined,
         last: one.last,
         extra: `${one.id} ${one.latest || ""}`,
       }),
@@ -470,7 +474,8 @@ export function Palette({ commands, onClose }) {
 
   /** @param {Found | undefined} item */
   const open = (item) => {
-    if (!item) return;
+    // One that leads nowhere, a conversation no page opens, stays found
+    if (!item || !(item.run || item.href)) return;
     onClose();
     if (item.run) item.run();
     else if (item.href) go(item.href);

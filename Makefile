@@ -32,6 +32,9 @@ IMAGE_PYTHON := claude_airlock/recording/procwatch \
 # package-lock.json, which npm installs into node_modules
 NPX ?= npx --no-install
 DASHBOARD_JS := claude_airlock/dashboard/static/assets/js
+# Their tests, run by node alone: page.mjs stands in for the page that
+# loads them
+JS_TESTS := test/js
 # Preact as the browser loads it: each file as it is in node_modules, at
 # the same path under VENDOR (see the import map of index.html), with its
 # source map and its licence
@@ -71,9 +74,10 @@ node_modules: package.json package-lock.json
 	@touch $@
 
 .PHONY: js
-js: node_modules ## The dashboard's scripts: tsc, prettier, and its copy of Preact against node_modules
+js: node_modules ## The dashboard's scripts: tsc, prettier, their tests, and its copy of Preact against node_modules
 	$(NPX) tsc --project .
-	$(NPX) prettier --check $(DASHBOARD_JS) package.json tsconfig.json .prettierrc.json
+	$(NPX) prettier --check $(DASHBOARD_JS) $(JS_TESTS) package.json tsconfig.json .prettierrc.json
+	node --import ./$(JS_TESTS)/page.mjs --test $(JS_TESTS)/*.test.mjs
 	@for file in $(VENDORED); do \
 		cmp -s "node_modules/$$file" "$(VENDOR)/$$file" \
 			|| { echo "$(VENDOR)/$$file is not the one of node_modules: make vendor"; exit 1; }; \

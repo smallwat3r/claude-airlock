@@ -44,7 +44,8 @@ import { RowToggle, useOpenRows } from "./ui.js";
  * @property {(row: R) => string} rowKey
  * @property {string} [sortBy]
  * @property {boolean} [descending]
- * @property {(row: R) => string} [rowHref]
+ * @property {(row: R) => string | null} [rowHref] Where a row leads, null
+ *   for one that leads nowhere
  * @property {(row: R) => string | false | null | undefined} [rowClass]
  * @property {string} [caption]
  * @property {ComponentChildren} [empty] What the table says with no row

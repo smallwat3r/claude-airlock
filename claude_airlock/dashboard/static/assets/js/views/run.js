@@ -9,12 +9,23 @@ import { useEffect } from "preact/hooks";
 import { api, isMissing } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
-import { currentQuery, link } from "../router.js";
+import { conversationHref, currentQuery, link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
 import { HealthBoard } from "../components/chart.js";
 import { dataTable } from "../components/table.js";
-import { Empty, Facts, Loading, Meter, PageHeader, Panel, Status, Tag } from "../components/ui.js";
+import {
+  Empty,
+  Facts,
+  Loading,
+  Meter,
+  PageHeader,
+  Panel,
+  Status,
+  Tag,
+  TRACE_ALONE,
+  TraceAlone,
+} from "../components/ui.js";
 import { ConversationPanel } from "./conversation.js";
 import { NotFound } from "./locked.js";
 import {
@@ -177,7 +188,12 @@ function ConversationsTable({ run }) {
         className: "cell-title",
         sort: (one) => conversationName(one).toLowerCase(),
         cell: (one) =>
-          h("span", { class: "cell-name", title: conversationName(one) }, conversationName(one)),
+          h(
+            "span",
+            { class: "cell-line" },
+            h("span", { class: "cell-name", title: conversationName(one) }, conversationName(one)),
+            h(TraceAlone, { conversation: one }),
+          ),
       },
       {
         id: "last",
@@ -208,7 +224,7 @@ function ConversationsTable({ run }) {
       },
       { id: "bytes", label: "size", numeric: true, cell: (one) => fmt.bytes(one.bytes) },
     ],
-    rowHref: (one) => link.conversation(run.project.slug, one.id),
+    rowHref: (one) => conversationHref(run.project.slug, one),
     detail: (one) => h(ConversationRowDetail, { one }),
     compact: true,
   });
@@ -247,29 +263,27 @@ function RunHeader({ run }) {
 function RunConversations({ run }) {
   const own = run.all_conversations[0] ?? run.conversation;
   const slug = run.project.slug;
+  const href = own ? conversationHref(slug, own) : null;
+  // What stands for a conversation that is not shown here: one no page
+  // opens, which the command at the top of the page shows, or none yet
+  const [text, hint] = own
+    ? ["no page opens this conversation", TRACE_ALONE.why]
+    : [
+        "no conversation yet",
+        run.status === "running"
+          ? "its transcript shows here once Claude Code writes it"
+          : "this session left no transcript",
+      ];
   return [
-    own
+    own && href
       ? h(
           Panel,
-          {
-            title: "conversation",
-            actions: h("a", { class: "link", href: link.conversation(slug, own.id) }, "open alone"),
-          },
+          { title: "conversation", actions: h("a", { class: "link", href }, "open alone") },
           // Each conversation its own panel: another one shown is read
           // anew, with the query the reader typed last
           h(ConversationPanel, { key: own.id, slug, id: own.id, q: currentQuery() }),
         )
-      : h(
-          Panel,
-          { title: "conversation" },
-          h(Empty, {
-            text: "no conversation yet",
-            hint:
-              run.status === "running"
-                ? "its transcript shows here once Claude Code writes it"
-                : "this session left no transcript",
-          }),
-        ),
+      : h(Panel, { title: "conversation" }, h(Empty, { text, hint })),
     run.all_conversations.length > 1
       ? h(
           Panel,

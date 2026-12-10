@@ -107,6 +107,8 @@ export interface ConversationRef {
   whole: boolean;
   /** Whether its transcript was removed, only the launcher's copy of it left. */
   removed: boolean;
+  /** Whether a page can open it by its id: one that cannot is shown by --trace alone. */
+  opens: boolean;
 }
 
 /** What the steps of the model used. */

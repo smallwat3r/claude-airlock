@@ -8,7 +8,7 @@ import { Icon } from "../icons.js";
 import { toast } from "./toasts.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { RunStatus } from "../types" */
+/** @import { ConversationRef, RunStatus } from "../types" */
 
 /** @typedef {"good" | "neutral" | "serious" | "warning" | "critical" | "accent"} Tone */
 
@@ -57,6 +57,21 @@ export function Status({ name, live = true, short = false }) {
  */
 export function Tag({ tone = "neutral", title, children }) {
   return h("span", { class: cx("tag", `tag--${tone}`), title }, children);
+}
+
+// What a conversation no page opens says of itself, in a word and why
+export const TRACE_ALONE = {
+  word: "--trace alone",
+  why: "its transcript's name is not one a page opens by, claude-airlock --trace shows it",
+};
+
+/**
+ * The mark of a conversation no page opens, none of one that opens
+ * @param {{ conversation: Pick<ConversationRef, "opens"> }} props
+ */
+export function TraceAlone({ conversation }) {
+  if (conversation.opens !== false) return null;
+  return h(Tag, { title: TRACE_ALONE.why }, TRACE_ALONE.word);
 }
 
 /**

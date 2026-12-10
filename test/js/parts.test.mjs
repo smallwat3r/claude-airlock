@@ -1,0 +1,105 @@
+// What several pages say of a run (views/parts.js): the command that
+// reaches its trace from a terminal, whose every part a session can name
+// is read whole by a shell.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { runCommand, shellQuoted } from "/assets/js/views/parts.js";
+
+// What a session can name a transcript, or a user a directory, that a
+// shell would run, split or expand as it is
+const HOSTILE = [
+  "$(sh x)",
+  "`sh x`",
+  "a; sh x",
+  "a && sh x",
+  "a | sh x",
+  "$HOME",
+  "it's",
+  "'; sh x; '",
+  '"$(sh x)"',
+  "two words",
+  "a\nsh x",
+  "*",
+  "~",
+  "-x",
+  "a>b",
+  "#x",
+  "\\",
+  "",
+];
+
+// A run as far as its command reads it
+const runOf = (id, status = "ended") => ({
+  conversation: { id },
+  project: { slug: "web-1", name: "web", path: "/home/me/code/web" },
+  status,
+});
+
+// What a POSIX shell makes of a script, with nothing on its PATH to run
+const shell = (script) =>
+  execFileSync("/bin/sh", ["-c", script], { encoding: "utf8", env: { PATH: "" } });
+
+test("a shell reads a quoted text as the one word it is", () => {
+  for (const text of HOSTILE) {
+    const read = shell(`printf '%s\\n' ${shellQuoted(text)}`);
+    assert.equal(read, `${text}\n`, JSON.stringify(text));
+  }
+});
+
+test("a text a shell reads as it is stays as it is", () => {
+  for (const text of ["70c0f35a", "/home/me/code/web", "a_b.c-d", "user@host:path", "a=b,c+d%"]) {
+    assert.equal(shellQuoted(text), text);
+  }
+});
+
+test("the command of a run quotes the id a session gave its transcript", () => {
+  assert.equal(
+    runCommand(runOf("$(sh x)")),
+    "cd /home/me/code/web && claude-airlock --trace '$(sh x)'",
+  );
+  assert.equal(
+    runCommand(runOf("`id`;x'", "running")),
+    "cd /home/me/code/web && claude-airlock --trace '`id`;x'\\''' --follow",
+  );
+});
+
+test("the command of a run names the first eight characters of an id, quoted after the cut", () => {
+  assert.equal(
+    runCommand(runOf("70c0f35a-59bc-456c-bdec-7c1aaf1450a6")),
+    "cd /home/me/code/web && claude-airlock --trace 70c0f35a",
+  );
+  // Cut first, a quote would be left open by a cut after
+  assert.equal(
+    runCommand(runOf("1234567'$(sh x)")),
+    "cd /home/me/code/web && claude-airlock --trace '1234567'\\'''",
+  );
+});
+
+test("the command of a run quotes the path of its project", () => {
+  const run = {
+    ...runOf("70c0f35a"),
+    project: { slug: "s", name: "it's", path: "/home/me/it's $(x)" },
+  };
+  assert.equal(runCommand(run), "cd '/home/me/it'\\''s $(x)' && claude-airlock --trace 70c0f35a");
+});
+
+test("a shell runs nothing of the command of a run but cd and claude-airlock", () => {
+  for (const id of HOSTILE) {
+    const command = runCommand({ ...runOf(id), project: { slug: "s", name: "n", path: id } });
+    assert.ok(command);
+    // The two programs stood in for by functions that say what they were
+    // given: anything else the shell ran would fail, or write
+    const script = `cd() { printf 'cd<%s>\\n' "$@"; }; claude_airlock() { printf 'arg<%s>\\n' "$@"; }; ${command.replace("claude-airlock", "claude_airlock")}`;
+    assert.equal(
+      shell(script),
+      `cd<${id}>\narg<--trace>\narg<${id.slice(0, 8)}>\n`,
+      JSON.stringify(id),
+    );
+  }
+});
+
+test("a run without a conversation has no command", () => {
+  assert.equal(runCommand({ ...runOf("x"), conversation: null }), null);
+});

@@ -16,7 +16,7 @@ import { go, link } from "../router.js";
 import * as store from "../store.js";
 import { Lines } from "../components/events.js";
 import { parseQuery } from "../components/search.js";
-import { Command, ErrorState, Facts, Status, Tag } from "../components/ui.js";
+import { Command, ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 
 /** @import { Column } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
@@ -141,22 +141,28 @@ export function healthMissing(run) {
  * A text as a POSIX shell reads it whole, for the commands to copy
  * @param {string} text
  */
-function shellQuoted(text) {
+export function shellQuoted(text) {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`;
 }
 
 /**
  * The command that reaches a run's trace from a terminal, none for a run
- * without a conversation
- * @param {{ run: Run }} props
+ * without a conversation. The project's path and the conversation's id
+ * are each as a shell reads them whole: the id is the name a session gave
+ * a transcript, which a shell must run nothing of.
+ * @param {Pick<Run, "conversation" | "project" | "status">} run
  */
-export function RunCommand({ run }) {
+export function runCommand(run) {
   if (!run.conversation) return null;
-  const id = fmt.shortId(run.conversation.id);
+  const id = shellQuoted(fmt.shortId(run.conversation.id));
   const follow = run.status === "running" ? " --follow" : "";
-  return h(Command, {
-    text: `cd ${shellQuoted(run.project.path)} && claude-airlock --trace ${id}${follow}`,
-  });
+  return `cd ${shellQuoted(run.project.path)} && claude-airlock --trace ${id}${follow}`;
+}
+
+/** @param {{ run: Run }} props */
+export function RunCommand({ run }) {
+  const text = runCommand(run);
+  return text === null ? null : h(Command, { text });
 }
 
 /**
@@ -439,6 +445,7 @@ export function ConversationRowDetail({ one }) {
       one.latest && one.latest !== one.title ? ["last prompt", one.latest] : null,
       one.branch ? ["branch", one.branch] : null,
       ["id", one.id],
+      one.opens === false ? ["page", `none, ${TRACE_ALONE.why}`] : null,
       fmt.isNumber(one.last) ? ["written", fmt.fullTime(one.last)] : null,
       one.removed ? ["transcript", "removed, the launcher's copy of it left"] : null,
     ],

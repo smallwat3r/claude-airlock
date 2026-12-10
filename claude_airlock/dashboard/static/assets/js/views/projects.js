@@ -7,12 +7,21 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isMissing, MOST_TEXTS } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
-import { link } from "../router.js";
+import { conversationHref, link } from "../router.js";
 import * as store from "../store.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { dataTable } from "../components/table.js";
-import { Empty, Loading, PageHeader, Panel, Stats, Status, Tag } from "../components/ui.js";
+import {
+  Empty,
+  Loading,
+  PageHeader,
+  Panel,
+  Stats,
+  Status,
+  Tag,
+  TraceAlone,
+} from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import {
   Ago,
@@ -351,6 +360,7 @@ export function ProjectPage({ project: slug, q }) {
                 ),
                 each.live ? h(Tag, { tone: "good" }, "live") : null,
                 each.removed ? h(Tag, null, "removed") : null,
+                h(TraceAlone, { conversation: each }),
               ),
           },
           {
@@ -388,7 +398,7 @@ export function ProjectPage({ project: slug, q }) {
           },
           { id: "bytes", label: "size", numeric: true, cell: (each) => fmt.bytes(each.bytes) },
         ],
-        rowHref: (each) => link.conversation(slug, each.id),
+        rowHref: (each) => conversationHref(slug, each),
         detail: (one) => h(ConversationRowDetail, { one }),
         empty: "no conversation matches",
         compact: true,
