@@ -58,7 +58,7 @@ from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
 from .catalogue import Catalogue, Project, Run, Snapshot, Status
-from .conversations import Conversations
+from .conversations import Conversations, opens
 from .live import Hub, LiveFeed, RunLive
 from .queries import (
     CommandQuery,
@@ -145,8 +145,11 @@ def _start_said(start: Start | None) -> dict | None:
 
 
 def _row_said(row: SessionRow) -> dict:
+    """A conversation as a list gives it, with whether a page can open it
+    by its id: every transcript is listed, whatever a session named it."""
     return {
         "id": row.path.stem,
+        "opens": opens(row.path.stem),
         "title": row.title,
         "latest": row.latest,
         "branch": row.branch,

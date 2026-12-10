@@ -66,7 +66,10 @@ from .traces import TraceView, made_view
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
-# looked for, a path is never made of what a request says.
+# looked for, a path is never made of what a request says. A session
+# names its transcripts as it likes: one named otherwise is listed, as
+# --trace names it, and said not to open (see opens), a page has no
+# address for it and gives no command with its name in it.
 CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}")
 # Seconds the transcripts a project has are kept as listed, and how many
 # times what listing them took at the least: the directory is a session's
@@ -119,6 +122,12 @@ def stamp(path: Path) -> Stamp:
     except OSError:
         return None
     return about.st_size, about.st_mtime_ns, about.st_ino
+
+
+def opens(conversation: str) -> bool:
+    """Whether a page can open a conversation by that id: whether it is
+    one, see CONVERSATION_ID, which Conversations.find then looks for."""
+    return CONVERSATION_ID.fullmatch(conversation) is not None
 
 
 def stamps(host: Host, path: Path) -> tuple[Stamp, Stamp]:
@@ -461,7 +470,7 @@ class Conversations:
         """The transcript of a project by its whole id, none for an id that
         is not one or names none of the project's. One that is not among
         the latest is looked for among all of them, listed for it."""
-        if not CONVERSATION_ID.fullmatch(conversation):
+        if not opens(conversation):
             return None
         listed = self.listed(host)
         files = listed.files

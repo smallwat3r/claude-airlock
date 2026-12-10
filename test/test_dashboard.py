@@ -703,6 +703,22 @@ class ApiTest(LauncherTest):
             ahead,
         ]
 
+    def test_a_conversation_named_as_no_id_is_listed_and_said_not_to_open(self):
+        # A session names its transcripts as it likes
+        named = ["$(sh x)", "-x", "_real", ".hidden", "a~b", "a b", "café", "x" * 201]
+        for name in named:
+            self.write_transcript(name, [{"type": "ai-title", "aiTitle": name}])
+        listed = self.dashboard.project_conversations(self.slug)["conversations"]
+        opening = {one["id"]: one["opens"] for one in listed}
+        assert opening == {self.CONVERSATION: True} | dict.fromkeys(named, False)
+        indexed = self.dashboard.index()["conversations"]
+        assert {one["id"]: one["opens"] for one in indexed} == opening
+        (run,) = self.dashboard.runs()["runs"]
+        assert run["conversation"]["opens"] is True
+        for name in named:
+            with pytest.raises(api.NotFound, match="no such conversation"):
+                self.dashboard.conversation(self.slug, name)
+
     def test_the_events_of_a_conversation_as_a_page_chooses(self):
         everything = api.choice_of([], [], "", "", [])
         said = self.dashboard.events(self.slug, self.CONVERSATION, everything)
