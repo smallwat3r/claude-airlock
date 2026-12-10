@@ -54,10 +54,11 @@ jobs:
           # Apple silicon runners that none took within 15 minutes, and
           # what these tests check of macOS is of the system, not the
           # processor (the build job has arm64). Its runners vary: in
-          # December 2026 the job took 9 to 17 minutes, and two ran past 20
+          # December 2026 the job took 9 to 17 minutes, two ran past 20,
+          # and with the tests added since one ran past the 32 pytest had
           - python: "3.15"
             os: macos-26-intel
-            minutes: 40
+            minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,8 +73,9 @@ jobs:
       # pytest stops 8 minutes before the job would, for what failed by
       # then to be said: it says that last, and a cancelled job ends
       # first. It looks between tests, so the 8 minutes are the 5 a test
-      # is given (pyproject.toml), and the setup and the summary
-      - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 ))" make test bare
+      # is given (pyproject.toml), and the setup and the summary. The
+      # slowest checks are listed, for where a leg's minutes went
+      - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 )) --durations=25" make test bare
         env:
           MINUTES: ${{ matrix.minutes }}
 
@@ -87,6 +89,7 @@ jobs:
     env:
       # That Python or none, never one uv would fetch in its place
       UV_PYTHON_DOWNLOADS: never
+      MINUTES: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,7 +106,9 @@ jobs:
           PYTHON: ${{ steps.python.outputs.python-path }}
       # Fails the leg should it ever run editline after all
       - run: uv run --locked --no-default-groups python -c 'import readline, sys; sys.exit(readline.backend != "readline")'
-      - run: make test
+      # pytest stops before the job would, as in the test job, for what
+      # failed by then to be said
+      - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 ))" make test
 
   # What the tests leave unrun, for reading, never a check to pass: the job
   # fails no run, whatever it finds or a test it runs does. The report is
@@ -113,6 +118,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 30
+    env:
+      MINUTES: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,7 +128,9 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.15"
-      - run: make coverage
+      # pytest stops before the job would, as in the test job: the report
+      # is then of what ran by then
+      - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 ))" make coverage
       - if: ${{ !cancelled() && hashFiles('.coverage') != '' }}
         run: uv run --locked --no-default-groups --group coverage coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() && hashFiles('htmlcov/index.html') != '' }}
