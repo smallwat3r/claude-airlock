@@ -308,11 +308,15 @@ class LiveFeed:
                 del self._live[gone]
 
     def _say_runs(self, snapshot: Snapshot) -> None:
+        """Tell the pages the runs once they say something else than they
+        last did, by more than when they were listed, which every look
+        changes: a page is not drawn again for nothing every few seconds."""
         self._stirred.clear()
-        data = json.dumps(self._payload(snapshot, self.live()), allow_nan=False)
-        if data != self._said_runs:
-            self._said_runs = data
-            self.hub.publish(Message("runs", data))
+        payload = self._payload(snapshot, self.live())
+        said = json.dumps({**payload, "at": None}, allow_nan=False)
+        if said != self._said_runs:
+            self._said_runs = said
+            self.hub.publish(Message("runs", json.dumps(payload, allow_nan=False)))
 
     def _poll(self, slug: str, followed: _Followed) -> None:
         try:

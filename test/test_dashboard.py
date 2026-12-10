@@ -6,6 +6,7 @@ leaves it."""
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import os
 import stat
@@ -22,7 +23,8 @@ from packets import answer, dns_response, pcap_file, tcp
 
 from claude_airlock.dashboard import access, api, conversations, live, queries
 from claude_airlock.dashboard.access import Access
-from claude_airlock.dashboard.catalogue import Project, Run, Status
+from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
+from claude_airlock.dashboard.containers import Listing
 from claude_airlock.dashboard.conversations import Conversations
 from claude_airlock.dashboard.reach import Captures, Reach, summed
 from claude_airlock.dashboard.traces import (
@@ -339,6 +341,32 @@ class CountedTest:
             "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
             "pages": {"all": 2, "count": 4},
         }
+
+
+class FeedTest(LauncherTest):
+    def test_the_runs_are_told_once_they_say_something_else(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A look at the runs every step, each listed later than the last
+        monkeypatch.setattr(live, "RUNS_EVERY", 0.0)
+        times = itertools.count(1.0)
+        listed = Catalogue(self.host, lambda: Listing(next(times), {}, {}))
+        runs: list[str] = []
+        hub = live.Hub()
+        page = hub.subscribe()
+        assert page is not None
+        feed = live.LiveFeed(
+            listed, hub, lambda snapshot, _: {"at": snapshot.at, "runs": list(runs)}
+        )
+        told = []
+        for now in ([], [], ["claude-proj"], ["claude-proj"]):
+            runs[:] = now
+            feed.step()
+            told += page.take(0) or []
+        assert [json.loads(one.data) for one in told] == [
+            {"at": 1.0, "runs": []},
+            {"at": 3.0, "runs": ["claude-proj"]},
+        ]
 
 
 class RunTranscriptsTest(LauncherTest):
