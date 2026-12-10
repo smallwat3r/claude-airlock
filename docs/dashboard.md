@@ -76,11 +76,12 @@ A session that ended without its launcher, killed, is marked cut short.
 ### A session
 
 ![A running session: the command that follows it in a terminal, the
-session, how its sandbox was started and its memory, processes and CPU
-now side by side, the log of what it does as it comes, a page of the
-Vite docs it fetched at the top, its health since the page opened, with
-the peaks of a build and of end-to-end tests, and the start of its
-conversation](img/dashboard-session.png)
+session, how its filtered sandbox was started and its memory, processes
+and CPU now side by side, the log of what it does as it comes, with the
+request for a page of the Vite docs it made through the egress proxy,
+its health since the page opened, with the peaks of a build and of
+end-to-end tests, and the start of its conversation, whose net tab has
+the two places it asked the proxy for](img/dashboard-session.png)
 
 One sandbox, from its start to its end: how it was started (runtime,
 image, limits, network, what was recorded, the doors opened), its
@@ -133,8 +134,9 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 A conversation that a running session still writes to reads its trace
 again on `refresh`, or every 15 seconds once that is ticked: its calls,
 the files it wrote and the pages it fetched as they come. Its health
-tab draws the sandbox as the dashboard follows it. Its connections and
-the programs it ran show once the session is over, see
+tab draws the sandbox as the dashboard follows it, and the net tab of a
+filtered session its requests through the egress proxy. Its other
+connections and the programs it ran show once the session is over, see
 [what it reaches](#the-key-and-what-it-reaches).
 
 ### The network
@@ -214,7 +216,9 @@ values:
   and the config file, read-only, and none of what a session holds
   secret: the sockets of the SSH agent and of tmux, the sandbox's login,
   the requests to the model before the launcher takes them, and what the
-  sessions remember.
+  sessions remember. Once a filtered session has run, the egress
+  proxy's log too, read-only, in the proxy's group, which the log is
+  readable to.
 - **How it runs.** As you, with no capability, on a filesystem it cannot
   write, within bounds of memory and processes. It asks Docker which
   sessions run through a proxy of its own, which lets it list the
@@ -223,10 +227,13 @@ values:
   over, and so do the programs it ran and the whole of its health: their
   records stay in the session's sidecars until the launcher copies them
   out as it ends, and reading them before that takes `docker exec`,
-  which the dashboard is not given. Its memory, CPU and processes show
-  as the dashboard follows them, on the page of the session and on the
-  health tab of its conversation, and `--trace --follow` shows its
-  network as it happens.
+  which the dashboard is not given. What a filtered session asks of the
+  egress proxy shows as it happens, read from the proxy's log: in the
+  log of its page, and in the net tab of its conversation, counted by
+  where it asked to go. Its memory, CPU and processes show as the
+  dashboard follows them, on the page of the session and on the health
+  tab of its conversation, and `--trace --follow` shows its network as
+  it happens.
 
 ## The API
 

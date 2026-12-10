@@ -37,12 +37,18 @@ from claude_airlock.events import Event, Kind, Who
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.net.connection import Went
+from claude_airlock.recording.net.egress_log import ProxyRequest
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.records.net_events import (
+    name_container,
+    proxied_containers,
+    proxy_event,
+)
 from claude_airlock.report.transcripts.summary import Figures, Written, session_figures
 from claude_airlock.sandbox.runtime import Runtime
-from claude_airlock.settings import Host, Settings
+from claude_airlock.settings import EGRESS_PORT, Host, Settings
 
 GIVEN = "A" * 43
 PORT = 29480
@@ -301,6 +307,57 @@ class TallyTest:
             1,
         )
         assert (pypi["refused"], pypi["unanswered"]) == (0, 0)
+
+    def test_requests_to_the_egress_proxy_are_counted_where_they_asked_to_go(self):
+        # As --trace counts them: the connections of a proxied container
+        # to the proxy are what its requests went over, not counted again,
+        # and the proxy's log has no address of where they went
+        def asked(url: str, denied: bool = False) -> Event:
+            request = ProxyRequest(
+                10.0, 0.5, "172.20.0.5", denied, "CONNECT", url, 4000, 300
+            )
+            event = proxy_event(request)
+            name_container([event], "claude-proj", True)
+            return event
+
+        def to_the_proxy(container: str) -> Event:
+            return connection(
+                "egress-proxy",
+                EGRESS_PORT,
+                transport="tcp",
+                container=container,
+                outcome=Went.CLOSED,
+                bytes_out=700,
+                bytes_in=9000,
+            )
+
+        events = [
+            asked("Vite.dev:443"),
+            asked("vite.dev:443"),
+            asked("http://denied.test/x", denied=True),
+            to_the_proxy("claude-proj"),
+            to_the_proxy("claude-other"),
+        ]
+        tally = Tally(proxied_containers(events))
+        for event in events:
+            tally.add(event)
+        network = tally.said()["network"]
+        listed = {(one["name"], one["port"]): one for one in network["listed"]}
+        assert set(listed) == {
+            ("vite.dev", 443),
+            ("denied.test", 80),
+            ("egress-proxy", EGRESS_PORT),
+        }
+        vite = listed["vite.dev", 443]
+        assert (vite["protocol"], vite["address"], vite["count"]) == (
+            "proxy/https",
+            "",
+            2,
+        )
+        assert (vite["bytes_out"], vite["bytes_in"]) == (600, 8000)
+        assert (network["connections"], network["denied"]) == (4, 1)
+        # Of a container that asked the proxy for nothing, as it is
+        assert listed["egress-proxy", EGRESS_PORT]["bytes_in"] == 9000
 
     def test_a_connection_refused_by_the_session_is_not_its_failure(self):
         tally = Tally()

@@ -55,7 +55,8 @@ function figureStats(trace, { embedded = false } = {}) {
 
 // What a session's capture and the record of its processes hold shows
 // once it is over, as its launcher copies them out of its sidecars and
-// notes them: none of it while it runs
+// notes them: none of it while it runs, but for what a filtered session
+// asks the egress proxy, see filteredRun
 const ONCE_OVER = "once the session is over";
 const IN_SIDECARS = "its launcher copies it out of the session's sidecars as it ends, claude-airlock --trace --follow shows it as it happens";
 // How often a live conversation is read again, when asked to
@@ -63,15 +64,32 @@ const REFRESH_EVERY = 15000;
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
 
+// The running session of a conversation whose network is filtered: the
+// dashboard reads the egress proxy's log, so what the session asks the
+// proxy is in its trace as it runs, its capture only once it is over
+function filteredRun(trace, live) {
+  const run = live ? runningOf(trace.id) : null;
+  return run?.started?.net_filter ? run : null;
+}
+
+// What is said of the capture of a filtered session that runs, after
+// what its trace has so far: nothing for one not captured
+function captureLater(run) {
+  return (run.started?.recorded || []).includes("connections") ? `, what its capture holds shows ${ONCE_OVER}` : "";
+}
+
 function networkTab(panel, trace, live) {
   const network = trace.tally?.network || {};
   const dns = trace.tally?.dns || {};
+  const filtered = filteredRun(trace, live);
   if (!network.connections && !dns.lookups) {
     replace(
       panel,
-      live
-        ? empty(`the connections show ${ONCE_OVER}`, IN_SIDECARS)
-        : empty("no connection recorded", "connections are recorded with CLAUDE_AIRLOCK_NET_LOG=1"),
+      filtered
+        ? empty("no request through the egress proxy yet", `they show as its trace is read again${captureLater(filtered)}`)
+        : live
+          ? empty(`the connections show ${ONCE_OVER}`, IN_SIDECARS)
+          : empty("no connection recorded", "connections are recorded with CLAUDE_AIRLOCK_NET_LOG=1"),
     );
     return;
   }
@@ -115,6 +133,7 @@ function networkTab(panel, trace, live) {
   });
   replace(
     panel,
+    filtered ? h("p", { class: "text-quiet" }, `its requests through the egress proxy so far${captureLater(filtered)}`) : null,
     stats([
       { label: "connections", value: fmt.count(network.connections), detail: `to ${fmt.count(network.destinations)}` },
       { label: "denied", value: fmt.count(network.denied), tone: network.denied ? "critical" : null },
@@ -290,7 +309,7 @@ function tabCards(trace, live) {
           detail: [`${fmt.plural(network.destinations, "destination")}`, failedNet ? `${fmt.count(failedNet)} failed` : null, network.denied ? `${fmt.count(network.denied)} denied` : null].filter(Boolean).join(", "),
           tone: failedNet || network.denied ? "critical" : null,
         }
-      : { ...unknown, detail: once },
+      : { ...unknown, detail: filteredRun(trace, live) ? "live" : once },
     tools: secrets ? { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" } : { detail: topTools || "no call" },
     files: outside
       ? { count: written, detail: `${fmt.count(outside)} outside the project`, tone: "warning" }
@@ -322,9 +341,12 @@ function liveBar({ onRefresh, onAuto, tagged }) {
   return {
     element,
     said(trace) {
-      const shown = runningOf(trace.id)
-        ? `the sandbox's connections and programs show ${ONCE_OVER}, its health as it runs`
-        : `the sandbox's connections, programs and health show ${ONCE_OVER}`;
+      const run = runningOf(trace.id);
+      const shown = !run
+        ? `the sandbox's connections, programs and health show ${ONCE_OVER}`
+        : run.started?.net_filter
+          ? `the sandbox's requests through the egress proxy and its health show as it runs, the rest ${ONCE_OVER}`
+          : `the sandbox's connections and programs show ${ONCE_OVER}, its health as it runs`;
       replace(text, `read ${fmt.time(trace.made)}, ${shown}`);
     },
     problem(error) {

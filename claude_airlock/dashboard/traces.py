@@ -23,6 +23,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,13 @@ from pathlib import Path
 from ..events import Event, Kind, Who, Wrong
 from ..recording.net.connection import Went
 from ..report.layout import event_json
+from ..report.records.net_events import (
+    asked_for,
+    made_connection,
+    proxied_containers,
+    proxy_request,
+    to_the_proxy,
+)
 from ..report.session_trace import SessionTrace
 from ..report.transcripts.summary import Figures, Flagged
 
@@ -144,10 +152,14 @@ def is_connection(event: Event) -> bool:
 
 def destination_key(event: Event) -> tuple[str, str, str, object]:
     """Where a connection went: by what, the name of the host, its
-    address and the port."""
+    address and the port. Of a request to the egress proxy, the host it
+    asked for, the proxy's log has no address of it."""
     values = event.fields
+    protocol = str(values.get("protocol") or values.get("transport") or "?")
+    if proxy_request(event):
+        return protocol, asked_for(values), "", values.get("port")
     return (
-        str(values.get("protocol") or values.get("transport") or "?"),
+        protocol,
         str(values.get("name") or ""),
         str(values.get("address") or ""),
         values.get("port"),
@@ -180,7 +192,9 @@ class Destination:
         values = event.fields
         self.count += 1
         self.bytes_out += _count(values.get("bytes_out"))
-        self.bytes_in += _count(values.get("bytes_in"))
+        # What came back of a request to the egress proxy is its size
+        back = values.get("bytes") if proxy_request(event) else values.get("bytes_in")
+        self.bytes_in += _count(back)
         self.denied += bool(values.get("denied"))
         if not values.get("inbound"):
             outcome = values.get("outcome")
@@ -302,8 +316,11 @@ def _counted(counts: Counter[str]) -> dict:
 @dataclass
 class Tally:
     """What the events of a trace come to, made as they are gone through
-    once, see add."""
+    once, see add. proxied: the containers that went out through the
+    egress proxy, see proxied_containers, whose connections to it are
+    counted by what they asked it for, as --trace counts them."""
 
+    proxied: AbstractSet[object] = frozenset()
     kinds: Counter[str] = field(default_factory=Counter)
     who: Counter[str] = field(default_factory=Counter)
     wrong: int = 0
@@ -360,6 +377,8 @@ class Tally:
             self.doors_denied += bool(values.get("denied"))
 
     def _add_connection(self, event: Event) -> None:
+        if made_connection(event) and to_the_proxy(event, self.proxied):
+            return
         key = destination_key(event)
         found = self.destinations.get(key)
         if found is None:
@@ -513,7 +532,7 @@ def made_view(
 ) -> TraceView:
     """The view of a trace, its events gone through once, see Tally."""
     session = path.stem
-    tally = Tally()
+    tally = Tally(proxied_containers(traced.events))
     shown: list[Shown] = []
     full: list[str | None] = []
     kept = 0
