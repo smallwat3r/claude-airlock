@@ -509,7 +509,7 @@ The values of each kind of event, besides those above:
 | `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers`, `model_hosts` |
 | `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`, `not_named`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
 | `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
-| `exec` | `pid`, `ppid`, `exe`, `argv`, `cwd` (the directory it started in, where that was recorded), `container` |
+| `exec` | `pid`, `ppid`, `exe`, `argv`, `cwd` (the directory it started in, where that was recorded: under Docker's own runtime the one it was in when the sidecar first looked at it, so one that moved right after it started is recorded where it went), `container` |
 | `listen` | `address`, `port`, `open`, `pids`, `not_named`, `process` |
 | `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
 | `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `busiest_unread`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
@@ -1012,7 +1012,11 @@ record has them all once the session is over. There Claude Code itself is named
 Code`): the first process of the image's program, started by the
 container's init, which the session cannot replace.
 
-With `--verbose` every process is a line of its own (`exec`). The sidecar
+With `--verbose` every process is a line of its own (`exec`), with its
+program (`exe:`), the directory it ran in (`in:`) and the process that
+started it (`parent:`). The directory is the one the sidecar found it in
+when it first looked: a process that moved right after it started is
+shown where it went. The sidecar
 looks 25 times a second, so a process that lived shorter than that can be
 missed. One older than two seconds is looked at twice a second, and again
 whenever it holds a new connection: one that becomes another program and
@@ -1117,8 +1121,9 @@ session, and the lines above are there as under Docker's own runtime. The
 header says who told (`processes 120 seen to run, as gVisor (runsc)
 told`). What differs:
 
-- Every program started is told, and every file opened or closed, so
-  what lives a moment is there, a file of secrets read at once too. A
+- Every program started is told, with the directory it was started in,
+  and every file opened or closed, so what lives a moment is there, a
+  file of secrets read at once too. A
   file of secrets is told by the path it was opened by, or by the one
   gVisor finds as it is closed: one opened through a hard link or under
   a name it was moved to is not told, nor one opened through a symbolic

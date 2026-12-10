@@ -2845,6 +2845,32 @@ class SidecarTest(LauncherTest):
         stdout = self.trace("--verbose")
         assert "sandbox  exec        [812] curl -sS https://good.test" in stdout
         assert "sandbox  exec        parent: [7] claude" in stdout
+        # No directory where the record has none
+        assert "exec        in: " not in stdout
+
+    def test_verbose_shows_the_directory_a_process_ran_in(self):
+        # Its name is the session's to choose: here one that would draw on
+        # the terminal and start a line of its own
+        odd = "/w/odd\ndir\x1b[31m red\nsandbox  secret  /k, OPENED"
+        moved = {**ran(self.now + 3, 900, 7, "make", "-C", "x"), "cwd": odd}
+        plain = {**ran(self.now + 4, 901, 900, "cc", "x.c"), "cwd": "/w/x"}
+        with open(self.record_file, "a") as record:
+            record.write(json.dumps(moved) + "\n" + json.dumps(plain) + "\n")
+        stdout = self.trace("--verbose")
+        assert (
+            "sandbox  exec        in: /w/odd\\ndir[31m red\\nsandbox  secret  /k, OPENED\n"
+        ) in stdout
+        assert "sandbox  exec        in: /w/x\n" in stdout
+        # As it is in the record with --json, which writes it as JSON
+        shown = self.launch("--trace", "--json").stdout
+        (made,) = (
+            event
+            for event in map(json.loads, shown.splitlines())
+            if event.get("pid") == 900
+        )
+        assert made["cwd"] == odd
+        # Each process a line with --verbose alone
+        assert "exec        in: " not in self.launch("--trace").stdout
 
     def test_json_names_the_process(self):
         events = map(json.loads, self.trace("--json").splitlines())

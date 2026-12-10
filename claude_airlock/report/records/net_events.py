@@ -864,12 +864,16 @@ def _process_fields(
 
 def _process_events(record: ProcessRecord) -> list[Event]:
     """One event per process that was seen to run, or to become another
-    program. What a process says it is, is its own to choose."""
+    program, with the directory it ran in where the record has it (see
+    Process). What a process says it is, is its own to choose, and so is
+    the name of a directory."""
     events = []
     for process in record.processes:
         parent = record.process(process.parent, process.when)
         details = [flat(f"[{process.pid}] {process.command}")[:PROCESS_WIDTH]]
         details.append("exe: " + (flat(process.program) or process.unknown_program))
+        if process.cwd:
+            details.append("in: " + flat(process.cwd))
         if parent:
             details.append(flat(f"parent: [{parent.pid}] {parent.name}"))
         fields = {
