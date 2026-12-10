@@ -61,7 +61,6 @@ from .queries import (
     PlaceQuery,
     RunFacts,
     RunQuery,
-    figures_brief,
     searched,
 )
 from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, summed
@@ -223,9 +222,7 @@ class Dashboard:
             said["all_conversations"] = [
                 {
                     **_row_said(self.conversations.row(host, path)),
-                    "figures": figures_brief(
-                        self.conversations.figures(host, path, run.running)
-                    ),
+                    "figures": self.conversations.figures(host, path, run.running),
                 }
                 for path in paths
             ]
@@ -278,10 +275,10 @@ class Dashboard:
             if figures is None:
                 partial += bool(paths)
                 continue
-            cost += figures.cost or 0.0
-            calls += sum(figures.calls.values())
-            failed += figures.outcomes.failed
-            prompts += figures.prompts
+            cost += figures["cost"] or 0.0
+            calls += figures["calls"]
+            failed += figures["failed"]
+            prompts += figures["prompts"]
         return {
             "running": len(snapshot.running),
             "projects": len(snapshot.projects),
@@ -450,7 +447,7 @@ class Dashboard:
             live = running is not None and last_written(host, path) >= running
             figures = self.conversations.figures(host, path, live)
             row = self.conversations.row(host, path)
-            found.append(ConversationFacts(path, row, figures_brief(figures), live))
+            found.append(ConversationFacts(path, row, figures, live))
         return found
 
     def project(self, slug: str) -> dict:

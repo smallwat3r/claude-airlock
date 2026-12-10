@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 from ..report.session_list import SessionRow
-from ..report.transcripts.summary import Figures
 from ..settings import Host
 from .catalogue import Run
 from .commands import Command
@@ -76,27 +75,6 @@ def net_of(run: Run) -> Net:
     return Net.FILTERED if run.started.net_filter else Net.OPEN
 
 
-def figures_brief(figures: Figures | None) -> dict | None:
-    """What a list says of the figures of a conversation."""
-    if figures is None:
-        return None
-    tokens = figures.tokens
-    return {
-        "prompts": figures.prompts,
-        "calls": sum(figures.calls.values()),
-        "failed": figures.outcomes.failed,
-        "refused": figures.outcomes.refused,
-        "tokens": {
-            "out": tokens.out,
-            "in": tokens.read,
-            "cached": tokens.cached,
-            "steps": tokens.steps,
-        },
-        "cost": figures.cost,
-        "last": figures.last.timestamp() if figures.last else None,
-    }
-
-
 def row_name(row: SessionRow | None) -> str:
     """What a conversation is called: its title, else its latest prompt."""
     return (row.title or row.latest) if row is not None else ""
@@ -139,8 +117,7 @@ class RunFacts:
         paths = self.paths
         if not paths:
             return None
-        made = self._conversations.figures(self.host, paths[0], self.run.running)
-        return figures_brief(made)
+        return self._conversations.figures(self.host, paths[0], self.run.running)
 
     @cached_property
     def hay(self) -> str:

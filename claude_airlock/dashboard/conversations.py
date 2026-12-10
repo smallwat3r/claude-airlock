@@ -13,8 +13,13 @@ while the files it was made of are as they were (see stamp):
     so made one at a time on a thread of their own (see FiguresMaker),
     and a page is given them once they are there.
   - its trace, whole (see traces.py). Made when a page asks for it, one
-    at a time: a trace can take seconds and as much memory as the
-    transcript, and a page asks for few of them.
+    at a time: a trace can take seconds and several times the memory of
+    the transcript, and a page asks for few of them.
+
+A session writes its transcripts, as long as it likes, and the dashboard
+runs in a container: the figures and the trace are each read within a
+budget of the dashboard's own (see TRACE_BYTES), never both at once, and
+the traces kept are bounded by what they hold (see held_bytes).
 
 Which conversations are a run's: those its launcher noted when it was
 over (see note_end of started.py), the run's own first, and of one that
@@ -25,7 +30,9 @@ from __future__ import annotations
 
 import functools
 import os
+import pickle
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -33,6 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..budget import Budget
 from ..errors import Fatal
 from ..projects import project_root, subagent_files
 from ..recording.transcripts.copies import (
@@ -42,8 +50,8 @@ from ..recording.transcripts.copies import (
     removed_transcripts,
 )
 from ..report.session_list import SessionRow, session_rows
-from ..report.session_trace import trace_budget, traced_session
-from ..report.transcripts.entries import read_entries, session_files
+from ..report.session_trace import TRACE_STEPS, traced_session
+from ..report.transcripts.entries import Reading, session_files
 from ..report.transcripts.summary import Figures, session_figures
 from ..settings import Host
 from .catalogue import Run
@@ -63,8 +71,29 @@ LIVE_TRACE_SECONDS = 15.0
 LIVE_TRACE_CHANGED_SECONDS = 3.0
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
-# The most bytes of traces kept, the least lately asked for let go first
-MOST_TRACES_BYTES = 256 << 20
+# What the transcripts of one conversation may take as they are read,
+# for its trace and for its figures, where --trace has TRACE_BYTES of
+# session_trace.py: the dashboard runs in a container of 1024 MB (see
+# DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
+# Reading counts what is read and held. Measured, of resident memory: a
+# transcript of nothing but lines of a few bytes, which a session can
+# write, takes 1.3 times its count as its trace is made, one of Claude
+# Code's a third of it, and 37 MB of one count for 176 MB. One reading
+# runs at a time (see Conversations), so the most held at once is a
+# trace in the making, about 370 MB, next to the traces kept. Past it
+# the header of a trace says what was not read, as --trace does, and the
+# figures say they were cut. The seconds are for what no count foresees,
+# several times what a reading at its count takes.
+TRACE_BYTES = 256 << 20
+TRACE_SECONDS = 60.0
+FIGURES_BYTES = 128 << 20
+FIGURES_SECONDS = 30.0
+# The most bytes of traces kept, as held_bytes counts them, the least
+# lately asked for let go first
+MOST_TRACES_BYTES = 128 << 20
+# What an event of a view takes besides its strings: what holds them,
+# its tuples and its numbers
+EVENT_BYTES = 512
 
 type Stamp = tuple[int, int, int] | None
 
@@ -98,36 +127,125 @@ def conversation_files(host: Host) -> list[Path]:
     )
 
 
-def light_figures(host: Host, path: Path) -> Figures:
+def trace_budget() -> Budget:
+    """What the trace of one conversation may take here, see TRACE_BYTES."""
+    return Budget(TRACE_SECONDS, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
+
+
+def figures_budget() -> Budget:
+    """What the figures of one conversation may take, see TRACE_BYTES."""
+    return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
+
+
+def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
     """The figures of a conversation's transcripts, its subagents' too, as
     the header of its trace says them, without the rest of a trace: of
-    the transcript, or of the launcher's copy of one that is gone."""
+    the transcript, or of the launcher's copy of one that is gone. Read
+    within the budget of a reading, which then says what it left out, the
+    dashboard's own without one (see figures_budget)."""
+    reading = reading or Reading(figures_budget())
     source = path if path.exists() else copy_path(host, path)
-    entries = read_entries(source)
+    entries = reading.transcript(source).entries
     for subagent in subagent_files(path):
-        entries += read_entries(subagent)
+        entries += reading.transcript(subagent).entries
     return session_figures(entries, project_root(path, host))
 
 
-class FiguresMaker(Maker[Figures]):
+def figures_brief(figures: Figures, cut: bool = False) -> dict:
+    """What a list says of the figures of a conversation, and whether
+    they are of a part of its transcripts alone, the rest past what is
+    read of them (see FIGURES_BYTES)."""
+    tokens = figures.tokens
+    return {
+        "prompts": figures.prompts,
+        "calls": sum(figures.calls.values()),
+        "failed": figures.outcomes.failed,
+        "refused": figures.outcomes.refused,
+        "tokens": {
+            "out": tokens.out,
+            "in": tokens.read,
+            "cached": tokens.cached,
+            "steps": tokens.steps,
+        },
+        "cost": figures.cost,
+        "last": figures.last.timestamp() if figures.last else None,
+        "cut": cut,
+    }
+
+
+class FiguresMaker(Maker[dict]):
     """Makes the figures of conversations one at a time, on a thread of
-    its own, and keeps them: a page is given those that are there, and
-    told once more are, by done."""
+    its own, and keeps what a list says of them (see figures_brief): a
+    page is given those that are there, and told once more are, by done.
+    Not the Figures themselves, which hold every file a session wrote
+    and every name it gave a tool. reading is held while one is read:
+    what else reads a conversation whole takes it too."""
 
-    def __init__(self, done: Callable[[], None] = lambda: None):
+    def __init__(
+        self,
+        done: Callable[[], None] = lambda: None,
+        reading: threading.Lock | None = None,
+    ):
         super().__init__("dashboard-figures", done=done)
+        self._reading = reading or threading.Lock()
 
-    def figures(self, host: Host, path: Path, live: bool) -> Figures | None:
+    def figures(self, host: Host, path: Path, live: bool) -> dict | None:
         """The figures of a conversation as last made, none before they
         first are. Made anew once its files changed, of a conversation
         written to no more often than LIVE_FIGURES_SECONDS."""
 
-        def make() -> tuple[object, Figures]:
-            made_of = stamps(host, path)
-            return made_of, light_figures(host, path)
+        def make() -> tuple[object, dict]:
+            with self._reading:
+                made_of = stamps(host, path)
+                reading = Reading(figures_budget())
+                figures = light_figures(host, path, reading)
+            return made_of, figures_brief(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         return self.get(str(path), stamps(host, path), make, kept_for)
+
+
+def held_bytes(view: TraceView) -> int:
+    """About how much a view holds, for those kept to be bounded by:
+    each of its strings as it is held, a text with one character past
+    Latin-1 at two or four bytes a character, which is a session's to
+    write, and EVENT_BYTES an event."""
+    whole = sum(sys.getsizeof(one) for one in view.full if one is not None)
+    listed = sum(
+        sys.getsizeof(shown.text) + sum(map(sys.getsizeof, shown.lines))
+        for shown in view.shown
+    )
+    return whole + listed + EVENT_BYTES * len(view.shown) + view.commands.bytes
+
+
+def _traced_view(host: Host, path: Path, made_of: object) -> TraceView:
+    """The view of the trace of a conversation, read within trace_budget:
+    of one that could not be traced, the view that says why."""
+    now = time.time()
+    try:
+        traced = traced_session(path, host, True, trace_budget())
+    except Fatal as problem:
+        return TraceView(path, now, why=str(problem), made_of=made_of)
+    return made_view(path, traced, now, made_of)
+
+
+def made_trace(host: Host, path: Path, made_of: object) -> TraceView:
+    """The view of the trace of a conversation, see _traced_view, made
+    anew of its own pickle once all its making read is let go. A view is
+    made among the entries and the events of its transcripts, and what
+    it keeps stays spread over the memory those took, which is then not
+    given back. Measured, of 76,000 calls: a view of 60 MB held 270 MB
+    resident, and 60 MB made anew, in half a second."""
+    packed = pickle.dumps(_traced_view(host, path, made_of), pickle.HIGHEST_PROTOCOL)
+    return pickle.loads(packed)  # noqa: S301, of the line above
+
+
+@dataclass(frozen=True)
+class _KeptTrace:
+    """A view kept, and how much it holds, counted once."""
+
+    view: TraceView
+    bytes: int
 
 
 @dataclass(frozen=True)
@@ -150,11 +268,12 @@ class Conversations:
         self._base = base
         self._listed: Kept[str, _Listed] = Kept()
         self._rows: Kept[str, SessionRow] = Kept()
-        self.figures_maker = FiguresMaker()
-        self._traces: OrderedDict[str, TraceView] = OrderedDict()
-        self._traces_lock = threading.Lock()
-        # One trace made at a time, see the module
+        # One trace made at a time, and no figures meanwhile, see the
+        # module
         self._making = threading.Lock()
+        self.figures_maker = FiguresMaker(reading=self._making)
+        self._traces: OrderedDict[str, _KeptTrace] = OrderedDict()
+        self._traces_lock = threading.Lock()
 
     def files(self, host: Host) -> list[Path]:
         """The transcripts of a project, see conversation_files, listed
@@ -192,7 +311,9 @@ class Conversations:
     def rows(self, host: Host) -> list[SessionRow]:
         return [self.row(host, path) for path in self.files(host)]
 
-    def figures(self, host: Host, path: Path, live: bool) -> Figures | None:
+    def figures(self, host: Host, path: Path, live: bool) -> dict | None:
+        """What a list says of the figures of a conversation, see
+        figures_brief, none before they were made."""
         return self.figures_maker.figures(host, path, live)
 
     def of_run(self, run: Run) -> list[Path]:
@@ -226,22 +347,29 @@ class Conversations:
             found = self._fresh(path, made_of, live)
             if found is not None:
                 return found
-            view = self._made(host, path, made_of)
+            view = made_trace(host, path, made_of)
+        self._keep(view)
+        return view
+
+    def _keep(self, view: TraceView) -> None:
+        """Keep a view, and let go of those least lately asked for past
+        MOST_TRACES_BYTES, but the one just made."""
+        key = str(view.path)
         with self._traces_lock:
-            self._traces[str(path)] = view
-            self._traces.move_to_end(str(path))
+            self._traces[key] = _KeptTrace(view, held_bytes(view))
+            self._traces.move_to_end(key)
             while (
                 len(self._traces) > 1
                 and sum(one.bytes for one in self._traces.values()) > MOST_TRACES_BYTES
             ):
                 self._traces.popitem(last=False)
-        return view
 
     def _fresh(self, path: Path, made_of: tuple, live: bool) -> TraceView | None:
         with self._traces_lock:
-            view = self._traces.get(str(path))
-            if view is None:
+            kept = self._traces.get(str(path))
+            if kept is None:
                 return None
+            view = kept.view
             self._traces.move_to_end(str(path))
         age = time.time() - view.made
         same = view.made_of == made_of
@@ -252,12 +380,3 @@ class Conversations:
         else:
             fresh = same
         return view if fresh else None
-
-    @staticmethod
-    def _made(host: Host, path: Path, made_of: tuple) -> TraceView:
-        now = time.time()
-        try:
-            traced = traced_session(path, host, True, trace_budget())
-        except Fatal as problem:
-            return TraceView(path, now, why=str(problem), made_of=made_of)
-        return made_view(path, traced, now, made_of)

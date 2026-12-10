@@ -40,6 +40,7 @@ from claude_airlock.recording import started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.settings import Host, Settings
@@ -198,6 +199,124 @@ class RunTranscriptsTest(LauncherTest):
         assert len(listed) == 1
 
 
+def a_call(number: int, command: str = "make") -> dict:
+    """A step of the model that calls Bash, as a transcript has it."""
+    return {
+        "type": "assistant",
+        "uuid": f"a{number}",
+        "timestamp": "2026-12-09T10:00:05Z",
+        "message": {
+            "id": f"m{number}",
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": f"t{number}",
+                    "name": "Bash",
+                    "input": {"command": command},
+                }
+            ],
+        },
+    }
+
+
+class BoundedReadingTest(LauncherTest):
+    """What the dashboard reads of a transcript a session made long, and
+    what it keeps of the traces, within bounds of its own: it runs in a
+    container."""
+
+    # Lines of a few bytes, which hold dozens of times their length once
+    # read: 2,000 of them count for 750 kB
+    FILLER: tuple[dict, ...] = ({"a": 1},) * 2000
+    SMALL = 64 << 10
+
+    def padded(self) -> Path:
+        """A transcript of a call, the filler, and a call past it."""
+        entries = [a_call(1), *self.FILLER, a_call(2)]
+        return self.write_transcript(str(uuid.UUID(int=1)), entries)
+
+    def figures_of(self, path: Path) -> dict:
+        """The figures of a conversation, once they were made."""
+        made = Conversations(self.host)
+        ready = threading.Event()
+        made.figures_maker.done = ready.set
+        assert made.figures(self.host, path, False) is None
+        assert ready.wait(30)
+        figures = made.figures(self.host, path, False)
+        assert figures is not None
+        return figures
+
+    def test_the_figures_of_a_transcript_past_what_is_read_say_they_were_cut(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.padded()
+        whole = self.figures_of(path)
+        assert (whole["calls"], whole["cut"]) == (2, False)
+        monkeypatch.setattr(conversations, "FIGURES_BYTES", self.SMALL)
+        cut = self.figures_of(path)
+        assert (cut["calls"], cut["cut"]) == (1, True)
+
+    def test_the_trace_of_a_transcript_past_what_is_read_says_so(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.padded()
+        whole = conversations.made_trace(self.host, path, None)
+        assert whole.figures["calls"] == 2
+        assert not [line for line in whole.header if "NOT ALL READ" in line]
+        monkeypatch.setattr(conversations, "TRACE_BYTES", self.SMALL)
+        cut = conversations.made_trace(self.host, path, None)
+        assert cut.figures["calls"] == 1
+        (said,) = [line for line in cut.header if "NOT ALL READ" in line]
+        assert "past its limit of 65,536 bytes: 1 in part" in said
+        # Nothing of it read: the view says why, and nothing else
+        monkeypatch.setattr(conversations, "TRACE_SECONDS", 0.0)
+        unread = conversations.made_trace(self.host, path, None)
+        assert "was not read: past its limit of 0 seconds" in unread.why
+        assert unread.shown == ()
+
+    def test_no_figures_are_read_while_a_trace_is_made(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.padded()
+        made = Conversations(self.host)
+        held = []
+        light_figures = conversations.light_figures
+
+        def watched(*given: object) -> Figures:
+            held.append(made._making.locked())
+            return light_figures(*given)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "light_figures", watched)
+        ready = threading.Event()
+        made.figures_maker.done = ready.set
+        made.figures(self.host, path, False)
+        assert ready.wait(30)
+        assert held == [True]
+
+    def test_the_traces_kept_are_bounded_by_what_they_hold(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A character past the BMP is held as four bytes, in the lines
+        # of its event and in their text a search looks through
+        wide = 5000
+        first, second = (
+            self.write_transcript(
+                str(uuid.UUID(int=number)), [a_call(number, "\U0001f600" * wide)]
+            )
+            for number in (1, 2)
+        )
+        made = Conversations(self.host)
+        one = made.trace(self.host, first, False)
+        assert made.trace(self.host, first, False) is one
+        holds = conversations.held_bytes(one)
+        assert holds > 8 * wide
+        monkeypatch.setattr(conversations, "MOST_TRACES_BYTES", 2 * holds - 1)
+        other = made.trace(self.host, second, False)
+        # The latest stays, the one least lately asked for is made anew
+        assert made.trace(self.host, second, False) is other
+        assert made.trace(self.host, first, False) is not one
+
+
 class CatalogueTest(LauncherTest):
     def test_a_run_its_launcher_noted_over_ended_whatever_the_note_names(
         self, sandbox: None
@@ -309,9 +428,9 @@ class ApiTest(LauncherTest):
         let = threading.Event()
         light_figures = conversations.light_figures
 
-        def held(host: Host, path: Path) -> Figures:
+        def held(host: Host, path: Path, reading: Reading) -> Figures:
             let.wait(30)
-            return light_figures(host, path)
+            return light_figures(host, path, reading)
 
         monkeypatch.setattr(conversations, "light_figures", held)
         made = threading.Event()
