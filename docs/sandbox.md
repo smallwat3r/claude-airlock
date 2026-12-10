@@ -77,7 +77,14 @@ directories a session can write, or could at an earlier launch. Those
 include the parts of `~/.claude` it writes (`plugins`, `projects`, the
 history with `CLAUDE_AIRLOCK_SHARED_HISTORY=1`, the configuration with
 `CLAUDE_AIRLOCK_RW_CONFIG=1`), and the launcher remembers the latest 1000
-of them, across all projects, with where each led then. A path that
+of them, across all projects, with where each led then. Your
+`~/.claude/settings.json`, your git config or a file it includes is
+remembered with them once a session starts while it has another name
+elsewhere (a hard link): the session may write it under that name and
+remove the name, so it stays a file a session could write. The record is
+`remembered.json` of the launcher's state directory, under `written`:
+once you have read such a file, and it has a name of its own, remove its
+entry there for it to be taken as yours again. A path that
 breaks a rule ends the launch, with the path and where it leads named,
 wherever the path is named from.
 
@@ -418,9 +425,10 @@ to an interpreter (`bash ~/bin/statusline.sh`).
   not once a session has made it a link to `~/.aws/credentials`.
 - Nor when a session can write your `settings.json`, or could at an
   earlier launch: kept as a link into a directory a session is given,
-  or as another name of a file elsewhere (a hard link), or after a
-  session with `CLAUDE_AIRLOCK_RW_CONFIG=1`. A session could name any
-  file of your home there.
+  or as another name of a file elsewhere (a hard link), now or when an
+  earlier session started, or after a session with
+  `CLAUDE_AIRLOCK_RW_CONFIG=1`. A session could name any file of your
+  home there.
 - Only the statusline of `~/.claude/settings.json` on the host is
   mounted, not one a project's settings name.
 - It can show the sandbox from the variables a session is started with

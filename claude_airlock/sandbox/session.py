@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Container, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -54,7 +54,8 @@ from .claude_args import is_a_command, says_option, says_permissions
 from .ending import Ending
 from .image import Image
 from .mounts.home import home_args, place_in_base, session_state, statusline_of
-from .mounts.withheld import HostMounts
+from .mounts.remembered import remember
+from .mounts.withheld import HostMounts, more_names
 from .net.networks import RESERVED_NAMES
 from .runtime import DOCKERS_OWN, Runtime
 
@@ -352,6 +353,22 @@ def base_args(
     ]
 
 
+def _remember_more_names(host: Host, paths: Iterable[str]) -> None:
+    """Keep as written by a session, from this launch on, each of some
+    files that has more than one name now (see more_names of
+    withheld.py and remember): those whose words say what a session is
+    given, the settings, which name a statusline, and the git configs,
+    which name the files they include. Where the other names are cannot
+    be told, in what the session that starts is given for all the
+    launcher knows: it writes the file in place there, then removes that
+    name, and the file has one name again at the next launch, with
+    ~/.aws/credentials named in it. Whatever the file names now, nothing
+    for one: the session is the one to name it."""
+    found = [leads for path in paths if (leads := more_names(path))]
+    if found:
+        remember(host, written=found)
+
+
 def _settings_path(host: Host) -> str:
     """The host's ~/.claude/settings.json, which names the statusline."""
     return os.path.join(host.claude_dir, "settings.json")
@@ -443,7 +460,9 @@ def mount_own_statusline(
     be given any of the home it named. Said when one is not mounted.
     What the script needs besides itself has to be in the image, or in a
     directory mounted next to the project
-    (CLAUDE_AIRLOCK_EXTRA_DIRS_RO)."""
+    (CLAUDE_AIRLOCK_EXTRA_DIRS_RO). Settings of more than one name are
+    kept as written from here on, see _remember_more_names."""
+    _remember_more_names(host, [_settings_path(host)])
     # Claude's own directory is the one where a statusline is kept as a
     # rule, and what of it a session has is the launcher's to say
     but = (host.claude_dir,)
@@ -623,7 +642,9 @@ def mount_git_config(host: Host, mounted: Sequence[str], from_host: HostMounts) 
     pointed at a key, nor one in a directory that is never a session's
     to have, nor one whose name says it holds secrets. Of what it
     includes, the same, and not what a config a session can write names,
-    see _include_mounted."""
+    see _include_mounted. A config of more than one name, the user's own
+    or one it includes, is kept as written from here on, see
+    _remember_more_names."""
     forwarded: dict[str, None] = {}
     for path, target in _git_files(host):
         if _git_file_mounted(path, target, "git reads", from_host):
@@ -640,7 +661,8 @@ def mount_git_config(host: Host, mounted: Sequence[str], from_host: HostMounts) 
         _include_mounted, mounted=mounted, forwarded=forwarded, from_host=from_host
     )
     configs = [path for path in home_git_configs(host) if path in forwarded]
-    included_configs(configs, host.home, included)
+    followed = included_configs(configs, host.home, included)
+    _remember_more_names(host, [*configs, *followed])
 
 
 class Through(Protocol):

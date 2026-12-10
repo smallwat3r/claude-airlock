@@ -236,6 +236,47 @@ class DefaultSessionTest(LauncherTest):
             " others are cannot be told"
         ) in launched.stderr
 
+    def credentials_included_under_another_name(self, own: Path) -> None:
+        """A git config (own) that is a second name of a file in dotfiles,
+        and what a session given the dotfiles does with it: it has the
+        config include the user's credentials, in place, then removes its
+        name of it. At the next launch the config has one name again, and
+        what it includes is not mounted for that."""
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        credentials = self.home / ".aws" / "credentials"
+        credentials.parent.mkdir()
+        credentials.write_text("[default]\n\taws_secret_access_key = k\n")
+        kept = dotfiles / "gitconfig"
+        kept.write_text("")
+        own.hardlink_to(kept)
+        launched = self.launch("--add-dir", str(dotfiles))
+        assert launched.status == 0, launched.stderr
+        kept.write_text(f"[include]\n\tpath = {credentials}\n")
+        kept.unlink()
+        assert own.stat().st_nlink == 1
+        (self.work / "log").unlink()
+        launched = self.launch()
+        assert launched.status == 0, launched.stderr
+        assert f"--volume={credentials}:{credentials}:ro,z" not in launched.flags
+        assert (
+            f"{credentials}, which the git config includes, is not mounted:"
+            f" {own}, which includes it, may have been written by a session: it"
+            f" leads to {own}, which a session can write, or could at an earlier"
+            " launch"
+        ) in launched.stderr
+
+    def test_what_a_config_that_had_more_than_one_name_includes_is_not_mounted(self):
+        self.credentials_included_under_another_name(self.home / ".gitconfig")
+
+    def test_what_an_included_config_that_had_more_names_includes_is_not_mounted(
+        self,
+    ):
+        # The user's own config has one name, the file it includes had two
+        work = self.home / "work.gitconfig"
+        (self.home / ".gitconfig").write_text(f"[include]\n\tpath = {work}\n")
+        self.credentials_included_under_another_name(work)
+
     def test_a_part_of_claudes_config_that_leads_nowhere_has_a_stand_in(self):
         # A link into dotfiles that are not there: docker would make what it
         # leads to, a directory owned by root, and the launch is not to end

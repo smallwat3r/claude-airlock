@@ -592,6 +592,68 @@ class InstallTest(LauncherTest):
             " link), and where the others are cannot be told"
         ) in result.stderr
 
+    def test_settings_that_had_more_than_one_name_name_no_statusline_to_mount(self):
+        # The settings a second name of the file kept in dotfiles, which a
+        # session is given: it writes them in place, then removes its name
+        # of them, and they have one name again at the next launch
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        kept = dotfiles / "settings.json"
+        kept.write_text("{}\n")
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.unlink()
+        settings_file.hardlink_to(kept)
+        credentials = self.home / ".aws" / "credentials"
+        credentials.parent.mkdir()
+        credentials.write_text("[default]\naws_secret_access_key = k\n")
+        mounted = f"--volume={credentials}:/home/sandbox/.aws/credentials:ro,z"
+        assert self.launch("--add-dir", str(dotfiles)).status == 0
+        named = {"statusLine": {"type": "command", "command": str(credentials)}}
+        kept.write_text(json.dumps(named))
+        kept.unlink()
+        assert settings_file.stat().st_nlink == 1
+        assert json.loads(settings_file.read_text()) == named
+        said = (
+            f"the statusline {credentials} is not mounted: {settings_file}, which"
+            f" names it, may have been written by a session: it leads to"
+            f" {settings_file}, which a session can write, or could at an earlier"
+            " launch"
+        )
+        result = self.launched_with()
+        assert result.status == 0, result.stderr
+        assert mounted not in result.flags
+        assert said in result.stderr
+        # Nor once the user gave them a name of their own, as a launch
+        # says to: what they say is what the session wrote
+        copy = settings_file.with_name("copy")
+        copy.write_text(settings_file.read_text())
+        copy.replace(settings_file)
+        result = self.launched_with()
+        assert mounted not in result.flags
+        assert said in result.stderr
+
+    def test_settings_of_more_than_one_name_are_said_so_at_every_launch(self):
+        # Kept as written since the first, and said by what the user can
+        # put right while they have the names
+        own = self.home / "bin" / "own-statusline"
+        own.parent.mkdir()
+        own.touch()
+        kept = self.home / "kept-settings.json"
+        kept.write_text(
+            json.dumps({"statusLine": {"type": "command", "command": str(own)}})
+        )
+        settings_file = self.home / ".claude" / "settings.json"
+        settings_file.unlink()
+        settings_file.hardlink_to(kept)
+        for _ in range(2):
+            result = self.launched_with()
+            assert result.status == 0, result.stderr
+            assert (
+                f"the statusline {own} is not mounted: {settings_file}, which names"
+                " it, may have been written by a session: it is a file of 2 names"
+                " (a hard link), and where the others are cannot be told"
+            ) in result.stderr
+
     def test_settings_a_session_wrote_once_name_no_statusline_to_mount(self):
         # With CLAUDE_AIRLOCK_RW_CONFIG the settings are the session's to
         # write, and what it named stays named at later launches without

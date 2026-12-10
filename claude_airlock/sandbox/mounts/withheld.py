@@ -352,7 +352,10 @@ class Written:
         is false: where the others are cannot be told, in one of them for
         all the launcher knows, where a session writes the file in place.
         One of them can be a file, a part of ~/.claude written with
-        CLAUDE_AIRLOCK_RW_CONFIG, see claude_written of extra_dirs.py."""
+        CLAUDE_AIRLOCK_RW_CONFIG, see claude_written of extra_dirs.py, or
+        one that had more than one name as a session started, see
+        more_names: said by its names while it has them, which is what
+        the user can put right, and as written once it has one again."""
         path = os.path.abspath(path)
         try:
             links, leads = links_on_the_way(path)
@@ -361,8 +364,10 @@ class Written:
         writes = "which a session can write, or could at an earlier launch"
         for place in self.places:
             if is_within(path, place.path) or _within_any(leads, place.reach):
+                before = names and not place.given and leads in place.reach
                 where = "" if leads in place.reach else f", in {flat(place.path)}"
-                return f"it leads to {flat(leads)}{where}, {writes}"
+                said = f"it leads to {flat(leads)}{where}, {writes}"
+                return (_more_names(leads) if before else "") or said
             through = [link for link in links if _under_any(link, place.reach)]
             if through:
                 return (
@@ -507,6 +512,21 @@ def _more_names(leads: str) -> str:
             " the others are cannot be told"
         )
     return ""
+
+
+def more_names(path: str) -> str:
+    """The file a path leads to when that has more than one name, see
+    _more_names, empty for any other, and for a path whose way cannot be
+    told. For whoever goes by what the file says to keep it as written by
+    a session from then on, see remember of remembered.py: the session
+    that starts can write it under another name, then remove that name,
+    and the file would be the user's own again at the next launch, with
+    what the session had it say."""
+    try:
+        _, leads = links_on_the_way(os.path.abspath(path))
+    except Unresolved:
+        return ""
+    return leads if _more_names(leads) else ""
 
 
 @dataclass

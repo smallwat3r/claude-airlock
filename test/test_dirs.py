@@ -793,6 +793,34 @@ class WrittenTest:
         (self.top / "below").mkdir()
         assert nothing.reaches(str(self.top)) == ""
 
+    def test_a_file_kept_as_written_for_its_names_is_said_by_them_while_it_has_them(
+        self,
+    ):
+        kept = self.top / "kept"
+        kept.write_text("")
+        other = self.top / "other"
+        other.hardlink_to(kept)
+        assert withheld.more_names(str(kept)) == str(kept)
+        link = self.top / "link"
+        link.symlink_to(kept)
+        assert withheld.more_names(str(link)) == str(kept)
+        before = withheld.Written.of((), [remembered.WrittenDir.given(str(kept))])
+        names = (
+            "it is a file of 2 names (a hard link), and where the others are"
+            " cannot be told"
+        )
+        assert before.reaches(str(kept)) == names
+        assert before.reaches(str(link)) == names
+        # With one name again, it is what a session could write
+        other.unlink()
+        assert withheld.more_names(str(kept)) == ""
+        said = f"it leads to {kept}, {self.WRITES}"
+        assert before.reaches(str(kept)) == said
+        assert before.reaches(str(link)) == said
+        # One a session writes at this launch is said as that
+        other.hardlink_to(kept)
+        assert withheld.Written.of([str(kept)]).reaches(str(kept)) == said
+
     @closed_to_its_owner
     def test_a_way_that_cannot_be_told_is_said(self):
         closed = self.top / "closed"
