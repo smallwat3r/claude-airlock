@@ -606,6 +606,28 @@ def reply_lines(text: str, width: int | None, colour: bool) -> list[Styled]:
     return writer.feed(text) + writer.end()
 
 
+def reply_lines_within(
+    text: str, width: int | None, colour: bool, lines: int, characters: int
+) -> list[Styled] | None:
+    """A reply that is all there as its lines (see reply_lines), none
+    when it has more of them than lines, or more characters on them than
+    said: found as they are laid out, which stops there. For what is
+    refused when it is longer (see MOST_ASKED_ROWS of asking.py): a text
+    of millions of lines is the session's to give, and is not laid out
+    to its end to be counted."""
+    writer = ReplyWriter(width, colour)
+    writer.take(text)
+    writer.close()
+    laid: list[Styled] = []
+    held = 0
+    while (line := writer.next_line(characters + 1)) is not None:
+        laid += line.parts
+        held += line.length
+        if len(laid) > lines or held > characters:
+            return None
+    return laid
+
+
 def windowed[Row](
     writer: ReplyWriter, window: Window, laid: Callable[[list[Styled]], list[Row]]
 ) -> list[Row]:

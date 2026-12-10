@@ -60,7 +60,7 @@ from ..report.transcripts.calls import (
     file_path,
 )
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
-from .reply import reply_lines, wrapped
+from .reply import reply_lines_within, wrapped
 from .said import picked
 from .terminal.console import Console
 from .terminal.page import Page
@@ -111,7 +111,9 @@ NOTHING_ASKED = {
 # claude and the user are told why. A file of a few thousand lines that
 # claude writes whole is still asked about. Nor is what claude asks laid
 # out at all once it holds more than MOST_ASKED_HELD (see waiting_size),
-# which one too long to be read does long before
+# which one too long to be read does long before. Nor in rows once its
+# lines are more than MOST_ASKED_ROWS, or hold more than
+# MOST_ASKED_CHARS (see Asker._too_much): its rows are no fewer
 MOST_ASKED_ROWS = 5000
 MOST_ASKED_CHARS = 1 << 20
 MOST_ASKED_HELD = 8 << 20
@@ -314,6 +316,23 @@ def _laid_out(start: str, text: str, width: int | None) -> list[str]:
         return [(start + text).rstrip()]
     room = max(len(start) + NARROWEST_TEXT, width)
     return wrapped(start + text, room, " " * len(start))
+
+
+def _question_lines(asks: str, options: list[dict], width: int | None) -> list[str]:
+    """A question claude has for the user as the lines it is shown in,
+    each option under it with its number, see _laid_out. No more of the
+    options than make it too long to be read (see MOST_ASKED_ROWS): it
+    is refused then, and they are as many as claude gives."""
+    lines = _laid_out("", asks, width)
+    for number, option in enumerate(options, 1):
+        if len(lines) > MOST_ASKED_ROWS:
+            break
+        start = f"  {number}. "
+        lines += _laid_out(start, flat(option.get("label", "")), width)
+        more = flat(option.get("description", ""))
+        if more:
+            lines += _laid_out(" " * len(start), more, width)
+    return lines
 
 
 def asked_name(tool: str) -> str:
@@ -717,6 +736,8 @@ class Asker:
             return self._planned(tool, tool_input, plan)
         details, rest = call_parts(tool, tool_input, self._project_dir)
         rest, unseen = _apart(rest, tool_input)
+        if self._too_much(name, details, rest):
+            return None
         # On one line: a name is claude's to give, and what followed a
         # line break in it would read as a line of the chat's own
         label = _on_a_row(tool).lower()[:WHAT_WIDTH]
@@ -746,6 +767,21 @@ class Asker:
         self._page.put_about(label, heading, said)
         return self._page.above_prompt([labelled(label, shortened(first))])
 
+    def _too_much(self, name: str, *lines: Sequence[str]) -> bool:
+        """Whether what a question asks about is too long to be read by
+        its lines alone, before any is laid out in the rows it takes:
+        the rows are no fewer than the lines, and hold no fewer
+        characters. Said then, see _too_long. A call of two million
+        lines took seconds and hundreds of megabytes to lay out, on the
+        thread that puts every question, only to be refused."""
+        count = sum(map(len, lines))
+        chars = sum(len(line) for some in lines for line in some)
+        if count <= MOST_ASKED_ROWS and chars <= MOST_ASKED_CHARS:
+            return False
+        counted = f"{count:,} line{'' if count == 1 else 's'}"
+        self._too_long(name, f" ({counted}, {chars:,} characters)")
+        return True
+
     def _too_long(self, name: str, size: str) -> None:
         """Say that what claude asks of the tool of a name is refused
         unasked, as too long to be read: no question is put for it, and
@@ -762,16 +798,26 @@ class Asker:
         out. Its first line is what the question says of it. See
         _reviewed."""
         width, colour = self._page.said_width, self._page.layout.colour
-        shown = [*self._page.replied(reply_lines(plan, width, colour)), BLANK]
+        name = asked_name(tool)
+        laid = reply_lines_within(
+            plan, width, colour, MOST_ASKED_ROWS, MOST_ASKED_CHARS
+        )
+        if laid is None:
+            # Not laid out to its end to say how long it is
+            self._too_long(name, "")
+            return None
+        shown = [*self._page.replied(laid), BLANK]
         whole = call_whole(tool, tool_input, self._project_dir, ("plan",))
         besides, unseen = _apart(whole, tool_input)
+        if self._too_much(name, besides):
+            return None
         if besides:
             heading = labelled("plan", "what else a yes allows with it:")
             shown += [*self._page.header([heading]), *self._page.said(besides)]
         shown += self._flagged("plan", unseen)
         heading = "what claude asks to go ahead with:"
         first = next((line for line in clean(plan).splitlines() if line.strip()), "")
-        return self._shown(asked_name(tool), "plan", heading, shown, first)
+        return self._shown(name, "plan", heading, shown, first)
 
     def _flagged(self, label: str, said: list[str]) -> list[Shown]:
         """What the launcher says of a call as header lines under a
@@ -862,13 +908,9 @@ class Asker:
             text = str(question.get("question", ""))
             width = self._page.said_width
             asks = flat(text)
-            lines = _laid_out("", asks, width)
-            for number, option in enumerate(options, 1):
-                start = f"  {number}. "
-                lines += _laid_out(start, flat(option.get("label", "")), width)
-                more = flat(option.get("description", ""))
-                if more:
-                    lines += _laid_out(" " * len(start), more, width)
+            lines = _question_lines(asks, options, width)
+            if self._too_much(name, lines):
+                return TOO_LONG_REFUSED
             said = self._page.said(lines)
             shown = self._shown(name, "question", "claude asks:", said, asks)
             if shown is None:

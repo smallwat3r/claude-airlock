@@ -365,6 +365,38 @@ class ReplyTest:
             # With the day, said once
             assert len(lines) == 1 + 3 * plain.MOST
 
+    def test_a_text_past_a_bound_is_not_laid_out_to_its_end(self):
+        # A plan claude asks to go ahead with is refused when it is too
+        # long to be read: found as it is laid out, not once it all is
+        text = "Some **bold** words.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nls\n```\n"
+        for colour in (False, True):
+            whole = replying.reply_lines(text, 20, colour)
+            within = replying.reply_lines_within(text, 20, colour, len(whole), 1000)
+            assert within == whole
+            assert (
+                replying.reply_lines_within(text, 20, colour, len(whole) - 1, 1000)
+                is None
+            )
+            assert replying.reply_lines_within(text, 20, colour, 100, 30) is None
+        taken = 0
+        next_line = replying.ReplyWriter.next_line
+
+        def counted(writer: replying.ReplyWriter, most: int | None = None):
+            nonlocal taken
+            taken += 1
+            return next_line(writer, most)
+
+        counting = unittest.mock.patch.object(
+            replying.ReplyWriter, "next_line", counted
+        )
+        for flood in ("ab\n" * 1_000_000, "|\n" * 1_000_000, "x" * 4_000_000):
+            taken = 0
+            with counting:
+                assert (
+                    replying.reply_lines_within(flood, 80, True, 500, 1 << 20) is None
+                )
+            assert taken <= 501
+
     def test_a_run_of_empty_lines_is_one(self):
         # However long: a reply of millions of them is neither millions of
         # rows nor a list of them first

@@ -832,6 +832,26 @@ class AskingTest:
             assert decision == asking.TOO_LONG_REFUSED, tool
             assert self.asked == [], tool
             assert len(lines) == 1, tool
+        # None of them laid out in rows to be counted: of two million
+        # lines that took seconds, on the thread that puts every question
+        never = unittest.mock.patch.object(Page, "said", side_effect=AssertionError)
+        options = [{"label": "x", "description": "y"}] * 6000
+        long = {
+            "Bash": {"command": lines_of},
+            "Write": {"file_path": "/p/x", "content": lines_of},
+            "mcp__chat__post": {"text": lines_of},
+            "ExitPlanMode": {"plan": "# Plan", "allowedPrompts": lines_of},
+            "AskUserQuestion": {"questions": [{"question": "?", "options": options}]},
+        }
+        for tool, given in long.items():
+            with never, written() as lines:
+                decision = self.asker(["y"]).decide({"tool_name": tool, "input": given})
+            assert decision == asking.TOO_LONG_REFUSED, tool
+            assert len(lines) == 1, tool
+            assert " lines, " in lines[0], tool
+        # Nor are the options of a question gone through to the last
+        listed = asking._question_lines("?", options, 80)
+        assert asking.MOST_ASKED_ROWS < len(listed) <= asking.MOST_ASKED_ROWS + 2
         # One a little shorter is asked about, all of it shown
         shorter = "\n".join(f"echo {number}" for number in range(4000))
         with written() as lines:
