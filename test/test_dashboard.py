@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import threading
+import unittest.mock
 import uuid
 from collections import Counter
 from http.cookies import SimpleCookie
@@ -22,6 +23,7 @@ from packets import answer, dns_response, pcap_file, tcp
 from claude_airlock.dashboard import access, api, conversations, live, queries
 from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.catalogue import Project, Run, Status
+from claude_airlock.dashboard.conversations import Conversations
 from claude_airlock.dashboard.reach import Captures, Reach, summed
 from claude_airlock.dashboard.traces import (
     MOST_LISTED,
@@ -34,6 +36,7 @@ from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.records import TracedSession
+from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.transcripts.summary import Figures, Written, session_figures
 from claude_airlock.sandbox.runtime import Runtime
@@ -336,6 +339,42 @@ class CountedTest:
             "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
             "pages": {"all": 2, "count": 4},
         }
+
+
+class RunTranscriptsTest(LauncherTest):
+    """The transcripts of a run not noted over, running or cut short:
+    those its launcher copied while it ran."""
+
+    def copied_at(self, number: int, at: float) -> Path:
+        """A transcript and the launcher's copy of it, both written at."""
+        path = self.write_transcript(str(uuid.UUID(int=number)), [{"type": "x"}])
+        copy = copy_path(self.host, path)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(path.read_bytes())
+        for written in (path, copy):
+            os.utime(written, (at, at))
+        return path
+
+    def test_those_copied_while_it_ran(self, sandbox: None):
+        _, during, after = (
+            self.copied_at(n, at) for n, at in enumerate((1e3, 2e3, 3e3))
+        )
+        listed = []
+        lister = copies.put_aside_by_copy
+
+        def listing(directory: Path) -> dict[str, list[tuple[int, Path]]]:
+            listed.append(directory)
+            return lister(directory)
+
+        project = Project.at(str(self.project))
+        cut_short = Run(project, "claude-proj", 1.5e3, 2.5e3, Status.CUT_SHORT)
+        running = Run(project, "claude-proj", 2.5e3, None, Status.RUNNING)
+        made = Conversations(self.host)
+        with unittest.mock.patch.object(copies, "put_aside_by_copy", listing):
+            assert made.of_run(cut_short) == [during]
+            assert made.of_run(running) == [after]
+        # Their copies listed once for both, not once for each transcript
+        assert len(listed) == 1
 
 
 class ApiTest(LauncherTest):

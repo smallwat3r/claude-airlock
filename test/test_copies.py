@@ -29,9 +29,11 @@ from claude_airlock.recording.transcripts import old_copies as old_copies_module
 from claude_airlock.recording.transcripts.copier import Copier, transcripts_copied
 from claude_airlock.recording.transcripts.copies import (
     Beyond,
+    CopyTimes,
     Twice,
     Unseen,
     copy_path,
+    last_written,
     put_aside,
     removed_subagents,
     removed_transcripts,
@@ -1141,6 +1143,33 @@ class RecorderTest(LauncherTest):
         self.found_gone_long_ago(self.copy.parent)
         assert self.copy.exists()
         assert not put_aside(other_copy)
+
+    def test_the_times_of_many_transcripts_list_their_copies_once(self):
+        copier_module.catch_up(self.transcript, self.copy)
+        self.transcript.write_text("")
+        copier_module.catch_up(self.transcript, self.copy)
+        assert put_aside(self.copy)
+        # Named so that what is put aside of it is named as of this one
+        other = self.write_transcript("0a.jsonl.1.was", prompts_at(self.now + 9))
+        copier_module.catch_up(other, self.host_copy(other))
+        never = self.transcripts / "never-copied.jsonl"
+        transcripts = (self.transcript, other, never)
+        said = [
+            (copies_module.copied_between(self.host, one), last_written(self.host, one))
+            for one in transcripts
+        ]
+        listed = []
+        lister = copies_module.put_aside_by_copy
+
+        def listing(directory: Path) -> dict[str, list[tuple[int, Path]]]:
+            listed.append(directory)
+            return lister(directory)
+
+        with unittest.mock.patch.object(copies_module, "put_aside_by_copy", listing):
+            times = CopyTimes(self.host)
+            found = [(times.copied(one), times.written(one)) for one in transcripts]
+        assert found == said
+        assert listed == [self.copy.parent]
 
     def subagent(self, entries: list[dict]) -> Path:
         """Leave the transcript of a subagent of the session, where Claude

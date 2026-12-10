@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import glob
 import json
 import os
 import re
@@ -146,16 +145,28 @@ def put_aside(copy: Path) -> list[Path]:
 
 def _put_aside_when(copy: Path) -> list[tuple[int, Path]]:
     """The earlier copies of a transcript, each with when it was put
-    aside, by the launcher's clock in nanoseconds, the first first. Told
-    by the whole of their names: that of the copy of another transcript
-    can start with the name of this one's, and what is put aside of it is
-    not this one's to be compared with."""
-    found = []
-    for path in copy.parent.glob(f"{glob.escape(copy.name)}.*{ASIDE_SUFFIX}"):
-        named = _PUT_ASIDE.fullmatch(path.name)
-        if named and named["copy"] == copy.name:
-            found.append((int(named["at"]), path))
-    return sorted(found)
+    aside, by the launcher's clock in nanoseconds, the first first."""
+    return put_aside_by_copy(copy.parent).get(copy.name, [])
+
+
+def put_aside_by_copy(directory: Path) -> dict[str, list[tuple[int, Path]]]:
+    """The copies put aside in a directory of copies, by the name of the
+    copy each was, with when it was put aside as _put_aside_when says it:
+    one listing of the directory for all of its copies. Told by the whole
+    of their names: that of the copy of another transcript can start with
+    the name of this one's, and what is put aside of it is not this one's
+    to be compared with."""
+    found: dict[str, list[tuple[int, Path]]] = {}
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                named = _PUT_ASIDE.fullmatch(entry.name)
+                if named:
+                    aside = (int(named["at"]), Path(entry.path))
+                    found.setdefault(named["copy"], []).append(aside)
+    except OSError:
+        return {}
+    return {copy: sorted(aside) for copy, aside in found.items()}
 
 
 @dataclass(frozen=True)
@@ -528,7 +539,14 @@ def copied_between(host: Host, transcript: Path) -> tuple[float, float] | None:
     session wrote there was copied in that time, which the session cannot
     move: the times its entries give are its own to write."""
     copy = copy_path(host, transcript)
-    aside = _put_aside_when(copy)
+    return _copied_between(copy, _put_aside_when(copy))
+
+
+def _copied_between(
+    copy: Path, aside: list[tuple[int, Path]]
+) -> tuple[float, float] | None:
+    """copied_between of the copy of a transcript and those of it put
+    aside, see _put_aside_when."""
     files = [copy, Path(f"{copy}{BEYOND_SUFFIX}"), *(path for _, path in aside)]
     noted = [_first_copied(copy), *(moment(at / 1e9) for at, _ in aside)]
     times = [*_written_at(files), *(when for when in noted if when is not None)]
@@ -543,3 +561,37 @@ def _written_at(files: Iterable[Path]) -> list[float]:
         with contextlib.suppress(OSError):
             times.append(file.stat().st_mtime)
     return times
+
+
+class CopyTimes:
+    """When transcripts were last written and from when to when launchers
+    copied them (see last_written and copied_between), each read when
+    first asked for and kept: for those of many transcripts at once, as
+    they were then. A directory of copies is listed once for what was put
+    aside, not once for each of its transcripts. Two threads that ask at
+    once can both read the same, and keep it alike."""
+
+    def __init__(self, host: Host):
+        self._host = host
+        self._written: dict[Path, float] = {}
+        self._copied: dict[Path, tuple[float, float] | None] = {}
+        self._aside: dict[Path, dict[str, list[tuple[int, Path]]]] = {}
+
+    def written(self, transcript: Path) -> float:
+        """last_written of a transcript."""
+        found = self._written.get(transcript)
+        if found is None:
+            found = self._written[transcript] = last_written(self._host, transcript)
+        return found
+
+    def copied(self, transcript: Path) -> tuple[float, float] | None:
+        """copied_between of a transcript."""
+        if transcript in self._copied:
+            return self._copied[transcript]
+        copy = copy_path(self._host, transcript)
+        aside = self._aside.get(copy.parent)
+        if aside is None:
+            aside = self._aside[copy.parent] = put_aside_by_copy(copy.parent)
+        found = _copied_between(copy, aside.get(copy.name, []))
+        self._copied[transcript] = found
+        return found

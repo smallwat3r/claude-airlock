@@ -36,10 +36,9 @@ from pathlib import Path
 from ..errors import Fatal
 from ..projects import project_root, subagent_files
 from ..recording.transcripts.copies import (
-    copied_between,
+    CopyTimes,
     copy_path,
     copy_rank,
-    last_written,
     removed_transcripts,
 )
 from ..report.session_list import SessionRow, session_rows
@@ -133,8 +132,13 @@ class FiguresMaker(Maker[Figures]):
 
 @dataclass(frozen=True)
 class _Listed:
+    """The transcripts of a project as listed at a time, and when each was
+    written and copied, read once for the listing as they are asked for:
+    what tells the runs not noted over from each other (see of_run)."""
+
     at: float
     files: tuple[Path, ...]
+    times: CopyTimes
 
 
 class Conversations:
@@ -155,12 +159,16 @@ class Conversations:
     def files(self, host: Host) -> list[Path]:
         """The transcripts of a project, see conversation_files, listed
         again once LISTED_SECONDS old."""
+        return list(self._listing(host).files)
+
+    def _listing(self, host: Host) -> _Listed:
         found = self._listed.get(host.project_dir)
         if found is not None and time.time() - found[2].at < LISTED_SECONDS:
-            return list(found[2].files)
-        files = conversation_files(host)
-        self._listed.keep(host.project_dir, None, _Listed(time.time(), tuple(files)))
-        return files
+            return found[2]
+        files = tuple(conversation_files(host))
+        listed = _Listed(time.time(), files, CopyTimes(host))
+        self._listed.keep(host.project_dir, None, listed)
+        return listed
 
     def find(self, host: Host, conversation: str) -> Path | None:
         """The transcript of a project by its whole id, none for an id that
@@ -188,16 +196,20 @@ class Conversations:
         return self.figures_maker.figures(host, path, live)
 
     def of_run(self, run: Run) -> list[Path]:
-        """The transcripts of a run, its own first, see the module."""
+        """The transcripts of a run, its own first, see the module. Of one
+        not noted over, by when they were written and copied as of their
+        listing: no more than LISTED_SECONDS old, and read once for every
+        run of the project."""
         host = run.project.host(self._base)
         if run.written is not None:
             return run.transcripts(self._base)
         until = run.over if run.over is not None else time.time()
+        listed = self._listing(host)
         found = []
-        for path in self.files(host):
-            if last_written(host, path) < run.start:
+        for path in listed.files:
+            if listed.times.written(path) < run.start:
                 continue
-            copied = copied_between(host, path)
+            copied = listed.times.copied(path)
             if copied is not None and copied[1] >= run.start and copied[0] <= until:
                 found.append((copied[0], path))
         return [path for _, path in sorted(found)]
