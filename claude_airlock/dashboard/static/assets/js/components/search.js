@@ -482,6 +482,7 @@ export function Palette({ commands, onClose }) {
   const listId = useId();
   const input = useRef(/** @type {HTMLInputElement | null} */ (null));
   const list = useRef(/** @type {HTMLUListElement | null} */ (null));
+  const leaves = useRef(false);
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
   const [index, setIndex] = useState(/** @type {Indexed | null} */ (null));
@@ -527,9 +528,13 @@ export function Palette({ commands, onClose }) {
   const open = (item) => {
     // One that leads nowhere, a conversation no page opens, stays found
     if (!item || !(item.run || item.href)) return;
+    const was = location.hash;
     onClose();
     if (item.run) item.run();
     else if (item.href) go(item.href);
+    // Gone to another page: its title takes the focus, not the button
+    // the palette was opened by
+    leaves.current = location.hash !== was;
   };
 
   /** @param {KeyboardEvent} event */
@@ -575,7 +580,7 @@ export function Palette({ commands, onClose }) {
 
   return h(
     Dialog,
-    { label: "Search", className: "palette", initialFocus: input, onClose },
+    { label: "Search", className: "palette", initialFocus: input, leaves, onClose },
     h(
       "div",
       { class: "palette__bar" },

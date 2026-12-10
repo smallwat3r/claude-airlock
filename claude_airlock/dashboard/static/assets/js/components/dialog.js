@@ -64,9 +64,11 @@ function holdBehind(box) {
 }
 
 /**
- * @param {{ label: string, className?: string, initialFocus?: RefObject<HTMLElement | null>, onClose: () => void, children?: ComponentChildren }} props
+ * leaves: set to true by a dialog that closes for another page, whose
+ * title takes the focus, not what opened the dialog
+ * @param {{ label: string, className?: string, initialFocus?: RefObject<HTMLElement | null>, leaves?: { current: boolean }, onClose: () => void, children?: ComponentChildren }} props
  */
-export function Dialog({ label, className, initialFocus, onClose, children }) {
+export function Dialog({ label, className, initialFocus, leaves, onClose, children }) {
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const close = useRef(onClose);
   close.current = onClose;
@@ -98,7 +100,7 @@ export function Dialog({ label, className, initialFocus, onClose, children }) {
       document.body.classList.remove("has-dialog");
       // Before the focus goes back to what is among it
       release();
-      if (opener instanceof HTMLElement && opener.isConnected)
+      if (!leaves?.current && opener instanceof HTMLElement && opener.isConnected)
         opener.focus({ preventScroll: true });
     };
   }, []);
