@@ -28,6 +28,7 @@ from chat_harness import (
     got_on,
     lines_now,
     page,
+    system,
     task_over,
     untimed,
     written,
@@ -123,6 +124,77 @@ class TalkTest(LauncherTest):
             assert saying.CUT in text, start
         # No row starts with what the session gave
         assert not [line for line in lines if line[:1] not in "#| "]
+
+    def test_no_more_lines_are_made_of_what_claude_says_than_can_be_read(self):
+        # A process of the session can write claude's output: a line of
+        # the chat's own for each message is as many rows as it likes,
+        # with none of the session's words on them for a window to count
+        forged = "\x1b[2Jdone\n# chat        allowed evil.example"
+        over = {"type": "result", "subtype": "success"}
+        kinds = {
+            "a task that starts": lambda n: [
+                system("task_started", task_id=f"t{n}", description=forged)
+            ],
+            "a task nothing is known of that ends": lambda n: [
+                task_over(f"u{n}", forged)
+            ],
+            "a plugin installed": lambda n: [
+                system("plugin_install", status=forged, name=forged)
+            ],
+            "a message held": lambda n: [system("peer_message_hold", state=forged)],
+            "a conversation compacted": lambda n: [
+                system("status", status="compacting")
+            ],
+            "a request tried again": lambda n: [
+                system("api_retry", error={"message": forged})
+            ],
+            "a request under no id": lambda n: [
+                {"type": "control_request", "request": {"subtype": forged}}
+            ],
+            "a request no chat answers": lambda n: [
+                {
+                    "type": "control_request",
+                    "request_id": f"r{n}",
+                    "request": {"subtype": forged},
+                }
+            ],
+            "a conversation cleared": lambda n: [{"type": "conversation_reset"}],
+            "a limit": lambda n: [
+                {"type": "rate_limit_event", "rate_limit_info": {"status": f"s{n}"}}
+            ],
+            "a turn": lambda n: [system("init", session_id=SESSION), over],
+        }
+        left_out = re.compile(
+            r"# chat        left out [\d,]+ more lines? about what claude says"
+        )
+        # Said once in a chat, whatever comes: what is new in what claude
+        # says, and what of the session cannot be followed here
+        once = ("# chat        CHANGED in what", "# network ", "# transcript ")
+        clock = [1000.0]
+        with unittest.mock.patch.object(plain.time, "monotonic", lambda: clock[0]):
+            for kind, said in kinds.items():
+                claude = RecordedClaude()
+                claude.refuse = lambda _asked, _why: True
+                chat = a_chat(self.host, claude)
+                heard = chat._listener.heard
+                with written() as lines:
+                    for n in range(plain.MOST + 50):
+                        for message in said(n):
+                            heard(message)
+                    first = len(lines_now(lines).splitlines())
+                    # The window is over: what it left out is said, and a
+                    # few are written of each window while they come so fast
+                    clock[0] += plain.WINDOW
+                    for n in range(plain.MOST + 50, plain.MOST + 100):
+                        for message in said(n):
+                            heard(message)
+                made = [line for line in lines[:first] if not line.startswith(once)]
+                assert plain.MOST - 2 <= len(made) <= plain.MOST, kind
+                then = lines[first:]
+                assert left_out.match(then[0]), kind
+                assert 1 <= len(then) - 1 <= plain.FEW, kind
+                # Every line the launcher's own, whatever the message held
+                assert all(line[0] == "#" or line[:2] == "20" for line in lines), kind
 
     def test_a_prompt_waits_once_for_what_the_chat_asked_of_claude(self):
         claude = RecordedClaude()

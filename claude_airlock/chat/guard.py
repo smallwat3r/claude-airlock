@@ -364,6 +364,17 @@ class Brake:
         if found:
             self._stop(found)
 
+    def _say(self, lines: list[Shown]) -> bool:
+        """Write what is said of a stop, as many of its lines as the
+        window of the page for them has room for (see Page.stops_window),
+        and whether any was written: a process of the session can write
+        what claude is given to read over the pipe, a result to stop for
+        with each line, as fast as it likes."""
+        page = self._parts.page
+        shown = page.stops_window.fitted(lines, 0)
+        page.put(shown)
+        return bool(shown)
+
     def _stop(self, found: tuple[Planted, ...]) -> None:
         """Stop the turn for what claude was just given to read: first of
         all, its next call may be a moment away. Claude has read the
@@ -393,8 +404,9 @@ class Brake:
         # Why, what was read, then what is the user's to do: all of it
         # ahead of the question, which is about what was read
         excerpts = excerpts_said(page, found)
-        page.put([*page.header([why], ALERT), *excerpts, *page.header(then, ALERT)])
-        parts.console.bell()
+        said = [*page.header([why], ALERT), *excerpts, *page.header(then, ALERT)]
+        if self._say(said):
+            parts.console.bell()
         self._told_stopped()
         if asks and first:
             parts.followed.settle(ASK_SETTLE)
@@ -419,7 +431,7 @@ class Brake:
         said = LEFT_RUNNING.format(left=left)
         if self._interrupt() is Interrupt.NOT_SENT:
             said = f"{NOT_STOPPED} from what it left running, {left}: {NOT_SENT}"
-        self._parts.page.note("chat", said)
+        self._say(self._parts.page.header([labelled("chat", said)]))
 
     def own_turn(self) -> None:
         """Claude starts a turn that no prompt sent just then started: as
@@ -434,7 +446,7 @@ class Brake:
         sent = self._interrupt() is not Interrupt.NOT_SENT
         parts.turns.current.guarded = True
         said = [OWN_TURN] if sent else [f"{NOT_STOPPED} in a turn of its own", NOT_SENT]
-        parts.page.put(parts.page.header([labelled("chat", s) for s in said], ALERT))
+        self._say(parts.page.header([labelled("chat", s) for s in said], ALERT))
 
     def _ask_to_go_on(self) -> None:
         """Ask whether claude goes on with what a turn was stopped for in

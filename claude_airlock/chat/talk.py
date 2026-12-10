@@ -650,7 +650,7 @@ class Chat:
                     if stumbled >= MOST_FAILED:
                         raise
                     skipped = f"FAILED to show a message: {flat(repr(error))[:200]}"
-                    parts.page.say([labelled("chat", skipped)])
+                    parts.page.note_told("chat", skipped)
             parts.replies.turn_over()
             parts.followed.show(now=True)
             self._plain.say_left_out(now=True)

@@ -22,6 +22,7 @@ from claude_airlock.chat import asking, talk, tasks
 from claude_airlock.chat import guard as guarding
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
+from claude_airlock.chat.terminal import plain
 from claude_airlock.report.layout import Layout
 from claude_airlock.report.transcripts.planted import Planted, planted
 from claude_airlock.settings import Settings
@@ -259,6 +260,27 @@ class GuardTest(LauncherTest):
         chat._parts.turns.end()
         chat._parts.turns.begin()
         assert not chat._parts.turns.current.guarded
+
+    def test_no_more_is_said_of_stops_than_can_be_read(self):
+        # A process of the session can write what claude is given to read
+        # over the pipe: a result to stop for with each line
+        chat, claude = self.chat(guarding.Guard())
+        rung: list[bool] = []
+        chat._parts.console.bell = lambda: rung.append(True)
+        results = [self.given(f"c{n}", self.FORGED) for n in range(plain.MOST)]
+        lines = self.heard(chat, *results)
+        # Each asked to stop, as many said as can be read, four rows each
+        assert claude.asked == ["interrupt"] * plain.MOST
+        assert len(lines) == plain.MOST
+        assert sum("STOPPED the turn" in line for line in lines) == plain.MOST // 4
+        assert len(rung) == plain.MOST // 4
+        # What else claude says, as fast as it likes, keeps no stop from
+        # being said: each has a window of its own
+        chat, _ = self.chat(guarding.Guard())
+        flood = [system("plugin_install", status="x")] * (plain.MOST + 10)
+        lines = self.heard(chat, *flood, self.given("c1", self.FORGED))
+        assert len(lines) == plain.MOST + 4
+        assert "STOPPED the turn" in lines[plain.MOST]
 
     def test_what_was_read_is_shown_once_each_and_within_a_bound(self):
         chat, _ = self.chat(guarding.Guard())

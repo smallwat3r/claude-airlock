@@ -9,7 +9,12 @@ What a trace tells too is told as the same event (see told.py), made of
 what claude says over the pipe: the chat tells it as it comes, and passes
 over what the transcript has of it later (see told_over_the_pipe). So is
 what only the pipe says: a request of a subagent's to the API that is
-tried again, and why a call was refused."""
+tried again, and why a call was refused.
+
+Each is a line or a few of the chat's own for one message, and a process
+of the session can write claude's output: all of them go through the
+window of the page for such lines (see Page.put_told), no more of them
+are written than can be read."""
 
 from __future__ import annotations
 
@@ -165,12 +170,12 @@ class Notices:
 
     def _status(self, message: dict) -> None:
         if message.get("status") == "compacting":
-            self._page.note("chat", "compacting the conversation")
+            self._page.note_told("chat", "compacting the conversation")
 
     def _told(self, event: Event | None) -> None:
         """Write an event as a trace has it, none for nothing to tell."""
         if event is not None:
-            self._page.put(self._page.events([event]))
+            self._page.put_told(self._page.events([event]))
 
     def _retried(self, message: dict) -> None:
         """A request of claude's to the API is tried again (api_retry)."""
@@ -207,7 +212,7 @@ class Notices:
         name = given(message.get("name"), ABOUT_WIDTH)
         error = given(message.get("error"), ABOUT_WIDTH)
         said = f"plugin {name + ' ' if name else ''}install: {status}"
-        self._page.note("chat", said + (f", {error}" if error else ""))
+        self._page.note_told("chat", said + (f", {error}" if error else ""))
 
     def _remembered(self, message: dict) -> None:
         """Claude wrote memories of its own, the files it wrote them to."""
@@ -226,7 +231,7 @@ class Notices:
         said = "a message of another session"
         said += f" said to be from {sender}" if sender else ""
         said += f" ({lane})" if lane else ""
-        self._page.note("chat", f"{said}: {state}" + (f", {why}" if why else ""))
+        self._page.note_told("chat", f"{said}: {state}" + (f", {why}" if why else ""))
 
     def servers(self, servers: list[tuple[str, str]]) -> None:
         """Say which MCP servers the session has, when that is another
@@ -235,10 +240,10 @@ class Notices:
         if servers == self._servers:
             return
         self._servers = list(servers)
-        self._page.note("chat", _servers_line(servers))
+        self._page.note_told("chat", _servers_line(servers))
 
     def cleared(self) -> None:
-        self._page.note("chat", "a new conversation, the one before is cleared")
+        self._page.note_told("chat", "a new conversation, the one before is cleared")
 
     def _compacted(self, message: dict) -> None:
         self._told(compacted_event(message, time.time(), Who.CLAUDE))
@@ -248,14 +253,14 @@ class Notices:
         run."""
         task = self._tasks.started(message)
         if task is not None:
-            self._page.say([started_line(task, self._tasks.running)])
+            self._page.say_told([started_line(task, self._tasks.running)])
 
     def _task_updated(self, message: dict) -> None:
         """What changed of a task of claude's: said when one it waited on
         was sent to the background."""
         task = self._tasks.updated(message)
         if task is not None:
-            self._page.say([moved_line(task)])
+            self._page.say_told([moved_line(task)])
 
     def _task_ended(self, message: dict) -> None:
         """A task of claude's has ended, in the way claude says it did:
@@ -263,7 +268,7 @@ class Notices:
         task = self._tasks.ended(message)
         if task is not None:
             status = given(message.get("status"), ABOUT_WIDTH) or "ended"
-            self._page.say([ended_line(task, status, self._tasks.running)])
+            self._page.say_told([ended_line(task, status, self._tasks.running)])
 
     def limit(self, info: object) -> None:
         """Say what claude tells of the limits of the account, when it is
@@ -281,4 +286,4 @@ class Notices:
             if reset:
                 at = time.strftime("%H:%M", time.localtime(reset))
                 line += f", resets at {at}"
-            self._page.say([line])
+            self._page.say_told([line])

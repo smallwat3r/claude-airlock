@@ -233,7 +233,10 @@ class Listener:
     def _turn_over(self, result: dict) -> None:
         """A turn ended: write the rest of it and what it took. Not for a
         result when no turn runs, nor one of a subagent's: a turn that
-        is over is not over again, and the next one has not started."""
+        is over is not over again, and the next one has not started.
+        What is said of it goes through the window for what claude says
+        (see Page.put_told): a turn starts and ends as often as the
+        session says so."""
         parts = self._parts
         if not parts.turns.running or not own(result):
             return
@@ -245,7 +248,7 @@ class Listener:
         # A command of Claude Code's that went well took nothing worth a
         # line: the model was not asked and no call was made
         if more or turn.said or turn.stopped or ended_badly(result):
-            parts.page.say([turn_line(turn, result, more)])
+            parts.page.say_told([turn_line(turn, result, more)])
         # The files it changed, and what it did on the network as its
         # capture saw it: since the turn before, what the session does
         # between two is in the next one's
@@ -254,13 +257,13 @@ class Listener:
             ("network", parts.followed.network()),
         ):
             if said:
-                parts.page.say([labelled(label, said)])
+                parts.page.say_told([labelled(label, said)])
         parts.status.refresh()
         self.ask_settings()
         if not turn.guarded:
             # Not of a turn that was stopped for what claude read: it has
             # not finished, and what comes next is said where it stopped
-            parts.page.put(ready_lines(parts.page.layout, parts.tasks.running))
+            parts.page.put_told(ready_lines(parts.page.layout, parts.tasks.running))
         if not turn.stopped and time.monotonic() - turn.started >= LONG_TURN:
             parts.console.bell()
         if turn.marked:
@@ -287,17 +290,13 @@ class Listener:
         request = message.get("request")
         asked = kept_id(message.get("request_id"))
         if asked is None:
-            page.note("chat", NO_ID)
+            page.note_told("chat", NO_ID)
             return
         if not isinstance(request, dict) or request.get("subtype") != "can_use_tool":
             what = given(request.get("subtype")) if isinstance(request, dict) else ""
             what = what or "?"
-            page.say(
-                [
-                    labelled(
-                        "chat", f"claude asked for {what}, which a chat cannot answer"
-                    )
-                ]
+            page.note_told(
+                "chat", f"claude asked for {what}, which a chat cannot answer"
             )
             self._refuse(asked, "not supported by claude-airlock --line-mode")
             return
@@ -311,13 +310,13 @@ class Listener:
             if not self._parts.asked.put(asked, request):
                 self._refuse(asked, "too much is asked at once")
                 tool = flat(request.get("tool_name", "?")).lower()[:NAME_KEPT]
-                page.note("chat", f"REFUSED {tool} unasked: {TOO_MUCH_ASKED}")
+                page.note_told("chat", f"REFUSED {tool} unasked: {TOO_MUCH_ASKED}")
 
     def _refuse(self, asked: str, why: str) -> None:
         """Refuse what claude asked under an id, and say so when that
         could not be said to it, see Agent.refuse."""
         if not self._claude().refuse(asked, why):
-            self._parts.page.note("chat", NOT_ANSWERED)
+            self._parts.page.note_told("chat", NOT_ANSWERED)
 
     def _withdrawn(self, message: dict) -> None:
         """Claude no longer asks what it asked under an id, see

@@ -338,6 +338,33 @@ class ReplyTest:
             (str(1000 - plain.FEW), "replies"),
         ]
 
+    def test_what_is_told_whole_past_the_window_has_no_line_of_its_own(self):
+        # As many come whole as a process of the session writes, and the
+        # line that says when and who, with the empty one after, are rows
+        # of the chat's own that the window does not count
+        clock = [0.0]
+        for kind, what in (("text", "reply"), ("thinking", "thinking")):
+            replies, _ = self.stream(Layout(compact=True))
+            replies.thinking = ThinkingShown.WHOLE
+            with (
+                written() as lines,
+                unittest.mock.patch.object(plain.time, "monotonic", lambda: clock[0]),
+            ):
+                for n in range(plain.MOST + 300):
+                    told = message("assistant", {"type": kind, kind: f"said {n}"})
+                    told["message"]["id"] = f"m{n}"
+                    replies.whole(told)
+                # An answer aside is said whole the same way
+                where = replies._page
+                aside = Event(1.0, Who.CLAUDE, "aside", [], {"text": "an answer"})
+                assert replying.said_whole(where, aside, replying.ASIDE) == []
+            assert (
+                sum(line.endswith(f"claude   {what}") for line in lines) == plain.MOST
+            )
+            assert sum(line.startswith("| said ") for line in lines) == plain.MOST
+            # With the day, said once
+            assert len(lines) == 1 + 3 * plain.MOST
+
     def test_a_run_of_empty_lines_is_one(self):
         # However long: a reply of millions of them is neither millions of
         # rows nor a list of them first

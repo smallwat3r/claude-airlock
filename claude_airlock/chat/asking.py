@@ -732,9 +732,11 @@ class Asker:
 
     def _too_long(self, name: str, size: str) -> None:
         """Say that what claude asks of the tool of a name is refused
-        unasked, as too long to be read: no question is put for it."""
+        unasked, as too long to be read: no question is put for it, and
+        the user answers none, so as many of these come as claude asks
+        (see Page.put_told)."""
         said = f"REFUSED {name} unasked: what it asks is {TOO_LONG}{size}"
-        self._page.note("chat", said)
+        self._page.note_told("chat", said)
 
     def _planned(self, tool: str, tool_input: dict, plan: str) -> list[str] | None:
         """Show the plan claude asks to go ahead with as a reply, and the
@@ -947,7 +949,9 @@ class Asked:
                     self._own(waiting)
             except Exception as error:  # noqa: BLE001
                 with contextlib.suppress(Exception):
-                    self._page.note("chat", f"FAILED to answer: {flat(repr(error))}")
+                    self._page.note_told(
+                        "chat", f"FAILED to answer: {flat(repr(error))}"
+                    )
             finally:
                 with self._counting:
                     self._count -= 1
@@ -973,13 +977,13 @@ class Asked:
             wanted = self._asker.attend(unanswered.asked_at, unanswered)
             decision = self._asker.decide(unanswered.request) if wanted else REFUSED
             if not withdrawn.is_set() and not claude.respond(asked, decision):
-                self._page.note("chat", NOT_ANSWERED)
+                self._page.note_told("chat", NOT_ANSWERED)
         except Exception as error:  # noqa: BLE001
-            self._page.note("chat", f"FAILED to ask, refused: {flat(repr(error))}")
+            self._page.note_told("chat", f"FAILED to ask, refused: {flat(repr(error))}")
             if not withdrawn.is_set() and not claude.refuse(
                 asked, "the question could not be put"
             ):
-                self._page.note("chat", NOT_ANSWERED)
+                self._page.note_told("chat", NOT_ANSWERED)
         finally:
             with self._counting:
                 self._kept -= 1

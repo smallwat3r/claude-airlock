@@ -711,7 +711,10 @@ def said_whole(page: Page, said: Event, voice: Voice = REPLY) -> list[Shown]:
     the gutter and with an empty line after it. In a file every line says
     when and who, as of any event. As many of its lines as the window of
     what is shown has room for, see windowed: what is said whole is the
-    session's to make as long as what is said in pieces."""
+    session's to make as long as what is said in pieces. And nothing at
+    a terminal when the window has room for none, the line that says
+    when and who neither: as many come whole as the session likes, and
+    each would be two rows the window does not count."""
     writer = voice.writer(page)
     writer.take(said.fields.get("text", ""))
     writer.close()
@@ -719,8 +722,10 @@ def said_whole(page: Page, said: Event, voice: Voice = REPLY) -> list[Shown]:
         lines = windowed(writer, page.reply_window, _as_they_are)
         whole = dataclasses.replace(said, details=[*lines] or said.details)
         return page.events([whole], whole=True)
-    head = page.layout.event(dataclasses.replace(said, details=[""]))
     rows = windowed(writer, page.reply_window, lambda lines: voice.rows(page, lines))
+    if not rows:
+        return []
+    head = page.layout.event(dataclasses.replace(said, details=[""]))
     return [*head, *rows, BLANK]
 
 

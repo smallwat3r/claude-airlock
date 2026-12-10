@@ -154,6 +154,13 @@ What the session writes itself:
   within 5 seconds, a line says how many were left out, and 5 rows of
   every 5 seconds are shown while that pace keeps up. `--trace --verbose`
   shows claude's replies whole.
+- No more either of the lines line mode writes itself for each thing
+  Claude Code says over its pipe: a task that starts or ends, a plugin
+  it installs, a request tried again, a request line mode cannot answer,
+  a turn that is over, and a turn stopped for what it read. A process of
+  the session can write such messages too, so these go by the same 500
+  rows within 5 seconds, counted apart from the session's own lines and
+  from the replies, and those of a stopped turn apart from the rest.
 - A Claude Code line too long to read: nothing is known of what it said,
   and claude may wait for an answer that cannot be given, Ctrl-C stops
   the turn.

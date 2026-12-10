@@ -23,7 +23,13 @@ from ...report.layout import (
     rows,
 )
 from .console import Console
-from .plain import LINES_LEFT_OUT, REPLIES_LEFT_OUT, Window
+from .plain import (
+    LINES_LEFT_OUT,
+    REPLIES_LEFT_OUT,
+    STOPS_LEFT_OUT,
+    TOLD_LEFT_OUT,
+    Window,
+)
 from .screen import first_row
 
 # A terminal gives each thing said above the head, how far the subagents
@@ -61,7 +67,9 @@ class Page:
     message of claude's and claude's replies, goes through a window of
     the page for each (see Window of plain.py): no more of it is shown
     than can be read. Not what a question is about (see put_about),
-    which is shown whole or refused."""
+    which is shown whole or refused. So does what the chat says of its
+    own for each thing claude says over the pipe, which is as many lines
+    as the session writes messages there (see put_told)."""
 
     def __init__(self, console: Console, layout: Layout):
         self._console = console
@@ -83,6 +91,12 @@ class Page:
         # own, that a flood of one does not keep the other from being shown
         self.lines_window = self._window(LINES_LEFT_OUT)
         self.reply_window = self._window(REPLIES_LEFT_OUT)
+        # And of the lines the chat makes of what claude says, see
+        # put_told. Those that say a turn was stopped for what claude read
+        # in a window of their own: no flood of the others keeps the user
+        # from being told why they are asked, see Brake of guard.py
+        self.told_window = self._window(TOLD_LEFT_OUT)
+        self.stops_window = self._window(STOPS_LEFT_OUT)
 
     def _window(self, of: str) -> Window:
         """A window of what is shown, see Window: what it left out said as
@@ -95,6 +109,8 @@ class Page:
         Window.say_left_out."""
         self.lines_window.say_left_out(now)
         self.reply_window.say_left_out(now)
+        self.told_window.say_left_out(now)
+        self.stops_window.say_left_out(now)
 
     @property
     def width(self) -> int | None:
@@ -265,6 +281,28 @@ class Page:
     def note(self, label: str, text: str) -> None:
         """A line about the chat itself under a label, see labelled."""
         self.say([labelled(label, text)])
+
+    def put_told(self, lines: list[Shown]) -> None:
+        """Write lines the chat makes of one thing claude says over the
+        pipe, as put writes them: a task that starts, a plugin that is
+        installed, a request a chat cannot answer, a turn that is over.
+        As many of them as the window for them has room for (see Window
+        of plain.py), the others counted there. Each is a row or a few of
+        the chat's own, but a process of the session can write claude's
+        output, as many messages as it likes: a line a message is then as
+        many rows as the session likes, with none of its words on them
+        for the other windows to count."""
+        self.put(self.told_window.fitted(lines, 0))
+
+    def say_told(self, notes: list[str]) -> None:
+        """Lines about the chat itself, as say has them, of what claude
+        says over the pipe: see put_told."""
+        self.put_told(self.header(notes))
+
+    def note_told(self, label: str, text: str) -> None:
+        """A line under a label, as note has it, of what claude says over
+        the pipe: see put_told."""
+        self.say_told([labelled(label, text)])
 
     def events(self, events: list[Event], whole: bool = False) -> list[Shown]:
         """Events as their lines, see Layout.events. No more of a line of

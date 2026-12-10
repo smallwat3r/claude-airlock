@@ -10,11 +10,14 @@ screen before they could. So can it write replies of claude's, to the
 output claude speaks on (/proc/1/fd/1), as long as it likes.
 No more rows than can be read are shown of those that come together,
 of these lines and of the replies alike (see Window), and of the rest it
-is said how many lines there were."""
+is said how many lines there were. Nor of the lines the chat writes of
+its own for each thing claude says, which the same process can have it
+write, a line a message."""
 
 from __future__ import annotations
 
 import math
+import threading
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -35,9 +38,15 @@ MOST = 500
 WINDOW = 5.0
 FEW = 5
 # What is said of the lines a window left out, after how many: of those
-# the session writes that are no message, and of replies
+# the session writes that are no message, of replies, of what the chat
+# says for each thing claude says of the session, and of the turns that
+# were stopped for what claude read (see guard.py)
 LINES_LEFT_OUT = "of the session, it writes them faster than they can be read"
 REPLIES_LEFT_OUT = "of replies, they come faster than they can be read"
+TOLD_LEFT_OUT = (
+    "about what claude says of the session, they come faster than they can be read"
+)
+STOPS_LEFT_OUT = "about turns that were stopped, they come faster than they can be read"
 # What is said of a line of claude's that was not read, see Unread of
 # pipe.py: a request it made in it has no answer, and the end of a turn
 # said in it is not known
@@ -57,6 +66,11 @@ class Window:
     One for each of the two on a page (see Page.lines_window), which
     every writer of it goes through: a session that floods its errors is
     not to keep claude's replies from being shown, nor the other way.
+    And one for the lines the chat writes of its own for what claude
+    says (see Page.put_told): each is a row or a few, and as many come as
+    the session writes messages. That one is written through by the
+    thread that listens to claude and by the one that asks the user, so
+    what a window counts is changed under a lock.
 
     Rows, not lines, at a terminal: a line longer than a row is shown in
     several, and one line of the session's could be thousands of rows.
@@ -89,6 +103,7 @@ class Window:
         self._shown = 0
         self._left_out = 0
         self._cut = 0
+        self._counting = threading.Lock()
 
     @property
     def room(self) -> int:
@@ -113,41 +128,47 @@ class Window:
         when whole says that only the first length characters of it were
         laid out. It takes as many rows as it is shown in, and as many as
         its length is rows of characters when that is more."""
-        room = self.room
+        self.say_left_out()
         width = self._width()
         taken = (
             len(rows) if width is None else max(len(rows), math.ceil(length / width))
         )
-        shown = rows[:room]
-        self._shown += min(taken, room)
-        if len(shown) < len(rows) or not whole:
-            if shown:
-                self._cut += 1
-            else:
-                self._left_out += 1
+        with self._counting:
+            room = max(self._most - self._shown, 0)
+            shown = rows[:room]
+            self._shown += min(taken, room)
+            if len(shown) < len(rows) or not whole:
+                if shown:
+                    self._cut += 1
+                else:
+                    self._left_out += 1
         return shown
 
     def left_out(self, lines: int) -> None:
         """Count lines that were not shown, nor laid out."""
-        self._left_out += lines
+        with self._counting:
+            self._left_out += lines
 
     def say_left_out(self, now: bool = False) -> None:
         """Say how many lines were left out, once the window they came
         in is over, and start the next one. Or now, when the session has
         ended. Called at every look at what the session did: a session
         that stops writing is not waited for to write again."""
-        if not now and time.monotonic() - self._started < WINDOW:
-            return
-        left_out, cut = self._left_out, self._cut
+        with self._counting:
+            if not now and time.monotonic() - self._started < WINDOW:
+                return
+            left_out, cut = self._left_out, self._cut
+            # At least as many rows came as were shown, and a row of each
+            # line that was not shown whole
+            came = self._shown + left_out + cut
+            self._most = FEW if came > MOST else MOST
+            self._started = time.monotonic()
+            self.number += 1
+            self._shown = self._left_out = self._cut = 0
+        # Not under the lock: what says it writes, and waits for the
+        # console
         if left_out or cut:
             self._note(_left_out(left_out, cut, self._of))
-        # At least as many rows came as were shown, and a row of each
-        # line that was not shown whole
-        came = self._shown + left_out + cut
-        self._most = FEW if came > MOST else MOST
-        self._started = time.monotonic()
-        self.number += 1
-        self._shown = self._left_out = self._cut = 0
 
 
 def _left_out(lines: int, cut: int, of: str) -> str:
