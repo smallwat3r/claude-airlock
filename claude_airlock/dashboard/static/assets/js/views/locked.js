@@ -2,34 +2,51 @@
 // one it keeps), for a route that leads nowhere and for what the dashboard
 // has not, or no longer: a session, a project, a conversation.
 
-import { h, replace } from "../dom.js";
+import { h } from "preact";
+import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
-import { command, empty } from "../components/ui.js";
-import { titled } from "./parts.js";
+import { Command, Empty } from "../components/ui.js";
 
-export function locked(main) {
-  titled("locked");
-  replace(
-    main,
+export function Locked() {
+  useTitle("locked");
+  return h(
+    "section",
+    { class: "locked" },
+    h("h1", { class: "head__title", tabIndex: -1 }, "401 locked"),
     h(
-      "section",
-      { class: "locked" },
-      h("h1", { class: "head__title", tabindex: "-1" }, "401 locked"),
-      h("p", null, "The dashboard answers the browser that opened the address it prints, which holds its key. Print it on the host and open it here:"),
-      command("claude-airlock --dashboard"),
-      h("p", { class: "text-quiet" }, "Over SSH, forward its port first, then open the address on this machine:"),
-      command("ssh -L 29480:127.0.0.1:29480 you@host"),
+      "p",
+      null,
+      "The dashboard answers the browser that opened the address it prints, which holds its key. Print it on the host and open it here:",
     ),
+    h(Command, { text: "claude-airlock --dashboard" }),
+    h(
+      "p",
+      { class: "text-quiet" },
+      "Over SSH, forward its port first, then open the address on this machine:",
+    ),
+    h(Command, { text: "ssh -L 29480:127.0.0.1:29480 you@host" }),
   );
 }
 
-// what: what is not there, hint: why it may not be, back: the label and
-// the address of where to go instead
-export function notFound(main, { what, hint, back = ["overview", link.overview()] }) {
-  titled("not found");
-  replace(main, h("section", { class: "locked" }, h("h1", { class: "head__title", tabindex: "-1" }, `404 no such ${what}`), empty(hint), h("a", { class: "btn", href: back[1] }, back[0])));
+/**
+ * what: what is not there, hint: why it may not be, back: the label and
+ * the address of where to go instead
+ * @param {{ what: string, hint: string, back?: readonly [string, string] }} props
+ */
+export function NotFound({ what, hint, back = ["overview", link.overview()] }) {
+  useTitle("not found");
+  return h(
+    "section",
+    { class: "locked" },
+    h("h1", { class: "head__title", tabIndex: -1 }, `404 no such ${what}`),
+    h(Empty, { text: hint }),
+    h("a", { class: "btn", href: back[1] }, back[0]),
+  );
 }
 
-export function missing(main) {
-  notFound(main, { what: "page", hint: "the link may be of an older version of the dashboard" });
+export function Missing() {
+  return h(NotFound, {
+    what: "page",
+    hint: "the link may be of an older version of the dashboard",
+  });
 }

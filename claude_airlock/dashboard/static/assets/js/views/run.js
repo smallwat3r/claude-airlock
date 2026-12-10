@@ -4,63 +4,120 @@
 // and its conversation as --trace tells of it, last: one that is long
 // would push what comes after it out of reach.
 
-import { get } from "../api.js";
-import { h, replace } from "../dom.js";
+import { h } from "preact";
+import { useEffect } from "preact/hooks";
+import { api, isMissing } from "../api.js";
 import * as fmt from "../format.js";
+import { useAnswer, useTitle } from "../hooks.js";
 import { currentQuery, link } from "../router.js";
-import { Scope } from "../scope.js";
-import { store } from "../store.js";
-import { activityLog } from "../components/activity.js";
-import { healthBoard } from "../components/chart.js";
-import { bar, dataTable, empty, facts, loading, pageHeader, panel, status, tag } from "../components/ui.js";
-import { conversationPanel } from "./conversation.js";
-import { ago, failed, healthMissing, latestHealth, length, networkTag, openTags, runCommand, runName, titled } from "./parts.js";
-import { notFound } from "./locked.js";
+import * as store from "../store.js";
+import { ActivityLog } from "../components/activity.js";
+import { HealthBoard } from "../components/chart.js";
+import { dataTable } from "../components/table.js";
+import { Empty, Facts, Loading, Meter, PageHeader, Panel, Status, Tag } from "../components/ui.js";
+import { ConversationPanel } from "./conversation.js";
+import { NotFound } from "./locked.js";
+import {
+  Ago,
+  conversationName,
+  Failed,
+  healthMissing,
+  latestHealth,
+  Length,
+  NetworkTag,
+  openTags,
+  RunCommand,
+  runName,
+  useLiveHealth,
+} from "./parts.js";
 
-// How often the charts of a running run are drawn again, at the most
-const CHARTS_EVERY = 5000;
+/** @import { ComponentChildren } from "preact" */
+/** @import { Run, RunDetail } from "../types" */
 
-function words(values) {
-  if (!values?.length) return h("span", { class: "text-quiet" }, "none");
-  return h("span", { class: "tags" }, values.map((value) => tag(value)));
+/** @param {{ values: readonly string[] }} props */
+function Words({ values }) {
+  if (!values.length) return h("span", { class: "text-quiet" }, "none");
+  return h(
+    "span",
+    { class: "tags" },
+    values.map((value) => h(Tag, null, value)),
+  );
 }
 
-function lines(values) {
-  if (!values?.length) return h("span", { class: "text-quiet" }, "none");
-  return h("ul", { class: "plain" }, values.map((value) => h("li", null, value)));
+/** @param {{ values: readonly string[] }} props */
+function Lines({ values }) {
+  if (!values.length) return h("span", { class: "text-quiet" }, "none");
+  return h(
+    "ul",
+    { class: "plain" },
+    values.map((value) => h("li", null, value)),
+  );
 }
 
-function sandboxFacts(run) {
+/** @param {{ run: Run }} props */
+function SandboxFacts({ run }) {
   const started = run.started;
-  if (!started) return empty("how it was started is not recorded", "sessions of an earlier claude-airlock have no record of it");
-  return facts([
-    ["runtime", started.runtime || fmt.NONE],
-    ["image", started.image || fmt.NONE],
-    ["limits", started.limits],
-    ["network", networkTag(started)],
-    ["recorded", words(started.recorded)],
-    ["opened", started.open?.length ? h("span", { class: "tags" }, openTags(started)) : h("span", { class: "text-quiet" }, "nothing past the defaults")],
-    started.dirs?.length ? ["mounted", lines(started.dirs)] : null,
-    started.plugins?.length ? ["plugins", words(started.plugins)] : null,
-    started.servers?.length ? ["servers", words(started.servers)] : null,
-    started.model_hosts?.length ? ["model api", lines(started.model_hosts)] : null,
-  ]);
+  if (!started) {
+    return h(Empty, {
+      text: "how it was started is not recorded",
+      hint: "sessions of an earlier claude-airlock have no record of it",
+    });
+  }
+  return h(Facts, {
+    rows: [
+      ["runtime", started.runtime || fmt.NONE],
+      ["image", started.image || fmt.NONE],
+      ["limits", started.limits],
+      ["network", h(NetworkTag, { started })],
+      ["recorded", h(Words, { values: started.recorded })],
+      [
+        "opened",
+        started.open.length
+          ? h("span", { class: "tags" }, openTags(started))
+          : h("span", { class: "text-quiet" }, "nothing past the defaults"),
+      ],
+      started.dirs.length ? ["mounted", h(Lines, { values: started.dirs })] : null,
+      started.plugins.length ? ["plugins", h(Words, { values: started.plugins })] : null,
+      started.servers.length ? ["servers", h(Words, { values: started.servers })] : null,
+      started.model_hosts.length ? ["model api", h(Lines, { values: started.model_hosts })] : null,
+    ],
+  });
 }
 
-function sessionFacts(run) {
-  return facts([
-    ["project", h("a", { class: "link", href: link.project(run.project.slug) }, run.project.name)],
-    ["path", run.project.path],
-    ["container", run.container],
-    ["started", h("span", null, fmt.fullTime(run.start), " ", h("span", { class: "text-quiet" }, ago(run.start)))],
-    run.over ? ["ended", fmt.fullTime(run.over)] : null,
-    ["up", length(run)],
-    run.launcher ? ["launcher", `pid ${run.launcher}`] : null,
-    ["conversations", fmt.count(run.conversations)],
-  ]);
+/** @param {{ run: RunDetail }} props */
+function SessionFacts({ run }) {
+  return h(Facts, {
+    rows: [
+      [
+        "project",
+        h("a", { class: "link", href: link.project(run.project.slug) }, run.project.name),
+      ],
+      ["path", run.project.path],
+      ["container", run.container],
+      [
+        "started",
+        h(
+          "span",
+          null,
+          fmt.fullTime(run.start),
+          " ",
+          h("span", { class: "text-quiet" }, h(Ago, { epoch: run.start })),
+        ),
+      ],
+      run.over ? ["ended", fmt.fullTime(run.over)] : null,
+      ["up", h(Length, { run })],
+      run.launcher ? ["launcher", `pid ${run.launcher}`] : null,
+      ["conversations", fmt.count(run.conversations)],
+    ],
+  });
 }
 
-function liveNow(run) {
+/**
+ * How a running run does now: its latest health against its limits, and
+ * what the feed saw of it
+ * @param {{ run: Run }} props
+ */
+function LiveNow({ run }) {
   const point = latestHealth(run);
   const seen = run.live;
   return h(
@@ -71,29 +128,83 @@ function liveNow(run) {
           "div",
           { class: "now__bars" },
           h("span", { class: "now__label" }, "mem"),
-          bar({ label: "memory", used: point.memory, limit: point.memory_limit, format: fmt.memory, wide: true }),
+          h(Meter, {
+            label: "memory",
+            used: point.memory,
+            limit: point.memory_limit,
+            format: fmt.memory,
+            wide: true,
+          }),
           h("span", { class: "now__label" }, "pids"),
-          bar({ label: "processes", used: point.pids, limit: point.pids_limit, wide: true }),
+          h(Meter, { label: "processes", used: point.pids, limit: point.pids_limit, wide: true }),
           h("span", { class: "now__label" }, "cpu"),
-          bar({ label: "CPU", used: point.cpu, limit: fmt.isNumber(point.cpus) ? point.cpus * 100 : null, format: (value) => fmt.percent(value), share: false, wide: true }),
+          h(Meter, {
+            label: "CPU",
+            used: point.cpu,
+            limit: fmt.isNumber(point.cpus) ? point.cpus * 100 : null,
+            format: fmt.percent,
+            share: false,
+            wide: true,
+          }),
         )
       : h("p", { class: "text-quiet" }, `health ${healthMissing(run)}`),
-    seen ? h("p", { class: "now__seen" }, `${fmt.plural(seen.events, "event")} seen since this page opened`, seen.wrong ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`) : null) : null,
+    seen
+      ? h(
+          "p",
+          { class: "now__seen" },
+          `${fmt.plural(seen.events, "event")} seen since this page opened`,
+          seen.wrong
+            ? h("span", { class: "text-critical" }, `, ${fmt.count(seen.wrong)} flagged`)
+            : null,
+        )
+      : null,
   );
 }
 
-function conversationsTable(run) {
-  const name = (one) => one.title || one.latest || fmt.shortId(one.id);
+/** @param {{ run: RunDetail }} props */
+function ConversationsTable({ run }) {
   return dataTable({
     caption: "Conversations of this session",
-    rows: run.all_conversations || [],
+    rows: run.all_conversations,
+    rowKey: (one) => one.id,
     sortBy: "last",
     columns: [
-      { id: "title", label: "conversation", text: true, className: "cell-title", sort: (one) => name(one).toLowerCase(), cell: (one) => h("span", { class: "cell-name", title: name(one) }, name(one)) },
-      { id: "last", label: "written", sort: (one) => one.last, cell: (one) => ago(one.last) },
-      { id: "prompts", label: "prompts", numeric: true, sort: (one) => one.figures?.prompts, cell: (one) => fmt.count(one.figures?.prompts) },
-      { id: "calls", label: "calls", numeric: true, sort: (one) => one.figures?.calls, cell: (one) => fmt.count(one.figures?.calls) },
-      { id: "cost", label: "cost", numeric: true, sort: (one) => one.figures?.cost, cell: (one) => fmt.cost(one.figures?.cost) },
+      {
+        id: "title",
+        label: "conversation",
+        text: true,
+        className: "cell-title",
+        sort: (one) => conversationName(one).toLowerCase(),
+        cell: (one) =>
+          h("span", { class: "cell-name", title: conversationName(one) }, conversationName(one)),
+      },
+      {
+        id: "last",
+        label: "written",
+        sort: (one) => one.last,
+        cell: (one) => h(Ago, { epoch: one.last }),
+      },
+      {
+        id: "prompts",
+        label: "prompts",
+        numeric: true,
+        sort: (one) => one.figures?.prompts,
+        cell: (one) => fmt.count(one.figures?.prompts),
+      },
+      {
+        id: "calls",
+        label: "calls",
+        numeric: true,
+        sort: (one) => one.figures?.calls,
+        cell: (one) => fmt.count(one.figures?.calls),
+      },
+      {
+        id: "cost",
+        label: "cost",
+        numeric: true,
+        sort: (one) => one.figures?.cost,
+        cell: (one) => fmt.cost(one.figures?.cost),
+      },
       { id: "bytes", label: "size", numeric: true, cell: (one) => fmt.bytes(one.bytes) },
     ],
     rowHref: (one) => link.conversation(run.project.slug, one.id),
@@ -101,176 +212,153 @@ function conversationsTable(run) {
   });
 }
 
-// The page of a run. What the stream says of it changes the parts that
-// say something else, each in its place: its header when what it shows
-// changed, its health in the charts it has, given new samples. A change of
-// status reads the run again, its conversation kept unless it is another,
-// with what the reader typed and opened in it.
-export function run(main, params, scope) {
-  titled("session");
-  replace(main, loading("reading the session"));
-  const headerSlot = h("div");
-  const commandSlot = h("div");
-  const factsSlot = h("div");
-  const liveSlot = h("div", { class: "slot" });
-  const logSlot = h("div", { class: "slot" });
-  const chartsSlot = h("div", { class: "slot" });
-  const conversationsSlot = h("div");
-  let current = null;
-  let drawn = false;
-  let headerSaid = null;
-  // The charts of a running run, made once, given samples every so often
-  let health = null;
-  let chartsAt = 0;
-  // The log of a running run, made once, in a scope that ends as it does
-  let log = null;
-  // The conversation shown, and the scope it lives in
-  let shownConversation = null;
+/** @param {{ run: RunDetail }} props */
+function RunHeader({ run }) {
+  const figures = run.figures;
+  return h(PageHeader, {
+    crumbs: [
+      ["airlock", link.overview()],
+      [run.project.name, link.project(run.project.slug)],
+      [run.container, null],
+    ],
+    title: runName(run),
+    status: h(Status, { name: run.status }),
+    meta: h(
+      "span",
+      { class: "head__items" },
+      h("span", null, "up ", h(Length, { run })),
+      h("span", null, "started ", h(Ago, { epoch: run.start })),
+      figures ? h("span", null, `${fmt.count(figures.prompts)} prompts`) : null,
+      figures ? h("span", null, `${fmt.count(figures.calls)} calls`) : null,
+      figures?.failed
+        ? h("span", { class: "text-critical" }, `${fmt.count(figures.failed)} failed`)
+        : null,
+      figures ? h("span", null, fmt.cost(figures.cost)) : null,
+    ),
+  });
+}
 
-  const drawHeader = (shown) => {
-    const figures = shown.figures;
-    const said = JSON.stringify([shown.project, shown.container, shown.status, shown.start, shown.over, runName(shown), figures]);
-    if (said === headerSaid) return;
-    headerSaid = said;
-    titled(`${shown.project.name}: ${runName(shown)}`);
-    replace(
-      headerSlot,
-      pageHeader({
-        crumbs: [["airlock", link.overview()], [shown.project.name, link.project(shown.project.slug)], [shown.container, null]],
-        title: runName(shown),
-        status: status(shown.status),
-        meta: h(
-          "span",
-          { class: "head__items" },
-          h("span", null, "up ", length(shown)),
-          h("span", null, "started ", ago(shown.start)),
-          figures ? h("span", null, `${fmt.count(figures.prompts)} prompts`) : null,
-          figures ? h("span", null, `${fmt.count(figures.calls)} calls`) : null,
-          figures?.failed ? h("span", { class: "text-critical" }, `${fmt.count(figures.failed)} failed`) : null,
-          figures ? h("span", null, fmt.cost(figures.cost)) : null,
+/**
+ * The conversation of a run, and every one of them when it has several
+ * @param {{ run: RunDetail }} props
+ */
+function RunConversations({ run }) {
+  const own = run.all_conversations[0] ?? run.conversation;
+  const slug = run.project.slug;
+  return [
+    own
+      ? h(
+          Panel,
+          {
+            title: "conversation",
+            actions: h("a", { class: "link", href: link.conversation(slug, own.id) }, "open alone"),
+          },
+          // Each conversation its own panel: another one shown is read
+          // anew, with the query the reader typed last
+          h(ConversationPanel, { key: own.id, slug, id: own.id, q: currentQuery() }),
+        )
+      : h(
+          Panel,
+          { title: "conversation" },
+          h(Empty, {
+            text: "no conversation yet",
+            hint:
+              run.status === "running"
+                ? "its transcript shows here once Claude Code writes it"
+                : "this session left no transcript",
+          }),
         ),
-      }),
-    );
-  };
+    run.all_conversations.length > 1
+      ? h(
+          Panel,
+          {
+            title: "every conversation of this session",
+            count: run.all_conversations.length,
+            flush: true,
+          },
+          h(ConversationsTable, { run }),
+        )
+      : null,
+  ];
+}
 
-  const drawLog = (shown) => {
-    if (log) return;
-    log = new Scope();
-    const own = log;
-    scope.add(() => own.end());
-    replace(
-      logSlot,
-      activityLog({
-        scope: own,
-        of: (item) => item.run === shown.id,
-        named: false,
-        kept: false,
-        label: "Latest events of this session",
-        idle: () => ["waiting for activity", "what this session does shows here as it does it, from when the dashboard opened"],
-      }),
-    );
-  };
+/**
+ * The page of a run, as it was read and as the stream says more of it. A
+ * change of status reads it again.
+ * @param {{ run: string }} props
+ */
+export function RunPage({ run: id }) {
+  const { answer, problem, reload } = useAnswer((signal) => api.run(id, signal), [id]);
+  const found = answer?.run ?? null;
+  const fresh = store.runs.value?.runs.find((one) => one.id === id) ?? null;
+  const changed = Boolean(found && fresh && fresh.status !== found.status);
+  useEffect(() => {
+    if (changed) reload();
+  }, [changed]);
+  // What the stream says over what was read, but while it is read again
+  /** @type {RunDetail | null} */
+  const run =
+    found && fresh && !changed
+      ? { ...found, ...fresh, all_conversations: found.all_conversations }
+      : found;
+  const running = run?.status === "running";
+  const points = useLiveHealth(run);
+  useTitle(run ? `${run.project.name}: ${runName(run)}` : "session");
 
-  const drawLive = (shown) => {
-    if (shown.status !== "running") {
-      replace(liveSlot);
-      replace(logSlot);
-      replace(chartsSlot);
-      health = null;
-      log?.end();
-      log = null;
-      return;
-    }
-    replace(liveSlot, panel({ title: "now" }, liveNow(shown)));
-    drawLog(shown);
-    const points = shown.live?.health || [];
-    const counted = `${fmt.count(points.length)} samples since this page opened`;
-    if (!health) {
-      const count = h("span", null, counted);
-      const board = healthBoard(points, { scope, empty: healthMissing(shown) });
-      health = { count, board };
-      chartsAt = Date.now();
-      replace(chartsSlot, panel({ title: "health", count }, board.element));
-      return;
-    }
-    const now = Date.now();
-    if (now - chartsAt < CHARTS_EVERY) return;
-    chartsAt = now;
-    health.count.textContent = counted;
-    health.board.update(points, healthMissing(shown));
-  };
+  if (isMissing(problem))
+    return h(NotFound, { what: "session", hint: "it may be of another state directory" });
+  if (!run)
+    return problem
+      ? h(Failed, { problem, retry: reload })
+      : h(Loading, { label: "reading the session" });
 
-  const drawConversations = (shown) => {
-    const own = shown.all_conversations?.[0] || shown.conversation;
-    const others = (shown.all_conversations || []).length > 1;
-    const key = `${own?.id || ""} ${others ? shown.all_conversations.length : 0}`;
-    if (shownConversation && shownConversation.key === key) return;
-    if (shownConversation) shownConversation.scope.end();
-    const ownScope = new Scope();
-    scope.add(() => ownScope.end());
-    // The conversation kept is of the query the reader typed last
-    const q = shownConversation ? currentQuery() : params.q || "";
-    shownConversation = { key, scope: ownScope };
-    const parts = [];
-    if (own) {
-      parts.push(
-        panel(
-          { title: "conversation", actions: h("a", { class: "link", href: link.conversation(shown.project.slug, own.id) }, "open alone") },
-          conversationPanel({ slug: shown.project.slug, id: own.id, scope: ownScope, embedded: true, q }),
+  /** @type {ComponentChildren} */
+  const health = running
+    ? h(
+        Panel,
+        {
+          title: "health",
+          count: h("span", null, `${fmt.count(points.length)} samples since this page opened`),
+        },
+        h(HealthBoard, { points, empty: healthMissing(run) }),
+      )
+    : null;
+  return [
+    h(RunHeader, { run }),
+    h("div", null, h(RunCommand, { run })),
+    h(
+      "div",
+      null,
+      h(
+        "section",
+        { class: "about", "aria-label": "About this session" },
+        h(Panel, { title: "session" }, h(SessionFacts, { run })),
+        h(Panel, { title: "sandbox" }, h(SandboxFacts, { run })),
+        h(
+          "div",
+          { class: "slot" },
+          running ? h(Panel, { title: "now" }, h(LiveNow, { run })) : null,
         ),
-      );
-    } else {
-      parts.push(panel({ title: "conversation" }, empty("no conversation yet", shown.status === "running" ? "its transcript shows here once Claude Code writes it" : "this session left no transcript")));
-    }
-    if (others) {
-      parts.push(panel({ title: "every conversation of this session", count: shown.all_conversations.length, flush: true }, conversationsTable(shown).element));
-    }
-    replace(conversationsSlot, ...parts);
-  };
-
-  const draw = (shown, whole) => {
-    current = shown;
-    drawHeader(shown);
-    drawLive(shown);
-    if (!whole) return;
-    replace(commandSlot, runCommand(shown));
-    // How it does now beside them, its slot kept with what it holds
-    replace(factsSlot, h("section", { class: "about", "aria-label": "About this session" }, panel({ title: "session" }, sessionFacts(shown)), panel({ title: "sandbox" }, sandboxFacts(shown)), liveSlot));
-    drawConversations(shown);
-    if (!drawn) {
-      drawn = true;
-      replace(main, headerSlot, commandSlot, factsSlot, logSlot, chartsSlot, conversationsSlot);
-    }
-  };
-
-  const load = () =>
-    get(`/runs/${encodeURIComponent(params.run)}`, { signal: scope.signal })
-      .then(({ run: found }) => draw(found, true))
-      .catch((problem) => {
-        if (problem.status === 404) {
-          drawn = false;
-          notFound(main, { what: "session", hint: "it may be of another state directory" });
-          return;
-        }
-        if (drawn) return;
-        failed(main, problem, load);
-      });
-
-  let reading = false;
-  scope.add(
-    store.on("runs", (payload) => {
-      if (!current || reading) return;
-      const fresh = payload.runs.find((one) => one.id === current.id);
-      if (!fresh) return;
-      if (fresh.status !== current.status) {
-        reading = true;
-        load().finally(() => {
-          reading = false;
-        });
-        return;
-      }
-      draw({ ...current, ...fresh, all_conversations: current.all_conversations }, false);
-    }),
-  );
-  load();
+      ),
+    ),
+    h(
+      "div",
+      { class: "slot" },
+      running
+        ? h(ActivityLog, {
+            of: (item) => item.run === id,
+            named: false,
+            kept: false,
+            label: "Latest events of this session",
+            idle: () =>
+              /** @type {const} */ ([
+                "waiting for activity",
+                "what this session does shows here as it does it, from when the dashboard opened",
+              ]),
+          })
+        : null,
+    ),
+    h("div", { class: "slot" }, health),
+    h("div", null, h(RunConversations, { run })),
+  ];
 }

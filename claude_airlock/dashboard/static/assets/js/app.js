@@ -2,82 +2,100 @@
 // (the stream, Docker, the egress proxy, what runs), the theme, the keys,
 // the palette that searches every session, and the page the hash names.
 
-import { Stream } from "./api.js";
-import { h, replace } from "./dom.js";
-import * as fmt from "./format.js";
-import { Router, link } from "./router.js";
-import { Scope } from "./scope.js";
-import { store } from "./store.js";
-import { openPalette } from "./components/search.js";
-import { dialog, keys } from "./components/ui.js";
-import { conversation } from "./views/conversation.js";
-import { locked, missing } from "./views/locked.js";
-import { network, projectNetwork } from "./views/network.js";
-import { overview } from "./views/overview.js";
-import { project, projects } from "./views/projects.js";
-import { run } from "./views/run.js";
-import { runs } from "./views/runs.js";
+// First, for every element of every page to go through it
+import "./guard.js";
 
-const VIEWS = { overview, runs, run, projects, project, projectNetwork, network, conversation, locked, missing };
-const NAV = [
+import { Component, h, render } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import { signal } from "@preact/signals";
+import { Stream } from "./api.js";
+import { startClock } from "./clock.js";
+import { cx, isShown, keep, kept } from "./dom.js";
+import * as fmt from "./format.js";
+import { followHash, go, link, route } from "./router.js";
+import * as store from "./store.js";
+import { Dialog } from "./components/dialog.js";
+import { Palette } from "./components/search.js";
+import { Toasts } from "./components/toasts.js";
+import { Keys } from "./components/ui.js";
+import { Conversation } from "./views/conversation.js";
+import { Locked, Missing } from "./views/locked.js";
+import { Network, ProjectNetwork } from "./views/network.js";
+import { Overview } from "./views/overview.js";
+import { ProjectPage, Projects } from "./views/projects.js";
+import { RunPage } from "./views/run.js";
+import { Runs } from "./views/runs.js";
+
+/** @import { ComponentChildren } from "preact" */
+/** @import { Connection } from "./api.js" */
+/** @import { Route, RouteName } from "./router.js" */
+/** @import { Command } from "./components/search.js" */
+
+const NAV = /** @type {const} */ ([
   ["overview", "overview", link.overview()],
   ["runs", "sessions", link.runs()],
   ["projects", "projects", link.projects()],
   ["network", "network", link.network()],
-];
-// Which item of the navigation each page is under
-const SECTION = { overview: "overview", runs: "runs", run: "runs", projects: "projects", project: "projects", projectNetwork: "projects", conversation: "projects", network: "network" };
-const THEMES = ["auto", "light", "dark"];
+]);
+/**
+ * Which item of the navigation each page is under
+ * @type {Partial<Record<RouteName, string>>}
+ */
+const SECTION = {
+  overview: "overview",
+  runs: "runs",
+  run: "runs",
+  projects: "projects",
+  project: "projects",
+  projectNetwork: "projects",
+  conversation: "projects",
+  network: "network",
+};
+const THEMES = /** @type {const} */ (["auto", "light", "dark"]);
 const THEME_KEY = "airlock-theme";
 // How long g waits for the letter of a page
 const LEADER_MS = 1200;
 // How long a new page's title waits to be drawn to take the focus
 const TITLE_WATCH_MS = 5000;
+/** @type {Record<string, () => string>} */
+const LEADS = { o: link.overview, s: link.runs, p: link.projects, n: link.network };
 
-const main = document.getElementById("main");
-const nav = document.getElementById("nav");
-const themeButton = document.getElementById("theme");
-const searchButton = document.getElementById("search");
-const statusline = document.getElementById("statusline");
+/** @typedef {(typeof THEMES)[number]} Theme */
 
-let scope = null;
-let firstRoute = true;
-let palette = null;
-let help = null;
-
+/** @returns {Theme} */
 function chosenTheme() {
-  try {
-    const chosen = localStorage.getItem(THEME_KEY);
-    return THEMES.includes(chosen) ? chosen : "auto";
-  } catch {
-    return "auto";
-  }
+  const chosen = kept(THEME_KEY);
+  return chosen === "light" || chosen === "dark" ? chosen : "auto";
 }
 
-function applyTheme(theme) {
-  if (theme === "auto") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
-  try {
-    if (theme === "auto") localStorage.removeItem(THEME_KEY);
-    else localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // Storage refused: the theme lasts as long as the page
-  }
-  const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
-  replace(themeButton, h("span", { class: "text-quiet" }, "theme "), theme);
-  themeButton.setAttribute("aria-label", `Theme ${theme}, switch to ${next}`);
-  themeButton.title = `switch to ${next} (t)`;
-}
+const theme = signal(chosenTheme());
+// The overlay open, one at a time
+const overlay = signal(/** @type {"palette" | "help" | null} */ (null));
+
+/** @param {Theme} shown */
+const nextTheme = (shown) => THEMES[(THEMES.indexOf(shown) + 1) % THEMES.length] ?? "auto";
 
 function cycleTheme() {
-  const shown = document.documentElement.dataset.theme || "auto";
-  applyTheme(THEMES[(THEMES.indexOf(shown) + 1) % THEMES.length]);
+  const next = nextTheme(theme.value);
+  theme.value = next;
+  keep(THEME_KEY, next === "auto" ? null : next);
 }
 
-function go(href) {
-  location.hash = href.slice(1);
-}
+// The theme on the page, as theme.js set it first
+theme.subscribe((shown) => {
+  if (shown === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = shown;
+});
 
+/** @param {"palette" | "help"} which */
+function open(which) {
+  if (!overlay.value) overlay.value = which;
+}
+const close = () => {
+  overlay.value = null;
+};
+
+/** @type {readonly Command[]} */
 const COMMANDS = [
   { title: "go to the overview", keys: "g o", run: () => go(link.overview()) },
   { title: "go to the sessions", keys: "g s", run: () => go(link.runs()) },
@@ -89,24 +107,39 @@ const COMMANDS = [
   { title: "connections that failed", run: () => go(link.network("is:failed")) },
   { title: "connections the egress filter denied", run: () => go(link.network("is:denied")) },
   { title: "log of what went wrong", run: () => go(link.overview("is:wrong")) },
-  { title: "switch the theme", keys: "t", run: () => cycleTheme() },
-  { title: "show the keys", keys: "?", run: () => showHelp() },
+  { title: "switch the theme", keys: "t", run: cycleTheme },
+  { title: "show the keys", keys: "?", run: () => open("help") },
 ];
 
-function showPalette() {
-  if (palette || help) return;
-  palette = openPalette({
-    commands: COMMANDS,
-    onClose: () => {
-      palette = null;
-    },
-  });
-}
-
+/** @type {readonly [string, readonly [readonly string[], string][]][]} */
 const HELP = [
-  ["anywhere", [[["ctrl", "k"], "search every project, session and conversation"], [["/"], "filter this page, or search"], [["?"], "these keys"], [["t"], "switch the theme"]]],
-  ["go to", [[["g", "o"], "the overview"], [["g", "s"], "the sessions"], [["g", "p"], "the projects"], [["g", "n"], "the network"]]],
-  ["in a list", [[["j"], "next row"], [["k"], "previous row"], [["enter"], "open it"], [["esc"], "leave the filter"]]],
+  [
+    "anywhere",
+    [
+      [["ctrl", "k"], "search every project, session and conversation"],
+      [["/"], "filter this page, or search"],
+      [["?"], "these keys"],
+      [["t"], "switch the theme"],
+    ],
+  ],
+  [
+    "go to",
+    [
+      [["g", "o"], "the overview"],
+      [["g", "s"], "the sessions"],
+      [["g", "p"], "the projects"],
+      [["g", "n"], "the network"],
+    ],
+  ],
+  [
+    "in a list",
+    [
+      [["j"], "next row"],
+      [["k"], "previous row"],
+      [["enter"], "open it"],
+      [["esc"], "leave the filter"],
+    ],
+  ],
   [
     "queries",
     [
@@ -117,44 +150,41 @@ const HELP = [
   ],
 ];
 
-function showHelp() {
-  if (help || palette) return;
-  help = dialog({
-    label: "Keys",
-    className: "help",
-    onClose: () => {
-      help = null;
-    },
-    content: [
-      // A button closes it too, for a reader with a pointer alone
-      h("div", { class: "help__top" }, h("h2", { class: "help__title" }, "keys"), h("button", { class: "btn btn--sm", type: "button", on: { click: () => help?.close() } }, "close")),
-      HELP.map(([title, rows]) =>
-        h("section", { class: "help__group" }, h("h3", { class: "help__head" }, title), h("dl", { class: "help__list" }, rows.map(([pressed, said]) => h("div", { class: "help__row" }, h("dt", null, keys(...pressed)), h("dd", null, said))))),
+function Help() {
+  return h(
+    Dialog,
+    { label: "Keys", className: "help", onClose: close },
+    // A button closes it too, for a reader with a pointer alone
+    h(
+      "div",
+      { class: "help__top" },
+      h("h2", { class: "help__title" }, "keys"),
+      h("button", { class: "btn btn--sm", type: "button", onClick: close }, "close"),
+    ),
+    HELP.map(([title, rows]) =>
+      h(
+        "section",
+        { class: "help__group" },
+        h("h3", { class: "help__head" }, title),
+        h(
+          "dl",
+          { class: "help__list" },
+          rows.map(([pressed, said]) =>
+            h(
+              "div",
+              { class: "help__row" },
+              h("dt", null, h(Keys, { keys: pressed })),
+              h("dd", null, said),
+            ),
+          ),
+        ),
       ),
-      h("p", { class: "help__foot" }, keys("esc"), " closes"),
-    ],
-  });
+    ),
+    h("p", { class: "help__foot" }, h(Keys, { keys: ["esc"] }), " closes"),
+  );
 }
 
-// The status line, as tmux draws one: a segment each, drawn again only
-// where what it says changed
-const segments = {};
-function segment(name, text, tone, title) {
-  let element = segments[name];
-  if (!element) {
-    element = h("span", { class: "sl__seg" });
-    segments[name] = element;
-  }
-  const className = ["sl__seg", tone && `sl__seg--${tone}`].filter(Boolean).join(" ");
-  if (element.className !== className) element.className = className;
-  if (element.textContent !== text) element.textContent = text;
-  if (title !== undefined && element.title !== title) element.title = title;
-  return element;
-}
-
-// The keys, a button for a reader with a pointer alone
-const keysButton = h("button", { class: "sl__seg sl__seg--quiet sl__button", type: "button", "aria-keyshortcuts": "?", title: "list the keys (?)", on: { click: () => showHelp() } }, "? keys");
-
+/** @type {Record<Connection, readonly [string, string, string]>} */
 const CONNECTION = {
   connecting: ["warning", "◌ connecting", "Trying to reach the dashboard"],
   live: ["good", "● live", "Updates as the sessions run"],
@@ -162,207 +192,395 @@ const CONNECTION = {
   locked: ["critical", "× locked", "Open the address claude-airlock --dashboard prints"],
 };
 
-function drawStatusline() {
-  const [tone, text, title] = CONNECTION[store.status] || CONNECTION.connecting;
-  const payload = store.runs;
-  const host = payload?.host;
-  const left = [segment("brand", "airlock", "brand"), segment("stream", text, tone, title)];
-  if (host) {
-    left.push(host.docker.answered ? segment("docker", "docker ok", null, "Docker answers") : segment("docker", "docker down", "critical", host.docker.why || "Docker does not answer"));
-    const proxy = host.proxies ? host.proxies[host.egress_proxy] : undefined;
-    if (host.proxies === null) left.push(segment("proxy", "proxy ?", null, "Not known"));
-    else if (proxy?.state === "running") left.push(segment("proxy", "proxy up", null, proxy.status));
-    else left.push(segment("proxy", "proxy off", null, proxy ? proxy.status : "Starts with a filtered session"));
-    const running = payload.totals.running;
-    left.push(segment("running", `${fmt.count(running)} running`, running ? "good" : null));
-    if (payload.totals.alerts_live) left.push(segment("alerts", `${fmt.count(payload.totals.alerts_live)} flagged`, "serious"));
-  }
-  const right = [
-    host ? segment("state", host.state_dir, "quiet", "The state directory it reads") : null,
-    keysButton,
-    host ? segment("version", `v${host.version}`, "quiet", "claude-airlock") : null,
-  ].filter(Boolean);
-  const leftBox = statusline.firstElementChild || statusline.appendChild(h("div", { class: "sl__side" }));
-  const rightBox = leftBox.nextElementSibling || statusline.appendChild(h("div", { class: "sl__side sl__side--end" }));
-  const sync = (box, items) => {
-    if (box.children.length === items.length && items.every((item, at) => box.children[at] === item)) return;
-    box.replaceChildren(...items);
-  };
-  sync(leftBox, left);
-  sync(rightBox, right);
+/** @param {{ tone?: string | null, title?: string, children?: ComponentChildren }} props */
+function Segment({ tone, title, children }) {
+  return h("span", { class: cx("sl__seg", tone && `sl__seg--${tone}`), title }, children);
 }
 
-function drawNav(route) {
-  const section = SECTION[route.name];
-  replace(
-    nav,
-    NAV.map(([id, label, href]) => h("a", { class: "nav__link", href, "aria-current": id === section ? "page" : null }, label)),
+// The status line, as tmux draws one: a segment each
+function Statusline() {
+  const [tone, text, title] = CONNECTION[store.connection.value];
+  const payload = store.runs.value;
+  const host = payload?.host;
+  const proxy = host?.proxies?.[host.egress_proxy];
+  const running = payload?.totals.running ?? 0;
+  const flagged = payload?.totals.alerts_live ?? 0;
+  return h(
+    "footer",
+    { class: "statusline", "aria-label": "Status" },
+    h(
+      "div",
+      { class: "sl__side" },
+      h(Segment, { tone: "brand" }, "airlock"),
+      h(Segment, { tone, title }, text),
+      host
+        ? [
+            host.docker.answered
+              ? h(Segment, { title: "Docker answers" }, "docker ok")
+              : h(
+                  Segment,
+                  { tone: "critical", title: host.docker.why || "Docker does not answer" },
+                  "docker down",
+                ),
+            host.proxies === null
+              ? h(Segment, { title: "Not known" }, "proxy ?")
+              : proxy?.state === "running"
+                ? h(Segment, { title: proxy.status }, "proxy up")
+                : h(
+                    Segment,
+                    { title: proxy ? proxy.status : "Starts with a filtered session" },
+                    "proxy off",
+                  ),
+            h(Segment, { tone: running ? "good" : null }, `${fmt.count(running)} running`),
+            flagged ? h(Segment, { tone: "serious" }, `${fmt.count(flagged)} flagged`) : null,
+          ]
+        : null,
+    ),
+    h(
+      "div",
+      { class: "sl__side sl__side--end" },
+      host
+        ? h(Segment, { tone: "quiet", title: "The state directory it reads" }, host.state_dir)
+        : null,
+      // The keys, a button for a reader with a pointer alone
+      h(
+        "button",
+        {
+          class: "sl__seg sl__seg--quiet sl__button",
+          type: "button",
+          "aria-keyshortcuts": "?",
+          title: "list the keys (?)",
+          onClick: () => open("help"),
+        },
+        "? keys",
+      ),
+      host ? h(Segment, { tone: "quiet", title: "claude-airlock" }, `v${host.version}`) : null,
+    ),
   );
 }
 
-// The title of a new page takes the focus, as a page load would give it,
-// once it is drawn: a page that reads before it draws its title, or draws
-// it again as more is read, has it focused then. Not once the reader has
-// gone on with a key or a click.
-let titleWatch = null;
-function focusTitle() {
-  if (titleWatch) titleWatch.stop();
+function ThemeButton() {
+  const shown = theme.value;
+  const next = nextTheme(shown);
+  return h(
+    "button",
+    {
+      class: "btn btn--sm topbar__theme",
+      type: "button",
+      "aria-label": `Theme ${shown}, switch to ${next}`,
+      title: `switch to ${next} (t)`,
+      onClick: cycleTheme,
+    },
+    h("span", { class: "text-quiet" }, "theme "),
+    shown,
+  );
+}
+
+/** @param {{ name: RouteName }} props */
+function Topbar({ name }) {
+  const section = SECTION[name];
+  return h(
+    "header",
+    { class: "topbar" },
+    h(
+      "a",
+      { class: "brand", href: "#/", "aria-label": "airlock, overview" },
+      h("span", { class: "brand__mark", "aria-hidden": "true" }, "["),
+      "airlock",
+      h("span", { class: "brand__mark", "aria-hidden": "true" }, "]"),
+    ),
+    h(
+      "nav",
+      { class: "nav", "aria-label": "Pages" },
+      NAV.map(([id, label, href]) =>
+        h(
+          "a",
+          { class: "nav__link", href, "aria-current": id === section ? "page" : undefined },
+          label,
+        ),
+      ),
+    ),
+    h(
+      "button",
+      {
+        class: "search-trigger",
+        type: "button",
+        "aria-keyshortcuts": "Control+K Meta+K",
+        onClick: () => open("palette"),
+      },
+      h("span", { class: "search-trigger__prompt", "aria-hidden": "true" }, ">"),
+      h(
+        "span",
+        { class: "search-trigger__text" },
+        "search",
+        h("span", { class: "visually-hidden" }, " every project, session and conversation"),
+      ),
+      h(
+        "span",
+        { class: "keys", "aria-hidden": "true" },
+        h("kbd", { class: "kbd" }, "ctrl"),
+        h("kbd", { class: "kbd" }, "k"),
+      ),
+    ),
+    h(ThemeButton, null),
+  );
+}
+
+/**
+ * The page a route names
+ * @param {{ at: Route }} props
+ */
+function View({ at }) {
+  switch (at.name) {
+    case "overview":
+      return h(Overview, { q: at.q });
+    case "runs":
+      return h(Runs, { q: at.q });
+    case "run":
+      return h(RunPage, { run: at.run });
+    case "projects":
+      return h(Projects, { q: at.q });
+    case "project":
+      return h(ProjectPage, { project: at.project, q: at.q });
+    case "projectNetwork":
+      return h(ProjectNetwork, { project: at.project, q: at.q });
+    case "network":
+      return h(Network, { q: at.q });
+    case "conversation":
+      return h(Conversation, { project: at.project, conversation: at.conversation, q: at.q });
+    case "locked":
+      return h(Locked, null);
+    case "missing":
+      return h(Missing, null);
+  }
+}
+
+/**
+ * A page that throws as it is drawn, such as one the guard stopped, is
+ * the page that says there is no such page
+ * @extends {Component<{ children?: ComponentChildren }, { failed: boolean }>}
+ */
+class Boundary extends Component {
+  /** @override */
+  state = { failed: false };
+
+  /** @override */
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  /**
+   * @override
+   * @param {unknown} problem
+   */
+  componentDidCatch(problem) {
+    console.error(problem);
+  }
+
+  /** @override */
+  render() {
+    return this.state.failed ? h(Missing, null) : this.props.children;
+  }
+}
+
+/**
+ * The title of a new page takes the focus, as a page load would give it,
+ * once it is drawn: a page that reads before it draws its title, or
+ * draws it again as more is read, has it focused then. Not once the
+ * reader has gone on with a key or a click. Gives what stops watching.
+ * @param {HTMLElement} main
+ */
+function focusTitle(main) {
   const focused = () => {
     const title = main.querySelector("h1");
-    if (!title) return false;
-    if (document.activeElement === title) return true;
-    const away = document.activeElement && document.activeElement !== document.body && document.activeElement !== main;
-    if (away) return true;
-    title.setAttribute("tabindex", "-1");
+    if (!title) return;
+    const active = document.activeElement;
+    if (active === title || (active && active !== document.body && active !== main)) {
+      stop();
+      return;
+    }
+    title.tabIndex = -1;
     title.focus({ preventScroll: true });
-    return true;
   };
-  focused();
   const observer = new MutationObserver(focused);
-  observer.observe(main, { childList: true, subtree: true });
-  const stop = () => {
+  const timer = setTimeout(() => stop(), TITLE_WATCH_MS);
+  function stop() {
     observer.disconnect();
     clearTimeout(timer);
     document.removeEventListener("keydown", stop, true);
     document.removeEventListener("pointerdown", stop, true);
-    titleWatch = null;
-  };
-  const timer = setTimeout(stop, TITLE_WATCH_MS);
+  }
+  observer.observe(main, { childList: true, subtree: true });
   document.addEventListener("keydown", stop, true);
   document.addEventListener("pointerdown", stop, true);
-  titleWatch = { stop };
+  focused();
+  return stop;
 }
 
-function show(route) {
-  if (scope) scope.end();
-  scope = new Scope();
-  if (palette) palette.close();
-  if (help) help.close();
-  drawNav(route);
-  main.setAttribute("aria-busy", "true");
-  try {
-    VIEWS[route.name](main, route.params, scope);
-  } catch (problem) {
-    console.error(problem);
-    missing(main);
-  }
-  main.removeAttribute("aria-busy");
-  if (!firstRoute) {
-    window.scrollTo({ top: 0 });
-    focusTitle();
-  }
-  firstRoute = false;
+/**
+ * The rows of the page j and k move through: those shown that lead
+ * somewhere, each the first link or button in it focused
+ * @param {HTMLElement} main
+ * @param {number} step
+ */
+function moveRow(main, step) {
+  const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
+  const targets = rows.flatMap((row) => {
+    const target = row.querySelector(/** @type {"a"} */ ("a[href], button"));
+    return target ? [{ row, target }] : [];
+  });
+  if (!targets.length) return;
+  const at = targets.findIndex(({ row }) => row.contains(document.activeElement));
+  const next =
+    at < 0
+      ? step > 0
+        ? 0
+        : targets.length - 1
+      : Math.max(0, Math.min(targets.length - 1, at + step));
+  const chosen = targets[next];
+  if (!chosen) return;
+  chosen.target.focus({ preventScroll: true });
+  chosen.row.scrollIntoView({ block: "nearest" });
 }
 
-// Lengths and times that run on, written each second where they changed,
-// not while the page is hidden
-function tick() {
-  if (document.hidden) return;
-  const now = Date.now() / 1000;
-  for (const element of main.querySelectorAll("[data-ago]")) {
-    const text = fmt.ago(Number(element.dataset.ago), now);
-    if (element.textContent !== text) element.textContent = text;
-  }
-  for (const element of main.querySelectorAll("[data-since]")) {
-    const text = fmt.duration(now - Number(element.dataset.since));
-    if (element.textContent !== text) element.textContent = text;
-  }
-}
-
-// The rows of the page j and k move through: those shown, each the first
-// link or button in it focused
-function moveRow(step) {
-  const rows = Array.from(main.querySelectorAll("[data-row]")).filter((row) => row.offsetParent !== null);
-  if (!rows.length) return;
-  const at = rows.findIndex((row) => row.contains(document.activeElement));
-  const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + step));
-  const target = rows[next].querySelector("a[href], button");
-  if (!target) return;
-  target.focus({ preventScroll: true });
-  rows[next].scrollIntoView({ block: "nearest" });
-}
-
-let leader = 0;
-function onKey(event) {
-  if (event.defaultPrevented || event.altKey || palette || help) return;
-  // Ctrl-K and Cmd-K search from anywhere, a field too
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+/**
+ * The keys of the dashboard, see HELP
+ * @param {HTMLElement} main
+ */
+function keysOf(main) {
+  let leader = 0;
+  /** @param {KeyboardEvent} event */
+  return (event) => {
+    if (event.defaultPrevented || event.altKey || overlay.value) return;
+    // Ctrl-K and Cmd-K search from anywhere, a field too
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      open("palette");
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable]")) {
+      if (
+        event.key === "Escape" &&
+        target instanceof HTMLElement &&
+        target.matches("[data-filter]")
+      ) {
+        event.preventDefault();
+        target.blur();
+        // Back to the rows it filters, for j and k
+        main.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const at = Date.now();
+    if (at - leader < LEADER_MS) {
+      leader = 0;
+      const to = LEADS[event.key];
+      if (to) {
+        event.preventDefault();
+        go(to());
+      }
+      return;
+    }
+    /** @type {Record<string, () => void>} */
+    const actions = {
+      g: () => {
+        leader = at;
+      },
+      "/": () => {
+        const filter = main.querySelector("[data-filter]");
+        if (filter instanceof HTMLInputElement && isShown(filter)) {
+          filter.focus();
+          filter.select();
+        } else open("palette");
+      },
+      "?": () => open("help"),
+      t: cycleTheme,
+      j: () => moveRow(main, 1),
+      k: () => moveRow(main, -1),
+    };
+    const action = actions[event.key];
+    if (!action) return;
     event.preventDefault();
-    showPalette();
-    return;
-  }
-  if (event.ctrlKey || event.metaKey) return;
-  const target = event.target;
-  if (target.closest("input, textarea, select, [contenteditable]")) {
-    if (event.key === "Escape" && target.matches("[data-filter]")) {
-      event.preventDefault();
-      target.blur();
-      // Back to the rows it filters, for j and k
-      main.focus({ preventScroll: true });
-    }
-    return;
-  }
-  const now = Date.now();
-  if (now - leader < LEADER_MS) {
-    leader = 0;
-    const to = { o: link.overview(), s: link.runs(), p: link.projects(), n: link.network() }[event.key];
-    if (to) {
-      event.preventDefault();
-      go(to);
-    }
-    return;
-  }
-  const actions = {
-    g: () => {
-      leader = now;
-    },
-    "/": () => {
-      const filter = main.querySelector("[data-filter]");
-      if (filter && filter.offsetParent !== null) {
-        filter.focus();
-        filter.select();
-      } else showPalette();
-    },
-    "?": showHelp,
-    t: cycleTheme,
-    j: () => moveRow(1),
-    k: () => moveRow(-1),
+    action();
   };
-  const action = actions[event.key];
-  if (!action) return;
-  event.preventDefault();
-  action();
+}
+
+function App() {
+  const at = route.value;
+  const main = useRef(/** @type {HTMLElement | null} */ (null));
+  const first = useRef(true);
+
+  useEffect(() => {
+    const element = main.current;
+    if (!element) return undefined;
+    const onKey = keysOf(element);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // A new page closes what is over it, and is read from its top, its
+  // title focused, but the first, which the browser opened
+  useEffect(() => {
+    close();
+    const element = main.current;
+    if (first.current || !element) {
+      first.current = false;
+      return undefined;
+    }
+    window.scrollTo({ top: 0 });
+    return focusTitle(element);
+  }, [at.visit]);
+
+  // Locked out, the page that says how to get in
+  const locked = store.connection.value === "locked";
+  useEffect(() => {
+    if (locked && at.name !== "locked") go(link.locked());
+  }, [locked, at.name]);
+
+  const shown = overlay.value;
+  return [
+    h(
+      "a",
+      {
+        class: "skip-link",
+        href: "#main",
+        onClick: (/** @type {MouseEvent} */ event) => {
+          event.preventDefault();
+          main.current?.focus();
+        },
+      },
+      "skip to content",
+    ),
+    h(Topbar, { name: at.name }),
+    h(
+      "main",
+      { class: "page", id: "main", tabIndex: -1, ref: main },
+      h(Boundary, { key: at.visit }, h(View, { at })),
+    ),
+    h(Statusline, null),
+    h(Toasts, null),
+    shown === "palette" ? h(Palette, { commands: COMMANDS, onClose: close }) : null,
+    shown === "help" ? h(Help, null) : null,
+  ];
 }
 
 function start() {
-  applyTheme(chosenTheme());
-  themeButton.addEventListener("click", cycleTheme);
-  searchButton.addEventListener("click", showPalette);
-  document.getElementById("skip").addEventListener("click", (event) => {
-    event.preventDefault();
-    main.focus();
-  });
-  document.addEventListener("keydown", onKey);
-
-  store.on("status", (status) => {
-    drawStatusline();
-    if (status === "locked" && location.hash !== "#/locked") location.hash = "/locked";
-  });
-  store.on("runs", drawStatusline);
-  drawStatusline();
+  const root = document.getElementById("app");
+  if (!root) return;
   const stream = new Stream({
-    onMessage: (kind, data) => {
-      if (kind === "runs") store.setRuns(data);
-      else if (kind === "activity") store.addActivity(data);
-      else if (kind === "note") store.addNote(data);
+    onRuns: store.setRuns,
+    onActivity: store.addActivity,
+    onNote: store.addNote,
+    onConnection: (state) => {
+      store.connection.value = state;
     },
-    onStatus: (status) => store.setStatus(status),
   });
+  followHash();
+  startClock();
+  render(h(App, null), root);
   stream.open();
-  setInterval(tick, 1000);
-
-  const router = new Router(show);
-  router.go();
 }
 
 start();

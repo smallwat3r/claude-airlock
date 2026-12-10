@@ -20,14 +20,19 @@ html {
 }
 
 body {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
   margin: 0;
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   font-variant-numeric: tabular-nums;
   font-variant-ligatures: none;
+}
+
+/* The page the scripts draw: its bars, what is between them and the
+   overlays */
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
 }
 
 /* What is hidden stays hidden, whatever display a class gives it */

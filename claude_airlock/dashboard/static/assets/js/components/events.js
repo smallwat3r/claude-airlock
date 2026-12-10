@@ -6,296 +6,448 @@
 // whole lines and values. What a session wrote is text in a <pre>, never
 // markup, the words looked for marked in it.
 
-import { get, query } from "../api.js";
-import { h, replace } from "../dom.js";
+import { h } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { api, isAbort, Latest, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js";
+import { cx, keep, kept } from "../dom.js";
 import * as fmt from "../format.js";
-import { keepQuery } from "../router.js";
-import { copyButton, empty, errorState, loading } from "./ui.js";
-import { filterInput, highlighted, parseQuery, presets } from "./search.js";
+import { useNearEnd } from "../hooks.js";
+import { go, link } from "../router.js";
+import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
+import { CopyButton, Empty, ErrorState, Loading } from "./ui.js";
+
+/** @import { Query } from "../api.js" */
+/** @import { EventAnswer, TraceEvent, TraceRead } from "../types" */
 
 const PAGE = 200;
-// Past these the server refuses a query, see MOST_TEXTS of queries.py
-// and MOST_NAMES of web/params.py
-const MOST_TEXTS = 20;
-const MOST_NAMES = 50;
 const KEYS = ["who", "what", "is"];
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
 
-function newestFirst() {
-  try {
-    return localStorage.getItem(ORDER_KEY) === "desc";
-  } catch {
-    return false;
-  }
-}
+/**
+ * A preset's query, with the kinds of the tally its count comes from.
+ * over: of the sandbox's records, which the trace of a session that runs
+ * has not until it is over (the doors are the launcher's, and come as
+ * they are used)
+ * @typedef {{ id: string, label: string, query: string, kinds?: readonly string[], over?: boolean }} EventPreset
+ */
 
-function keepOrder(latest) {
-  try {
-    if (latest) localStorage.setItem(ORDER_KEY, "desc");
-    else localStorage.removeItem(ORDER_KEY);
-  } catch {
-    // Storage refused: the order lasts as long as the page
-  }
-}
-
-// Each a query its button writes, with the kinds of the tally its count
-// comes from. over: of the sandbox's records, which the trace of a session
-// that runs has not until it is over (the doors are the launcher's, and
-// come as they are used)
+/** @type {readonly EventPreset[]} */
 const PRESETS = [
   { id: "all", label: "all", query: "" },
   { id: "chat", label: "chat", query: "who:user,claude,agent -is:call" },
   { id: "tools", label: "tools", query: "is:call" },
   { id: "net", label: "net", query: "what:net,dns", kinds: ["net", "dns"], over: true },
-  { id: "proc", label: "proc", query: "what:exec,listen,secret", kinds: ["exec", "listen", "secret"], over: true },
+  {
+    id: "proc",
+    label: "proc",
+    query: "what:exec,listen,secret",
+    kinds: ["exec", "listen", "secret"],
+    over: true,
+  },
   { id: "health", label: "health", query: "what:health", kinds: ["health"], over: true },
   { id: "doors", label: "doors", query: "what:ssh-agent,docker", kinds: ["ssh-agent", "docker"] },
   { id: "wrong", label: "wrong", query: "is:wrong" },
 ];
 
-// The count of a preset's button, none where it is not known yet
+/**
+ * The count of a preset's button, none where it is not known yet
+ * @param {EventPreset} preset
+ * @param {TraceRead} trace
+ * @param {boolean} live
+ */
 function presetCount(preset, trace, live) {
   if (live && preset.over) return undefined;
-  const kinds = trace.tally?.kinds || {};
+  const kinds = trace.tally.kinds;
   if (preset.id === "all") return trace.events;
-  if (preset.id === "wrong") return trace.tally?.wrong;
-  if (preset.id === "tools") return trace.figures?.calls;
-  if (preset.kinds) return preset.kinds.reduce((sum, kind) => sum + (kinds[kind] || 0), 0);
+  if (preset.id === "wrong") return trace.tally.wrong;
+  if (preset.id === "tools") return trace.figures.calls;
+  if (preset.kinds) return preset.kinds.reduce((sum, kind) => sum + (kinds[kind] ?? 0), 0);
   return undefined;
 }
 
-// The names of a key with those against it taken out, of all there are
-// when none is asked for: none when nothing is left, which no event takes
+/**
+ * The names of a key with those against it taken out, of all there are
+ * when none is asked for: none when nothing is left, which no event takes
+ * @param {readonly string[] | undefined} asked
+ * @param {readonly string[] | undefined} against
+ * @param {Record<string, number>} all
+ */
 function namesOf(asked, against, all) {
-  if (!against?.length) return (asked || []).slice(0, MOST_NAMES);
-  const kept = (asked?.length ? asked : Object.keys(all)).filter((one) => !against.includes(one));
-  return kept.length ? kept.slice(0, MOST_NAMES) : null;
+  if (!against?.length) return (asked ?? []).slice(0, MOST_NAMES);
+  const left = (asked?.length ? asked : Object.keys(all)).filter((one) => !against.includes(one));
+  return left.length ? left.slice(0, MOST_NAMES) : null;
 }
 
-// What the API is asked for a query, none for one no event can match
+/**
+ * What the API is asked for a query, none for one no event can match
+ * @param {string} text
+ * @param {TraceRead} trace
+ * @returns {{ ask: Query, free: string[] } | null}
+ */
 function askOf(text, trace) {
   const { terms, against, free } = parseQuery(text, KEYS);
-  const who = namesOf(terms.who, against.who, trace.tally?.who || {});
-  const what = namesOf(terms.what, against.what, trace.tally?.kinds || {});
+  const who = namesOf(terms.who, against.who, trace.tally.who);
+  const what = namesOf(terms.what, against.what, trace.tally.kinds);
   if (who === null || what === null) return null;
-  const is = terms.is || [];
-  const isNot = against.is || [];
+  const is = terms.is ?? [];
+  const isNot = against.is ?? [];
+  /** @type {Query} */
   const ask = { who, what, q: free.slice(0, MOST_TEXTS) };
   if (is.includes("call")) ask.call = "1";
   else if (isNot.includes("call")) ask.call = "0";
-  const wrong = (one) => one === "wrong" || one === "failed" || one === "flagged";
-  if (is.some(wrong)) ask.wrong = "1";
-  else if (isNot.some(wrong)) ask.wrong = "0";
+  if (is.some(isWrong)) ask.wrong = "1";
+  else if (isNot.some(isWrong)) ask.wrong = "0";
   return { ask, free };
 }
 
-// The lines of an event, those that tell of something wrong marked and
-// the words looked for marked in each
-function linesOf(lines, alerts, wrong, words) {
-  const marked = new Set(alerts);
+/**
+ * The lines of an event, those that tell of something wrong marked and
+ * the words looked for marked in each
+ * @param {{ lines: readonly string[], alerts: readonly number[], wrong: number, words: readonly string[] }} props
+ */
+function Lines({ lines, alerts, wrong, words }) {
   return h(
     "pre",
     { class: "ev__lines" },
-    lines.map((line, at) => h("span", { class: ["ev__line", (wrong > 1 || marked.has(at)) && "ev__line--wrong"] }, highlighted(line, words), "\n")),
+    lines.map((line, at) =>
+      h(
+        "span",
+        { class: cx("ev__line", (wrong > 1 || alerts.includes(at)) && "ev__line--wrong") },
+        highlighted(line, words),
+        "\n",
+      ),
+    ),
   );
 }
 
-function eventRow(event, { whole, words = [] } = {}) {
+/**
+ * What an event opened shows: all its lines past those the log has, and
+ * its values to copy
+ * @param {{ event: TraceEvent, answer: EventAnswer, words: readonly string[] }} props
+ */
+function Whole({ event, answer, words }) {
+  const whole = answer.event;
+  const values = whole.values;
+  const text = values ? JSON.stringify(values, null, 2) : "";
+  return [
+    whole.lines.length > event.lines.length
+      ? [
+          h("p", { class: "ev__label" }, "all lines"),
+          h(Lines, { lines: whole.lines, alerts: whole.alerts, wrong: whole.wrong, words }),
+        ]
+      : null,
+    values
+      ? [
+          h(
+            "p",
+            { class: "ev__label" },
+            "values, as --trace --json writes them ",
+            h(CopyButton, { text, label: "Copy the values" }),
+          ),
+          h(
+            "pre",
+            {
+              class: "ev__json",
+              tabIndex: 0,
+              role: "region",
+              "aria-label": "The values of the event",
+            },
+            text,
+          ),
+        ]
+      : h(
+          "p",
+          { class: "ev__more" },
+          "past what the dashboard keeps whole: claude-airlock --trace has it",
+        ),
+  ];
+}
+
+/**
+ * An event of the log. whole: how all of it is read, for one that opens.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: ((index: number, signal: AbortSignal) => Promise<EventAnswer>) | null }} props
+ */
+function EventRow({ event, words, whole }) {
+  const [open, setOpen] = useState(false);
+  const [read, setRead] = useState(
+    /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
+      answer: null,
+      problem: null,
+    }),
+  );
+  useEffect(() => {
+    if (!open || !whole || read.answer) return undefined;
+    const controller = new AbortController();
+    setRead({ answer: null, problem: null });
+    whole(event.i, controller.signal).then(
+      (answer) => setRead({ answer, problem: null }),
+      (problem) => {
+        if (!isAbort(problem)) setRead({ answer: null, problem });
+      },
+    );
+    return () => controller.abort();
+  }, [open]);
+
   const wrong = event.wrong > 0;
-  const detail = h("div", { class: "ev__detail", hidden: true });
-  const head = h(
-    whole ? "button" : "div",
-    { class: "ev__head", type: whole ? "button" : null, "aria-expanded": whole ? "false" : null },
-    h("span", { class: "ev__caret", "aria-hidden": "true" }, whole ? "▸" : " "),
-    h("time", { class: "ev__time", datetime: fmt.isNumber(event.t) ? new Date(event.t * 1000).toISOString() : null, title: fmt.fullTime(event.t) }, fmt.time(event.t)),
-    h("span", { class: ["ev__who", `ev__who--${event.who}`] }, event.who),
+  const head = [
+    h("span", { class: "ev__caret", "aria-hidden": "true" }, whole ? (open ? "▾" : "▸") : " "),
+    h(
+      "time",
+      { class: "ev__time", dateTime: fmt.isoTime(event.t), title: fmt.fullTime(event.t) },
+      fmt.time(event.t),
+    ),
+    h("span", { class: cx("ev__who", `ev__who--${event.who}`) }, event.who),
     h("span", { class: "ev__what" }, event.what),
-    wrong ? h("span", { class: "ev__flag" }, h("span", { "aria-hidden": "true" }, "! "), event.wrong > 1 ? "failed" : "flagged") : null,
-    event.link ? h("span", { class: "ev__link", title: "what ties it to other events" }, event.link) : null,
-  );
-  const row = h(
+    wrong
+      ? h(
+          "span",
+          { class: "ev__flag" },
+          h("span", { "aria-hidden": "true" }, "! "),
+          event.wrong > 1 ? "failed" : "flagged",
+        )
+      : null,
+    event.link
+      ? h("span", { class: "ev__link", title: "what ties it to other events" }, event.link)
+      : null,
+  ];
+  return h(
     "li",
-    { class: ["ev", wrong && "ev--wrong", event.call && "ev--call"], dataset: { row: "" } },
-    head,
-    linesOf(event.lines, event.alerts || [], event.wrong, words),
-    event.more_lines ? h("p", { class: "ev__more" }, `+${fmt.plural(event.more_lines, "line")}`) : null,
-    detail,
+    {
+      class: cx("ev", wrong && "ev--wrong", event.call && "ev--call", open && "ev--open"),
+      "data-row": "",
+    },
+    whole
+      ? h(
+          "button",
+          {
+            class: "ev__head",
+            type: "button",
+            "aria-expanded": String(open),
+            onClick: () => setOpen(!open),
+          },
+          head,
+        )
+      : h("div", { class: "ev__head" }, head),
+    h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
+    event.more_lines
+      ? h("p", { class: "ev__more" }, `+${fmt.plural(event.more_lines, "line")}`)
+      : null,
+    h(
+      "div",
+      { class: "ev__detail", hidden: !open },
+      !open
+        ? null
+        : read.answer
+          ? h(Whole, { event, answer: read.answer, words })
+          : read.problem
+            ? h(ErrorState, { problem: read.problem })
+            : h(Loading, { label: "reading the event" }),
+    ),
   );
-  if (!whole) return row;
-  let opened = false;
-  head.addEventListener("click", async () => {
-    const open = head.getAttribute("aria-expanded") !== "true";
-    head.setAttribute("aria-expanded", String(open));
-    head.firstChild.textContent = open ? "▾" : "▸";
-    row.classList.toggle("ev--open", open);
-    detail.hidden = !open;
-    if (!open || opened) return;
-    opened = true;
-    replace(detail, loading("reading the event"));
-    try {
-      const answer = await whole(event.i);
-      const values = answer.event.values;
-      const text = values ? JSON.stringify(values, null, 2) : "";
-      replace(
-        detail,
-        answer.event.lines.length > event.lines.length ? [h("p", { class: "ev__label" }, "all lines"), linesOf(answer.event.lines, answer.event.alerts, answer.event.wrong, words)] : null,
-        values
-          ? [h("p", { class: "ev__label" }, "values, as --trace --json writes them ", copyButton(text, { label: "Copy the values" })), h("pre", { class: "ev__json", tabindex: "0", role: "region", "aria-label": "The values of the event" }, text)]
-          : h("p", { class: "ev__more" }, "past what the dashboard keeps whole: claude-airlock --trace has it"),
-      );
-    } catch (problem) {
-      opened = false;
-      replace(detail, errorState(problem));
-    }
-  });
-  return row;
 }
 
-// The log of one conversation, its query and its pages. q: the query it
-// opens with, kept in the page's link as it changes. update(trace) gives
-// it the trace read again: the counts of its presets, and the names a
-// minus leaves out of, are of it, the events shown stay until reloaded.
-// One request at a time is the log's, as a list's is (see pagedTable).
-export function timeline({ base, trace, live, scope, q = "" }) {
-  let text = q;
-  let words = [];
-  let offset = 0;
-  let total = 0;
-  let controller = null;
-  let generation = 0;
-  let busy = false;
-  let latest = newestFirst();
+/**
+ * What the log shows: the events read so far, how many there are of how
+ * many, and what went wrong with the latest reading
+ * @typedef {object} Shown
+ * @property {readonly TraceEvent[]} events
+ * @property {readonly string[]} words The words looked for, marked in each
+ * @property {number} total
+ * @property {number} all
+ * @property {"reading" | "read" | "none" | "failed"} state none: a query
+ *   no event can match, failed: the reading of it failed
+ * @property {unknown} problem
+ */
 
-  const status = h("p", { class: "log-status", role: "status", "aria-live": "polite" });
-  const order = h("button", { class: "btn btn--sm", type: "button" });
-  const drawOrder = () => {
-    replace(order, latest ? "newest first ↓" : "oldest first ↑");
-    order.title = `Show the ${latest ? "oldest" : "newest"} first`;
-    order.setAttribute("aria-label", `Events ${latest ? "newest" : "oldest"} first, show the ${latest ? "oldest" : "newest"} first`);
-  };
-  drawOrder();
-  const list = h("ol", { class: "evs", "aria-label": "Events" });
-  const sentinel = h("div", { class: "log-sentinel", "aria-hidden": "true" });
-  const more = h("button", { class: "btn btn--sm log-more", type: "button", hidden: true }, "more");
-  const refresh = live ? h("button", { class: "btn btn--sm", type: "button", title: "Read the trace again" }, "reload") : null;
-  const whole = (index) => get(`${base}/events/${index}`);
+/** @type {Shown} */
+const READING = { events: [], words: [], total: 0, all: 0, state: "reading", problem: null };
 
-  // Whether the end of the log is in view, or as near as the observer
-  // asks for more at
-  const nearEnd = () => {
-    if (!sentinel.isConnected || sentinel.offsetParent === null) return false;
-    const box = sentinel.getBoundingClientRect();
-    return box.top < window.innerHeight * 2 && box.bottom > 0;
-  };
+/**
+ * The log of one conversation, its query and its pages. q: the query it
+ * opens with, kept in the page's link as it changes. trace: the trace as
+ * it was read last, the counts of the presets and the names a minus
+ * leaves out of are of it, the events shown stay until read again. One
+ * request at a time is the log's, as a list's is (see PagedTable).
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, q?: string }} props
+ */
+export function Timeline({ slug, id, trace, live, q = "" }) {
+  const filter = useFilter(q, { delay: TYPING_MS });
+  const [latest, setLatest] = useState(() => kept(ORDER_KEY) === "desc");
+  const [reads, setReads] = useState(0);
+  const [shown, setShown] = useState(READING);
+  const [requests] = useState(() => new Latest());
+  const end = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const order = latest ? "desc" : "asc";
+  // The trace the next query is asked of, and the query the pages shown
+  // were asked with, which more of them are asked with too
+  const traced = useRef(trace);
+  traced.current = trace;
+  const asked = useRef(/** @type {Query} */ ({}));
 
-  const load = async (fresh) => {
-    // More is asked for once what is being read came
-    if (!fresh && busy) return;
-    if (controller) controller.abort();
-    controller = new AbortController();
-    generation += 1;
-    const mine = generation;
-    const current = () => mine === generation;
-    const asked = askOf(text, trace);
-    if (fresh) {
-      offset = 0;
-      words = asked?.free || [];
-      replace(list);
-      replace(status, loading("reading"));
-    }
-    if (asked === null) {
-      total = 0;
-      more.hidden = true;
-      replace(status, "0 events");
-      list.appendChild(h("li", { class: "evs__empty" }, empty("no event matches", "what is left out with a minus leaves nothing")));
+  /**
+   * @param {number} offset
+   * @param {readonly TraceEvent[]} before
+   * @param {readonly string[]} words
+   */
+  const read = (offset, before, words) =>
+    requests
+      .run((signal) =>
+        api.events(slug, id, { ...asked.current, order, offset, limit: PAGE }, signal),
+      )
+      .then(
+        (done) => {
+          if (!done) return;
+          const answer = done.value;
+          // Of a live trace read newest first, the events written since
+          // move those read to later pages: each is shown once
+          const held = new Set(before.map((event) => event.i));
+          setShown({
+            events: [...before, ...answer.events.filter((event) => !held.has(event.i))],
+            words,
+            total: answer.total,
+            all: answer.all,
+            state: "read",
+            problem: null,
+          });
+        },
+        (problem) => {
+          if (problem instanceof Locked) go(link.locked());
+          else setShown({ events: before, words, total: 0, all: 0, state: "failed", problem });
+        },
+      );
+
+  useEffect(() => {
+    const query = askOf(filter.text, traced.current);
+    if (query === null) {
+      requests.stop();
+      setShown({ ...READING, state: "none" });
       return;
     }
-    busy = true;
-    list.setAttribute("aria-busy", "true");
-    try {
-      const answer = await get(`${base}/events${query({ ...asked.ask, order: latest ? "desc" : "asc", offset, limit: PAGE })}`, { signal: controller.signal });
-      if (!current()) return;
-      total = answer.total;
-      const rows = answer.events.map((event) => eventRow(event, { whole, words }));
-      list.append(...rows);
-      offset += answer.events.length;
-      more.hidden = offset >= total;
-      replace(
-        status,
-        total ? `${fmt.count(Math.min(offset, total))}/${fmt.count(total)} events${total !== answer.all ? `, of ${fmt.count(answer.all)}` : ""}` : `0/${fmt.count(answer.all)} events`,
-      );
-      if (!total) list.appendChild(h("li", { class: "evs__empty" }, empty(text.trim() ? "no event matches" : "no event yet", text.trim() ? "try fewer words, or another preset" : null)));
-      // The end still in view once the events came asks for more again
-      requestAnimationFrame(() => !busy && offset < total && nearEnd() && load(false));
-    } catch (problem) {
-      if (problem.name === "AbortError" || !current()) return;
-      replace(status, "");
-      list.appendChild(h("li", { class: "evs__empty" }, errorState(problem, () => load(true))));
-    } finally {
-      if (current()) {
-        busy = false;
-        list.removeAttribute("aria-busy");
-      }
-    }
+    asked.current = query.ask;
+    setShown({ ...READING, words: query.free });
+    read(0, [], query.free);
+  }, [filter.text, order, reads]);
+  useEffect(() => () => requests.stop(), []);
+
+  const more = () => {
+    if (requests.busy || shown.state !== "read" || shown.events.length >= shown.total) return;
+    read(shown.events.length, shown.events, shown.words);
   };
+  useNearEnd(end, more);
 
-  const changed = (value) => {
-    text = value;
-    bar.sync();
-    keepQuery(value);
-    load(true);
-  };
-  const filter = filterInput({
-    value: q,
-    placeholder: "who:claude what:bash,read is:call -is:call is:wrong words",
-    label: "Search the events: who:, what:, is:call, is:wrong, a minus for the opposite, and words",
-    delay: TYPING_MS,
-    onChange: changed,
-  });
-  const bar = presets({
-    items: PRESETS.map((preset) => ({ ...preset, count: presetCount(preset, trace, live) })),
-    input: filter.input,
-    known: KEYS,
-    label: "Show events of",
-    onChange: changed,
-  });
+  const filtered = filter.text.trim() !== "";
+  const { events, total, all, state } = shown;
+  const status =
+    state === "reading"
+      ? h(Loading, { label: "reading" })
+      : state === "none"
+        ? "0 events"
+        : state === "failed"
+          ? ""
+          : total
+            ? `${fmt.count(Math.min(events.length, total))}/${fmt.count(total)} events${total !== all ? `, of ${fmt.count(all)}` : ""}`
+            : `0/${fmt.count(all)} events`;
+  const whole = (/** @type {number} */ index, /** @type {AbortSignal} */ signal) =>
+    api.event(slug, id, index, signal);
 
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && !busy && offset < total) load(false);
-    },
-    { rootMargin: "0px 0px 100% 0px" },
-  );
-  scope.observe(observer, sentinel);
-  scope.add(() => {
-    filter.stop();
-    generation += 1;
-    if (controller) controller.abort();
-  });
-  more.addEventListener("click", () => load(false));
-  order.addEventListener("click", () => {
-    latest = !latest;
-    keepOrder(latest);
-    drawOrder();
-    load(true);
-  });
-  if (refresh) refresh.addEventListener("click", () => load(true));
-
-  load(true);
-  return {
-    element: h(
-      "section",
-      { class: "log", "aria-label": "Events" },
-      h("div", { class: "toolbar" }, bar.element, filter.element, h("div", { class: "toolbar__end" }, status, order, refresh)),
-      list,
-      sentinel,
-      more,
+  return h(
+    "section",
+    { class: "log", "aria-label": "Events" },
+    h(
+      "div",
+      { class: "toolbar" },
+      h(Presets, {
+        items: PRESETS.map((preset) => ({ ...preset, count: presetCount(preset, trace, live) })),
+        filter,
+        known: KEYS,
+        label: "Show events of",
+      }),
+      h(FilterInput, {
+        filter,
+        placeholder: "who:claude what:bash,read is:call -is:call is:wrong words",
+        label:
+          "Search the events: who:, what:, is:call, is:wrong, a minus for the opposite, and words",
+      }),
+      h(
+        "div",
+        { class: "toolbar__end" },
+        h("p", { class: "log-status", role: "status", "aria-live": "polite" }, status),
+        h(
+          "button",
+          {
+            class: "btn btn--sm",
+            type: "button",
+            title: `Show the ${latest ? "oldest" : "newest"} first`,
+            "aria-label": `Events ${latest ? "newest" : "oldest"} first, show the ${latest ? "oldest" : "newest"} first`,
+            onClick: () => {
+              keep(ORDER_KEY, latest ? null : "desc");
+              setLatest(!latest);
+            },
+          },
+          latest ? "newest first ↓" : "oldest first ↑",
+        ),
+        live
+          ? h(
+              "button",
+              {
+                class: "btn btn--sm",
+                type: "button",
+                title: "Read the trace again",
+                onClick: () => setReads(reads + 1),
+              },
+              "reload",
+            )
+          : null,
+      ),
     ),
-    update(next, nowLive) {
-      trace = next;
-      bar.counted(PRESETS.map((preset) => presetCount(preset, trace, nowLive)));
-    },
-  };
+    h(
+      "ol",
+      {
+        class: "evs",
+        "aria-label": "Events",
+        "aria-busy": state === "reading" ? "true" : undefined,
+      },
+      events.map((event) => h(EventRow, { key: event.i, event, words: shown.words, whole })),
+      state === "none"
+        ? h(
+            "li",
+            { class: "evs__empty" },
+            h(Empty, {
+              text: "no event matches",
+              hint: "what is left out with a minus leaves nothing",
+            }),
+          )
+        : null,
+      state === "read" && !total
+        ? h(
+            "li",
+            { class: "evs__empty" },
+            h(Empty, {
+              text: filtered ? "no event matches" : "no event yet",
+              hint: filtered ? "try fewer words, or another preset" : null,
+            }),
+          )
+        : null,
+      state === "failed"
+        ? h(
+            "li",
+            { class: "evs__empty" },
+            h(ErrorState, { problem: shown.problem, retry: () => setReads(reads + 1) }),
+          )
+        : null,
+    ),
+    h("div", { ref: end, class: "log-sentinel", "aria-hidden": "true" }),
+    h(
+      "button",
+      {
+        class: "btn btn--sm log-more",
+        type: "button",
+        hidden: state !== "read" || events.length >= total,
+        onClick: more,
+      },
+      "more",
+    ),
+  );
 }

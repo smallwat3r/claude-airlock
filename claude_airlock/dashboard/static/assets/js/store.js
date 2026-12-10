@@ -1,82 +1,82 @@
-// What the pages share: the runs as the stream last said them, the latest
-// activity of the running sessions, and whether the stream is open. Pages
-// subscribe to what they show and are told when it changes.
+// What the pages share, as signals a page reads and is drawn again by as
+// they change: the runs as the stream last said them, the latest activity
+// of the running sessions, the notes of following them, whether the
+// stream is open, and the name of each project.
 
-// The most events of activity kept for the feed
+import { batch, signal } from "@preact/signals";
+
+/** @import { Connection } from "./api.js" */
+/** @import { ActivityItem, Note, ProjectRef, RunsPayload } from "./types" */
+
+/**
+ * An event of activity as it is kept: with its number in the order the
+ * stream told of it, which is its key
+ * @typedef {ActivityItem & { seq: number }} Activity
+ */
+
+/**
+ * A note as it is kept, with when it came
+ * @typedef {Note & { at: number }} KeptNote
+ */
+
+// The most events of activity kept for the feed, and of notes
 const MOST_ACTIVITY = 300;
+const MOST_NOTES = 50;
 
-// When an event of activity happened, one that does not say taken for
-// the latest
-const happened = (item) => (Number.isFinite(item.event?.t) ? item.event.t : Infinity);
+export const runs = signal(/** @type {RunsPayload | null} */ (null));
+// The latest first, see addActivity
+export const activity = signal(/** @type {readonly Activity[]} */ ([]));
+export const notes = signal(/** @type {readonly KeptNote[]} */ ([]));
+export const connection = signal(/** @type {Connection} */ ("connecting"));
+// The name of each project by its slug, as the runs and the list of
+// projects said it
+export const names = signal(/** @type {ReadonlyMap<string, string>} */ (new Map()));
 
-class Store {
-  constructor() {
-    this.runs = null;
-    this.activity = [];
-    // How many events of activity came, each given its number as its key
-    this.seen = 0;
-    this.notes = [];
-    this.status = "connecting";
-    this.listeners = new Map();
-    // The name of each project by its slug, as the runs and the list of
-    // projects said it
-    this.names = new Map();
-  }
-
-  nameProjects(projects) {
-    for (const project of projects) this.names.set(project.slug, project.name);
-  }
-
-  on(topic, listener) {
-    if (!this.listeners.has(topic)) this.listeners.set(topic, new Set());
-    this.listeners.get(topic).add(listener);
-    return () => this.listeners.get(topic).delete(listener);
-  }
-
-  emit(topic, value) {
-    for (const listener of this.listeners.get(topic) || []) {
-      try {
-        listener(value);
-      } catch (problem) {
-        console.error(problem);
-      }
-    }
-  }
-
-  setRuns(payload) {
-    this.runs = payload;
-    this.nameProjects(payload.runs.map((run) => run.project));
-    if (payload.projects) this.nameProjects(payload.projects);
-    this.emit("runs", payload);
-  }
-
-  // The latest first by when each happened, not by when the stream told
-  // of it: what is read of a sandbox, its health, can come after what
-  // its transcript said later. Of those of the same time, the last told
-  // first. One older than all those kept, when they are as many as are
-  // kept, is not.
-  addActivity(item) {
-    this.seen += 1;
-    item.seq = this.seen;
-    const at = this.activity.findIndex((kept) => !(happened(kept) > happened(item)));
-    const place = at < 0 ? this.activity.length : at;
-    if (place >= MOST_ACTIVITY) return;
-    this.activity.splice(place, 0, item);
-    if (this.activity.length > MOST_ACTIVITY) this.activity.length = MOST_ACTIVITY;
-    this.emit("activity", item);
-  }
-
-  addNote(note) {
-    this.notes.unshift({ ...note, at: Date.now() / 1000 });
-    this.notes.length = Math.min(this.notes.length, 50);
-    this.emit("note", note);
-  }
-
-  setStatus(status) {
-    if (status === this.status) return;
-    this.status = status;
-    this.emit("status", status);
+/** @param {readonly Pick<ProjectRef, "slug" | "name">[]} projects */
+export function nameProjects(projects) {
+  const named = new Map(names.value);
+  for (const project of projects) named.set(project.slug, project.name);
+  if (
+    named.size !== names.value.size ||
+    projects.some((one) => names.value.get(one.slug) !== one.name)
+  ) {
+    names.value = named;
   }
 }
 
-export const store = new Store();
+/** @param {RunsPayload} payload */
+export function setRuns(payload) {
+  batch(() => {
+    runs.value = payload;
+    nameProjects(payload.runs.map((run) => run.project));
+    if (payload.projects) nameProjects(payload.projects);
+  });
+}
+
+// When an event of activity happened, one that does not say taken for
+// the latest
+/** @param {ActivityItem} item */
+const happened = (item) => (Number.isFinite(item.event.t) ? item.event.t : Infinity);
+
+let told = 0;
+
+// The latest first by when each happened, not by when the stream told
+// of it: what is read of a sandbox, its health, can come after what
+// its transcript said later. Of those of the same time, the last told
+// first. One older than all those kept, when they are as many as are
+// kept, is not.
+/** @param {ActivityItem} item */
+export function addActivity(item) {
+  told += 1;
+  const kept = activity.value;
+  const at = kept.findIndex((one) => !(happened(one) > happened(item)));
+  const place = at < 0 ? kept.length : at;
+  if (place >= MOST_ACTIVITY) return;
+  const next = [...kept.slice(0, place), { ...item, seq: told }, ...kept.slice(place)];
+  activity.value = next.length > MOST_ACTIVITY ? next.slice(0, MOST_ACTIVITY) : next;
+}
+
+/** @param {Note} note */
+export function addNote(note) {
+  notes.value = [{ ...note, at: Date.now() / 1000 }, ...notes.value].slice(0, MOST_NOTES);
+}

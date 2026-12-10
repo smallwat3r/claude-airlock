@@ -1,44 +1,61 @@
 // The dashboard's API and its stream of events. Same origin only, with the
-// cookie the first page set: a request never carries the key itself.
+// cookie the first page set: a request never carries the key itself. Each
+// route is a function of its own, its answer typed as the server makes it
+// (see types.d.ts).
+
+/** @import { ActivityItem, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, RunAnswer, RunsPage, RunsPayload, TraceAnswer } from "./types" */
 
 const API = "/api/v1";
+// How long the stream waits to open again once closed for good, as when
+// too many pages are open
+const REOPEN_MS = 5000;
 
-export class Locked extends Error {}
+// What a request is refused with when the browser has not the key
+export class Locked extends Error {
+  constructor() {
+    super("locked");
+    this.name = "Locked";
+  }
+}
 
-class ApiError extends Error {
+export class ApiError extends Error {
+  /**
+   * @param {number} status 0 when the dashboard did not answer
+   * @param {string} message
+   */
   constructor(status, message) {
     super(message);
+    this.name = "ApiError";
     this.status = status;
   }
 }
 
-export async function get(path, { signal } = {}) {
-  let response;
-  try {
-    response = await fetch(API + path, {
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal,
-    });
-  } catch (problem) {
-    if (problem.name === "AbortError") throw problem;
-    throw new ApiError(0, "The dashboard is not answering. Is it still running?");
-  }
-  if (response.status === 401) throw new Locked("locked");
-  let body = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, (body && body.error) || `The dashboard answered ${response.status}`);
-  }
-  return body;
-}
+/**
+ * Whether a problem is a request aborted, as by a page that went
+ * @param {unknown} problem
+ */
+export const isAbort = (problem) =>
+  problem instanceof DOMException && problem.name === "AbortError";
 
-// The query of a request: a list is its name once for each value
+/**
+ * Whether what went wrong is the dashboard saying there is no such thing
+ * @param {unknown} problem
+ */
+export const isMissing = (problem) => problem instanceof ApiError && problem.status === 404;
+
+// Past these the server refuses a query: the names a key is given, and
+// the free words (see MOST_NAMES of web/params.py, MOST_TEXTS of
+// queries.py)
+export const MOST_NAMES = 50;
+export const MOST_TEXTS = 20;
+
+/** @typedef {Record<string, string | number | boolean | null | undefined | readonly (string | number)[]>} Query */
+
+/**
+ * The query of a request: a list is its name once for each value, what
+ * is empty or false is left out
+ * @param {Query} params
+ */
 export function query(params) {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -50,23 +67,211 @@ export function query(params) {
   return text ? `?${text}` : "";
 }
 
+/**
+ * The answer of the API to a path, as JSON
+ * @param {string} path
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<unknown>}
+ */
+async function get(path, signal) {
+  let response;
+  try {
+    response = await fetch(API + path, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal,
+    });
+  } catch (problem) {
+    if (isAbort(problem)) throw problem;
+    throw new ApiError(0, "The dashboard is not answering. Is it still running?");
+  }
+  if (response.status === 401) throw new Locked();
+  /** @type {unknown} */
+  let body = null;
+  try {
+    body = await response.json();
+  } catch (problem) {
+    // Aborted as the answer came, as any request is: not an answer
+    if (isAbort(problem)) throw problem;
+  }
+  if (!response.ok) {
+    const said =
+      body && typeof body === "object" && "error" in body && typeof body.error === "string"
+        ? body.error
+        : null;
+    throw new ApiError(response.status, said || `The dashboard answered ${response.status}`);
+  }
+  if (body === null)
+    throw new ApiError(response.status, "The dashboard's answer could not be read");
+  return body;
+}
+
+/** @param {string} slug */
+const projectPath = (slug) => `/projects/${encodeURIComponent(slug)}`;
+
+/**
+ * @param {string} slug
+ * @param {string} id
+ */
+const conversationPath = (slug, id) =>
+  `${projectPath(slug)}/conversations/${encodeURIComponent(id)}`;
+
+// The routes of the API, each as the server answers it
+export const api = {
+  /** @param {AbortSignal} [signal] */
+  meta: (signal) => /** @type {Promise<Meta>} */ (get("/meta", signal)),
+  /** @param {AbortSignal} [signal] */
+  overview: (signal) => /** @type {Promise<OverviewAnswer>} */ (get("/overview", signal)),
+  /** @param {AbortSignal} [signal] */
+  index: (signal) => /** @type {Promise<IndexAnswer>} */ (get("/index", signal)),
+  /**
+   * @param {Query} asked
+   * @param {AbortSignal} [signal]
+   */
+  runs: (asked, signal) => /** @type {Promise<RunsPage>} */ (get(`/runs${query(asked)}`, signal)),
+  /**
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  run: (id, signal) =>
+    /** @type {Promise<RunAnswer>} */ (get(`/runs/${encodeURIComponent(id)}`, signal)),
+  /** @param {AbortSignal} [signal] */
+  projects: (signal) => /** @type {Promise<ProjectsAnswer>} */ (get("/projects", signal)),
+  /**
+   * @param {string} slug
+   * @param {AbortSignal} [signal]
+   */
+  project: (slug, signal) => /** @type {Promise<ProjectAnswer>} */ (get(projectPath(slug), signal)),
+  /**
+   * @param {string} slug
+   * @param {Query} asked
+   * @param {AbortSignal} [signal]
+   */
+  conversations: (slug, asked, signal) =>
+    /** @type {Promise<ConversationsPage>} */ (
+      get(`${projectPath(slug)}/conversations${query(asked)}`, signal)
+    ),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  trace: (slug, id, signal) =>
+    /** @type {Promise<TraceAnswer>} */ (get(conversationPath(slug, id), signal)),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {Query} asked
+   * @param {AbortSignal} [signal]
+   */
+  events: (slug, id, asked, signal) =>
+    /** @type {Promise<EventsPage>} */ (
+      get(`${conversationPath(slug, id)}/events${query(asked)}`, signal)
+    ),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {number} index
+   * @param {AbortSignal} [signal]
+   */
+  event: (slug, id, index, signal) =>
+    /** @type {Promise<EventAnswer>} */ (
+      get(`${conversationPath(slug, id)}/events/${index}`, signal)
+    ),
+  /**
+   * @param {Query} asked
+   * @param {AbortSignal} [signal]
+   */
+  network: (asked, signal) =>
+    /** @type {Promise<PlacesPage>} */ (get(`/network${query(asked)}`, signal)),
+};
+
+// One request at a time, as a list makes them: a newer one aborts the
+// one before, and the answer of one that is no longer the latest is
+// dropped, so rows of an earlier query, sort or page never land on those
+// of the latest
+export class Latest {
+  /** @type {AbortController | null} */
+  #controller = null;
+  #generation = 0;
+  // Whether the latest is still waiting for its answer
+  busy = false;
+
+  /**
+   * What the work came to, null for work aborted or overtaken by newer
+   * work. Its problems are thrown, but an abort.
+   * @template T
+   * @param {(signal: AbortSignal) => Promise<T>} work
+   * @returns {Promise<{ value: T } | null>}
+   */
+  async run(work) {
+    this.#controller?.abort();
+    const controller = new AbortController();
+    this.#controller = controller;
+    this.#generation += 1;
+    const mine = this.#generation;
+    this.busy = true;
+    try {
+      const value = await work(controller.signal);
+      return mine === this.#generation ? { value } : null;
+    } catch (problem) {
+      if (isAbort(problem) || mine !== this.#generation) return null;
+      throw problem;
+    } finally {
+      if (mine === this.#generation) this.busy = false;
+    }
+  }
+
+  // No answer of what was asked so far is taken
+  stop() {
+    this.#generation += 1;
+    this.#controller?.abort();
+    this.#controller = null;
+    this.busy = false;
+  }
+}
+
+/** @typedef {"connecting" | "live" | "closed" | "locked"} Connection */
+
+/**
+ * @typedef {object} StreamHandlers
+ * @property {(payload: RunsPayload) => void} onRuns
+ * @property {(item: ActivityItem) => void} onActivity
+ * @property {(note: Note) => void} onNote
+ * @property {(connection: Connection) => void} onConnection
+ */
+
 // The stream of what the running sessions do. The browser opens it again
-// by itself when it drops, after the wait the server asks for; status
-// says whether it is open, connecting or closed for good (locked).
+// by itself when it drops, after the wait the server asks for; the
+// connection says whether it is open, connecting or closed for good
+// (locked).
 export class Stream {
-  constructor({ onMessage, onStatus }) {
-    this.onMessage = onMessage;
-    this.onStatus = onStatus;
-    this.source = null;
+  /** @type {EventSource | null} */
+  #source = null;
+  // Opening it again, once it closed
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  #timer = undefined;
+  #handlers;
+
+  /** @param {StreamHandlers} handlers */
+  constructor(handlers) {
+    this.#handlers = handlers;
   }
 
   open() {
     this.close();
-    this.onStatus("connecting");
+    const handlers = this.#handlers;
+    handlers.onConnection("connecting");
     const source = new EventSource(`${API}/stream`);
-    this.source = source;
-    source.addEventListener("open", () => this.onStatus("live"));
-    for (const kind of ["runs", "activity", "note"]) {
+    this.#source = source;
+    source.addEventListener("open", () => handlers.onConnection("live"));
+    /**
+     * @template T
+     * @param {string} kind
+     * @param {(data: T) => void} take
+     */
+    const on = (kind, take) =>
       source.addEventListener(kind, (event) => {
         let data;
         try {
@@ -74,28 +279,34 @@ export class Stream {
         } catch {
           return;
         }
-        this.onMessage(kind, data);
+        take(data);
       });
-    }
+    on("runs", handlers.onRuns);
+    on("activity", handlers.onActivity);
+    on("note", handlers.onNote);
     source.addEventListener("error", async () => {
-      if (source.readyState === EventSource.CLOSED) {
-        // Closed for good: locked, or too many pages open. Ask which.
-        this.onStatus("closed");
-        try {
-          await get("/meta");
-          setTimeout(() => this.open(), 5000);
-        } catch (problem) {
-          if (problem instanceof Locked) this.onStatus("locked");
-          else setTimeout(() => this.open(), 5000);
-        }
-      } else {
-        this.onStatus("connecting");
+      if (source.readyState !== EventSource.CLOSED) {
+        handlers.onConnection("connecting");
+        return;
       }
+      // Closed, the browser no longer tries again by itself: locked, or
+      // too many pages open. Ask which, and open it again unless locked
+      handlers.onConnection("closed");
+      try {
+        await api.meta();
+      } catch (problem) {
+        if (problem instanceof Locked) {
+          handlers.onConnection("locked");
+          return;
+        }
+      }
+      this.#timer = setTimeout(() => this.open(), REOPEN_MS);
     });
   }
 
   close() {
-    if (this.source) this.source.close();
-    this.source = null;
+    clearTimeout(this.#timer);
+    this.#source?.close();
+    this.#source = null;
   }
 }

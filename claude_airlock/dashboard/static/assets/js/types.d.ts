@@ -1,0 +1,665 @@
+// What each route of the dashboard's API answers, under /api/v1, as the
+// server builds it (see claude_airlock/dashboard/api.py). Times are
+// seconds since the epoch, a length of time seconds, a size bytes. A list
+// given a page at a time says how many of all the query took (total), how
+// many there are in all (all) and where the page starts (offset).
+
+/** The version of what the API answers: within it a value keeps its name and its type. */
+export type Schema = number;
+
+/** A map of counts keyed by names. */
+export type Counts = Record<string, number>;
+
+/** An object with nothing in it, what a trace that could not be made holds. */
+export type Empty = Record<string, never>;
+
+/** What every failure is answered with, whatever its status. */
+export interface ErrorAnswer {
+  error: string;
+}
+
+/** What the dashboard is: GET /meta. */
+export interface Meta {
+  schema: Schema;
+  /** The version of claude-airlock. */
+  version: string;
+  /** When the dashboard started. */
+  started: number;
+}
+
+/** What became of a run: its container runs, its launcher noted it over, it is over without its launcher noting so, or docker did not say. */
+export type RunStatus = "running" | "ended" | "cut-short" | "unknown";
+
+/** Who did something: a subagent of Claude's is agent, the container as a whole sandbox. */
+export type Who = "user" | "claude" | "agent" | "sandbox";
+
+/** How much of an event tells of something gone wrong: none, the lines among its alerts, or every line. */
+export type Wrong = 0 | 1 | 2;
+
+/** A proxy the sessions share, as docker lists it. */
+export interface ProxyContainer {
+  /** Docker's state of it: running, exited and the like. */
+  state: string;
+  /** What docker writes of it for people, Up 2 hours. */
+  status: string;
+}
+
+/** The host of a runs payload: whether docker answered, the shared proxies and the state directory. */
+export interface Host {
+  /** Why is empty when docker answered. */
+  docker: { answered: boolean; why: string };
+  /** The proxies by name, null when docker could not list them. */
+  proxies: Record<string, ProxyContainer> | null;
+  /** The name of the egress proxy's container. */
+  egress_proxy: string;
+  state_dir: string;
+  version: string;
+}
+
+/** What the runs of the last day come to, of those whose figures were made. */
+export interface Totals {
+  running: number;
+  projects: number;
+  /** Projects with a run in the last day. */
+  active_projects: number;
+  runs_day: number;
+  cost_day: number;
+  calls_day: number;
+  failed_day: number;
+  prompts_day: number;
+  /** Runs of the last day whose figures are not made yet, left out of the sums. */
+  partial: number;
+  /** Events of the running runs that told of something wrong, as the live feed saw them. */
+  alerts_live: number;
+}
+
+/** The project of a run. */
+export interface ProjectRef {
+  slug: string;
+  /** The last part of its path. */
+  name: string;
+  path: string;
+}
+
+/** A project, with what its runs come to. */
+export interface Project extends ProjectRef {
+  runs: number;
+  running: number;
+  /** When a run of it was last known to be there, now while one runs, null for a project without runs. */
+  last: number | null;
+  cut_short: number;
+}
+
+/** A conversation as a list says it, each text empty for none known. */
+export interface ConversationRef {
+  /** The id of its transcript. */
+  id: string;
+  title: string;
+  /** Its latest prompt as shown. */
+  latest: string;
+  /** The git branch it was last on. */
+  branch: string;
+  /** When it last did something, null when it says nowhere. */
+  last: number | null;
+  /** How long its transcript is. */
+  bytes: number;
+  /** Whether its transcript was read whole. */
+  whole: boolean;
+  /** Whether its transcript was removed, only the launcher's copy of it left. */
+  removed: boolean;
+}
+
+/** What the steps of the model used. */
+export interface Tokens {
+  out: number;
+  in: number;
+  /** Of those in, those read from the cache. */
+  cached: number;
+  /** Over how many steps of the model. */
+  steps: number;
+}
+
+/** What a conversation's transcripts come to, as a list says it. */
+export interface Figures {
+  prompts: number;
+  calls: number;
+  failed: number;
+  /** Calls that were not let run. */
+  refused: number;
+  tokens: Tokens;
+  /** In dollars, null when Claude Code does not say. */
+  cost: number | null;
+  /** When its transcript was last written, null when no entry says. */
+  last: number | null;
+}
+
+/**
+ * A conversation of a project or of a run, with its figures. A row of
+ * /projects/{slug}/conversations has live, one of a run's
+ * all_conversations has not.
+ */
+export interface ConversationRow extends ConversationRef {
+  /** Null until they are made, a page is told once they are. */
+  figures: Figures | null;
+  /** Whether a running session of the project may still write to it. */
+  live?: boolean;
+}
+
+/** How the sandbox of a run was started, as its launcher noted it. */
+export interface Started {
+  /** The runtime as named to the user, gVisor (runsc). */
+  runtime: string;
+  image: string;
+  /** The limits as they were set, each as docker reads it. */
+  memory: string;
+  pids: string;
+  /** Empty for all of the machine's CPUs. */
+  cpus: string;
+  net_filter: boolean;
+  /** Whether the user is asked about a host the filter does not allow. */
+  net_ask: boolean;
+  /** What the launcher records of the session from outside it. */
+  recorded: string[];
+  /** What is open to the session that is closed by default, ssh-agent, docker:ps... */
+  open: string[];
+  /** What is mounted next to the project, (ro) after a read-only one. */
+  dirs: string[];
+  plugins: string[];
+  /** The language servers of the image. */
+  servers: string[];
+  /** Where the model's API is besides Anthropic's. */
+  model_hosts: string[];
+  network: "open" | "filtered" | "filtered, asks";
+  /** The limits said for people, memory 4g, processes 512, all CPUs. */
+  limits: string;
+}
+
+/** A point of the series of a session's health, each figure null where the sample had none. */
+export interface HealthPoint {
+  t: number;
+  /** Bytes used and the limit. */
+  memory: number | null;
+  memory_limit: number | null;
+  /** Processes and their limit. */
+  pids: number | null;
+  pids_limit: number | null;
+  /** CPU in percent of one CPU. */
+  cpu: number | null;
+  /** The CPUs it may use, null for all. */
+  cpus: number | null;
+  /** The percent of the time something waited for memory. */
+  stalled: number | null;
+  /** What came near a limit, empty for nothing. */
+  flagged: string;
+}
+
+/** An event as a list of them gives it, its first lines alone. */
+export interface TraceEvent {
+  /** Its place in the trace, -1 for one of the stream or of a run's live.latest. */
+  i: number;
+  t: number;
+  who: Who;
+  /** The kind of event (prompt, step, net, health...) or the tool of a call, in small letters. */
+  what: string;
+  /** Whether it is the call of a tool. */
+  call: boolean;
+  wrong: Wrong;
+  /** What ties it to the events of the same call or connection, empty for none. */
+  link: string;
+  lines: string[];
+  /** How many lines past those given its own page has. */
+  more_lines: number;
+  /** The places in lines of those that tell of something wrong. */
+  alerts: number[];
+}
+
+/** What the live feed saw of a running run. */
+export interface Live {
+  /** The latest points of its health, the oldest first. */
+  health: HealthPoint[];
+  /** Its latest event that is no sample of health, null before one came. */
+  latest: TraceEvent | null;
+  /** How many events the feed saw of it. */
+  events: number;
+  /** Of those, how many told of something wrong. */
+  wrong: number;
+}
+
+/** A run: one sandbox of a project, from its start to its end. */
+export interface Run {
+  /** Its project's slug, its container and its start in milliseconds, joined by ~. */
+  id: string;
+  project: ProjectRef;
+  container: string;
+  status: RunStatus;
+  start: number;
+  /** Null for a run not noted over: running, unknown, or cut short without a note. */
+  over: number | null;
+  /** Null where the record has no note of its start. */
+  started: Started | null;
+  /** The process id of the launcher, null unless docker lists its container. */
+  launcher: number | null;
+  /** Its own conversation, null for a run without any. */
+  conversation: ConversationRef | null;
+  /** How many conversations are the run's. */
+  conversations: number;
+  /** How many transcripts its launcher saw written, 0 where it noted none. */
+  written: number;
+  /** Of its own conversation, null without one or until they are made. */
+  figures: Figures | null;
+  /** Null unless the live feed saw it running. */
+  live: Live | null;
+}
+
+/** A run with each of its conversations, as GET /runs/{id} says it. */
+export interface RunDetail extends Run {
+  /** Its own first, none of them with live. */
+  all_conversations: ConversationRow[];
+}
+
+/**
+ * The runs as /overview and the stream's runs event say them: those that
+ * run and the latest others. Only /overview has schema and projects.
+ */
+export interface RunsPayload {
+  schema?: Schema;
+  at: number;
+  host: Host;
+  totals: Totals;
+  runs: Run[];
+  projects?: Project[];
+}
+
+/** GET /overview. */
+export interface OverviewAnswer extends RunsPayload {
+  schema: Schema;
+  projects: Project[];
+}
+
+/** The data of the stream's runs event. */
+export interface StreamRunsPayload extends RunsPayload {
+  schema?: never;
+  projects?: never;
+}
+
+/** GET /runs: the runs a query takes, a page at a time. */
+export interface RunsPage {
+  schema: Schema;
+  at: number;
+  total: number;
+  all: number;
+  offset: number;
+  /** Runs a query of what they reached could not be told of yet, their captures not read. */
+  pending: number;
+  /** Runs a query of what they reached did not look through, past the latest it reads. */
+  left_out: number;
+  runs: Run[];
+}
+
+/** GET /runs/{id}. */
+export interface RunAnswer {
+  schema: Schema;
+  run: RunDetail;
+}
+
+/** GET /projects. */
+export interface ProjectsAnswer {
+  schema: Schema;
+  projects: Project[];
+}
+
+/** What a project's conversations come to, of those whose figures were made. */
+export interface ProjectTotals {
+  prompts: number;
+  calls: number;
+  failed: number;
+  cost: number;
+}
+
+/** GET /projects/{slug}. */
+export interface ProjectAnswer {
+  schema: Schema;
+  project: Project;
+  /** How many conversations it has. */
+  conversations: number;
+  totals: ProjectTotals;
+  /** Conversations whose figures are not made yet, left out of the totals. */
+  pending: number;
+}
+
+/** A row of /projects/{slug}/conversations, which always says whether it is live. */
+export interface ProjectConversationRow extends ConversationRow {
+  live: boolean;
+}
+
+/** GET /projects/{slug}/conversations: those a query takes, a page at a time. */
+export interface ConversationsPage {
+  schema: Schema;
+  at: number;
+  total: number;
+  all: number;
+  offset: number;
+  /** Conversations of the project whose figures are not made yet. */
+  pending: number;
+  conversations: ProjectConversationRow[];
+}
+
+/** A run as the index of the search has it. */
+export interface IndexRun {
+  id: string;
+  /** The slug of its project. */
+  project: string;
+  container: string;
+  status: RunStatus;
+  start: number;
+  /** Of its own conversation, empty without one. */
+  title: string;
+  latest: string;
+}
+
+/** A conversation as the index of the search has it. */
+export interface IndexConversation extends ConversationRef {
+  /** The slug of its project. */
+  project: string;
+}
+
+/** GET /index: what a page searches, the latest runs and conversations of all. */
+export interface IndexAnswer {
+  schema: Schema;
+  at: number;
+  projects: Project[];
+  runs: IndexRun[];
+  /** The latest written first. */
+  conversations: IndexConversation[];
+  /** How many of each are past those the index holds. */
+  left_out: { runs: number; conversations: number };
+}
+
+/** A name and how often it came. */
+export interface NamedCount {
+  name: string;
+  count: number;
+}
+
+/** Of a list given no more than its largest, how many names it has in all and what their counts come to. */
+export interface Counted {
+  all: number;
+  count: number;
+}
+
+/** The figures of a trace, as its header says them. */
+export interface TraceFigures extends Figures {
+  /** When its first entry was written, null when none says. */
+  first: number | null;
+  /** Prompts that came from outside the session, by where from. */
+  from_outside: Counts;
+  /** Calls by tool, the most first. */
+  by_tool: Counts;
+  /** The files it wrote, the most written first. */
+  written: NamedCount[];
+  /** Of those, the ones outside the project. */
+  written_outside: string[];
+  /** The hosts it fetched pages from. */
+  pages: NamedCount[];
+  counted: {
+    written: Counted;
+    written_outside: Counted;
+    pages: Counted;
+  };
+}
+
+/** How many calls of a trace were flagged. */
+export interface TraceFlagged {
+  /** What it read that shows signs of being planted. */
+  injection: number;
+  /** Calls that acted outside the sandbox, through Anthropic. */
+  outside_sandbox: number;
+  /** Calls of Claude Code's file tools on a file of secrets. */
+  secrets: number;
+}
+
+/** Where a session connected and what it did there, a row of tally.network.listed. */
+export interface Destination {
+  /** By what, tcp/https, proxy/https, udp/dns... */
+  protocol: string;
+  /** The name of the host, empty for none known. */
+  name: string;
+  /** Its address, empty for a request to the egress proxy. */
+  address: string;
+  port: number | null;
+  /** Connections opened. */
+  count: number;
+  bytes_out: number;
+  bytes_in: number;
+  /** Requests the egress proxy denied. */
+  denied: number;
+  refused: number;
+  unanswered: number;
+  flagged: number;
+  /** Connections made to the session. */
+  inbound: number;
+  /** Whether no session of the project was noted to reach it before. */
+  new: boolean;
+  first: number;
+  last: number;
+}
+
+/** Where the events of a trace connected, the places that most need a look first. */
+export interface NetworkTally {
+  connections: number;
+  destinations: number;
+  denied: number;
+  refused: number;
+  unanswered: number;
+  /** Destinations new to the session. */
+  new: number;
+  bytes_out: number;
+  bytes_in: number;
+  listed: Destination[];
+}
+
+/** What the events of a trace come to. */
+export interface Tally {
+  /** Events by what, the most first. */
+  kinds: Counts;
+  /** Events by who. */
+  who: Counts;
+  /** Events that told of something wrong. */
+  wrong: number;
+  /** When its first and last events happened, null for a trace without any. */
+  first: number | null;
+  last: number | null;
+  network: NetworkTally;
+  dns: { lookups: number; failed: number; names: number };
+  /** The programs it ran, the most first. */
+  programs: NamedCount[];
+  /** The files of secrets its processes opened. */
+  secrets: NamedCount[];
+  /** What it listened on, address:port. */
+  listening: NamedCount[];
+  counted: {
+    programs: Counted;
+    secrets: Counted;
+    listening: Counted;
+  };
+  /** Its uses of the SSH agent and the Docker socket, by door. */
+  doors: { uses: Counts; denied: number };
+  health: {
+    /** Thinned to no more than 720, the last always among them. */
+    points: HealthPoint[];
+    /** How many points there were in all. */
+    samples: number;
+    out_of_memory: number;
+  };
+}
+
+/** A trace that was made: why is empty. */
+export interface TraceRead {
+  /** The conversation's id. */
+  id: string;
+  /** When the trace was made. */
+  made: number;
+  title: string;
+  /** Its header as --trace says it, a line each. */
+  header: string[];
+  figures: TraceFigures;
+  flagged: TraceFlagged;
+  /** How many events it has. */
+  events: number;
+  tally: Tally;
+  why: "";
+}
+
+/** A trace that could not be made: why says so, with nothing else. */
+export interface TraceUnread {
+  id: string;
+  made: number;
+  title: "";
+  header: [];
+  figures: Empty;
+  flagged: Empty;
+  events: 0;
+  tally: Empty;
+  why: string;
+}
+
+/** The trace of a conversation: its header, figures and what its events come to. */
+export type Trace = TraceRead | TraceUnread;
+
+/** GET /projects/{slug}/conversations/{id}. */
+export interface TraceAnswer {
+  schema: Schema;
+  trace: Trace;
+  /** Whether a running session of the project may still write to it. */
+  live: boolean;
+}
+
+/** GET .../events: those a choice takes, a page at a time. */
+export interface EventsPage {
+  schema: Schema;
+  /** When the trace they are of was made. */
+  made: number;
+  total: number;
+  all: number;
+  offset: number;
+  events: TraceEvent[];
+}
+
+/** An event's values as --trace --json writes them, those of its kind after the first five. */
+export interface EventValues {
+  schema: Schema;
+  session: string;
+  /** ISO 8601 with its offset, to the millisecond. */
+  time: string;
+  who: Who;
+  what: string;
+  [value: string]: unknown;
+}
+
+/** One event with all that is kept of it. */
+export interface WholeEvent extends TraceEvent {
+  /** Every line kept, more_lines always 0. */
+  lines: string[];
+  more_lines: 0;
+  /** Null where they were past what a trace keeps whole. */
+  values: EventValues | null;
+}
+
+/** GET .../events/{i}. */
+export interface EventAnswer {
+  schema: Schema;
+  event: WholeEvent;
+  /** Whether its values were kept, see WholeEvent.values. */
+  kept: boolean;
+}
+
+/** A place the runs reached, with what was done there in all. */
+export interface Place {
+  protocol: string;
+  /** Its name, or its address without one. */
+  host: string;
+  /** Whether host is a name rather than an address. */
+  named: boolean;
+  port: number | null;
+  connections: number;
+  bytes_out: number;
+  bytes_in: number;
+  denied: number;
+  refused: number;
+  unanswered: number;
+  flagged: number;
+  inbound: number;
+  first: number;
+  last: number;
+  /** How many runs reached it. */
+  sessions: number;
+  /** The projects of those runs, by name. */
+  projects: Array<{ slug: string; name: string }>;
+  /** The id of the run that last reached it. */
+  latest_session: string;
+}
+
+/** Of the runs the places were looked for in, what became of each. */
+export interface PlacesSessions {
+  all: number;
+  /** Those whose captures were read and are counted. */
+  read: number;
+  /** Those whose captures are not read yet. */
+  pending: number;
+  /** Those that run, whose capture is named as they end. */
+  running: number;
+  /** Those whose network was not recorded. */
+  not_recorded: number;
+  /** Those whose captures are no longer kept. */
+  not_kept: number;
+  /** Those past the latest that are looked through. */
+  left_out: number;
+  /** Places past those kept of each run, summed. */
+  places_left_out: number;
+}
+
+/** GET /network: the places the runs reached, a page at a time. */
+export interface PlacesPage {
+  schema: Schema;
+  at: number;
+  total: number;
+  all: number;
+  offset: number;
+  /** What was done at the places the query takes, all of them. */
+  totals: {
+    connections: number;
+    refused: number;
+    unanswered: number;
+    denied: number;
+    bytes_out: number;
+    bytes_in: number;
+  };
+  sessions: PlacesSessions;
+  places: Place[];
+}
+
+/** The data of the stream's activity event: an event of a running session. */
+export interface ActivityItem {
+  /** The slug of its project. */
+  project: string;
+  /** Null for one of no transcript. */
+  conversation: string | null;
+  /** Null where several runs of the project run and it does not say which. */
+  run: string | null;
+  /** Its i is always -1. */
+  event: TraceEvent;
+}
+
+/** The data of the stream's note event: what the following says of itself. */
+export interface Note {
+  /** Null for one of the feed as a whole. */
+  project: string | null;
+  text: string;
+}
+
+/** The data of each kind of event of GET /stream. */
+export interface StreamEventMap {
+  runs: StreamRunsPayload;
+  activity: ActivityItem;
+  note: Note;
+}

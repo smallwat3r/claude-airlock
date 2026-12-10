@@ -1,135 +1,253 @@
 // What several pages say of a run the same way: its name, its length, how
 // its sandbox was started, the latest of its health, the commands that
-// reach it from a terminal, and what a filter of runs asks the API for.
+// reach it from a terminal, what a filter of runs asks the API for, and
+// what a page says when it cannot be read.
 
-import { get, Locked } from "../api.js";
-import { store } from "../store.js";
-import { h, replace } from "../dom.js";
+import { h } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { useComputed } from "@preact/signals";
+import { api, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js";
+import { now } from "../clock.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { command, errorState, status, tag } from "../components/ui.js";
+import { useThrottled } from "../hooks.js";
+import { go, link } from "../router.js";
+import * as store from "../store.js";
 import { parseQuery } from "../components/search.js";
-import { link } from "../router.js";
+import { Command, ErrorState, Status, Tag } from "../components/ui.js";
 
+/** @import { Column } from "../components/table.js" */
+/** @import { Query } from "../api.js" */
+/** @import { ConversationRef, HealthPoint, Run, RunStatus, Started } from "../types" */
+
+/**
+ * A run as several pages name it: its conversation, or when it started
+ * @param {Pick<Run, "conversation" | "start">} run
+ */
 export function runName(run) {
   return run.conversation?.title || run.conversation?.latest || `session of ${fmt.when(run.start)}`;
 }
 
-function runLength(run, now = Date.now() / 1000) {
-  const end = run.status === "running" ? now : run.over;
+/**
+ * @param {Pick<Run, "status" | "start" | "over">} run
+ * @param {number} at
+ */
+function runLength(run, at) {
+  const end = run.status === "running" ? at : run.over;
   return fmt.isNumber(end) ? end - run.start : null;
 }
 
-// A time that says how long ago it was, kept current by the ticker
-export function ago(epoch) {
-  const known = fmt.isNumber(epoch);
-  return h("time", { class: "ago", datetime: known ? new Date(epoch * 1000).toISOString() : null, title: fmt.fullTime(epoch), dataset: known ? { ago: epoch } : null }, fmt.ago(epoch));
+/**
+ * A conversation as the lists name it: its title, its latest prompt, or
+ * its id
+ * @param {Pick<ConversationRef, "id" | "title" | "latest">} conversation
+ */
+export function conversationName(conversation) {
+  return conversation.title || conversation.latest || fmt.shortId(conversation.id);
 }
 
-// A length that runs on while its run does, kept current by the ticker
-export function length(run) {
-  const element = h("span", { class: "length" }, fmt.duration(runLength(run)));
-  if (run.status === "running") element.dataset.since = String(run.start);
-  return element;
+// How often the charts of a running run are drawn again, at the most
+const CHARTS_EVERY = 5000;
+/** @type {readonly HealthPoint[]} */
+const NO_POINTS = Object.freeze([]);
+
+/**
+ * The health of a run as the stream says it while it runs, given to its
+ * charts no more often than CHARTS_EVERY: none for a run that does not
+ * run, or none at all
+ * @param {Pick<Run, "status" | "live"> | null} run
+ */
+export function useLiveHealth(run) {
+  const points = run?.status === "running" ? (run.live?.health ?? NO_POINTS) : NO_POINTS;
+  return useThrottled(points, CHARTS_EVERY);
 }
 
-// How a run reached the network, in a word a query can ask for
+/**
+ * A time that says how long ago it was, kept current by the clock
+ * @param {{ epoch: number | null | undefined }} props
+ */
+export function Ago({ epoch }) {
+  return h(
+    "time",
+    { class: "ago", dateTime: fmt.isoTime(epoch), title: fmt.fullTime(epoch) },
+    fmt.ago(epoch, now.value),
+  );
+}
+
+/**
+ * A run's length, running on with the clock while it runs
+ * @param {{ run: Pick<Run, "status" | "start" | "over"> }} props
+ */
+export function Length({ run }) {
+  const at = run.status === "running" ? now.value : Date.now() / 1000;
+  return h("span", { class: "length" }, fmt.duration(runLength(run, at)));
+}
+
+/**
+ * How a run reached the network, in a word a query can ask for
+ * @param {Pick<Run, "started">} run
+ */
 export function netOf(run) {
   const started = run.started;
   if (!started) return "unknown";
   return started.net_filter ? "filtered" : "open";
 }
 
-export function networkTag(started) {
-  if (!started) return tag("net ?", { title: "How it was started is not recorded" });
-  if (!started.net_filter) return tag("net open", { tone: "warning", title: "The sandbox reaches any host" });
-  return tag(started.net_ask ? "net filtered+ask" : "net filtered", { tone: "good", title: "Egress goes through the allow list" });
+/** @param {{ started: Started | null }} props */
+export function NetworkTag({ started }) {
+  if (!started) return h(Tag, { title: "How it was started is not recorded" }, "net ?");
+  if (!started.net_filter)
+    return h(Tag, { tone: "warning", title: "The sandbox reaches any host" }, "net open");
+  return h(
+    Tag,
+    { tone: "good", title: "Egress goes through the allow list" },
+    started.net_ask ? "net filtered+ask" : "net filtered",
+  );
 }
 
-// What is open to the session that is closed by default: each is a door
-// out of the sandbox, worth seeing at a glance
+/**
+ * What is open to the session that is closed by default: each is a door
+ * out of the sandbox, worth seeing at a glance
+ * @param {Started | null} started
+ */
 export function openTags(started) {
-  return (started?.open || []).map((name) => tag(name, { tone: "warning", title: "Open to this session, closed by default" }));
+  return (started?.open ?? []).map((name) =>
+    h(Tag, { tone: "warning", title: "Open to this session, closed by default" }, name),
+  );
 }
 
-// The latest point of a run's health, as the live feed saw it
+/**
+ * The latest point of a run's health, as the live feed saw it
+ * @param {Pick<Run, "live">} run
+ */
 export function latestHealth(run) {
-  const points = run.live?.health || [];
-  return points.length ? points[points.length - 1] : null;
+  return run.live?.health.at(-1) ?? null;
 }
 
-function healthRecorded(run) {
-  return (run.started?.recorded || []).some((what) => what === "processes" || what === "memory and CPU use");
-}
-
+/**
+ * What a run's health says before its first sample, or without any
+ * @param {Pick<Run, "started">} run
+ */
 export function healthMissing(run) {
-  return healthRecorded(run) ? "waiting for the first sample" : "not recorded (CLAUDE_AIRLOCK_PROC_LOG)";
+  const recorded = (run.started?.recorded ?? []).some(
+    (what) => what === "processes" || what === "memory and CPU use",
+  );
+  return recorded ? "waiting for the first sample" : "not recorded (CLAUDE_AIRLOCK_PROC_LOG)";
 }
 
-// A text as a POSIX shell reads it whole, for the commands to copy
+/**
+ * A text as a POSIX shell reads it whole, for the commands to copy
+ * @param {string} text
+ */
 function shellQuoted(text) {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`;
 }
 
-export function runCommand(run) {
+/**
+ * The command that reaches a run's trace from a terminal, none for a run
+ * without a conversation
+ * @param {{ run: Run }} props
+ */
+export function RunCommand({ run }) {
   if (!run.conversation) return null;
   const id = fmt.shortId(run.conversation.id);
   const follow = run.status === "running" ? " --follow" : "";
-  return command(`cd ${shellQuoted(run.project.path)} && claude-airlock --trace ${id}${follow}`);
+  return h(Command, {
+    text: `cd ${shellQuoted(run.project.path)} && claude-airlock --trace ${id}${follow}`,
+  });
 }
 
-export function titled(text) {
-  document.title = `${text} - airlock`;
+/**
+ * What a page shows when it cannot be read: the locked page when the key
+ * is missing, the problem in place otherwise
+ * @param {{ problem: unknown, retry?: () => void }} props
+ */
+export function Failed({ problem, retry }) {
+  const locked = problem instanceof Locked;
+  useEffect(() => {
+    if (locked) go(link.locked());
+  }, [locked]);
+  if (locked) return null;
+  return h(ErrorState, { problem, retry });
 }
 
-// What a page does when it cannot load: the locked page when the key is
-// missing, the error in place otherwise
-export function failed(container, problem, retry) {
-  if (problem?.name === "AbortError") return;
-  if (problem instanceof Locked) {
-    location.hash = "/locked";
-    return;
-  }
-  replace(container, errorState(problem, retry));
+/**
+ * The name of a project, by its slug: as the store knows it, or once the
+ * list of projects said it, the slug meanwhile
+ * @param {string} slug
+ */
+export function useProjectName(slug) {
+  const name = store.names.value.get(slug);
+  useEffect(() => {
+    if (name !== undefined) return undefined;
+    const controller = new AbortController();
+    api.projects(controller.signal).then(
+      (answer) => store.nameProjects(answer.projects),
+      () => {},
+    );
+    return () => controller.abort();
+  }, [slug, name === undefined]);
+  return name ?? slug;
 }
 
-// The name of a project, by its slug: as the store knows it, or once the
-// list of projects said it
-export async function projectName(slug, signal) {
-  if (store.names.has(slug)) return store.names.get(slug);
-  try {
-    const answer = await get("/projects", { signal });
-    store.nameProjects(answer.projects);
-  } catch {
-    return slug;
-  }
-  return store.names.get(slug) || slug;
+/**
+ * A count a page raises each time a run it lists starts or ends, for its
+ * lists to be read again: none until the stream said what runs a first
+ * time. What runs is taken from the stream as one text, the page drawn
+ * again as it changes alone, not as each payload of the stream comes.
+ * @param {(run: Run) => boolean} [test] Whether a run is of the page, all by default
+ */
+export function useRunReloads(test = () => true) {
+  const running = useComputed(() => {
+    const payload = store.runs.value;
+    if (!payload) return null;
+    return payload.runs
+      .filter((run) => run.status === "running" && test(run))
+      .map((run) => run.id)
+      .join(",");
+  }).value;
+  const [reloads, setReloads] = useState(0);
+  const was = useRef(running);
+  useEffect(() => {
+    if (was.current !== null && running !== was.current) setReloads((count) => count + 1);
+    was.current = running;
+  }, [running]);
+  return reloads;
 }
 
-// The cell of a run's name, its project under it where a list is of
-// several
-function sessionCell(run) {
-  const name = runName(run);
-  return h("span", { class: "cell-name", title: name }, name);
-}
+/** @type {Record<string, RunStatus>} */
+const STATUS_WORDS = {
+  cut: "cut-short",
+  cutshort: "cut-short",
+  short: "cut-short",
+  live: "running",
+  run: "running",
+  up: "running",
+  done: "ended",
+  over: "ended",
+};
 
-const STATUS_WORDS = { cut: "cut-short", cutshort: "cut-short", short: "cut-short", live: "running", run: "running", up: "running", done: "ended", over: "ended" };
-const statusWord = (word) => STATUS_WORDS[word] || word;
-
-// Past these the server refuses a query, see MOST_NAMES of web/params.py
-// and MOST_TEXTS of queries.py
-export const MOST_NAMES = 50;
-export const MOST_TEXTS = 20;
+/** @param {string} word */
+const statusWord = (word) => STATUS_WORDS[word] ?? word;
 
 // The keys a filter of runs knows
 export const RUN_KEYS = ["status", "net", "project", "reached"];
 
-// What the API is asked for a query of runs (see RunQuery of queries.py):
-// status:running (or cut, ended), net:open (or filtered), project:name,
-// reached:host, a minus before any for its opposite, and words each found
-// in the project, the container or the conversation
+/**
+ * What the API is asked for a query of runs (see RunQuery of queries.py):
+ * status:running (or cut, ended), net:open (or filtered), project:name,
+ * reached:host, a minus before any for its opposite, and words each found
+ * in the project, the container or the conversation
+ * @param {string} text
+ * @returns {Query}
+ */
 export function runAsk(text) {
   const { terms, against, free } = parseQuery(text, RUN_KEYS);
-  const names = (list, word = (one) => one) => (list || []).map(word).slice(0, MOST_NAMES);
+  /**
+   * @param {readonly string[] | undefined} list
+   * @param {(one: string) => string} [word]
+   */
+  const names = (list, word = (one) => one) => (list ?? []).map(word).slice(0, MOST_NAMES);
   return {
     status: names(terms.status, statusWord),
     not_status: names(against.status, statusWord),
@@ -143,41 +261,129 @@ export function runAsk(text) {
   };
 }
 
-// The pages of a project, as links that read as tabs
-export function projectNav(slug, current) {
-  const pages = [
+/**
+ * The pages of a project, as links that read as tabs
+ * @param {{ slug: string, current: "sessions" | "network" }} props
+ */
+export function ProjectNav({ slug, current }) {
+  const pages = /** @type {const} */ ([
     ["sessions", "sessions and conversations", link.project(slug)],
     ["network", "network", link.projectNetwork(slug)],
-  ];
+  ]);
   return h(
     "nav",
     { class: "subnav", "aria-label": "Of this project" },
-    pages.map(([id, label, href]) => h("a", { class: "subnav__link", href, "aria-current": id === current ? "page" : null }, label)),
+    pages.map(([id, label, href]) =>
+      h(
+        "a",
+        { class: "subnav__link", href, "aria-current": id === current ? "page" : undefined },
+        label,
+      ),
+    ),
   );
 }
 
-// The columns every list of runs has, by name
+/**
+ * A count of what failed, quiet when none did
+ * @param {{ value: number | null | undefined }} props
+ */
+export function FailedCount({ value }) {
+  if (!fmt.isNumber(value)) return fmt.NONE;
+  return value
+    ? h("span", { class: "text-critical" }, fmt.count(value))
+    : h("span", { class: "text-quiet" }, "0");
+}
+
+/** @param {{ run: Run }} props */
+function NetCell({ run }) {
+  const net = netOf(run);
+  return h("span", { class: cx("net", `net--${net}`) }, net === "unknown" ? fmt.NONE : net);
+}
+
+/** @param {{ run: Run }} props */
+function SessionCell({ run }) {
+  const name = runName(run);
+  return h("span", { class: "cell-name", title: name }, name);
+}
+
+/**
+ * The columns every list of runs has, by name
+ * @type {Record<"status" | "project" | "title" | "start" | "length" | "network" | "prompts" | "calls" | "failed" | "cost", Column<Run>>}
+ */
 export const RUN_COLUMNS = {
-  status: { id: "status", label: "st", text: true, sort: (run) => run.status, cell: (run) => status(run.status, { live: false, short: true }) },
-  project: { id: "project", label: "project", text: true, className: "cell-project", sort: (run) => run.project.name.toLowerCase(), cell: (run) => run.project.name },
-  title: { id: "title", label: "session", text: true, link: true, className: "cell-title", sort: (run) => runName(run).toLowerCase(), cell: (run) => sessionCell(run) },
-  start: { id: "start", label: "started", sort: (run) => run.start, cell: (run) => ago(run.start) },
-  length: { id: "length", label: "up", numeric: true, sort: (run) => runLength(run), cell: (run) => length(run) },
-  network: { id: "network", label: "net", text: true, sort: (run) => netOf(run), cell: (run) => netCell(run) },
-  prompts: { id: "prompts", label: "prompts", numeric: true, sort: (run) => run.figures?.prompts, cell: (run) => fmt.count(run.figures?.prompts) },
-  calls: { id: "calls", label: "calls", numeric: true, sort: (run) => run.figures?.calls, cell: (run) => fmt.count(run.figures?.calls) },
-  failed: { id: "failed", label: "fail", numeric: true, sort: (run) => run.figures?.failed, cell: (run) => failedCell(run.figures?.failed) },
-  cost: { id: "cost", label: "cost", numeric: true, sort: (run) => run.figures?.cost, cell: (run) => fmt.cost(run.figures?.cost) },
+  status: {
+    id: "status",
+    label: "st",
+    text: true,
+    sort: (run) => run.status,
+    cell: (run) => h(Status, { name: run.status, live: false, short: true }),
+  },
+  project: {
+    id: "project",
+    label: "project",
+    text: true,
+    className: "cell-project",
+    sort: (run) => run.project.name.toLowerCase(),
+    cell: (run) => run.project.name,
+  },
+  title: {
+    id: "title",
+    label: "session",
+    text: true,
+    link: true,
+    className: "cell-title",
+    sort: (run) => runName(run).toLowerCase(),
+    cell: (run) => h(SessionCell, { run }),
+  },
+  start: {
+    id: "start",
+    label: "started",
+    sort: (run) => run.start,
+    cell: (run) => h(Ago, { epoch: run.start }),
+  },
+  length: {
+    id: "length",
+    label: "up",
+    numeric: true,
+    sort: (run) => runLength(run, Date.now() / 1000),
+    cell: (run) => h(Length, { run }),
+  },
+  network: {
+    id: "network",
+    label: "net",
+    text: true,
+    sort: (run) => netOf(run),
+    cell: (run) => h(NetCell, { run }),
+  },
+  prompts: {
+    id: "prompts",
+    label: "prompts",
+    numeric: true,
+    sort: (run) => run.figures?.prompts,
+    cell: (run) => fmt.count(run.figures?.prompts),
+  },
+  calls: {
+    id: "calls",
+    label: "calls",
+    numeric: true,
+    sort: (run) => run.figures?.calls,
+    cell: (run) => fmt.count(run.figures?.calls),
+  },
+  failed: {
+    id: "failed",
+    label: "fail",
+    numeric: true,
+    sort: (run) => run.figures?.failed,
+    cell: (run) => h(FailedCount, { value: run.figures?.failed }),
+  },
+  cost: {
+    id: "cost",
+    label: "cost",
+    numeric: true,
+    sort: (run) => run.figures?.cost,
+    cell: (run) => fmt.cost(run.figures?.cost),
+  },
 };
 
-function netCell(run) {
-  const net = netOf(run);
-  return h("span", { class: ["net", `net--${net}`] }, net === "unknown" ? fmt.NONE : net);
-}
-
-export function failedCell(value) {
-  if (!fmt.isNumber(value)) return fmt.NONE;
-  return value ? h("span", { class: "text-critical" }, fmt.count(value)) : h("span", { class: "text-quiet" }, "0");
-}
-
+/** @param {Run} run */
 export const runRowClass = (run) => run.status === "cut-short" && "row--serious";

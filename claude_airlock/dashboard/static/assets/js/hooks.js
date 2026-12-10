@@ -1,0 +1,142 @@
+// What the pages do the same way as they are drawn: read the API, name
+// the tab they are in, follow a value no more often than they can draw
+// it, and ask for more of a list as its end comes into view.
+
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { Locked } from "./api.js";
+import { go, link } from "./router.js";
+
+/** @import { RefObject } from "preact" */
+
+/**
+ * @template T
+ * @typedef {object} Reading
+ * @property {T | null} answer The latest answer, kept while it is read
+ *   again and when reading it again failed
+ * @property {unknown} problem What went wrong with the latest reading,
+ *   null when nothing did
+ * @property {boolean} reading Whether it is being read
+ * @property {() => void} reload Read it again
+ */
+
+/**
+ * What a page reads of the API: at once, again when one of deps changes,
+ * and on reload(). A reading not done when the page goes, or when another
+ * starts, is aborted. Without the key, the locked page.
+ * @template T
+ * @param {(signal: AbortSignal) => Promise<T>} read
+ * @param {readonly unknown[]} deps
+ * @returns {Reading<T>}
+ */
+export function useAnswer(read, deps) {
+  const [state, setState] = useState(
+    /** @type {{ answer: T | null, problem: unknown, reading: boolean }} */ ({
+      answer: null,
+      problem: null,
+      reading: true,
+    }),
+  );
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setState((was) => (was.reading ? was : { ...was, reading: true }));
+    read(controller.signal).then(
+      (answer) => {
+        if (!controller.signal.aborted) setState({ answer, problem: null, reading: false });
+      },
+      (problem) => {
+        if (controller.signal.aborted) return;
+        if (problem instanceof Locked) go(link.locked());
+        else setState((was) => ({ ...was, problem, reading: false }));
+      },
+    );
+    return () => controller.abort();
+  }, [...deps, reads]);
+  const reload = useCallback(() => setReads((count) => count + 1), []);
+  return { ...state, reload };
+}
+
+/**
+ * The title of the browser's tab, as the page is named
+ * @param {string} text
+ */
+export function useTitle(text) {
+  useEffect(() => {
+    document.title = `${text} - airlock`;
+  }, [text]);
+}
+
+/**
+ * A value as it was at most once every ms, the latest of it once they
+ * are past: for what is drawn at a cost, such as charts given samples
+ * every few seconds
+ * @template T
+ * @param {T} value
+ * @param {number} ms
+ * @returns {T}
+ */
+export function useThrottled(value, ms) {
+  const [shown, setShown] = useState(value);
+  // When a value was last taken, none for the one it started with: the
+  // first that comes after it is shown at once
+  const at = useRef(0);
+  useEffect(() => {
+    if (Object.is(value, shown)) return undefined;
+    const take = () => {
+      at.current = Date.now();
+      setShown(() => value);
+    };
+    const wait = at.current + ms - Date.now();
+    if (wait <= 0) {
+      take();
+      return undefined;
+    }
+    const timer = setTimeout(take, wait);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return shown;
+}
+
+// How far below the view the end of a list asks for more, a screen
+const NEAR_END = "0px 0px 100% 0px";
+
+/**
+ * Whether the end of a list is in view, or as near as it asks for more at
+ * @param {Element | null} end
+ */
+function nearEnd(end) {
+  if (!(end instanceof HTMLElement) || !end.isConnected || end.offsetParent === null) return false;
+  const box = end.getBoundingClientRect();
+  return box.top < window.innerHeight * 2 && box.bottom > 0;
+}
+
+/**
+ * Ask for more of a list as the element at its end comes near the view,
+ * and again once it is drawn while that element still is, as when the
+ * rows that came did not fill the screen. more decides whether there is
+ * more to ask for.
+ * @param {RefObject<HTMLElement | null>} end
+ * @param {() => void} more
+ */
+export function useNearEnd(end, more) {
+  const latest = useRef(more);
+  latest.current = more;
+  useEffect(() => {
+    const element = end.current;
+    if (!element) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) latest.current();
+      },
+      { rootMargin: NEAR_END },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [end]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (nearEnd(end.current)) latest.current();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+}

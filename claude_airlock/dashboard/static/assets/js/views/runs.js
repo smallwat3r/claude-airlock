@@ -3,14 +3,18 @@
 // in the page's link. The filter and the sort are the server's, over all
 // of them, and the list comes a page at a time as it is scrolled.
 
-import { h, replace } from "../dom.js";
+import { h } from "preact";
+import { useState } from "preact/hooks";
+import { api } from "../api.js";
 import * as fmt from "../format.js";
-import { keepQuery, link } from "../router.js";
-import { store } from "../store.js";
-import { cursor, pageHeader } from "../components/ui.js";
+import { useTitle } from "../hooks.js";
+import { link } from "../router.js";
 import { pagedTable, shownOf } from "../components/paged.js";
-import { filterInput, presets } from "../components/search.js";
-import { RUN_COLUMNS, RUN_KEYS, runAsk, runRowClass, titled } from "./parts.js";
+import { FilterInput, Presets, useFilter } from "../components/search.js";
+import { Cursor, PageHeader } from "../components/ui.js";
+import { RUN_COLUMNS, RUN_KEYS, runAsk, runRowClass, useRunReloads } from "./parts.js";
+
+/** @import { RunsPage } from "../types" */
 
 const PAGE = 100;
 const TYPING_MS = 220;
@@ -26,75 +30,94 @@ const PRESETS = [
   { label: "net open", query: "net:open" },
 ];
 
-// What is said under the list of a query that asks where the sessions
-// reached: those not read yet, and those not looked through
+/**
+ * What is said under the list of a query that asks where the sessions
+ * reached: those not read yet, and those not looked through
+ * @param {RunsPage} answer
+ */
 function reachNote(answer) {
   const parts = [];
-  if (answer.pending) parts.push(`${fmt.plural(answer.pending, "session")} still being read, the list fills in`);
-  if (answer.left_out) parts.push(`the latest ${fmt.count(answer.all - answer.left_out)} looked through for where they reached, ${fmt.count(answer.left_out)} older left out`);
+  if (answer.pending)
+    parts.push(`${fmt.plural(answer.pending, "session")} still being read, the list fills in`);
+  if (answer.left_out) {
+    parts.push(
+      `the latest ${fmt.count(answer.all - answer.left_out)} looked through for where they reached, ${fmt.count(answer.left_out)} older left out`,
+    );
+  }
   return parts.join(". ");
 }
 
-export function runs(main, params, scope) {
-  titled("sessions");
-  let text = params.q || "";
-  const counts = h("span", { class: "log-status", role: "status" });
-  const note = h("p", { class: "list-note", role: "status" });
-
-  const { status, project, title, start, length, network, prompts, calls, failed: fail, cost } = RUN_COLUMNS;
-  const list = pagedTable({
-    path: "/runs",
-    ask: () => runAsk(text),
-    rowsOf: (answer) => answer.runs,
-    scope,
-    page: PAGE,
-    endless: true,
-    caption: "Sessions",
-    sortBy: "start",
-    columns: [status, project, title, start, length, network, prompts, calls, fail, cost],
-    rowHref: (run) => link.run(run.id),
-    rowClass: runRowClass,
-    empty: () => (text.trim() ? "no session matches" : "no session recorded yet"),
-    pending: { count: (answer) => answer.pending, tries: PENDING_TRIES, label: "reading where the sessions reached" },
-    onAnswer: (answer, shown, reading) => {
-      replace(counts, reading && !answer.total ? null : shownOf(shown, answer.total, answer.all, "session"));
-      replace(note, reachNote(answer), reading ? cursor() : null);
-    },
-  });
-
-  const changed = (value) => {
-    text = value;
-    bar.sync();
-    keepQuery(value);
-    list.refresh();
-  };
-  const filter = filterInput({
-    value: text,
-    placeholder: "status:running net:open project:api reached:pypi.org -status:ended words",
-    label: "Filter the sessions: status:, net:, project:, reached:, a minus for the opposite, and words",
-    delay: TYPING_MS,
-    onChange: changed,
-  });
-  const bar = presets({ items: PRESETS, input: filter.input, known: RUN_KEYS, label: "Show sessions", onChange: changed });
-  scope.add(() => filter.stop());
-
-  replace(
-    main,
-    pageHeader({ crumbs: [["airlock", link.overview()], ["sessions", null]], title: "sessions", meta: "every session recorded on this machine, the latest first" }),
-    h("div", { class: "toolbar" }, bar.element, filter.element, h("div", { class: "toolbar__end" }, counts)),
-    note,
-    list.element,
+/** @param {{ q: string }} props */
+export function Runs({ q }) {
+  useTitle("sessions");
+  const filter = useFilter(q, { delay: TYPING_MS });
+  const [said, setSaid] = useState(
+    /** @type {{ answer: RunsPage, shown: number, reading: boolean } | null} */ (null),
   );
-
   // The running ones change as the stream says, the list is read again
   // when what runs changes
-  const runningOf = (payload) => payload.runs.filter((run) => run.status === "running").map((run) => run.id).join(",");
-  let running = store.runs ? runningOf(store.runs) : null;
-  scope.add(
-    store.on("runs", (payload) => {
-      const now = runningOf(payload);
-      if (running !== null && now !== running) list.reload();
-      running = now;
+  const reloads = useRunReloads();
+  const filtered = filter.text.trim() !== "";
+  const { status, project, title, start, length, network, prompts, calls, failed, cost } =
+    RUN_COLUMNS;
+
+  return [
+    h(PageHeader, {
+      crumbs: [
+        ["airlock", link.overview()],
+        ["sessions", null],
+      ],
+      title: "sessions",
+      meta: "every session recorded on this machine, the latest first",
     }),
-  );
+    h(
+      "div",
+      { class: "toolbar" },
+      h(Presets, { items: PRESETS, filter, known: RUN_KEYS, label: "Show sessions" }),
+      h(FilterInput, {
+        filter,
+        placeholder: "status:running net:open project:api reached:pypi.org -status:ended words",
+        label:
+          "Filter the sessions: status:, net:, project:, reached:, a minus for the opposite, and words",
+      }),
+      h(
+        "div",
+        { class: "toolbar__end" },
+        h(
+          "span",
+          { class: "log-status", role: "status" },
+          said && !(said.reading && !said.answer.total)
+            ? shownOf(said.shown, said.answer.total, said.answer.all, "session")
+            : null,
+        ),
+      ),
+    ),
+    h(
+      "p",
+      { class: "list-note", role: "status" },
+      said ? reachNote(said.answer) : null,
+      said?.reading ? h(Cursor, null) : null,
+    ),
+    pagedTable({
+      read: api.runs,
+      ask: runAsk(filter.text),
+      rowsOf: (answer) => answer.runs,
+      rowKey: (run) => run.id,
+      page: PAGE,
+      endless: true,
+      reloads,
+      caption: "Sessions",
+      sortBy: "start",
+      columns: [status, project, title, start, length, network, prompts, calls, failed, cost],
+      rowHref: (run) => link.run(run.id),
+      rowClass: runRowClass,
+      empty: filtered ? "no session matches" : "no session recorded yet",
+      pending: {
+        count: (answer) => answer.pending,
+        tries: PENDING_TRIES,
+        label: "reading where the sessions reached",
+      },
+      onAnswer: (answer, shown, reading) => setSaid({ answer, shown, reading }),
+    }),
+  ];
 }

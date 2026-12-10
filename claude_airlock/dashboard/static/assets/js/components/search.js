@@ -6,26 +6,46 @@
 // at once, from the index the API gives, held in memory: a key pressed
 // asks the server nothing.
 
-import { get } from "../api.js";
-import { h, replace, uid } from "../dom.js";
+import { h } from "preact";
+import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useSignal, useSignalEffect } from "@preact/signals";
+import { api } from "../api.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { link } from "../router.js";
-import { cursor, dialog, keys, status } from "./ui.js";
+import { go, keepQuery, link } from "../router.js";
+import { Dialog } from "./dialog.js";
+import { Cursor, Keys, said, Status } from "./ui.js";
+
+/** @import { ComponentChildren } from "preact" */
+/** @import { Signal } from "@preact/signals" */
+/** @import { IndexAnswer, RunStatus } from "../types" */
 
 const WORD = /(-?)(?:([a-z]+):)?(?:"([^"]*)"|(\S+))/g;
 
-// A query as words: the values of each key it was given (those of keys
-// alone), those it was given against, and the free words, all in small
-// letters
+/**
+ * A query as words: the values of each key it was given (those of keys
+ * alone), those it was given against, and the free words, all in small
+ * letters
+ * @typedef {{ terms: Record<string, string[]>, against: Record<string, string[]>, free: string[] }} Parsed
+ */
+
+/**
+ * @param {string} text
+ * @param {readonly string[]} [known]
+ * @returns {Parsed}
+ */
 export function parseQuery(text, known = []) {
+  /** @type {Record<string, string[]>} */
   const terms = {};
+  /** @type {Record<string, string[]>} */
   const against = {};
+  /** @type {string[]} */
   const free = [];
   for (const [whole, minus, key, quoted, plain] of String(text || "").matchAll(WORD)) {
     const value = (quoted ?? plain ?? "").toLowerCase();
     if (key && known.includes(key)) {
       const into = minus ? against : terms;
-      into[key] = [...(into[key] || []), ...value.split(",").filter(Boolean)];
+      into[key] = [...(into[key] ?? []), ...value.split(",").filter(Boolean)];
     } else if (quoted !== undefined || plain !== undefined) {
       // A key no page knows is a word of the text, as is a minus before
       // a word: only a key is turned round by it
@@ -36,128 +56,200 @@ export function parseQuery(text, known = []) {
   return { terms, against, free };
 }
 
-// The words of a query with a key a page knows, and the others, each as
-// typed: a preset writes the first and keeps the second
-function queryParts(text, known = []) {
+/**
+ * The words of a query with a key a page knows, and the others, each as
+ * typed: a preset writes the first and keeps the second
+ * @param {string} text
+ * @param {readonly string[]} known
+ */
+function queryParts(text, known) {
+  /** @type {string[]} */
   const keyed = [];
+  /** @type {string[]} */
   const free = [];
-  for (const [whole, , key] of String(text || "").matchAll(WORD)) (key && known.includes(key) ? keyed : free).push(whole);
+  for (const [whole, , key] of String(text || "").matchAll(WORD)) {
+    (key && known.includes(key) ? keyed : free).push(whole);
+  }
   return { keyed: keyed.join(" "), free: free.join(" ") };
 }
 
-// The keyed words of a query in one order, to tell two queries that ask
-// the same apart from those that do not
+/**
+ * The keyed words of a query in one order, to tell two queries that ask
+ * the same apart from those that do not
+ * @param {string} text
+ * @param {readonly string[]} known
+ */
 function canonical(text, known) {
   return queryParts(text, known).keyed.toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ");
 }
 
-// Whether a text, in small letters, holds every word
+/**
+ * Whether a text, in small letters, holds every word
+ * @param {string} hay
+ * @param {readonly string[]} words
+ */
 export const holdsAll = (hay, words) => words.every((word) => hay.includes(word));
 
-// The input of a page's filter, the one / goes to: what is typed is told
-// after a pause of delay milliseconds, at once on Enter
-export function filterInput({ value = "", placeholder, label, delay = 0, onChange }) {
-  const input = h("input", {
-    class: "filter__input",
-    type: "search",
-    value,
-    placeholder,
-    "aria-label": label,
-    autocomplete: "off",
-    spellcheck: "false",
-    maxlength: "400",
-    dataset: { filter: "" },
+/**
+ * Whether a word of is: asks for what tells of something wrong
+ * @param {string} one
+ */
+export const isWrong = (one) => one === "wrong" || one === "failed" || one === "flagged";
+
+/**
+ * A page's query: as typed, and as it settled once typing paused, which
+ * is what the page shows. Kept in the page's link as it settles, unless
+ * told not to.
+ * @typedef {object} Filter
+ * @property {Signal<string>} typed What is in the input, settled after
+ *   the pause: a signal, for a key pressed to draw the input alone, not
+ *   the page and its rows
+ * @property {string} text
+ * @property {(value: string) => void} set A query settled at once, as on Enter or a preset
+ */
+
+/**
+ * @param {string} initial
+ * @param {{ delay?: number, kept?: boolean }} [options]
+ * @returns {Filter}
+ */
+export function useFilter(initial, { delay = 0, kept = true } = {}) {
+  const typed = useSignal(initial);
+  const [text, setText] = useState(initial);
+  useSignalEffect(() => {
+    const value = typed.value;
+    if (!delay) {
+      setText(value);
+      return undefined;
+    }
+    const timer = setTimeout(() => setText(value), delay);
+    return () => clearTimeout(timer);
   });
-  let timer = 0;
-  const told = () => {
-    clearTimeout(timer);
-    onChange(input.value);
+  useEffect(() => {
+    if (kept) keepQuery(text);
+  }, [text, kept]);
+  return {
+    typed,
+    text,
+    set: (value) => {
+      typed.value = value;
+      setText(value);
+    },
   };
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    if (delay) timer = setTimeout(told, delay);
-    else told();
-  });
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") told();
-  });
-  const element = h("label", { class: "filter" }, h("span", { class: "filter__prompt", "aria-hidden": "true" }, "/"), input);
-  return { element, input, stop: () => clearTimeout(timer) };
 }
 
-// Buttons that each write the keyed words of a query, those typed kept:
-// one shows pressed while the query asks what it does
-export function presets({ items, input, known, label, onChange }) {
-  const counts = items.map(() => h("span", { class: "seg__count" }));
-  const buttons = items.map((item, at) =>
-    h(
-      "button",
-      {
-        class: "seg",
-        type: "button",
-        "aria-pressed": "false",
-        title: item.query || "no key",
-        on: {
-          click: () => {
-            const { free } = queryParts(input.value, known);
-            input.value = [item.query, free].filter(Boolean).join(" ");
-            sync();
-            onChange(input.value);
+/**
+ * The input of a page's filter, the one / goes to
+ * @param {{ filter: Filter, placeholder: string, label: string }} props
+ */
+export function FilterInput({ filter, placeholder, label }) {
+  return h(
+    "label",
+    { class: "filter" },
+    h("span", { class: "filter__prompt", "aria-hidden": "true" }, "/"),
+    h("input", {
+      class: "filter__input",
+      type: "search",
+      value: filter.typed,
+      placeholder,
+      "aria-label": label,
+      autocomplete: "off",
+      spellcheck: false,
+      maxLength: 400,
+      "data-filter": "",
+      onInput: (/** @type {InputEvent} */ event) => {
+        filter.typed.value = /** @type {HTMLInputElement} */ (event.currentTarget).value;
+      },
+      onKeyDown: (/** @type {KeyboardEvent} */ event) => {
+        if (event.key === "Enter")
+          filter.set(/** @type {HTMLInputElement} */ (event.currentTarget).value);
+      },
+    }),
+  );
+}
+
+/**
+ * A button of a query: its label, the keyed words it writes, and how many
+ * it finds where that is known
+ * @typedef {{ label: string, query: string, count?: number | null }} Preset
+ */
+
+/**
+ * Buttons that each write the keyed words of a query, those typed kept:
+ * one shows pressed while the query asks what it does
+ * @param {{ items: readonly Preset[], filter: Filter, known: readonly string[], label: string }} props
+ */
+export function Presets({ items, filter, known, label }) {
+  const now = canonical(filter.text, known);
+  return h(
+    "div",
+    { class: "segs", role: "group", "aria-label": label },
+    items.map((item) => {
+      const counted = item.count !== undefined && item.count !== null;
+      return h(
+        "button",
+        {
+          class: cx("seg", item.count === 0 && "seg--empty"),
+          type: "button",
+          "aria-pressed": String(canonical(item.query, known) === now),
+          title: item.query || "no key",
+          onClick: () => {
+            const { free } = queryParts(filter.typed.value, known);
+            filter.set([item.query, free].filter(Boolean).join(" "));
           },
         },
-      },
-      item.label,
-      counts[at],
-    ),
+        item.label,
+        h("span", { class: "seg__count", hidden: !counted }, counted ? fmt.count(item.count) : ""),
+      );
+    }),
   );
-  const sync = () => {
-    const now = canonical(input.value, known);
-    buttons.forEach((button, at) => button.setAttribute("aria-pressed", String(canonical(items[at].query, known) === now)));
-  };
-  // The count of each, in the order of the items, none for one not known
-  const counted = (values) =>
-    values.forEach((value, at) => {
-      const has = value !== undefined && value !== null;
-      counts[at].hidden = !has;
-      counts[at].textContent = has ? fmt.count(value) : "";
-      buttons[at].classList.toggle("seg--empty", value === 0);
-    });
-  counted(items.map((item) => item.count));
-  sync();
-  return { element: h("div", { class: "segs", role: "group", "aria-label": label }, buttons), sync, counted };
 }
 
-// How well a text, in small letters, holds every word, 0 for not at all:
-// each word at its start scores the most, at the start of one of its
-// words next, anywhere in it least
+/**
+ * How well a text, in small letters, holds every word, 0 for not at all:
+ * each word at its start scores the most, at the start of one of its
+ * words next, anywhere in it least
+ * @param {string} hay
+ * @param {readonly string[]} words
+ */
 function score(hay, words) {
   let total = 0;
   for (const word of words) {
     const at = hay.indexOf(word);
     if (at < 0) return 0;
-    total += at === 0 ? 4 : /[\s/._~:@-]/.test(hay[at - 1]) ? 2 : 1;
+    total += at === 0 ? 4 : /[\s/._~:@-]/.test(hay[at - 1] ?? "") ? 2 : 1;
   }
   return total || 1;
 }
 
-// A text with the words found in it marked, as text and <mark> elements
+/**
+ * A text with the words found in it marked
+ * @param {unknown} text
+ * @param {readonly string[]} words
+ * @returns {ComponentChildren}
+ */
 export function highlighted(text, words) {
   const source = String(text ?? "");
-  if (!words?.length || !source) return [source];
+  if (!words.length || !source) return source;
   const lower = source.toLowerCase();
+  /** @type {[number, number][]} */
   const ranges = [];
   for (const word of words) {
     if (!word) continue;
-    for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) ranges.push([at, at + word.length]);
+    for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
+      ranges.push([at, at + word.length]);
+    }
   }
-  if (!ranges.length) return [source];
+  if (!ranges.length) return source;
   ranges.sort((a, b) => a[0] - b[0]);
-  const merged = [ranges[0]];
-  for (const [start, end] of ranges.slice(1)) {
-    const last = merged[merged.length - 1];
-    if (start <= last[1]) last[1] = Math.max(last[1], end);
+  /** @type {[number, number][]} */
+  const merged = [];
+  for (const [start, end] of ranges) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);
   }
+  /** @type {ComponentChildren[]} */
   const parts = [];
   let from = 0;
   for (const [start, end] of merged) {
@@ -169,36 +261,105 @@ export function highlighted(text, words) {
   return parts;
 }
 
+/**
+ * Something the palette finds: a page to go to, or a command to run
+ * @typedef {"project" | "session" | "conversation" | "command"} Kind
+ * @typedef {object} Found
+ * @property {Kind} kind
+ * @property {string} key
+ * @property {string} title
+ * @property {string} sub
+ * @property {string} hay What it is found by, in small letters
+ * @property {string} [project]
+ * @property {string} [href]
+ * @property {() => void} [run]
+ * @property {number | null} [last]
+ * @property {RunStatus} [status]
+ * @property {boolean} [running]
+ */
+
+/**
+ * A command of the palette, with the keys that run it where some do
+ * @typedef {{ title: string, keys?: string, run: () => void }} Command
+ */
+
+/** @typedef {{ at: number, items: Found[], leftOut: IndexAnswer["left_out"] }} Indexed */
+
 // The index, as the API last gave it: read again past INDEX_SECONDS, the
 // one held shown meanwhile
 const INDEX_SECONDS = 30;
+/** @type {Indexed | null} */
 let held = null;
+/** @type {Promise<Indexed> | null} */
 let asking = null;
 
+/** @param {Omit<Found, "hay"> & { extra?: string }} item */
+const found = ({ extra = "", ...item }) => ({
+  ...item,
+  hay: `${item.title} ${item.sub} ${extra}`.toLowerCase(),
+});
+
+/**
+ * @param {IndexAnswer} answer
+ * @returns {Indexed}
+ */
 function indexed(answer) {
   const names = new Map(answer.projects.map((one) => [one.slug, one.name]));
+  /** @type {Found[]} */
   const items = [];
   for (const one of answer.projects) {
-    items.push({ kind: "project", key: `p:${one.slug}`, title: one.name, sub: one.path, project: one.name, href: link.project(one.slug), last: one.last, running: one.running > 0 });
+    items.push(
+      found({
+        kind: "project",
+        key: `p:${one.slug}`,
+        title: one.name,
+        sub: one.path,
+        project: one.name,
+        href: link.project(one.slug),
+        last: one.last,
+        running: one.running > 0,
+      }),
+    );
   }
   for (const run of answer.runs) {
-    const name = names.get(run.project) || run.project;
-    const title = run.title || run.latest || run.container;
-    items.push({ kind: "session", key: `s:${run.id}`, title, sub: `${name}  ${run.container}`, project: name, href: link.run(run.id), last: run.start, status: run.status, running: run.status === "running" });
+    const name = names.get(run.project) ?? run.project;
+    items.push(
+      found({
+        kind: "session",
+        key: `s:${run.id}`,
+        title: run.title || run.latest || run.container,
+        sub: `${name}  ${run.container}`,
+        project: name,
+        href: link.run(run.id),
+        last: run.start,
+        status: run.status,
+        running: run.status === "running",
+      }),
+    );
   }
   for (const one of answer.conversations) {
-    const name = names.get(one.project) || one.project;
-    const title = one.title || one.latest || fmt.shortId(one.id);
-    items.push({ kind: "conversation", key: `c:${one.project}/${one.id}`, title, sub: [name, fmt.shortId(one.id), one.branch].filter(Boolean).join("  "), project: name, href: link.conversation(one.project, one.id), last: one.last, extra: `${one.id} ${one.latest || ""}` });
+    const name = names.get(one.project) ?? one.project;
+    items.push(
+      found({
+        kind: "conversation",
+        key: `c:${one.project}/${one.id}`,
+        title: one.title || one.latest || fmt.shortId(one.id),
+        sub: [name, fmt.shortId(one.id), one.branch].filter(Boolean).join("  "),
+        project: name,
+        href: link.conversation(one.project, one.id),
+        last: one.last,
+        extra: `${one.id} ${one.latest || ""}`,
+      }),
+    );
   }
-  for (const item of items) item.hay = `${item.title} ${item.sub} ${item.extra || ""}`.toLowerCase();
   return { at: Date.now() / 1000, items, leftOut: answer.left_out };
 }
 
 function searchIndex() {
   const fresh = held && Date.now() / 1000 - held.at < INDEX_SECONDS;
   if (!fresh && !asking) {
-    asking = get("/index")
+    asking = api
+      .index()
       .then((answer) => {
         held = indexed(answer);
         return held;
@@ -206,136 +367,217 @@ function searchIndex() {
       .finally(() => {
         asking = null;
       });
+    // Meanwhile the one held is searched, and stays when this fails
+    if (held) asking.catch(() => {});
   }
-  return held ? Promise.resolve(held) : asking;
+  return held ? Promise.resolve(held) : /** @type {Promise<Indexed>} */ (asking);
 }
 
+/** @type {Record<Kind, string>} */
 const KINDS = { project: "proj", session: "sess", conversation: "conv", command: "cmd" };
 const PALETTE_KEYS = ["is", "project", "status"];
 const MOST_SHOWN = 60;
+// How far PageDown and PageUp move
+const PAGE_STEP = 10;
 
-// What a query of the palette finds among the items, best first: with no
-// word, the running sessions and the latest of the rest
-function found(items, text) {
+/**
+ * What a query of the palette finds among the items, best first: with no
+ * word, the running sessions and the latest of the rest
+ * @param {readonly Found[]} items
+ * @param {string} text
+ */
+function search(items, text) {
   const { terms, against, free } = parseQuery(text, PALETTE_KEYS);
   // A kind by its name, its short name or its plural
-  const kindOf = (one) => Object.entries(KINDS).find(([kind, short]) => one === kind || one === short || `${kind}s` === one)?.[0] || one;
-  const kinds = (terms.is || []).map(kindOf);
-  const notKinds = (against.is || []).map(kindOf);
-  const projects = terms.project || [];
-  const statuses = terms.status || [];
+  /** @param {string} one */
+  const kindOf = (one) =>
+    Object.entries(KINDS).find(
+      ([kind, short]) => one === kind || one === short || `${kind}s` === one,
+    )?.[0] ?? one;
+  const kinds = (terms.is ?? []).map(kindOf);
+  const notKinds = (against.is ?? []).map(kindOf);
+  const projects = terms.project ?? [];
+  const statuses = terms.status ?? [];
+  /** @type {[number, Found][]} */
   const ranked = [];
   for (const item of items) {
-    if (kinds.length && !kinds.includes(item.kind) && !(kinds.includes("running") && item.running)) continue;
-    if (notKinds.some((one) => one === item.kind || one === KINDS[item.kind])) continue;
-    if (projects.length && !projects.some((one) => (item.project || "").toLowerCase().includes(one))) continue;
-    if (statuses.length && !statuses.includes(item.status)) continue;
+    if (kinds.length && !kinds.includes(item.kind) && !(kinds.includes("running") && item.running))
+      continue;
+    if (notKinds.includes(item.kind)) continue;
+    if (
+      projects.length &&
+      !projects.some((one) => (item.project ?? "").toLowerCase().includes(one))
+    )
+      continue;
+    if (statuses.length && !(item.status && statuses.includes(item.status))) continue;
     const points = free.length ? score(item.hay, free) : 1;
     if (!points) continue;
     ranked.push([points + (item.running ? 0.5 : 0), item]);
   }
-  ranked.sort(([a, one], [b, other]) => b - a || (other.last || 0) - (one.last || 0));
+  ranked.sort(([a, one], [b, other]) => b - a || (other.last ?? 0) - (one.last ?? 0));
   return { items: ranked.slice(0, MOST_SHOWN).map(([, item]) => item), free, total: ranked.length };
 }
 
-// The palette: a query and what it finds, the arrows or Ctrl-N and Ctrl-P
-// to move, Enter to go
-export function openPalette({ commands = [], onClose } = {}) {
-  const listId = uid("palette-list");
-  const input = h("input", {
-    class: "palette__input",
-    type: "text",
-    role: "combobox",
-    "aria-expanded": "true",
-    "aria-controls": listId,
-    "aria-autocomplete": "list",
-    "aria-label": "Search projects, sessions and conversations",
-    placeholder: "search  is:session status:running project:api  is:cmd",
-    autocomplete: "off",
-    spellcheck: "false",
-    maxlength: "200",
-  });
-  const list = h("ul", { class: "palette__list", id: listId, role: "listbox", "aria-label": "Found" });
-  const foot = h("p", { class: "palette__foot", role: "status", "aria-live": "polite" });
-  const commandItems = commands.map((one, at) => ({ kind: "command", key: `cmd:${at}`, title: one.title, sub: one.keys || "", hay: `${one.title} ${one.keys || ""}`.toLowerCase(), run: one.run }));
-  let items = [...commandItems];
-  let shown = [];
-  let active = 0;
-  let pending = 0;
-  let leftOut = null;
+/**
+ * The palette: a query and what it finds, the arrows or Ctrl-N and Ctrl-P
+ * to move, Enter to go
+ * @param {{ commands: readonly Command[], onClose: () => void }} props
+ */
+export function Palette({ commands, onClose }) {
+  const listId = useId();
+  const input = useRef(/** @type {HTMLInputElement | null} */ (null));
+  const list = useRef(/** @type {HTMLUListElement | null} */ (null));
+  const [text, setText] = useState("");
+  const [active, setActive] = useState(0);
+  const [index, setIndex] = useState(/** @type {Indexed | null} */ (null));
+  const [problem, setProblem] = useState(/** @type {unknown} */ (null));
 
-  const go = (item) => {
-    if (!item) return;
-    box.close();
-    if (item.run) item.run();
-    else location.hash = item.href.slice(1);
-  };
-  const mark = (at) => {
-    active = Math.max(0, Math.min(shown.length - 1, at));
-    Array.from(list.children).forEach((option, index) => {
-      const on = index === active;
-      option.setAttribute("aria-selected", on ? "true" : "false");
-      if (on) {
-        input.setAttribute("aria-activedescendant", option.id);
-        option.scrollIntoView({ block: "nearest" });
-      }
-    });
-    if (!shown.length) input.removeAttribute("aria-activedescendant");
-  };
-  const draw = () => {
-    pending = 0;
-    const result = found(items, input.value);
-    shown = result.items;
-    replace(
-      list,
-      shown.map((item, at) =>
-        h(
-          "li",
-          { class: ["palette__item", `palette__item--${item.kind}`], id: `${listId}-${at}`, role: "option", "aria-selected": "false", on: { mousedown: (event) => event.preventDefault(), click: () => go(item), mousemove: () => active !== at && mark(at) } },
-          h("span", { class: "palette__kind" }, KINDS[item.kind]),
-          h("span", { class: "palette__title", title: item.title }, highlighted(item.title, result.free)),
-          h("span", { class: "palette__sub", title: item.sub || null }, item.status ? status(item.status, { live: false }) : null, " ", highlighted(item.sub, result.free)),
-        ),
-      ),
+  useEffect(() => {
+    let gone = false;
+    searchIndex().then(
+      (read) => !gone && setIndex(read),
+      (failed) => !gone && setProblem(failed),
     );
-    const more = result.total > shown.length ? `, ${fmt.count(shown.length)} shown` : "";
-    const out = leftOut && (leftOut.runs || leftOut.conversations) ? `, the oldest ${fmt.count(leftOut.runs + leftOut.conversations)} not indexed` : "";
-    replace(foot, result.total ? `${fmt.plural(result.total, "match", "matches")}${more}${out}` : "nothing matches", h("span", { class: "palette__keys" }, keys("↑", "↓"), " move ", keys("enter"), " open ", keys("esc"), " close"));
-    mark(0);
+    return () => {
+      gone = true;
+    };
+  }, []);
+
+  const commandItems = useMemo(
+    () =>
+      commands.map((one, at) =>
+        found({
+          kind: "command",
+          key: `cmd:${at}`,
+          title: one.title,
+          sub: one.keys ?? "",
+          run: one.run,
+        }),
+      ),
+    [commands],
+  );
+  const result = useMemo(
+    () => search(index ? [...index.items, ...commandItems] : commandItems, text),
+    [index, commandItems, text],
+  );
+  const shown = result.items;
+  const at = Math.max(0, Math.min(shown.length - 1, active));
+  const optionId = (/** @type {number} */ place) => `${listId}-${place}`;
+
+  useEffect(() => {
+    list.current?.children[at]?.scrollIntoView({ block: "nearest" });
+  }, [at, shown]);
+
+  /** @param {Found | undefined} item */
+  const open = (item) => {
+    if (!item) return;
+    onClose();
+    if (item.run) item.run();
+    else if (item.href) go(item.href);
   };
-  input.addEventListener("input", () => {
-    if (!pending) pending = requestAnimationFrame(draw);
-  });
-  input.addEventListener("keydown", (event) => {
+
+  /** @param {KeyboardEvent} event */
+  const onKeyDown = (event) => {
     const down = event.key === "ArrowDown" || (event.ctrlKey && event.key === "n");
     const up = event.key === "ArrowUp" || (event.ctrlKey && event.key === "p");
     if (down || up) {
       event.preventDefault();
-      mark(active + (down ? 1 : -1));
+      setActive(at + (down ? 1 : -1));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      go(shown[active]);
+      open(shown[at]);
     } else if (event.key === "PageDown" || event.key === "PageUp") {
       event.preventDefault();
-      mark(active + (event.key === "PageDown" ? 10 : -10));
+      setActive(at + (event.key === "PageDown" ? PAGE_STEP : -PAGE_STEP));
     }
-  });
+  };
 
-  const box = dialog({
-    label: "Search",
-    className: "palette",
-    content: [h("div", { class: "palette__bar" }, h("span", { class: "palette__prompt", "aria-hidden": "true" }, ">"), input), list, foot],
-    initialFocus: input,
-    onClose,
-  });
-  draw();
-  replace(foot, "reading the index", cursor());
-  searchIndex()
-    .then((index) => {
-      items = [...index.items, ...commandItems];
-      leftOut = index.leftOut;
-      draw();
-    })
-    .catch((problem) => replace(foot, `the index could not be read: ${problem.message || problem}`));
-  return box;
+  const leftOut = index?.leftOut;
+  const unindexed = leftOut ? leftOut.runs + leftOut.conversations : 0;
+  const more = result.total > shown.length ? `, ${fmt.count(shown.length)} shown` : "";
+  const out = unindexed ? `, the oldest ${fmt.count(unindexed)} not indexed` : "";
+  /** @type {ComponentChildren} */
+  const foot = problem
+    ? `the index could not be read: ${said(problem)}`
+    : !index
+      ? ["reading the index", h(Cursor, null)]
+      : [
+          result.total
+            ? `${fmt.plural(result.total, "match", "matches")}${more}${out}`
+            : "nothing matches",
+          h(
+            "span",
+            { class: "palette__keys" },
+            h(Keys, { keys: ["↑", "↓"] }),
+            " move ",
+            h(Keys, { keys: ["enter"] }),
+            " open ",
+            h(Keys, { keys: ["esc"] }),
+            " close",
+          ),
+        ];
+
+  return h(
+    Dialog,
+    { label: "Search", className: "palette", initialFocus: input, onClose },
+    h(
+      "div",
+      { class: "palette__bar" },
+      h("span", { class: "palette__prompt", "aria-hidden": "true" }, ">"),
+      h("input", {
+        ref: input,
+        class: "palette__input",
+        type: "text",
+        role: "combobox",
+        value: text,
+        "aria-expanded": "true",
+        "aria-controls": listId,
+        "aria-autocomplete": "list",
+        "aria-activedescendant": shown.length ? optionId(at) : undefined,
+        "aria-label": "Search projects, sessions and conversations",
+        placeholder: "search  is:session status:running project:api  is:cmd",
+        autocomplete: "off",
+        spellcheck: false,
+        maxLength: 200,
+        onInput: (/** @type {InputEvent} */ event) => {
+          setText(/** @type {HTMLInputElement} */ (event.currentTarget).value);
+          setActive(0);
+        },
+        onKeyDown,
+      }),
+    ),
+    h(
+      "ul",
+      { ref: list, class: "palette__list", id: listId, role: "listbox", "aria-label": "Found" },
+      shown.map((item, place) =>
+        h(
+          "li",
+          {
+            key: item.key,
+            class: cx("palette__item", `palette__item--${item.kind}`),
+            id: optionId(place),
+            role: "option",
+            "aria-selected": place === at ? "true" : "false",
+            onMouseDown: (/** @type {MouseEvent} */ event) => event.preventDefault(),
+            onClick: () => open(item),
+            onMouseMove: () => place !== at && setActive(place),
+          },
+          h("span", { class: "palette__kind" }, KINDS[item.kind]),
+          h(
+            "span",
+            { class: "palette__title", title: item.title },
+            highlighted(item.title, result.free),
+          ),
+          h(
+            "span",
+            { class: "palette__sub", title: item.sub || undefined },
+            item.status ? h(Status, { name: item.status, live: false }) : null,
+            " ",
+            highlighted(item.sub, result.free),
+          ),
+        ),
+      ),
+    ),
+    h("p", { class: "palette__foot", role: "status", "aria-live": "polite" }, foot),
+  );
 }
