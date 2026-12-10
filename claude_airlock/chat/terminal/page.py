@@ -54,7 +54,8 @@ class Page:
     otherwise is the launcher's.
 
     The layout it is given lays its events out at the width of the
-    console (see Layout.width), as it wraps the session's word.
+    console (see Layout.width), as it wraps the session's word, and no
+    more of a line of one than a trace does (see events).
 
     What the session writes as fast as it likes, the lines that are no
     message of claude's and claude's replies, goes through a window of
@@ -64,7 +65,9 @@ class Page:
 
     def __init__(self, console: Console, layout: Layout):
         self._console = console
-        self.layout = dataclasses.replace(layout, width=lambda: self.width)
+        # With no more of a line of an event than a trace lays out, see
+        # events
+        self.layout = dataclasses.replace(layout, width=lambda: self.width, cut=True)
         # When a line was last written, for a turn that then writes
         # nothing to say that it still runs
         self.wrote = time.monotonic()
@@ -263,5 +266,19 @@ class Page:
         """A line about the chat itself under a label, see labelled."""
         self.say([labelled(label, text)])
 
-    def events(self, events: list[Event]) -> list[Shown]:
-        return self.layout.events(events)
+    def events(self, events: list[Event], whole: bool = False) -> list[Shown]:
+        """Events as their lines, see Layout.events. No more of a line of
+        one than a trace lays out without --verbose (see Layout.cut): an
+        event goes through no window, and a reason, a path or a line the
+        session wrote can be megabytes long, tens of thousands of rows
+        that are written while nothing else is. Whole, each line is as
+        long as it is: for what the user asked to see whole (see
+        whole.py), and for a reply of claude's in a file, which went
+        through its window (see said_whole of reply.py)."""
+        if not whole:
+            return self.layout.events(events)
+        layout = dataclasses.replace(self.layout, cut=False)
+        lines = layout.events(events)
+        # With the day it said last, for what is laid out next
+        self.layout = dataclasses.replace(layout, cut=True)
+        return lines

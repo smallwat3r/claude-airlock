@@ -167,4 +167,4 @@ class WholeCalls:
             self._page.note("chat", f"call {link} is no longer in its transcript")
             return
         self._page.say([labelled("chat", f"call {link} whole:")])
-        self._page.put(self._page.events([event]))
+        self._page.put(self._page.events([event], whole=True))

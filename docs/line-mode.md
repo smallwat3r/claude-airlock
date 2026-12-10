@@ -175,6 +175,8 @@ launcher's, whatever the session wrote:
 
 At a terminal a line longer than a row goes on in the next row, under
 the `| `, and a detail of an event under its column, as in `--trace`.
+A line of an event longer than 4096 characters is cut there, as in
+`--trace`, and says how many more it has: `/show` shows a call whole.
 What a line of the chat's own (`# chat`) quotes of the session, a
 status, a reason or a name, is cut at 200 characters, with `...`.
 

@@ -718,7 +718,7 @@ def said_whole(page: Page, said: Event, voice: Voice = REPLY) -> list[Shown]:
     if not page.layout.compact:
         lines = windowed(writer, page.reply_window, _as_they_are)
         whole = dataclasses.replace(said, details=[*lines] or said.details)
-        return page.layout.event(whole)
+        return page.events([whole], whole=True)
     head = page.layout.event(dataclasses.replace(said, details=[""]))
     rows = windowed(writer, page.reply_window, lambda lines: voice.rows(page, lines))
     return [*head, *rows, BLANK]
@@ -992,4 +992,4 @@ class ReplyStream:
         if not lines:
             return
         said = Event(self._started, Who.CLAUDE, self._voice.what, [*lines], {})
-        self._page.put(self._page.layout.event(said))
+        self._page.put(self._page.events([said], whole=True))

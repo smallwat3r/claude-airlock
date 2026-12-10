@@ -45,7 +45,7 @@ from claude_airlock.chat.turn import Turns
 from claude_airlock.events import Event, Who, labelled
 from claude_airlock.recording.changes import change_events
 from claude_airlock.report.follow import Follower, Round
-from claude_airlock.report.layout import HEADER_INDENT, Layout
+from claude_airlock.report.layout import HEADER_INDENT, MOST_DETAIL, Layout
 from claude_airlock.report.transcripts import told as telling
 from claude_airlock.settings import Host
 
@@ -836,6 +836,46 @@ class FollowedTest(LauncherTest):
         assert said[0] == "# chat        call a1.1 whole:"
         assert "[a1.1] $ seq 1 30" in said[1]
         assert sum(line.endswith(f"out: {n}") for line in said for n in (1, 30)) == 2
+
+    def test_no_more_of_a_line_of_a_call_is_written_than_a_trace_has(self):
+        # What the session did goes through no window, and the reason of
+        # one call can be megabytes: thousands of rows, written on the
+        # thread that listens while it acts on nothing else
+        path = self.write_transcript(SESSION, [])
+        reason = "x" * 200_000
+        block = {"type": "tool_use", "id": "toolu_1", "name": "Bash"}
+        block["input"] = {"command": "ls", "description": reason}
+        entry = {
+            "type": "assistant",
+            "timestamp": "2026-12-09T10:00:00Z",
+            "message": {"role": "assistant", "content": [block]},
+        }
+        for compact in (True, False):
+            chat = a_chat(self.host)
+            parts = chat._parts
+            parts.page.layout = dataclasses.replace(parts.page.layout, compact=compact)
+            parts.console.columns = lambda: 100
+            path.write_text("")
+            with written() as lines:
+                parts.followed.follow(SESSION)
+                parts.followed.show(now=True)
+                path.write_text(json.dumps(entry) + "\n")
+                for _ in range(4):
+                    parts.followed.show(now=True)
+                shown = len(lines_now(lines).splitlines())
+                whole.WholeCalls(self.host, parts.page, parts.seen).show(["1"])
+            call, again = lines[:shown], lines[shown:]
+            assert any("[1] $ ls" in line for line in call)
+            # As much of the line the reason is on as a trace lays out,
+            # and how much more there is
+            said = MOST_DETAIL - len("why: ")
+            assert sum(map(len, re.findall("x{9,}", "\n".join(call)))) == said
+            # Whatever row the terminal has each word of that on
+            words = " ".join(" ".join(call).split())
+            assert f"... {len(reason) - said:,} characters more" in words
+            assert len(call) < (100 if compact else 5)
+            # Whole where the user asks for it
+            assert sum(line.count("x") for line in again) == len(reason)
 
     def test_a_reply_left_open_holds_back_what_the_session_did_for_a_while(self):
         # Its end never told, a reply that kept the launcher's own lines
