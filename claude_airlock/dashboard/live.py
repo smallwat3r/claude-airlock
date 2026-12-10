@@ -20,9 +20,10 @@ What a page is told:
   note      what the following says of itself (NOT ALL FOLLOWED, LATE),
             and of a conversation whose lines are DATED AHEAD
 
-Each page has a queue of its own, bounded: one that does not read what it
-is sent is let go of, and opens its stream anew, asking again for what it
-shows (see Subscription)."""
+Each page has a queue of its own, bounded by how many messages it holds
+and by their bytes: one that does not read what it is sent is let go of,
+and opens its stream anew, asking again for what it shows (see
+Subscription)."""
 
 from __future__ import annotations
 
@@ -42,8 +43,11 @@ from ..report.transcripts.entries import DATED_AHEAD_WITHIN, short_id
 from .catalogue import Catalogue, Project, Run, Snapshot
 from .traces import health_point, shown_of
 
-# The most messages a page's queue holds before the page is let go of
+# The most messages a page's queue holds before the page is let go of,
+# and the most bytes of them: an event of 14 lines of a session's making
+# is up to 180 kB as JSON, 2,000 of them 350 MB, and 16 pages can be open
 MOST_QUEUED = 2000
+MOST_QUEUED_BYTES = 4 << 20
 # The most pages a stream is open to at once
 MOST_SUBSCRIBERS = 16
 # Seconds the feed goes on with no page open, for one that is opened
@@ -71,6 +75,11 @@ class Message:
     kind: str
     data: str
 
+    @property
+    def bytes(self) -> int:
+        """How much it takes in a queue: its JSON, which is ASCII."""
+        return len(self.data)
+
     def framed(self) -> bytes:
         """As an event of a stream of server-sent events: the JSON never
         holds a line break, which would end it."""
@@ -83,15 +92,23 @@ class Subscription:
 
     def __init__(self) -> None:
         self._queue: collections.deque[Message] = collections.deque()
+        self._bytes = 0
         self._ready = threading.Condition()
         self.closed = False
 
     def put(self, message: Message) -> bool:
-        """Queue a message, false once the queue is full or closed."""
+        """Queue a message, false once the queue is closed or full, by
+        MOST_QUEUED or by MOST_QUEUED_BYTES: an empty one takes a message
+        of any size."""
         with self._ready:
-            if self.closed or len(self._queue) >= MOST_QUEUED:
+            held = self._bytes + message.bytes
+            full = len(self._queue) >= MOST_QUEUED or (
+                bool(self._queue) and held > MOST_QUEUED_BYTES
+            )
+            if self.closed or full:
                 return False
             self._queue.append(message)
+            self._bytes = held
             self._ready.notify()
             return True
 
@@ -105,6 +122,7 @@ class Subscription:
                 return None
             taken = list(self._queue)
             self._queue.clear()
+            self._bytes = 0
             return taken
 
     def close(self) -> None:
