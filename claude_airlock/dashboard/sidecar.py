@@ -61,7 +61,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,11 +84,14 @@ from ..docker import (
     mount_arg,
 )
 from ..errors import Fatal
-from ..files import lock_file, private_dir, try_lock_file
+from ..events import flat
+from ..files import lock_file, open_plain, private_dir, try_lock_file
 from ..notice import UserLeft, said, warn
 from ..projects import projects_dir
 from ..sandbox.ending import END_SIGNALS
 from ..sandbox.image import id_of
+from ..sandbox.mounts.remembered import Remembered
+from ..sandbox.mounts.withheld import Written, withheld
 from ..sandbox.net.asked_hosts import asked_hosts_root
 from ..sandbox.net.egress_proxy import (
     EGRESS_ACCESS_LOG,
@@ -207,6 +210,16 @@ def _place(host: Host, name: str) -> str:
     return os.path.join(private_dir(host.state.dashboard_dir), name)
 
 
+def _plain_bytes(path: Path) -> bytes | None:
+    """What a file of the checkout holds, none for what is no plain file
+    there: a link, wherever it leads, a pipe, a directory, nothing."""
+    opened = open_plain(path)
+    if opened is None:
+        return None
+    with opened:
+        return opened.read()
+
+
 @dataclass(frozen=True)
 class DashboardImage:
     """The image as it is built from the checkout now: each file of its
@@ -218,17 +231,27 @@ class DashboardImage:
     def of_checkout(cls) -> DashboardImage:
         """The files of the context: the Dockerfile and the lock, and the
         package, but for what Python compiled and hidden files. Not
-        through a link: one in the checkout, which a session can write,
-        could lead to a file of the user's for it to be built into the
-        image."""
-        files = {name: (IMAGE_DIR / name).read_bytes() for name in IMAGE_FILES}
+        through a link, the Dockerfile and the lock neither: one in the
+        checkout, which a session can write, could lead to a file of the
+        user's for it to be built into the image. Each is opened as the
+        plain file it has to be (see open_plain), not looked at and then
+        read. Fatal without the Dockerfile or the lock."""
+        files = {}
+        for name in IMAGE_FILES:
+            content = _plain_bytes(IMAGE_DIR / name)
+            if content is None:
+                raise Fatal(
+                    f"the dashboard's image is built from {IMAGE_DIR / name}, which"
+                    " is not there as a plain file"
+                )
+            files[name] = content
         for path in sorted(PACKAGE.rglob("*")):
             parts = path.relative_to(PACKAGE).parts
             if any(part == "__pycache__" or part.startswith(".") for part in parts):
                 continue
-            if path.is_symlink() or not path.is_file():
-                continue
-            files[Path(PACKAGE.name, *parts).as_posix()] = path.read_bytes()
+            content = None if path.is_dir() else _plain_bytes(path)
+            if content is not None:
+                files[Path(PACKAGE.name, *parts).as_posix()] = content
         return cls(files)
 
     @property
@@ -285,14 +308,48 @@ def _covered(host: Host) -> list[str]:
     return [path if path == asked else private_dir(path) for path in covered]
 
 
-def _read(host: Host) -> list[str]:
-    """What the dashboard reads, each that is there: the state directory,
-    Claude Code's transcripts and the launcher's config, where the hidden
-    names a trace flags are set (see traced_secrets of session_trace.py).
-    One that is not there yet is mounted once a dashboard is started
-    after it is: it is in what the dashboard is started from."""
-    places = (host.state.top, str(projects_dir(host)), host.user_conf)
-    return [place for place in places if os.path.isdir(place)]
+@dataclass(frozen=True)
+class Read:
+    """What the dashboard reads of the host: the state directory, Claude
+    Code's transcripts and the launcher's config, where the hidden names
+    a trace flags are set (see traced_secrets of session_trace.py), each
+    that is there. One that is not there yet is mounted once a dashboard
+    is started after it is: it is in what the dashboard is started from.
+
+    Each is asked of the one rule for what is mounted of the host (see
+    withheld of sandbox/mounts/withheld.py), as a session's mounts are,
+    with every directory a session was given to write: ~/.claude/projects
+    kept as a link into one, on a synced disk, leads wherever a session
+    left it leading, to ~/.ssh for one, which the dashboard would then be
+    given, in a container that has a way out. One kept back is left out,
+    and said, see kept_back."""
+
+    places: tuple[str, ...]
+    kept_back: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, host: Host) -> Read:
+        """Fatal when the state directory itself is kept back: there is
+        nothing for a dashboard to show without it."""
+        # There from here on, whoever asks first
+        host.state.made()
+        written = Written.of(before=Remembered.load(host).written)
+        # Those three are never a session's to have, and are what this
+        # container is for
+        ours = (host.state.top, host.claude_dir, host.user_conf)
+        places, kept_back = [], []
+        for place in (host.state.top, str(projects_dir(host)), host.user_conf):
+            if not os.path.isdir(place):
+                continue
+            refusal = withheld(place, host, written, but=ours)
+            if refusal is None:
+                places.append(place)
+                continue
+            said = f"the dashboard is not given {flat(place)}: {refusal.said}"
+            if place == host.state.top:
+                raise Fatal(said)
+            kept_back.append(said)
+        return cls(tuple(places), tuple(kept_back))
 
 
 def _proxy_log(logged: bool) -> tuple[str, ...]:
@@ -307,15 +364,17 @@ def _proxy_log(logged: bool) -> tuple[str, ...]:
     return (f"--mount={volume},readonly,volume-nocopy", f"--group-add={SQUID_GROUP}")
 
 
-def _options(host: Host, proxied: bool, logged: bool) -> tuple[str, ...]:
+def _options(
+    host: Host, proxied: bool, logged: bool, read: Sequence[str]
+) -> tuple[str, ...]:
     """What the dashboard is started with but for its port: who it runs
-    as, what it reads and what covers what it is not given, the egress
-    proxy's log when it is there, where the places of the host are said
-    to be, and its proxy, when it has one."""
+    as, what it reads (see Read) and what covers what it is not given,
+    the egress proxy's log when it is there, where the places of the
+    host are said to be, and its proxy, when it has one."""
     empty = private_dir(_place(host, EMPTY))
     return (
         f"--user={os.getuid()}:{os.getgid()}",
-        *(mount_arg(place, place, "ro,z") for place in _read(host)),
+        *(mount_arg(place, place, "ro,z") for place in read),
         *(mount_arg(empty, place, "ro,z") for place in _covered(host)),
         *_proxy_log(logged),
         SCRATCH.arg(),
@@ -429,6 +488,8 @@ class Started:
     options: tuple[str, ...]
     command: tuple[str, ...] = ()
     key: str = ""
+    # What it is not given of what it reads, and why, see Read
+    kept_back: tuple[str, ...] = ()
 
     @classmethod
     def now(cls, host: Host, image: DashboardImage) -> Started:
@@ -437,8 +498,10 @@ class Started:
         proxied = is_socket(DOCKER_SOCK)
         logged = docker_ok("volume", "inspect", EGRESS_LOG_VOLUME)
         command = (f"--proxy-log={EGRESS_ACCESS_LOG}",) if logged else ()
-        options = _options(host, proxied, logged)
-        return cls(image, proxied, options, command, token_mark(_token(host)))
+        read = Read.of(host)
+        options = _options(host, proxied, logged, read.places)
+        key = token_mark(_token(host))
+        return cls(image, proxied, options, command, key, read.kept_back)
 
     @property
     def config(self) -> str:
@@ -519,15 +582,22 @@ def _held(host: Host) -> bool:
     return False
 
 
-def _brought_up(host: Host, image: DashboardImage) -> int | None:
+def _brought_up(
+    host: Host, image: DashboardImage, say: Callable[[str], None] | None = None
+) -> int | None:
     """Start the dashboard from the image, unless it runs as it would be
     started now, or it is no longer wanted: what started the build may
-    be over. Returns the port of the host it is published at, none when
-    it is not wanted."""
+    be over. What it is not given of what it reads is said, to whoever
+    listens (say): the user of --dashboard, the log behind a session.
+    Returns the port of the host it is published at, none when it is not
+    wanted."""
     with host.state.locked(Lock.DASHBOARD):
         if not _in_use(host):
             return None
         started = Started.now(host, image)
+        if say is not None:
+            for kept_back in started.kept_back:
+                say(kept_back)
         port = started.current()
         if port is not None:
             return port
@@ -605,7 +675,7 @@ def _bring_up(host: Host) -> None:
             try:
                 image = DashboardImage.of_checkout()
                 if _have_image(host, image, log, foreground=False):
-                    _brought_up(host, image)
+                    _brought_up(host, image, lambda said: print(said, file=log))
             except Exception as problem:  # noqa: BLE001, kept for --dashboard
                 log.write(f"the dashboard was not started: {problem}\n")
     except OSError:
@@ -840,7 +910,7 @@ def _shown(host: Host, ending: _Ending, *, holding: bool, anew: bool = False) ->
             raise Fatal("the dashboard's image was not built, docker says why above")
         if anew:
             _new_key(host)
-        port = _brought_up(host, image)
+        port = _brought_up(host, image, warn)
         if port is None:
             raise Fatal("the dashboard was not started")
         if not _answering(port):

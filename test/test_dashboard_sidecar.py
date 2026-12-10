@@ -31,6 +31,7 @@ from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft
 from claude_airlock.sandbox.ending import END_SIGNALS
+from claude_airlock.sandbox.mounts.remembered import Remembered, WrittenDir
 from claude_airlock.sandbox.net import socket_proxy
 from claude_airlock.sandbox.net.egress_proxy import (
     EGRESS_ACCESS_LOG,
@@ -197,6 +198,37 @@ class ImageTest(DashboardTest):
         kept = f"{package.name}/kept.py"
         assert sorted(files) == ["Dockerfile", kept, "requirements.txt"]
 
+    @pytest.mark.parametrize("linked", sidecar.IMAGE_FILES)
+    def test_the_dockerfile_and_the_lock_are_read_through_no_link(
+        self, linked: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A session that writes the checkout leaves a link to a file of
+        # the user's, for it to be built into the image
+        directory = self.work / "docker" / "dashboard"
+        directory.mkdir(parents=True)
+        key = self.home / "key"
+        key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+        for name in sidecar.IMAGE_FILES:
+            if name == linked:
+                (directory / name).symlink_to(key)
+            else:
+                (directory / name).write_text("FROM scratch\n")
+        monkeypatch.setattr(sidecar, "IMAGE_DIR", directory)
+        with pytest.raises(Fatal, match=f"{linked}, which is not there as a plain"):
+            sidecar.DashboardImage.of_checkout()
+
+    def test_no_pipe_left_in_the_package_holds_the_build_up(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        package = self.work / "checkout" / "claude_airlock"
+        package.mkdir(parents=True)
+        (package / "kept.py").write_text("ANSWER = 42\n")
+        os.mkfifo(package / "pipe.py")
+        monkeypatch.setattr(sidecar, "PACKAGE", package)
+        files = sidecar.DashboardImage.of_checkout().files
+        assert f"{package.name}/kept.py" in files
+        assert f"{package.name}/pipe.py" not in files
+
     def test_the_tag_is_of_every_file_and_where_it_is(self):
         tags = {
             sidecar.DashboardImage(files).tag
@@ -321,6 +353,59 @@ class StartTest(DashboardTest):
         assert f"--env=HOME={self.home}" in run
         assert f"--env=XDG_STATE_HOME={self.home / '.local' / 'state'}" in run
 
+    def synced_transcripts(self) -> Path:
+        """~/.claude/projects kept as a link into a directory a session
+        was given, on a synced disk: where the link leads."""
+        synced = self.home / "sync"
+        kept = synced / "claude-projects"
+        kept.mkdir(parents=True)
+        (self.home / ".claude" / "projects").symlink_to(kept)
+        Remembered(written=(WrittenDir.given(str(synced)),)).save(self.host)
+        return kept
+
+    def volumes(self) -> list[str]:
+        run = self.runs_of(DASHBOARD)[-1]
+        return [arg for arg in run if arg.startswith("--volume=")]
+
+    def test_transcripts_kept_as_a_link_into_a_synced_directory_are_read(self):
+        self.synced_transcripts()
+        said: list[str] = []
+        self.wanted()
+        sidecar._brought_up(self.host, IMAGE, said.append)
+        projects = self.home / ".claude" / "projects"
+        assert f"--volume={projects}:{projects}:ro,z" in self.volumes()
+        assert said == []
+
+    def test_a_place_a_session_led_elsewhere_is_left_out_and_said(self):
+        # The session given the synced directory moved the transcripts
+        # aside and left a link to the user's keys in their place: its
+        # own launch refuses that, and so does the dashboard's
+        kept = self.synced_transcripts()
+        keys = self.home / ".ssh"
+        keys.mkdir()
+        (keys / "id_ed25519").write_text("a key\n")
+        kept.rename(kept.with_name("moved"))
+        kept.symlink_to(keys)
+        said: list[str] = []
+        self.wanted()
+        assert sidecar._brought_up(self.host, IMAGE, said.append) is not None
+        projects = self.home / ".claude" / "projects"
+        assert not [arg for arg in self.volumes() if ".claude" in arg or ".ssh" in arg]
+        assert f"--volume={self.state}:{self.state}:ro,z" in self.volumes()
+        (line,) = said
+        assert line.startswith(f"the dashboard is not given {projects}: it is, or")
+        assert f"a link out of {self.home / 'sync'}" in line
+
+    def test_a_state_directory_that_is_kept_back_starts_no_dashboard(self):
+        keys = self.home / ".ssh"
+        keys.mkdir()
+        self.state.parent.mkdir(parents=True)
+        self.state.symlink_to(keys)
+        self.wanted()
+        with pytest.raises(Fatal, match=f"the dashboard is not given {self.state}: "):
+            sidecar._brought_up(self.host, IMAGE)
+        assert self.runs_of(DASHBOARD) == []
+
     def test_reads_the_proxys_log_read_only_once_its_volume_is_there(
         self, monkeypatch: pytest.MonkeyPatch
     ):
@@ -436,6 +521,9 @@ class StartTest(DashboardTest):
     def test_not_started_again_when_it_runs_as_it_would_be(
         self, monkeypatch: pytest.MonkeyPatch
     ):
+        # Also by the launcher that is first to ask, with no state
+        # directory yet: what it reads does not depend on who made it
+        assert not self.state.exists()
         self.runs_as_started(monkeypatch, 29483)
         self.wanted()
         assert sidecar._brought_up(self.host, IMAGE) == 29483
@@ -717,6 +805,17 @@ class HeldTest(DashboardTest):
         assert logged.index(FETCHED) < logged.index(TAKEN)
         assert logged.index(TAKEN) < logged.index("the dashboard was not started:")
 
+    def test_what_a_start_is_not_given_is_said_in_the_log_alone(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        projects = self.home / ".claude" / "projects"
+        projects.symlink_to(self.home / ".ssh")
+        (self.home / ".ssh").mkdir()
+        logged = self.bring_up(monkeypatch)
+        assert capfd.readouterr() == ("", "")
+        assert f"the dashboard is not given {projects}: " in logged
+        assert len(self.runs_of(DASHBOARD)) == 1
+
     def test_a_docker_that_does_not_answer_a_start_is_said_in_the_log_alone(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
     ):
@@ -794,6 +893,18 @@ class CommandTest(DashboardTest):
         removals = [n for n, call in enumerate(calls) if is_removal(call)]
         assert [calls[n] for n in removals[-4:]] == REMOVED
         assert removals[-4] > calls.index(self.run_of(DASHBOARD))
+
+    def test_what_it_is_not_given_is_said_to_whoever_asked_for_it(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        projects = self.home / ".claude" / "projects"
+        projects.symlink_to(self.home / ".ssh")
+        (self.home / ".ssh").mkdir()
+        assert sidecar.dashboard(self.host, []) == 0
+        said = capfd.readouterr().err
+        assert f"claude-airlock: the dashboard is not given {projects}: " in said
+        assert not [arg for arg in self.run_of(DASHBOARD) if ".ssh" in arg]
 
     def test_a_build_that_fails_is_fatal_and_lets_go(
         self, monkeypatch: pytest.MonkeyPatch
