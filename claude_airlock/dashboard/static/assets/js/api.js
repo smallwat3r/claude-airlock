@@ -9,6 +9,13 @@ const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
 // too many pages are open
 const REOPEN_MS = 5000;
+// The status of an answer that says what was asked for is still being
+// read, how many times it is asked for again, a minute or so of a trace
+// that takes long, and the seconds waited before each: what the answer
+// names, within bounds a wrong one cannot hold a page by or spin it
+const READING_STATUS = 503;
+const READING_TRIES = 12;
+const RETRY_SECONDS = { usual: 2, least: 1, most: 30 };
 
 // What a request is refused with when the browser has not the key
 export class Locked extends Error {
@@ -87,13 +94,59 @@ export function query(params) {
   return text ? `?${text}` : "";
 }
 
+// What a route of a conversation is refused with while its trace is still
+// being read (see being_read of web/responses.py): not a failure, the
+// answer comes to who asks again after the wait it names
+class Reading extends ApiError {
+  /**
+   * @param {string} message
+   * @param {number} wait In milliseconds
+   */
+  constructor(message, wait) {
+    super(READING_STATUS, message);
+    this.name = "Reading";
+    this.wait = wait;
+  }
+}
+
 /**
- * The answer of the API to a path, as JSON
+ * How long an answer says to wait before asking again, in milliseconds:
+ * its Retry-After in seconds, within bounds, RETRY_SECONDS.usual where
+ * it names none that can be read
+ * @param {Response} response
+ */
+function retryAfter(response) {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  const within = Number.isFinite(seconds) && seconds > 0 ? seconds : RETRY_SECONDS.usual;
+  return Math.min(RETRY_SECONDS.most, Math.max(RETRY_SECONDS.least, within)) * 1000;
+}
+
+/**
+ * Wait so long, or until the request is aborted, as it is told then
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ */
+const waited = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", aborted);
+      resolve(undefined);
+    }, ms);
+    if (signal?.aborted) aborted();
+    else signal?.addEventListener("abort", aborted, { once: true });
+  });
+
+/**
+ * What the API answers to a path once, as JSON
  * @param {string} path
  * @param {AbortSignal} [signal]
  * @returns {Promise<unknown>}
  */
-async function get(path, signal) {
+async function asked(path, signal) {
   let response;
   try {
     response = await fetch(API + path, {
@@ -120,11 +173,40 @@ async function get(path, signal) {
       body && typeof body === "object" && "error" in body && typeof body.error === "string"
         ? body.error
         : null;
-    throw new ApiError(response.status, said || `The dashboard answered ${response.status}`);
+    const message = said || `The dashboard answered ${response.status}`;
+    const reading =
+      response.status === READING_STATUS &&
+      body !== null &&
+      typeof body === "object" &&
+      "reading" in body &&
+      body.reading === true;
+    throw reading
+      ? new Reading(message, retryAfter(response))
+      : new ApiError(response.status, message);
   }
   if (body === null)
     throw new ApiError(response.status, "The dashboard's answer could not be read");
   return body;
+}
+
+/**
+ * The answer of the API to a path, as JSON. What is still being read is
+ * asked for again by itself, after the wait its answer names, READING_TRIES
+ * times: the page that asked shows it as being read all the while, then
+ * what the dashboard said, to be tried again.
+ * @param {string} path
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<unknown>}
+ */
+async function get(path, signal) {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return await asked(path, signal);
+    } catch (problem) {
+      if (!(problem instanceof Reading) || tries >= READING_TRIES) throw problem;
+      await waited(problem.wait, signal);
+    }
+  }
 }
 
 /** @param {string} slug */

@@ -16,6 +16,14 @@ export type Empty = Record<string, never>;
 /** What every failure is answered with, whatever its status. */
 export interface ErrorAnswer {
   error: string;
+  /**
+   * Of a route of a conversation, with a 503 and a Retry-After in
+   * seconds: its trace is still being read, and is there, or nearer, to
+   * who asks again then.
+   */
+  reading?: true;
+  /** Of .../events/{i}, with a 409: when the trace there is now was made. */
+  made?: number;
 }
 
 /** What the dashboard is: GET /meta. */
