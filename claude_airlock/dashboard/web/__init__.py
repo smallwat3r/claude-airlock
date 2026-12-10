@@ -21,6 +21,8 @@ in.
                     it is given as it starts and lets go of as it stops
   guard.py          what every request passes first, and the headers of
                     every answer
+  connections.py    a connection as uvicorn holds it, closed when it makes
+                    no request whole in time
   dependencies.py   what the routes are given: the dashboard, the token
                     checked, the parts of a path
   params.py         what each list takes of a query, checked and made
@@ -36,6 +38,7 @@ for what it is told on a thread of its own, see routes/stream.py."""
 
 from __future__ import annotations
 
+from .connections import Connection
 from .factory import MOST_CONNECTIONS, create_app
 
-__all__ = ["MOST_CONNECTIONS", "create_app"]
+__all__ = ["MOST_CONNECTIONS", "Connection", "create_app"]

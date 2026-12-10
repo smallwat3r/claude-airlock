@@ -27,7 +27,7 @@ from ..settings import detect_host
 from .access import Access, read_token
 from .api import wired
 from .sidecar import PORT, TOKEN_FILE
-from .web import MOST_CONNECTIONS, create_app
+from .web import MOST_CONNECTIONS, Connection, create_app
 
 # Where it listens in its container, where docker publishes it from
 EVERYWHERE = "0.0.0.0"  # noqa: S104, in its own network namespace
@@ -57,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         app,
         host=args.listen,
         port=args.listen_port,
-        http="h11",
+        # uvicorn's own, closed when it asks nothing whole in time
+        http=Connection,
         loop="asyncio",
         ws="none",
         lifespan="on",

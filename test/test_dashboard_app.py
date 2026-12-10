@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import threading
 import time
@@ -21,6 +22,7 @@ from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import SECURITY_HEADERS, Access
 from claude_airlock.dashboard.api import wired
 from claude_airlock.dashboard.live import MOST_SUBSCRIBERS
+from claude_airlock.dashboard.web import connections
 from claude_airlock.dashboard.web.routes import pages, stream
 
 GIVEN = "B" * 43
@@ -52,7 +54,7 @@ class AppTest(LauncherTest):
         made = web.create_app(self.wired, Access(GIVEN, self.port))
         config = uvicorn.Config(
             made,
-            http="h11",
+            http=web.Connection,
             loop="asyncio",
             ws="none",
             lifespan="on",
@@ -102,6 +104,20 @@ class AppTest(LauncherTest):
 
     def with_token(self, path: str, **asked) -> Answer:
         return self.ask(path, headers={"Authorization": f"Bearer {GIVEN}"}, **asked)
+
+    def open_stream(
+        self,
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection.request(
+            "GET",
+            "/api/v1/stream",
+            headers={
+                "Host": f"127.0.0.1:{self.port}",
+                "Authorization": f"Bearer {GIVEN}",
+            },
+        )
+        return connection, connection.getresponse()
 
     def assert_secured(self, answer: Answer, cache: str) -> None:
         for name, value in SECURITY_HEADERS.items():
@@ -365,20 +381,6 @@ class ApiTest(AppTest):
 
 
 class StreamTest(AppTest):
-    def open_stream(
-        self,
-    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        connection.request(
-            "GET",
-            "/api/v1/stream",
-            headers={
-                "Host": f"127.0.0.1:{self.port}",
-                "Authorization": f"Bearer {GIVEN}",
-            },
-        )
-        return connection, connection.getresponse()
-
     def wait_for(self, count: int) -> None:
         deadline = time.monotonic() + 30
         while self.wired.hub.count != count:
@@ -420,5 +422,103 @@ class StreamTest(AppTest):
         connection, response = self.open_stream()
         try:
             assert response.status == 200
+        finally:
+            connection.close()
+
+
+class ConnectionTest(AppTest):
+    """Connections that make no request whole, on sockets of their own:
+    the server holds only so many, and whoever reaches its port makes
+    them, with no token."""
+
+    # The seconds the server's end of a connection is waited for
+    WAITED = 20.0
+
+    @pytest.fixture(autouse=True)
+    def hurried(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Not the seconds a connection is given: the checks would wait
+        # them out, each of them
+        monkeypatch.setattr(connections, "REQUEST_SECONDS", 0.3)
+
+    def request(self, path: str = "/") -> bytes:
+        return f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode()
+
+    def connected(self, sent: bytes = b"") -> socket.socket:
+        made = socket.create_connection(("127.0.0.1", self.port), timeout=self.WAITED)
+        self.cleanup.callback(made.close)
+        made.sendall(sent)
+        return made
+
+    @staticmethod
+    def ended(connection: socket.socket) -> bytes:
+        """What the server sent on a connection until it closed it: a
+        failure when it does not within WAITED."""
+        said = b""
+        while chunk := connection.recv(65536):
+            said += chunk
+        return said
+
+    def test_one_that_asks_nothing_is_closed(self):
+        assert self.ended(self.connected()) == b""
+
+    @pytest.mark.parametrize(
+        "half",
+        [
+            b"G",
+            b"GET / HTTP/1.1\r\n",
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ",
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r",
+        ],
+    )
+    def test_one_that_sends_half_a_request_is_closed(self, half: bytes):
+        assert self.ended(self.connected(half)) == b""
+
+    def test_one_that_goes_on_sending_is_closed_all_the_same(self):
+        # A byte now and then would keep a timer that counts from the
+        # last one from ever closing it
+        slow = self.connected(b"GET / HTTP/1.1\r\nX-Slow: ")
+        slow.settimeout(0.05)
+        deadline = time.monotonic() + self.WAITED
+        closed = False
+        while not closed:
+            assert time.monotonic() < deadline
+            try:
+                slow.sendall(b"a")
+                closed = slow.recv(1) == b""
+            except TimeoutError:
+                continue
+            except OSError:
+                closed = True
+
+    def test_as_many_as_the_server_holds_shut_nobody_out_for_long(self):
+        idle = [self.connected() for _ in range(web.MOST_CONNECTIONS)]
+        for each in idle:
+            assert self.ended(each) == b""
+        assert self.ask("/").status == 200
+
+    def test_an_answer_starts_the_time_of_the_next_request(self):
+        # Two requests at once are both answered, half a third is not
+        # waited for
+        said = self.ended(self.connected(self.request() * 2 + b"GET / HT"))
+        assert said.count(b"HTTP/1.1 200 OK\r\n") == 2
+
+    def test_a_request_whose_body_does_not_come_is_answered_and_closed(self):
+        asked = self.request().replace(
+            b"\r\n\r\n", b"\r\nContent-Length: 9\r\n\r\nhalf"
+        )
+        said = self.ended(self.connected(asked))
+        assert said.count(b"HTTP/1.1 200 OK\r\n") == 1
+
+    def test_a_stream_that_is_answered_is_never_cut(self):
+        connection, response = self.open_stream()
+        try:
+            assert response.status == 200
+            assert response.readline() == f"retry: {stream.RETRY_MS}\n".encode()
+            # Its time is over once that of a connection made after it is
+            for _ in range(2):
+                assert self.ended(self.connected()) == b""
+            listening, _, _ = select.select([connection.sock], [], [], 0)
+            assert not listening or connection.sock.recv(1, socket.MSG_PEEK) != b""
+            assert self.wired.hub.count == 1
         finally:
             connection.close()
