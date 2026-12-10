@@ -8,7 +8,7 @@ import "./guard.js";
 import { Component, h, render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
-import { Stream } from "./api.js";
+import { openWhileShown, Stream } from "./api.js";
 import { startClock } from "./clock.js";
 import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
@@ -594,7 +594,15 @@ function start() {
   followHash();
   startClock();
   render(h(App, null), root);
-  stream.open();
+  // What the sessions did while the page was out of sight is not in its
+  // log: a note says from when to when, as the notes say what else it
+  // leaves out
+  openWhileShown(stream, (since) =>
+    store.addNote({
+      project: null,
+      text: `the log has nothing from ${fmt.time(since)} to ${fmt.time(Date.now() / 1000)}, while this page was out of sight`,
+    }),
+  );
 }
 
 start();

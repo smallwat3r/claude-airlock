@@ -326,15 +326,16 @@ export class Stream {
       // Closed, the browser no longer tries again by itself: locked, or
       // too many pages open. Ask which, and open it again unless locked
       handlers.onConnection("closed");
+      let locked = false;
       try {
         await api.meta();
       } catch (problem) {
-        if (problem instanceof Locked) {
-          handlers.onConnection("locked");
-          return;
-        }
+        locked = problem instanceof Locked;
       }
-      this.#timer = setTimeout(() => this.open(), REOPEN_MS);
+      // Let go of meanwhile, or opened anew: no longer this one's to say
+      if (this.#source !== source) return;
+      if (locked) handlers.onConnection("locked");
+      else this.#timer = setTimeout(() => this.open(), REOPEN_MS);
     });
   }
 
@@ -343,4 +344,36 @@ export class Stream {
     this.#source?.close();
     this.#source = null;
   }
+}
+
+/**
+ * Keep a stream open while its page is shown, and no longer. A browser
+ * gives a host six connections and a stream holds one for as long as it
+ * is open: six tabs left open, each with its stream, left none for a
+ * request of any of them. A page out of sight lets go of its stream, and
+ * opens it again as it is shown, when the server says the runs again at
+ * once. missed(since): told as it opens again, with when it was let go
+ * of, for the page to say what it did not follow.
+ * @param {Pick<Stream, "open" | "close">} stream
+ * @param {(since: number) => void} missed
+ * @param {Pick<Document, "hidden" | "addEventListener">} [page]
+ */
+export function openWhileShown(stream, missed, page = document) {
+  // When the stream was let go of, null while it is open or was never
+  let since = /** @type {number | null} */ (null);
+  let open = false;
+  const follow = () => {
+    if (page.hidden === !open) return;
+    open = !page.hidden;
+    if (open) {
+      stream.open();
+      if (since !== null) missed(since);
+      since = null;
+    } else {
+      stream.close();
+      since = Date.now() / 1000;
+    }
+  };
+  page.addEventListener("visibilitychange", follow);
+  follow();
 }
