@@ -149,6 +149,13 @@ BUILD_FILES = frozenset(
 # builds by, which the editor's checker of Scala runs as the project is
 # opened
 BUILD_ENDINGS = (".gemspec", ".code-workspace", ".run.xml", ".sbt")
+# What Python runs as it starts, as it does sitecustomize.py: the lines
+# of a .pth file that start with import, of a directory it keeps packages
+# in, a virtualenv's for one. In such a directory alone, by its name: a
+# file that ends so elsewhere is as a rule the weights of a model,
+# hundreds of megabytes that Python never runs
+SITE_DIRS = frozenset(("site-packages", "dist-packages"))
+SITE_ENDINGS = (".pth",)
 # The directories all of which is such a file, by their name: the hooks of
 # husky, the tasks and settings an editor runs, a dev container, the
 # wrapper and options of Maven (what mvnw fetches and runs), CircleCI,
@@ -169,6 +176,8 @@ NESTED_TREES = (
     *(".github/workflows", ".github/actions", ".github/instructions"),
     *(".yarn/releases", ".yarn/plugins", ".yarn/sdks", "gradle/wrapper"),
     *(".idea/runConfigurations",),
+    # The configs mise loads of a directory, every one in it
+    *(".config/mise/conf.d",),
 )
 # The same of files: what cargo is set by, and the editor's checker of Rust
 # runs cargo with (a rustc wrapper, a runner) as the project is opened,
@@ -461,12 +470,16 @@ def _build_files_in(
     the trees that are all such files, and those of NESTED_TREES and
     NESTED_FILES. Through a link into a directory within, see
     tree_files. Of dotenv and direnv no directory: a virtualenv is often
-    named .env, and none is hidden as their files are."""
+    named .env, and none is hidden as their files are. With what Python
+    runs as it starts of a directory it keeps packages in, see
+    SITE_DIRS."""
     environment = filter(is_environment_file, names.difference(subdirs))
+    site = _named([os.path.basename(directory)], SITE_DIRS)
     found = sorted(
         {
             *_named(names, BUILD_FILES),
             *_ending(names, BUILD_ENDINGS),
+            *(_ending(names, SITE_ENDINGS) if site else ()),
             *environment,
         }
     )

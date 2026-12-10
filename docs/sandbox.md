@@ -479,7 +479,12 @@ rather than locked: the launcher warns when a session changed one.
   `core.hooksPath` names, where that is in the project or an extra
   directory: git on the host runs them on a commit in every repository.
   Where several configs set one, git takes the last it reads, a
-  repository's own over yours, and all of them are watched.
+  repository's own over yours, and all of them are watched. The same
+  for the hooks and the config of the directory its `init.templateDir`
+  names, which git copies into every repository it makes, and for a
+  script one of its commands names by its whole path (`core.pager`,
+  `core.editor`, an alias, a credential helper, a filter or a diff
+  driver).
 
 Listed apart, to read before you build, test or commit there:
 
@@ -488,6 +493,8 @@ Listed apart, to read before you build, test or commit there:
     `conftest.py`, `Cargo.toml` and `rust-toolchain.toml`,
     `composer.json`, `*.gemspec`, `gradle.properties`, and what `gradlew`
     and `mvnw` fetch and run (`gradle/wrapper`, `.mvn`)
+  - what Python runs as it starts: `sitecustomize.py`, and the `.pth`
+    files of a `site-packages`
   - what yarn runs for every command: the release `.yarnrc.yml` names
     (`.yarn/releases`), its plugins and `.pnp.cjs`
   - the configuration of a hook manager (`.pre-commit-config.yaml`,
@@ -495,7 +502,7 @@ Listed apart, to read before you build, test or commit there:
     commitlint run
   - the Nix files direnv can evaluate for an `.envrc` (`flake.nix`,
     `shell.nix`, `devenv.nix`), and those of mise (`mise.toml`,
-    `.mise/config.toml`)
+    `.mise/config.toml`, `.config/mise/conf.d`)
   - the files a tool takes unasked with one it is given, often kept out of
     git so that no diff shows them: `compose.override.yaml`,
     `lefthook-local.yml`, `mise.local.toml`

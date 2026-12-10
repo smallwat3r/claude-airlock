@@ -149,6 +149,23 @@ GIT_FILE_PREFIX = b"gitdir: "
 # The entry of a git config that has git take the hooks from another
 # directory than the hooks of the git directory, as git lists it
 HOOKS_PATH = b"core.hookspath"
+# The entry that names the directory git makes every repository from
+# (git init, git clone), its hooks and its config with it, as git lists it
+TEMPLATE_DIR = b"init.templatedir"
+# The entries of a git config whose value git runs as a command, as git
+# lists them, the name of a subsection as it is written: an alias, a
+# pager, an editor, the command ssh is run by, what watches the working
+# tree, a credential helper, a program that signs, and the commands of
+# filters, of merge and diff drivers and of the tools of both. No such
+# list is whole, it is those a config kept with dotfiles most often has.
+RUN_BY_GIT = re.compile(
+    rb"alias\..*|pager\..*|sequence\.editor|diff\.external|interactive\.difffilter"
+    rb"|core\.(pager|editor|sshcommand|askpass|fsmonitor|gitproxy)"
+    rb"|credential\.(.*\.)?helper|gpg\.(.*\.)?program"
+    rb"|filter\..*\.(clean|smudge|process)|merge\..*\.driver"
+    rb"|diff\..*\.(textconv|command)|(diff|merge)tool\..*\.(cmd|path)",
+    re.DOTALL,
+)
 # The files git runs as hooks, by their names, as githooks(5) has them. Of
 # a directory of hooks that is the top of a working tree or of a mounted
 # directory, these alone are watched, see _hooks_files.
@@ -816,6 +833,79 @@ def _user_hooks_files(
     return watched
 
 
+def _user_template_files(
+    configs: Sequence[str],
+    directories: Sequence[str],
+    fingerprint: dict[str, str],
+    look: Look,
+) -> list[str]:
+    """What is watched of the directory the user's own git configs have
+    git make every repository from (init.templateDir, see TEMPLATE_DIR),
+    where a session could write it: it leads into a directory it was
+    given, or to one, as one kept with dotfiles does. Its hooks, as of a
+    repository, see _hooks_files, and its config: git copies both into
+    every repository it makes on the host from then on, and runs
+    post-checkout at the end of a clone."""
+    values = (
+        os.path.expanduser(value)
+        for config in configs
+        for value in _config_values(config, TEMPLATE_DIR, look)
+    )
+    whole = [value for value in dict.fromkeys(values) if os.path.isabs(value)]
+    watched: list[str] = []
+    for template in _hooks_dirs(os.sep, whole, directories, look):
+        hooks = os.path.join(template, "hooks")
+        watched += _hooks_files(hooks, directories, directories, fingerprint, look)
+        config = os.path.join(template, "config")
+        if os.path.lexists(config):
+            watched.append(config)
+    return watched
+
+
+def _run_by_git(configs: Sequence[str], look: Look) -> Iterator[str]:
+    """What the user's own git configs, and what they include, give the
+    entries git runs as a command, see RUN_BY_GIT."""
+    for config in configs:
+        for _, listing in ConfigRead(config, look):
+            for entry in listing.split(b"\0") if listing else ():
+                key, _, value = entry.partition(b"\n")
+                if value and RUN_BY_GIT.fullmatch(key):
+                    yield os.fsdecode(value)
+
+
+def _user_programs(
+    configs: Sequence[str], directories: Sequence[str], look: Look
+) -> list[str]:
+    """The files the commands of the user's own git configs name (see
+    _run_by_git) that a session could write, each once: a pager, an
+    editor, a credential helper or an alias kept as a script with
+    dotfiles in a repository, which git on the host runs wherever it is
+    run, changed with the config as it was. Each word of a command taken
+    for a path, as _named_files takes those of a settings file, a leading
+    ~ as the home and without the ! an alias starts a command with: the
+    whole paths alone, and of those the files that lead into a directory
+    the session was given. Each path tried a step of the work of the
+    look, none once that is spent, which the look says."""
+    roots = [os.path.realpath(root) for root in directories]
+    home = os.path.expanduser("~")
+    found: dict[str, None] = {}
+    for command in _run_by_git(configs, look):
+        try:
+            words = shell_words(command)
+        except ValueError:
+            words = command.split()
+        for word in words:
+            path = os.path.normpath(expand_home(word.removeprefix("!"), home))
+            if not os.path.isabs(path):
+                continue
+            if not look.step():
+                return list(found)
+            real = os.path.realpath(path)
+            if os.path.isfile(path) and any(is_within(real, root) for root in roots):
+                found[path] = None
+    return list(found)
+
+
 def host_exec_fingerprint(
     directories: list[str],
     claude_dir: str = "",
@@ -840,7 +930,9 @@ def host_exec_fingerprint(
     which is too (see _report_shared_config). And the user's own git
     configs, see _home_git_configs, with the hooks their core.hooksPath
     names, see _user_hooks_files, and a relative one in each mounted
-    directory, see git_dir_files. Not seen: a CLAUDE.md below the top
+    directory, see git_dir_files, the directory their init.templateDir
+    names, see _user_template_files, and the programs their commands
+    name, see _user_programs. Not seen: a CLAUDE.md below the top
     of a project, and what a script goes on to run. The git directories
     and the trees of all of it together are looked at within one Look:
     the plugins and the memory directories, bounded on their own, apart.
@@ -851,6 +943,8 @@ def host_exec_fingerprint(
     _home_git_configs(git_configs, directories, fingerprint, look)
     user_hooks = user_hooks_paths(git_configs, look)
     watched = _user_hooks_files(user_hooks, directories, fingerprint, look)
+    watched += _user_template_files(git_configs, directories, fingerprint, look)
+    watched += _user_programs(git_configs, directories, look)
     for directory in directories:
         watched += repository_files(
             directory, fingerprint, directories, look, user_hooks
