@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { query } from "/assets/js/api.js";
-import { askOf, eventKeys, fromStart, withPage } from "/assets/js/components/events.js";
+import { askOf, dayStarts, eventKeys, fromStart, withPage } from "/assets/js/components/events.js";
 
 const event = (i) => ({
   i,
@@ -240,4 +240,19 @@ test("is:call and is:wrong ask for them, a minus for those that are not, neither
     assert.equal(askOf(`is:${word}`).ask.wrong, "1");
     assert.equal(askOf(`-is:${word}`).ask.wrong, "0");
   }
+});
+
+// An event at an hour of a day of December 2026, the tests' clock being UTC
+const at = (day, hour) => ({ ...event(day * 100 + hour), t: Date.UTC(2026, 11, day, hour) / 1000 });
+
+test("events of one day have no day said between them", () => {
+  assert.deepEqual([...dayStarts([at(9, 1), at(9, 12), at(9, 23)])], []);
+  assert.deepEqual([...dayStarts([])], []);
+  assert.deepEqual([...dayStarts([at(9, 1)])], []);
+});
+
+test("over several days each day is said before its first event, whichever way they are listed", () => {
+  const oldestFirst = [at(8, 22), at(8, 23), at(9, 0), at(9, 12), at(11, 3)];
+  assert.deepEqual([...dayStarts(oldestFirst)], [0, 2, 4]);
+  assert.deepEqual([...dayStarts(oldestFirst.toReversed())], [0, 1, 3]);
 });

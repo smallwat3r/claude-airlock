@@ -1345,6 +1345,13 @@ svg {
   contain-intrinsic-size: auto var(--size-event);
 }
 
+.evs__day {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
 .ev--wrong {
   box-shadow: inset var(--size-indicator) 0 var(--color-critical);
 }

@@ -213,3 +213,37 @@ test("words are listed as a sentence has them", () => {
   assert.equal(fmt.listed(["programs", "health"]), "programs and health");
   assert.equal(fmt.listed(["a", "b", "c"]), "a, b and c");
 });
+
+// Noon of a day, in seconds, the tests' clock being UTC (see page.mjs)
+const noon = (year, month, day) => Date.UTC(year, month - 1, day, 12) / 1000;
+const NOW = noon(2026, 12, 10);
+
+test("a day of this year is written without its year, one of another with it", () => {
+  assert.doesNotMatch(fmt.when(noon(2026, 3, 9), NOW), /2026/);
+  assert.match(fmt.when(noon(2025, 12, 9), NOW), /2025/);
+  assert.doesNotMatch(fmt.dayOf(noon(2026, 1, 1), NOW), /2026/);
+  assert.match(fmt.dayOf(noon(2025, 12, 31), NOW), /2025/);
+  // Each still says its day, and when its time
+  assert.match(fmt.when(noon(2025, 12, 9), NOW), /9.*12:00|12:00.*9/);
+});
+
+test("a session of a year ago is said with its year, one of this year without", () => {
+  assert.match(fmt.ago(noon(2025, 12, 9), NOW), /2025/);
+  assert.doesNotMatch(fmt.ago(noon(2026, 11, 9), NOW), /2026|ago/);
+  // Within a week it is still said by how long ago, across a new year too
+  assert.equal(fmt.ago(noon(2025, 12, 30), noon(2026, 1, 2)), "3d ago");
+});
+
+test("times of one day are written by their time of day, of several days with their day", () => {
+  const morning = Date.UTC(2026, 11, 9, 8, 30, 5) / 1000;
+  const evening = Date.UTC(2026, 11, 9, 23, 59, 59) / 1000;
+  const next = Date.UTC(2026, 11, 10, 0, 0, 5) / 1000;
+  assert.equal(fmt.timeAmong(morning, morning, evening), fmt.time(morning));
+  const withDay = fmt.timeAmong(morning, morning, next);
+  assert.notEqual(withDay, fmt.time(morning));
+  assert.match(withDay, /9/);
+  assert.match(withDay, /30:05/);
+  assert.ok(fmt.sameDay(morning, evening));
+  assert.ok(!fmt.sameDay(evening, next));
+  assert.equal(fmt.timeAmong(null, morning, next), fmt.NONE);
+});

@@ -348,6 +348,26 @@ export async function fromStart(read, want) {
 }
 
 /**
+ * The places in a list of events where a day starts, none while they are
+ * all of one day: a row gives the time of day alone, and over a
+ * conversation of several days each day is said before its first event
+ * @param {readonly TraceEvent[]} events
+ * @returns {ReadonlySet<number>}
+ */
+export function dayStarts(events) {
+  /** @type {Set<number>} */
+  const starts = new Set();
+  const first = events[0];
+  const last = events.at(-1);
+  if (!first || !last || fmt.sameDay(first.t, last.t)) return starts;
+  events.forEach((event, at) => {
+    const before = events[at - 1];
+    if (!before || !fmt.sameDay(before.t, event.t)) starts.add(at);
+  });
+  return starts;
+}
+
+/**
  * A key for each event of a list, the same as the list is read again
  * while the event is: when it happened, who did what and what ties it to
  * others, counted where several say the same. Not its place, which a
@@ -502,6 +522,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     listed: String(rereads),
   };
   const keys = useMemo(() => eventKeys(events), [events]);
+  const days = useMemo(() => dayStarts(events), [events]);
 
   return h(
     "section",
@@ -560,7 +581,12 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "aria-label": "Events",
         "aria-busy": state === "reading" ? "true" : undefined,
       },
-      events.map((event, at) => h(EventRow, { key: keys[at], event, words: shown.words, whole })),
+      events.map((event, at) => [
+        days.has(at)
+          ? h("li", { key: `day ${keys[at]}`, class: "evs__day" }, fmt.dayOf(event.t))
+          : null,
+        h(EventRow, { key: keys[at], event, words: shown.words, whole }),
+      ]),
       state === "read" && !total
         ? h(
             "li",

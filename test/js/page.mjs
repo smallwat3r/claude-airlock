@@ -39,3 +39,6 @@ registerHooks({
 
 // The router reads where the page is as it is loaded
 globalThis.location = /** @type {Location} */ ({ hash: "" });
+// The reader's clock, for a day to start when the tests say wherever
+// they run
+process.env.TZ = "UTC";

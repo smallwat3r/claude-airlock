@@ -121,7 +121,7 @@ function ChartTable({ title, data, format }) {
           h(
             "tr",
             { key: t },
-            h("td", { class: "num" }, fmt.time(t)),
+            h("td", { class: "num" }, fmt.timeAmong(t, times[0] ?? t, times.at(-1) ?? t)),
             valueAt.map((values) => h("td", { class: "num" }, format(values.get(t)))),
           ),
         ),
@@ -220,7 +220,7 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
             y: HEIGHT - 4,
             "text-anchor": place === 0 ? "start" : place === labels.length - 1 ? "end" : "middle",
           },
-          fmt.time(t),
+          fmt.timeAmong(t, first, last),
         ),
       ),
       fmt.isNumber(limit)
@@ -299,7 +299,7 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
       at === undefined
         ? null
         : [
-            h("div", { class: "tooltip__title" }, fmt.time(at)),
+            h("div", { class: "tooltip__title" }, fmt.timeAmong(at, first, last)),
             shown.map((one, which) =>
               h(
                 "div",

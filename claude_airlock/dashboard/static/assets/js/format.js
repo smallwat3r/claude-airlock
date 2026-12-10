@@ -25,6 +25,29 @@ const dayTime = new Intl.DateTimeFormat(undefined, {
   hour12: false,
 });
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+// The same with the year, for what is not of this one
+const dayTimeYear = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+const dayYear = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+// A time of day with its day, for times that are not all of one day
+const dayClock = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 const full = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "medium",
@@ -146,9 +169,53 @@ export function time(epoch) {
   return isNumber(epoch) ? clock.format(new Date(epoch * 1000)) : NONE;
 }
 
-/** @param {unknown} epoch */
-export function when(epoch) {
-  return isNumber(epoch) ? dayTime.format(new Date(epoch * 1000)) : NONE;
+/**
+ * Whether two times are of the same year, as the reader's clock has them
+ * @param {number} one
+ * @param {number} other
+ */
+const sameYear = (one, other) =>
+  new Date(one * 1000).getFullYear() === new Date(other * 1000).getFullYear();
+
+/**
+ * Whether two times are of the same day, as the reader's clock has them
+ * @param {number} one
+ * @param {number} other
+ */
+export const sameDay = (one, other) =>
+  new Date(one * 1000).toDateString() === new Date(other * 1000).toDateString();
+
+/**
+ * A day and a time of it, with its year when that is not this one
+ * @param {unknown} epoch
+ * @param {number} [now]
+ */
+export function when(epoch, now = Date.now() / 1000) {
+  if (!isNumber(epoch)) return NONE;
+  return (sameYear(epoch, now) ? dayTime : dayTimeYear).format(new Date(epoch * 1000));
+}
+
+/**
+ * A day, with its year when that is not this one
+ * @param {unknown} epoch
+ * @param {number} [now]
+ */
+export function dayOf(epoch, now = Date.now() / 1000) {
+  if (!isNumber(epoch)) return NONE;
+  return (sameYear(epoch, now) ? day : dayYear).format(new Date(epoch * 1000));
+}
+
+/**
+ * A time among those from first to last: of the day alone while they are
+ * all of one day, with its day once they are not, as over a conversation
+ * of several days
+ * @param {unknown} epoch
+ * @param {number} first
+ * @param {number} last
+ */
+export function timeAmong(epoch, first, last) {
+  if (!isNumber(epoch)) return NONE;
+  return (sameDay(first, last) ? clock : dayClock).format(new Date(epoch * 1000));
 }
 
 /** @param {unknown} epoch */
@@ -173,7 +240,8 @@ const AGO_STEPS = /** @type {const} */ ([
 ]);
 
 /**
- * How long ago, in the largest unit that fits, a date past a week
+ * How long ago, in the largest unit that fits, a date past a week, with
+ * its year when that is not this one
  * @param {unknown} epoch
  * @param {number} [now]
  */
@@ -186,7 +254,7 @@ export function ago(epoch, now = Date.now() / 1000) {
   for (const [under, unit, size] of AGO_STEPS) {
     if (span < under) return `${Math.floor(span / size)}${unit} ago`;
   }
-  return day.format(new Date(epoch * 1000));
+  return dayOf(epoch, now);
 }
 
 /**
