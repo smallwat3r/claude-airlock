@@ -1,7 +1,8 @@
 // What several pages say of a run the same way: its name, its length, how
 // its sandbox was started, the latest of its health, the commands that
-// reach it from a terminal, what a filter of runs asks the API for, and
-// what a page says when it cannot be read.
+// reach it from a terminal, what a filter of runs asks the API for, what
+// a row of a run or of a conversation opens on, and what a page says when
+// it cannot be read.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -13,12 +14,13 @@ import * as fmt from "../format.js";
 import { useThrottled } from "../hooks.js";
 import { go, link } from "../router.js";
 import * as store from "../store.js";
+import { Lines } from "../components/events.js";
 import { parseQuery } from "../components/search.js";
-import { Command, ErrorState, Status, Tag } from "../components/ui.js";
+import { Command, ErrorState, Facts, Status, Tag } from "../components/ui.js";
 
 /** @import { Column } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
-/** @import { ConversationRef, HealthPoint, Run, RunStatus, Started } from "../types" */
+/** @import { ConversationRef, HealthPoint, Run, RunStatus, Started, TraceEvent } from "../types" */
 
 /**
  * A run as several pages name it: its conversation, or when it started
@@ -384,6 +386,64 @@ export const RUN_COLUMNS = {
     cell: (run) => fmt.cost(run.figures?.cost),
   },
 };
+
+/**
+ * The latest thing a running run did, as the stream told it: when, who,
+ * what, and its lines
+ * @param {{ event: TraceEvent }} props
+ */
+function LatestEvent({ event }) {
+  return [
+    h(
+      "span",
+      { class: "text-quiet" },
+      `${fmt.time(event.t)} ${event.who} `,
+      h("span", { class: "latest__what" }, event.what),
+    ),
+    h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words: [] }),
+  ];
+}
+
+/**
+ * All a row of a run holds, as it opens: its conversation's title and
+ * last prompt whole, which its cells cut short, its branch and container,
+ * when it started and ended, and of one that runs the latest thing it did
+ * @param {{ run: Run }} props
+ */
+export function RunRowDetail({ run }) {
+  const own = run.conversation;
+  const latest = run.live?.latest;
+  return h(Facts, {
+    rows: [
+      own?.title ? ["title", own.title] : ["session", runName(run)],
+      own?.latest && own.latest !== own.title ? ["last prompt", own.latest] : null,
+      own?.branch ? ["branch", own.branch] : null,
+      ["container", run.container],
+      ["started", fmt.fullTime(run.start)],
+      run.over ? ["ended", fmt.fullTime(run.over)] : null,
+      run.conversations > 1 ? ["conversations", fmt.count(run.conversations)] : null,
+      latest ? ["latest", h(LatestEvent, { event: latest })] : null,
+    ],
+  });
+}
+
+/**
+ * All a row of a conversation holds, as it opens: its title and last
+ * prompt whole, its branch, its whole id, and when it was last written
+ * @param {{ one: ConversationRef }} props
+ */
+export function ConversationRowDetail({ one }) {
+  return h(Facts, {
+    rows: [
+      ["title", one.title || fmt.NONE],
+      one.latest && one.latest !== one.title ? ["last prompt", one.latest] : null,
+      one.branch ? ["branch", one.branch] : null,
+      ["id", one.id],
+      fmt.isNumber(one.last) ? ["written", fmt.fullTime(one.last)] : null,
+      one.removed ? ["transcript", "removed, the launcher's copy of it left"] : null,
+    ],
+  });
+}
 
 /** @param {Run} run */
 export const runRowClass = (run) => run.status === "cut-short" && "row--serious";

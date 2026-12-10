@@ -14,7 +14,7 @@ import { link } from "../router.js";
 import * as store from "../store.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
-import { Cursor, Loading, PageHeader, Stats, Tag } from "../components/ui.js";
+import { Cursor, Facts, Loading, PageHeader, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import { Ago, Failed, FailedCount } from "./parts.js";
 import { ProjectHeader } from "./projects.js";
@@ -114,16 +114,61 @@ function PlaceNotes({ place }) {
 const asWord = (host) => (/^[^\s",]+$/.test(host) ? host : `"${host.replace(/"/g, "")}"`);
 
 /**
+ * The sessions that reached a place, of one project or of all
+ * @param {string} slug
+ * @param {Place} one
+ */
+const sessionsOf = (slug, one) =>
+  link.runs(
+    [slug ? `project:${slug}` : "", `reached:${asWord(one.host)}`].filter(Boolean).join(" "),
+  );
+
+/**
+ * All a place holds, as its row opens: its host whole, when it was first
+ * and last reached, the sessions that reached it, the latest of them,
+ * and every project of theirs, of all projects, each a link
+ * @param {{ one: Place, slug: string }} props
+ */
+function PlaceDetail({ one, slug }) {
+  const notes = one.refused || one.unanswered || one.denied || one.flagged || one.inbound;
+  return h(Facts, {
+    rows: [
+      ["host", one.named ? one.host : `${one.host}, an address no name was seen for`],
+      ["by", `${one.protocol}${one.port === null ? "" : `, port ${one.port}`}`],
+      ["seen", `${fmt.fullTime(one.first)} to ${fmt.fullTime(one.last)}`],
+      [
+        "sessions",
+        [
+          h("a", { href: sessionsOf(slug, one) }, fmt.plural(one.sessions, "session")),
+          one.latest_session
+            ? [", ", h("a", { href: link.run(one.latest_session) }, "the latest")]
+            : null,
+        ],
+      ],
+      slug
+        ? null
+        : [
+            "projects",
+            one.projects.map((each, at) => [
+              at ? ", " : null,
+              h("a", { href: link.project(each.slug) }, each.name),
+            ]),
+          ],
+      [
+        "traffic",
+        `${fmt.plural(one.connections, "connection")}, ${fmt.bytes(one.bytes_out)} sent, ${fmt.bytes(one.bytes_in)} received`,
+      ],
+      notes ? ["notes", h(PlaceNotes, { place: one })] : null,
+    ],
+  });
+}
+
+/**
  * The columns of the places, those of one project without theirs
  * @param {string} slug
  * @returns {Column<Place>[]}
  */
 function placeColumns(slug) {
-  /** @param {Place} one */
-  const sessionsOf = (one) =>
-    link.runs(
-      [slug ? `project:${slug}` : "", `reached:${asWord(one.host)}`].filter(Boolean).join(" "),
-    );
   /** @type {(Column<Place> | null)[]} */
   const columns = [
     {
@@ -149,7 +194,7 @@ function placeColumns(slug) {
         h(
           "a",
           {
-            href: sessionsOf(one),
+            href: sessionsOf(slug, one),
             title: "The sessions that reached it",
             "aria-label": `${fmt.plural(one.sessions, "session")} that reached ${one.host}`,
           },
@@ -311,6 +356,7 @@ function Places({ slug, q }) {
       sortBy: "last",
       rowClass: placeClass,
       columns: placeColumns(slug),
+      detail: (one) => h(PlaceDetail, { one, slug }),
       empty: filter.text.trim() ? "no place matches" : "no place reached yet",
       pending: {
         count: (page) => page.sessions.pending,

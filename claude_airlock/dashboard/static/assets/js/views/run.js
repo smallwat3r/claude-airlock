@@ -19,6 +19,7 @@ import { ConversationPanel } from "./conversation.js";
 import { NotFound } from "./locked.js";
 import {
   Ago,
+  ConversationRowDetail,
   conversationName,
   Failed,
   healthMissing,
@@ -208,6 +209,7 @@ function ConversationsTable({ run }) {
       { id: "bytes", label: "size", numeric: true, cell: (one) => fmt.bytes(one.bytes) },
     ],
     rowHref: (one) => link.conversation(run.project.slug, one.id),
+    detail: (one) => h(ConversationRowDetail, { one }),
     compact: true,
   });
 }

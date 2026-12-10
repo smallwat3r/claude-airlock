@@ -3,7 +3,7 @@
 // sessions that ended, and the log of what the running ones do as they do
 // it, which a query filters.
 
-import { h } from "preact";
+import { Fragment, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api, isAbort } from "../api.js";
 import { cx } from "../dom.js";
@@ -13,7 +13,17 @@ import { link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
 import { dataTable, rowClick } from "../components/table.js";
-import { Empty, Meter, PageHeader, Panel, Sparkline, Stats, Tag } from "../components/ui.js";
+import {
+  Empty,
+  Meter,
+  PageHeader,
+  Panel,
+  RowToggle,
+  Sparkline,
+  Stats,
+  Tag,
+  useOpenRows,
+} from "../components/ui.js";
 import {
   Ago,
   Failed,
@@ -25,6 +35,7 @@ import {
   openTags,
   RUN_COLUMNS,
   runName,
+  RunRowDetail,
   runRowClass,
 } from "./parts.js";
 
@@ -184,10 +195,12 @@ function runningCells(run) {
 
 /**
  * The running sessions, a row each as top lists processes, each row kept
- * as the stream says more of it: what the reader has focused stays
+ * as the stream says more of it: what the reader has focused stays, and
+ * a row opened stays open, on all it holds (see RunRowDetail)
  * @param {{ running: readonly Run[] }} props
  */
 function RunningTable({ running }) {
+  const opened = useOpenRows();
   return h(
     "div",
     { class: "table-wrap" },
@@ -201,6 +214,11 @@ function RunningTable({ running }) {
         h(
           "tr",
           null,
+          h(
+            "th",
+            { scope: "col", class: "cell-toggle" },
+            h("span", { class: "visually-hidden" }, "open"),
+          ),
           RUNNING_HEAD.map(([name, kind]) =>
             h("th", { scope: "col", class: cx(kind, `col-${name}`) }, name),
           ),
@@ -209,22 +227,38 @@ function RunningTable({ running }) {
       h(
         "tbody",
         null,
-        running.map((run) =>
-          h(
-            "tr",
-            {
-              key: run.id,
-              class: "row-link",
-              "data-row": "",
-              "data-key": run.id,
-              onClick: rowClick(link.run(run.id)),
-            },
-            runningCells(run).map((cell, at) => {
-              const [name, kind] = RUNNING_HEAD[at] ?? ["", null];
-              return h("td", { class: cx(kind, `cell-${name}`, `col-${name}`) }, cell);
-            }),
-          ),
-        ),
+        running.map((run) => {
+          const open = opened.open.has(run.id);
+          return h(
+            Fragment,
+            { key: run.id },
+            h(
+              "tr",
+              {
+                class: cx("row-link", open && "row--open"),
+                "data-row": "",
+                "data-key": run.id,
+                onClick: rowClick(link.run(run.id)),
+              },
+              h(
+                "td",
+                { class: "cell-toggle" },
+                h(RowToggle, { open, onToggle: () => opened.toggle(run.id) }),
+              ),
+              runningCells(run).map((cell, at) => {
+                const [name, kind] = RUNNING_HEAD[at] ?? ["", null];
+                return h("td", { class: cx(kind, `cell-${name}`, `col-${name}`) }, cell);
+              }),
+            ),
+            open
+              ? h(
+                  "tr",
+                  { class: "row-detail" },
+                  h("td", { colSpan: RUNNING_HEAD.length + 1 }, h(RunRowDetail, { run })),
+                )
+              : null,
+          );
+        }),
       ),
     ),
   );
@@ -245,6 +279,7 @@ function RecentTable({ runs }) {
     })),
     rowHref: (run) => link.run(run.id),
     rowClass: runRowClass,
+    detail: (run) => h(RunRowDetail, { run }),
     empty: "no session has ended yet",
     compact: true,
   });

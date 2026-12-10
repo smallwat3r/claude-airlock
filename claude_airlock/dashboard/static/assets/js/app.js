@@ -10,7 +10,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { Stream } from "./api.js";
 import { startClock } from "./clock.js";
-import { cx, isShown, keep, kept } from "./dom.js";
+import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, link, route } from "./router.js";
 import * as store from "./store.js";
@@ -137,6 +137,7 @@ const HELP = [
       [["j"], "next row"],
       [["k"], "previous row"],
       [["enter"], "open it"],
+      [["o"], "show all the row holds, or less again"],
       [["esc"], "leave the filter"],
     ],
   ],
@@ -419,14 +420,14 @@ function focusTitle(main) {
 
 /**
  * The rows of the page j and k move through: those shown that lead
- * somewhere, each the first link or button in it focused
+ * somewhere or open, each its link or button focused (see rowTarget)
  * @param {HTMLElement} main
  * @param {number} step
  */
 function moveRow(main, step) {
   const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
   const targets = rows.flatMap((row) => {
-    const target = row.querySelector(/** @type {"a"} */ ("a[href], button"));
+    const target = rowTarget(row);
     return target ? [{ row, target }] : [];
   });
   if (!targets.length) return;
@@ -441,6 +442,18 @@ function moveRow(main, step) {
   if (!chosen) return;
   chosen.target.focus({ preventScroll: true });
   chosen.row.scrollIntoView({ block: "nearest" });
+}
+
+/**
+ * Open the row of the focus on all it holds, or close it: by its arrow
+ * (see RowToggle), or by its head where the row is an event that opens
+ */
+function toggleRow() {
+  const row = document.activeElement?.closest("[data-row]");
+  const toggle = row?.querySelector(
+    /** @type {"button"} */ ("button[data-toggle], button[aria-expanded]"),
+  );
+  toggle?.click();
 }
 
 /**
@@ -499,6 +512,7 @@ function keysOf(main) {
       t: cycleTheme,
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),
+      o: toggleRow,
     };
     const action = actions[event.key];
     if (!action) return;

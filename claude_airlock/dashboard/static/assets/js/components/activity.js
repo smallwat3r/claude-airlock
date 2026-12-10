@@ -1,6 +1,7 @@
 // The log of what the running sessions do, as the stream tells it, the
 // latest first and filtered by a query: of every running session, as the
-// overview shows it, or of one, on its own page.
+// overview shows it, or of one, on its own page. A line opens on all the
+// lines of its event the stream gave.
 
 import { h } from "preact";
 import { useState } from "preact/hooks";
@@ -8,8 +9,9 @@ import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
+import { Lines } from "./events.js";
 import { FilterInput, highlighted, isWrong, parseQuery, useFilter } from "./search.js";
-import { Empty, Panel } from "./ui.js";
+import { Empty, Panel, RowToggle, useOpenRows } from "./ui.js";
 
 /** @import { Activity } from "../store.js" */
 
@@ -21,16 +23,18 @@ const TYPING_MS = 120;
 
 /**
  * A line of the log: when, where (named: of a log of several sessions,
- * leading to the session), who, what, and its first line
- * @param {{ item: Activity, names: ReadonlyMap<string, string>, words: readonly string[], named: boolean }} props
+ * leading to the session), who, what, and its first line, all of its
+ * lines under it once open
+ * @param {{ item: Activity, names: ReadonlyMap<string, string>, words: readonly string[], named: boolean, open: boolean, onToggle: () => void }} props
  */
-function LogLine({ item, names, words, named }) {
+function LogLine({ item, names, words, named, open, onToggle }) {
   const event = item.event;
   const where = names.get(item.project) ?? item.project;
   const first = event.lines[0] ?? "";
   return h(
     "li",
     { class: cx("logline", event.wrong > 0 && "logline--wrong"), "data-row": "" },
+    h(RowToggle, { open, onToggle }),
     h(
       "time",
       { class: "logline__time", dateTime: fmt.isoTime(event.t), title: fmt.fullTime(event.t) },
@@ -55,6 +59,20 @@ function LogLine({ item, names, words, named }) {
       event.wrong > 0 ? h("span", { class: "logline__flag" }, "! ") : null,
       highlighted(first, words),
     ),
+    open
+      ? h(
+          "div",
+          { class: "logline__detail" },
+          h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
+          event.more_lines
+            ? h(
+                "p",
+                { class: "ev__more" },
+                `+${fmt.plural(event.more_lines, "line")}, in the trace of its conversation`,
+              )
+            : null,
+        )
+      : null,
   );
 }
 
@@ -115,6 +133,7 @@ function logMatcher(text, names) {
  */
 export function ActivityLog({ q = "", of = () => true, named = true, kept = true, label, idle }) {
   const filter = useFilter(q, { delay: TYPING_MS, kept });
+  const opened = useOpenRows();
   // The lines as they were when the log was paused, and the number of the
   // last the stream had told of then, none while it runs
   const [paused, setPaused] = useState(
@@ -183,7 +202,18 @@ export function ActivityLog({ q = "", of = () => true, named = true, kept = true
       "ol",
       { class: cx("loglines", !named && "loglines--one"), "aria-label": label },
       items.length
-        ? items.map((item) => h(LogLine, { key: item.seq, item, names, words, named }))
+        ? items.map((item) => {
+            const key = String(item.seq);
+            return h(LogLine, {
+              key: item.seq,
+              item,
+              names,
+              words,
+              named,
+              open: opened.open.has(key),
+              onToggle: () => opened.toggle(key),
+            });
+          })
         : h("li", { class: "loglines__empty" }, h(Empty, { text: idleSaid, hint: idleHint })),
     ),
   );

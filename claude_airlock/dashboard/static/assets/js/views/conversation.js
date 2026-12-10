@@ -243,6 +243,26 @@ function DestinationNotes({ one }) {
   );
 }
 
+/**
+ * All a destination holds, as its row opens: its name and address whole,
+ * and when it was first and last reached
+ * @param {{ one: Destination }} props
+ */
+function DestinationDetail({ one }) {
+  const notes =
+    one.denied || one.refused || one.unanswered || one.flagged || one.new || one.inbound;
+  return h(Facts, {
+    rows: [
+      ["name", one.name || fmt.NONE],
+      ["address", one.address || "none, a request to the egress proxy"],
+      ["by", `${one.protocol}${one.port === null ? "" : `, port ${one.port}`}`],
+      ["seen", `${fmt.fullTime(one.first)} to ${fmt.fullTime(one.last)}`],
+      ["traffic", `${fmt.bytes(one.bytes_out)} sent, ${fmt.bytes(one.bytes_in)} received`],
+      notes ? ["notes", h(DestinationNotes, { one })] : null,
+    ],
+  });
+}
+
 /** @param {{ trace: TraceRead, live: boolean }} props */
 function NetworkTab({ trace, live }) {
   const { network, dns } = trace.tally;
@@ -365,6 +385,7 @@ function NetworkTab({ trace, live }) {
         { id: "last", label: "last", sort: (one) => one.last, cell: (one) => fmt.time(one.last) },
       ],
       rowClass: (one) => (one.denied || one.refused || one.unanswered ? "row--critical" : null),
+      detail: (one) => h(DestinationDetail, { one }),
       empty: "no connection",
       compact: true,
     }),
@@ -529,6 +550,81 @@ function PlacesReached({ one }) {
   );
 }
 
+/**
+ * Where a destination is, as one line: its name or address, its port and
+ * by what
+ * @param {Destination} one
+ */
+const placeLine = (one) =>
+  `${destinationName(one)}${one.port === null ? "" : `:${one.port}`} ${one.protocol}`;
+
+/**
+ * All a command holds, as its row opens: its whole command line, its
+ * program where the line names another, where it started and from what,
+ * each flag with all of why, and every place it reached
+ * @param {{ one: Command }} props
+ */
+function CommandDetail({ one }) {
+  const line = one.argv.length ? commandLine(one.argv) : one.exe || "?";
+  const git = one.git;
+  return h(Facts, {
+    rows: [
+      ["command", h("pre", { class: "command-line" }, line)],
+      one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
+      ["started", fmt.fullTime(one.t)],
+      ["dir", one.cwd || fmt.NONE],
+      [
+        "from",
+        one.parent
+          ? [one.parent, h("span", { class: "text-quiet" }, ` pid ${one.ppid}`)]
+          : one.ppid
+            ? `pid ${one.ppid}`
+            : fmt.NONE,
+      ],
+      ["pid", String(one.pid)],
+      git?.remote ? ["remote", git.remote] : null,
+      git?.repo && git.repo !== one.cwd ? ["repository", git.repo] : null,
+      git?.flags.length
+        ? [
+            "flags",
+            h(
+              "ul",
+              { class: "facts__list" },
+              git.flags.map(({ flag, why }) =>
+                h("li", null, h(Tag, { tone: FLAG_TONES[flag] }, flag), " ", why),
+              ),
+            ),
+          ]
+        : null,
+      one.reached.length
+        ? [
+            "reached",
+            h(
+              "ul",
+              { class: "facts__list" },
+              one.reached.map((place) =>
+                h(
+                  "li",
+                  null,
+                  placeLine(place),
+                  h("span", { class: "text-quiet" }, `, ${fmt.bytes(place.bytes_out)} sent`),
+                  " ",
+                  h(DestinationNotes, { one: place }),
+                ),
+              ),
+              one.more_reached
+                ? h("li", { class: "text-quiet" }, `and ${fmt.count(one.more_reached)} more`)
+                : null,
+            ),
+          ]
+        : null,
+      one.reached.length
+        ? ["sent", `${fmt.bytes(one.bytes_out)}, ${fmt.bytes(one.bytes_in)} received`]
+        : null,
+    ],
+  });
+}
+
 /** @type {Column<Command>[]} */
 const COMMAND_COLUMNS = [
   { id: "when", label: "when", cell: (one) => fmt.time(one.t) },
@@ -649,6 +745,7 @@ function CommandsTab({ slug, id, trace, live }) {
       descending: false,
       columns: COMMAND_COLUMNS,
       rowClass: (one) => (one.git?.flags.length ? "row--serious" : null),
+      detail: (one) => h(CommandDetail, { one }),
       empty: "no command matches",
       compact: true,
       onAnswer: (page, shown) => setSaid({ answer: page, shown }),

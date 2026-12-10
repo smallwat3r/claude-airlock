@@ -12,7 +12,14 @@ import { link } from "../router.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, Presets, useFilter } from "../components/search.js";
 import { Cursor, PageHeader } from "../components/ui.js";
-import { RUN_COLUMNS, RUN_KEYS, runAsk, runRowClass, useRunReloads } from "./parts.js";
+import {
+  RUN_COLUMNS,
+  RUN_KEYS,
+  runAsk,
+  RunRowDetail,
+  runRowClass,
+  useRunReloads,
+} from "./parts.js";
 
 /** @import { RunsPage } from "../types" */
 
@@ -111,6 +118,7 @@ export function Runs({ q }) {
       columns: [status, project, title, start, length, network, prompts, calls, failed, cost],
       rowHref: (run) => link.run(run.id),
       rowClass: runRowClass,
+      detail: (run) => h(RunRowDetail, { run }),
       empty: filtered ? "no session matches" : "no session recorded yet",
       pending: {
         count: (answer) => answer.pending,

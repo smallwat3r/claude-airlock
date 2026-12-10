@@ -107,7 +107,7 @@ function askOf(text, trace) {
  * the words looked for marked in each
  * @param {{ lines: readonly string[], alerts: readonly number[], wrong: number, words: readonly string[] }} props
  */
-function Lines({ lines, alerts, wrong, words }) {
+export function Lines({ lines, alerts, wrong, words }) {
   return h(
     "pre",
     { class: "ev__lines" },

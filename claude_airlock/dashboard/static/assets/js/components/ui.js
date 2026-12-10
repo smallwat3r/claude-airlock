@@ -60,6 +60,44 @@ export function Tag({ tone = "neutral", title, children }) {
 }
 
 /**
+ * The arrow that opens a row of a list on all it holds, under it, and
+ * closes it again: o does it from the keyboard (see app.js), as a click
+ * does. label: what the row is, read out with whether it is open.
+ * @param {{ open: boolean, onToggle: () => void, label?: string }} props
+ */
+export function RowToggle({ open, onToggle, label = "details" }) {
+  return h(
+    "button",
+    {
+      class: "row-toggle",
+      type: "button",
+      "aria-expanded": String(open),
+      "aria-label": label,
+      title: open ? "show less" : "show all of it",
+      "data-toggle": "",
+      onClick: onToggle,
+    },
+    h("span", { "aria-hidden": "true" }, open ? "▾" : "▸"),
+  );
+}
+
+/**
+ * Which rows of a list are open, by their keys: a key stays open as the
+ * list is read again, sorted or filtered, its row with it
+ */
+export function useOpenRows() {
+  const [open, setOpen] = useState(/** @type {ReadonlySet<string>} */ (new Set()));
+  /** @param {string} key */
+  const toggle = (key) =>
+    setOpen((was) => {
+      const now = new Set(was);
+      if (!now.delete(key)) now.add(key);
+      return now;
+    });
+  return { open, toggle };
+}
+
+/**
  * A box of the page with a title bar, as a pane of tmux: its title, how
  * many it holds, what acts on it, then its body. flush: a body without
  * padding, for a table or a list that reaches the edges. label: what a

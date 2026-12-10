@@ -16,6 +16,7 @@ import { Empty, Loading, PageHeader, Panel, Stats, Status, Tag } from "../compon
 import { NotFound } from "./locked.js";
 import {
   Ago,
+  ConversationRowDetail,
   conversationName,
   Failed,
   FailedCount,
@@ -23,6 +24,7 @@ import {
   RUN_COLUMNS,
   RUN_KEYS,
   runAsk,
+  RunRowDetail,
   runRowClass,
   useRunReloads,
 } from "./parts.js";
@@ -314,6 +316,7 @@ export function ProjectPage({ project: slug, q }) {
         columns: [status, title, start, length, network, calls, failed, cost],
         rowHref: (run) => link.run(run.id),
         rowClass: runRowClass,
+        detail: (run) => h(RunRowDetail, { run }),
         empty: "no session matches",
         compact: true,
       }),
@@ -386,6 +389,7 @@ export function ProjectPage({ project: slug, q }) {
           { id: "bytes", label: "size", numeric: true, cell: (each) => fmt.bytes(each.bytes) },
         ],
         rowHref: (each) => link.conversation(slug, each.id),
+        detail: (one) => h(ConversationRowDetail, { one }),
         empty: "no conversation matches",
         compact: true,
       }),

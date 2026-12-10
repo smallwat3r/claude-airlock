@@ -1,5 +1,6 @@
 // What the pages share of the browser: an element's list of classes, the
-// clipboard, and what is kept in its storage, which it may refuse.
+// clipboard, what is kept in its storage, which it may refuse, and what
+// of a row of a list takes the focus.
 
 /**
  * The classes of an element, those given as false, null or undefined
@@ -57,4 +58,18 @@ export function keep(key, value) {
  */
 export function isShown(element) {
   return element instanceof HTMLElement && element.offsetParent !== null;
+}
+
+/**
+ * What of a row of a list takes the focus, as j and k move to it: its
+ * first link or button, the arrow that opens it (see RowToggle) only
+ * where it has nothing else, so that enter still follows its link
+ * @param {Element} row
+ * @returns {HTMLElement | null}
+ */
+export function rowTarget(row) {
+  return (
+    row.querySelector(/** @type {"a"} */ ("a[href], button:not([data-toggle])")) ??
+    row.querySelector(/** @type {"button"} */ ("button[data-toggle]"))
+  );
 }

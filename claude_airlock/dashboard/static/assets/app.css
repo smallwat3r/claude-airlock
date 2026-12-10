@@ -989,6 +989,77 @@ svg {
   vertical-align: middle;
 }
 
+/* The arrow that opens a row, in a column of its own before the others,
+   and what it opens on: all the row holds, in a row under it as wide as
+   the table, wrapped where the cells above cut it short */
+.table .cell-toggle {
+  width: var(--size-target);
+  padding: 0 0 0 var(--space-1);
+}
+
+.row-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-target);
+  height: var(--size-target);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.row-toggle:hover,
+.row-toggle[aria-expanded="true"] {
+  color: var(--color-accent);
+}
+
+.row-toggle:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.table .row-detail td {
+  height: auto;
+  padding: var(--space-1) var(--space-3) var(--space-2) calc(var(--space-1) + var(--size-target) + var(--space-3));
+  background: var(--color-surface-sunken);
+  white-space: normal;
+}
+
+.table tbody tr.row--open td {
+  border-bottom-color: transparent;
+}
+
+/* The facts of a row opened, its terms narrower than a page's */
+.row-detail .facts__row,
+.logline__detail .facts__row {
+  grid-template-columns: var(--size-term-row) minmax(0, 1fr);
+}
+
+/* A value among them that is several, one line each, its tags after it */
+.facts__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts__list .tags {
+  display: inline-flex;
+}
+
+/* A command line, whole: wrapped where the row is narrower, never cut */
+.command-line {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+
 .table--top .cell-project .st {
   margin-right: var(--space-2);
 }
@@ -1101,10 +1172,10 @@ svg {
 
 .logline {
   display: grid;
-  grid-template-columns: var(--size-time) var(--size-project) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
+  grid-template-columns: var(--size-target) var(--size-time) var(--size-project) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
   gap: var(--space-3);
   align-items: baseline;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-1);
   border-top: var(--size-hairline) solid var(--color-border-subtle);
   white-space: nowrap;
   content-visibility: auto;
@@ -1158,7 +1229,26 @@ svg {
 }
 
 .loglines--one .logline {
-  grid-template-columns: var(--size-time) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
+  grid-template-columns: var(--size-target) var(--size-time) var(--size-log-who) var(--size-log-what) minmax(0, 1fr);
+}
+
+/* A line of the log opened: all the lines of its event, under it, from
+   where its time starts */
+.logline__detail {
+  grid-column: 2 / -1;
+  padding-bottom: var(--space-1);
+  white-space: normal;
+}
+
+.logline__detail .ev__lines,
+.row-detail .ev__lines {
+  padding: 0;
+  margin: 0;
+}
+
+.logline__detail .ev__more {
+  padding: 0;
+  margin: 0;
 }
 
 .loglines__empty .empty {

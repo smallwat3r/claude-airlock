@@ -137,7 +137,9 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   (`is:out`, `is:rewrite`, `is:trust`), `is:reached` for those that
   connected, and a minus for the opposite (`-is:git`). What a command
   line says is what was asked for: a program named git can be anything,
-  and an alias is not followed.
+  and an alias is not followed. The arrow before a command opens it on
+  its whole command line, each flag with all of why, and every place it
+  reached.
 - **files**, the files written, by their whole paths, those outside the
   project apart, and the pages fetched, by host.
 - **health**, the memory, CPU and processes of the sandbox over the
@@ -203,6 +205,7 @@ values:
 | `/` | filter this page, or search |
 | `j`, `k` | next row, previous row |
 | Enter | open the row |
+| `o` | show all the row holds, under it, as its arrow does, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `t` | switch the theme: the system's, light or dark |
