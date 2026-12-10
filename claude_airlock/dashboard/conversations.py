@@ -18,10 +18,12 @@ while the files it was made of are as they were (see stamp):
     asks for few of them. A request waits a moment for one, then is told
     it is being read.
 
-A session writes its transcripts, as long as it likes, and the dashboard
-runs in a container: the figures and the trace are each read within a
-budget of the dashboard's own (see TRACE_BYTES), never both at once, and
-the traces kept are bounded by what they hold (see held_bytes).
+A session writes its transcripts, as long and as many as it likes, and
+the dashboard runs in a container: the figures and the trace are each
+read within a budget of the dashboard's own (see TRACE_BYTES), never both
+at once, the traces kept are bounded by what they hold (see held_bytes),
+and of a project the latest MOST_LISTED are listed, with how many are
+not (see Listed). Any of them is still found by its id.
 
 Which conversations are a run's: those its launcher noted when it was
 over (see note_end of started.py), the run's own first, and of one that
@@ -31,6 +33,7 @@ copied_between), as the header of a trace picks one."""
 from __future__ import annotations
 
 import functools
+import heapq
 import os
 import pickle
 import re
@@ -45,7 +48,7 @@ from pathlib import Path
 
 from ..budget import Budget
 from ..errors import Fatal
-from ..projects import project_root, subagent_files
+from ..projects import listed_transcripts, project_root, subagent_files
 from ..recording.transcripts.copies import (
     CopyTimes,
     copy_path,
@@ -54,19 +57,26 @@ from ..recording.transcripts.copies import (
 )
 from ..report.session_list import SessionRow, session_rows
 from ..report.session_trace import TRACE_STEPS, traced_session
-from ..report.transcripts.entries import Reading, session_files
+from ..report.transcripts.entries import Reading
 from ..report.transcripts.summary import Figures, session_figures
 from ..settings import Host
 from .catalogue import Run
-from .kept import Kept, Maker
+from .kept import Grouped, Kept, Maker
 from .traces import TraceView, made_view
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
 # looked for, a path is never made of what a request says.
 CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}")
-# Seconds the transcripts a project has are kept as listed
+# Seconds the transcripts a project has are kept as listed, and how many
+# times what listing them took at the least: the directory is a session's
+# to fill, 20,000 transcripts take seconds to list, and they are listed
+# whenever the runs are looked at, every few seconds
 LISTED_SECONDS = 2.0
+LISTED_TIMES_TOOK = 10
+# The most transcripts of a project that are listed, the latest: each
+# listed is looked at with the runs, and has its row and figures kept
+MOST_LISTED = 2000
 # Of a running run, seconds a trace is kept while its transcript is as it
 # was, and while it is not: what the launcher records of the network
 # grows without the transcript
@@ -116,18 +126,21 @@ def stamps(host: Host, path: Path) -> tuple[Stamp, Stamp]:
     return stamp(path), stamp(copy_path(host, path))
 
 
-def conversation_files(host: Host) -> list[Path]:
-    """The transcripts of a project, the latest first (see copy_rank): its
-    own, and those the launcher has a copy of that are no longer there,
-    each by where it was. None for a project without any."""
-    removed = removed_transcripts(host)
-    try:
-        files = session_files(host)
-    except Fatal:
-        files = []
-    return sorted(
-        [*files, *removed], key=functools.partial(copy_rank, host), reverse=True
-    )
+def every_conversation(host: Host) -> list[Path]:
+    """The transcripts of a project, in no order: its own, and those the
+    launcher has a copy of that are no longer there, each by where it
+    was. None for a project without any."""
+    return [*listed_transcripts(host).transcripts, *removed_transcripts(host)]
+
+
+def conversation_files(host: Host) -> tuple[list[Path], int]:
+    """The latest transcripts of a project, the latest first (see
+    copy_rank), no more than MOST_LISTED of them, and how many more it
+    has, see every_conversation. Each is ranked once."""
+    files = every_conversation(host)
+    ranked = functools.partial(copy_rank, host)
+    latest = heapq.nlargest(MOST_LISTED, files, key=ranked)
+    return latest, len(files) - len(latest)
 
 
 def trace_budget() -> Budget:
@@ -205,7 +218,8 @@ class FiguresMaker(Maker[dict]):
             return made_of, figures_brief(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
-        return self.get(str(path), stamps(host, path), make, kept_for)
+        made_of = stamps(host, path)
+        return self.get(str(path), made_of, make, kept_for, host.project_dir)
 
 
 def held_bytes(view: TraceView) -> int:
@@ -389,25 +403,36 @@ class TraceMaker:
 
 
 @dataclass(frozen=True)
-class _Listed:
-    """The transcripts of a project as listed at a time, and when each was
-    written and copied, read once for the listing as they are asked for:
-    what tells the runs not noted over from each other (see of_run)."""
+class Listed:
+    """The transcripts of a project as listed at a time: the latest of
+    them, the latest first, how many more it has (see conversation_files),
+    and when each was written and copied, read once for the listing as
+    they are asked for: what tells the runs not noted over from each
+    other (see of_run). And how long listing them took."""
 
-    at: float
     files: tuple[Path, ...]
+    left_out: int
     times: CopyTimes
+    took: float = 0.0
+
+    def fresh(self, age: float) -> bool:
+        """Whether a listing so many seconds old is still the one to
+        give: see LISTED_SECONDS."""
+        return age < max(LISTED_SECONDS, LISTED_TIMES_TOOK * self.took)
 
 
 class Conversations:
     """The conversations of every project, see the module, for one host:
     its listings, rows, figures and traces, each kept as long as what it
-    was made of is as it was."""
+    was made of is as it was, the rows and the figures of each project
+    apart (see Grouped)."""
 
     def __init__(self, base: Host):
         self._base = base
-        self._listed: Kept[str, _Listed] = Kept()
-        self._rows: Kept[str, SessionRow] = Kept()
+        self._listed: Kept[str, Listed] = Kept()
+        # One listing at a time: who asks meanwhile is given that one
+        self._listing = threading.Lock()
+        self._rows: Grouped[str, SessionRow] = Grouped()
         # One trace made at a time, and no figures meanwhile, see the
         # module
         self._making = threading.Lock()
@@ -415,40 +440,47 @@ class Conversations:
         self.trace_maker = TraceMaker(self._making)
 
     def files(self, host: Host) -> list[Path]:
-        """The transcripts of a project, see conversation_files, listed
-        again once LISTED_SECONDS old."""
-        return list(self._listing(host).files)
+        """The latest transcripts of a project, see listed."""
+        return list(self.listed(host).files)
 
-    def _listing(self, host: Host) -> _Listed:
-        found = self._listed.get(host.project_dir)
-        if found is not None and time.time() - found[2].at < LISTED_SECONDS:
-            return found[2]
-        files = tuple(conversation_files(host))
-        listed = _Listed(time.time(), files, CopyTimes(host))
-        self._listed.keep(host.project_dir, None, listed)
-        return listed
+    def listed(self, host: Host) -> Listed:
+        """The transcripts of a project, see Listed, listed again once
+        that is no longer fresh."""
+        with self._listing:
+            found = self._listed.get(host.project_dir)
+            if found is not None and found.value.fresh(time.time() - found.at):
+                return found.value
+            began = time.monotonic()
+            files, left_out = conversation_files(host)
+            took = time.monotonic() - began
+            listed = Listed(tuple(files), left_out, CopyTimes(host), took)
+            self._listed.keep(host.project_dir, None, listed)
+            return listed
 
     def find(self, host: Host, conversation: str) -> Path | None:
         """The transcript of a project by its whole id, none for an id that
-        is not one or names none of the project's."""
+        is not one or names none of the project's. One that is not among
+        the latest is looked for among all of them, listed for it."""
         if not CONVERSATION_ID.fullmatch(conversation):
             return None
-        return next(
-            (path for path in self.files(host) if path.stem == conversation), None
-        )
+        listed = self.listed(host)
+        files = listed.files
+        found = next((path for path in files if path.stem == conversation), None)
+        if found is not None or not listed.left_out:
+            return found
+        every = every_conversation(host)
+        return next((path for path in every if path.stem == conversation), None)
 
     def row(self, host: Host, path: Path) -> SessionRow:
         """A conversation as --trace list says it, see SessionRow."""
         made_of = stamps(host, path)
-        found = self._rows.get(str(path))
-        if found is not None and found[0] == made_of:
-            return found[2]
+        rows = self._rows.of(host.project_dir)
+        found = rows.get(str(path))
+        if found is not None and found.made_of == made_of:
+            return found.value
         row = session_rows([path], host)[0]
-        self._rows.keep(str(path), made_of, row)
+        rows.keep(str(path), made_of, row)
         return row
-
-    def rows(self, host: Host) -> list[SessionRow]:
-        return [self.row(host, path) for path in self.files(host)]
 
     def figures(self, host: Host, path: Path, live: bool) -> dict | None:
         """What a list says of the figures of a conversation, see
@@ -458,13 +490,14 @@ class Conversations:
     def of_run(self, run: Run) -> list[Path]:
         """The transcripts of a run, its own first, see the module. Of one
         not noted over, by when they were written and copied as of their
-        listing: no more than LISTED_SECONDS old, and read once for every
-        run of the project."""
+        listing, so those of them among the latest of the project: no
+        more than LISTED_SECONDS old, and read once for every run of the
+        project."""
         host = run.project.host(self._base)
         if run.written is not None:
             return run.transcripts(self._base)
         until = run.over if run.over is not None else time.time()
-        listed = self._listing(host)
+        listed = self.listed(host)
         found = []
         for path in listed.files:
             if listed.times.written(path) < run.start:

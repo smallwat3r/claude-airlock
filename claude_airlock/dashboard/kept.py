@@ -1,22 +1,37 @@
 """What the dashboard keeps of what it made, each value with what it was
 made of (see Kept), and what it makes in the background, one at a time on
 a thread of its own (see Maker): a page is given what is there, and told
-or asks again for the rest."""
+or asks again for the rest.
+
+What is kept of the projects is kept apart for each (see Grouped): a
+session fills the directory of its project's transcripts as it likes,
+and what is kept of those must not be what another project's is let go
+of for."""
 
 from __future__ import annotations
 
-import queue
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
+from typing import NamedTuple
 
-# The most values kept, the least lately asked for let go first
+# The most values kept, of one group where they are kept apart, the least
+# lately asked for let go first
 MOST_KEPT = 4000
 
 # What makes a value: what it was made of, as it was read, and the value,
 # none for one that could not be made
 type Make[Value] = Callable[[], tuple[object, Value | None]]
+
+
+class Held[Value](NamedTuple):
+    """A value kept: what it was made of, when it was kept, and the
+    value."""
+
+    made_of: object
+    at: float
+    value: Value
 
 
 class Kept[Key, Value]:
@@ -25,10 +40,10 @@ class Kept[Key, Value]:
 
     def __init__(self, most: int = MOST_KEPT):
         self._most = most
-        self._kept: OrderedDict[Key, tuple[object, float, Value]] = OrderedDict()
+        self._kept: OrderedDict[Key, Held[Value]] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: Key) -> tuple[object, float, Value] | None:
+    def get(self, key: Key) -> Held[Value] | None:
         with self._lock:
             found = self._kept.get(key)
             if found is not None:
@@ -37,65 +52,106 @@ class Kept[Key, Value]:
 
     def keep(self, key: Key, made_of: object, value: Value) -> None:
         with self._lock:
-            self._kept[key] = (made_of, time.time(), value)
+            self._kept[key] = Held(made_of, time.time(), value)
             self._kept.move_to_end(key)
             while len(self._kept) > self._most:
                 self._kept.popitem(last=False)
 
 
+class Grouped[Key, Value]:
+    """Values kept apart for each group, most of each, see Kept: a group
+    lets go of its own alone. The groups are the projects, which the
+    launchers make, not a session."""
+
+    def __init__(self, most: int = MOST_KEPT):
+        self._most = most
+        self._groups: dict[str, Kept[Key, Value]] = {}
+        self._lock = threading.Lock()
+
+    def of(self, group: str) -> Kept[Key, Value]:
+        """What is kept of a group."""
+        with self._lock:
+            found = self._groups.get(group)
+            if found is None:
+                found = self._groups[group] = Kept(self._most)
+            return found
+
+
+class _Asked[Value](NamedTuple):
+    """A value asked for: of which group, by which key, and what makes
+    it."""
+
+    group: str
+    key: str
+    make: Make[Value]
+
+
 class Maker[Value]:
-    """Makes values one at a time, on a thread of its own, and keeps them
-    by their keys: get gives a value as last made, and asks for it anew
-    once what it is made of changed. done is called once values were made
-    and no more are asked for."""
+    """Makes values one at a time, on a thread of its own that runs while
+    some are asked for, and keeps them by their keys, those of each group
+    apart: get gives a value as last made, and asks for it anew once what
+    it is made of changed. done is called once values were made and no
+    more are asked for."""
 
     def __init__(
         self, name: str, most: int = MOST_KEPT, done: Callable[[], None] = lambda: None
     ):
         self.done = done
         self._name = name
-        self._kept: Kept[str, Value] = Kept(most)
-        self._asked: queue.SimpleQueue[tuple[str, Make[Value]]] = queue.SimpleQueue()
-        self._pending: set[str] = set()
+        self._kept: Grouped[str, Value] = Grouped(most)
+        self._asked: deque[_Asked[Value]] = deque()
+        self._pending: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def get(
-        self, key: str, made_of: object, make: Make[Value], kept_for: float = 0.0
+        self,
+        key: str,
+        made_of: object,
+        make: Make[Value],
+        kept_for: float = 0.0,
+        group: str = "",
     ) -> Value | None:
-        """The value of a key as last made, none before it first is. Made
-        anew once what it was made of is not made_of, and then no sooner
-        than kept_for seconds after it last was."""
-        found = self._kept.get(key)
-        if found is not None:
-            was, at, value = found
-            if was == made_of or time.time() - at < kept_for:
-                return value
-        self._ask(key, make)
-        return found[2] if found is not None else None
+        """The value of a key of a group as last made, none before it
+        first is. Made anew once what it was made of is not made_of, and
+        then no sooner than kept_for seconds after it last was."""
+        found = self._kept.of(group).get(key)
+        if found is not None and (
+            found.made_of == made_of or time.time() - found.at < kept_for
+        ):
+            return found.value
+        self._ask(_Asked(group, key, make))
+        return found.value if found is not None else None
 
-    def _ask(self, key: str, make: Make[Value]) -> None:
+    def _ask(self, asked: _Asked[Value]) -> None:
         with self._lock:
-            if key in self._pending:
+            if (asked.group, asked.key) in self._pending:
                 return
-            self._pending.add(key)
+            self._pending.add((asked.group, asked.key))
+            self._asked.append(asked)
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._make, name=self._name, daemon=True
                 )
                 self._thread.start()
-        self._asked.put((key, make))
 
     def _make(self) -> None:
+        """Make what is asked for until nothing is: the thread ends then,
+        and the next value asked for starts another."""
         while True:
-            key, make = self._asked.get()
+            with self._lock:
+                if not self._asked:
+                    self._thread = None
+                    return
+                asked = self._asked.popleft()
             try:
-                made_of, value = make()
+                made_of, value = asked.make()
             except Exception:  # noqa: BLE001, what it is made of is a session's to write
                 made_of, value = None, None
             with self._lock:
-                self._pending.discard(key)
+                self._pending.discard((asked.group, asked.key))
+                last = not self._asked
             if value is not None:
-                self._kept.keep(key, made_of, value)
-                if self._asked.empty():
+                self._kept.of(asked.group).keep(asked.key, made_of, value)
+                if last:
                     self.done()

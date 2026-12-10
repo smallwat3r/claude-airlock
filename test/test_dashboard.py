@@ -24,6 +24,7 @@ from claude_airlock.dashboard import (
     api,
     commands,
     conversations,
+    kept,
     live,
     queries,
     traces,
@@ -121,6 +122,47 @@ class JsonTest:
         assert api.choice_of([], [], "x", "0", []).call is None
         assert api.choice_of([], [], "", "0", []).wrong is False
         assert api.choice_of([], [], "", "", []).wrong is None
+
+
+class KeptTest:
+    def test_a_group_lets_go_of_its_own_alone(self):
+        rows: kept.Grouped[str, int] = kept.Grouped(most=2)
+        rows.of("mine").keep("a", "as it was", 1)
+        for number in range(5):
+            rows.of("theirs").keep(str(number), None, number)
+        found = rows.of("mine").get("a")
+        assert found is not None
+        assert (found.made_of, found.value) == ("as it was", 1)
+        # The least lately asked for of its own
+        assert rows.of("theirs").get("2") is None
+        assert rows.of("theirs").get("4") is not None
+
+    def test_what_is_made_of_one_group_stays_whatever_another_has_made(self):
+        ready = threading.Event()
+        maker: kept.Maker[str] = kept.Maker("made", most=2, done=ready.set)
+
+        def asked(group: str, key: str) -> str | None:
+            return maker.get(key, 0, lambda: (0, f"{group} {key}"), group=group)
+
+        assert asked("mine", "a") is None
+        assert ready.wait(30)
+        ready.clear()
+        for number in range(5):
+            asked("theirs", str(number))
+        wait_until(lambda: asked("theirs", "4") == "theirs 4")
+        assert asked("mine", "a") == "mine a"
+        # A thread for as long as something is asked for, and no longer
+        wait_until(lambda: maker._thread is None)
+
+    def test_a_listing_that_took_long_is_kept_as_many_times_as_long(self):
+        times = copies.CopyTimes(Host("/home/me", "/home/me/proj", "", ""))
+        quick = conversations.Listed((), 0, times, took=0.01)
+        slow = dataclasses.replace(quick, took=2.0)
+        often = conversations.LISTED_SECONDS
+        assert quick.fresh(often - 0.5)
+        assert not quick.fresh(often + 0.5)
+        assert slow.fresh(2.0 * conversations.LISTED_TIMES_TOOK - 0.5)
+        assert not slow.fresh(2.0 * conversations.LISTED_TIMES_TOOK + 0.5)
 
 
 class FeedTest(LauncherTest):
@@ -464,6 +506,92 @@ class ApiTest(LauncherTest):
         second = self.dashboard.project_conversations(self.slug, by_title, 1, 1)
         assert [one["title"] for one in second["conversations"]] == ["Tidy the docs"]
         assert second["offset"] == 1
+
+    def titled(self, number: int, at: float, said: str = "2026-12-09T10:00:00Z") -> str:
+        """A transcript of a title and a prompt dated as said, written
+        at a time, by its id."""
+        session = str(uuid.UUID(int=number))
+        entries: list[dict] = [
+            {"type": "ai-title", "aiTitle": f"Session {number}"},
+            {
+                "type": "user",
+                "uuid": "u",
+                "timestamp": said,
+                "message": {"role": "user", "content": "go on"},
+            },
+        ]
+        path = self.write_transcript(session, entries)
+        os.utime(path, (at, at))
+        return session
+
+    def test_the_latest_of_a_project_are_listed_and_the_rest_said_left_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        oldest, old, new = (
+            self.titled(number, 1_000_000_000 + number) for number in (1, 2, 3)
+        )
+        monkeypatch.setattr(conversations, "MOST_LISTED", 2)
+        dashboard = api.wired(self.host).dashboard
+        said = dashboard.project_conversations(self.slug)
+        # The session's own is copied, so the latest by the launcher's
+        # clock, then those that are not, by when they were written
+        assert [one["id"] for one in said["conversations"]] == [self.CONVERSATION, new]
+        assert (said["total"], said["all"], said["left_out"]) == (2, 2, 2)
+        project = dashboard.project(self.slug)
+        assert (project["conversations"], project["left_out"]) == (2, 2)
+        assert dashboard.index()["left_out"]["conversations"] == 2
+        # One that is not listed is opened by its id all the same
+        for session in (oldest, old):
+            trace = dashboard.conversation(self.slug, session)["trace"]
+            assert trace["id"] == session
+        with pytest.raises(api.NotFound, match="no such conversation"):
+            dashboard.conversation(self.slug, str(uuid.UUID(int=99)))
+
+    def test_a_page_of_conversations_is_taken_before_any_is_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        for number in range(1, 6):
+            self.titled(number, 1_000_000_000 + number)
+        read: list[Path] = []
+        session_rows = conversations.session_rows
+
+        def counted(files: list[Path], host: Host | None = None) -> list:
+            read.extend(files)
+            return session_rows(files, host)
+
+        monkeypatch.setattr(conversations, "session_rows", counted)
+        dashboard = api.wired(self.host).dashboard
+        said = dashboard.project_conversations(self.slug, offset=1, limit=2)
+        assert (said["total"], said["all"], said["offset"]) == (6, 6, 1)
+        shown = [one["title"] for one in said["conversations"]]
+        assert shown == ["Session 5", "Session 4"]
+        assert [path.stem for path in read] == [
+            str(uuid.UUID(int=number)) for number in (5, 4)
+        ]
+        # And the figures of that page alone are asked for
+        assert said["pending"] <= 2
+        earliest = queries.ConversationQuery(descending=False)
+        first = dashboard.project_conversations(self.slug, earliest, limit=1)
+        assert [one["title"] for one in first["conversations"]] == ["Session 1"]
+        # What a query looks for, it looks for in all those listed
+        del read[:]
+        found = dashboard.project_conversations(
+            self.slug, queries.ConversationQuery(texts=("session 2",))
+        )
+        assert [one["title"] for one in found["conversations"]] == ["Session 2"]
+        assert len(read) == 3
+
+    def test_a_conversation_dated_ahead_does_not_head_the_list(self):
+        # A session writes the times of its entries, the launcher's
+        # clock and the file's say which was written last
+        ahead = self.titled(1, 1_000_000_000, said="2099-01-01T00:00:00Z")
+        later = self.titled(2, 1_000_000_100)
+        said = self.dashboard.project_conversations(self.slug)
+        assert [one["id"] for one in said["conversations"]] == [
+            self.CONVERSATION,
+            later,
+            ahead,
+        ]
 
     def test_the_events_of_a_conversation_as_a_page_chooses(self):
         everything = api.choice_of([], [], "", "", [])

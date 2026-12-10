@@ -240,16 +240,26 @@ class RunQuery:
         return ordered(taken, sort, self.descending), pending
 
 
-@dataclass(frozen=True)
 class ConversationFacts:
-    """A conversation of a project as its list has it: its transcript,
-    its row, its figures once made, and whether a running session may
-    still write to it."""
+    """A conversation of a project as its list has it, each read when
+    first asked for: its row, its figures once made, the words a query
+    looks through, and whether a running session may still write to it."""
 
-    path: Path
-    row: SessionRow
-    figures: dict | None
-    live: bool
+    def __init__(
+        self, path: Path, live: bool, conversations: Conversations, host: Host
+    ):
+        self.path = path
+        self.live = live
+        self._conversations = conversations
+        self._host = host
+
+    @cached_property
+    def row(self) -> SessionRow:
+        return self._conversations.row(self._host, self.path)
+
+    @cached_property
+    def figures(self) -> dict | None:
+        return self._conversations.figures(self._host, self.path, self.live)
 
     @cached_property
     def hay(self) -> str:
@@ -258,36 +268,60 @@ class ConversationFacts:
         return " ".join(part for part in parts if part).lower()
 
 
-# What a list of conversations can be put in order by
+def _conversation_figure(name: str) -> Callable[[ConversationFacts], object]:
+    return lambda facts: (facts.figures or {}).get(name)
+
+
+# The order the conversations of a project are listed in, as a page names
+# it: the latest first by the launcher's clock (see copy_rank), as
+# --trace list has them. Not by when each says it last did something,
+# which its entries give: a session writes those, and one dated ahead
+# would head the list for good.
+LISTED = "last"
+# What a list of conversations can be put in order by besides, those of
+# FIGURE_SORTS by figures that are made in the background
 CONVERSATION_SORTS: dict[str, Callable[[ConversationFacts], object]] = {
     "title": lambda facts: (row_name(facts.row) or facts.path.stem).lower(),
     "branch": lambda facts: facts.row.branch.lower(),
-    "last": lambda facts: facts.row.last.timestamp() if facts.row.last else None,
-    "prompts": lambda facts: (facts.figures or {}).get("prompts"),
-    "calls": lambda facts: (facts.figures or {}).get("calls"),
-    "failed": lambda facts: (facts.figures or {}).get("failed"),
-    "cost": lambda facts: (facts.figures or {}).get("cost"),
+    "prompts": _conversation_figure("prompts"),
+    "calls": _conversation_figure("calls"),
+    "failed": _conversation_figure("failed"),
+    "cost": _conversation_figure("cost"),
     "bytes": lambda facts: facts.row.bytes,
 }
+FIGURE_SORTS = frozenset({"prompts", "calls", "failed", "cost"})
+CONVERSATION_ORDERS = frozenset({LISTED, *CONVERSATION_SORTS})
 
 
 @dataclass(frozen=True)
 class ConversationQuery:
     """What a list of conversations takes: those with every text among
-    their words (title, latest prompt, id, branch), in the order of sort,
-    see CONVERSATION_SORTS."""
+    their words (title, latest prompt, id, branch), in the order they are
+    listed in (see LISTED) or in that of sort, see CONVERSATION_SORTS."""
 
     texts: tuple[str, ...] = ()
-    sort: str = "last"
+    sort: str = LISTED
     descending: bool = True
 
+    @property
+    def by_figures(self) -> bool:
+        """Whether the order is of figures, so not settled before those
+        of every conversation were made."""
+        return self.sort in FIGURE_SORTS
+
     def chosen(self, all_facts: Iterable[ConversationFacts]) -> list[ConversationFacts]:
+        """The conversations the query takes of those listed, in its
+        order. With no text and as they are listed, nothing of any is
+        read: a page of them is taken first, and what it says read
+        then."""
         taken = [
             facts
             for facts in all_facts
             if all(text in facts.hay for text in self.texts)
         ]
-        sort = CONVERSATION_SORTS.get(self.sort, CONVERSATION_SORTS["last"])
+        sort = CONVERSATION_SORTS.get(self.sort)
+        if sort is None:
+            return taken if self.descending else taken[::-1]
         return ordered(taken, sort, self.descending)
 
 

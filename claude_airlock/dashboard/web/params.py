@@ -10,7 +10,7 @@ rather than being refused: a page asks as its filter is typed."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -18,7 +18,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from ..api import MOST_PAGE, MOST_PAGE_EVENTS, PAGE, PAGE_EVENTS, SEGMENT, choice_of
 from ..queries import (
     COMMAND_SORTS,
-    CONVERSATION_SORTS,
+    CONVERSATION_ORDERS,
+    LISTED,
     MOST_TEXTS,
     PLACE_SORTS,
     RUN_SORTS,
@@ -43,7 +44,7 @@ Slug = Annotated[str, Field(pattern=f"^({SEGMENT.pattern})?$")]
 Switch = Literal["0", "1"] | None
 
 
-def _sorted_by(sorts: Mapping[str, object]) -> AfterValidator:
+def _sorted_by(sorts: Collection[str]) -> AfterValidator:
     """What a sort of a list is checked by: the name of one it has."""
 
     def known(sort: str) -> str:
@@ -108,7 +109,7 @@ class ConversationsAsked(PageAsked):
     """What GET /projects/SLUG/conversations takes, see ConversationQuery."""
 
     q: Words = []
-    sort: Annotated[str, _sorted_by(CONVERSATION_SORTS)] = "last"
+    sort: Annotated[str, _sorted_by(CONVERSATION_ORDERS)] = LISTED
 
     def query(self) -> ConversationQuery:
         return ConversationQuery(searched(self.q), self.sort, self.descending)

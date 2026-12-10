@@ -231,6 +231,10 @@ class Dashboard:
                 }
                 for path in paths
             ]
+            # Of a run not noted over they are looked for among the
+            # latest of its project alone
+            noted = run.written is not None
+            said["left_out"] = 0 if noted else self.conversations.listed(host).left_out
         return said
 
     def runs_said(self, snapshot: Snapshot, live: Mapping[str, RunLive]) -> list[dict]:
@@ -391,7 +395,9 @@ class Dashboard:
         """What the search of a page looks through, see MOST_INDEXED_RUNS:
         each project, each run by its own conversation's title, and the
         latest conversations of every project, by when each was last
-        written, read no further than that for those left out."""
+        written, read no further than that for those left out, and not
+        at all for those a project does not list (see MOST_LISTED of
+        conversations.py)."""
         snapshot = self.catalogue.snapshot()
         base = self.catalogue.base
         runs = []
@@ -410,12 +416,16 @@ class Dashboard:
                     "latest": row.latest if row is not None else "",
                 }
             )
-        written = [
-            (last_written(host, path), project.slug, host, path)
-            for project in snapshot.projects
-            for host in (project.host(base),)
-            for path in self.conversations.files(host)
-        ]
+        written = []
+        unlisted = 0
+        for project in snapshot.projects:
+            host = project.host(base)
+            listed = self.conversations.listed(host)
+            unlisted += listed.left_out
+            written += [
+                (listed.times.written(path), project.slug, host, path)
+                for path in listed.files
+            ]
         written.sort(key=lambda one: one[0], reverse=True)
         conversations = [
             {"project": slug, **_row_said(self.conversations.row(host, path))}
@@ -429,7 +439,8 @@ class Dashboard:
             "conversations": conversations,
             "left_out": {
                 "runs": max(0, len(snapshot.runs) - MOST_INDEXED_RUNS),
-                "conversations": max(0, len(written) - MOST_INDEXED_CONVERSATIONS),
+                "conversations": unlisted
+                + max(0, len(written) - MOST_INDEXED_CONVERSATIONS),
             },
         }
 
@@ -442,24 +453,30 @@ class Dashboard:
 
     def _conversation_facts(
         self, snapshot: Snapshot, project: Project
-    ) -> list[ConversationFacts]:
-        """Every conversation of a project, the latest first, with its
-        figures once they were made."""
+    ) -> tuple[list[ConversationFacts], int]:
+        """The conversations of a project that are listed, the latest
+        first, and how many are not (see Listed of conversations.py).
+        Nothing of any is read yet, see ConversationFacts."""
         host = project.host(self.catalogue.base)
         running = self._running_since(snapshot, project)
-        found = []
-        for path in self.conversations.files(host):
-            live = running is not None and last_written(host, path) >= running
-            figures = self.conversations.figures(host, path, live)
-            row = self.conversations.row(host, path)
-            found.append(ConversationFacts(path, row, figures, live))
-        return found
+        listed = self.conversations.listed(host)
+        facts = [
+            ConversationFacts(
+                path,
+                running is not None and listed.times.written(path) >= running,
+                self.conversations,
+                host,
+            )
+            for path in listed.files
+        ]
+        return facts, listed.left_out
 
     def project(self, slug: str) -> dict:
-        """A project, and what its conversations come to, of those whose
-        figures were made: pending says how many were not yet."""
+        """A project, and what its conversations come to, of those listed
+        whose figures were made: pending says how many were not yet, and
+        left_out how many are not listed."""
         snapshot, project = self._project(slug)
-        conversations = self._conversation_facts(snapshot, project)
+        conversations, left_out = self._conversation_facts(snapshot, project)
         figures = [one.figures for one in conversations if one.figures is not None]
         return {
             "schema": SCHEMA,
@@ -469,6 +486,7 @@ class Dashboard:
                 if one["slug"] == project.slug
             ),
             "conversations": len(conversations),
+            "left_out": left_out,
             "totals": {
                 name: sum(one[name] or 0 for one in figures)
                 for name in ("prompts", "calls", "failed", "cost")
@@ -484,22 +502,29 @@ class Dashboard:
         limit: int = PAGE,
     ) -> dict:
         """The conversations of a project a query takes, limit of them
-        from the one at offset."""
+        from the one at offset, of those listed: left_out says how many
+        are not. The page is taken before anything of a conversation is
+        read where the query lets it (see ConversationQuery.chosen), and
+        pending says how many of the page have no figures yet, of all
+        those taken where the order is of figures."""
         query = query or ConversationQuery()
         snapshot, project = self._project(slug)
-        conversations = self._conversation_facts(snapshot, project)
+        conversations, left_out = self._conversation_facts(snapshot, project)
         chosen = query.chosen(conversations)
         offset = min(offset, len(chosen))
+        page = chosen[offset : offset + limit]
+        awaited = chosen if query.by_figures else page
         return {
             "schema": SCHEMA,
             "at": snapshot.at,
             "total": len(chosen),
             "all": len(conversations),
             "offset": offset,
-            "pending": sum(one.figures is None for one in conversations),
+            "left_out": left_out,
+            "pending": sum(one.figures is None for one in awaited),
             "conversations": [
                 {**_row_said(one.row), "live": one.live, "figures": one.figures}
-                for one in chosen[offset : offset + limit]
+                for one in page
             ],
         }
 
