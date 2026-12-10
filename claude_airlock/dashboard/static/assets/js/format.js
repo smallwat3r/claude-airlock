@@ -200,3 +200,34 @@ export function shortId(id) {
 export function tokens(value) {
   return isNumber(value) ? compact.format(value) : NONE;
 }
+
+// What shows nothing or changes how a line reads, as the launcher drops
+// it before --trace shows a text (see _UNSAFE and _SEPARATORS of
+// events.py, whose set this is): the controls but tab and newline, the
+// overrides and isolates of direction, what a display may ignore, the
+// separators of lines and paragraphs, and half a surrogate pair
+const UNSEEN = new RegExp(
+  "[\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f" +
+    "\\u202a-\\u202e\\u2066-\\u2069" +
+    "\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f" +
+    "\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\ufff0-\\ufffb\\u{1bca0}-\\u{1bca3}" +
+    "\\u{1d173}-\\u{1d17a}\\u{13430}-\\u{1343f}\\u{e0000}-\\u{e0fff}" +
+    "\\u2028\\u2029\\ud800-\\udfff]",
+  "gu",
+);
+
+/**
+ * A text with each character that shows nothing or changes how a line
+ * reads written as JSON writes one, \uXXXX: shown, not followed. Where
+ * --trace drops them, what is given to be copied as it is keeps them, in
+ * sight. JSON so written is still the JSON of the same values.
+ * @param {string} text
+ */
+export function unseenShown(text) {
+  return text.replace(UNSEEN, (found) =>
+    Array.from(
+      { length: found.length },
+      (_, at) => `\\u${found.charCodeAt(at).toString(16).padStart(4, "0")}`,
+    ).join(""),
+  );
+}

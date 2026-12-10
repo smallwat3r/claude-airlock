@@ -139,7 +139,10 @@ export function Lines({ lines, alerts, wrong, words }) {
 function Whole({ event, answer, words }) {
   const whole = answer.event;
   const values = whole.values;
-  const text = values ? JSON.stringify(values, null, 2) : "";
+  // As they are, not cleaned as the lines are: what of them shows nothing
+  // or turns a line round is written out, on the page and in what is
+  // copied of it
+  const text = values ? fmt.unseenShown(JSON.stringify(values, null, 2)) : "";
   return [
     whole.lines.length > event.lines.length
       ? [
