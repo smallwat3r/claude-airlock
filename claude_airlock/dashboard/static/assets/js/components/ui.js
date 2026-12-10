@@ -60,9 +60,10 @@ export function Tag({ tone = "neutral", title, children }) {
 }
 
 /**
- * The arrow that opens a row of a list on all it holds, under it, and
- * closes it again: o does it from the keyboard (see app.js), as a click
- * does. label: what the row is, read out with whether it is open.
+ * The chevron that opens a row of a list on all it holds, under it, and
+ * closes it again, turned down while it is open: o does it from the
+ * keyboard (see app.js), and a click anywhere on a row that leads nowhere
+ * (see onRow). label: what the row is, read out with whether it is open.
  * @param {{ open: boolean, onToggle: () => void, label?: string }} props
  */
 export function RowToggle({ open, onToggle, label = "details" }) {
@@ -77,7 +78,7 @@ export function RowToggle({ open, onToggle, label = "details" }) {
       "data-toggle": "",
       onClick: onToggle,
     },
-    h("span", { "aria-hidden": "true" }, open ? "▾" : "▸"),
+    h(Icon, { name: "chevron", className: "row-toggle__icon" }),
   );
 }
 

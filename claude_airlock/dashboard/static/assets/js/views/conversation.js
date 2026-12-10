@@ -47,6 +47,9 @@ const COMMAND_PRESETS = [
 // The tone each kind of flag of a command is said in
 /** @type {Record<CommandFlag["flag"], Tone>} */
 const FLAG_TONES = { out: "warning", rewrite: "critical", trust: "serious" };
+// The tones of the flags, the gravest first
+/** @type {readonly Tone[]} */
+const GRAVEST_FIRST = ["critical", "serious", "warning"];
 // The most places a command's cell names, the others counted after them
 const MOST_PLACES_NAMED = 2;
 
@@ -512,15 +515,20 @@ const commandLine = (argv) =>
     .map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`))
     .join(" ");
 
-/** @param {{ one: Command }} props */
+/**
+ * How many flags a command has, in the tone of the gravest: which and
+ * why are for its row opened (see CommandDetail)
+ * @param {{ one: Command }} props
+ */
 function CommandFlags({ one }) {
-  if (!one.git?.flags.length) return null;
+  const flags = one.git?.flags ?? [];
+  if (!flags.length) return null;
+  const tones = flags.map(({ flag }) => FLAG_TONES[flag]);
+  const tone = GRAVEST_FIRST.find((each) => tones.includes(each)) ?? "serious";
   return h(
-    "span",
-    { class: "tags" },
-    one.git.flags.map(({ flag, why }) =>
-      h(Tag, { tone: FLAG_TONES[flag], title: `${flag}: ${why}` }, why),
-    ),
+    Tag,
+    { tone, title: flags.map(({ flag }) => flag).join(", ") },
+    fmt.plural(flags.length, "flag"),
   );
 }
 
@@ -643,7 +651,6 @@ const COMMAND_COLUMNS = [
     id: "flags",
     label: "flags",
     sortable: false,
-    className: "cell-flags",
     cell: (one) => h(CommandFlags, { one }),
   },
   {

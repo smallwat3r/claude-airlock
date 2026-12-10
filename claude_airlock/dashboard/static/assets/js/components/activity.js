@@ -1,7 +1,8 @@
 // The log of what the running sessions do, as the stream tells it, the
 // latest first and filtered by a query: of every running session, as the
 // overview shows it, or of one, on its own page. A line opens on all the
-// lines of its event the stream gave.
+// lines of its event the stream gave, on a click anywhere on it but its
+// link.
 
 import { h } from "preact";
 import { useState } from "preact/hooks";
@@ -10,6 +11,7 @@ import * as fmt from "../format.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
 import { Lines } from "./events.js";
+import { onRow } from "./table.js";
 import { FilterInput, highlighted, isWrong, parseQuery, useFilter } from "./search.js";
 import { Empty, Panel, RowToggle, useOpenRows } from "./ui.js";
 
@@ -33,7 +35,11 @@ function LogLine({ item, names, words, named, open, onToggle }) {
   const first = event.lines[0] ?? "";
   return h(
     "li",
-    { class: cx("logline", event.wrong > 0 && "logline--wrong"), "data-row": "" },
+    {
+      class: cx("logline", event.wrong > 0 && "logline--wrong", open && "logline--open"),
+      "data-row": "",
+      onClick: onRow(onToggle),
+    },
     h(RowToggle, { open, onToggle }),
     h(
       "time",
@@ -62,7 +68,7 @@ function LogLine({ item, names, words, named, open, onToggle }) {
     open
       ? h(
           "div",
-          { class: "logline__detail" },
+          { class: "logline__detail", "data-detail": "" },
           h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
           event.more_lines
             ? h(

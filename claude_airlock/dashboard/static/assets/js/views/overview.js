@@ -253,7 +253,7 @@ function RunningTable({ running }) {
             open
               ? h(
                   "tr",
-                  { class: "row-detail" },
+                  { class: "row-detail", "data-detail": "" },
                   h("td", { colSpan: RUNNING_HEAD.length + 1 }, h(RunRowDetail, { run })),
                 )
               : null,

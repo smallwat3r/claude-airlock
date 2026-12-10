@@ -23,8 +23,10 @@ const C = (cx, cy, r) => h("circle", { cx, cy, r });
  */
 const R = (x, y, width, height, rx) => h("rect", { x, y, width, height, rx });
 
-// The copy button's alone: what the dashboard says, it says in words
+// The copy button's, and the chevron of a row that opens (see
+// RowToggle): what the dashboard says, it says in words
 const SHAPES = {
+  chevron: () => [P("m9 5 7 7-7 7")],
   xCircle: () => [C(12, 12, 9), P("m15 9-6 6"), P("m9 9 6 6")],
   copy: () => [
     R(9, 9, 11, 11, 2),

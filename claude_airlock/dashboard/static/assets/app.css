@@ -980,18 +980,11 @@ svg {
   color: var(--color-text-tertiary);
 }
 
-/* The flags of a command, each a reason that the session's own words, a
-   URL or an author, can make long: cut short, whole in its title */
-.cell-flags .tag {
-  max-width: var(--size-cell-projects);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-
-/* The arrow that opens a row, in a column of its own before the others,
-   and what it opens on: all the row holds, in a row under it as wide as
-   the table, wrapped where the cells above cut it short */
+/* The chevron that opens a row, in a column of its own before the
+   others, turned down while open, and what it opens on: all the row
+   holds, in a row under it as wide as the table, wrapped where the cells
+   above cut it short. A row that leads nowhere opens on a click anywhere,
+   its chevron lit as the pointer is over it. */
 .table .cell-toggle {
   width: var(--size-target);
   padding: 0 0 0 var(--space-1);
@@ -1005,21 +998,42 @@ svg {
   height: var(--size-target);
   padding: 0;
   background: transparent;
-  border: 0;
-  color: var(--color-text-tertiary);
-  font: inherit;
-  line-height: 1;
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-1);
+  color: var(--color-text-secondary);
   vertical-align: middle;
   cursor: pointer;
 }
 
+.row-toggle__icon {
+  width: var(--size-icon-toggle);
+  height: var(--size-icon-toggle);
+  stroke-width: 2.25;
+  transition: transform var(--duration-instant) var(--ease-out);
+}
+
+.row-toggle[aria-expanded="true"] .row-toggle__icon {
+  transform: rotate(90deg);
+}
+
 .row-toggle:hover,
+.row-opens:hover .row-toggle,
+.logline:hover .row-toggle {
+  border-color: var(--color-border-strong);
+  color: var(--color-accent);
+}
+
 .row-toggle[aria-expanded="true"] {
   color: var(--color-accent);
 }
 
 .row-toggle:focus-visible {
   outline-offset: calc(-1 * var(--size-ring));
+}
+
+.row-opens,
+.logline {
+  cursor: pointer;
 }
 
 .table .row-detail td {
@@ -1238,6 +1252,7 @@ svg {
   grid-column: 2 / -1;
   padding-bottom: var(--space-1);
   white-space: normal;
+  cursor: auto;
 }
 
 .logline__detail .ev__lines,
@@ -2635,6 +2650,10 @@ button.ev__head:hover {
   .st--live .st__glyph,
   .loading__cursor {
     animation: none;
+  }
+
+  .row-toggle__icon {
+    transition: none;
   }
 }
 

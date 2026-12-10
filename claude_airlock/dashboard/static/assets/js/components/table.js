@@ -5,9 +5,10 @@
 // rows move the rows there are, and the row the reader is on keeps the
 // focus. With onSort, the rows are shown in the order given, and a column
 // chosen is told to it, for the server to put them in order (see
-// PagedTable). With detail, each row has an arrow that opens it on all it
+// PagedTable). With detail, each row has a chevron that opens it on all it
 // holds, in a row of its own under it, as wide as the table: what its
-// cells cut short or count, whole and wrapped.
+// cells cut short or count, whole and wrapped. A row that leads nowhere
+// opens on a click anywhere on it too.
 
 import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -80,15 +81,22 @@ function compare(left, right, down) {
 }
 
 /**
- * What a click on a row that leads somewhere does: go there, unless it
- * was on a link or a button of the row, or ended a selection of its text
+ * What a click on a row does: act, unless it was on a link or a button of
+ * the row, in what it opened on (data-detail), or ended a selection of
+ * its text
+ * @param {() => void} act
+ */
+export const onRow = (act) => (/** @type {MouseEvent} */ event) => {
+  const target = /** @type {Element} */ (event.target);
+  if (target.closest("a, button, [data-detail]") || window.getSelection()?.toString()) return;
+  act();
+};
+
+/**
+ * What a click on a row that leads somewhere does: go there, see onRow
  * @param {string} href
  */
-export const rowClick = (href) => (/** @type {MouseEvent} */ event) => {
-  const target = /** @type {Element} */ (event.target);
-  if (target.closest("a, button") || window.getSelection()?.toString()) return;
-  go(href);
-};
+export const rowClick = (href) => onRow(() => go(href));
 
 /**
  * The row of the focus, by its key, while it is in the table's body
@@ -174,10 +182,11 @@ export function DataTable({
       "tr",
       {
         key,
-        class: cx(href && "row-link", tone, open && "row--open") || undefined,
+        class:
+          cx(href ? "row-link" : detail && "row-opens", tone, open && "row--open") || undefined,
         "data-key": key,
         "data-row": href || detail ? "" : undefined,
-        onClick: href ? rowClick(href) : undefined,
+        onClick: href ? rowClick(href) : detail ? onRow(() => opened.toggle(key)) : undefined,
       },
       detail
         ? [
@@ -200,7 +209,7 @@ export function DataTable({
       open
         ? h(
             "tr",
-            { class: cx("row-detail", tone) },
+            { class: cx("row-detail", tone), "data-detail": "" },
             h("td", { colSpan: columns.length + 1 }, detail(row)),
           )
         : null,
