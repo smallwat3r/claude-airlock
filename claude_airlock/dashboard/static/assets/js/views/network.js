@@ -15,6 +15,7 @@ import { filterInput, parseQuery, presets } from "../components/search.js";
 import { projectHeader } from "./projects.js";
 import { MOST_NAMES, MOST_TEXTS, ago, failed, failedCell, titled } from "./parts.js";
 import { notFound } from "./locked.js";
+import { store } from "../store.js";
 
 const PAGE = 100;
 const TYPING_MS = 220;
@@ -182,21 +183,24 @@ export function network(main, params, scope) {
   ]);
 }
 
+// The network of a project, under its header: the project as the list of
+// them says it, which is all the header shows. The route of the project
+// adds up what its conversations come to, reading each of them once.
 export function projectNetwork(main, params, scope) {
   titled("network");
   replace(main, loading("reading the project"));
   const load = () =>
-    get(`/projects/${encodeURIComponent(params.project)}`, { signal: scope.signal })
+    get("/projects", { signal: scope.signal })
       .then((said) => {
-        titled(`${said.project.name} network`);
-        drawn(main, params, scope, projectHeader(said.project, "network"));
-      })
-      .catch((problem) => {
-        if (problem.status === 404) {
+        store.nameProjects(said.projects);
+        const project = said.projects.find((one) => one.slug === params.project);
+        if (!project) {
           notFound(main, { what: "project", hint: "it may be of another state directory", back: ["all projects", link.projects()] });
           return;
         }
-        failed(main, problem, load);
-      });
+        titled(`${project.name} network`);
+        drawn(main, params, scope, projectHeader(project, "network"));
+      })
+      .catch((problem) => failed(main, problem, load));
   load();
 }
