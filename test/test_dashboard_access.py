@@ -73,6 +73,43 @@ class AccessTest:
         assert given.authorised(None, f"other=1; airlock_dashboard_{PORT}={GIVEN}")
 
     @pytest.mark.parametrize(
+        "other",
+        [
+            "sessionid=abc123",
+            'username-127-0-0-1-8888="2|1:0|10:1700000000|23:username|44:abc=|def"',
+            'prefs={"theme":"dark","lang":"en"}',
+            "cart[items]=3",
+            "greeting=hello world",
+            "last=Mon, 01 Jan 2026",
+            "name=Jos\u00e9",
+            "seen",
+            "=orphan",
+            'title=say "hi"',
+            "path=C:\\Users",
+            "\x1b[2J=\x00",
+        ],
+    )
+    def test_the_cookie_of_another_application_locks_nobody_out(self, other: str):
+        # The browser sends every cookie of the host, whatever its port,
+        # the oldest first
+        given = Access(GIVEN, PORT)
+        ours = f"airlock_dashboard_{PORT}={GIVEN}"
+        assert given.authorised(None, f"{other}; {ours}")
+        assert given.authorised(None, f"{ours}; {other}")
+        assert given.authorised(None, f"{other};{ours};{other}")
+        assert not given.authorised(None, other)
+
+    def test_a_cookie_of_its_name_set_by_another_locks_nobody_out(self):
+        # One set on a longer path is sent ahead of the dashboard's own
+        given = Access(GIVEN, PORT)
+        name = f"airlock_dashboard_{PORT}"
+        assert given.authorised(None, f"{name}=planted; {name}={GIVEN}")
+        assert given.authorised(None, f"{name}; {name}=; {name}={GIVEN}")
+        assert not given.authorised(None, f"{name}=planted; x{name}={GIVEN}")
+        assert not given.authorised(None, f"{name}=planted; {name}x={GIVEN}")
+        assert not given.authorised(None, f"other={name}={GIVEN}")
+
+    @pytest.mark.parametrize(
         ("authorization", "cookie"),
         [
             (None, None),

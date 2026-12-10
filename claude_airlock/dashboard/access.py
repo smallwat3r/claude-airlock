@@ -26,7 +26,6 @@ import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
-from http.cookies import CookieError, SimpleCookie
 
 from ..files import locked, write_whole
 from ..state import LOCKED
@@ -176,18 +175,24 @@ class Access:
         scheme, _, given = (authorization or "").partition(" ")
         if scheme.lower() == "bearer" and self.matches(given.strip()):
             return True
-        return self.matches(self._cookie_token(cookie))
+        return any(self.matches(given) for given in self._cookie_tokens(cookie))
 
-    def _cookie_token(self, header: str | None) -> str | None:
-        if not header:
-            return None
-        jar: SimpleCookie = SimpleCookie()
-        try:
-            jar.load(header)
-        except CookieError:
-            return None
-        morsel = jar.get(self.cookie_name)
-        return morsel.value if morsel is not None else None
+    def _cookie_tokens(self, header: str | None) -> list[str]:
+        """What a Cookie header gives under the name of the dashboard's
+        cookie, each pair of that name. The header is split by hand: the
+        browser sends the dashboard every cookie anything on the loopback
+        ever set, whatever its port, and a reader that gives up at the
+        first one it does not take (http.cookies does, at a value with a
+        space or a name with a bracket) would lock the user out for as
+        long as that one lasts. Each, not the first: another application
+        of the host can set one of the same name on a longer path, which
+        the browser then sends first."""
+        pairs = (pair.partition("=") for pair in (header or "").split(";"))
+        return [
+            value.strip()
+            for name, _, value in pairs
+            if name.strip() == self.cookie_name
+        ]
 
     def cookie(self) -> str:
         """The Set-Cookie value that gives the browser the token."""
