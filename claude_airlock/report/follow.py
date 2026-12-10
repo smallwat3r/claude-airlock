@@ -790,7 +790,9 @@ class NetworkFollower:
     container of that name does. Where a session starts in timeline, no
     call from before it runs in it. Without into_sidecars, not what is
     read out of a sidecar by docker exec (the captures and the proxy's
-    log): docker is asked to list containers alone, see paced.
+    log): docker is asked to list containers alone, see paced. The proxy's
+    log is read as a file where the host says its volume is mounted, as
+    in the dashboard, see Host.egress_log.
 
     What is read by docker is read as often as the pace says, see paced.
     Docker that fails is said once while it does, with its own words,
@@ -833,7 +835,7 @@ class NetworkFollower:
         # The requests the egress filter refused since it was last
         # asked, see traffic
         self._denied = 0
-        self._proxy = ProxyTail()
+        self._proxy = ProxyTail(host.egress_log)
         # Of the project's filtered sessions that are running, with the
         # name of the container each is of
         self._addresses: dict[str, str] = {}
@@ -898,13 +900,17 @@ class NetworkFollower:
 
     def _paced_listing(self, found: Round) -> None:
         """paced without into_sidecars: what is read without docker at
-        every look, and every LOOK_EVERY of them (at each while docker
-        fails) which sessions are watched, by what docker lists."""
+        every look, the proxy's log where it is mounted among it, and
+        every LOOK_EVERY of them (at each while docker fails) which
+        sessions are watched, and which are filtered, by what docker
+        lists."""
         looked = self._reads % LOOK_EVERY == 0 or self._said_failed
         self._reads += 1
         if looked:
             self._failing, self._unanswered = "", False
             with patient(FOLLOW_SECONDS):
+                if self._proxy.mounted:
+                    self._addresses = self._filtered_addresses()
                 self._follow_health(self._health_sources(), found)
             self._say_failed(found, looked)
         self.poll(found, read=False)
@@ -1181,16 +1187,16 @@ class NetworkFollower:
     def poll(self, found: Round, read: bool = True) -> bool:
         """What the sessions followed did on the network since the last
         look, and how they are doing. Without read, only what is read
-        without docker: what the watchers said, and the launchers wrote of
-        the sessions they record from outside. Whether a capture took in
-        anything, which may be shown at a later look only (see SETTLE of
-        tails.py)."""
+        without docker: what the watchers said, the launchers wrote of
+        the sessions they record from outside, and the proxy logged where
+        its log is mounted. Whether a capture took in anything, which may
+        be shown at a later look only (see SETTLE of tails.py)."""
         several = self._several()
         # What the watchers said first: which process made a connection
         # is said with the connection
         records = self._poll_processes(several, found)
         took = read and self._poll_captures(records, several, found)
-        if read and self._addresses:
+        if (read or self._proxy.mounted) and self._addresses:
             addresses = self._addresses
             requests: list[Event] = self._asked(
                 lambda: self._proxy.poll(addresses, several), []

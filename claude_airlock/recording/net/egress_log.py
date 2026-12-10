@@ -4,8 +4,9 @@ for, and what it refused them.
 The proxy logs each request with the address it came from, which a
 container without capabilities cannot forge: that is what tells the
 sessions in the one log apart (see address.py). Read for --net-log, for
---trace and for the lines said when a session ends. The proxy itself, and
-the volume its log is kept in, are egress_proxy.py's.
+--trace and for the lines said when a session ends, through the proxy's
+container, and by the dashboard where its volume is mounted. The proxy
+itself, and the volume its log is kept in, are egress_proxy.py's.
 
 How much the log holds is a session's doing, a request it is refused is
 a line too: no more of it is read than MOST_READ, its end, and a reader
@@ -14,10 +15,12 @@ that was given less than all of it says so."""
 from __future__ import annotations
 
 import ipaddress
+import os
 import subprocess
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import BinaryIO
 from urllib.parse import urlsplit
 
 from ...docker import docker, docker_bytes, docker_ok
@@ -220,14 +223,17 @@ class ProxyLog:
         return self.requests[0].ended
 
 
-def raw_log(stderr: int | None = None) -> bytes | None:
+def raw_log(stderr: int | None = None, mounted: str | None = None) -> bytes | None:
     """The end of the egress proxy's log as end_of_log gives it, marked,
-    None when it cannot be read. Read through the proxy's container, the
-    volume it is in is not reachable from the host otherwise, and when
-    the proxy is not running (no filtered session is) through one made
-    for it. Through the proxy as the user that owns the log, see
+    None when it cannot be read. Read as a file where mounted says its
+    volume is mounted (see Host.egress_log), otherwise through the proxy's
+    container, the volume it is in is not reachable from the host, and
+    when the proxy is not running (no filtered session is) through one
+    made for it. Through the proxy as the user that owns the log, see
     SQUID_USER: root there has not the capabilities it would take to
     read it."""
+    if mounted is not None:
+        return _end_in(mounted, MOST_READ + 1)
     read = ("sh", "-c", END_SCRIPT)
     log = docker(
         *("exec", f"--user={SQUID_USER}", EGRESS_PROXY, *read),
@@ -255,10 +261,39 @@ def raw_log(stderr: int | None = None) -> bytes | None:
     return log.stdout if log.returncode == 0 else None
 
 
-def proxy_log(stderr: int | None = None) -> ProxyLog | None:
+def _end_in(path: str, most: int) -> bytes | None:
+    """What end_of_log, marked, gives of the log at path, where its volume
+    is mounted: the last so many bytes of the rotated file and the current
+    one together, None when the current one cannot be read."""
+    try:
+        with open(path, "rb") as log:
+            current = _tail(log, most)
+    except OSError:
+        return None
+    rotated = f"{path}.0"
+    if not os.path.exists(rotated):
+        return current
+    before = b""
+    if len(current) < most:
+        try:
+            with open(rotated, "rb") as log:
+                before = _tail(log, most - len(current))
+        except OSError:
+            pass
+    return ROTATED.encode() + b"\n" + before + current
+
+
+def _tail(log: BinaryIO, most: int) -> bytes:
+    """The last so many bytes of a file open to read."""
+    log.seek(max(0, os.fstat(log.fileno()).st_size - most))
+    return log.read(most)
+
+
+def proxy_log(stderr: int | None = None, mounted: str | None = None) -> ProxyLog | None:
     """The egress proxy's log, the rotated file then the current one, as
-    far back as MOST_READ (see _whole), None when it cannot be read."""
-    raw = raw_log(stderr)
+    far back as MOST_READ (see _whole), None when it cannot be read. Read
+    where mounted says its volume is mounted, see raw_log."""
+    raw = raw_log(stderr, mounted)
     if raw is None:
         return None
     mark = ROTATED.encode() + b"\n"
@@ -317,7 +352,30 @@ def logged_since(offset: int | None) -> tuple[int, list[ProxyRequest]] | None:
         start = int(first)
     except ValueError:
         return None
-    # A line still being written is left for the next time, see whole_lines
+    return _logged_from(start, log)
+
+
+def logged_since_in(
+    path: str, offset: int | None
+) -> tuple[int, list[ProxyRequest]] | None:
+    """logged_since of the log at path, where its volume is mounted, read
+    as the script of logged_since reads it in the proxy's container."""
+    try:
+        with open(path, "rb") as log:
+            size = os.fstat(log.fileno()).st_size
+            # From its start when it is shorter, it was rotated since
+            start = size if offset is None else 0 if size < offset else offset
+            log.seek(start)
+            read = log.read(MOST_READ)
+    except OSError:
+        return None
+    return _logged_from(start, read)
+
+
+def _logged_from(start: int, log: bytes) -> tuple[int, list[ProxyRequest]]:
+    """The requests of what was read of the log from start, and where to
+    read from next: a line still being written is left for the next time,
+    see whole_lines."""
     lines, taken = whole_lines(log, MOST_READ)
     return start + taken, [r for r in map(parse_proxy_request, lines) if r]
 

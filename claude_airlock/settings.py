@@ -173,6 +173,10 @@ class Host:
     project_dir: str
     config_home: str  # XDG_CONFIG_HOME, ~/.config by default
     state_home: str  # XDG_STATE_HOME, ~/.local/state by default
+    # Where the egress proxy's log is read as a file, its volume mounted
+    # there: in the dashboard's container. None on the host, where it is
+    # read through the proxy's container, see egress_log.py
+    egress_log: str | None = None
 
     @property
     def user_conf(self) -> str:

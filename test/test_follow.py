@@ -981,6 +981,56 @@ class FollowNetworkTest(LauncherTest):
         for absent in ("before.test", "theirs.test", "half", "\x1b"):
             assert absent not in shown
 
+    def test_without_into_sidecars_the_proxys_log_is_read_where_mounted(self):
+        # As the dashboard follows, given the volume of the proxy's log:
+        # what a filtered session asks of the proxy shows as it runs, and
+        # docker is asked to list containers alone
+        mine, other = "172.20.0.5", "172.20.0.9"
+        sessions = [
+            {"name": "claude-proj", "project": str(self.project), "ip": mine},
+            {"name": "claude-gone", "project": str(self.project), "ip": other},
+        ]
+        self.state.mkdir(parents=True)
+        (self.state / "net-sessions.jsonl").write_text(
+            "".join(json.dumps({**s, "start": self.now}) + "\n" for s in sessions)
+        )
+        log = self.work / "access.log"
+        log.write_text(
+            f"{self.now:.3f} 0 {mine} TCP_DENIED/403 9 CONNECT before.test:443 - -\n"
+        )
+        mounted = dataclasses.replace(self.host, egress_log=str(log))
+        follower = follow.Follower(mounted, verbose=True, into_sidecars=False)
+        before = len(self.calls())
+
+        def asked() -> list[tuple[str, object]]:
+            found = follower.poll()
+            return [
+                (str(event.fields["url"]), event.fields["container"])
+                for _, event in found.events
+                if event.kind is Kind.NET
+            ]
+
+        with mock.patch.dict(
+            os.environ, {"FAKE_PS": "claude-proj\nclaude-egress-proxy"}
+        ):
+            # Not what was logged before the following began
+            assert asked() == []
+            with open(log, "a") as logged:
+                logged.write(
+                    f"{self.now + 5:.3f} 0 {mine} TCP_DENIED/403 300 CONNECT"
+                    " denied.test:443 - -\n"
+                    f"{self.now + 6:.3f} 0 {other} TCP_TUNNEL/200 50 CONNECT"
+                    " theirs.test:443 - -\n"
+                    f"{self.now + 7:.3f} 200 {mine} TCP_TUNNEL/200 4000 CONNECT half"
+                )
+            assert asked() == [("denied.test:443", "claude-proj")]
+            with open(log, "a") as logged:
+                logged.write(" - -\n")
+            assert asked() == [("half", "claude-proj")]
+        calls = self.calls()[before:]
+        assert any(call[0] == "ps" for call in calls)
+        assert not [call for call in calls if call[0] in ("exec", "cp", "logs")]
+
     def test_sessions_followed_together_are_told_apart_by_container(self):
         mine, other = "172.20.0.5", "172.20.0.9"
         sessions = [

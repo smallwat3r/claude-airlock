@@ -38,7 +38,7 @@ from ..recording.net.capture import (
     died_so_far,
     lookups_whole,
 )
-from ..recording.net.egress_log import logged_since
+from ..recording.net.egress_log import logged_since, logged_since_in
 from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
 from ..recording.net.pcap import Capture, Connection, Marks, take_frames
 from ..recording.net.pcap_file import PcapReader
@@ -950,16 +950,27 @@ class HealthTail:
 
 class ProxyTail:
     """The egress proxy's log, read as it grows from where it ended when
-    the following began."""
+    the following began: through the proxy's container, or at path, where
+    its volume is mounted, see logged_since_in."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: str | None = None) -> None:
         self._offset: int | None = None
+        self._path = path
+
+    @property
+    def mounted(self) -> bool:
+        """Whether the log is read where it is mounted, without docker."""
+        return self._path is not None
 
     def poll(self, addresses: dict[str, str], several: bool) -> list[Event]:
         """The requests logged since the last time that came from one of
         the addresses, each with the container that has the address (see
         name_container)."""
-        found = logged_since(self._offset)
+        found = (
+            logged_since(self._offset)
+            if self._path is None
+            else logged_since_in(self._path, self._offset)
+        )
         if found is None:
             return []
         self._offset, requests = found

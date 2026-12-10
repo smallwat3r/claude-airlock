@@ -5,6 +5,7 @@ and what --trace shows of it."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import re
@@ -56,6 +57,7 @@ from claude_airlock.recording.proc import processes
 from claude_airlock.recording.reader import NotThis
 from claude_airlock.report import layout
 from claude_airlock.report.records import net_events
+from claude_airlock.report.records.recorded import Recorded
 from claude_airlock.sandbox.net import egress_proxy
 
 
@@ -3327,11 +3329,71 @@ class EgressLogTest(LauncherTest):
             given.return_value = b"100\n" + b"x" * 249
             assert egress_log.logged_since(100) == (100, [])
 
+    def test_where_it_is_mounted_it_is_read_as_in_the_proxys_container(self):
+        # As the dashboard reads it, from its volume: what the script of
+        # logged_since gives, at its end, past a place, and rotated since
+        logged = self.log.read_bytes()
+        path = str(self.log)
+        with (
+            unittest.mock.patch.object(egress_log, "MOST_READ", 250),
+            unittest.mock.patch.object(egress_log, "docker_bytes") as given,
+        ):
+            for offset in (None, 100, len(logged) + 5):
+                asked = [] if offset is None else [str(offset)]
+                script = ["sh", "-c", egress_log.log_since(250), "sh", path, *asked]
+                given.return_value = subprocess.run(
+                    script, capture_output=True, check=True
+                ).stdout
+                mounted = egress_log.logged_since_in(path, offset)
+                assert mounted == egress_log.logged_since(offset)
+            # Without docker
+            assert given.call_count == 3
+        assert egress_log.logged_since_in(f"{path}.none", 0) is None
+
+    def test_where_it_is_mounted_its_end_is_read_as_the_proxys_shell_reads_it(self):
+        # As a trace in the dashboard reads it, from its volume: what
+        # end_of_log gives, marked, of both files cut anywhere, of the
+        # current one alone, and none without it
+        whole = len("".join(self.lines))
+        current = self.log.stat().st_size
+        path = str(self.log)
+
+        def shell(most: int) -> bytes | None:
+            script = egress_log.end_of_log(path, most, marked=True)
+            ran = subprocess.run(["sh", "-c", script], capture_output=True, check=False)
+            return ran.stdout if ran.returncode == 0 else None
+
+        for most in (10, current, current + 1, current + 75, whole, whole + 10):
+            assert egress_log._end_in(path, most) == shell(most)
+        self.rotated.unlink()
+        assert egress_log._end_in(path, whole) == shell(whole) == self.log.read_bytes()
+        with unittest.mock.patch.object(egress_log, "docker") as asked:
+            read = egress_log.proxy_log(mounted=path)
+        assert asked.call_count == 0
+        assert (len(read.requests), read.shortened) == (20, False)
+        self.log.unlink()
+        assert egress_log._end_in(path, whole) is shell(whole) is None
+        assert egress_log.raw_log(mounted=path) is None
+
+    def test_a_trace_reads_the_log_where_the_host_has_it_mounted(self):
+        # As the dashboard's traces do: a filtered session's requests
+        # while it runs, without docker
+        session = records.TracedSession(
+            "claude-proj", str(self.project), 1010.0, "172.20.0.5"
+        )
+        mounted = dataclasses.replace(self.host, egress_log=str(self.log))
+        with unittest.mock.patch.object(egress_log, "docker") as asked:
+            recorded = Recorded(mounted, [session], 1010.0, 1030.0)
+            made = [request.url for request, _ in recorded.requests or []]
+        assert asked.call_count == 0
+        # Of the rotated file too
+        assert made == [f"n{n}.test:443" for n in range(10, 31)]
+
     def test_a_log_that_was_rotated_says_so_ahead_of_what_it_holds(self):
         whole = "".join(self.lines).encode()
         script = egress_log.end_of_log(str(self.log), len(whole), marked=True)
 
-        def given(_stderr: int | None = None) -> bytes:
+        def given(_stderr: int | None = None, _mounted: str | None = None) -> bytes:
             asked = ["sh", "-c", script]
             return subprocess.run(asked, capture_output=True, check=True).stdout
 
@@ -3356,7 +3418,7 @@ class EgressLogTest(LauncherTest):
             + b"b - HIER_DIRECT/192.0.2.1 text/plain 3000059\n"
             for odd in map(chr, (0xA0, 0x2028, 0x85, 0x1C, 0x3000))
         )
-        with unittest.mock.patch.object(egress_log, "raw_log", lambda _=None: logged):
+        with unittest.mock.patch.object(egress_log, "raw_log", lambda *_: logged):
             read = egress_log.proxy_log()
         assert [(r.method, r.sent) for r in read.requests] == [("POST", 3000059)] * 5
         with unittest.mock.patch.object(

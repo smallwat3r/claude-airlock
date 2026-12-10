@@ -247,10 +247,13 @@ class LiveFeed:
 
     def _follower(self, project: Project) -> Follower:
         """What follows a project: its transcripts, the records its
-        launchers write, and of docker what it lists, the one call the
-        dashboard's proxy lets through (see sidecar.py). What a sidecar
-        holds is read by docker exec, which it does not: the network of a
-        session is in its trace once it is over."""
+        launchers write, of docker what it lists, the one call the
+        dashboard's proxy lets through (see sidecar.py), and the egress
+        proxy's log where the host says it is mounted (see
+        Host.egress_log). What a sidecar holds is read by docker exec,
+        which it does not: but for the requests of the filtered sessions
+        in that log, the network of a session is in its trace once it is
+        over."""
         host = project.host(self._catalogue.base)
         return Follower(host, verbose=True, into_sidecars=False)
 

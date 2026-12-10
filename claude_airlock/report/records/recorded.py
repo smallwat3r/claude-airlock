@@ -99,7 +99,9 @@ class Recorded:
         """The egress proxy's log, read once. None without a filtered
         session, whose requests are all it is read for, and when it
         cannot be read."""
-        return proxy_log(stderr=subprocess.DEVNULL) if self.filtered else None
+        if not self.filtered:
+            return None
+        return proxy_log(stderr=subprocess.DEVNULL, mounted=self.host.egress_log)
 
     @cached_property
     def requests(self) -> list[tuple[ProxyRequest, TracedSession]] | None:

@@ -368,6 +368,20 @@ class FeedTest(LauncherTest):
             {"at": 3.0, "runs": ["claude-proj"]},
         ]
 
+    def test_a_project_is_followed_with_the_proxys_log_where_it_is_mounted(
+        self, sandbox: None
+    ):
+        # Where the dashboard's container has it, see sidecar.py: what
+        # else a sidecar holds is not read, docker can list containers
+        # alone
+        mounted = "/var/log/squid/access.log"
+        project = Project.at(self.host.project_dir)
+        for given, read in ((None, False), (mounted, True)):
+            host = dataclasses.replace(self.host, egress_log=given)
+            network = api.wired(host).feed._follower(project).network
+            assert network._proxy.mounted is read
+            assert network._into_sidecars is False
+
 
 class RunTranscriptsTest(LauncherTest):
     """The transcripts of a run not noted over, running or cut short:
