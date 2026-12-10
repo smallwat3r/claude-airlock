@@ -644,7 +644,7 @@ a session that made no connection:
 | `DAMAGED` | A part holds a packet tcpdump cannot have written as it is, what a failed write leaves (a full disk): what comes after is not read. It says after how many packets and at what time |
 | `EMPTY` | A part could not be copied out of its sidecar when the others were |
 | `LOST` | The capture could not be copied out of its sidecar as the session ended, said then with what the sidecar said last. Of a session whose launcher was killed, when a launcher next runs |
-| `NOT IN THE TRACE` | The session still runs: its record is written as it ends, and `--trace --follow` reads it meanwhile |
+| `NOT IN THE TRACE` | The session still runs: its record is copied out of its sidecar as it ends, and `--trace --follow` reads it meanwhile. What gVisor tells of what runs in a session is in the trace as it is written |
 | `NO LONGER KEPT` | The record let go of it, or it could not be written as the session ended. Said of the record of processes too |
 | `STOPPED at its packet limit`, `GAP` | A part of the capture filled up, see below |
 
@@ -1139,6 +1139,8 @@ told`). What differs:
   silent for longer than it ever is, and the lines it could `NOT BE
   WRITTEN`, as soon as one can be. Of a disk still full as the session
   is over that is said then, the record cannot say it.
+- The record is on the host as it is written, not in a sidecar: the
+  trace of a session that runs has what was told of it so far.
 
 ## How the sandbox was started
 

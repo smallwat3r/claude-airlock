@@ -362,6 +362,21 @@ def running_health(host: Host) -> list[tuple[str, str, float]]:
     ]
 
 
+def being_recorded(host: Host) -> list[TracedSession]:
+    """This project's sessions whose record is still being written, each
+    as the line its launcher writes once the record is kept (see keep),
+    with no end yet: what a trace of a session that runs reads of it so
+    far. Not under a runtime a sidecar can see into, whose record stays
+    in the sidecar until the session is over."""
+    return [
+        TracedSession(
+            record.session, record.project, record.start, processes=record.path.name
+        )
+        for record in being_written(host)
+        if record.project == host.project_dir
+    ]
+
+
 def collect_left_behind(host: Host) -> None:
     """Finish the records of sessions whose launcher was killed. The end
     time of each is the time its file was last written."""

@@ -53,7 +53,8 @@ const MOST_PLACES_NAMED = 2;
 // What a session's capture and the record of its processes hold shows
 // once it is over, as its launcher copies them out of its sidecars and
 // notes them: none of it while it runs, but for what a filtered session
-// asks the egress proxy, see filteredRun
+// asks the egress proxy (see filteredRun), and what runs in a session
+// recorded from outside (see toldAsItRuns)
 const ONCE_OVER = "once the session is over";
 const IN_SIDECARS =
   "its launcher copies it out of the session's sidecars as it ends, claude-airlock --trace --follow shows it as it happens";
@@ -87,6 +88,17 @@ function runningOf(id) {
 function filteredRun(id, live) {
   const run = live ? runningOf(id) : null;
   return run?.started?.net_filter ? run : null;
+}
+
+/**
+ * Whether a conversation's trace has what runs in its session and its
+ * health as the session runs: recorded on the host, under a runtime no
+ * sidecar sees into (gVisor), not in a sidecar until it is over
+ * @param {string} id
+ * @param {boolean} live
+ */
+function toldAsItRuns(id, live) {
+  return live && (runningOf(id)?.started?.recorded_outside ?? false);
 }
 
 /**
@@ -407,7 +419,7 @@ const ranked = (counts) =>
 function ToolsTab({ trace, live, opened }) {
   const { tally } = trace;
   const { counted, doors } = tally;
-  const later = live ? `listed ${ONCE_OVER}` : null;
+  const later = live && !toldAsItRuns(trace.id, live) ? `listed ${ONCE_OVER}` : null;
   return h(
     "div",
     { class: "boxes" },
@@ -587,6 +599,11 @@ function CommandsTab({ slug, id, trace, live }) {
   const reloads = useReadsSince(trace.made);
   const { commands } = trace;
   if (!commands.all) {
+    if (toldAsItRuns(trace.id, live))
+      return h(Empty, {
+        text: "no command yet",
+        hint: "they show as its trace is read again",
+      });
     return live
       ? h(Empty, { text: `the commands show ${ONCE_OVER}`, hint: IN_SIDECARS })
       : h(Empty, {
@@ -806,6 +823,7 @@ function tabCards(trace, live) {
   const fetched = pages ? `${fmt.plural(pages, "page")} fetched` : null;
   const peak = Math.max(0, ...health.points.map((point) => point.memory).filter(fmt.isNumber));
   const once = live ? "once over" : "none recorded";
+  const asItRuns = toldAsItRuns(trace.id, live);
   // Of a live session, no count until it is over: not one of nothing
   const unknown = live ? { count: null } : {};
   return {
@@ -831,7 +849,9 @@ function tabCards(trace, live) {
       ? { count: commands.all, detail: `${fmt.count(commands.flagged)} flagged`, tone: "serious" }
       : commands.all
         ? { count: commands.all, detail: `${fmt.count(commands.git)} of git or gh` }
-        : { ...unknown, detail: once },
+        : asItRuns
+          ? { count: 0, detail: "live" }
+          : { ...unknown, detail: once },
     files: outside
       ? { count: written, detail: `${fmt.count(outside)} outside the project`, tone: "warning" }
       : {
@@ -856,11 +876,22 @@ function tabCards(trace, live) {
  */
 function LiveBar({ trace, problem, tagged, auto, onAuto, onRefresh }) {
   const run = runningOf(trace.id);
-  const shown = !run
-    ? `the sandbox's connections, programs and health show ${ONCE_OVER}`
-    : run.started?.net_filter
-      ? `the sandbox's requests through the egress proxy and its health show as it runs, the rest ${ONCE_OVER}`
-      : `the sandbox's connections and programs show ${ONCE_OVER}, its health as it runs`;
+  const filtered = run?.started?.net_filter ?? false;
+  const outside = run?.started?.recorded_outside ?? false;
+  /** @type {string[]} */
+  const asItRuns = [
+    ...(filtered ? ["requests through the egress proxy"] : []),
+    ...(outside ? ["programs"] : []),
+    "health",
+  ];
+  const later = filtered
+    ? "the rest"
+    : outside
+      ? "its connections"
+      : "its connections and programs";
+  const shown = run
+    ? `the sandbox's ${fmt.listed(asItRuns)} ${asItRuns.length > 1 ? "show" : "shows"} as it runs, ${later} ${ONCE_OVER}`
+    : `the sandbox's connections, programs and health show ${ONCE_OVER}`;
   return h(
     "div",
     { class: "live-bar", role: "group", "aria-label": "Reading the trace again" },

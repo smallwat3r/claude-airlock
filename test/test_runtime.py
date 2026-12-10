@@ -28,6 +28,7 @@ from harness import LauncherTest, group_telling, in_a_session_of_its_own, prompt
 
 from claude_airlock import docker, settings
 from claude_airlock.launcher import Launcher
+from claude_airlock.recording import started
 from claude_airlock.recording.proc import cpu_inside, cpu_reader, host_health, processes
 from claude_airlock.recording.procwatch import HEARTBEAT_EVERY, LineFile, Note, cgroup
 from claude_airlock.report import shown, tails
@@ -83,6 +84,11 @@ class RuntimeTest:
         assert (hostnet.JOINABLE, hostnet.no_host_sockets) == (False, "")
         assert not [n for n in hostnet.notes(asked) if "resolve" in n]
         assert gvisor("--host-uds=create").no_host_sockets
+        # What runs under it is recorded from outside, as the name it is
+        # shown by tells
+        assert runtime.recorded_outside(plain.shown)
+        assert not runtime.recorded_outside("crun")
+        assert not runtime.recorded_outside(runtime.DOCKERS_OWN.shown)
 
     def test_arguments_that_are_not_visible_are_assumed_to_be_right(self):
         said = {"runtimeType": "io.containerd.runsc.v1"}
@@ -924,6 +930,36 @@ class HostHealthTest(LauncherTest):
         kept = Path(self.host.state.process_records_dir, noted["processes"])
         assert kept.name.endswith(".jsonl")
         assert processes.read_record(kept).outside == "gVisor (gv)"
+
+    def test_the_trace_of_a_session_that_runs_has_what_its_record_has_so_far(self):
+        start = started.Start(
+            "gVisor (gv)",
+            "",
+            "16g",
+            "512",
+            "",
+            False,
+            recorded=("processes", "memory and CPU use"),
+        )
+        started.note_start(self.host, "claude-proj", start)
+        record = host_health.HealthRecord.begin(self.host, "claude-proj", "gVisor (gv)")
+        # Told what runs, as gVisor tells it
+        record.note(note=Note.MONITORED)
+        record.note_at(
+            record.start + 1,
+            False,
+            {"pid": 60, "ppid": 2, "exe": "/usr/bin/git", "argv": ["git", "status"]},
+        )
+        self.write_transcript("0a", prompts_at(record.start, record.start + 10))
+        stdout = self.launch("--trace", "--verbose").stdout
+        assert "processes 1 seen to run, as gVisor (gv) told" in stdout
+        assert "  exec        [60] git status" in stdout
+        assert "NOT IN THE TRACE" not in stdout
+        # Once kept, from its line of the record alone
+        record.keep(self.host, record.start + 20)
+        stdout = self.launch("--trace", "--verbose").stdout
+        assert stdout.count("processes 1 seen to run") == 1
+        assert stdout.count("[60] git status") == 1
 
     def test_lines_that_could_not_be_written_are_said_once_one_can_be(self):
         # A session can fill the disk the record is on for a moment, to

@@ -252,6 +252,16 @@ DOCKERS_OWN = Runtime()
 _RUNTIMES = '--format={{json .DefaultRuntime}}{{"\\n"}}{{json .Runtimes}}'
 
 
+def recorded_outside(shown: str) -> bool:
+    """Whether a runtime, as named to the user (see Runtime.shown), is one
+    of those no sidecar sees into: what runs in a session under it and its
+    health are recorded from outside, on the host, as it runs (see
+    host_health.py), not in a sidecar until it is over."""
+    return any(
+        not kind.JOINABLE and shown.startswith(f"{kind.KIND} (") for kind in KNOWN
+    )
+
+
 def known_runtime(registered: Registered) -> Runtime:
     """A registered runtime as the launcher handles it. A runtime that no
     class in KNOWN recognises is handled like Docker's own."""

@@ -33,6 +33,7 @@ from ...recording.net.pcap import (
 )
 from ...recording.net.uploads import LEAST
 from ...recording.proc.health import health_summary
+from ...recording.proc.host_health import being_recorded
 from ...recording.proc.processes import (
     SHOWN_PARENTS,
     Opened,
@@ -1202,11 +1203,12 @@ def not_in_record(recorded: Recorded) -> list[str]:
     """What is said of the sessions whose start says their network or
     their processes were recorded, and whose record of it has no line:
     of one that is not noted to be over, the line is written as it ends,
-    what was recorded is in its sidecar or being written meanwhile, and
-    --trace --follow reads it as it runs. One whose launcher is gone has
-    its sidecar collected by a later launch. Of one that is over the
-    line went with older ones, past the most the record keeps, or could
-    not be written as it ended."""
+    what was recorded is in its sidecar meanwhile, and --trace --follow
+    reads it as it runs. A record the launcher writes on the host is read
+    as it is written (see being_recorded), it is not said of. One whose
+    launcher is gone has its sidecar collected by a later launch. Of one
+    that is over the line went with older ones, past the most the record
+    keeps, or could not be written as it ended."""
     lines = []
     host = recorded.host
     noted = [
@@ -1214,6 +1216,7 @@ def not_in_record(recorded: Recorded) -> list[str]:
         for session in read_traced_sessions(host)
         if session.project == host.project_dir
     ]
+    noted += being_recorded(host)
     for stay in stays_between(host, recorded.start, recorded.end):
         for recorded_as, what, of_it in RECORDED_BY:
             if recorded_as not in stay.recorded or any(

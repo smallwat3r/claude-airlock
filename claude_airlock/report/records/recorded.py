@@ -21,6 +21,7 @@ from ...recording.net.capture import session_capture
 from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
 from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
 from ...recording.net.pcap import Capture
+from ...recording.proc.host_health import being_recorded
 from ...recording.proc.processes import ProcessRecord, session_record
 from ...recording.records import TracedSession, recorded_sessions
 from ...recording.started import Stay, stay_between, stays_between
@@ -57,8 +58,10 @@ class Recorded:
     @classmethod
     def between(cls, host: Host, start: float, end: float) -> Recorded:
         """What is kept of this project's sessions that ran at some point
-        between start and end."""
-        return cls(host, recorded_sessions(host, start, end), start, end)
+        between start and end, and what is written so far of those that
+        run, where that is on the host (see being_recorded)."""
+        running = [session for session in being_recorded(host) if session.start <= end]
+        return cls(host, [*recorded_sessions(host, start, end), *running], start, end)
 
     @cached_property
     def stay(self) -> tuple[float, float]:

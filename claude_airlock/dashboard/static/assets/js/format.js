@@ -182,6 +182,15 @@ export function plural(number, one, many = `${one}s`) {
   return `${count(number)} ${number === 1 ? one : many}`;
 }
 
+// Of the words the dashboard writes, in English whatever the locale
+const and = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
+/**
+ * Words as a list: a, b and c
+ * @param {readonly string[]} words
+ */
+export const listed = (words) => and.format(words);
+
 /** @param {unknown} id */
 export function shortId(id) {
   return typeof id === "string" ? id.slice(0, 8) : "";
