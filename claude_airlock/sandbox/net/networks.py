@@ -59,6 +59,13 @@ SOCKET_PROXIES = {
 }
 SOCKET_PROXY_NAMES = frozenset(proxy.name for proxy in SOCKET_PROXIES.values())
 PROXY_NAMES = frozenset((EGRESS_PROXY, *SOCKET_PROXY_NAMES))
+# The container of the dashboard (see dashboard/sidecar.py), whose network
+# is named as a session's is, by this name and NETWORK_SUFFIX
+DASHBOARD = "claude-airlock-dashboard"
+# The names no session is given, running or not: a session of one would
+# be taken for the container the launcher keeps under it, and removed as
+# it is started anew or found idle, and its network taken for that one's
+RESERVED_NAMES = PROXY_NAMES | {DASHBOARD}
 # The network the egress filter is made on, its own, which no session
 # joins. On a network the launcher makes, the proxy has docker's resolver
 # look up the hosts it lets through: one made on the default bridge, its

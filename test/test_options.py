@@ -503,6 +503,21 @@ class OptionsTest(LauncherTest):
                 assert f"--name={proxy}-2" in flags
                 assert f"--name={proxy}" not in flags
 
+    def test_a_session_never_takes_the_name_of_the_dashboard(
+        self, subtests: pytest.Subtests
+    ):
+        # Its start would remove the session by force, and take the
+        # session's network for its own. However the directory spells it
+        for name in ("airlock-dashboard", "airlock.dashboard", "airlock dashboard"):
+            with subtests.test(name=name):
+                project = self.home / name
+                project.mkdir()
+                (self.work / "log").unlink(missing_ok=True)
+                flags = self.launch(cwd=project).flags
+                assert f"--name={networks.DASHBOARD}-2" in flags
+                assert f"--name={networks.DASHBOARD}" not in flags
+                assert f"--network={networks.DASHBOARD}-2.net" in flags
+
     def test_two_launchers_do_not_take_the_same_name(self):
         assert "--name=claude-proj" in self.launch().flags
         (self.work / "log").unlink()

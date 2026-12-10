@@ -55,7 +55,7 @@ from .ending import Ending
 from .image import Image
 from .mounts.home import home_args, place_in_base, session_state, statusline_of
 from .mounts.withheld import HostMounts
-from .net.networks import PROXY_NAMES
+from .net.networks import RESERVED_NAMES
 from .runtime import DOCKERS_OWN, Runtime
 
 # Of the name of a session, as much as is kept: a file takes no more than
@@ -104,9 +104,9 @@ def container_name(host: Host, env: Mapping[str, str]) -> Iterator[str]:
     directory = private_dir(host.state.names_dir)
     candidate, number = base, 2
     while True:
-        # Never the name of a proxy, running or not: a session of that
-        # name would be taken for it, and removed as one that is idle
-        reserved = candidate in PROXY_NAMES
+        # Never the name of a proxy or of the dashboard, see
+        # RESERVED_NAMES
+        reserved = candidate in RESERVED_NAMES
         claim = None if reserved else _claim_name(directory, candidate)
         if claim is not None:
             if not docker_ok("container", "inspect", candidate):

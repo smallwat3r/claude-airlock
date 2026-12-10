@@ -85,7 +85,12 @@ from ..sandbox.net.egress_proxy import (
     EGRESS_LOG_VOLUME,
     SQUID_GROUP,
 )
-from ..sandbox.net.networks import NETWORK_SUFFIX, internal_reach, network_containers
+from ..sandbox.net.networks import (
+    DASHBOARD,
+    NETWORK_SUFFIX,
+    internal_reach,
+    network_containers,
+)
 from ..sandbox.net.shared_proxy import PROXY_LOG, SIDECAR_CONFIG_LABEL, SharedProxy
 from ..sandbox.net.socket_proxy import (
     CONNECTION_KILOBYTES,
@@ -101,8 +106,9 @@ from ..settings import DOCKERFILE_DIR, NAME, Host, Settings
 from ..state import Lock
 from .access import Access, made_token
 
-# The containers and the networks, see the module
-DASHBOARD = "claude-airlock-dashboard"
+# The containers and the networks, see the module: the dashboard's own
+# name is kept with those no session is given (see RESERVED_NAMES of
+# networks.py)
 DASHBOARD_DOCKER = DASHBOARD + SIDECAR_SEPARATOR + "docker"
 DASHBOARD_NET = DASHBOARD + NETWORK_SUFFIX
 DASHBOARD_WEB = DASHBOARD + SIDECAR_SEPARATOR + "web"
