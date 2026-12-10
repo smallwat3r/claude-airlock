@@ -144,7 +144,11 @@ def _new(current: Sockets, noted: set[Socket]) -> Sockets:
 class Voice:
     """What is said aloud of one kind of line, which the session chooses
     how many of there are and which is kept until it is over: no more of
-    them than most, then a last word that no more come (see Note)."""
+    them than most, then a last word that no more come (see Note). Counted
+    as it is written, see took: while the file it is said to cannot be
+    written, a full disk of the launcher's, which a session that shares
+    it can bring about, nothing of it is spent, and the last word is not
+    lost with the lines before it."""
 
     most: float
     last_word: str
@@ -152,15 +156,20 @@ class Voice:
     hushed: bool = False
 
     def allows(self, line: str) -> str | None:
-        """What is said for a line: itself while there is room for it, the
-        last word once there is not, nothing after that."""
+        """What to say for a line: itself while there is room for it, the
+        last word once there is not, nothing once that was said."""
         if self.hushed:
             return None
         if self.spoken + len(line) > self.most:
-            self.hushed = True
-            line = stamped(note=self.last_word)
-        self.spoken += len(line)
+            return stamped(note=self.last_word)
         return line
+
+    def took(self, said: str, line: str) -> None:
+        """Count what was written for a line, as allows gave it: the line
+        itself, or the last word in its place, after which nothing more
+        is said."""
+        self.spoken += len(said)
+        self.hushed = said is not line
 
 
 class InDirectory(TypedDict, total=False):
@@ -290,9 +299,11 @@ class Watch:
             self._aloud.write(allowed)
             self._aloud.flush()
         except (OSError, ValueError):
-            # Not written, or the file is closed. A line cut short is
-            # ended by the next
+            # Not written, or the file is closed: not counted as said,
+            # the last word least of all. A line cut short is ended by the
+            # next
             return False
+        voice.took(allowed, line)
         return allowed is line
 
     def _say_who(self, held_by: list[int], voice: Voice) -> None:

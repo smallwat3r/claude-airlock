@@ -353,6 +353,34 @@ class WatcherTest:
         record = [json.loads(line)["health"] for line in out.getvalue().splitlines()]
         assert [health["cpu"] for health in record] == [1.0, 2.0, 3.0, 4.0]
 
+    def test_what_could_not_be_said_aloud_is_not_counted_as_said(self, tmp_path: Path):
+        given = tmp_path / "aloud.jsonl"
+        given.touch(mode=0o600)
+        aloud = watcher._aloud_to(str(given))
+        long = ["x" * 400]
+        with mock.patch.object(watcher, "MOST_ALOUD_STARTED", 2000):
+            watch = watcher.Watch(
+                io.StringIO(), lambda pid: ("2", 1, "/tmp/x", long), aloud=aloud
+            )
+        # The disk of the launcher's state is full for a while, which a
+        # session that shares it brings about, and the session starts more
+        # programs meanwhile than are ever said aloud
+        with a_disk_that_fills():
+            watch._look_at_processes(list(range(100, 150)), 0.0)
+        assert not watch._of_starts.hushed
+        assert watch._of_starts.spoken == 0
+        # With room again they are said as before, up to as much as is,
+        # and then the last word, which is not lost either
+        watch._look_at_processes(list(range(200, 250)), 1.0)
+        aloud.close()
+        cut, *lines = given.read_text().splitlines()
+        assert len(cut) == 10
+        said = [json.loads(line) for line in lines]
+        assert [line.get("pid") for line in said[:-1]] == [200, 201, 202, 203]
+        assert said[-1]["note"] == "starts hushed"
+        assert watch._of_starts.hushed
+        assert watch._of_starts.spoken == sum(len(line) + 1 for line in lines)
+
     def test_of_many_holders_of_a_socket_the_first_and_how_many_more_are_named(
         self,
     ):
