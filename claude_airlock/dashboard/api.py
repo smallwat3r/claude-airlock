@@ -22,8 +22,8 @@ route reads, none changes anything.
   GET /api/v1/projects/SLUG/conversations/ID the trace of a conversation:
                                              its header, figures and
                                              what its events come to
-  GET .../ID/events[?who=&what=&call=&wrong=&q=...&order=&offset=&limit=]
-                                             its events, those chosen,
+  GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=...
+      &order=&offset=&limit=]                its events, those chosen,
                                              a page at a time, the
                                              latest first with order=desc
   GET .../ID/events/N[?made=MADE]            one event, whole: with made,
@@ -64,6 +64,7 @@ from .queries import (
     CommandQuery,
     ConversationFacts,
     ConversationQuery,
+    EventChoice,
     PlaceQuery,
     RunFacts,
     RunQuery,
@@ -115,8 +116,15 @@ class Stale(Exception):
 
 
 def names(given: Iterable[str]) -> frozenset[str]:
-    """A list of names as a query gives them, name=a,b or name=a&name=b."""
-    return frozenset(part for value in given for part in value.split(",") if part)
+    """A list of names as a query gives them, name=a,b or name=a&name=b.
+    A value with a comma in it is a name too, whole: a session names its
+    tools, and the events of one named "a,b" are chosen by that name."""
+    found: set[str] = set()
+    for value in given:
+        found.update(part for part in value.split(",") if part)
+        if "," in value:
+            found.add(value)
+    return frozenset(found)
 
 
 def finite(value: object) -> object:
@@ -716,18 +724,23 @@ def choice_of(
     call: str,
     wrong: str,
     texts: Iterable[str],
+    not_who: Iterable[str] = (),
+    not_what: Iterable[str] = (),
 ) -> Choice:
     """The events of a trace a page chooses, by the values of its query:
     who and what as lists of names, call 1 for those of a call and 0 for
     the others (anything else for both), wrong 1 for those that tell of
-    something wrong and 0 for the others, and texts they hold every one
-    of, see searched."""
-    return Choice(
+    something wrong and 0 for the others, texts they hold every one of,
+    see searched, and not_who and not_what as lists of names, for those
+    of none of them."""
+    return EventChoice(
         who=names(who),
         what=names(what),
         call=None if call not in ("0", "1") else call == "1",
         wrong=None if wrong not in ("0", "1") else wrong == "1",
         texts=searched(texts),
+        not_who=names(not_who),
+        not_what=names(not_what),
     )
 
 

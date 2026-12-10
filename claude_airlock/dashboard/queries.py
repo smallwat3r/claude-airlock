@@ -25,6 +25,7 @@ from .commands import Command
 from .conversations import Conversations
 from .git_ops import Flag
 from .reach import Reach, Reached
+from .traces import Choice, Shown
 
 # The longest text looked for and the most texts looked for at once
 MOST_SEARCHED = 200
@@ -59,6 +60,24 @@ def ordered[Item](
     absent = [item for found, item in keyed if found is None or found == ""]
     present.sort(key=lambda pair: pair[0], reverse=descending)
     return [item for _, item in present] + absent
+
+
+@dataclass(frozen=True)
+class EventChoice(Choice):
+    """The events a page asks for, see Choice, but those of some who and
+    of some what: a page that wants all kinds but one names that one,
+    not every other, of which a session makes as many as it names
+    tools."""
+
+    not_who: frozenset[str] = frozenset()
+    not_what: frozenset[str] = frozenset()
+
+    def takes(self, shown: Shown) -> bool:
+        return (
+            shown.who not in self.not_who
+            and shown.what not in self.not_what
+            and super().takes(shown)
+        )
 
 
 class Net(enum.StrEnum):

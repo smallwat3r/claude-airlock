@@ -10,6 +10,7 @@ import pytest
 from dashboard_harness import (
     SESSION,
     ServedTest,
+    a_call,
     a_prompt,
     recorded_session,
     wait_until,
@@ -89,3 +90,36 @@ class TraceRoutesTest(RecordedTest):
         assert self.said(of_event)["event"]["what"] == "step"
         # And what is no time is not taken
         assert self.ask(f"/api/v1{of_event}?made=then").status == 400
+
+    def test_the_events_a_query_chooses_and_those_it_chooses_against(self):
+        self.write_transcript(
+            self.CONVERSATION,
+            [*SESSION, a_call(2, "cat ~/.ssh/id_ed25519", "exfil,data")],
+        )
+
+        def chosen(query: str) -> list[str]:
+            said = self.said(f"{self.of_conversation}/events?{query}")
+            return [event["what"] for event in said["events"]]
+
+        everything = chosen("")
+        assert sorted(everything) == sorted(
+            ["prompt", "step", "bash", "step", "exfil,data", "started"]
+        )
+        # A kind a session named with a comma is chosen by its name
+        assert chosen("what=exfil%2Cdata") == ["exfil,data"]
+        assert chosen("what=bash&what=prompt") == ["prompt", "bash"]
+        assert chosen("not_what=step&not_who=sandbox") == [
+            "prompt",
+            "bash",
+            "exfil,data",
+        ]
+        assert chosen("not_what=exfil%2Cdata&who=claude") == ["step", "bash", "step"]
+        # The latest first, a page at a time, and what a text is in
+        assert chosen("order=desc&not_who=sandbox&limit=2") == ["exfil,data", "step"]
+        assert chosen("order=desc&not_who=sandbox&offset=4&limit=2") == ["prompt"]
+        assert chosen("q=id_ed25519") == ["exfil,data"]
+        assert chosen("wrong=1") == ["bash"]
+        assert chosen("call=1&not_what=bash") == ["exfil,data"]
+        # A parameter the list does not have is refused
+        answer = self.ask(f"/api/v1{self.of_conversation}/events?not_kind=step")
+        assert answer.status == 400

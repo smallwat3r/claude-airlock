@@ -179,6 +179,8 @@ class EventsAsked(Asked):
 
     who: Names = []
     what: Names = []
+    not_who: Names = []
+    not_what: Names = []
     call: Switch = None
     wrong: Switch = None
     q: Words = []
@@ -191,4 +193,12 @@ class EventsAsked(Asked):
         return self.order == "desc"
 
     def choice(self) -> Choice:
-        return choice_of(self.who, self.what, self.call or "", self.wrong or "", self.q)
+        return choice_of(
+            self.who,
+            self.what,
+            self.call or "",
+            self.wrong or "",
+            self.q,
+            self.not_who,
+            self.not_what,
+        )

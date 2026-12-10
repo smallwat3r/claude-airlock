@@ -144,14 +144,16 @@ class JsonTest:
         assert api.as_json({"a": [1, 2]}) == b'{"a":[1,2]}'
 
     def test_names_as_a_query_gives_them(self):
-        assert api.names(["a,b", "c", ",", ""]) == {"a", "b", "c"}
+        assert api.names(["a", "c", ""]) == {"a", "c"}
+        # One with a comma is each of its parts, and a name itself
+        assert api.names(["a,b", "c", ",", ""]) == {"a", "b", "c", "a,b", ","}
 
     def test_a_choice_of_events(self):
         choice = api.choice_of(
             ["user"], ["bash,read"], "1", "1", ["MAKE" * 100, " ", "Test"]
         )
         assert choice.who == {"user"}
-        assert choice.what == {"bash", "read"}
+        assert choice.what == {"bash", "read", "bash,read"}
         assert choice.call is True
         assert choice.wrong is True
         assert choice.texts == (("make" * 100)[: queries.MOST_SEARCHED], "test")
@@ -162,6 +164,10 @@ class JsonTest:
         assert api.choice_of([], [], "x", "0", []).call is None
         assert api.choice_of([], [], "", "0", []).wrong is False
         assert api.choice_of([], [], "", "", []).wrong is None
+        against = api.choice_of([], [], "", "", [], ["agent,user"], ["bash"])
+        assert isinstance(against, queries.EventChoice)
+        assert against.not_who == {"agent", "user", "agent,user"}
+        assert against.not_what == {"bash"}
 
 
 class KeptTest:
@@ -843,6 +849,27 @@ class ApiTest(LauncherTest):
         # Without it, whatever is at the place now
         moved = self.dashboard.event(self.slug, self.CONVERSATION, place)
         assert (moved["made"], moved["event"]["what"]) == (now["made"], "step")
+
+    def test_the_events_of_all_but_some_and_of_a_kind_named_with_a_comma(self):
+        # A session names its tools: one after two kinds of event
+        session = str(uuid.UUID(int=8))
+        self.write_transcript(
+            session, [*SESSION, a_call(2, "cat ~/.ssh/id_ed25519", "exfil,data")]
+        )
+
+        def chosen(*given: list[str]) -> list[str]:
+            choice = api.choice_of(given[0], given[1], "", "", [], *given[2:])
+            said = self.dashboard.events(self.slug, session, choice)
+            return [event["what"] for event in said["events"]]
+
+        assert chosen([], []) == ["prompt", "step", "bash", "step", "exfil,data"]
+        assert chosen([], ["exfil,data"]) == ["exfil,data"]
+        # Every kind but one, by the name of that one, however many the
+        # others are
+        assert chosen([], [], [], ["step"]) == ["prompt", "bash", "exfil,data"]
+        assert chosen([], [], [], ["exfil,data"]) == ["prompt", "step", "bash", "step"]
+        assert chosen([], [], ["claude"]) == ["prompt"]
+        assert chosen(["claude"], [], [], ["step", "bash"]) == ["exfil,data"]
 
     def test_the_commands_of_a_conversation_as_a_page_chooses(
         self, monkeypatch: pytest.MonkeyPatch
