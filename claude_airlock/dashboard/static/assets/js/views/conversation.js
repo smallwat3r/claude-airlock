@@ -1,17 +1,20 @@
 // A conversation as --trace tells of it: its figures, what was flagged,
 // and its events, with what they come to by subject (the network, the
-// tools and programs, the files and pages, the health of the sandbox).
-// Shown on its own page and on the page of the run it belongs to.
+// tools and programs, the commands the sandbox ran, the files and pages,
+// the health of the sandbox). Shown on its own page and on the page of
+// the run it belongs to.
 
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, isMissing } from "../api.js";
+import { api, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
 import { HealthBoard, RankedBars } from "../components/chart.js";
 import { Timeline } from "../components/events.js";
+import { pagedTable, shownOf } from "../components/paged.js";
+import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { dataTable } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Empty, Facts, Loading, PageHeader, said, Stats, Tag } from "../components/ui.js";
@@ -19,14 +22,33 @@ import { NotFound } from "./locked.js";
 import { Failed, healthMissing, useLiveHealth, useProjectName } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
+/** @import { Query } from "../api.js" */
+/** @import { Column } from "../components/table.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Destination, NamedCount, Run, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, NamedCount, Run, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // How often a live conversation is read again, when asked to
 const REFRESH_EVERY = 15000;
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
+const TYPING_MS = 220;
+// The commands asked for at once
+const COMMANDS_PAGE = 100;
+// The key of the query of the commands, and the choices its presets
+// write, each with how many it finds as the trace counts them
+const COMMAND_KEYS = ["is"];
+/** @type {readonly { label: string, query: string, count: (counts: CommandCounts) => number }[]} */
+const COMMAND_PRESETS = [
+  { label: "all", query: "", count: (counts) => counts.all },
+  { label: "git", query: "is:git", count: (counts) => counts.git },
+  { label: "flagged", query: "is:flagged", count: (counts) => counts.flagged },
+];
+// The tone each kind of flag of a command is said in
+/** @type {Record<CommandFlag["flag"], Tone>} */
+const FLAG_TONES = { out: "warning", rewrite: "critical", trust: "serious" };
+// The most places a command's cell names, the others counted after them
+const MOST_PLACES_NAMED = 2;
 
 // What a session's capture and the record of its processes hold shows
 // once it is over, as its launcher copies them out of its sidecars and
@@ -429,6 +451,204 @@ function ToolsTab({ trace, live, opened }) {
   );
 }
 
+/**
+ * What the API is asked for a query of the commands, see CommandQuery of
+ * queries.py
+ * @param {string} text
+ * @returns {Query}
+ */
+function commandsAsked(text) {
+  const { terms, against, free } = parseQuery(text, COMMAND_KEYS);
+  return {
+    is: (terms.is ?? []).slice(0, MOST_NAMES),
+    not_is: (against.is ?? []).slice(0, MOST_NAMES),
+    q: free.slice(0, MOST_TEXTS),
+  };
+}
+
+/**
+ * A command line as a shell takes it: an argument quoted where it holds
+ * what the shell reads
+ * @param {readonly string[]} argv
+ */
+const commandLine = (argv) =>
+  argv
+    .map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`))
+    .join(" ");
+
+/** @param {{ one: Command }} props */
+function CommandFlags({ one }) {
+  if (!one.git?.flags.length) return null;
+  return h(
+    "span",
+    { class: "tags" },
+    one.git.flags.map(({ flag, why }) =>
+      h(Tag, { tone: FLAG_TONES[flag], title: `${flag}: ${why}` }, why),
+    ),
+  );
+}
+
+/**
+ * Where a command and what it started connected: the first few named,
+ * how many others after them, all those listed in its title
+ * @param {{ one: Command }} props
+ */
+function PlacesReached({ one }) {
+  const names = one.reached.map(destinationName);
+  if (!names.length) return h("span", { class: "text-quiet" }, fmt.NONE);
+  const others = names.length - MOST_PLACES_NAMED + one.more_reached;
+  const title =
+    names.join(", ") + (one.more_reached ? `, and ${fmt.count(one.more_reached)} more` : "");
+  return h(
+    "span",
+    { class: "cell-line", title },
+    h("span", { class: "cell-name" }, names.slice(0, MOST_PLACES_NAMED).join(", ")),
+    others > 0
+      ? h(
+          "span",
+          { class: "cell-more" },
+          `+${fmt.count(others)}`,
+          h("span", { class: "visually-hidden" }, " more"),
+        )
+      : null,
+  );
+}
+
+/** @type {Column<Command>[]} */
+const COMMAND_COLUMNS = [
+  { id: "when", label: "when", cell: (one) => fmt.time(one.t) },
+  {
+    id: "command",
+    label: "command",
+    text: true,
+    className: "cell-title",
+    cell: (one) => {
+      const line = one.argv.length ? commandLine(one.argv) : one.exe || "?";
+      const title = one.exe && one.exe !== one.argv[0] ? `${one.exe}\n${line}` : line;
+      return h("span", { class: "cell-name", title }, line);
+    },
+  },
+  {
+    id: "flags",
+    label: "flags",
+    sortable: false,
+    className: "cell-flags",
+    cell: (one) => h(CommandFlags, { one }),
+  },
+  {
+    id: "cwd",
+    label: "dir",
+    text: true,
+    className: "cell-path",
+    cell: (one) => h("span", { class: "cell-name", title: one.cwd }, one.cwd || fmt.NONE),
+  },
+  {
+    id: "parent",
+    label: "from",
+    sortable: false,
+    cell: (one) => h("span", { class: "text-quiet" }, one.parent || fmt.NONE),
+  },
+  {
+    id: "reached",
+    label: "reached",
+    sortable: false,
+    cell: (one) => h(PlacesReached, { one }),
+  },
+  {
+    id: "sent",
+    label: "sent",
+    numeric: true,
+    cell: (one) => (one.reached.length ? fmt.bytes(one.bytes_out) : fmt.NONE),
+  },
+];
+
+/**
+ * How many times a trace was read again since a tab was drawn, for what
+ * the tab read of it to be read again with it
+ * @param {number} made
+ */
+function useReadsSince(made) {
+  const seen = useRef({ made, count: 0 });
+  if (seen.current.made !== made) seen.current = { made, count: seen.current.count + 1 };
+  return seen.current.count;
+}
+
+/**
+ * The programs the sandbox started, a page at a time: each with its
+ * command line, the directory it started in, the program that started
+ * it, where it connected, and of git and gh what calls for a look
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean }} props
+ */
+function CommandsTab({ slug, id, trace, live }) {
+  const filter = useFilter("", { delay: TYPING_MS, kept: false });
+  const [said, setSaid] = useState(
+    /** @type {{ answer: CommandsPage, shown: number } | null} */ (null),
+  );
+  const reloads = useReadsSince(trace.made);
+  const { commands } = trace;
+  if (!commands.all) {
+    return live
+      ? h(Empty, { text: `the commands show ${ONCE_OVER}`, hint: IN_SIDECARS })
+      : h(Empty, {
+          text: "no command recorded",
+          hint: "the programs a session starts are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
+        });
+  }
+  return [
+    h(
+      "div",
+      { class: "toolbar" },
+      h(Presets, {
+        items: COMMAND_PRESETS.map(({ count, ...preset }) => ({
+          ...preset,
+          count: count(commands),
+        })),
+        filter,
+        known: COMMAND_KEYS,
+        label: "Show commands",
+      }),
+      h(FilterInput, {
+        filter,
+        placeholder: "is:git is:flagged is:rewrite is:reached -is:git words",
+        label:
+          "Filter the commands: is:git, flagged, out, rewrite, trust or reached, a minus for the opposite, and words of the command line or its directory",
+      }),
+      h(
+        "div",
+        { class: "toolbar__end" },
+        h(
+          "span",
+          { class: "log-status", role: "status" },
+          said ? shownOf(said.shown, said.answer.total, said.answer.all, "command") : null,
+        ),
+      ),
+    ),
+    pagedTable({
+      read: (asked, signal) => api.commands(slug, id, asked, signal),
+      ask: commandsAsked(filter.text),
+      rowsOf: (page) => page.commands,
+      rowKey: (one) => String(one.i),
+      page: COMMANDS_PAGE,
+      reloads,
+      caption: "The programs the sandbox started",
+      sortBy: "when",
+      descending: false,
+      columns: COMMAND_COLUMNS,
+      rowClass: (one) => (one.git?.flags.length ? "row--serious" : null),
+      empty: "no command matches",
+      compact: true,
+      onAnswer: (page, shown) => setSaid({ answer: page, shown }),
+    }),
+    commands.kept < commands.all
+      ? h(
+          "p",
+          { class: "unlisted" },
+          `the first ${fmt.count(commands.kept)} are listed, ${fmt.count(commands.all - commands.kept)} after them are not`,
+        )
+      : null,
+  ];
+}
+
 /** @param {{ trace: TraceRead, opened: Opened }} props */
 function FilesTab({ trace, opened }) {
   const { figures } = trace;
@@ -569,10 +789,10 @@ function RecordTab({ trace }) {
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "network" | "tools" | "files" | "health" | "record", Card>}
+ * @returns {Record<"events" | "network" | "tools" | "commands" | "files" | "health" | "record", Card>}
  */
 function tabCards(trace, live) {
-  const { tally, figures } = trace;
+  const { tally, figures, commands } = trace;
   const { network, health } = tally;
   const failedNet = network.refused + network.unanswered;
   const secrets = tally.counted.secrets.count;
@@ -607,6 +827,11 @@ function tabCards(trace, live) {
     tools: secrets
       ? { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" }
       : { detail: topTools || "no call" },
+    commands: commands.flagged
+      ? { count: commands.all, detail: `${fmt.count(commands.flagged)} flagged`, tone: "serious" }
+      : commands.all
+        ? { count: commands.all, detail: `${fmt.count(commands.git)} of git or gh` }
+        : { ...unknown, detail: once },
     files: outside
       ? { count: written, detail: `${fmt.count(outside)} outside the project`, tone: "warning" }
       : {
@@ -724,6 +949,12 @@ function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, e
       label: "tools",
       count: trace.figures.calls,
       render: () => h(ToolsTab, { trace, live, opened }),
+    },
+    {
+      id: "commands",
+      label: "commands",
+      keep: true,
+      render: () => h(CommandsTab, { slug, id, trace, live }),
     },
     { id: "files", label: "files", render: () => h(FilesTab, { trace, opened }) },
     {

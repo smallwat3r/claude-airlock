@@ -493,6 +493,66 @@ export interface Tally {
   };
 }
 
+/** What the commands of a trace come to. */
+export interface CommandCounts {
+  /** The programs started in it. */
+  all: number;
+  /** Of those, how many are listed: the first, up to the most a trace keeps. */
+  kept: number;
+  /** Of those listed, the commands of git and gh, and those that call for a look. */
+  git: number;
+  flagged: number;
+}
+
+/**
+ * Why a git or gh command calls for a look: it sends something out of
+ * the session, rewrites history or throws work away, or changes what is
+ * trusted (hooks, credentials, the author).
+ */
+export interface CommandFlag {
+  flag: "out" | "rewrite" | "trust";
+  why: string;
+}
+
+/** What a git or gh command does, as its command line says. */
+export interface GitOp {
+  tool: "git" | "gh";
+  /** Its operation, of gh its group and action, empty for none. */
+  op: string;
+  /** The directory it works in, empty where not known. */
+  repo: string;
+  /** The remote it names, a name, a URL or of gh a repository, empty for none. */
+  remote: string;
+  /** Whether it reaches a remote. */
+  reaches: boolean;
+  flags: CommandFlag[];
+}
+
+/** A program started in a session, a row of .../commands. */
+export interface Command {
+  /** The place of its event in the trace. */
+  i: number;
+  t: number;
+  pid: number;
+  ppid: number;
+  /** The path of its program, empty where not recorded. */
+  exe: string;
+  argv: string[];
+  /** The directory it started in, empty where not recorded. */
+  cwd: string;
+  /** The name of the program that started it, empty where not known. */
+  parent: string;
+  /** Null of a program that is neither git nor gh. */
+  git: GitOp | null;
+  /** What it and what it started sent and received, at every place they reached. */
+  bytes_out: number;
+  bytes_in: number;
+  /** Where it and what it started connected, the places that most need a look first. */
+  reached: Destination[];
+  /** How many places it reached past those listed. */
+  more_reached: number;
+}
+
 /** A trace that was made: why is empty. */
 export interface TraceRead {
   /** The conversation's id. */
@@ -507,6 +567,7 @@ export interface TraceRead {
   /** How many events it has. */
   events: number;
   tally: Tally;
+  commands: CommandCounts;
   why: "";
 }
 
@@ -520,6 +581,7 @@ export interface TraceUnread {
   flagged: Empty;
   events: 0;
   tally: Empty;
+  commands: { all: 0; kept: 0; git: 0; flagged: 0 };
   why: string;
 }
 
@@ -543,6 +605,17 @@ export interface EventsPage {
   all: number;
   offset: number;
   events: TraceEvent[];
+}
+
+/** GET .../commands: those a choice takes, a page at a time. all counts those not kept too. */
+export interface CommandsPage {
+  schema: Schema;
+  /** When the trace they are of was made. */
+  made: number;
+  total: number;
+  all: number;
+  offset: number;
+  commands: Command[];
 }
 
 /** An event's values as --trace --json writes them, those of its kind after the first five. */

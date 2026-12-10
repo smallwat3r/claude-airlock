@@ -1,0 +1,239 @@
+"""The commands a session ran, as the dashboard lists them: each program
+started in it, with the directory it started in, the program that started
+it, where it and the programs it started connected, and of git and gh what
+the command does (see git_ops.py). Made once from the events of a trace,
+with the trace's view (see made_commands).
+
+A process told of with the program and the command line of the process
+that made it is that process still, made and not yet another program (a
+fork, a subshell): it is not listed, and what it does is put with the one
+it was made by. A connection is put with the command of the process that
+held it, as the record names that, and with the git or gh command that
+process comes from where one does: what a git push opens, the ssh it
+starts or the helper of HTTPS opens."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+
+from ..events import Event, Kind, Who
+from .destinations import Destination, destination_key, is_connection
+from .git_ops import Flagged, GitOp, git_op, program_name
+
+# The most commands of a trace kept, the first ones: a build starts tens
+# of thousands of programs, a page lists them a page at a time
+MOST_COMMANDS = 20_000
+# How far up the programs that started a process a git or gh command is
+# looked for, for its connections to be put with it too
+MOST_UP = 8
+# Of each command, the most places it connected to that it lists, those
+# that most need a look first, see Destination.rank
+MOST_PLACES = 20
+
+
+@dataclass(frozen=True)
+class Command:
+    """A program started in a session: the place of its event in the
+    trace, when, its process and the one that made it, its program and
+    command line, the directory it started in, empty where that was not
+    recorded, what it does of git or gh, the name of the program that
+    started it, empty where not known, and where it and what it started
+    connected."""
+
+    place: int
+    when: float
+    pid: int
+    ppid: int
+    program: str
+    argv: tuple[str, ...]
+    cwd: str
+    git: GitOp | None
+    parent: str = ""
+    reached: tuple[Destination, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return program_name(self.program, self.argv)
+
+    @property
+    def flags(self) -> tuple[Flagged, ...]:
+        return self.git.flags if self.git is not None else ()
+
+    @property
+    def sent(self) -> int:
+        """What it and what it started sent, to every place they reached."""
+        return sum(place.bytes_out for place in self.reached)
+
+    @property
+    def received(self) -> int:
+        return sum(place.bytes_in for place in self.reached)
+
+    @property
+    def text(self) -> str:
+        """What a search looks in: its command line and its directory, in
+        small letters."""
+        return " ".join((*self.argv, self.cwd)).lower()
+
+    def said(self) -> dict:
+        ranked = sorted(self.reached, key=Destination.rank, reverse=True)
+        return {
+            "i": self.place,
+            "t": self.when,
+            "pid": self.pid,
+            "ppid": self.ppid,
+            "exe": self.program,
+            "argv": list(self.argv),
+            "cwd": self.cwd,
+            "parent": self.parent,
+            "git": self.git.said() if self.git is not None else None,
+            "bytes_out": self.sent,
+            "bytes_in": self.received,
+            "reached": [place.said() for place in ranked[:MOST_PLACES]],
+            "more_reached": max(0, len(ranked) - MOST_PLACES),
+        }
+
+
+def _started(place: int, event: Event) -> Command:
+    """A command as the event of its start tells it, with no parent nor
+    place reached yet."""
+    values = event.fields
+    given = values.get("argv")
+    program = str(values.get("exe") or "")
+    argv = tuple(str(arg) for arg in given) if isinstance(given, list) else ()
+    cwd = str(values.get("cwd") or "")
+    return Command(
+        place,
+        event.when,
+        _int(values.get("pid")),
+        _int(values.get("ppid")),
+        program,
+        argv,
+        cwd,
+        git_op(program, argv, cwd),
+    )
+
+
+@dataclass(frozen=True)
+class Commands:
+    """The commands of a trace, as many as were kept (see MOST_COMMANDS),
+    and how many there were in all."""
+
+    kept: tuple[Command, ...] = ()
+    total: int = 0
+
+    def said(self) -> dict:
+        """What the trace says of its commands, for the card of their tab."""
+        return {
+            "all": self.total,
+            "kept": len(self.kept),
+            "git": sum(command.git is not None for command in self.kept),
+            "flagged": sum(bool(command.flags) for command in self.kept),
+        }
+
+    @property
+    def bytes(self) -> int:
+        """About how much it holds, see TraceView.bytes."""
+        return sum(
+            256 + sum(len(arg) for arg in one.argv) + 256 * len(one.reached)
+            for one in self.kept
+        )
+
+
+@dataclass
+class _Made:
+    """A command as it is being made, see _Making: the command of the
+    process that started it, by its place among those made, none where it
+    is not known, and where it connected so far."""
+
+    command: Command
+    parent: int | None
+    reached: dict[tuple, Destination] = field(default_factory=dict)
+
+
+@dataclass
+class _Making:
+    """The commands of a trace as its events are gone through, in the
+    order they happened: the commands made, and the command each process
+    is at that moment, by its place among them."""
+
+    made: list[_Made] = field(default_factory=list)
+    of_pid: dict[int, int] = field(default_factory=dict)
+    total: int = 0
+
+    def started(self, place: int, event: Event) -> None:
+        command = _started(place, event)
+        parent = self.of_pid.get(command.ppid)
+        if parent is not None:
+            was = self.made[parent].command
+            if (was.program, was.argv) == (command.program, command.argv):
+                # Made, not yet another program
+                self.of_pid[command.pid] = parent
+                return
+        self.total += 1
+        if len(self.made) >= MOST_COMMANDS:
+            self.of_pid.pop(command.pid, None)
+            return
+        self.of_pid[command.pid] = len(self.made)
+        self.made.append(_Made(command, parent))
+
+    def connected(self, event: Event) -> None:
+        """Put a connection with the command of the process that held it,
+        and with the git or gh command that one comes from."""
+        process = event.fields.get("process")
+        if not isinstance(process, dict):
+            return
+        at = self.of_pid.get(_int(process.get("pid")))
+        if at is None:
+            return
+        key = destination_key(event)
+        for one in self._with(at):
+            one.reached.setdefault(key, Destination(*key)).add(event)
+
+    def _with(self, at: int) -> Iterator[_Made]:
+        """The command at a place, and the nearest git or gh command among
+        the ones that started it, where there is one."""
+        made = self.made[at]
+        yield made
+        if made.command.git is not None:
+            return
+        up = made.parent
+        for _ in range(MOST_UP):
+            if up is None:
+                return
+            if self.made[up].command.git is not None:
+                yield self.made[up]
+                return
+            up = self.made[up].parent
+
+    def commands(self) -> Commands:
+        kept = tuple(
+            dataclasses.replace(
+                made.command,
+                parent=(
+                    "" if made.parent is None else self.made[made.parent].command.name
+                ),
+                reached=tuple(made.reached.values()),
+            )
+            for made in self.made
+        )
+        return Commands(kept, self.total)
+
+
+def made_commands(events: Sequence[Event]) -> Commands:
+    """The commands of the events of a trace, in the order they happened,
+    each with where it connected."""
+    making = _Making()
+    for place, event in enumerate(events):
+        if event.who is not Who.SANDBOX:
+            continue
+        if event.kind is Kind.EXEC:
+            making.started(place, event)
+        elif is_connection(event):
+            making.connected(event)
+    return making.commands()
+
+
+def _int(value: object) -> int:
+    return value if type(value) is int else -1

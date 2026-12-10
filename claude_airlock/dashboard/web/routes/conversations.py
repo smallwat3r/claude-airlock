@@ -1,5 +1,5 @@
-"""A conversation of a project: its trace, its events a page at a time,
-and one of them whole."""
+"""A conversation of a project: its trace, its events and the commands it
+ran a page at a time, and one of its events whole."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query
 
 from ..dependencies import DashboardDep, Segment
-from ..params import EventsAsked
+from ..params import CommandsAsked, EventsAsked
 from ..responses import Json
 
 router = APIRouter(prefix="/projects/{project}/conversations/{conversation}")
@@ -35,6 +35,19 @@ def events(
         asked.offset,
         asked.limit,
         asked.latest_first,
+    )
+    return Json(said)
+
+
+@router.get("/commands")
+def commands(
+    project: Segment,
+    conversation: Segment,
+    asked: Annotated[CommandsAsked, Query()],
+    dashboard: DashboardDep,
+) -> Json:
+    said = dashboard.commands(
+        project, conversation, asked.query(), asked.offset, asked.limit
     )
     return Json(said)
 

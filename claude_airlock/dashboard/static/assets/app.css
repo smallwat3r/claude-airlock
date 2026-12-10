@@ -980,6 +980,15 @@ svg {
   color: var(--color-text-tertiary);
 }
 
+/* The flags of a command, each a reason that the session's own words, a
+   URL or an author, can make long: cut short, whole in its title */
+.cell-flags .tag {
+  max-width: var(--size-cell-projects);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
 .table--top .cell-project .st {
   margin-right: var(--space-2);
 }

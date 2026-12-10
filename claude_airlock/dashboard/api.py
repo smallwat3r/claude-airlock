@@ -55,6 +55,7 @@ from .catalogue import Catalogue, Project, Run, Snapshot, Status
 from .conversations import Conversations
 from .live import Hub, LiveFeed, RunLive
 from .queries import (
+    CommandQuery,
     ConversationFacts,
     ConversationQuery,
     PlaceQuery,
@@ -607,6 +608,29 @@ class Dashboard:
             "all": len(view.shown),
             "offset": offset,
             "events": listed_events(view, places[offset : offset + limit]),
+        }
+
+    def commands(
+        self,
+        slug: str,
+        conversation: str,
+        query: CommandQuery | None = None,
+        offset: int = 0,
+        limit: int = PAGE,
+    ) -> dict:
+        """The commands a conversation ran that a query takes, all of them
+        in the order they ran without one, limit of them from the one at
+        offset: past the last, none."""
+        view, _ = self._trace(slug, conversation)
+        chosen = (query or CommandQuery()).chosen(view.commands.kept)
+        offset = min(offset, len(chosen))
+        return {
+            "schema": SCHEMA,
+            "made": view.made,
+            "total": len(chosen),
+            "all": view.commands.total,
+            "offset": offset,
+            "commands": [one.said() for one in chosen[offset : offset + limit]],
         }
 
     def event(self, slug: str, conversation: str, place: int) -> dict:

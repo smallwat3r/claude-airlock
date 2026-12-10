@@ -11,6 +11,7 @@ in the forms a page asks for.
   - What its events come to: where it connected and how much it carried,
     what it looked up, what it ran, the files of secrets its processes
     opened, how it used its memory and CPU, its uses of the doors.
+  - The commands it ran, with where each connected (see commands.py).
   - The header and the figures of the trace, as its header says them.
 
 A session can write any amount of anything, so what is kept of a trace
@@ -29,17 +30,16 @@ from datetime import datetime
 from pathlib import Path
 
 from ..events import Event, Kind, Who, Wrong
-from ..recording.net.connection import Went
 from ..report.layout import event_json
 from ..report.records.net_events import (
-    asked_for,
     made_connection,
     proxied_containers,
-    proxy_request,
     to_the_proxy,
 )
 from ..report.session_trace import SessionTrace
 from ..report.transcripts.summary import Figures, Flagged
+from .commands import Commands, made_commands
+from .destinations import Destination, destination_key, is_connection
 
 # The most bytes of the events of one trace kept whole, as JSON: past it,
 # those after are kept without their one page, see TraceView.full
@@ -57,9 +57,6 @@ LINE_LISTED = 1200
 # points of a series of health
 MOST_LISTED = 200
 MOST_POINTS = 720
-# What an event of the network that is no connection holds: one of what
-# was sent to the model, or of an upload
-_UPLOAD_KEYS = ("upload", "answer")
 
 
 def _cut(text: str, most: int) -> str:
@@ -137,122 +134,6 @@ class Choice:
             and (self.wrong is None or (shown.wrong > int(Wrong.NO)) is self.wrong)
             and all(text in shown.text for text in self.texts)
         )
-
-
-def is_connection(event: Event) -> bool:
-    """Whether an event the launcher recorded is of a connection, made by
-    the session or to it, or of a request through the egress proxy: not
-    of an upload, nor of what was sent to the model."""
-    return (
-        event.who is Who.SANDBOX
-        and event.kind is Kind.NET
-        and not any(key in event.fields for key in _UPLOAD_KEYS)
-    )
-
-
-def destination_key(event: Event) -> tuple[str, str, str, object]:
-    """Where a connection went: by what, the name of the host, its
-    address and the port. Of a request to the egress proxy, the host it
-    asked for, the proxy's log has no address of it."""
-    values = event.fields
-    protocol = str(values.get("protocol") or values.get("transport") or "?")
-    if proxy_request(event):
-        return protocol, asked_for(values), "", values.get("port")
-    return (
-        protocol,
-        str(values.get("name") or ""),
-        str(values.get("address") or ""),
-        values.get("port"),
-    )
-
-
-@dataclass(slots=True)
-class Destination:
-    """Where a session connected, what it did there in all: of what it
-    opened, how many were refused and how many never answered, which
-    --trace says in red, as it does those the egress proxy denied."""
-
-    protocol: str
-    name: str
-    address: str
-    port: object
-    count: int = 0
-    bytes_out: int = 0
-    bytes_in: int = 0
-    denied: int = 0
-    refused: int = 0
-    unanswered: int = 0
-    flagged: int = 0
-    inbound: int = 0
-    new: bool = False
-    first: float = 0.0
-    last: float = 0.0
-
-    def add(self, event: Event) -> None:
-        values = event.fields
-        self.count += 1
-        self.bytes_out += _count(values.get("bytes_out"))
-        # What came back of a request to the egress proxy is its size
-        back = values.get("bytes") if proxy_request(event) else values.get("bytes_in")
-        self.bytes_in += _count(back)
-        self.denied += bool(values.get("denied"))
-        if not values.get("inbound"):
-            outcome = values.get("outcome")
-            self.refused += outcome == Went.REFUSED
-            self.unanswered += outcome == Went.NO_ANSWER
-        self.flagged += bool(values.get("flagged"))
-        self.inbound += bool(values.get("inbound"))
-        self.new = self.new or bool(values.get("new"))
-        self.first = min(self.first or event.when, event.when)
-        self.last = max(self.last, event.when)
-
-    def merge(self, other: Destination) -> None:
-        """Add what was done at the same place another time."""
-        self.count += other.count
-        self.bytes_out += other.bytes_out
-        self.bytes_in += other.bytes_in
-        self.denied += other.denied
-        self.refused += other.refused
-        self.unanswered += other.unanswered
-        self.flagged += other.flagged
-        self.inbound += other.inbound
-        self.new = self.new or other.new
-        self.first = min(self.first or other.first, other.first or self.first)
-        self.last = max(self.last, other.last)
-
-    @property
-    def failed(self) -> int:
-        """How many of its connections were not made."""
-        return self.refused + self.unanswered
-
-    def rank(self) -> tuple[int, int, int, int]:
-        """What puts the places that most need a look first: those denied,
-        then those not answered, then by what was carried and how often."""
-        return (self.denied, self.failed, self.bytes_out + self.bytes_in, self.count)
-
-    def said(self) -> dict:
-        return {
-            "protocol": self.protocol,
-            "name": self.name,
-            "address": self.address,
-            "port": self.port,
-            "count": self.count,
-            "bytes_out": self.bytes_out,
-            "bytes_in": self.bytes_in,
-            "denied": self.denied,
-            "refused": self.refused,
-            "unanswered": self.unanswered,
-            "flagged": self.flagged,
-            "inbound": self.inbound,
-            "new": self.new,
-            "first": self.first,
-            "last": self.last,
-        }
-
-
-def _count(value: object) -> int:
-    """A count of a record, none for what is not one."""
-    return value if type(value) is int and value > 0 else 0
 
 
 def _number(value: object) -> float | None:
@@ -484,8 +365,8 @@ class TraceView:
     conversation it is of, when it was made, its header and title, the
     figures of its transcripts and how many of what it read or called were
     flagged, each event as a list shows it and whole (none for one past
-    MOST_KEPT_BYTES), and what its events come to. Of a trace that could
-    not be made, why, with nothing else."""
+    MOST_KEPT_BYTES), what its events come to, and the commands it ran.
+    Of a trace that could not be made, why, with nothing else."""
 
     path: Path
     made: float
@@ -496,6 +377,7 @@ class TraceView:
     shown: tuple[Shown, ...] = ()
     full: tuple[str | None, ...] = ()
     tally: dict = field(default_factory=dict)
+    commands: Commands = field(default_factory=Commands)
     why: str = ""
     # The stamps of the files it was made of, see stamps of
     # conversations.py, for whoever keeps it to tell when it is stale
@@ -506,7 +388,7 @@ class TraceView:
         """About how much it holds, for what keeps several to bound."""
         whole = sum(len(one) for one in self.full if one is not None)
         listed = sum(len(shown.text) * 2 for shown in self.shown)
-        return whole + listed + 512 * len(self.shown)
+        return whole + listed + 512 * len(self.shown) + self.commands.bytes
 
     def chosen(self, choice: Choice) -> list[int]:
         """The places of the events a choice takes, in the order they
@@ -523,6 +405,7 @@ class TraceView:
             "flagged": self.flagged,
             "events": len(self.shown),
             "tally": self.tally,
+            "commands": self.commands.said(),
             "why": self.why,
         }
 
@@ -552,6 +435,7 @@ def made_view(
         tuple(shown),
         tuple(full),
         tally.said(),
+        made_commands(traced.events),
         made_of=made_of,
     )
 

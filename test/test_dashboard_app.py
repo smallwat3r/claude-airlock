@@ -264,6 +264,11 @@ class ApiTest(AppTest):
             ("/api/v1/runs?slug=nothing", "no such project"),
             ("/api/v1/network?slug=nothing", "no such project"),
             ("/api/v1/projects/nothing/conversations", "no such project"),
+            (
+                "/api/v1/projects/nothing/conversations/c/commands?"
+                + "is=git&not_is=flagged&q=push&sort=sent&order=desc&offset=1&limit=500",
+                "no such project",
+            ),
         ],
     )
     def test_what_is_not_there_is_said_as_json(self, path: str, error: str):
@@ -304,6 +309,11 @@ class ApiTest(AppTest):
             "/api/v1/projects/p/conversations/c/events/-1",
             "/api/v1/projects/p/conversations/c/events?" + "who=a&" * 51,
             "/api/v1/projects/p/conversations/c/events?" + "q=a&" * 21,
+            "/api/v1/projects/p/conversations/c/commands?only=git",
+            "/api/v1/projects/p/conversations/c/commands?sort=program",
+            "/api/v1/projects/p/conversations/c/commands?limit=501",
+            "/api/v1/projects/p/conversations/c/commands?order=up",
+            "/api/v1/projects/p/conversations/c/commands?" + "q=a&" * 21,
         ],
     )
     def test_a_request_out_of_bounds_is_refused_as_json(self, path: str):

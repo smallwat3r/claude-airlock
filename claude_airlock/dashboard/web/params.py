@@ -17,10 +17,12 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from ..api import MOST_PAGE, MOST_PAGE_EVENTS, PAGE, PAGE_EVENTS, SEGMENT, choice_of
 from ..queries import (
+    COMMAND_SORTS,
     CONVERSATION_SORTS,
     MOST_TEXTS,
     PLACE_SORTS,
     RUN_SORTS,
+    CommandQuery,
     ConversationQuery,
     PlaceQuery,
     RunQuery,
@@ -135,6 +137,26 @@ class PlacesAsked(PageAsked):
             not_ports=lowered(self.not_port),
             protocols=lowered(self.protocol),
             not_protocols=lowered(self.not_protocol),
+            is_=lowered(self.is_),
+            not_is=lowered(self.not_is),
+            texts=searched(self.q),
+            sort=self.sort,
+            descending=self.descending,
+        )
+
+
+class CommandsAsked(PageAsked):
+    """What GET .../commands takes, see CommandQuery: in the order they
+    ran unless asked otherwise."""
+
+    is_: Annotated[Names, Field(alias="is")] = []
+    not_is: Names = []
+    q: Words = []
+    sort: Annotated[str, _sorted_by(COMMAND_SORTS)] = "when"
+    order: Order = "asc"
+
+    def query(self) -> CommandQuery:
+        return CommandQuery(
             is_=lowered(self.is_),
             not_is=lowered(self.not_is),
             texts=searched(self.q),

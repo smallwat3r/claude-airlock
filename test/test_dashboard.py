@@ -24,7 +24,15 @@ import pytest
 from harness import LauncherTest
 from packets import answer, dns_response, pcap_file, tcp
 
-from claude_airlock.dashboard import access, api, conversations, live, queries
+from claude_airlock.dashboard import (
+    access,
+    api,
+    commands,
+    conversations,
+    live,
+    queries,
+    traces,
+)
 from claude_airlock.dashboard.access import Access
 from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
 from claude_airlock.dashboard.containers import Listing
@@ -641,6 +649,32 @@ class ApiTest(LauncherTest):
         # Past the last, none
         later = self.dashboard.events(self.slug, self.CONVERSATION, everything, 99)
         assert (later["offset"], later["events"]) == (4, [])
+
+    def test_the_commands_of_a_conversation_as_a_page_chooses(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        def ran(pid: int, *argv: str) -> Event:
+            values = {"pid": pid, "ppid": 1, "exe": f"/bin/{argv[0]}", "argv": [*argv]}
+            return Event(1.0, Who.SANDBOX, Kind.EXEC, [argv[0]], values)
+
+        made = commands.made_commands(
+            [ran(10, "git", "status"), ran(11, "git", "push", "-f"), ran(12, "make")]
+        )
+        monkeypatch.setattr(traces, "made_commands", lambda _events: made)
+        said = self.dashboard.commands(self.slug, self.CONVERSATION)
+        assert [one["argv"][0] for one in said["commands"]] == ["git", "git", "make"]
+        assert (said["total"], said["all"], said["offset"]) == (3, 3, 0)
+        flagged = queries.CommandQuery(frozenset({"flagged"}))
+        said = self.dashboard.commands(self.slug, self.CONVERSATION, flagged)
+        assert [one["git"]["op"] for one in said["commands"]] == ["push"]
+        assert (said["total"], said["all"]) == (1, 3)
+        latest = queries.CommandQuery(descending=True)
+        said = self.dashboard.commands(self.slug, self.CONVERSATION, latest, 1, 1)
+        assert [one["pid"] for one in said["commands"]] == [11]
+        later = self.dashboard.commands(self.slug, self.CONVERSATION, offset=9)
+        assert (later["offset"], later["commands"]) == (3, [])
+        trace = self.dashboard.conversation(self.slug, self.CONVERSATION)["trace"]
+        assert trace["commands"] == {"all": 3, "kept": 3, "git": 2, "flagged": 1}
 
     def test_the_runs_a_query_takes_a_page_at_a_time(self):
         self.write_session(self.host, "claude-other")

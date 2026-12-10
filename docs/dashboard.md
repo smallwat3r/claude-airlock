@@ -125,6 +125,19 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 - **tools**, the tool calls by tool, the programs run, files of secrets
   opened, what listened, and each use of the SSH agent or the Docker
   socket.
+- **commands**, each program the sandbox started, with its command line,
+  the directory it started in, the program that started it, and where
+  it and the programs it started connected, with the bytes sent. Of git
+  and `gh`, what calls for a look is flagged: what sends something out
+  (a push, a new remote, a write on GitHub), what rewrites history or
+  throws work away (a force push, `reset --hard`, `clean -f`, `branch
+  -D`), and what changes what is trusted (hooks skipped, a credential
+  helper, another author). The buttons above choose the commands of git
+  and `gh`, or those flagged. The filter takes one kind of flag too
+  (`is:out`, `is:rewrite`, `is:trust`), `is:reached` for those that
+  connected, and a minus for the opposite (`-is:git`). What a command
+  line says is what was asked for: a program named git can be anything,
+  and an alias is not followed.
 - **files**, the files written, by their whole paths, those outside the
   project apart, and the pages fetched, by host.
 - **health**, the memory, CPU and processes of the sandbox over the
@@ -136,7 +149,8 @@ again on `refresh`, or every 15 seconds once that is ticked: its calls,
 the files it wrote and the pages it fetched as they come. Its health
 tab draws the sandbox as the dashboard follows it, and the net tab of a
 filtered session its requests through the egress proxy. Its other
-connections and the programs it ran show once the session is over, see
+connections, the programs and the commands it ran show once the session
+is over, see
 [what it reaches](#the-key-and-what-it-reaches).
 
 ### The network
@@ -259,6 +273,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures and what its events come to |
 | `GET .../ID/events[?who=&what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
 | `GET .../ID/events/N` | one event, whole |
+| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, those of git and `gh` (`is=git`), flagged (`is=flagged`, or `out`, `rewrite`, `trust`) or that connected (`is=reached`), a page at a time |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 Every route reads, none changes anything. A value says what `--trace`

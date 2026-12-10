@@ -29,8 +29,9 @@ from ..report.records.net_events import capture_events
 from ..settings import Host
 from .catalogue import Project, Run
 from .conversations import stamp
+from .destinations import Destination, destination_key, is_connection
 from .kept import Kept, Maker
-from .traces import MOST_LISTED, Destination, destination_key, is_connection
+from .traces import MOST_LISTED
 
 # Of a run, the most places kept, see the module
 MOST_PLACES = MOST_LISTED
