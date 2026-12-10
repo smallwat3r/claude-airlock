@@ -96,3 +96,120 @@ test("a text with nothing unseen is as it was", () => {
     assert.equal(fmt.unseenShown(text), text);
   }
 });
+
+test("what is no number is written as none, never as NaN or undefined", () => {
+  for (const value of [null, undefined, NaN, Infinity, -Infinity, "12", {}, [], true]) {
+    for (const name of [
+      "count",
+      "cost",
+      "bytes",
+      "memory",
+      "percent",
+      "duration",
+      "tokens",
+      "ago",
+    ]) {
+      const said = fmt[name](value);
+      assert.equal(said, fmt.NONE, `${name}(${String(value)})`);
+    }
+    assert.equal(fmt.time(value), fmt.NONE);
+    assert.equal(fmt.when(value), fmt.NONE);
+    assert.equal(fmt.fullTime(value), "");
+    assert.equal(fmt.isoTime(value), undefined);
+  }
+});
+
+// As size() of report/shown.py writes each, which --trace shows: taken
+// from it, the values at the change of each unit and those exactly half
+// way between two figures among them
+const SIZES = [
+  [0, "0 B"],
+  [1, "1 B"],
+  [950, "950 B"],
+  [999, "999 B"],
+  [1000, "1 kB"],
+  [1499, "1 kB"],
+  [1500, "2 kB"],
+  [1536, "2 kB"],
+  [2500, "2 kB"],
+  [6500, "6 kB"],
+  [7500, "8 kB"],
+  [999499, "999 kB"],
+  [999500, "1 MB"],
+  [999600, "1 MB"],
+  [1000000, "1 MB"],
+  [1500000, "2 MB"],
+  [2500000, "2 MB"],
+  [999499999, "999 MB"],
+  [999500000, "1.0 GB"],
+  [1000000000, "1.0 GB"],
+  [1250000000, "1.2 GB"],
+  [2250000000, "2.2 GB"],
+  [2300000000, "2.3 GB"],
+  [2350000000, "2.4 GB"],
+  [2750000000, "2.8 GB"],
+  [999949999999, "999.9 GB"],
+  [999950000000, "1.0 TB"],
+  [1000000000000, "1.0 TB"],
+  [1250000000000, "1.2 TB"],
+  [2250000000000000, "2250.0 TB"],
+];
+
+test("a size is written as --trace writes it, half way between two figures too", () => {
+  for (const [value, said] of SIZES) assert.equal(fmt.bytes(value), said, String(value));
+});
+
+test("memory is written as top does, in binary units, one rounded up to a unit in the next", () => {
+  assert.equal(fmt.memory(0), "0B");
+  assert.equal(fmt.memory(1023), "1023B");
+  assert.equal(fmt.memory(1024), "1.0K");
+  assert.equal(fmt.memory(1.8 * 2 ** 30), "1.8G");
+  assert.equal(fmt.memory(16 * 2 ** 30), "16G");
+  assert.equal(fmt.memory(2 ** 30 - 1), "1.0G");
+});
+
+test("a length of time runs its two largest units together, none below nothing", () => {
+  assert.equal(fmt.duration(0), "0s");
+  assert.equal(fmt.duration(59.9), "59s");
+  assert.equal(fmt.duration(60), "1m00s");
+  assert.equal(fmt.duration(24 * 60 + 49), "24m49s");
+  assert.equal(fmt.duration(3661), "1h01m");
+  assert.equal(fmt.duration(86400 + 3 * 3600), "1d03h");
+  // A clock a little off
+  assert.equal(fmt.duration(-5), "0s");
+});
+
+test("a time ago is said in its largest unit, a moment ahead as now", () => {
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0) / 1000;
+  assert.equal(fmt.ago(now - 5, now), "now");
+  assert.equal(fmt.ago(now + 30, now), "now");
+  assert.equal(fmt.ago(now + 3600, now), "soon");
+  assert.equal(fmt.ago(now - 59, now), "59s ago");
+  assert.equal(fmt.ago(now - 180, now), "3m ago");
+  assert.equal(fmt.ago(now - 2 * 3600, now), "2h ago");
+  assert.equal(fmt.ago(now - 6 * 86400, now), "6d ago");
+});
+
+test("counts are whole, compact past ten thousand, and said with their noun", () => {
+  assert.equal(fmt.count(0), "0");
+  assert.equal(fmt.count(1.5), "2");
+  assert.equal(fmt.plural(1, "session"), "1 session");
+  assert.equal(fmt.plural(0, "session"), "0 sessions");
+  assert.equal(fmt.plural(2, "match", "matches"), "2 matches");
+  assert.notEqual(fmt.count(12345), "12345");
+  assert.equal(fmt.percent(12.345), "12%");
+  assert.equal(fmt.percent(12.345, 1), "12.3%");
+});
+
+test("an id is cut to its first eight characters, what is no text to none", () => {
+  assert.equal(fmt.shortId("70c0f35a-59bc-456c-bdec-7c1aaf1450a6"), "70c0f35a");
+  assert.equal(fmt.shortId("$(sh x)"), "$(sh x)");
+  assert.equal(fmt.shortId(null), "");
+  assert.equal(fmt.shortId({ toString: () => "$(sh x)" }), "");
+});
+
+test("words are listed as a sentence has them", () => {
+  assert.equal(fmt.listed(["health"]), "health");
+  assert.equal(fmt.listed(["programs", "health"]), "programs and health");
+  assert.equal(fmt.listed(["a", "b", "c"]), "a, b and c");
+});

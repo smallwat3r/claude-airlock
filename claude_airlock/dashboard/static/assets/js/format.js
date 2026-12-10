@@ -52,6 +52,22 @@ export function cost(value) {
 }
 
 /**
+ * A figure to so many decimals as Python writes one, which --trace does:
+ * one exactly half way between two goes to the even of them (6.5 is 6,
+ * 2.25 is 2.2), where toFixed takes the larger
+ * @param {number} value
+ * @param {number} digits
+ */
+function fixed(value, digits) {
+  // Half way exactly, as a figure in binary can be: an odd count of the
+  // halves of the last decimal's power of two
+  const halves = value * 2 ** (digits + 1);
+  if (!Number.isInteger(halves) || halves % 2 === 0) return value.toFixed(digits);
+  const below = Math.round(value * 10 ** digits - 0.5);
+  return ((below % 2 === 0 ? below : below + 1) / 10 ** digits).toFixed(digits);
+}
+
+/**
  * In the unit its figure is under 1000 in once rounded, as --trace
  * writes it (see size of shown.py)
  * @param {unknown} value
@@ -65,11 +81,11 @@ export function bytes(value) {
     ["MB", 0],
     ["GB", 1],
   ])) {
-    const text = left.toFixed(digits);
+    const text = fixed(left, digits);
     if (Number(text) < 1000) return `${text} ${unit}`;
     left /= 1000;
   }
-  return `${left.toFixed(1)} TB`;
+  return `${fixed(left, 1)} TB`;
 }
 
 // Memory as the limits are set, in binary units, as top writes it: one
