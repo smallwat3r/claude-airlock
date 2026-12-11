@@ -354,6 +354,37 @@ class CopyTest(LauncherTest):
         assert notes[2].startswith("# chat        the reply, 1 line, the terminal was")
         assert clipboard.copied == [flood, flood, "all of it"]
 
+    def test_a_reply_being_written_is_said_not_to_be_the_one_copied(self):
+        # It is kept once it is over: /copy has the one before meanwhile,
+        # which is not the one on the screen
+        kept = copied.Replies()
+        where = page()
+        replies = replying.ReplyStream(where, lambda: None, kept.take)
+        clipboard = Clipboard()
+        copier = copied.Copier(where, clipboard, kept, None, lambda: replies.telling)
+        start = {"type": "content_block_start", "content_block": {"type": "text"}}
+        said = {"type": "text", "text": "the one before"}
+        with written() as lines:
+            replies.whole({"type": "assistant", "message": {"content": [said]}})
+            shown = len(lines_now(lines).splitlines())
+            replies.piece(start)
+            replies.piece({"type": "content_block_delta", "delta": {"text": "now"}})
+            copier.copy(["2"])
+            copier.copy([])
+            replies.piece({"type": "content_block_stop"})
+            copier.copy([])
+            # Nor is it said while claude thinks, which is never copied
+            replies.thinking = ThinkingShown.WHOLE
+            thought = {"type": "thinking", "thinking": ""}
+            replies.piece({"type": "content_block_start", "content_block": thought})
+            copier.copy([])
+        none = "# chat        no such reply of claude's in this chat to copy"
+        assert lines[shown] == f"{none}, {copied.STILL_WRITTEN}"
+        notes = [line for line in lines[shown:] if "the reply, " in line]
+        assert copied.STILL_WRITTEN in notes[0]
+        assert not any(copied.STILL_WRITTEN in note for note in notes[1:])
+        assert clipboard.copied == ["the one before", "now", "now"]
+
     def test_what_is_not_copied_is_said(self):
         copier, clipboard, path = self.copier("x" * (copied.MOST_ESCAPED + 1))
         with written() as lines:

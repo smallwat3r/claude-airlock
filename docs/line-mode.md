@@ -383,7 +383,9 @@ What is copied is cleaned of escapes and control characters, the reply
 is the session's to write. Past 74 kB it goes to the file alone. It is a
 reply as line mode showed it: where replies came faster than they can be
 read and some of one was left out, the line says so (`NOT all of that
-reply was shown`), and a reply left out whole is not copied.
+reply was shown`), and a reply left out whole is not copied. A reply
+that is still being written can be copied once it is whole: until then
+`/copy` has the one before it, and says so.
 
 `/rewind` lists the latest 10 prompts of this chat, says for the one you
 pick which files would be put back and how many lines come back and go,

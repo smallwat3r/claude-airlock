@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import threading
 from collections import deque
+from collections.abc import Callable
 from typing import NamedTuple, Protocol
 
 from ...events import clean, flat
@@ -47,6 +48,9 @@ MOST_ESCAPED = 74_000
 CODE = "code"
 # What is said of a reply that is copied and was not shown whole
 NOT_ALL_SHOWN = "NOT all of that reply was shown, it came faster than could be read"
+# What is said of what is copied while a reply is being written: that one
+# is kept once it is over, and the latest there is to copy is another
+STILL_WRITTEN = "NOT the reply being written, that one can be copied once it is whole"
 
 
 class Reply(NamedTuple):
@@ -92,15 +96,23 @@ class Clipboard(Protocol):
 class Copier:
     """/copy, see the module: the latest reply, /copy 2 the one before,
     /copy code the last block of code of the latest reply. Written to
-    path too, none to write nowhere."""
+    path too, none to write nowhere. Writing says whether a reply of
+    claude's is being written, which is said: the latest is then not
+    the one on the screen."""
 
     def __init__(
-        self, page: Page, clipboard: Clipboard, replies: Replies, path: str | None
+        self,
+        page: Page,
+        clipboard: Clipboard,
+        replies: Replies,
+        path: str | None,
+        writing: Callable[[], bool] = lambda: False,
     ):
         self._page = page
         self._clipboard = clipboard
         self._replies = replies
         self._path = path
+        self._writing = writing
 
     def copy(self, words: list[str]) -> None:
         """Copy what the words name, see the class."""
@@ -112,7 +124,9 @@ class Copier:
         number = picked(back[0], MOST_REPLIES) if back else 1
         reply = None if number is None else self._replies.latest(number)
         if reply is None:
-            self._page.note("chat", "no such reply of claude's in this chat to copy")
+            none = "no such reply of claude's in this chat to copy"
+            still = f", {STILL_WRITTEN}" if self._writing() else ""
+            self._page.note("chat", none + still)
             return
         # Cleaned first, as it was before it was shown: the blocks of
         # code are then those the screen had
@@ -134,6 +148,8 @@ class Copier:
             said[0] += f" (its first {MOST_KEPT >> 20} MB)"
         if reply.cut:
             said.append(NOT_ALL_SHOWN)
+        if self._writing():
+            said.append(STILL_WRITTEN)
         fits = len(text.encode()) <= MOST_ESCAPED
         if fits and self._clipboard.copy(text):
             said.append("the terminal was asked to put it on the clipboard")

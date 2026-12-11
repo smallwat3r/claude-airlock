@@ -953,6 +953,13 @@ class ReplyStream:
         return self._writer is not None
 
     @property
+    def telling(self) -> bool:
+        """Whether a reply of claude's own is being written: it is told
+        once it is over (see ReplyStream), and until then the latest
+        reply there is to copy is the one before it."""
+        return self.writing and self._voice is REPLY
+
+    @property
     def holding(self) -> bool:
         """Whether a reply is being written that nothing else is to be
         written into yet, see HOLD_OPEN."""

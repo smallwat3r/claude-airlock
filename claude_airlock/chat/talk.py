@@ -248,7 +248,13 @@ class Chat:
         background = Background(page, parts.tasks, self._request, self._read_line)
         doers = Doers(
             show=WholeCalls(host, page, parts.seen).show,
-            copy=Copier(page, console, parts.kept, host.state.line_mode_copy).copy,
+            copy=Copier(
+                page,
+                console,
+                parts.kept,
+                host.state.line_mode_copy,
+                lambda: parts.replies.telling,
+            ).copy,
             aside=Asides(page, self._request, parts.replies.make_way).ask,
             background=background.background,
             stop=background.stop,
