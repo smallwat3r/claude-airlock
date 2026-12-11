@@ -136,6 +136,7 @@ claude-airlock --trace stats --since 7d   # this week's sessions here, summed up
 claude-airlock --trace --json | jq 'select(.what == "net")'   # as JSON Lines
 claude-airlock --dashboard           # every session of the machine, in a browser
 claude-airlock --dashboard --url     # its address alone, while a session runs
+claude-airlock --dashboard --new-key # a new key first, browsers that held the old one are locked out
 
 # Claude Code's native UI instead of line mode, see "Line mode"
 CLAUDE_AIRLOCK_LINE_MODE=0 claude-airlock  # or in the config file, for every session
@@ -197,7 +198,7 @@ What is recorded, for `--trace`:
 | `CLAUDE_AIRLOCK_PROC_LOG` | `1` | Records the processes that run, which one made each connection, the secret files they open, and the memory and CPU used. `0` turns it off |
 | `CLAUDE_AIRLOCK_API_LOG` | `0` | `1` keeps every request Claude Code sends to the model and each answer, see [docs/trace.md](docs/trace.md#the-requests-to-the-model) |
 | `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS=90` | `30` | Days `--trace` can still show a session whose transcript is gone, from the launcher's copy, see [docs/trace.md](docs/trace.md#the-transcript). From 1 to 36500 |
-| `CLAUDE_AIRLOCK_DASHBOARD` | `1` | The first session of the machine starts [the dashboard](#the-dashboard), the last removes it. `0` leaves it to `--dashboard` |
+| `CLAUDE_AIRLOCK_DASHBOARD` | `1` | A session that lasts ten seconds starts [the dashboard](#the-dashboard), the last removes it. `0` leaves it to `--dashboard` |
 
 How Claude Code runs:
 
@@ -239,7 +240,8 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
 
 - **The environment wins**, so one session can override the file. An
   empty value counts as unset, except where the tables above say what
-  empty means.
+  empty means. A launch says each restriction of the file that the
+  environment switched off or widened.
 - **Values are taken literally**: no quotes, no blanks around them,
   comments on a line of their own. A leading `~` is your home in a path.
 - **Mistakes stop the launcher**, rather than quietly hiding or limiting
@@ -321,11 +323,12 @@ sessions that reached each.
 ```
 claude-airlock --dashboard           # prints the address to open, Ctrl-C lets go of it
 claude-airlock --dashboard --url     # prints it alone and ends, while a session runs
+claude-airlock --dashboard --new-key # a new key first, browsers that held the old one are locked out
 ```
 
-- **When it runs.** The first session of the machine starts it, and the
-  last one to end removes it, unless `--dashboard` holds it up. `CLAUDE_AIRLOCK_DASHBOARD=0` leaves it to
-  `--dashboard`.
+- **When it runs.** A session starts it once it has lasted ten seconds,
+  and the last one to end removes it, unless `--dashboard` holds it up.
+  `CLAUDE_AIRLOCK_DASHBOARD=0` leaves it to `--dashboard`.
 - **Outside the sessions.** It runs beside them, never in one: in a
   container of its own, on networks no session is on. Its key is kept in
   the launcher's state directory, which no session mounts, so a session
@@ -333,12 +336,13 @@ claude-airlock --dashboard --url     # prints it alone and ends, while a session
   What a session wrote is shown as text and never run, so a transcript
   cannot run anything in your browser.
 - **Where.** On the host's loopback alone, at `http://127.0.0.1:29480` or
-  the next port that is free. The address `--dashboard` prints holds a
-  key, which the browser keeps, and a request without it is refused.
+  the next port that is free. The address `--dashboard` prints lets one
+  browser in, once and within a minute. The browser then keeps the
+  dashboard's key, and a request without it is refused.
 - **What it reaches.** It reads the launcher's records, Claude Code's
-  transcripts and the config file, read-only, and none of what a session
-  holds secret. It lists Docker's containers through a proxy that allows
-  nothing else, and acts on nothing.
+  transcripts and the launcher's config directory, read-only, and none
+  of what a session holds secret. It lists Docker's containers through a
+  proxy that allows nothing else, and acts on nothing.
 - **Ctrl-K** searches every project, session and conversation, `/`
   filters the page, and `?` lists the keys.
 
@@ -485,7 +489,7 @@ claude-airlock --attach --list       # the sessions that run, attached to none
 ```
 make check          # ruff, shellcheck, mypy, the dashboard's scripts, the tests and the bare launcher, as CI runs them
 make test K=trace   # the tests with trace in their name, K="trace and not follow" too
-make js             # the dashboard's scripts: tsc, prettier, and its copy of Preact
+make js             # the dashboard's scripts: tsc, prettier, their tests, and its copy of Preact
 make coverage       # the tests measured, what they leave unrun least covered first, htmlcov/index.html
 make smoke          # the end-to-end test against a real Docker daemon
 make upgrade        # refresh the pins, then rebuild the image

@@ -2,6 +2,9 @@
 method of Dashboard each, with no HTTP in it (web/ serves them). Every
 route reads, none changes anything.
 
+  GET /api/v1/meta                           the version of the API and
+                                             of the dashboard, and when
+                                             it started
   GET /api/v1/overview                       the host, the totals, the
                                              runs and the projects
   GET /api/v1/runs[?slug=SLUG&...]           the runs a query takes, a
@@ -28,6 +31,10 @@ route reads, none changes anything.
                                              latest first with order=desc
   GET .../ID/events/N[?made=MADE]            one event, whole: with made,
                                              of the trace made then alone
+  GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]
+                                             the programs it started,
+                                             those chosen, a page at a
+                                             time
   GET /api/v1/stream                         what the running sessions
                                              do, see live.py
 
@@ -36,9 +43,10 @@ changed. A route that needs one waits for it a moment (see wait), then
 says it is being read, for the page to ask again: BeingRead of
 conversations.py.
 
-What a value says is what --trace says of it, under the names --trace
---json gives it where it has one. Times are seconds since the epoch, a
-length of time seconds, a size bytes. A list given a page at a time says
+What a value says is what --trace says of it, not always under the name
+--trace --json gives it: the figures of a conversation are named as the
+page shows them. Times are seconds since the epoch, a length of time
+seconds, a size bytes. A list given a page at a time says
 how many of all it holds the query took (total), how many it holds
 (all), from where the page starts (offset), see queries.py, and how many
 it does not hold of what there is (left_out): of a project the latest

@@ -20,28 +20,40 @@ starts, stops and changes no session.
 ```
 claude-airlock --dashboard           # prints the address to open, Ctrl-C lets go of it
 claude-airlock --dashboard --url     # prints it alone and ends, while a session runs
+claude-airlock --dashboard --new-key # a new key first, browsers that held the old one are locked out
 ```
 
 `--dashboard` prints an address such as
-`http://127.0.0.1:29480/?token=...`. Open it once: the browser keeps the
-key it holds as a cookie, and the address bar drops it. A bookmark of
-`http://127.0.0.1:29480` then opens it again, for 30 days.
+`http://127.0.0.1:29480/?code=...`. Open it within a minute: its code
+lets one browser in, once, and the browser then keeps the dashboard's
+key as a cookie. A bookmark of `http://127.0.0.1:29480` opens it again,
+for 30 days. A page left open past that says it is locked, and goes
+back to where it was once an address `--dashboard` printed is opened in
+another tab.
 
 `--dashboard --url` prints the address alone on the output, for a
 script, and ends: `xdg-open "$(claude-airlock --dashboard --url)"`, or
 `open` on macOS. It refuses when no session runs to hold the dashboard
 up, which would then be removed as it ends.
 
-- **When it runs.** The first session of the machine starts it, in a
-  container of its own, and the last one to end removes it, unless
+`--dashboard --new-key` makes the key anew and starts the dashboard
+again with it: every browser that held the key is locked out until it
+opens a new address.
+
+- **When it runs.** A session starts it once it has lasted ten seconds,
+  in a container of its own, and the last one to end removes it, unless
   `--dashboard` holds it up, until Ctrl-C, a kill or a closed terminal.
   `CLAUDE_AIRLOCK_DASHBOARD=0` keeps the sessions from starting it, and
-  leaves it to `--dashboard`.
+  leaves it to `--dashboard`: one that nothing holds is still removed by
+  the next session that ends.
 - **Its image** is built from your checkout the first time, which takes a
   minute or so: in the background of a session, whose start is not held
   up, and in the foreground with `--dashboard`. It is built again once
-  the checkout changes, and the image of the earlier checkout is removed.
-  What went wrong at a session's start is in
+  the checkout changes, and the dashboard is started again from it,
+  which cuts the pages that are open: after any edit of the launcher,
+  and in turns where two checkouts are used on one machine. The image
+  built before the current one is kept. What went wrong at a session's
+  start, in docker's words, is in
   `~/.local/state/claude-airlock/dashboard/log`.
 - **Where.** On the host's loopback alone, at `http://127.0.0.1:29480`,
   or the next port that is free up to 29499: ports IANA has not
@@ -55,10 +67,13 @@ up, which would then be removed as it ends.
 
 ## The pages
 
-Each page has an address of its own, its filter included, so a link or
-a bookmark opens it again as it was. The line at the bottom says whether
-the page is live, whether Docker and the egress proxy answer, how many
-sessions run, and which state directory the dashboard reads.
+Each page has an address of its own, its filter and the tab chosen on a
+conversation included, so a link or a bookmark opens it again as it
+was. The line at the bottom says whether the page is live, whether
+Docker and the egress proxy answer, how many sessions run, and which
+state directory the dashboard reads. A tab out of sight lets go of its
+stream and takes it up again when shown: a note under the log says from
+when to when it followed nothing.
 
 ### The overview
 
@@ -83,9 +98,9 @@ A session that ended without its launcher, killed, is marked cut short.
 session, how its filtered sandbox was started and its memory, processes
 and CPU now side by side, the log of what it does as it comes, with the
 request for a page of the Vite docs it made through the egress proxy,
-its health since the page opened, with the peaks of a build and of
-end-to-end tests, and the start of its conversation, whose net tab has
-the two places it asked the proxy for](img/dashboard-session.png)
+its health as the dashboard followed it, with the peaks of a build and
+of end-to-end tests, and the start of its conversation, whose net tab
+has the two places it asked the proxy for](img/dashboard-session.png)
 
 One sandbox, from its start to its end: how it was started (runtime,
 image, limits, network, what was recorded, the doors opened), its
@@ -103,7 +118,11 @@ reached a host.
 
 `projects` lists every directory a session ran in, and the page of one
 its sessions and conversations, with their branch, calls, failures and
-cost, 25 of each at a time and more on a click, and its network.
+cost, 25 of each at a time and more on a click, and its network. Of a
+project the latest 2,000 conversations are listed, in the order
+`--trace list` has them, and the page says how many more there are. A
+conversation whose transcript is not named as Claude Code names one is
+listed without a page, marked `--trace alone`.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 how long it took), what `--trace` flagged in it, and its tabs, each a
@@ -119,9 +138,12 @@ process that made it, then a test run that fails, in red, with the
 three connections to a database it was refused](img/dashboard-conversation.png)
 
 - **events**, as `--trace` lists them, the oldest or the newest first as
-  you last chose, each opening whole on a click. The buttons above
-  choose the chat alone, the tool calls, the network, the processes, the
-  health, the doors or what went wrong.
+  you last chose, each opening whole on a click. An event of more than
+  200 lines opens with its first 200 and says how many more it has,
+  which `--trace --verbose` shows. The search looks through every line
+  of an event, as far as its first 819,200 characters. The buttons
+  above choose the chat alone, the tool calls, the network, the
+  processes, the health, the doors or what went wrong.
 - **net**, where the session connected: each destination with its port,
   protocol, connections and bytes sent and received, in red those the
   egress filter denied and those refused or never answered, hosts not
@@ -163,12 +185,13 @@ connections show once the session is over, see
 ### The network
 
 `network` lists every place the sessions of the machine reached, as
-their captures saw: its host, port and protocol, how many sessions
-reached it and of which projects, its connections, those refused or
-never answered, those the egress filter denied, the bytes sent and
-received, and when it was last reached. Its count of sessions leads to
-them, as `reached:` on the list of sessions. The page of a project has
-its own, under `network`.
+their captures saw, and of a filtered session as the egress proxy's log
+has it, by where each request asked to go: its host, port and protocol,
+how many sessions reached it and of which projects, its connections,
+those refused or never answered, those the egress filter denied, the
+bytes sent and received, and when it was last reached. Its count of
+sessions leads to them, as `reached:` on the list of sessions. The page
+of a project has its own, under `network`.
 
 A session's capture is read once it is over, in the background, and
 kept: the page says how many are still being read, and fills in as they
@@ -193,7 +216,8 @@ values:
 
 - A comma between values for any of them: `what:bash,read`.
 - A minus before a key for its opposite: `-is:call`.
-- Quotes keep words together: `"rate limit"`.
+- Quotes keep words together, `"rate limit"`, and a value with its
+  commas: `what:"a,b"`.
 - `status` takes `running`, `ended` or `cut`, `net` takes `open` or
   `filtered`, `is` takes `call` and `wrong` in the events, `failed`,
   `denied`, `flagged` or `inbound` in the network, and in Ctrl-K
@@ -227,36 +251,53 @@ values:
   like any other request without it. What a session wrote is put in the
   page as text, never as markup, and the page runs no script but the
   dashboard's own: a transcript cannot run anything in your browser.
-- **The key.** The address `--dashboard` prints holds a key, made once
-  and kept in `~/.local/state/claude-airlock/dashboard/token`, which only
-  you can read. The browser keeps it as a cookie that no other site's
-  page sends, and a request without it is refused. So is a request made
-  to a name other than the loopback's, as a site that has its name lead
-  to 127.0.0.1 makes them. Keep the address to yourself: it opens the
-  transcripts of every project.
+- **The key** is made once and kept in
+  `~/.local/state/claude-airlock/dashboard/token`, which only you can
+  read. It is never in an address: the one `--dashboard` prints holds a
+  code the dashboard takes once, within a minute, for a cookie that no
+  other site's page sends and no script reads. A request without the
+  key is refused, and so is one made to a name other than the
+  loopback's, as a site that has its name lead to 127.0.0.1 makes them.
+  If the page says locked right after you opened a new address, someone
+  took its code first: `claude-airlock --dashboard --new-key` makes a
+  new key.
+- **Where the cookie goes.** A browser keeps a cookie for a host
+  whatever the port: it sends the dashboard's to anything else that
+  answers on 127.0.0.1, a service your project publishes there, a web
+  app a session has you preview, and whatever listens on the
+  dashboard's port once the last session ended, which a tab left open
+  asks every few seconds. Close its tabs when no session runs, and make
+  a new key once something you do not trust answered there.
 - **What it reads.** The launcher's records, Claude Code's transcripts
-  and the config file, read-only, and none of what a session holds
-  secret: the sockets of the SSH agent and of tmux, the sandbox's login,
-  the requests to the model before the launcher takes them, and what the
-  sessions remember. Once a filtered session has run, the egress
-  proxy's log too, read-only, in the proxy's group, which the log is
-  readable to.
+  and the launcher's config directory, read-only, each only where the
+  rule for a session's mounts allows it: one that leads through a link
+  a session could have left is left out, and the log says so. None of
+  what a session holds secret: the sockets of the SSH agent, of tmux and
+  of gVisor's record, the sandbox's login, the requests to the model
+  before the launcher takes them, what the sessions remember, what is
+  typed and copied in line mode, and the checks of what a session left
+  behind. Once a filtered session has run, the egress proxy's log too,
+  read-only, in the proxy's group, which the log is readable to.
 - **How it runs.** As you, with no capability, on a filesystem it cannot
-  write, within bounds of memory and processes. It asks Docker which
-  sessions run through a proxy of its own, which lets it list the
-  containers and nothing else.
+  write, within bounds of memory and processes, and it leaves no core
+  file. It reads a conversation within 256 MB and a minute, and its
+  figures within 128 MB: past that the header of its trace says NOT ALL
+  READ, and its figures say they were cut. It asks Docker which sessions
+  run through a proxy of its own, which lets it list the containers and
+  nothing else.
 - **The network of a session that runs** shows once the session is
   over: its capture stays in the session's sidecar until the launcher
   copies it out as it ends, and reading it before that takes
   `docker exec`, which the dashboard is not given. What runs in the
   session and its health show as they come: its watcher says them to a
   file of the launcher's as it notes them, and under gVisor the launcher
-  writes what gVisor tells on the host. What a filtered session asks of the egress
-  proxy shows as it happens, read from the proxy's log: in the log of
-  its page, and in the net tab of its conversation, counted by where it
-  asked to go. Its memory, CPU and processes show as the dashboard
-  follows them, on the page of the session and on the health tab of its
-  conversation, and `--trace --follow` shows its network as it happens.
+  writes what gVisor tells on the host. What a filtered session asks of
+  the egress proxy shows as it happens, read from the proxy's log: in
+  the log of its page, and in the net tab of its conversation, counted
+  by where it asked to go. Its memory, CPU and processes show as the
+  dashboard follows them, on the page of the session and on the health
+  tab of its conversation, and `--trace --follow` shows its network as
+  it happens.
 
 ## The API
 
@@ -271,6 +312,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 
 | Route | What it gives |
 | --- | --- |
+| `GET /api/v1/meta` | the version of the API and of the dashboard, and when it started |
 | `GET /api/v1/overview` | the host, the totals, the sessions and the projects |
 | `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&q=...]` | the sessions a query takes, the latest first |
 | `GET /api/v1/runs/RUN` | one session and its conversations |
@@ -280,25 +322,30 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures and what its events come to |
-| `GET .../ID/events[?who=&what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
-| `GET .../ID/events/N` | one event, whole |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
+| `GET .../ID/events/N[?made=]` | one event, whole: with `made`, as its list said it, a 409 once the trace was read again |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, those of git and `gh` (`is=git`), flagged (`is=flagged`, or `out`, `rewrite`, `trust`) or that connected (`is=reached`), a page at a time |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 Every route reads, none changes anything. A value says what `--trace`
-says, under the name `--trace --json` gives it where it has one. Times
-are seconds since the epoch, lengths of time seconds, and sizes bytes.
+says. Times are seconds since the epoch, lengths of time seconds, and
+sizes bytes.
 
 A list is given a page at a time: `offset` and `limit`, 100 at a time
-and 500 at the most, `sort` by a column's name, and `order` of `asc` or
-`desc`. Its answer says how many the query took (`total`), how many
-there are (`all`) and where the page starts (`offset`). Each key of a
-query takes a list, `status=running,ended`, and its opposite is
-`not_KEY`: `not_status=ended`. A parameter a route does not take, a
-`sort` its list has not or a value past its bounds is refused with a
-400, a name a key does not know (`status=nothing`) takes nothing.
+and 500 at the most, of the events 200 and 1,000, `sort` by a column's
+name, and `order` of `asc` or `desc`. Its answer says how many the query
+took (`total`), how many there are (`all`) and where the page starts
+(`offset`). Each key of a query takes a list, `status=running,ended`,
+and its opposite is `not_KEY`: `not_status=ended`. A parameter a route
+does not take, a `sort` its list has not or a value past its bounds is
+refused with a 400, a name a key does not know (`status=nothing`) takes
+nothing. Of a project the latest 2,000 conversations are listed, and
+`left_out` says how many are not: each is still opened by its id. A
+conversation says whether it `opens`, which one whose transcript is not
+named as an id does not. While a conversation is read, its routes answer
+503 with `reading` and `Retry-After`.
 
 A conversation's trace gives the 200 largest of each list of what it
-comes to, such as the programs it ran or the files it wrote, and under
-`counted` how many there are (`all`) and what their counts come to
-(`count`).
+comes to, such as the tools it called, the programs it ran or the files
+it wrote, and under `counted` how many there are (`all`) and what their
+counts come to (`count`).
