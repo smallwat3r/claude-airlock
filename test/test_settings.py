@@ -92,6 +92,18 @@ class SettingsListTest(LauncherTest):
         assert settings.loosened(kept, config) == []
         assert settings.loosened(planted, str(self.work / "no-config")) == []
 
+    def test_a_launch_says_what_the_environment_loosens_of_the_config_file(self):
+        self.write_config("CLAUDE_AIRLOCK_NET_FILTER=1")
+        result = self.launch(
+            CLAUDE_AIRLOCK_NET_FILTER="0", CLAUDE_AIRLOCK_DASHBOARD="0"
+        )
+        assert result.status == 0
+        said = "CLAUDE_AIRLOCK_NET_FILTER=0 of the environment restricts this session"
+        assert said in result.stderr
+        # And nothing of what the environment leaves as the file has it
+        quiet = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", CLAUDE_AIRLOCK_DASHBOARD="0")
+        assert "of the environment restricts" not in quiet.stderr
+
     def test_a_choice_is_read_as_what_it_names_and_no_other_is_taken(self):
         missing = str(self.work / "no-config")
         for said, access in (

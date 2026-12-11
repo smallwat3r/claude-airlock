@@ -121,6 +121,7 @@ from .settings import (
     Settings,
     detect_host,
     load_settings,
+    loosened,
     settings_help,
 )
 from .state import Lock
@@ -253,6 +254,9 @@ def _main(argv: list[str], usage: str = "") -> int:
         return rebuild_image(image, host)
     if action is Action.PRUNE:
         return prune_images(image.tag)
+    # What the environment switched off or widened of the config file
+    for line in loosened(env, config):
+        warn(line)
 
     # Before anything is remembered of it: a project that is refused is
     # no directory a session could write, and remembered as one it would
