@@ -1606,6 +1606,25 @@ class UnseenTest:
             now[0] += tails.SILENT_AFTER + 1
             assert tail.newly_silent() is not None
 
+    def test_a_reading_said_as_the_following_begins_is_shown(self):
+        # A record stamps its lines to the millisecond, rounded: one said
+        # in the same half millisecond after the following began is
+        # stamped before it, and is shown all the same
+        heard: list[health.Sample | health.Ended] = []
+
+        def said(when: float) -> None:
+            stamp = json.loads(procwatch.lined(when, {}))["t"]
+            heard.append(health.Sample(stamp))
+
+        def said_since(since: float) -> list[health.Sample | health.Ended]:
+            return [one for one in heard if one.when > since]
+
+        with mock.patch.object(tails.time, "time", return_value=1000.0001):
+            tail = tails.HealthTail("claude-proj", said_since)
+        said(999.9984)
+        said(1000.0004)
+        assert [event.when for event in tail.last_look()] == [1000.0]
+
     def test_a_process_of_any_session_that_ran_then_counts(self):
         other = dataclasses.replace(self.session, name="claude-proj-2", start=125.0)
         theirs = noted({"t": 125.0, "note": "started"}, ran(130.0, 9, 7, "true"))

@@ -27,6 +27,9 @@ LAST_WORD = 256
 # Seconds between two notes that the writer of a record is still there,
 # see Note.ALIVE
 HEARTBEAT_EVERY = 30.0
+# The decimals of a second a line of a record says when it was to,
+# rounded, see lined
+STAMP_DIGITS = 3
 
 
 class Note(enum.StrEnum):
@@ -96,7 +99,15 @@ def stamped(**said: object) -> str:
 
 def lined(when: float, said: dict) -> str:
     """A line of a record: what is said, and when it was so."""
-    return json.dumps({"t": round(when, 3), **said}) + "\n"
+    return json.dumps({"t": round(when, STAMP_DIGITS), **said}) + "\n"
+
+
+def stamped_before(when: float) -> float:
+    """A time every line said at when or later is stamped after, for
+    what reads a record from a time on: rounded, a line said in the same
+    half millisecond after it can be stamped before it, and would be
+    missed. So can one said up to a millisecond before it be taken in."""
+    return round(when, STAMP_DIGITS) - 10.0**-STAMP_DIGITS
 
 
 class Room:

@@ -52,6 +52,7 @@ from ..recording.proc.processes import (
     said_since,
 )
 from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
+from ..recording.procwatch import stamped_before
 from .digest import destination_key
 from .records.links import Links
 from .records.net_events import (
@@ -973,7 +974,9 @@ class HealthTail:
     def __init__(self, session: str, said_since: SaidSince) -> None:
         self.session = session
         self._said_since = said_since
-        self._since = time.time()
+        # Not what was said before, as a record stamps it: a reading said
+        # as the following begins is not missed
+        self._since = stamped_before(time.time())
         self._asked = 0.0
         # When a reading last came, and whether it was said that none
         # has for too long, see newly_silent

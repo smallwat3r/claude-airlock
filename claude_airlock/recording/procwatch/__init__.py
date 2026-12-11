@@ -87,6 +87,7 @@ from .record import (
     Unwritten,
     lined,
     stamped,
+    stamped_before,
 )
 from .rules import OpenedOnce, Secrets, Telling, normal
 from .tables import started_last
@@ -122,6 +123,7 @@ __all__ = [
     "record",
     "rules",
     "stamped",
+    "stamped_before",
     "started_last",
     "tables",
     "unmapped",
