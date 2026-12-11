@@ -1405,6 +1405,38 @@ class FollowNetworkTest(LauncherTest):
         monkeypatch.setenv("FAKE_PS", "")
         assert self.looked(network, 2 * follow.LOOK_EVERY) == []
 
+    def test_what_the_next_session_of_a_name_says_is_read_once_as_it_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        cat = {"pid": 7, "ppid": 1, "exe": "/usr/bin/cat", "argv": ["cat", "x"]}
+        _, listed = self.said_aloud(self.now, {"t": self.now, **cat})
+        monkeypatch.setenv("FAKE_PS", listed)
+        network = follow.Follower(self.host, True, into_sidecars=False).network
+        # The look that asks docker which watchers run: the next ones read
+        # what is said alone, until docker is asked again
+        assert self.looked(network) == []
+        # Meanwhile the session is over and the next of the project runs
+        # in a container of its name: its watcher was given a file of the
+        # same name, which holds more than was read of the first
+        key = {"opened": "/home/me/.ssh/id_ed25519", "secret": "ssh", "pids": [9]}
+        later = [{"t": self.now + 5, **cat, "pid": 9, "argv": ["cat", "y" * 200]}]
+        later.append({"t": self.now + 6, **key})
+        _, listed = self.said_aloud(self.now + 5, *later)
+        monkeypatch.setenv("FAKE_PS", listed)
+        # Not read on by what followed the first, from where that was
+        assert self.looked(network, follow.LOOK_EVERY - 1) == []
+        (first,) = network._watchers.values()
+        assert [process.pid for process in first.record.processes] == [7]
+        # Once docker is asked, by what follows the second, from its
+        # start: said once, with the process the second is known to run
+        shown = self.looked(network, 2 * follow.LOOK_EVERY)
+        assert len(shown) == 1
+        assert shown[0].startswith(
+            "/home/me/.ssh/id_ed25519, a file of SSH, OPENED  by: [9] cat yyy"
+        )
+        (second,) = network._watchers.values()
+        assert [process.pid for process in second.record.processes] == [9]
+
     def test_a_destination_the_project_did_not_reach_before_is_said_to_be_new(self):
         captured = self.work / "capture.pcap"
         captured.write_bytes(sample_capture(self.now - 60))

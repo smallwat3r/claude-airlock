@@ -57,7 +57,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import BinaryIO, ClassVar
 
 from ...background import in_background, wait_for
 from ...docker import container_running, docker, mount_arg
@@ -362,7 +362,9 @@ def _start_watcher(
     return watcher
 
 
-def said_since(path: str, offset: int) -> tuple[list[str], int]:
+def said_since(
+    path: str, offset: int, first: str | None = None
+) -> tuple[list[str], int]:
     """What the watcher of a running session said aloud past a place in
     the file it says it to (see aloud_path), or what the launcher wrote
     past it in the record it keeps of a session from outside (see
@@ -373,9 +375,19 @@ def said_since(path: str, offset: int) -> tuple[list[str], int]:
     when the file cannot be read. How much a watcher says aloud is
     bounded, see MOST_ALOUD of watcher.py of procwatch, and so is a
     record, see MOST_BYTES of record.py there: no more than ALOUD_READ
-    of either is read at a time, see whole_lines."""
+    of either is read at a time, see whole_lines.
+
+    With first, the first line read of the file before, nothing of a file
+    that does not begin with it, and the place as it was. The file a
+    watcher says aloud to is let go of once its session is over, and the
+    next session of the name is given one of that name, with a first line
+    of its own (see _start_watcher): that one is not read on from where
+    the other was read to. Asked of the file as it is opened, it is not
+    another by the time it is read."""
     try:
         with open(path, "rb") as file:
+            if first is not None and _first_line(file) != first:
+                return [], offset
             file.seek(offset)
             read = file.read(ALOUD_READ)
     except OSError:
@@ -384,18 +396,10 @@ def said_since(path: str, offset: int) -> tuple[list[str], int]:
     return [line.decode("utf-8", "replace") for line in lines], offset + taken
 
 
-def said_first(path: str) -> str | None:
-    """The first line of a file that is read with said_since, as that
-    gives it: what the file is told by from another of its name. The file
-    a watcher says aloud to is let go of once its session is over, and
-    the next session of the name is given one of that name, with a first
-    line of its own, see _start_watcher. None of a file that cannot be
-    read, or has no whole line within ALOUD_READ."""
-    try:
-        with open(path, "rb") as file:
-            line = file.readline(ALOUD_READ)
-    except OSError:
-        return None
+def _first_line(file: BinaryIO) -> str | None:
+    """The first line of an open file of lines, as said_since gives a
+    line, none of one that has no whole line within ALOUD_READ."""
+    line = file.readline(ALOUD_READ)
     return line[:-1].decode("utf-8", "replace") if line.endswith(b"\n") else None
 
 

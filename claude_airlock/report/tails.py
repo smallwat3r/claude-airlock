@@ -49,7 +49,6 @@ from ..recording.proc.processes import (
     SILENT_BEATS,
     ProcessRecord,
     Watcher,
-    said_first,
     said_since,
 )
 from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
@@ -846,7 +845,7 @@ class ProcessTail:
         self.session = session
         self.path = path
         # Where it was read to, and the first line read of it, none before
-        # one was: what the file is told by at the last look
+        # one was: what the file is told by from another of its name
         self._offset = 0
         self._first: str | None = None
         # What was said so far, as a record of the session's processes
@@ -868,10 +867,10 @@ class ProcessTail:
         it, once the session is over: all of it, however much, nothing
         more comes. What was said in its last moment came after the last
         poll, and is what a session that does something and ends itself
-        did. Nothing where the file is not the one read so far, by its
-        first line: gone, or made anew for the next session of the name
-        (see said_first), whose own tail reads it from its start."""
-        if self._first is None or said_first(self.path) != self._first:
+        did. Nothing where the file is not the one read so far, see
+        _take, nor of one no line was read of, which nothing tells from
+        the next of its name."""
+        if self._first is None:
             return []
         read_to = -1
         while self._offset > read_to:
@@ -891,8 +890,12 @@ class ProcessTail:
 
     def _take(self) -> None:
         """Take in the lines said since the last time, none of them
-        twice."""
-        lines, read_to = said_since(self.path, self._offset)
+        twice, of the file read so far alone, by its first line (see
+        said_since). The next session of a name is given a file of the
+        name the one before had, and can be before what follows next asks
+        docker which sessions run: what is said there is for its own tail
+        to read, from its start, not for this one from where it was."""
+        lines, read_to = said_since(self.path, self._offset, self._first)
         if lines and not self._offset:
             self._first = lines[0]
         self._offset = read_to
