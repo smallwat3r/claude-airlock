@@ -101,8 +101,9 @@ session, how its filtered sandbox was started and its memory, processes
 and CPU now side by side, the log of what it does as it comes, with the
 request for a page of the Vite docs it made through the egress proxy,
 its health as the dashboard followed it, with the peaks of a build and
-of end-to-end tests, and the start of its conversation, whose net tab
-has the two places it asked the proxy for](img/dashboard-session.png)
+of end-to-end tests, where each of its records is on the host, and the
+start of its conversation, whose net tab has the two places it asked
+the proxy for](img/dashboard-session.png)
 
 One sandbox, from its start to its end: how it was started (runtime,
 image, limits, network, what was recorded, the doors opened), its
