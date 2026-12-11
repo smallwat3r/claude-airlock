@@ -17,6 +17,7 @@ from packets import (
     answer,
     client_hello,
     dns_response,
+    lookups_under,
     pcap_file,
     read_parts,
     tcp,
@@ -59,6 +60,7 @@ from claude_airlock.report.records.net_events import (
     name_container,
     proxied_containers,
     proxy_event,
+    stands_out,
 )
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Network
@@ -249,6 +251,28 @@ class TallyTest:
         proxy = places["egress-proxy"]
         assert (proxy["count"], proxy["flagged"], proxy["last"]) == (0, 1, 1.5)
         assert places["a.test"]["count"] == 1
+
+    def test_a_lookup_that_stands_out_is_counted_once(self):
+        # By its answer: what stands out of it is an event of its own,
+        # one for each thing that does. A name is the session's to write,
+        # this one is too long and holds what no host name has, and the
+        # thirtieth under one parent stands out too.
+        odd = "x\x1b[2J" + "a" * 60 + ".t.example"
+        packets = [(1.0, dns_response(odd, "198.51.100.9"), False)]
+        packets += [
+            (2.0 + at / 100, packet, False)
+            for at, packet in enumerate(lookups_under("u.example", 60))
+        ]
+        capture = read_parts(packets)
+        events = capture_events(capture, True)
+        assert sum(stands_out(event) for event in events) == 3
+        tally = Tally()
+        for event in events:
+            tally.add(event)
+        assert len(capture.dns.lookups) == 61
+        assert tally.said()["dns"] == {"lookups": 61, "failed": 0, "names": 61}
+        # Each of them is still among what went wrong
+        assert tally.said()["wrong"] == 3
 
     def test_a_tool_named_as_a_connection_is_none(self):
         # What the session writes: only what the launcher recorded of the

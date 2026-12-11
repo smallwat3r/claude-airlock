@@ -32,7 +32,7 @@ from pathlib import Path
 
 from ..events import Event, Kind, Who, Wrong, flat
 from ..report.layout import event_json
-from ..report.records.net_events import proxied_containers
+from ..report.records.net_events import proxied_containers, stands_out
 from ..report.records.reached import Place
 from ..report.session_trace import SessionTrace
 from ..report.transcripts.summary import Figures, Flagged
@@ -281,10 +281,7 @@ class Tally:
         if add_told(self.destinations, event, self.proxied):
             return
         if kind is Kind.DNS:
-            self.lookups += 1
-            self.lookups_failed += bool(values.get("error"))
-            if isinstance(values.get("name"), str):
-                self.names.add(values["name"])
+            self._add_lookup(event)
         elif kind is Kind.EXEC:
             exe = values.get("exe") or ""
             self.programs[os.path.basename(str(exe)) or "?"] += 1
@@ -301,6 +298,18 @@ class Tally:
         elif event.what in ("ssh-agent", "docker"):
             self.doors[event.what] += 1
             self.doors_denied += bool(values.get("denied"))
+
+    def _add_lookup(self, event: Event) -> None:
+        """A lookup, by its answer. What stands out of one is an event of
+        its own, one for each thing that does, as of a connection (see
+        told_of): it is of a lookup that is kept, and no lookup more."""
+        if stands_out(event):
+            return
+        values = event.fields
+        self.lookups += 1
+        self.lookups_failed += bool(values.get("error"))
+        if isinstance(values.get("name"), str):
+            self.names.add(values["name"])
 
     def _add_health(self, event: Event) -> None:
         point = health_point(event)
