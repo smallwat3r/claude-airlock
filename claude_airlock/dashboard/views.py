@@ -68,16 +68,20 @@ from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 # its trace, where --trace has TRACE_BYTES of session_trace.py: the
 # dashboard runs in a container of 2048 MB (see DASHBOARD_MEMORY of
 # sidecar.py), which this is held to. Counted as a Reading counts what is
-# read and held. Measured, of resident memory: a transcript of nothing
-# but lines of a few bytes, which a session can write, takes 1.3 times
-# its count as its trace is made, one of Claude Code's about half of it.
-# A long session of days, 26 MB of transcript and 43 MB of its
-# subagents', counts 265 MB, and was cut short at a third of this. One
-# reading runs at a time (see Conversations), so the most held at once
-# is a trace in the making, about 1 GB, next to the traces kept. Past it
-# the header of a trace says what was not read, as --trace does. The
-# seconds are for what no count foresees, several times what a reading
-# at its count takes.
+# read and held, with the events made of it (see EVENT_HELD of
+# session_trace.py). Measured, of resident memory as a trace and its view
+# are made, of the worst transcripts built (results of a few bytes, a
+# line each or a thousand to a line, prompts, calls, a thousand
+# subagents, results of 1 MB): at most 0.86 times its count, 660 MB at
+# this. Claude Code's take less than half of it: the largest
+# conversation here, 82 MB of transcripts, counts 478 MB with the
+# launcher's copies of them and takes 184 MB. One reading runs at a time
+# (see Conversations), next to what is remembered and the views kept
+# (see MOST_REMEMBERED_BYTES and MOST_TRACES_BYTES of conversations.py):
+# with both at their bounds, the worst readings one after another took a
+# process of 57 MB to 1370 MB. Past it the header of a trace says what
+# was not read, as --trace does. The seconds are for what no count
+# foresees, several times what a reading at its count takes.
 TRACE_BYTES = 768 << 20
 TRACE_SECONDS = 60.0
 # The most bytes of the events of one trace kept whole, as JSON: past it,

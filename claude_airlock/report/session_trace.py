@@ -92,6 +92,17 @@ READ_ONLY_NOTED = " (ro)"
 TRACE_SECONDS = 300.0
 TRACE_BYTES = 4 << 30
 TRACE_STEPS = 20_000_000
+# What each event a trace makes of an entry takes from its budget, over
+# what the line of the entry holds read (see each_event of Reading): the
+# event, and the row of the dashboard's view of it. Of results of a few
+# bytes, a line takes 3 KB of resident memory as its trace and its view
+# are made, where it counts 1.8 KB read, and without this a transcript
+# of them took 1.9 times its count, one of a thousand of them to a line
+# 3 times. With it, none of the worst transcripts built takes more than
+# 0.86 times its count, and the largest conversation here, whose parts
+# are long, counts 5% more. --trace, which makes no view, reads one
+# within 0.77 times its count, 3.1 GB at TRACE_BYTES
+EVENT_HELD = 2048
 
 
 @dataclass(frozen=True)
@@ -461,9 +472,10 @@ def traced_session(
     is not worked out again, and what this one works out is kept in it
     for the next."""
     if remembered is None:
-        return _traced(path, host, verbose, budget, chosen, lines, Reading(budget))
+        reading = Reading(budget, each_event=EVENT_HELD)
+        return _traced(path, host, verbose, budget, chosen, lines, reading)
     with remembered.making():
-        reading = Reading(budget, remembered.lines)
+        reading = Reading(budget, remembered.lines, EVENT_HELD)
         return _traced(path, host, verbose, budget, chosen, lines, reading)
 
 

@@ -368,15 +368,17 @@ def _entries_in(
     budget: Budget | None = None,
     start: int = 0,
     worked: Worked[bytes, tuple[dict | None, int]] | None = None,
+    each_event: int = 0,
 ) -> tuple[TranscriptRead, bool]:
     """The entries of an open transcript as read_transcript has them, of
     the lines after the one the byte before start is in, with whether
     the budget left some unread. With a budget each line takes from it
     what it holds once read (see held_size), or how far the reading went
     past it when that is more, of one too long to hold that is read
-    through all the same: once that would spend it, an entry says the
-    rest was not read and why, see NOT_ALL_TAKEN. The entry of each line
-    as worked has it, see _worked_entry_of."""
+    through all the same, and each_event for each event its entry is
+    made into (see events_of): once that would spend it, an entry says
+    the rest was not read and why, see NOT_ALL_TAKEN. The entry of each
+    line as worked has it, see _worked_entry_of."""
     entries: list[dict] = []
     held = 0
     limit = start + (MOST_READ if most is None else min(most, MOST_READ))
@@ -389,7 +391,8 @@ def _entries_in(
             entries.append(Unreadable(NOT_ALL_HELD))
             return TranscriptRead(entries, False), False
         moved, at = file.tell() - at, file.tell()
-        if budget is not None and not budget.take(size=max(moved, takes)):
+        made = each_event * events_of(entry) if entry else 0
+        if budget is not None and not budget.take(size=max(moved, takes) + made):
             entries.append(Unreadable(NOT_ALL_TAKEN.format(budget.said())))
             return TranscriptRead(entries, False), True
         if entry:
@@ -402,6 +405,14 @@ def _entries_in(
                 return TranscriptRead(entries, False), False
             break
     return TranscriptRead(entries, True), False
+
+
+def events_of(entry: dict) -> int:
+    """About how many events a trace makes of an entry: one for each part
+    of its message, one for an entry of none."""
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return max(1, len(content)) if isinstance(content, list) else 1
 
 
 class Taken(NamedTuple):
@@ -433,15 +444,21 @@ class Reading:
 
     With worked, the entry of a line read before is taken as it was
     read, see _worked_entry_of: each line takes from the budget all the
-    same."""
+    same. With each_event, each line takes that too for each event its
+    entry is made into (see events_of), for a reading that makes them:
+    what a line holds read does not bound them, a line of many small
+    parts is made into as many events, each of which takes more than its
+    part of the line."""
 
     def __init__(
         self,
         budget: Budget,
         worked: Worked[bytes, tuple[dict | None, int]] | None = None,
+        each_event: int = 0,
     ) -> None:
         self.budget = budget
         self._worked = worked
+        self._each_event = each_event
         self._files: set[tuple[int, int]] = set()
         self.left = 0
         self.cut = 0
@@ -490,7 +507,11 @@ class Reading:
                 return Taken([], True)
             self._files.add(this)
             read, cut = _entries_in(
-                file, budget=self.budget, start=start, worked=self._worked
+                file,
+                budget=self.budget,
+                start=start,
+                worked=self._worked,
+                each_event=self._each_event,
             )
         self.cut += cut
         return Taken(read.entries, read.whole, cut)

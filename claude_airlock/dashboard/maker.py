@@ -73,8 +73,8 @@ STDOUT = 1
 # makes any view (see _bounded): past it, what it asks for more fails, a
 # MemoryError that fails the view being made alone (see make_views). As
 # much as the dashboard may take in its container (DASHBOARD_MEMORY of
-# sidecar.py), above the 1.6 GB measured of a making within the trace
-# budget, of a transcript of nothing but lines of a few bytes that the
+# sidecar.py), twice the 800 MB measured of the worst making within the
+# trace budget, of a transcript of results of a few bytes that the
 # budget cut short, where the largest conversation here takes 320 MB.
 # Near it a making goes on slower before it fails, three to four times
 # as slow here, as Python takes from malloc what its arenas cannot have.

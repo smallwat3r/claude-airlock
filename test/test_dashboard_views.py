@@ -745,6 +745,30 @@ class WorthKeepingTest(LauncherTest):
         assert planted._signs_key("\ud800", "") != planted._signs_key("", "\ud800")
 
 
+class HeldToItsBudgetTest(LauncherTest):
+    """What the making of a view holds is held to its budget, however the
+    session wrote its transcript."""
+
+    def test_a_line_takes_from_the_budget_for_each_event_it_is_made_into(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A session writes as many results in a line as it likes, each of
+        # them an event of the trace and a row of its view, which take
+        # more than the few bytes of the line it is
+        results = [result(f"t{n}", "x") for n in range(1000)]
+        parts = [part for line in results for part in line["message"]["content"]]
+        many = {"type": "user", "message": {"role": "user", "content": parts}}
+        path = self.write_transcript(CONVERSATION, [prompt("go"), *[many] * 40])
+        monkeypatch.setattr(views, "TRACE_BYTES", 16 << 20)
+        view = views.made_trace(self.host, path)
+        assert 0 < view.count <= views.TRACE_BYTES // session_trace.EVENT_HELD
+        # As many as it has parts, one for an entry of none
+        assert entries.events_of(many) == 1000
+        assert entries.events_of(prompt("go")) == 1
+        assert entries.events_of({"type": "user", "message": {"content": []}}) == 1
+        assert entries.events_of({"type": "system", "message": "go"}) == 1
+
+
 class MadeByTest:
     """What tells the code that makes the views from another."""
 

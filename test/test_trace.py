@@ -2751,9 +2751,13 @@ class BudgetTest(LauncherTest):
         own = self.write_transcript(self.SESSION, [self.ran("t1", "make")])
         made = self.subagents(4)
         # Room for the session's own and its first subagent's, each line
-        # as it takes once read
+        # as it takes once read and made into events
         lines = [own.read_bytes(), made[0].read_bytes()]
-        room = sum(map(files.held_size, lines))
+        room = sum(
+            files.held_size(line)
+            + session_trace.EVENT_HELD * entries_module.events_of(json.loads(line))
+            for line in lines
+        )
         budget = Budget(300, most_bytes=room)
         traced = session_trace.traced_session(own, self.host, False, budget)
         assert self.commands(traced) == ["$ make", "$ echo agent0"]
