@@ -5,16 +5,19 @@ and what stands for the parts of a chat that is not run."""
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import re
+import struct
 import subprocess
 import sys
+import termios
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness import FOLDS_CASE, LAUNCH, LauncherTest, Terminal
+from harness import FOLDS_CASE, LAUNCH, ROOT, LauncherTest, Terminal
 
 from claude_airlock.chat import asking, pipe, status, talk
 from claude_airlock.chat import guard as guarding
@@ -39,6 +42,18 @@ PATIENCE = 30.0
 # terminal leaves between the chunks of a paste, as Emacs may between the
 # bunches of a long input
 BUNCH_GAP = 0.12
+# A window dragged larger and smaller, see resized_again_and_again: how
+# many bursts of resizes, how many in each, back to back as a window that
+# is dragged has them come, the sizes they go through in turn, in columns
+# and rows, and the seconds read between two bursts
+RESIZES = 100
+BURST = 3
+SIZES = ((80, 24), (50, 20), (120, 30), (40, 16), (203, 57), (60, 24))
+RESIZE_GAP = 0.01
+# Seconds read after a line entered between two bursts: more than the
+# console waits for the rest of a paste, a line entered sooner after the
+# last would be pasted with it
+ENTERED_GAP = 2 * console.PASTE_WAIT
 
 
 # Plays claude in its print mode: for each prompt it says which session it
@@ -400,6 +415,40 @@ while True:
         say({"type": "user", "message": {"content": [page]}, "parent_tool_use_id": "a1"})
 """
 )
+# Runs a chat in a process of its own, without the launcher: the threads
+# of the chat alone are there, claude played by FAKE_CLAUDE.
+#     python LONE_CHAT CHECKOUT HOME PROJECT STATE FAKE_CLAUDE
+LONE_CHAT = """
+import os, subprocess, sys
+
+sys.path.insert(0, sys.argv[1])
+from claude_airlock.chat import pipe, talk
+from claude_airlock.chat.status import Sandbox
+from claude_airlock.chat.terminal.console import Console
+from claude_airlock.report.layout import Layout
+from claude_airlock.settings import Host
+
+home, project, state, claude = sys.argv[2:6]
+host = Host(home, project, os.path.join(state, "config"), state)
+
+def run(*_docker, **pipes):
+    return subprocess.Popen([sys.executable, claude], cwd=project, **pipes)
+
+def connect(on_end, page):
+    return pipe.Agent([], on_end, run, late=page)
+
+layout = Layout.for_output(os.environ)
+sys.exit(talk.Chat(host, Sandbox("claude-lone"), layout, connect, Console(project)).run())
+"""
+
+
+class Resizable(Terminal):
+    """A terminal whose window can be made larger or smaller, which tells
+    the command it runs as a terminal does, with the signal of a resize."""
+
+    def resize(self, columns: int, rows: int) -> None:
+        size = struct.pack("HHHH", rows, columns, 0, 0)
+        fcntl.ioctl(self._terminal, termios.TIOCSWINSZ, size)
 
 
 class Paused(str):
@@ -637,6 +686,7 @@ class LineModeTest(LauncherTest):
             str | tuple[str, ...], str | tuple[str, ...] | Callable[[], None]
         ],
         term: str = "xterm",
+        lone: bool = False,
         **settings: str,
     ) -> str:
         """Run a chat at a terminal: for each step, wait for something to
@@ -644,13 +694,28 @@ class LineModeTest(LauncherTest):
         type, in bunches a moment apart when several, as Emacs sends
         what is long, and after a pause when Paused, or do what is given
         instead (see let_ask). What was written in all, without colour
-        unless NO_COLOR is given as empty."""
+        unless NO_COLOR is given as empty. Lone, the chat is run without
+        the launcher, see LONE_CHAT."""
         environment = {**self.environment(), "TERM": term, "COLUMNS": "100"}
         # Without colour, unless it is given as empty
         environment["NO_COLOR"] = "1"
         environment.update(settings)
         command = [*LAUNCH, "--line-mode"]
-        chat = Terminal(command, environment, PATIENCE, self.project)
+        if lone:
+            script = self.work / "lone_chat.py"
+            script.write_text(LONE_CHAT)
+            # Where FAKE_CLAUDE was written, see environment
+            places = (
+                ROOT,
+                self.home,
+                self.project,
+                self.state,
+                self.work / "claude.py",
+            )
+            command = [sys.executable, "-I", str(script), *map(str, places)]
+        chat = Resizable(command, environment, PATIENCE, self.project)
+        # For a step to resize, see resized_again_and_again
+        self.terminal = chat
         with contextlib.closing(chat) as terminal:
             place = 0
             for wanted, typed in steps:
@@ -670,6 +735,21 @@ class LineModeTest(LauncherTest):
                     terminal.type(bunch)
             terminal.read_to_the_end()
             return terminal.text
+
+    def resized_again_and_again(self, entered: str = "", bursts: int = RESIZES) -> None:
+        """For a step at a terminal: its window made larger and smaller
+        again and again, as one that is dragged (see RESIZES), reading
+        what is written meanwhile as a terminal does, and what is given
+        to enter typed after each burst. At the end 100 columns wide, as
+        at_a_terminal has it."""
+        for burst in range(bursts):
+            for size in range(BURST):
+                self.terminal.resize(*SIZES[(burst + size) % len(SIZES)])
+            self.terminal.read_for(RESIZE_GAP)
+            if entered:
+                self.terminal.type(entered)
+                self.terminal.read_for(ENTERED_GAP)
+        self.terminal.resize(100, 24)
 
     def session_calls(self) -> list[list[str]]:
         """The calls of docker that ran a session, not one of its sidecars."""

@@ -21,8 +21,10 @@ asked something (see commands/shell.py)."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import enum
+import faulthandler
 import math
 import os
 import queue
@@ -30,7 +32,7 @@ import signal
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from types import FrameType
 
 from ..docker import docker_ok
@@ -68,6 +70,7 @@ from .tasks import Progress
 from .terminal.console import Console
 from .terminal.page import Page
 from .terminal.plain import PlainLines
+from .terminal.resizing import kept_from_threads
 from .terminal.screen import Prompt, as_prompt
 from .turn import Heartbeat
 
@@ -119,6 +122,29 @@ ASKED_BY = {
     "side_question": "/btw",
     "set_max_thinking_tokens": "/thinking",
 }
+
+
+@contextlib.contextmanager
+def crashes_said() -> Iterator[None]:
+    """For the time of a chat: a crash of the interpreter said on its
+    errors, the terminal, with where each thread was, rather than a chat
+    gone without a word. Left as it is where it is said already, as in
+    a run of the tests, or cannot be, errors that are no file."""
+    said = not faulthandler.is_enabled() and _said_on_errors()
+    try:
+        yield
+    finally:
+        if said:
+            faulthandler.disable()
+
+
+def _said_on_errors() -> bool:
+    """Have a crash said on the errors of this process, whether it is."""
+    try:
+        faulthandler.enable(all_threads=True)
+    except (AttributeError, OSError, RuntimeError, ValueError):
+        return False
+    return True
 
 
 class Life(enum.Enum):
@@ -295,7 +321,14 @@ class Chat:
 
     def run(self) -> int:
         """Run the session and talk to it until the user leaves or it
-        ends. Returns how docker ended."""
+        ends. Returns how docker ended. A resize of the terminal is for
+        the thread that reads alone meanwhile, see resizing.py, and a
+        crash of the interpreter is said, see crashes_said."""
+        with kept_from_threads(), crashes_said():
+            return self._run()
+
+    def _run(self) -> int:
+        """Run the session and talk to it, see run."""
         previous = signal.signal(signal.SIGINT, self._on_interrupt)
         connected = False
         page = self._parts.page

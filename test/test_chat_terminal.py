@@ -189,6 +189,35 @@ class TerminalTest(LineModeTest):
         assert "\n| 1 more waits: # chat        a: not asked again" in said
         assert turns(said) == 1
 
+    def test_a_terminal_resized_again_and_again_ends_no_chat(self):
+        # Editline lays the line out again within its handler of the
+        # signal, on whichever thread the signal comes to: two at once
+        # left no handler, and the next resize ended the chat as a crash,
+        # without a word. At the prompt, a line entered after each burst
+        # for editline to take the signal over again, while claude's
+        # questions wait and its subagent's lines come, and while an
+        # answer is typed. The chat's threads alone: those the launcher
+        # started before it are its to keep from the signal
+        said = self.at_a_terminal(
+            ("> ", lambda: self.resized_again_and_again(entered="\r", bursts=30)),
+            ("", "questions\r"),
+            (asking.ONE_PICKED, self.let_ask),
+            ("line 1 of what", self.resized_again_and_again),
+            ("1 more waits", Paused("2\r")),
+            (asking.SEVERAL_PICKED, Paused("1, 3")),
+            ("1, 3", self.resized_again_and_again),
+            ("", "\r"),
+            (asking.IN_WORDS, Paused("fine\r")),
+            ("allow this call of bash", Paused("n\r")),
+            ("was told", "\x04"),
+            lone=True,
+        )
+        replied = said.replace("\n| ", " ")
+        assert '"Which auth method should the API use?": "API keys"' in replied
+        assert '"Which features do you want?": "Logging, Tracing"' in replied
+        assert "the subagent: deny" in replied
+        assert "to go on with this session" in said
+
     def test_in_a_shell_buffer_of_emacs_a_question_of_claude_is_whole_once(self):
         said = self.at_a_terminal(
             ("> ", "questions\n"),

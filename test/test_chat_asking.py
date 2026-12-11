@@ -1584,6 +1584,46 @@ class AnswersTest:
         assert "question 1 of 3, Auth method: 2. API keys" in written_out
         assert "none to question 2 of 3: the answers above are not sent" in written_out
 
+    def test_what_fails_while_a_question_is_shown_is_said_and_refused(self):
+        # The rows of a question laid out again as it waits, as at a
+        # resize, fail: said, claude refused, the usual prompt back, and
+        # what claude asks next is put. Never a chat that ends without a
+        # word, nor one that waits for an answer nobody can give
+        asker, screen, out = AskingTest().at_a_terminal()
+        screen.height = lambda: 24
+        clock = [100.0]
+        asked = asking.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        laid_out = asking.QuestionRows.now
+
+        def failing(rows: asking.QuestionRows, behind: int) -> list[str]:
+            if screen._question is not None:
+                # Once it is shown, not as it is put
+                raise ValueError("no width to lay it out in")
+            return laid_out(rows, behind)
+
+        one = {"tool_name": "AskUserQuestion", "input": {"questions": THREE[:1]}}
+        call = {"tool_name": "Bash", "input": {"command": "ls"}}
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+            unittest.mock.patch.object(asking.QuestionRows, "now", failing),
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", one)
+            waited(lambda: "r1" in claude.said)
+            assert screen._question is None
+            assert asked.put("r2", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON)
+            assert asker.take("y")
+            waited(lambda: "r2" in claude.said)
+            asked.close()
+        allowed = {"behavior": "allow", "updatedInput": call["input"]}
+        assert claude.said == {"r1": None, "r2": allowed}
+        failed = "FAILED to ask, refused: ValueError('no width to lay it out in')"
+        assert failed in out.getvalue()
+
     def test_where_typing_is_not_seen_a_line_is_entered_before_the_answer(self):
         screen = console.Console("/nowhere")
         # A shell buffer of Emacs: the line is sent as it is entered, a line

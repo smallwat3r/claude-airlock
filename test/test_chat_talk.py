@@ -10,6 +10,8 @@ import json
 import queue
 import re
 import signal
+import subprocess
+import sys
 import threading
 import time
 import unittest.mock
@@ -32,7 +34,7 @@ from chat_harness import (
     untimed,
     written,
 )
-from harness import LauncherTest
+from harness import ROOT, LauncherTest
 
 from claude_airlock.chat import asking, pipe, talk
 from claude_airlock.chat import followed as following
@@ -51,6 +53,49 @@ from claude_airlock.settings import Host
 
 
 class TalkTest(LauncherTest):
+    def test_a_chat_keeps_the_signal_of_a_resize_from_the_threads_it_starts(self):
+        # Editline's handler of it lays the line out on the thread it comes
+        # to, two at once crashed the chat: the thread that reads alone
+        # takes it, while it reads, see resizing.py
+        chat = a_chat(self.host)
+        masks: list[set[int | signal.Signals]] = []
+
+        def mask() -> None:
+            masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+
+        def connect(*_told: object) -> pipe.Agent:
+            # As claude is reached, before the chat starts its threads
+            started = threading.Thread(target=mask)
+            started.start()
+            started.join(PATIENCE)
+            raise OSError("docker could not be run")
+
+        chat._connect = connect
+        with written(), pytest.raises(OSError, match="docker could not be run"):
+            chat.run()
+        assert signal.SIGWINCH in masks[0]
+        # As it was once the chat is over
+        assert signal.SIGWINCH not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
+
+    def test_a_crash_of_the_interpreter_in_a_chat_is_said_on_its_errors(self):
+        # Rather than a chat gone without a word, with where it was
+        crashed = (
+            f"import ctypes, sys; sys.path.insert(0, {str(ROOT)!r})\n"
+            "from claude_airlock.chat import talk\n"
+            "with talk.crashes_said():\n"
+            "    ctypes.string_at(0)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", crashed],
+            capture_output=True,
+            text=True,
+            timeout=PATIENCE,
+            check=False,
+        )
+        assert done.returncode == -signal.SIGSEGV
+        assert "Fatal Python error: Segmentation fault" in done.stderr
+        assert 'File "<string>", line 4 in <module>' in done.stderr
+
     def test_the_status_follows_what_claude_says_while_a_turn_runs(self):
         chat = a_chat(self.host)
         with written():

@@ -80,6 +80,7 @@ from ...notice import said
 from ...report.layout import PLAIN, Shown, Style, painted, terminal_size
 from .libraries import Library, this_library
 from .marks import NO_MARKS, marks_for
+from .resizing import taken_while_reading
 from .screen import SGR, Prompt, as_written, cursor_back, erased, shown_typed
 
 try:
@@ -645,12 +646,14 @@ class Console:
         """Wait for a line, the one place Ctrl-C ends as
         KeyboardInterrupt, see interrupt. A line readline ended for one
         (see _end_for_interrupt) is no line: dropped, as one that Ctrl-C
-        ends while it waits."""
+        ends while it waits. A resize of the terminal is taken here
+        alone, see resizing.py."""
         try:
             self._waiting = True
             if self._interrupted:
                 raise KeyboardInterrupt
-            line = input(prompt)
+            with taken_while_reading():
+                line = input(prompt)
             if self._ended_for_interrupt:
                 self._forget(line)
                 raise KeyboardInterrupt

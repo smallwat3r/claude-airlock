@@ -8,6 +8,7 @@ import ctypes
 import errno
 import io
 import os
+import signal
 import sys
 import threading
 import time
@@ -443,6 +444,27 @@ class ConsoleTest(LauncherTest):
         assert "\x1b[1;7m" not in out.getvalue()
         # Nor is the next line typed on from what was dropped
         assert screen._filled == ""
+
+    def test_the_signal_of_a_resize_is_taken_while_a_line_is_read_alone(self):
+        # Kept from the thread that reads for the time of a chat, and from
+        # each thread it starts (see resizing.py): that thread takes it
+        # while it reads, for readline to lay the line out again
+        screen = console.Console(str(self.project))
+        masks: list[set[int | signal.Signals]] = []
+
+        def typed(_prompt: str) -> str:
+            masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+            return "hello"
+
+        was = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
+        try:
+            with written(), unittest.mock.patch("builtins.input", typed):
+                assert screen.read("> ") == "hello"
+            after = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, was)
+        assert signal.SIGWINCH not in masks[0]
+        assert signal.SIGWINCH in after
 
     def test_ctrl_c_ahead_of_the_wait_for_a_line_is_raised_once_there(self):
         screen = console.Console(str(self.project))
