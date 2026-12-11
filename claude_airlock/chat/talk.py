@@ -42,7 +42,7 @@ from ..report.layout import (
     BOLD,
     BRIGHT_CYAN,
     BRIGHT_MAGENTA,
-    ITALIC,
+    DIM,
     PLAIN,
     STYLES,
     Layout,
@@ -86,8 +86,9 @@ MORE = as_prompt(". ")
 # line the user sent bold and bright magenta
 REPLY_HEAD_STYLE = together(BOLD, BRIGHT_CYAN)
 SENT_STYLE = together(BOLD, BRIGHT_MAGENTA)
-# Why claude says it makes a call, in italics under its bold label
-REASON_STYLE = ITALIC
+# Why claude says it makes a call, dimmed after its bold label. Not in
+# italics, which a display without them shows underlined, as Emacs does
+REASON_STYLE = DIM
 # What is said of what the chat could not say to claude
 UNREAD = "not sent, the session does not read what it is told"
 # Seconds within which a second Ctrl-C at the prompt leaves, as it does in

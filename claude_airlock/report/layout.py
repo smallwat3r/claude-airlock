@@ -61,7 +61,6 @@ PLAIN = Style("")
 # The one place they are named, whatever writes in colour takes them here
 BOLD = Style("1")
 DIM = Style("2")
-ITALIC = Style("3")
 RED = Style("31")
 GREEN = Style("32")
 YELLOW = Style("33")

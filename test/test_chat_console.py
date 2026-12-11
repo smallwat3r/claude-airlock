@@ -1071,13 +1071,13 @@ class ConsoleTest(LauncherTest):
             screen._entered("hi")
         assert out.getvalue() == ""
 
-    def test_a_reply_is_headed_in_its_style_and_a_reason_in_italics(self):
+    def test_a_reply_is_headed_in_its_style_and_a_reason_dimmed(self):
         layout = Layout(
             colour=True,
             compact=True,
             styles={"reply": "", "bash": "33"},
             heads={"reply": "1;96"},
-            labels={"why": "3"},
+            labels={"why": "2"},
         )
         said = Event(0, Who.CLAUDE, "reply", [""], {})
         head = layout.event(said)[-1]
@@ -1090,7 +1090,7 @@ class ConsoleTest(LauncherTest):
             == " " * 10
             + "\x1b[33m"
             + " " * 21
-            + "\x1b[0m\x1b[33;1mwhy:\x1b[0m\x1b[33;3m Build it\x1b[0m"
+            + "\x1b[0m\x1b[33;1mwhy:\x1b[0m\x1b[33;2m Build it\x1b[0m"
         )
 
     def test_a_line_is_about_to_be_read_or_being_read_not_both(self):
