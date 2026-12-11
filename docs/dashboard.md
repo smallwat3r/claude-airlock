@@ -207,7 +207,10 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 - **files**, the files written, by their whole paths, those outside the
   project apart, and the pages fetched, by host.
 - **health**, the memory, CPU and processes of the sandbox over the
-  session, as charts or as a table.
+  conversation's own time, as charts or as a table: from when the
+  launcher first copied its transcript to when it last did, 30 seconds
+  each side, and up to now while its session runs. Its network, the
+  programs it ran and its doors are of every session's whole stay.
 - **record**, the sessions it was written in, where it is kept on the
   host, as on the page of a session: its transcript and those of its
   subagents, the launcher's copies of them and its view, the first 100
@@ -251,7 +254,9 @@ subagents' or the launcher's copies of them, and once the code that
 makes it does: the dashboard gives a view only while those transcripts
 hold what they held as it was made. One of a session that still ran as
 it was made is made again once its transcripts change or the session is
-over. What went wrong as views were
+over. One made by a Python whose Unicode is newer than 17.0 is not
+given, and the dashboard reads its conversation as it is opened. What
+went wrong as views were
 made is in `~/.local/state/claude-airlock/views`, in the log of the
 project.
 
