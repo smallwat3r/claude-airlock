@@ -551,7 +551,7 @@ export interface NetworkTally {
 
 /** What the events of a trace come to. */
 export interface Tally {
-  /** Events by what, the most first: the 200 largest, and every kind that is no tool's name. */
+  /** Events by what, the most first: the 200 largest, a call by its tool's name, and each kind with its events alone, never a call named as it. */
   kinds: Counts;
   /** Events by who. */
   who: Counts;
