@@ -29,9 +29,8 @@ const MOST_NOTES = 50;
 // changes for them, in milliseconds: no longer than goes unseen
 const GATHER_MS = 100;
 
-// Where the reader's choices of how events are drawn are kept, as the
-// theme is: each kept only where it is not the default
-const KIND_COLOURS_KEY = "airlock-kind-colours";
+// Where the reader's choice of how events are drawn is kept, as the
+// theme is: kept only where it is not the default
 const GAPS_KEY = "airlock-event-gaps";
 
 export const runs = signal(/** @type {RunsPayload | null} */ (null));
@@ -42,17 +41,6 @@ export const connection = signal(/** @type {Connection} */ ("connecting"));
 // The name of each project by its slug, as the runs and the list of
 // projects said it
 export const names = signal(/** @type {ReadonlyMap<string, string>} */ (new Map()));
-
-// Whether the what of each event is drawn in the colour of its kind, as
-// it is unless the reader turned that off (c)
-export const kindColours = signal(kept(KIND_COLOURS_KEY) !== "off");
-
-// Colour the kinds of event, or no longer, for this page and those after
-export function switchKindColours() {
-  const next = !kindColours.value;
-  kindColours.value = next;
-  keep(KIND_COLOURS_KEY, next ? null : "off");
-}
 
 // Whether each event says the time since the event before it, as it does
 // once the reader asked for that (d)

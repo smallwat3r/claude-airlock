@@ -1551,43 +1551,39 @@ button.ev__head:hover {
   font-weight: var(--weight-bold);
 }
 
-/* The kinds of event in their colours, where they are coloured: the what
-   word of an event, in the events and in a log, and the mark of the
-   button that shows its kind, the buttons being the legend. Each kind is
-   said in words as well, the colour is never all there is to it. */
-.kinds .kind--chat {
+/* The kinds of event in their colours: the what word of an event, in the
+   events and in a log, and the mark of the button that shows its kind,
+   the buttons being the legend. Each kind is said in words as well, the
+   colour is never all there is to it. */
+.kind--chat {
   color: var(--color-kind-chat);
 }
 
-.kinds .kind--tools {
+.kind--tools {
   color: var(--color-kind-tools);
 }
 
-.kinds .kind--net {
+.kind--net {
   color: var(--color-kind-net);
 }
 
-.kinds .kind--proc {
+.kind--proc {
   color: var(--color-kind-proc);
 }
 
-.kinds .kind--health {
+.kind--health {
   color: var(--color-kind-health);
 }
 
-.kinds .kind--doors {
+.kind--doors {
   color: var(--color-kind-doors);
 }
 
 .seg__kind {
-  display: none;
+  display: inline-block;
   width: var(--size-swatch-kind);
   height: var(--size-swatch-kind);
   background: currentColor;
-}
-
-.kinds .seg__kind {
-  display: inline-block;
 }
 
 .ev__link {

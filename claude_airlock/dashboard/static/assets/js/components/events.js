@@ -180,17 +180,6 @@ export function askOf(text) {
   return { ask, free };
 }
 
-// The switch of the colours of the kinds of event, which c turns too
-export function KindColours() {
-  return h(Switch, {
-    on: store.kindColours.value,
-    label: "colours",
-    title: "Colour each event by its kind",
-    keys: "c",
-    onSwitch: store.switchKindColours,
-  });
-}
-
 /**
  * The lines of an event, those that tell of something wrong marked and
  * the words looked for marked in each
@@ -690,7 +679,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
 
   return h(
     "section",
-    { class: cx("log", store.kindColours.value && "kinds"), "aria-label": "Events" },
+    { class: "log", "aria-label": "Events" },
     h(
       "div",
       { class: "toolbar" },
@@ -710,7 +699,6 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "div",
         { class: "toolbar__end" },
         h("p", { class: "log-status", role: "status", "aria-live": "polite" }, status),
-        h(KindColours, null),
         h(Switch, {
           on: gaps,
           label: "delta",

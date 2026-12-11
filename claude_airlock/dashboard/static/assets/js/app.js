@@ -109,11 +109,6 @@ const COMMANDS = [
   { title: "log of what went wrong", run: () => go(link.overview("is:wrong")) },
   { title: "switch the theme", keys: "t", run: cycleTheme },
   {
-    title: "colour each event by its kind, or not",
-    keys: "c",
-    run: store.switchKindColours,
-  },
-  {
     title: "the time since the event before each, or not",
     keys: "d",
     run: store.switchGaps,
@@ -151,13 +146,7 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  [
-    "the events",
-    [
-      [["c"], "colour each by its kind, or not"],
-      [["d"], "the time since the one before each, or not"],
-    ],
-  ],
+  ["the events", [[["d"], "the time since the one before each, or not"]]],
   [
     "queries",
     [
@@ -528,7 +517,6 @@ function keysOf(main) {
       },
       "?": () => open("help"),
       t: cycleTheme,
-      c: store.switchKindColours,
       d: store.switchGaps,
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),

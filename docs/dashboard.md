@@ -164,13 +164,13 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   button that chooses it, so the buttons are the legend. A tool call is
   of the tools whatever the session named its tool, and what the
   launcher noted, such as how the sandbox started, is of none.
-  `colours`, or `c`, turns the colours off and on, and `delta`, or `d`,
-  adds the time since the event before each, of those shown: in
-  milliseconds below a second, in seconds to a tenth below a minute,
-  then in minutes and seconds. One of 10 seconds or more, a wait or a
-  stall, is brighter than the others. The first event has none, and
-  newest first the last one shown has none until the next page is read.
-  Both are kept for the pages opened after, as the order is.
+  `delta`, or `d`, adds the time since the event before each, of those
+  shown: in milliseconds below a second, in seconds to a tenth below a
+  minute, then in minutes and seconds. One of 10 seconds or more, a
+  wait or a stall, is brighter than the others. The first event has
+  none, and newest first the last one shown has none until the next
+  page is read. The choice is kept for the pages opened after, as the
+  order is.
 - **net**, where the session connected: each destination with its port,
   protocol, connections and bytes sent and received, in red those the
   egress filter denied and those refused or never answered, hosts not
@@ -215,8 +215,7 @@ connection the egress filter denied, refused or never answered, and a
 command that rewrites history or throws work away, orange for a place
 flagged and a command that changes what is trusted, amber for a command
 that sends something out and a file written outside the project. Each
-says it in words too, and the bar and the tint stay with the colours of
-the kinds off.
+says it in words too.
 
 A conversation that a running session still writes to reads its trace
 again on `refresh`, or every 15 seconds once that is ticked: its calls,
@@ -310,7 +309,6 @@ values:
 | `o` | show all the row holds, under it, as its chevron does, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
-| `c` | colour each event by its kind, or not, as `colours` does |
 | `d` | say the time since the event before each, or not, as `delta` does |
 | `t` | switch the theme: the system's, light or dark |
 | `?` | list the keys |

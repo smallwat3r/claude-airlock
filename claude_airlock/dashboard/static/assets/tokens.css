@@ -184,7 +184,7 @@
 
   /* The kinds of event, quieter than the status colours: the what word of
      an event in the colour of its kind, the button of the kind marked with
-     it (see c). Each at 4.5:1 or more on every surface a row is on, a
+     it. Each at 4.5:1 or more on every surface a row is on, a
      trouble tint under it too, and told apart from each other, the status
      colours and the text as the common colour blindnesses see them */
   --color-kind-chat: #89a2fa;
