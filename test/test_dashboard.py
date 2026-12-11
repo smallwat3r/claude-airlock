@@ -794,32 +794,135 @@ class TraceMakerTest(LauncherTest):
         remade = given[0]
         assert remade is not None
         assert given == [remade, remade]
-        # Not one of a run that is over: what was remembered is let go of,
-        # it can hold as much as the making
+        # Not one of a run that is over, made from nothing, which leaves
+        # what was remembered of the other as it was
         made.trace(self.host, over, False, wait=30)
         assert given[2:] == [None]
+        assert made.remembering._kept[str(path)][0] is remade
         wait_until(lambda: made.trace_maker._thread is None)
+
+    def remade_given(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, object]]:
+        """What each making of a trace is made with from now on, by the
+        name of its conversation, and the making of every trace asked
+        for again at once."""
+        given: list[tuple[str, object]] = []
+        made_trace = conversations.made_trace
+
+        def noted(
+            host: Host, path: Path, remade: views.Remade | None = None
+        ) -> views.TraceView:
+            given.append((path.stem, remade))
+            return made_trace(host, path, remade=remade)
+
+        monkeypatch.setattr(conversations, "made_trace", noted)
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
+        return given
+
+    def made_again(self, made: Conversations, *paths: Path) -> None:
+        """Each conversation written to and its trace made again, in turn."""
+        for path in paths:
+            self.written_and_made(made, path)
+
+    def written_and_made(self, made: Conversations, path: Path) -> None:
+        """One conversation written to and its trace made again."""
+        before = made.trace(self.host, path, True, wait=30).count
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(9)) + "\n")
+        wait_until(lambda: made.trace(self.host, path, True, wait=30).count > before)
+
+    def test_several_running_runs_traces_are_each_made_with_their_own(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Two pages each watch one, a refresh of the one between two of
+        # the other's
+        one, other = (
+            self.write_transcript(str(uuid.UUID(int=number)), [a_call(number)])
+            for number in (1, 2)
+        )
+        given = self.remade_given(monkeypatch)
+        made = Conversations(self.host)
+        for path in (one, other):
+            made.trace(self.host, path, True, wait=30)
+        self.made_again(made, one, other, one, other)
+        first = dict(given[:2])
+        assert {stem for stem, _ in given[2:]} == {one.stem, other.stem}
+        assert all(remade is first[stem] for stem, remade in given[2:])
+        assert first[one.stem] is not first[other.stem]
+
+    def test_what_is_remembered_is_held_within_its_bounds(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        one, other = (
+            self.write_transcript(
+                str(uuid.UUID(int=number)), [a_call(number, "x" * 5000)]
+            )
+            for number in (1, 2)
+        )
+        given = self.remade_given(monkeypatch)
+        made = Conversations(self.host)
+        remembering = made.remembering
+        made.trace(self.host, one, True, wait=30)
+        holds = remembering.bytes
+        assert holds > 5000
+        # Not both: the one least lately made is let go of first
+        monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 2 * holds - 1)
+        made.trace(self.host, other, True, wait=30)
+        assert list(remembering._kept) == [str(other)]
+        self.made_again(made, one)
+        assert given[-1][1] is not given[0][1]
+        assert list(remembering._kept) == [str(one)]
+        # Nor more of them than so many
+        monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 4 * holds)
+        monkeypatch.setattr(conversations, "MOST_REMEMBERED", 1)
+        self.made_again(made, other)
+        assert list(remembering._kept) == [str(other)]
+
+    def test_one_that_holds_more_than_all_may_is_made_with_nothing(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Not with what would be let go of once made, each time
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        given = self.remade_given(monkeypatch)
+        monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 0)
+        made = Conversations(self.host)
+        made.trace(self.host, path, True, wait=30)
+        self.made_again(made, path, path)
+        assert given[0][1] is not None
+        assert given[1:] == [(path.stem, None)] * 2
+        # Its figures too
+        monkeypatch.setattr(conversations, "LIVE_FIGURES_SECONDS", 0.0)
+        assert made.figures_maker._read(self.host, path, True)[1].prompts == 0
+        assert made.remembering._kept[str(path)][0] is None
 
     def test_what_was_worked_out_is_let_go_of_when_nothing_is_asked_for(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
-        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        one, other = (
+            self.write_transcript(str(uuid.UUID(int=number)), [a_call(number)])
+            for number in (1, 2)
+        )
         made = Conversations(self.host)
         remembering = made.remembering
-        monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 0.2)
-        made.trace(self.host, path, True, wait=30)
-        assert remembering._kept is not None
+        for path in (one, other):
+            made.trace(self.host, path, True, wait=30)
+        assert list(remembering._kept) == [str(one), str(other)]
+        # Each once it was not made for REMEMBERED_SECONDS, as if the one
+        # had not been for that long
+        with remembering._lock:
+            remade, last = remembering._kept[str(one)]
+            remembering._kept[str(one)] = (
+                remade,
+                last - conversations.REMEMBERED_SECONDS,
+            )
+            remembering._kept_more.notify()
+        wait_until(lambda: list(remembering._kept) == [str(other)])
+        # And all once none was, the thread that held them gone
+        monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 0.1)
+        with remembering._lock:
+            remembering._kept_more.notify()
         wait_until(lambda: remembering._thread is None)
-        assert remembering._kept is None
-        # Nor kept past what it may hold
-        monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 30.0)
-        monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 0)
-        with open(path, "a") as transcript:
-            transcript.write(json.dumps(a_call(2)) + "\n")
-        made.trace(self.host, path, True, wait=30)
-        wait_until(lambda: made.trace_maker._thread is None, seconds=10)
-        assert remembering._kept is None
-        assert remembering._thread is None
+        assert not remembering._kept
+        assert remembering.bytes == 0
 
     def test_a_running_runs_trace_not_made_again_is_given_as_kept(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
