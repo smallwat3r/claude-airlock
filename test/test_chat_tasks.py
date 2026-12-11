@@ -675,7 +675,7 @@ class ProgressTest:
 
         def above(height: int, head: int = 2) -> list[str]:
             terminal, shown = self.at_a_terminal(height)
-            terminal.typed = lambda: typed[0]
+            terminal.typed = lambda: typed[0]  # type: ignore[method-assign]
             shown.head([f"status {at}" for at in range(head)])
             shown.working("working     5s, waiting for agent")
             tasking.Progress(shown, lambda: started.running).show()
