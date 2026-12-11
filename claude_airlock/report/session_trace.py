@@ -96,7 +96,9 @@ class SessionTrace:
     how many of what it read show signs of being planted and of its
     calls were flagged, and whether every session that ran in its time
     was over as its records were read (see Recorded): a trace made again
-    once one that ran is over has what the launcher copied out of it."""
+    once one that ran is over has what the launcher copied out of it.
+    With the time its records were looked through for, from when to
+    when, none where none was (see _when_ran)."""
 
     header: list[str]
     events: list[Event]
@@ -105,6 +107,7 @@ class SessionTrace:
     planted: int
     flagged: Flagged
     settled: bool = True
+    span: tuple[float, float] | None = None
 
 
 def trace_budget() -> Budget:
@@ -548,4 +551,4 @@ def _traced(
     placing.happened([*net_events, *noted])
     events = placing.ordered(Timeline(), chosen)
     settled = recorded is None or recorded.settled
-    return SessionTrace(header, events, figures, named, planted, flagged, settled)
+    return SessionTrace(header, events, figures, named, planted, flagged, settled, span)

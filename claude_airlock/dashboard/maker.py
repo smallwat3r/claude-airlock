@@ -32,6 +32,7 @@ import threading
 import time
 import traceback
 from contextlib import suppress
+from pathlib import Path
 from typing import IO
 
 from ..files import locked
@@ -46,7 +47,14 @@ from .maker_start import (
     STARTED,
     project_file,
 )
-from .stored import kept_as_made, made_by, pruned_views, store_view, worth_keeping
+from .stored import (
+    kept_as_made,
+    made_by,
+    pruned_views,
+    still_unsettled,
+    store_view,
+    worth_keeping,
+)
 
 # The priority the maker runs at, the lowest there is
 NICENESS = 19
@@ -55,6 +63,17 @@ NICENESS = 19
 MAKING_SECONDS = TRACE_SECONDS
 # Where the maker says it is ready, see _said_ready
 STDOUT = 1
+
+
+def _passed_over(host: Host, path: Path) -> bool:
+    """Whether the view of a conversation is not to be made: it is not
+    worth keeping, it is kept as made, or it would not be kept for the
+    same reason as the last time it was made, see still_unsettled."""
+    return (
+        not worth_keeping(host, path)
+        or kept_as_made(host, path)
+        or still_unsettled(host, path)
+    )
 
 
 def make_views(host: Host, stop: threading.Event | None = None) -> int:
@@ -70,7 +89,7 @@ def make_views(host: Host, stop: threading.Event | None = None) -> int:
     for path in files:
         if stop is not None and stop.is_set():
             break
-        if not worth_keeping(host, path) or kept_as_made(host, path):
+        if _passed_over(host, path):
             continue
         try:
             kept += store_view(host, path, MAKING_SECONDS)

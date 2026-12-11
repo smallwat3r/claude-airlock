@@ -344,6 +344,18 @@ class TraceView:
         return bool(self._about.get("settled", True))
 
     @property
+    def span(self) -> tuple[float, float] | None:
+        """The time the records of the sessions were looked through for,
+        from when to when, see SessionTrace.span."""
+        span = self._about.get("span")
+        if not isinstance(span, list) or len(span) != 2:
+            return None
+        start, end = span
+        if not all(type(when) in (int, float) for when in (start, end)):
+            return None
+        return float(start), float(end)
+
+    @property
     def cut_by_time(self) -> bool:
         """Whether its budget was spent by the clock: what a busy machine
         has to do with as much as the conversation."""
@@ -543,6 +555,7 @@ def made_view(
         "tally": tally.said(),
         "commands": commands.said(),
         "settled": traced.settled,
+        "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,
         "why": "",
     }

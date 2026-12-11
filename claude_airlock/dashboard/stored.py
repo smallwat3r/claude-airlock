@@ -25,19 +25,23 @@ A view kept is the one to give while:
 
 None is kept that the clock cut short (see TraceView.cut_by_time): the
 maker runs at the lowest priority, as long as the machine is busy, and
-the dashboard would give for good what a busier hour left out."""
+the dashboard would give for good what a busier hour left out. Of one
+not kept as a session of its time still ran, the maker notes as much,
+and does not make it again while that holds (see still_unsettled)."""
 
 from __future__ import annotations
 
 import ast
 import functools
 import hashlib
+import json
 import os
+import tempfile
 from collections.abc import Collection, Iterator
 from contextlib import suppress
 from pathlib import Path
 
-from ..files import private_dir, stat_stamp
+from ..files import NotRead, json_object, private_dir, read_plain, stat_stamp
 from ..projects import (
     TRANSCRIPT_SUFFIX,
     own_dir_name,
@@ -45,6 +49,7 @@ from ..projects import (
     subagent_files,
 )
 from ..recording.transcripts.copies import copy_path, removed_subagents
+from ..report.records.recorded import Recorded
 from ..report.transcripts.entries import read_digest
 from ..settings import Host
 from .views import SAVING_PREFIX, SAVING_SUFFIX, TRACE_BYTES, TraceView, made_trace
@@ -69,6 +74,14 @@ VIEW_MODULES = (("dashboard", "views"), ("dashboard", "stored"))
 # Of a time a stamp keeps, as many as are in a second: what another
 # system's file sharing keeps of it for certain
 STAMP_PER_SECOND = 1000
+# What the maker notes of a conversation whose view it made and did not
+# keep, as a session of its time still ran (see note_unsettled): next to
+# where its view would be, ending so. What it notes besides the code and
+# the stamps of the files, and the most of a note that is read: the
+# stamps of a conversation of a thousand subagents take a fifth of it
+UNSETTLED_SUFFIX = ".unsettled"
+SPAN = "span"
+MOST_NOTED = 1 << 20
 # The most of the transcripts of a conversation that is read for what
 # they hold (see view_held), as much as the dashboard reads of them for
 # a trace (see TRACE_BYTES of views.py): the view of one that holds more
@@ -309,35 +322,101 @@ def kept_as_made(host: Host, transcript: Path) -> bool:
     )
 
 
+def unsettled_file(host: Host, transcript: Path) -> Path:
+    """Where the maker notes that the view of a conversation was made and
+    not kept, see note_unsettled."""
+    return view_file(host, transcript).with_suffix(UNSETTLED_SUFFIX)
+
+
+def _written_whole(file: Path, data: bytes) -> None:
+    """Write a file in the place of the one there, whole under another
+    name in the same directory first, as a view is saved (see
+    TraceView.save): what a maker killed meanwhile leaves is pruned with
+    the views, see pruned_views."""
+    handle, making = tempfile.mkstemp(
+        prefix=SAVING_PREFIX, suffix=SAVING_SUFFIX, dir=file.parent
+    )
+    try:
+        with os.fdopen(handle, "wb") as written:
+            written.write(data)
+        os.replace(making, file)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(making)
+        raise
+
+
+def note_unsettled(
+    host: Host, transcript: Path, made_of: Stamps, span: tuple[float, float]
+) -> None:
+    """Note that the view of a conversation was made and not kept, as a
+    session that ran in its time still ran: by this code, of the files
+    as their stamps were (see view_stamps), its records looked through
+    over that span of time. None past MOST_NOTED, made again each time."""
+    noted = json.dumps({MADE_BY: made_by(), MADE_OF: made_of, SPAN: list(span)})
+    if len(noted) <= MOST_NOTED:
+        _written_whole(unsettled_file(host, transcript), noted.encode())
+
+
+def still_unsettled(host: Host, transcript: Path) -> bool:
+    """Whether the view of a conversation that was made and not kept (see
+    note_unsettled) would not be kept if it were made again: by the same
+    code, of the files as they were, and a session that ran in its time
+    still runs, as the records the trace reads say, see Recorded. It is
+    not made again for nothing meanwhile, which can take minutes: a
+    session can run for days, and one whose launcher was killed is over
+    only once another takes the name of its container."""
+    read = read_plain(unsettled_file(host, transcript), MOST_NOTED)
+    noted = None if isinstance(read, NotRead) else json_object(read)
+    if noted is None or noted.get(MADE_BY) != made_by():
+        return False
+    span = noted.get(SPAN)
+    if not isinstance(span, list) or len(span) != 2:
+        return False
+    start, end = span
+    if not all(type(when) in (int, float) for when in (start, end)):
+        return False
+    if noted.get(MADE_OF) != view_stamps(host, transcript):
+        return False
+    return not Recorded.between(host, float(start), float(end)).settled
+
+
 def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     """Make the view of the conversation of a transcript, within so many
     seconds, and keep it in the place of the one kept, unless it is not
     to be given (see the module). Whether it was kept. What it notes of
     its files is taken before it is made, and their stamps again after:
-    one written to meanwhile has it made again."""
+    one written to meanwhile has it made again. One not kept as a session
+    of its time still ran is noted so, see note_unsettled."""
     made_of = view_stamps(host, transcript)
     transcripts, _ = made_of_files(host, transcript)
     held = view_held(transcripts)
     if held is None:
         return False
     view = made_trace(host, transcript, seconds)
+    file = view_file(host, transcript)
+    private_dir(str(file.parent))
+    if not view.settled and view.span is not None:
+        note_unsettled(host, transcript, made_of, view.span)
     if not view.settled or view.cut_by_time:
         return False
     if view_stamps(host, transcript) != made_of:
         return False
-    file = view_file(host, transcript)
-    private_dir(str(file.parent))
     view.save(file, {MADE_BY: made_by(), MADE_OF: made_of, HELD: held})
+    with suppress(FileNotFoundError):
+        os.unlink(unsettled_file(host, transcript))
     return True
 
 
 def pruned_views(host: Host, listed: Collection[Path]) -> int:
-    """Remove the views kept of a project's conversations, but those of
-    the transcripts listed (see conversation_files of conversations.py):
-    of a conversation past the latest, or gone. And what a saving cut
-    short left (see TraceView.save), none of which is underway: by the
-    lock of the project's makers, see maker.py. How many were removed."""
+    """Remove the views kept of a project's conversations and what was
+    noted of those not kept (see note_unsettled), but those of the
+    transcripts listed (see conversation_files of conversations.py): of
+    a conversation past the latest, or gone. And what a saving cut short
+    left (see TraceView.save), none of which is underway: by the lock of
+    the project's makers, see maker.py. How many were removed."""
     kept = {view_file(host, path) for path in listed}
+    kept |= {unsettled_file(host, path) for path in listed}
     places = {file.parent for file in kept}
     places |= {Path(host.state.views_dir, d.name) for d in own_transcript_dirs(host)}
     removed = 0
@@ -349,7 +428,10 @@ def pruned_views(host: Host, listed: Collection[Path]) -> int:
         for entry in entries:
             name = entry.name
             saving = name.startswith(SAVING_PREFIX) and name.endswith(SAVING_SUFFIX)
-            view = name.endswith(VIEW_SUFFIX) and Path(entry.path) not in kept
+            view = (
+                name.endswith((VIEW_SUFFIX, UNSETTLED_SUFFIX))
+                and Path(entry.path) not in kept
+            )
             if (saving or view) and not entry.is_dir(follow_symlinks=False):
                 with suppress(FileNotFoundError):
                     os.unlink(entry.path)

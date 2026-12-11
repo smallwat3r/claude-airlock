@@ -37,12 +37,13 @@ from claude_airlock.dashboard.conversations import Conversations
 from claude_airlock.dashboard.traces import Choice
 from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
+from claude_airlock.recording import started
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_trace
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries, planted
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
-from claude_airlock.settings import Settings
+from claude_airlock.settings import Host, Settings
 
 CONVERSATION = str(uuid.UUID(int=7))
 # An entry no trace has an event of, for a transcript to hold as much as
@@ -543,6 +544,7 @@ class MakerTest(LauncherTest):
         place = stored.view_file(self.host, path).parent
         gone = place / f"{uuid.UUID(int=8)}{stored.VIEW_SUFFIX}"
         gone.write_bytes(b"")
+        gone.with_suffix(stored.UNSETTLED_SUFFIX).write_bytes(b"")
         cut_short = place / f"{views.SAVING_PREFIX}x{views.SAVING_SUFFIX}"
         cut_short.write_bytes(b"")
         # Not what is no view, nor that of another project
@@ -561,6 +563,80 @@ class MakerTest(LauncherTest):
         path.unlink()
         assert maker.make_views(self.host) == 1
         assert stored.stored_view(self.host, path) is not None
+
+    def made_counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        """The transcripts the maker makes the views of, from now on."""
+        made: list[Path] = []
+        made_trace = stored.made_trace
+
+        def counted(host: Host, path: Path, seconds: float | None = None) -> TraceView:
+            made.append(path)
+            return made_trace(host, path, seconds)
+
+        monkeypatch.setattr(stored, "made_trace", counted)
+        return made
+
+    def test_one_a_session_of_its_time_still_runs_is_made_once_while_it_does(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # One whose launcher was killed is over only once another session
+        # takes the name of its container, which may be never
+        noted_start(self, "claude-proj-2")
+        path = long_session(self, "claude-proj")
+        made = self.made_counted(monkeypatch)
+        for _ in range(3):
+            assert maker.make_views(self.host) == 0
+        assert made == [path]
+        assert stored.still_unsettled(self.host, path)
+        # Nor when another session starts and ends, which ran later
+        recorded_session(self, "claude-proj-3", str(uuid.UUID(int=9)))
+        assert maker.make_views(self.host) == 0
+        assert made == [path]
+        # Made again once its files change
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        for _ in range(2):
+            assert maker.make_views(self.host) == 0
+        assert made == [path, path]
+        # And kept once the session is over, what was noted let go of
+        started.note_end(self.host, "claude-proj-2")
+        assert maker.make_views(self.host) == 1
+        assert made == [path] * 3
+        assert not stored.unsettled_file(self.host, path).exists()
+        assert stored.stored_view(self.host, path) is not None
+
+    def test_what_is_noted_of_one_not_kept_is_taken_only_as_it_was_written(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        noted_start(self, "claude-proj-2")
+        path = long_session(self, "claude-proj")
+        assert maker.make_views(self.host) == 0
+        note = stored.unsettled_file(self.host, path)
+        written = json.loads(note.read_bytes())
+        assert stored.still_unsettled(self.host, path)
+        for broken in (
+            b"",
+            b"\xff not JSON",
+            b"[]",
+            b"[" * 100_000,
+            json.dumps({**written, "span": ["0", 1]}).encode(),
+            json.dumps({**written, "span": [0.0]}).encode(),
+            json.dumps({**written, "made_by": "other code"}).encode(),
+            json.dumps({**written, "made_of": []}).encode(),
+            json.dumps({**written, "pad": "x" * stored.MOST_NOTED}).encode(),
+        ):
+            note.write_bytes(broken)
+            assert not stored.still_unsettled(self.host, path)
+        # Nor through a link
+        aside = note.with_name("aside")
+        aside.write_text(json.dumps(written))
+        note.unlink()
+        note.symlink_to(aside)
+        assert not stored.still_unsettled(self.host, path)
+        # Made again each time, as without one
+        made = self.made_counted(monkeypatch)
+        assert maker.make_views(self.host) == 0
+        assert made == [path]
 
     def test_one_that_cannot_be_made_is_said_and_passed_over(
         self,
