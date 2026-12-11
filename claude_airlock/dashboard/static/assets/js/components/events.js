@@ -73,15 +73,20 @@ const RECORDED_KINDS = new Map(
  * @typedef {{ id: string, label: string, query: string, kind?: Kind, kinds?: readonly string[], over?: boolean }} EventPreset
  */
 
+// What a preset of the records of the sandbox asks with its kinds: the
+// records alone, as the tally counts them, never a call a session named
+// as one (see kindOf)
+const OF_THE_SANDBOX = "who:sandbox";
+
 /** @type {readonly EventPreset[]} */
-const PRESETS = [
+export const PRESETS = [
   { id: "all", label: "all", query: "" },
   { id: "chat", label: "chat", query: `who:${TALKING.join(",")} -is:call`, kind: "chat" },
   { id: "tools", label: "tools", query: "is:call", kind: "tools" },
   {
     id: "net",
     label: "net",
-    query: `what:${RECORDED.net.join(",")}`,
+    query: `${OF_THE_SANDBOX} what:${RECORDED.net.join(",")}`,
     kind: "net",
     kinds: RECORDED.net,
     over: true,
@@ -89,7 +94,7 @@ const PRESETS = [
   {
     id: "proc",
     label: "proc",
-    query: `what:${RECORDED.proc.join(",")}`,
+    query: `${OF_THE_SANDBOX} what:${RECORDED.proc.join(",")}`,
     kind: "proc",
     kinds: RECORDED.proc,
     over: true,
@@ -97,7 +102,7 @@ const PRESETS = [
   {
     id: "health",
     label: "health",
-    query: `what:${RECORDED.health.join(",")}`,
+    query: `${OF_THE_SANDBOX} what:${RECORDED.health.join(",")}`,
     kind: "health",
     kinds: RECORDED.health,
     over: true,
@@ -105,7 +110,7 @@ const PRESETS = [
   {
     id: "doors",
     label: "doors",
-    query: `what:${RECORDED.doors.join(",")}`,
+    query: `${OF_THE_SANDBOX} what:${RECORDED.doors.join(",")}`,
     kind: "doors",
     kinds: RECORDED.doors,
   },

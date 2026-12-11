@@ -14,6 +14,7 @@ import {
   gapsOf,
   kindOf,
   listRows,
+  PRESETS,
   withPage,
 } from "/assets/js/components/events.js";
 
@@ -319,6 +320,24 @@ test("a tool a session names after a kind is of the tools, whatever the name", (
   // And a sandbox's record is of no kind by a name no record has
   for (const what of ["__proto__", "constructor", "NET", "net ", ""]) {
     assert.equal(kindOf({ who: "sandbox", what, call: false }), "other", what);
+  }
+});
+
+test("a preset of the sandbox's records shows them alone, as its count and its colour are", () => {
+  const recorded = PRESETS.filter((preset) => preset.kinds);
+  assert.deepEqual(
+    recorded.map((preset) => preset.id),
+    ["net", "proc", "health", "doors"],
+  );
+  for (const preset of recorded) {
+    const { ask } = askOf(preset.query);
+    assert.deepEqual(ask.who, ["sandbox"], preset.id);
+    assert.deepEqual(ask.what, [...(preset.kinds ?? [])], preset.id);
+    // What it asks for is of its kind, a call a session named as one never
+    for (const what of ask.what) {
+      assert.equal(kindOf({ who: "sandbox", what, call: false }), preset.kind, what);
+      assert.notEqual(kindOf({ who: "claude", what, call: true }), preset.kind, what);
+    }
   }
 });
 
