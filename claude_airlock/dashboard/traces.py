@@ -143,18 +143,24 @@ class Choice:
     """The events a page asks for: of whom, of what, the calls alone or
     the rest alone, those that tell of something wrong alone or the rest
     alone, and those whose lines hold every one of some texts. Each empty
-    or none for any."""
+    or none for any. And those of none of some who, nor of some what: a
+    page that wants all kinds but one names that one, not every other,
+    of which a session makes as many as it names tools."""
 
     who: frozenset[str] = frozenset()
     what: frozenset[str] = frozenset()
     call: bool | None = None
     wrong: bool | None = None
     texts: tuple[str, ...] = ()
+    not_who: frozenset[str] = frozenset()
+    not_what: frozenset[str] = frozenset()
 
     def takes(self, shown: Shown) -> bool:
         return (
             (not self.who or shown.who in self.who)
             and (not self.what or shown.what in self.what)
+            and shown.who not in self.not_who
+            and shown.what not in self.not_what
             and (self.call is None or shown.call is self.call)
             and (self.wrong is None or (shown.wrong > int(Wrong.NO)) is self.wrong)
             and all(text in shown.text for text in self.texts)

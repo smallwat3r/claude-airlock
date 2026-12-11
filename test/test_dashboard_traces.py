@@ -325,6 +325,31 @@ class ShownTest:
         assert view.chosen(Choice(texts=("make",))) == [1]
         assert view.chosen(Choice(texts=("nowhere.example",))) == []
 
+    def test_a_choice_leaves_out_those_of_some_who_and_of_some_what(self):
+        # A page that wants all kinds but one names that one: a session
+        # names as many tools as it likes, and a tool as a kind
+        events = [
+            Event(1.0, Who.USER, Kind.PROMPT, ["fix it"], {}),
+            Event(2.0, Who.CLAUDE, "bash", ["make"], {}, call=True),
+            Event(3.0, Who.AGENT, "mcp__s__health", ["x"], {}, call=True),
+            Event(4.0, Who.SANDBOX, Kind.HEALTH, ["memory"], {}),
+            connection("a.test", 443),
+        ]
+        view = made_view(Path("c.jsonl"), a_trace(*events), 5.0)
+        bash, agent = frozenset({"bash"}), frozenset({"agent"})
+        assert view.chosen(Choice()) == [0, 1, 2, 3, 4]
+        no_health = Choice(not_what=frozenset({"health", "net"}))
+        assert view.chosen(no_health) == [0, 1, 2]
+        assert view.chosen(Choice(not_who=agent | {"sandbox"})) == [0, 1]
+        # With those it asks for, of which it takes none it leaves out
+        both = agent | {"claude"}
+        assert view.chosen(Choice(who=both, not_what=bash)) == [2]
+        assert view.chosen(Choice(who=both, not_who=agent)) == [1]
+        assert view.chosen(Choice(what=bash, not_what=bash)) == []
+        # A name it does not know leaves nothing out
+        nothing = Choice(not_what=frozenset({"nothing"}))
+        assert view.chosen(nothing) == [0, 1, 2, 3, 4]
+
     def test_what_a_view_holds_is_counted_as_it_is_held(self):
         # A text with a character past the BMP is held at four bytes a
         # character, in the lines of its event and in what a search looks
