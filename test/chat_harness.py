@@ -55,7 +55,8 @@ BUNCH_GAP = 0.12
 # is answered as claude does, for the two modes it knows here, and one
 # for its settings with the effort and the model it is given here, after
 # a while when told so. A prompt that starts with a slash
-# is a command of Claude Code's: the turn it ends used nothing. One that
+# is a command of Claude Code's: the turn it ends used nothing, and /clear
+# says first that the conversation was cleared, as Claude Code does. One that
 # starts with "fetch" is given a page that is written to pass for the
 # system, and says whether it was then told to stop. One that starts with
 # "both" asks whether Bash may be used, and is given such a page while it
@@ -301,6 +302,8 @@ while True:
     prompted.add(said.get("uuid"))
     say({"type": "system", "subtype": "init", "session_id": os.environ["FAKE_ID"], **ABOUT})
     record("user", asked)
+    if asked == "/clear":
+        say({"type": "conversation_reset"})
     if asked.startswith("later") and not let_ask():
         break
     if asked.startswith(("run", "later")):

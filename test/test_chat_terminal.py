@@ -432,6 +432,9 @@ class TerminalTest(LineModeTest):
         assert "clearing the conversation, what claude read with it" in said
         assert "prompt      /clear" in said
         assert "nothing runs, claude waits" not in said
+        # Cleared, as claude said it was: not waited for in vain
+        assert "a new conversation, the one before is cleared" in said
+        assert "NOT cleared" not in said
         # Nothing is remembered of what was not gone on with
         assert said.count("STOPPED the turn") == 2, said
 
