@@ -36,7 +36,9 @@ import functools
 import hashlib
 import json
 import os
+import sys
 import tempfile
+import unicodedata
 from collections.abc import Collection, Iterator
 from contextlib import suppress
 from pathlib import Path
@@ -82,6 +84,9 @@ STAMP_PER_SECOND = 1000
 UNSETTLED_SUFFIX = ".unsettled"
 SPAN = "span"
 MOST_NOTED = 1 << 20
+# What SQLite keeps beside a database as it writes it, named after it with
+# one of these: its journal, and the log and memory of one written ahead
+SQLITE_BESIDE = ("-journal", "-wal", "-shm")
 # The most of the transcripts of a conversation that is read for what
 # they hold (see view_held), as much as the dashboard reads of them for
 # a trace (see TRACE_BYTES of views.py): the view of one that holds more
@@ -276,14 +281,26 @@ def _made_from() -> dict[Path, bytes]:
     return sources
 
 
+def _python() -> bytes:
+    """The Python that makes or reads the views, as made_by tells it: its
+    version and that of the Unicode it knows. The maker runs the
+    launcher's, the dashboard its image's, and what a text is found to
+    hold (NFKC, what \\w takes) is of the Unicode of each."""
+    major, minor = sys.version_info[:2]
+    return f"{major}.{minor} {unicodedata.unidata_version}".encode()
+
+
 @functools.cache
 def made_by() -> str:
     """What tells the code that makes and reads the views from another: a
-    hash of the source of each module it is made of (see _made_from), by
-    where each is in the package. Read once, as the first view is made or
-    read: a module changed after that is not what the process runs, and
-    a process that makes views reads it as it starts (see maker.py)."""
+    hash of the Python that runs it (see _python) and of the source of
+    each module it is made of (see _made_from), by where each is in the
+    package. Read once, as the first view is made or read: a module
+    changed after that is not what the process runs, and a process that
+    makes views reads it as it starts (see maker.py)."""
     digest = hashlib.sha256()
+    python = _python()
+    digest.update(len(python).to_bytes(8, "big") + python)
     sources = _made_from()
     for file in sorted(sources, key=lambda one: one.relative_to(PACKAGE).as_posix()):
         for part in (file.relative_to(PACKAGE).as_posix().encode(), sources[file]):
@@ -408,13 +425,22 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     return True
 
 
+def _saving(name: str) -> bool:
+    """Whether a file of the views is what a saving left (see TraceView.save
+    and _written_whole), or what SQLite keeps beside the database it
+    writes, by its name with SQLITE_BESIDE after."""
+    return name.startswith(SAVING_PREFIX) and name.endswith(
+        tuple(SAVING_SUFFIX + beside for beside in ("", *SQLITE_BESIDE))
+    )
+
+
 def pruned_views(host: Host, listed: Collection[Path]) -> int:
     """Remove the views kept of a project's conversations and what was
     noted of those not kept (see note_unsettled), but those of the
     transcripts listed (see conversation_files of conversations.py): of
     a conversation past the latest, or gone. And what a saving cut short
-    left (see TraceView.save), none of which is underway: by the lock of
-    the project's makers, see maker.py. How many were removed."""
+    left (see _saving), none of which is underway: by the lock of the
+    project's makers, see maker.py. How many were removed."""
     kept = {view_file(host, path) for path in listed}
     kept |= {unsettled_file(host, path) for path in listed}
     places = {file.parent for file in kept}
@@ -427,7 +453,7 @@ def pruned_views(host: Host, listed: Collection[Path]) -> int:
             continue
         for entry in entries:
             name = entry.name
-            saving = name.startswith(SAVING_PREFIX) and name.endswith(SAVING_SUFFIX)
+            saving = _saving(name)
             view = (
                 name.endswith((VIEW_SUFFIX, UNSETTLED_SUFFIX))
                 and Path(entry.path) not in kept

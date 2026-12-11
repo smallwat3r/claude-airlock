@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import uuid
 import zlib
 from pathlib import Path
@@ -774,6 +775,20 @@ class MadeByTest:
         (package / "events.py").write_text("Event = 2\n")
         assert stored.made_by.__wrapped__() != first
 
+    def test_it_changes_with_the_python_and_the_unicode_it_knows(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The maker runs the launcher's, the dashboard its image's: what a
+        # text is found to hold is of the Unicode of each
+        first = stored.made_by.__wrapped__()
+        monkeypatch.setattr(
+            stored, "unicodedata", types.SimpleNamespace(unidata_version="99.0.0")
+        )
+        other_unicode = stored.made_by.__wrapped__()
+        assert other_unicode != first
+        monkeypatch.setattr(stored, "sys", types.SimpleNamespace(version_info=(3, 99)))
+        assert stored.made_by.__wrapped__() not in (first, other_unicode)
+
     def test_it_is_of_the_modules_of_the_views_and_what_they_import(self):
         names = {
             file.relative_to(stored.PACKAGE).as_posix() for file in stored._made_from()
@@ -841,16 +856,19 @@ class MakerTest(LauncherTest):
         gone = place / f"{uuid.UUID(int=8)}{stored.VIEW_SUFFIX}"
         gone.write_bytes(b"")
         gone.with_suffix(stored.UNSETTLED_SUFFIX).write_bytes(b"")
+        # What a saving cut short left, and SQLite beside what it wrote
         cut_short = place / f"{views.SAVING_PREFIX}x{views.SAVING_SUFFIX}"
-        cut_short.write_bytes(b"")
+        for beside in ("", "-journal", "-wal", "-shm"):
+            Path(f"{cut_short}{beside}").write_bytes(b"")
         # Not what is no view, nor that of another project
         other = Path(self.host.state.views_dir, "-elsewhere", gone.name)
         other.parent.mkdir()
-        for left in (place / "notes.txt", other):
+        for left in (place / "notes.txt", place / "x.making-journal", other):
             left.write_bytes(b"")
         assert maker.make_views(self.host) == 0
         assert set(place.iterdir()) == {
             place / "notes.txt",
+            place / "x.making-journal",
             stored.view_file(self.host, path),
         }
         assert other.exists()
@@ -1044,6 +1062,18 @@ class MakerTest(LauncherTest):
         # And none with it off
         assert self.launch("-p", "hi").status == 0
         assert self.views_made() == 1
+
+    def test_what_it_says_is_let_go_of_once_it_is_not_waited_for(self, sandbox: None):
+        # As when the launch fails before the session would start: it is
+        # let go of, out of the launcher's reach until it ends
+        with maker_start.views_made(Settings(), self.host) as made:
+            process = made._process
+            assert process is not None
+        assert process.stdout is not None
+        assert process.stdin is not None
+        assert process.stdout.closed
+        assert process.stdin.closed
+        assert process.wait(60) == 0
 
     def test_one_told_no_host_ends_at_once(self, sandbox: None):
         told = subprocess.run(

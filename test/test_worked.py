@@ -90,3 +90,23 @@ class WorkedTest:
         with worked.making():
             worked.of("b", lambda: "")
         assert worked.bytes == 3 + ENTRY_HELD
+
+    def test_nothing_is_worked_out_outside_a_making(self):
+        # Nothing would let it go
+        counted = Counted(Worked())
+        with pytest.raises(RuntimeError, match="outside a making"):
+            counted.of("a")
+        assert (len(counted.worked), counted.made) == (0, [])
+
+    def test_a_making_within_a_making_is_refused(self):
+        # It would let go of what the other worked out
+        counted = Counted(Worked())
+        with counted.worked.making():
+            first = counted.of("a")
+            within = pytest.raises(RuntimeError, match="within a making")
+            with within, counted.worked.making():
+                pass
+            assert counted.of("a") is first
+        with counted.worked.making():
+            assert counted.of("a") is first
+        assert counted.made == ["a"]

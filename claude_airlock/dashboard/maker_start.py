@@ -157,11 +157,15 @@ class Maker:
 
     def over(self) -> None:
         """Tell the maker the session is over, and let it go: it is not
-        waited for."""
+        waited for, nor what it says read any more where it was not ready
+        (see ready), which it writes whether or not that is read."""
         process, self._process = self._process, None
-        if process is not None and process.stdin is not None:
-            with suppress(OSError):
-                process.stdin.close()
+        if process is None:
+            return
+        for pipe in (process.stdin, process.stdout):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
 
     def _ended(self) -> None:
         """End the maker, and let it go."""

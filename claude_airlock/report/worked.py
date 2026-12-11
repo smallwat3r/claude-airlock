@@ -33,6 +33,10 @@ class Worked[Key, Value]:
         self._last: dict[Key, Value] = {}
         self._now: dict[Key, Value] = {}
         self.bytes = 0
+        # Whether a making runs: a value is worked out within one alone,
+        # or nothing would let it go, and one at a time, or the one within
+        # would let go of what the other worked out
+        self._making = False
 
     def __len__(self) -> int:
         return len(self._now)
@@ -40,16 +44,24 @@ class Worked[Key, Value]:
     @contextmanager
     def making(self) -> Iterator[None]:
         """While a making runs: what the last one worked out is given, and
-        what this one does not ask for is let go of as it ends."""
+        what this one does not ask for is let go of as it ends. Refused
+        within another."""
+        if self._making:
+            raise RuntimeError("a making within a making")
         self._last, self._now, self.bytes = self._now, {}, 0
+        self._making = True
         try:
             yield
         finally:
             self._last = {}
+            self._making = False
 
     def of(self, key: Key, work: Callable[[], Value]) -> Value:
         """The value worked out of what key stands for: as this making or
-        the last worked it out, else as work does now, kept."""
+        the last worked it out, else as work does now, kept. Refused
+        outside a making."""
+        if not self._making:
+            raise RuntimeError("worked out outside a making")
         if not self._once and key in self._now:
             return self._now[key]
         found = self._last.pop(key) if key in self._last else work()
