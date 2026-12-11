@@ -161,9 +161,15 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   above choose the chat alone, the tool calls, the network, the
   processes, the health, the doors or what went wrong. Each event says
   what it is in the colour of its kind, the colour of the mark on the
-  button that chooses it, so the buttons are the legend. A tool call is
-  of the tools whatever the session named its tool, and what the
-  launcher noted, such as how the sandbox started, is of none.
+  button that chooses it, so the buttons are the legend, and its row is
+  tinted faintly in that colour: among a page of commands run, a
+  connection or a reply shows before a word of it is read. A tool call
+  is of the tools whatever the session named its tool, and what the
+  launcher noted, such as how the sandbox started, is of none and has
+  no tint. An event that went wrong takes the stronger tint of its
+  gravity in place of its kind's, with its bar (see below), and the row
+  under the cursor the cursor's colour alone. The log of the overview
+  and of a session colours its lines the same way.
   `delta`, or `d`, adds the time since the event before each, of those
   shown: in milliseconds below a second, in seconds to a tenth below a
   minute, then in minutes and seconds. One of 10 seconds or more, a
@@ -215,7 +221,8 @@ connection the egress filter denied, refused or never answered, and a
 command that rewrites history or throws work away, orange for a place
 flagged and a command that changes what is trusted, amber for a command
 that sends something out and a file written outside the project. Each
-says it in words too.
+says it in words too, and every text on a tint, of a kind or of
+gravity, reads at 4.5:1 or more in both themes.
 
 A conversation that a running session still writes to reads its trace
 again on `refresh`, or every 15 seconds once that is ticked: its calls,
