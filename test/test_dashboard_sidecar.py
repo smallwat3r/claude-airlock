@@ -586,7 +586,12 @@ class StartTest(DashboardTest):
         # Whatever order docker lists them in
         old, older, oldest = (f"{sidecar.IMAGE}:{n:016x}" for n in (3, 2, 1))
         images = [
-            {"id": f"sha256:{number:064x}", "tags": [tag], "created": created}
+            {
+                "id": f"sha256:{number:064x}",
+                "tags": [tag],
+                "created": created,
+                "labels": {sidecar.IMAGE_LABEL: tag},
+            }
             for number, (tag, created) in enumerate(
                 (
                     (older, "2026-12-08 09:00:00 +0000 UTC"),
@@ -598,8 +603,6 @@ class StartTest(DashboardTest):
                 1,
             )
         ]
-        for each in images:
-            each["labels"] = {sidecar.IMAGE_LABEL: each["tags"][0]}
         monkeypatch.setenv("FAKE_IMAGES", json.dumps(images))
         self.wanted()
         sidecar._brought_up(self.host, IMAGE)

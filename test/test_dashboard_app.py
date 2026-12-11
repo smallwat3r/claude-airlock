@@ -21,6 +21,7 @@ from harness import LauncherTest
 from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import (
     CODE_SECONDS,
+    IMPORT_MAP_HASH,
     SECURITY_HEADERS,
     Access,
     Codes,
@@ -32,6 +33,27 @@ from claude_airlock.dashboard.web import connections
 from claude_airlock.dashboard.web.routes import pages, stream
 
 GIVEN = "B" * 43
+# What every answer says about itself, written out here: read from where
+# the guard takes it, a header dropped there would be held to nothing.
+# But for the hash of the page's import map, which is the page's
+SECURED = {
+    "Content-Security-Policy": (
+        f"default-src 'none'; script-src 'self' '{IMPORT_MAP_HASH}';"
+        " style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self';"
+        " manifest-src 'self'; base-uri 'none'; form-action 'none';"
+        " frame-ancestors 'none'; require-trusted-types-for 'script';"
+        " trusted-types 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": (
+        "camera=(), microphone=(), geolocation=(), usb=(), payment=(),"
+        " clipboard-read=()"
+    ),
+}
 
 
 class Answer:
@@ -131,9 +153,8 @@ class AppTest(LauncherTest):
         return connection, connection.getresponse()
 
     def assert_secured(self, answer: Answer, cache: str) -> None:
-        for name, value in SECURITY_HEADERS.items():
-            expected = cache if name == "Cache-Control" else value
-            assert answer.headers.get_all(name) == [expected], name
+        for name, value in {**SECURED, "Cache-Control": cache}.items():
+            assert answer.headers.get_all(name) == [value], name
 
 
 class PageTest(AppTest):
@@ -218,12 +239,17 @@ class GuardTest(AppTest):
         answer = self.with_token("/api/v1/meta", host=host.format(port=self.port))
         assert answer.status == 200
 
-    @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+    @pytest.mark.parametrize(
+        "method", ["POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "get"]
+    )
     def test_nothing_but_get_is_answered(self, method: str):
         answer = self.with_token("/api/v1/meta", method=method)
         assert answer.status == 405
         assert answer.headers["Allow"] == "GET"
         self.assert_secured(answer, "no-store")
+
+    def test_every_header_the_guard_sets_is_one_the_checks_hold_it_to(self):
+        assert {**SECURED, "Cache-Control": "no-store"} == dict(SECURITY_HEADERS)
 
 
 class TokenTest(AppTest):

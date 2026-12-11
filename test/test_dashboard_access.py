@@ -151,15 +151,27 @@ class AccessTest:
         assert not hasattr(Access(GIVEN, PORT), "entry_url")
 
     def test_every_answer_keeps_what_it_shows_to_this_page(self):
+        # Every directive, written out: one widened or dropped opens a way
+        # out for what a session wrote
         policy = access.SECURITY_HEADERS["Content-Security-Policy"]
         directives = dict(
-            part.strip().split(" ", 1) for part in policy.split(";") if part.strip()
+            part.strip().partition(" ")[::2] for part in policy.split(";")
         )
-        assert directives["default-src"] == "'none'"
-        assert directives["script-src"] == f"'self' '{access.IMPORT_MAP_HASH}'"
-        assert directives["frame-ancestors"] == "'none'"
-        assert directives["require-trusted-types-for"] == "'script'"
-        assert directives["trusted-types"] == "'none'"
+        assert directives == {
+            "default-src": "'none'",
+            "script-src": f"'self' '{access.IMPORT_MAP_HASH}'",
+            "style-src": "'self'",
+            "img-src": "'self' data:",
+            "font-src": "'self'",
+            "connect-src": "'self'",
+            "manifest-src": "'self'",
+            "base-uri": "'none'",
+            "form-action": "'none'",
+            "frame-ancestors": "'none'",
+            "require-trusted-types-for": "'script'",
+            "trusted-types": "'none'",
+        }
+        assert len(directives) == policy.count(";") + 1
         assert "unsafe" not in policy
 
     def test_the_one_script_of_the_page_runs_by_its_hash(self):
