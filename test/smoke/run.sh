@@ -10,6 +10,8 @@
 # project and checks the sandbox from the inside: open, filtered and, when
 # the docker feature is built, with the socket proxy in either mode. The
 # first session builds the image if it is missing, which takes a while.
+# Last, the dashboard: its image built, held up by --dashboard and asked
+# at the address it prints.
 #
 # The files next to this one:
 #   inside/   the scripts that run inside a session, one per kind of session.
@@ -65,9 +67,11 @@ python_check() { # name, arguments...
 # throwaway project. The first argument names the scripts, separated by
 # spaces. The other arguments are VAR=value settings for the launcher. They
 # come on top of the defaults the checks assume, so a setting exported in the
-# shell or kept in the config file does not skew the checks. The scripts
-# report with "ok" and "FAIL" lines. The launcher's stderr is kept in
-# ${SESSION_ERR} for the checks made from outside.
+# shell or kept in the config file does not skew the checks. Without the
+# dashboard, which each would build and start behind it, on your own
+# daemon, with nothing looking at what came of it: see dashboard below.
+# The scripts report with "ok" and "FAIL" lines. The launcher's stderr is
+# kept in ${SESSION_ERR} for the checks made from outside.
 session() { # "script..." [VAR=value]...
   local name script output
   script="$(cat "${SMOKE}/inside/lib.sh")"
@@ -79,7 +83,7 @@ session() { # "script..." [VAR=value]...
     CLAUDE_AIRLOCK_NET_LOG=0 CLAUDE_AIRLOCK_PROC_LOG=0 \
     CLAUDE_AIRLOCK_SSH_AGENT=0 CLAUDE_AIRLOCK_SHARED_HISTORY=0 \
     CLAUDE_AIRLOCK_DOCKER_SOCKET=0 CLAUDE_AIRLOCK_RW_CONFIG=0 \
-    CLAUDE_AIRLOCK_CACHE=1 \
+    CLAUDE_AIRLOCK_CACHE=1 CLAUDE_AIRLOCK_DASHBOARD=0 \
     "$@" "${LAUNCHER}" --shell -c "${script}" 2>"${SESSION_ERR}" </dev/null)" || {
     fail "session exited with an error, see below"
     cat "${SESSION_ERR}" >&2
@@ -332,6 +336,51 @@ ssh_agent() {
   fi
 }
 
+# The dashboard, held up by --dashboard behind this: its image built from
+# this checkout, which takes a minute or two the first time, its container
+# and its proxy started, and what answers at the address it prints. Then
+# Ctrl-C, which removes them, unless a session of yours holds the
+# dashboard up meanwhile.
+dashboard() {
+  local said address="" launcher waited=0
+  section "The dashboard"
+  said="$(mktemp)"
+  "${LAUNCHER}" --dashboard 2>"${said}" </dev/null &
+  launcher=$!
+  while [ -z "${address}" ] && [ "${waited}" -lt 900 ] &&
+    kill -0 "${launcher}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    address="$(grep -o 'http://127\.0\.0\.1:[0-9]*/?code=[A-Za-z0-9_-]*' "${said}" || true)"
+  done
+  if [ -z "${address}" ]; then
+    fail "--dashboard printed no address, see below"
+    cat "${said}" >&2
+    kill "${launcher}" 2>/dev/null || true
+    rm -f "${said}"
+    return
+  fi
+  ok "--dashboard built the image, started the dashboard and printed its address"
+  check "it answers the key alone, on the loopback alone, confined, its proxy lists and no more" \
+    python_check dashboard "${address}"
+  kill -INT "${launcher}" 2>/dev/null || true
+  if wait "${launcher}"; then
+    ok "Ctrl-C ends --dashboard"
+  else
+    fail "--dashboard ended with an error on Ctrl-C, see below"
+    cat "${said}" >&2
+  fi
+  rm -f "${said}"
+  # --url prints an address only while a launcher holds the dashboard up
+  if "${LAUNCHER}" --dashboard --url >/dev/null 2>&1; then
+    ok "a session of yours holds the dashboard up, it stays"
+  else
+    check "its containers and its networks are gone with it" \
+      bash -c "! { docker ps --all --format '{{.Names}}' &&
+        docker network ls --format '{{.Name}}'; } | grep '^claude-airlock-dashboard'"
+  fi
+}
+
 summary() {
   echo
   if [ "${FAILED}" = 0 ]; then
@@ -354,6 +403,7 @@ main() {
   capture_and_processes
   socket_proxy
   ssh_agent
+  dashboard
   summary
   exit "${FAILED}"
 }

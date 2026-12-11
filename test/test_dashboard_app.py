@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import select
 import socket
 import threading
@@ -13,24 +14,28 @@ import time
 from collections.abc import Iterator
 from email.message import Message
 from http.cookies import SimpleCookie
+from pathlib import Path
 
 import pytest
 import uvicorn
 from harness import LauncherTest
+from starlette.types import ASGIApp
 
-from claude_airlock.dashboard import web
+from claude_airlock.dashboard import __main__ as dashboard_main
+from claude_airlock.dashboard import sidecar, web
 from claude_airlock.dashboard.access import (
     CODE_SECONDS,
     IMPORT_MAP_HASH,
     SECURITY_HEADERS,
     Access,
-    Codes,
     made_code,
+    made_token,
 )
 from claude_airlock.dashboard.api import wired
 from claude_airlock.dashboard.live import MOST_SUBSCRIBERS
-from claude_airlock.dashboard.web import connections
+from claude_airlock.dashboard.web import connections, guard
 from claude_airlock.dashboard.web.routes import pages, stream
+from claude_airlock.files import private_dir
 
 GIVEN = "B" * 43
 # What every answer says about itself, written out here: read from where
@@ -71,34 +76,35 @@ class Answer:
 
 class AppTest(LauncherTest):
     """A check of the dashboard served for the state directory of the
-    check's home, the fake docker answering what the feed asks."""
+    check's home, the fake docker answering what the feed asks: the app
+    its container runs and what it serves it with (main of __main__.py),
+    on a port the system gives, in a thread of the check."""
 
     @pytest.fixture(autouse=True)
-    def served(self, sandbox: None) -> Iterator[None]:
+    def served(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         listening = socket.socket()
         listening.bind(("127.0.0.1", 0))
         self.port = listening.getsockname()[1]
         self.wired = wired(self.host)
+        kept = Path(private_dir(self.host.state.dashboard_dir))
+        (kept / sidecar.TOKEN_FILE).write_text(GIVEN + "\n")
         # Where a launcher writes the codes of one use down
-        self.codes = self.work / "codes"
-        self.codes.mkdir()
-        made = web.create_app(
-            self.wired, Access(GIVEN, self.port), codes=Codes(str(self.codes))
-        )
-        config = uvicorn.Config(
-            made,
-            http=web.Connection,
-            loop="asyncio",
-            ws="none",
-            lifespan="on",
-            proxy_headers=False,
-            server_header=False,
-            access_log=False,
-            log_level="critical",
-            limit_concurrency=web.MOST_CONNECTIONS,
-            timeout_graceful_shutdown=1,
-        )
-        server = uvicorn.Server(config)
+        self.codes = Path(private_dir(str(kept / sidecar.CODES)))
+        # As docker run sets them, see _options of sidecar.py
+        monkeypatch.setenv("HOME", str(self.home))
+        monkeypatch.setenv("XDG_STATE_HOME", self.host.state_home)
+        monkeypatch.setenv("XDG_CONFIG_HOME", self.host.config_home)
+        # The dashboard of the check's own project, for the check to ask
+        monkeypatch.setattr(dashboard_main, "wired", lambda host: self.wired)
+        ran: list[tuple[ASGIApp, dict]] = []
+        monkeypatch.setattr(uvicorn, "run", lambda app, **told: ran.append((app, told)))
+        assert dashboard_main.main(["--port", str(self.port)]) == 0
+        ((made, options),) = ran
+        # On the socket of the check, quiet, and not waited for as long
+        # once it is over
+        options = {**options, "log_level": "critical", "timeout_graceful_shutdown": 1}
+        del options["host"], options["port"]
+        server = uvicorn.Server(uvicorn.Config(made, **options))
         thread = threading.Thread(
             target=server.run, kwargs={"sockets": [listening]}, daemon=True
         )
@@ -611,3 +617,71 @@ class ConnectionTest(AppTest):
             assert self.wired.hub.count == 1
         finally:
             connection.close()
+
+
+class MainTest(LauncherTest):
+    """What the dashboard's container runs (__main__.py), uvicorn's run
+    taken in its place: what it is served with, written out."""
+
+    @pytest.fixture(autouse=True)
+    def home_of_the_check(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        # As docker run sets them, see _options of sidecar.py
+        monkeypatch.setenv("HOME", str(self.home))
+        monkeypatch.setenv("XDG_STATE_HOME", self.host.state_home)
+        monkeypatch.setenv("XDG_CONFIG_HOME", self.host.config_home)
+        self.ran: list[tuple[object, dict[str, object]]] = []
+        monkeypatch.setattr(
+            uvicorn, "run", lambda app, **options: self.ran.append((app, options))
+        )
+
+    def kept(self, name: str) -> str:
+        return os.path.join(private_dir(self.host.state.dashboard_dir), name)
+
+    def test_served_as_the_checks_of_this_file_hold_it_to(self):
+        token = made_token(self.kept(sidecar.TOKEN_FILE))
+        assert dashboard_main.main(["--port", "29481"]) == 0
+        ((app, options),) = self.ran
+        assert options == {
+            # Everywhere in its container: docker publishes it on the
+            # host's loopback alone
+            "host": "0.0.0.0",
+            "port": sidecar.PORT,
+            "http": web.Connection,
+            "loop": "asyncio",
+            "ws": "none",
+            "lifespan": "on",
+            # No header of a proxy says where a request came from
+            "proxy_headers": False,
+            "server_header": False,
+            "access_log": False,
+            "log_level": "warning",
+            "limit_concurrency": 64,
+            "timeout_keep_alive": 5,
+            "timeout_graceful_shutdown": 2,
+        }
+        assert isinstance(app, guard.Guard)
+        # The token of the state directory, and the port of the host the
+        # cookie is named by, not the one it listens on
+        assert app.access == Access(token, 29481)
+
+    def test_listens_where_it_is_told_and_reads_the_proxys_log_where_told(self):
+        made_token(self.kept(sidecar.TOKEN_FILE))
+        told = ["--port=29481", "--listen=127.0.0.1", "--listen-port=8001"]
+        assert dashboard_main.main([*told, "--proxy-log=/var/log/squid/a.log"]) == 0
+        ((_, options),) = self.ran
+        assert (options["host"], options["port"]) == ("127.0.0.1", 8001)
+
+    @pytest.mark.parametrize("kept", [None, b"", b"short\n", b"\xff" * 43])
+    def test_without_a_token_it_serves_nothing(
+        self, kept: bytes | None, capsys: pytest.CaptureFixture[str]
+    ):
+        if kept is not None:
+            Path(self.kept(sidecar.TOKEN_FILE)).write_bytes(kept)
+        assert dashboard_main.main(["--port", "29481"]) == 1
+        assert self.ran == []
+        assert "the dashboard has no token: " in capsys.readouterr().err
+
+    def test_a_port_is_asked_for(self):
+        with pytest.raises(SystemExit):
+            dashboard_main.main([])
+        assert self.ran == []

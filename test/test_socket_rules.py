@@ -1,6 +1,7 @@
-"""What the rules of the Docker socket proxy let through, in each mode:
-the paths of the Docker API that match what the rules allow. HAProxy is
-not run here, its regular expressions are read out of the rules."""
+"""What the rules of the Docker socket proxy let through, in each mode,
+and those of the dashboard's own proxy: the paths of the Docker API that
+match what the rules allow. HAProxy is not run here, its regular
+expressions are read out of the rules."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from claude_airlock import settings
+from claude_airlock.dashboard import sidecar
 from claude_airlock.sandbox.net.socket_proxy import PROXY_RULES
 
 DOCKERFILE_DIR = settings.DOCKERFILE_DIR
@@ -64,13 +66,19 @@ NEVER = (
 )
 
 
-def allowed_paths(mode: SocketAccess) -> list[re.Pattern[str]]:
-    """The patterns of the paths the rules of a mode pass on to the
+def allowed_by(file: str) -> list[re.Pattern[str]]:
+    """The patterns of the paths the rules of a file pass on to the
     daemon."""
-    rules = Path(DOCKERFILE_DIR, PROXY_RULES[mode]).read_text()
+    rules = Path(DOCKERFILE_DIR, file).read_text()
     patterns = dict(ACL.findall(rules))
     (allow,) = ALLOW.findall(rules)
     return [re.compile(patterns[name]) for name in allow.split(" or ")]
+
+
+def allowed_paths(mode: SocketAccess) -> list[re.Pattern[str]]:
+    """The patterns of the paths the rules of a mode pass on to the
+    daemon."""
+    return allowed_by(PROXY_RULES[mode])
 
 
 def passes(mode: SocketAccess, path: str) -> bool:
@@ -114,3 +122,58 @@ class ModesTest:
             rules = Path(DOCKERFILE_DIR, PROXY_RULES[mode]).read_text()
             refusal = rules.index("http-request deny if { req.hdr(Upgrade) -m found }")
             assert refusal < rules.index("http-request allow"), mode
+
+
+# What the dashboard asks of docker: which containers there are, and what
+# the docker CLI asks before it
+LISTING = ("/_ping", "/v1.47/version", "/containers/json", "/v1.47/containers/json")
+# What it is never answered, on top of NEVER: what a session with the
+# socket is given to read, and paths made to pass for the listing
+NOT_THE_DASHBOARDS = (
+    "/v1.47/containers/web_1/logs",
+    "/v1.47/containers/claude-proj/json",
+    "/v1.47/containers/json/",
+    "/v1.47/containers/json/x",
+    "/v1.47/containers/json%2F..%2Fweb_1%2Flogs",
+    "/v1.470000/containers/json",
+    "/v1.47/version/",
+    "/_ping/x",
+)
+
+
+class DashboardRulesTest:
+    """The rules of the proxy the dashboard lists the containers through
+    (docker/dashboard-socket-proxy.cfg): it holds the host's Docker
+    socket, and what reads every transcript is on its network."""
+
+    def passes(self, path: str) -> bool:
+        return any(pattern.search(path) for pattern in allowed_by(sidecar.PROXY_RULES))
+
+    def test_listing_the_containers_passes(self):
+        for path in LISTING:
+            assert self.passes(path), path
+
+    def test_nothing_else_passes(self):
+        # No logs, no inspect, no stats, nothing of an image or a volume
+        for path in (*NOT_THE_DASHBOARDS, *FULL_READS, *NEVER):
+            assert not self.passes(path), path
+
+    def test_every_pattern_is_anchored_at_both_ends(self):
+        patterns = allowed_by(sidecar.PROXY_RULES)
+        assert len(patterns) == 2
+        for pattern in patterns:
+            assert pattern.pattern.startswith("^"), pattern.pattern
+            assert pattern.pattern.endswith("$"), pattern.pattern
+
+    def test_only_reads_are_let_through_and_no_other_protocol(self):
+        rules = Path(DOCKERFILE_DIR, sidecar.PROXY_RULES).read_text()
+        allow = rules.index("http-request allow")
+        assert rules.index("http-request deny unless METH_GET") < allow
+        assert rules.index("http-request deny if { req.hdr(Upgrade) -m found }") < allow
+        # Whatever no rule allowed is denied, not passed on
+        assert re.search(r"http-request allow .*\n\s*http-request deny\n", rules)
+        assert rules.count("http-request allow") == 1
+
+    def test_it_holds_no_more_connections_than_the_launcher_sizes_it_for(self):
+        rules = Path(DOCKERFILE_DIR, sidecar.PROXY_RULES).read_text().splitlines()
+        assert f"    maxconn {sidecar.PROXY_CONNECTIONS}" in rules

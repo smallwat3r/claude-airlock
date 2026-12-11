@@ -11,6 +11,7 @@ import io
 import json
 import re
 import stat
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -217,11 +218,84 @@ def test_every_python_package_of_a_feature_is_installed_by_hash():
         assert len(requirements) == len(re.findall(r"(?m)^\S+==", lock))
 
 
+# What the dashboard's image is built from (see dashboard/sidecar.py), not
+# a feature of the sandbox's: a Dockerfile of its own name, and its lock
+DASHBOARD = ROOT / "docker" / "dashboard"
+
+
+def test_every_python_package_of_the_dashboard_is_installed_by_hash():
+    installs = [
+        instruction
+        for instruction in instructions(DASHBOARD / "Dockerfile")
+        if "pip install" in instruction and not instruction.lstrip().startswith("#")
+    ]
+    assert len(installs) == 1
+    (install,) = installs
+    # Every file by its hash, none built from source, which would run a
+    # package's own code, and nothing the lock does not name
+    for option in (
+        "--require-hashes",
+        "--only-binary=:all:",
+        "--no-deps",
+        "--requirement /tmp/requirements.txt",
+    ):
+        assert option in install, option
+    assert "COPY requirements.txt /tmp/requirements.txt" in instructions(
+        DASHBOARD / "Dockerfile"
+    )
+    named = (DASHBOARD / "requirements.in").read_text()
+    lock = (DASHBOARD / "requirements.txt").read_text()
+    requirements = LOCKED.findall(lock)
+    found = {package: version for package, version, _ in requirements}
+    assert re.findall(pins.PYPI_PIN, named)
+    for package, version in re.findall(pins.PYPI_PIN, named):
+        assert found[package.lower()] == version
+    for package, _, hashes in requirements:
+        assert "--hash=sha256:" in hashes, f"{package} has no hash"
+    assert len(requirements) == len(re.findall(r"(?m)^\S+==", lock))
+
+
+def test_the_dashboards_image_fetches_nothing_but_by_digest_or_hash():
+    dockerfile = instructions(DASHBOARD / "Dockerfile")
+    bases = [line for line in dockerfile if line.startswith("FROM ")]
+    assert len(bases) == 1
+    assert re.fullmatch(r"FROM \S+@sha256:[0-9a-f]{64}", bases[0])
+    for instruction in dockerfile:
+        if instruction.lstrip().startswith("#"):
+            continue
+        # No download of its own, and no package of npm
+        assert not re.search(r"\b(curl|wget|npm|git clone|ADD)\b", instruction)
+
+
+def test_the_dashboards_lock_and_the_checks_lock_agree_on_what_both_pin():
+    # The checks import the FastAPI of uv.lock, the image installs that
+    # of its own lock: one refreshed without the other, and what the
+    # checks hold is not what runs
+    locked = LOCKED.findall((DASHBOARD / "requirements.txt").read_text())
+    of_the_image = {package: version for package, version, _ in locked}
+    of_the_checks: dict[str, set[str]] = {}
+    for package in tomllib.loads((ROOT / "uv.lock").read_text())["package"]:
+        of_the_checks.setdefault(package["name"], set()).add(package["version"])
+    both = sorted(set(of_the_image) & set(of_the_checks))
+    assert {"fastapi", "uvicorn", "starlette", "h11", "anyio", "pydantic"} <= set(both)
+    differ = {
+        name: (of_the_image[name], sorted(of_the_checks[name]))
+        for name in both
+        if of_the_checks[name] != {of_the_image[name]}
+    }
+    assert differ == {}
+    # And all the image installs is among what the checks run on
+    assert sorted(set(of_the_image) - set(of_the_checks)) == []
+
+
 def test_every_npm_package_is_locked_and_runs_no_script_but_claude_codes():
     manifests = sorted(
         [
             *FEATURES.glob("*/package.json"),
             ROOT / "docker" / "claude-code" / "package.json",
+            # Preact as the dashboard's page loads it, and the tools its
+            # scripts are checked with
+            ROOT / "package.json",
         ]
     )
     assert {path.parent.name for path in manifests} >= {
@@ -230,17 +304,21 @@ def test_every_npm_package_is_locked_and_runs_no_script_but_claude_codes():
         "excalidraw",
         "python",
         "typescript",
+        ROOT.name,
     }
     for path in manifests:
         manifest = json.loads(path.read_text())
         lock = json.loads(path.with_name("package-lock.json").read_text())
-        assert lock["packages"][""]["dependencies"] == manifest["dependencies"]
+        top = lock["packages"][""]
+        assert top["dependencies"] == manifest["dependencies"]
+        assert top.get("devDependencies") == manifest.get("devDependencies")
         for place, package in lock["packages"].items():
             if place:
                 assert package["integrity"].startswith("sha512-"), place
                 assert package["resolved"].startswith("https://registry.npmjs.org/")
         # Exact versions, as update-pins.py writes them, never a range
-        for version in manifest["dependencies"].values():
+        versions = {**manifest["dependencies"], **manifest.get("devDependencies", {})}
+        for version in versions.values():
             assert pins.PLAIN.fullmatch(version)
             assert version[0].isdigit()
     for path in DOCKERFILES:
