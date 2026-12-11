@@ -11,7 +11,9 @@ transcript.py's and the network's side of a trace net_events.py's."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import math
 import os
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -30,7 +32,7 @@ from ..projects import (
     subagents_unread,
 )
 from ..recording.proc.secrets import session_secrets
-from ..recording.procwatch import Secrets
+from ..recording.procwatch import HEALTH_EVERY, Secrets
 from ..recording.started import Start, start_summary
 from ..recording.transcripts.compared import Compared
 from ..recording.transcripts.copies import copied_between, removed_subagents
@@ -103,6 +105,12 @@ TRACE_STEPS = 20_000_000
 # are long, counts 5% more. --trace, which makes no view, reads one
 # within 0.77 times its count, 3.1 GB at TRACE_BYTES
 EVENT_HELD = 2048
+# Seconds each side of a conversation's span that the readings of its
+# sessions' health are kept from (see _recorded): one is made every
+# HEALTH_EVERY seconds, of what was used then and of the CPU used since
+# the one before, and one of those intervals each side keeps the reading
+# that tells of its first entry and of its last
+HEALTH_MARGIN = HEALTH_EVERY
 
 
 @dataclass(frozen=True)
@@ -438,6 +446,23 @@ def _when_ran(host: Host, read: Sequence[ReadTranscript]) -> tuple[float, float]
     return (min(times), max(times)) if times else None
 
 
+def _recorded(host: Host, first: float, last: float) -> Recorded:
+    """What the launcher kept of the sessions that ran in a
+    conversation's span, see Recorded.between, with the readings of their
+    health held to the span, HEALTH_MARGIN each side, see health_within
+    of recorded.py. The network, the processes and the doors are of all
+    of each session's stay (see Recorded.stay), and the readings of a
+    session that went on for hours past a conversation of minutes made
+    most of its trace. Up to now while a session that ran in the span
+    still runs (see Recorded.settled), as the dashboard says the
+    conversation is live (see _trace_of of api.py): it may be the one the
+    session writes, which can go a while without an entry. So is one the
+    session left for another, until the session is over."""
+    recorded = Recorded.between(host, first, last)
+    until = last + HEALTH_MARGIN if recorded.settled else math.inf
+    return dataclasses.replace(recorded, health=(first - HEALTH_MARGIN, until))
+
+
 def session_events(
     path: Path,
     host: Host,
@@ -510,7 +535,7 @@ def _traced(
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
     span = _when_ran(host, [own, *subagents])
-    recorded = Recorded.between(host, *span) if span else None
+    recorded = _recorded(host, *span) if span else None
     if recorded is not None:
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in

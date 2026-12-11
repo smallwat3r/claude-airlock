@@ -58,6 +58,9 @@ class Recorded:
     start: float
     end: float
     settled: bool = field(default=True, kw_only=True)
+    # From when to when the readings of the sessions' health are kept,
+    # see health_within: all that their records hold without
+    health: tuple[float, float] | None = field(default=None, kw_only=True)
 
     @classmethod
     def between(cls, host: Host, start: float, end: float) -> Recorded:
@@ -109,6 +112,8 @@ class Recorded:
             capture = session_capture(self.host, session)
             links = Links(numbers) if capture else None
             record = session_record(self.host, session)
+            if record is not None and self.health is not None:
+                record = health_within(record, *self.health)
             found.append(Traced(session, capture, record, links))
         return found
 
@@ -220,6 +225,19 @@ class Recorded:
         if stay is None:
             return ANTHROPIC_ONLY
         return ModelPlaces(frozenset(stay.model_hosts))
+
+
+def health_within(record: ProcessRecord, first: float, last: float) -> ProcessRecord:
+    """A record of processes with the readings of its session's health
+    from first to last alone, the rest of it as it is. Those that say
+    something went wrong too, a limit reached or memory stalled: one is
+    made every HEALTH_EVERY seconds of procwatch while that lasts, and a
+    session at its limit for hours past a conversation would fill its
+    trace again. Not the processes ended for want of memory, all of
+    which are kept: each is noted once, as it happens, and tells of what
+    was killed, which may be a command the conversation left running."""
+    held = [sample for sample in record.samples if first <= sample.when <= last]
+    return dataclasses.replace(record, samples=held)
 
 
 def _held_to_stays(
