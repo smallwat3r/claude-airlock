@@ -280,11 +280,11 @@ values:
   read-only, in the proxy's group, which the log is readable to.
 - **How it runs.** As you, with no capability, on a filesystem it cannot
   write, within bounds of memory and processes, and it leaves no core
-  file. It reads a conversation within 256 MB and a minute, and its
-  figures within 128 MB: past that the header of its trace says NOT ALL
-  READ, and its figures say they were cut. It asks Docker which sessions
-  run through a proxy of its own, which lets it list the containers and
-  nothing else.
+  file. It reads a conversation within 768 MB of what it holds and a
+  minute, its figures within the same: past that the header of its trace
+  says NOT ALL READ, and its figures say they were cut. It asks Docker
+  which sessions run through a proxy of its own, which lets it list the
+  containers and nothing else.
 - **The network of a session that runs** shows once the session is
   over: its capture stays in the session's sidecar until the launcher
   copies it out as it ends, and reading it before that takes

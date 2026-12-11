@@ -89,24 +89,26 @@ LIVE_TRACE_CHANGED_SECONDS = 3.0
 LIVE_FIGURES_SECONDS = 30.0
 # What the transcripts of one conversation may take as they are read,
 # for its trace and for its figures, where --trace has TRACE_BYTES of
-# session_trace.py: the dashboard runs in a container of 1024 MB (see
+# session_trace.py: the dashboard runs in a container of 2048 MB (see
 # DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
 # Reading counts what is read and held. Measured, of resident memory: a
 # transcript of nothing but lines of a few bytes, which a session can
 # write, takes 1.3 times its count as its trace is made, one of Claude
-# Code's a third of it, and 37 MB of one count for 176 MB. One reading
-# runs at a time (see Conversations), so the most held at once is a
-# trace in the making, about 370 MB, next to the traces kept. Past it
-# the header of a trace says what was not read, as --trace does, and the
-# figures say they were cut. The seconds are for what no count foresees,
-# several times what a reading at its count takes.
-TRACE_BYTES = 256 << 20
+# Code's about half of it. A long session of days, 26 MB of transcript
+# and 43 MB of its subagents', counts 265 MB for its trace and for its
+# figures alike, and was cut short at a third of this. One reading runs
+# at a time (see Conversations), so the most held at once is a trace in
+# the making, about 1 GB, next to the traces kept. Past it the header of
+# a trace says what was not read, as --trace does, and the figures say
+# they were cut. The seconds are for what no count foresees, several
+# times what a reading at its count takes.
+TRACE_BYTES = 768 << 20
 TRACE_SECONDS = 60.0
-FIGURES_BYTES = 128 << 20
+FIGURES_BYTES = 768 << 20
 FIGURES_SECONDS = 30.0
 # The most bytes of traces kept, as TraceView.bytes counts them, the least
 # lately asked for let go first
-MOST_TRACES_BYTES = 128 << 20
+MOST_TRACES_BYTES = 256 << 20
 
 type Stamp = tuple[int, int, int] | None
 

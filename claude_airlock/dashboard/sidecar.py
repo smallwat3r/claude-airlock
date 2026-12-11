@@ -158,7 +158,7 @@ LOOPBACK = "127.0.0.1"
 # Of the dashboard's container: the megabytes of memory it may use, the
 # traces it keeps of the conversations looked at the most of it, and the
 # most processes and threads, those of the docker CLI it runs among them
-DASHBOARD_MEMORY = 1024
+DASHBOARD_MEMORY = 2048
 DASHBOARD_PIDS = 256
 # Where the docker CLI keeps what it would write, the one place the
 # dashboard writes to
