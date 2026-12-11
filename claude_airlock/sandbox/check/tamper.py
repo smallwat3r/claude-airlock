@@ -23,6 +23,7 @@ from ...launcher import Launcher, session_alive
 from ...notice import UserLeft, warn
 from ...projects import memory_dirs
 from ...settings import Host
+from ...state import PENDING_CHECK
 from ..mounts.history import own_names
 from ..mounts.home import CONFIG, SHARED_AGENT_MEMORY
 from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget, entry_within
@@ -366,7 +367,7 @@ class PendingCheck:
             ) from None
         report_left_out(check.before, check.build or {})
         check = check.since(earlier)
-        file = Path(private_dir(str(directory)), session + ".json")
+        file = Path(private_dir(str(directory)), session + PENDING_CHECK)
         _set_aside(file)
         launcher = Launcher.current().as_fields()
         pending = {**launcher, "session": session, "taken": taken, **check.as_fields()}
@@ -390,7 +391,9 @@ def _set_aside(file: Path) -> None:
     goes back to its start for what both watch (see HostCheck.since), as
     it would to the start of a session still going."""
     try:
-        file.rename(file.with_name(f"{file.stem}{ASIDE}{time.time_ns()}.json"))
+        file.rename(
+            file.with_name(f"{file.stem}{ASIDE}{time.time_ns()}{PENDING_CHECK}")
+        )
     except FileNotFoundError:
         return
 
@@ -482,7 +485,7 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
     first: of a session still going, left alone, and of one that could
     not be run now, kept for a later launch."""
     pending: list[Earlier] = []
-    for file in sorted(directory.glob("*.json")):
+    for file in sorted(directory.glob(f"*{PENDING_CHECK}")):
         found = _pending_in(file)
         if found is None:
             continue
