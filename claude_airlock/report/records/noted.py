@@ -42,20 +42,25 @@ class NoteKind:
     def not_whole(self, host: Host, start: float) -> list[tuple[str, str]]:
         """The summary row that says what of the time from start on the
         record does not tell: it cannot be read, or it let go of what was
-        noted then (see Lines.let_go_until). None when it tells all of
-        it."""
+        noted then (see Lines.let_go), by its age or past the lines it
+        keeps, whichever it last let go by. None when it tells all of it."""
         record = self.record(host).record
         unread = record.unread()
         if unread:
             said = f"its record CANNOT BE READ, {unread}: what it holds is not told"
             return [(self.about, said)]
-        until = record.let_go_until()
-        if until is None or until < start:
+        let_go = record.let_go()
+        if let_go is None or let_go.until is None or let_go.until < start:
             return []
+        keeps = (
+            f"the latest {record.kept.lines} of the project's"
+            if let_go.days is None
+            else f"what was noted in the last {let_go.days} days"
+        )
+        until = datetime.fromtimestamp(let_go.until)
         said = (
-            f"INCOMPLETE, what was noted up to {datetime.fromtimestamp(until):%H:%M:%S}"
-            f" is no longer kept: the record keeps the latest {record.kept.lines}"
-            " of the project's"
+            f"INCOMPLETE, what was noted up to {until:%Y-%m-%d %H:%M:%S}"
+            f" is no longer kept: the record keeps {keeps}"
         )
         return [(self.about, said)]
 

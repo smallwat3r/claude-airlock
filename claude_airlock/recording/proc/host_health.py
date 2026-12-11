@@ -55,7 +55,7 @@ from typing import NamedTuple, Protocol
 
 from ...background import ASK_EVERY, in_background, wait_for
 from ...docker import docker_output
-from ...files import json_object, keep_latest, private_dir
+from ...files import json_object, private_dir
 from ...launcher import Launcher, session_alive
 from ...notice import warn
 from ...paths import is_strictly_under
@@ -75,7 +75,7 @@ from ..procwatch import (
 from ..procwatch.cgroup import OutOfMemory, busiest_of
 from ..records import TracedSession, record_traced_session
 from .cpu_inside import READ_EVERY, Reader, Reading, cpu_read
-from .processes import KEPT_RECORDS, SOON_OVER, Watcher
+from .processes import SOON_OVER, Watcher
 
 # Where the host mounts its cgroups (version 2)
 CGROUPS = "/sys/fs/cgroup"
@@ -285,13 +285,13 @@ class HealthRecord:
             self.note(note=Note.ALIVE)
 
     def keep(self, host: Host, end: float) -> None:
-        """Finish the record: remove the .part suffix, add the session
-        to the list --trace reads, and delete the oldest records beyond
-        the number kept. Does nothing when another launcher has already
-        finished this record. What comes later is not written: a thread
-        still reading what gVisor told, which may be behind, would add it
-        to a record that is over. How many lines could not be written is
-        written first, see _said_unwritten."""
+        """Finish the record: remove the .part suffix, and add the session
+        to the list --trace reads, old records go as a launch starts (see
+        old_records.py). Does nothing when another launcher
+        has already finished this record. What comes later is not
+        written: a thread still reading what gVisor told, which may be
+        behind, would add it to a record that is over. How many lines
+        could not be written is written first, see _said_unwritten."""
         self._said_unwritten()
         self._close()
         kept = self.path.with_name(self.path.name.removesuffix(PART))
@@ -306,7 +306,6 @@ class HealthRecord:
                     self.session, self.project, self.start, processes=kept.name, end=end
                 ),
             )
-            keep_latest(kept.parent, f"*.{EXTENSION}", KEPT_RECORDS)
 
     def drop(self) -> None:
         """Let go of a record that holds nothing of the session: one begun

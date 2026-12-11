@@ -131,11 +131,15 @@ class Settings:
     # reads it (4, 1.5), "" for all of them
     cpus: str = ""
     cache: bool = True
-    # How many days the launcher's copy of a transcript stays once the
-    # transcript is gone, see recording/transcripts/old_copies.py.
-    # As long as Claude Code keeps a transcript by default: a session can
-    # remove its own, and its trace is then the copy
-    transcript_days: int = 30
+    # How many days what a session left is kept: its capture, the record
+    # of its processes and the lines noted of it, see
+    # recording/old_records.py, its requests to the model, see
+    # recording/api_log.py, and the launcher's copy of its transcript once
+    # the transcript is gone, see old_copies.py of recording/transcripts.
+    # As long as Claude Code keeps a transcript by default (its
+    # cleanupPeriodDays): a session can remove its own, and its trace is
+    # then the copy, with all else it left
+    keep_days: int = 30
     runtime: str = ""
     # Whether Claude Code asks before it uses a tool, as outside the sandbox
     ask: bool = False
@@ -280,8 +284,8 @@ NO_MEMORY_LIMIT = "0"
 NO_PROCESS_LIMIT = "-1"
 _COUNT = re.compile(r"-1|\d+")
 _CPUS = re.compile(r"\d+(?:\.\d+)?")
-# The most days a copy of a transcript is kept for once it is gone, a
-# hundred years: what is kept that long is kept for good
+# The most days what a session left is kept for, a hundred years: what is
+# kept that long is kept for good
 MOST_DAYS = 36500
 
 
@@ -325,8 +329,8 @@ def _cpu_limit(value: str) -> str | None:
 
 def _days(value: str) -> int | None:
     """A number of days, from 1 to MOST_DAYS, none for what is not one:
-    no fewer, a copy of a transcript the session removed would go at the
-    next launch, before it was looked at."""
+    no fewer, what a session left, and the copy of a transcript it
+    removed, would go at the next launch, before it was looked at."""
     value = value.strip()
     # In ASCII digits, int takes those of every script
     if not value.isascii() or not value.isdigit():
@@ -536,9 +540,10 @@ SETTINGS = (
     ),
     Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
     Setting(
-        "TRANSCRIPT_DAYS",
+        "KEEP_DAYS",
         Kind.TEXT,
-        "days the launcher's copy of a transcript is kept once it is gone",
+        "days what a session left is kept, a copy of a transcript from when"
+        " the transcript is gone",
         reads=_days,
         wanted=f"a number of days, from 1 to {MOST_DAYS}",
     ),

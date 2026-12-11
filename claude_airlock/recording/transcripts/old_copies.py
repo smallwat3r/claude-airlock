@@ -37,10 +37,10 @@ from .copies import (
 def let_go_of_old_copies(host: Host, days: int) -> None:
     """Let go of the copies of the transcripts that are no longer there,
     so many days after a launch first found them gone (see
-    Settings.transcript_days). The copies of one
-    transcript go together, and none while it is there: one put aside is
-    never written again, and it is what says the transcript was
-    rewritten as long as that can be traced. Nor those of the subagents
+    Settings.keep_days). The copies of one transcript go together, and
+    none while it is there: one put aside is never written again, and it
+    is what says the transcript was rewritten as long as that can be
+    traced. Nor those of the subagents
     of a session while its transcript is there, its trace shows what
     they did from them (see removed_subagents of copies.py). Those of a
     transcript that was removed are what says it was, see

@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import json
+import math
 import os
 import resource
 import signal
@@ -14,6 +15,7 @@ import threading
 import time
 import unittest.mock
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,7 @@ from harness import LauncherTest
 
 from claude_airlock import files, paths, settings, state
 from claude_airlock.recording import api_calls, doors, notes
+from claude_airlock.recording.old_records import let_go_of_old_records
 from claude_airlock.report.records.noted import noted_events
 from claude_airlock.sandbox.mounts import remembered
 
@@ -77,13 +80,13 @@ class LinesTest(LauncherTest):
             record.add({"n": number})
         # A quarter more than are kept before the oldest go
         assert [said["n"] for said in record.read()] == [0, 1, 2, 3, 4]
-        assert record.let_go_until() is None
+        assert record.let_go() is None
         record.add({"n": 5})
         written = said_in(Path(record.path))
         assert [said.get("n") for said in written] == [None, 2, 3, 4, 5]
         # What was let go of is said first, with when the latest of it was
         assert written[0] == {"t": written[0]["t"], "let_go": 2}
-        assert record.let_go_until() == written[0]["t"]
+        assert record.let_go() == state.LetGo(written[0]["t"], 2)
         assert [said["n"] for said in record.read()] == [2, 3, 4, 5]
         # And counted on from there
         for number in range(6, 8):
@@ -238,6 +241,192 @@ class LinesTest(LauncherTest):
         assert kept.get(three, stamps) == [{"n": 3}]
 
 
+def written(record: state.Lines, *lines: dict | str) -> None:
+    """Have a record hold lines as they are, each a JSON object or text."""
+    Path(record.path).parent.mkdir(parents=True, exist_ok=True)
+    said = (line if isinstance(line, str) else json.dumps(line) for line in lines)
+    Path(record.path).write_text("".join(f"{line}\n" for line in said))
+
+
+class AgedLinesTest(LauncherTest):
+    DAYS = 30
+    # How long the first old line of a record waits for those after it,
+    # with that many days kept
+    WAIT = state.LINES_WAIT
+
+    def lines(self, kept: state.Kept | None = None) -> state.Lines:
+        path = self.work / "state" / "record.jsonl"
+        return state.Lines(str(path), kept or state.Kept(100))
+
+    def test_the_lines_older_than_the_days_kept_go_and_it_says_so(self):
+        record = self.lines()
+        now = time.time()
+        oldest = now - self.DAYS * state.DAY
+        written(
+            record,
+            {"t": oldest - self.WAIT - 60, "n": 0},
+            {"t": oldest - 1, "n": 1},
+            {"t": oldest + 1, "n": 2},
+            {"t": now - 1, "n": 3},
+        )
+        record.let_go_of_older(oldest, self.DAYS)
+        assert [said["n"] for said in record.read()] == [2, 3]
+        assert record.let_go() == state.LetGo(oldest - 1, 2, self.DAYS)
+        # The first of those left waits for those after it to get old
+        before = files.stat_stamp(os.stat(record.path))
+        record.let_go_of_older(oldest + 2, self.DAYS)
+        assert files.stat_stamp(os.stat(record.path)) == before
+        assert [said["n"] for said in record.read()] == [2, 3]
+        # Counted on from there, with what goes past the count, which
+        # says it went by that
+        record.let_go_of_older(oldest + self.WAIT + 2, self.DAYS)
+        assert [said["n"] for said in record.read()] == [3]
+        assert record.let_go() == state.LetGo(oldest + 1, 3, self.DAYS)
+        small = state.Lines(record.path, state.Kept(1))
+        small.add({"n": 4})
+        let_go = small.let_go()
+        assert let_go is not None
+        assert (let_go.count, let_go.days) == (4, None)
+        assert [said["n"] for said in small.read()] == [4]
+
+    def test_of_few_days_kept_the_first_old_line_waits_a_part_of_them(self):
+        record = self.lines()
+        now = time.time()
+        oldest = now - state.DAY
+        part = state.DAY / state.LINES_WAIT_PART
+        written(record, {"t": oldest - part + 60, "n": 0}, {"t": now, "n": 1})
+        record.let_go_of_older(oldest, 1)
+        assert [said["n"] for said in record.read()] == [0, 1]
+        written(record, {"t": oldest - part - 60, "n": 0}, {"t": now, "n": 1})
+        record.let_go_of_older(oldest, 1)
+        assert [said["n"] for said in record.read()] == [1]
+
+    def test_a_record_of_the_days_kept_is_read_no_further_than_its_first_line(self):
+        record = self.lines()
+        now = time.time()
+        written(record, {"t": now - 60, "n": 0}, {"t": now - 1, "n": 1})
+        before = os.stat(record.path)
+        with unittest.mock.patch.object(
+            state, "json_object", wraps=state.json_object
+        ) as read:
+            record.let_go_of_older(now - self.DAYS * state.DAY, self.DAYS)
+        assert read.call_count == 1
+        assert files.stat_stamp(os.stat(record.path)) == files.stat_stamp(before)
+        # Nor locked
+        assert not Path(record.path + state.LOCKED).exists()
+
+    def test_a_line_whose_time_is_not_known_goes_only_with_older_ones(self):
+        record = self.lines()
+        now = time.time()
+        oldest = now - self.DAYS * state.DAY
+        written(
+            record,
+            # Ahead of now, as a clock set wrong for a while has it: not
+            # known to be old, nor to be within the days kept
+            {"t": now + 365 * state.DAY, "n": 0},
+            "not a line of JSON",
+            {"n": 2},
+            {"t": oldest - self.WAIT - 60, "n": 3},
+            {"t": "then", "n": 4},
+            {"t": oldest + 60, "n": 5},
+            # Far in the past after one within the days: never reached
+            {"t": 1.0, "n": 6},
+            {"t": now, "n": 7},
+        )
+        record.let_go_of_older(oldest, self.DAYS)
+        assert [said["n"] for said in record.read()] == [4, 5, 6, 7]
+        assert record.let_go() == state.LetGo(oldest - self.WAIT - 60, 4, self.DAYS)
+        # Those that tell of no time they could have been added at alone
+        # are kept
+        written(record, {"n": 0}, {"t": now + state.DAY, "n": 1})
+        record.let_go_of_older(oldest, self.DAYS)
+        assert [said["n"] for said in record.read()] == [0, 1]
+        assert record.let_go() is None
+        # One added after them that is older takes them with it
+        written(record, {"n": 0}, {"t": now + state.DAY, "n": 1}, {"t": 1.0, "n": 2})
+        record.let_go_of_older(oldest, self.DAYS)
+        assert record.read() == []
+        assert record.let_go() == state.LetGo(1.0, 3, self.DAYS)
+
+    def test_nothing_is_written_through_a_link_where_a_record_should_be(self):
+        record = self.lines()
+        elsewhere = self.work / "elsewhere.jsonl"
+        elsewhere.write_text(json.dumps({"t": 1.0, "n": 0}) + "\n")
+        Path(record.path).parent.mkdir(parents=True)
+        Path(record.path).symlink_to(elsewhere)
+        with pytest.raises(OSError, match="Too many levels of symbolic links"):
+            record.let_go_of_older(time.time(), self.DAYS)
+        assert Path(record.path).is_symlink()
+        assert json.loads(elsewhere.read_text()) == {"t": 1.0, "n": 0}
+
+    def test_a_record_that_is_not_there_is_left_so(self):
+        record = self.lines()
+        record.let_go_of_older(time.time(), self.DAYS)
+        assert not Path(record.path).parent.exists()
+
+    def test_what_keeps_a_session_off_resume_goes_by_its_count_alone(self):
+        record = self.lines(state.UNLISTED_SESSIONS)
+        written(record, {"t": 1.0, "session": "a"})
+        record.let_go_of_older(time.time(), self.DAYS)
+        assert [said["session"] for said in record.read()] == ["a"]
+
+
+class KeptFromTest(LauncherTest):
+    DAYS = 30
+
+    def checked(self, name: str, taken: float) -> Path:
+        """A check of a session that has yet to run, taken at a time."""
+        checks = Path(self.host.state.pending_checks_dir)
+        checks.mkdir(parents=True, exist_ok=True)
+        check = checks / name
+        check.write_text("{}")
+        os.utime(check, (taken, taken))
+        return check
+
+    def test_what_is_kept_by_its_age_is_of_the_days_kept(self):
+        now = time.time()
+        assert self.host.state.kept_from(self.DAYS, now) == now - self.DAYS * state.DAY
+
+    def test_none_of_what_a_session_that_runs_noted_goes_by_its_age(self):
+        now = time.time()
+        long_ago = now - 3 * self.DAYS * state.DAY
+        self.checked("claude-long.json", long_ago)
+        self.checked("claude-later.json", now - 60)
+        # One set aside as it could not be run is one too
+        self.checked("claude-aside.1767344531.json", long_ago - 60)
+        self.checked("not-a-check", 1.0)
+        assert self.host.state.kept_from(self.DAYS, now) == long_ago - 60
+        # And all that was noted since it was taken stays
+        record = self.host.state.door_uses
+        written(
+            record,
+            {"t": long_ago - 2 * state.LINES_WAIT, "n": 0},
+            {"t": long_ago, "n": 1},
+        )
+        since = self.host.state.kept_from(self.DAYS, now)
+        record.let_go_of_older(since, self.DAYS)
+        assert [said["n"] for said in record.read()] == [1]
+
+    def test_a_link_among_the_checks_is_one_by_its_own_time(self):
+        now = time.time()
+        target = self.work / "target.json"
+        target.write_text("{}")
+        os.utime(target, (1.0, 1.0))
+        checks = Path(self.host.state.pending_checks_dir)
+        checks.mkdir(parents=True)
+        (checks / "claude-link.json").symlink_to(target)
+        assert self.host.state.kept_from(self.DAYS, now) > 1.0
+
+    def test_nothing_goes_by_its_age_when_what_runs_cannot_be_told(self):
+        checks = Path(self.host.state.pending_checks_dir)
+        checks.mkdir(parents=True)
+        checks.chmod(0)
+        self.cleanup.callback(checks.chmod, 0o700)
+        if os.access(checks, os.R_OK):
+            pytest.skip("root reads what is closed")
+        assert self.host.state.kept_from(self.DAYS, time.time()) == -math.inf
+
+
 class ProjectRecordsTest(LauncherTest):
     def test_one_projects_sessions_push_out_none_of_anothers(self):
         # A project's requests are a record of its own
@@ -274,8 +463,10 @@ class ProjectRecordsTest(LauncherTest):
         with unittest.mock.patch.object(state, "DOOR_USES", state.Kept(2)):
             for number in range(4):
                 doors.note_use(self.host, "s", doors.Door.DOCKER, path=str(number))
-            until = self.host.state.door_uses.let_go_until()
-            assert until is not None
+            let_go = self.host.state.door_uses.let_go()
+            assert let_go is not None
+            assert let_go.until is not None
+            until = let_go.until
             rows, _ = noted_events(self.host, until - 60, time.time())
         (said,) = [
             said for about, said in rows if about == "doors" and "INCOMPLETE" in said
@@ -295,6 +486,45 @@ class ProjectRecordsTest(LauncherTest):
             "doors",
             "its record CANNOT BE READ, Permission denied: what it holds is not told",
         ) in rows
+
+    def test_a_trace_says_what_a_record_no_longer_keeps_by_its_age(self):
+        now = time.time()
+        long_ago = now - 40 * state.DAY
+        about = {"project": str(self.project), "session": "s", "door": "docker"}
+        written(
+            self.host.state.door_uses,
+            {**about, "t": long_ago, "path": "0"},
+            {**about, "t": now - 60, "path": "1"},
+        )
+        let_go_of_old_records(self.host, 30)
+        rows, events = noted_events(self.host, long_ago - 60, now)
+        (said,) = [said for about, said in rows if "INCOMPLETE" in said]
+        assert said == (
+            "INCOMPLETE, what was noted up to"
+            f" {datetime.fromtimestamp(long_ago):%Y-%m-%d %H:%M:%S} is no longer"
+            " kept: the record keeps what was noted in the last 30 days"
+        )
+        assert len(events) == 1
+        # Of a span past what went, the record is whole
+        rows, _ = noted_events(self.host, long_ago + 1, now)
+        assert not [said for _, said in rows if "INCOMPLETE" in said]
+
+    def test_a_launch_lets_go_of_the_lines_of_every_project_past_the_days_set(self):
+        eight_days_ago = time.time() - 8 * state.DAY
+        other = settings_of(self, "other")
+        records = [
+            other.state.calls,
+            other.state.starts,
+            self.host.state.changes,
+            self.host.state.traced_sessions,
+        ]
+        for record in records:
+            written(record, {"t": eight_days_ago, "n": 0}, {"t": time.time(), "n": 1})
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="9").status == 0
+        assert all(len(record.read()) == 2 for record in records)
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="7").status == 0
+        for record in records:
+            assert [said.get("n") for said in record.read()] == [1], record.path
 
 
 def settings_of(test: LauncherTest, project: str) -> settings.Host:

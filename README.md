@@ -197,7 +197,7 @@ What is recorded, for `--trace`:
 | `CLAUDE_AIRLOCK_NET_LOG` | `1` | Records the network: every connection in and out, every lookup, and how much each carried. `0` turns it off |
 | `CLAUDE_AIRLOCK_PROC_LOG` | `1` | Records the processes that run, which one made each connection, the secret files they open, and the memory and CPU used. `0` turns it off |
 | `CLAUDE_AIRLOCK_API_LOG` | `0` | `1` keeps every request Claude Code sends to the model and each answer, see [docs/trace.md](docs/trace.md#the-requests-to-the-model) |
-| `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS=90` | `30` | Days `--trace` can still show a session whose transcript is gone, from the launcher's copy, see [docs/trace.md](docs/trace.md#the-transcript). From 1 to 36500 |
+| `CLAUDE_AIRLOCK_KEEP_DAYS=90` | `30` | Days what a session left is kept for `--trace`: its capture, the record of its processes, its requests to the model, what the launcher noted of it, and the launcher's copy of its transcript, counted from when the transcript is gone. Within them some records are bounded in size, see [docs/trace.md](docs/trace.md#what-is-kept). From 1 to 36500 |
 | `CLAUDE_AIRLOCK_DASHBOARD` | `1` | A session that lasts ten seconds starts [the dashboard](#the-dashboard), the last removes it. `0` leaves it to `--dashboard` |
 
 How Claude Code runs:

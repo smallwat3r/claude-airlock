@@ -45,7 +45,7 @@ from claude_airlock.sandbox import runtime
 from claude_airlock.sandbox.mounts import history
 
 # How long the copies of a transcript that is gone are kept by default
-DAYS = settings.Settings().transcript_days
+DAYS = settings.Settings().keep_days
 
 
 def call(number: int, when: float, command: str) -> list[dict]:
@@ -1100,9 +1100,9 @@ class RecorderTest(LauncherTest):
         eight_days_ago = time.time() - 8 * 86400
         for file in [*kept, gone]:
             os.utime(file, (eight_days_ago, eight_days_ago))
-        assert self.launch(CLAUDE_AIRLOCK_TRANSCRIPT_DAYS="9").status == 0
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="9").status == 0
         assert all(file.exists() for file in [*kept, gone])
-        assert self.launch(CLAUDE_AIRLOCK_TRANSCRIPT_DAYS="7").status == 0
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="7").status == 0
         assert not any(file.exists() for file in [*kept, gone])
 
     def test_the_copies_of_a_transcript_removed_long_after_it_was_copied_stay(self):

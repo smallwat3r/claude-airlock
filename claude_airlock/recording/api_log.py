@@ -39,10 +39,10 @@ MOST_READ_A_SESSION of bodies is read of one session, no more than
 MOST_A_SESSION of them kept and MOST_SESSION_CALLS requests noted, and of
 the index no more is read at a look than MOST_INDEX_A_LOOK. A request
 past one of those is noted by how long its files are, without its bodies,
-or counted, and said. What is kept goes after KEPT_DAYS, the oldest
-sessions first once there is more than MOST_KEPT in all: a body holds
-everything the session read up to it, and is kept as a transcript is, for
-the user alone."""
+or counted, and said. What is kept goes after the days set
+(CLAUDE_AIRLOCK_KEEP_DAYS), the oldest sessions first once there is more
+than MOST_KEPT in all: a body holds everything the session read up to it,
+and is kept as a transcript is, for the user alone."""
 
 from __future__ import annotations
 
@@ -119,9 +119,8 @@ NOTED_WITHIN = ANSWER_WAIT + 2 * LOOK_EVERY
 # to be measured: past it a request is noted by how long its files are
 MOST_A_SESSION = 1 << 30
 MOST_READ_A_SESSION = 4 << 30
-# And no more of them is kept in all, nor for longer than so many days
+# And no more of them is kept in all, the oldest sessions' going first
 MOST_KEPT = 4 << 30
-KEPT_DAYS = 14
 # No more names of a drop than this are looked at for the requests that
 # had no answer, the drop is the session's to fill
 MOST_LISTED = 10_000
@@ -898,11 +897,12 @@ def _kept_size(directory: Path) -> int:
     return total
 
 
-def let_go_of_old_bodies(host: Host) -> None:
-    """Remove what is kept of the sessions of more than KEPT_DAYS ago,
-    and of the oldest ones once there is more than MOST_KEPT in all. By
-    when each was last added to: one that is still running was just
-    now."""
+def let_go_of_old_bodies(host: Host, days: int) -> None:
+    """Remove what is kept of the sessions last added to more than so
+    many days ago, none of a session that still runs (see
+    State.kept_from), and of the oldest ones once there is more than
+    MOST_KEPT in all. By when each was last added to: one that is still
+    running was just now, as a rule."""
     kept: list[tuple[float, Path]] = []
     try:
         with os.scandir(host.state.api_bodies_dir) as entries:
@@ -912,7 +912,7 @@ def let_go_of_old_bodies(host: Host) -> None:
                         kept.append((entry.stat().st_mtime, Path(entry.path)))
     except OSError:
         return
-    oldest = time.time() - KEPT_DAYS * 86400
+    oldest = host.state.kept_from(days, time.time())
     room = MOST_KEPT
     # The latest first, each as long as there is room for it
     for written, directory in sorted(kept, reverse=True):
@@ -966,7 +966,7 @@ def api_logged(settings: Settings, host: Host, session: str) -> Iterator[list[Ru
     CLAUDE_AIRLOCK_API_LOG is on."""
     # Also when it is off: what was kept while it was on goes all the
     # same, a body is not kept for longer because nothing is added
-    let_go_of_old_bodies(host)
+    let_go_of_old_bodies(host, settings.keep_days)
     let_go_of_left_drops(host, session)
     if not settings.api_log:
         yield []

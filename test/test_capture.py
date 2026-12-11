@@ -3034,7 +3034,10 @@ class CaptureSessionTest(LauncherTest):
             "FAKE_CAPTURE": str(self.capture_file),
         }
         both = [
-            threading.Thread(target=cli.collect_all_left_behind, args=(self.host,))
+            threading.Thread(
+                target=cli.collect_all_left_behind,
+                args=(self.host, settings.Settings().keep_days),
+            )
             for _ in range(2)
         ]
         with (
@@ -3064,21 +3067,23 @@ class CaptureSessionTest(LauncherTest):
         host = settings.detect_host({"HOME": str(self.home)})
         Path(host.state.top).mkdir(parents=True)
         Path(host.state.traced_sessions.path).write_text("cut off by a killed launch")
-        kept_lines = state.TRACED_SESSIONS.lines
-        # The oldest go once there are a quarter more than are kept, the
-        # line cut off among them
-        for number in range(state.TRACED_SESSIONS.past - 1):
-            session = records.TracedSession(
-                f"s{number}", "/p", float(number + 1), ip="10.0.0.1"
+        # As the record keeps them, at a count each add can count up to
+        bound = state.Kept(40)
+        with unittest.mock.patch.object(state, "TRACED_SESSIONS", bound):
+            # The oldest go once there are a quarter more than are kept,
+            # the line cut off among them
+            for number in range(bound.past - 1):
+                session = records.TracedSession(
+                    f"s{number}", "/p", float(number + 1), ip="10.0.0.1"
+                )
+                records.record_traced_session(host, session)
+            assert len(records.read_traced_sessions(host)) == bound.past - 1
+            records.record_traced_session(
+                host, records.TracedSession("last", "/p", 1e9, ip="10.0.0.1")
             )
-            records.record_traced_session(host, session)
-        assert len(records.read_traced_sessions(host)) == state.TRACED_SESSIONS.past - 1
-        records.record_traced_session(
-            host, records.TracedSession("last", "/p", 1e9, ip="10.0.0.1")
-        )
-        kept = records.read_traced_sessions(host)
-        assert len(kept) == kept_lines
-        first = state.TRACED_SESSIONS.past - kept_lines
+            kept = records.read_traced_sessions(host)
+        assert len(kept) == bound.lines
+        first = bound.past - bound.lines
         assert (kept[0].name, kept[-1].name) == (f"s{first}", "last")
 
     def test_a_line_of_the_record_that_does_not_hold_up_is_passed_over(self):

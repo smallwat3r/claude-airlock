@@ -26,7 +26,7 @@ from ..docker import (
     docker_answer,
     docker_ok,
 )
-from ..files import json_object, keep_latest, private_dir, write_whole
+from ..files import json_object, private_dir, write_whole
 from ..launcher import Launcher, session_alive
 from ..notice import warn
 from ..settings import Host
@@ -50,6 +50,16 @@ COPYING = ".copying"
 # What the note of a sidecar left for a later launcher to collect is named
 # with, after its name and its start, next to its copies, see Sidecar.leave
 LEFT = ".left"
+
+
+@dataclass(frozen=True)
+class KeptAtMost:
+    """How much of what the sidecars of one kind recorded is kept at most,
+    whatever its age: the records of so many sessions, and so many bytes
+    of them in all, see old_records.py."""
+
+    sessions: int
+    size: int
 
 
 class Unanswered(Exception):
@@ -123,10 +133,12 @@ class Sidecar:
     # file it is written to in the sidecar
     RECORD: ClassVar[str]
     FILE: ClassVar[str]
-    # What the copies of that file are named with, and how many of them
-    # are kept: the oldest go once there are more
+    # What the copies of that file are named with, what files beside each
+    # add to its name, and how much of them is kept: the oldest go once
+    # there is more, see old_records.py
     EXTENSION: ClassVar[str]
-    KEPT: ClassVar[int]
+    BESIDE: ClassVar[tuple[str, ...]] = ()
+    KEPT: ClassVar[KeptAtMost]
     # The seconds it is given to stop, docker's own without
     STOP_SECONDS: ClassVar[int | None] = None
     # The memory it runs with, and the capabilities it is given, of none
@@ -272,7 +284,8 @@ class Sidecar:
         for sidecar in cls.left_behind():
             sidecar.collect(host, left_behind=True)
 
-    def directory(self, host: Host) -> str:
+    @classmethod
+    def directory(cls, host: Host) -> str:
         """Where the launcher keeps what sidecars of this kind recorded."""
         raise NotImplementedError
 
@@ -284,10 +297,6 @@ class Sidecar:
     def recorded(self, copied: Path) -> bool:
         """Whether a file copied out of the sidecar holds a record."""
         return True
-
-    def pruned(self, directory: Path) -> None:
-        """Called once the oldest copies have gone, for a kind that keeps
-        more than one file of each."""
 
     def nothing_recorded(self, left_behind: bool = False) -> None:
         """Called when what was copied out of the sidecar holds no record,
@@ -378,13 +387,13 @@ class Sidecar:
 
     def collect(self, host: Host, left_behind: bool = False) -> None:
         """Stop the sidecar, copy what it recorded to the host, note
-        which project and time that covers for --trace to find it by, let
-        go of the oldest copies and remove the sidecar. The time ends
-        now, with the session. Not that of a sidecar that was left
-        behind, which is collected when a launcher next runs, hours or a
-        reboot later: its time ends when it last wrote, there is nothing
-        of its session after that, but where its launcher noted when as
-        it left it, see leave. Each line noted says how the sidecar
+        which project and time that covers for --trace to find it by, and
+        remove the sidecar: old copies go as a launch starts, see
+        old_records.py. The time ends now, with the session. Not that of
+        a sidecar that was left behind, which is collected when a launcher
+        next runs, hours or a reboot later: its time ends when it last
+        wrote, there is nothing of its session after that, but where its
+        launcher noted when as it left it, see leave. Each line noted says how the sidecar
         ended, see ending: a sidecar that ended before its session reads
         as one that recorded all there was otherwise. One docker did not
         answer for as it was copied out is left, see leave."""
@@ -407,8 +416,6 @@ class Sidecar:
             else:
                 copied.unlink(missing_ok=True)
                 self.nothing_recorded(left_behind)
-            keep_latest(Path(directory), f"*.{self.EXTENSION}", self.KEPT)
-            self.pruned(Path(directory))
         except Unanswered:
             kept = False
             self.leave(host, left or Left(ending, None if left_behind else time.time()))
@@ -443,13 +450,13 @@ class Sidecar:
         recorded was copied out: removed, it would take that along. With
         a note of what this launcher knew of it, which docker cannot tell
         once it was stopped (see Left), unless an earlier launcher left
-        one. No more of those notes are kept than of the copies, one of a
-        sidecar removed by hand is collected by no launcher. Said, and
-        that the note could not be written where it could not."""
+        one. Such a note goes with the copies of its session, as old ones
+        do (see old_records.py): one of a sidecar removed by hand is
+        collected by no launcher. Said, and that the note could not be
+        written where it could not."""
         try:
             note = self._left_note(host)
             write_whole(str(note), left.as_json(), replace=False)
-            keep_latest(note.parent, f"*{LEFT}", self.KEPT)
             unnoted = ""
         except OSError as problem:
             unnoted = f", and how it ended could not be noted: {problem}"

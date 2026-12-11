@@ -32,6 +32,8 @@ from claude_airlock.state import Lock
 SESSION = "8eade19a-9acf-4daf-bdff-a622fcdcfb52"
 # The container of the sessions here
 CONTAINER = "claude-proj"
+# The days what a session left is kept by default
+DAYS = settings.Settings().keep_days
 USAGE = {
     "input_tokens": 2,
     "cache_creation_input_tokens": 515,
@@ -833,7 +835,7 @@ class ApiLogTest(LauncherTest):
         old = self.bodies / "claude-a-1"
         old.mkdir(parents=True)
         (old / "000001.request.json").write_text("{}")
-        long_ago = time.time() - (api_log.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         os.utime(old, (long_ago, long_ago))
         left = self.state / "api-drop" / "claude-gone"
         left.mkdir(parents=True)
@@ -983,10 +985,43 @@ class ApiLogTest(LauncherTest):
         for directory in (old, recent):
             directory.mkdir(parents=True)
             (directory / "000001.request.json").write_text("{}")
-        long_ago = time.time() - (api_log.KEPT_DAYS + 1) * 86400
+        long_ago = time.time() - (DAYS + 1) * 86400
         os.utime(old, (long_ago, long_ago))
-        api_log.let_go_of_old_bodies(self.host)
+        api_log.let_go_of_old_bodies(self.host, DAYS)
         assert sorted(os.listdir(self.bodies)) == ["claude-b-2"]
+
+    def test_what_is_kept_goes_after_the_days_set(self):
+        kept = self.bodies / "claude-a-1"
+        kept.mkdir(parents=True)
+        (kept / "000001.request.json").write_text("{}")
+        eight_days_ago = time.time() - 8 * 86400
+        os.utime(kept, (eight_days_ago, eight_days_ago))
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="9").status == 0
+        assert kept.exists()
+        assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="7").status == 0
+        assert not kept.exists()
+
+    def test_what_a_session_that_still_runs_left_stays_however_old(self):
+        # Its check was taken as it started, weeks ago, and it has sent
+        # nothing since its first request
+        weeks_ago = time.time() - 3 * DAYS * 86400
+        checks = Path(self.host.state.pending_checks_dir)
+        checks.mkdir(parents=True)
+        (checks / "claude-long.json").write_text("{}")
+        os.utime(checks / "claude-long.json", (weeks_ago, weeks_ago))
+        running = self.bodies / f"claude-long-{int(weeks_ago)}"
+        running.mkdir(parents=True)
+        (running / "000001.request.json").write_text("{}")
+        os.utime(running, (weeks_ago + 60, weeks_ago + 60))
+        older = self.bodies / "claude-before-1"
+        older.mkdir()
+        os.utime(older, (weeks_ago - 60, weeks_ago - 60))
+        api_log.let_go_of_old_bodies(self.host, DAYS)
+        assert sorted(os.listdir(self.bodies)) == [running.name]
+        # Once it is over and checked, they go by their days
+        (checks / "claude-long.json").unlink()
+        api_log.let_go_of_old_bodies(self.host, DAYS)
+        assert not running.exists()
 
     def test_the_oldest_of_what_is_kept_goes_past_what_is_kept_in_all(self):
         now = time.time()
@@ -996,7 +1031,7 @@ class ApiLogTest(LauncherTest):
             (directory / "000001.request.json").write_bytes(b"x" * 100)
             os.utime(directory, (now - age * 60, now - age * 60))
         with mock.patch.object(api_log, "MOST_KEPT", 250):
-            api_log.let_go_of_old_bodies(self.host)
+            api_log.let_go_of_old_bodies(self.host, DAYS)
         assert sorted(os.listdir(self.bodies)) == ["claude-b-2", "claude-c-3"]
 
     def test_a_request_is_shown_in_a_line(self):

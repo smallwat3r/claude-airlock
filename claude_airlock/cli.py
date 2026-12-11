@@ -28,6 +28,7 @@ from .recording.api_log import api_logged
 from .recording.net.address import session_address_recorded
 from .recording.net.capture import CaptureSidecar, session_captured
 from .recording.net.egress_log import net_log
+from .recording.old_records import let_go_of_old_records
 from .recording.proc.gvisor import session_monitored
 from .recording.proc.host_health import collect_left_behind, health_recorded
 from .recording.proc.processes import Watcher, processes_recorded
@@ -536,12 +537,14 @@ def _command_args(plan: Plan) -> list[str]:
     return plugin + add_dirs + spoken + unasked + chosen + named + plan.claude_args
 
 
-def collect_all_left_behind(host: Host) -> None:
-    """What sessions that ended without their launcher left behind. One
-    launcher at a time, under Lock.LEFT_BEHIND: two started together
-    (sessions restored after a killed editor) would each stop, copy and
-    note the same sidecar, and a trace show every connection twice, or
-    one remove what the other copies. The second finds nothing left."""
+def collect_all_left_behind(host: Host, days: int) -> None:
+    """What sessions that ended without their launcher left behind, then
+    let go of what all sessions left that is older than so many days, see
+    old_records.py. One launcher at a time, under Lock.LEFT_BEHIND: two
+    started together (sessions restored after a killed editor) would each
+    stop, copy and note the same sidecar, and a trace show every
+    connection twice, or one remove what the other copies. The second
+    finds nothing left."""
 
     def waiting() -> None:
         warn(
@@ -553,6 +556,7 @@ def collect_all_left_behind(host: Host) -> None:
         CaptureSidecar.collect_left_behind(host)
         Watcher.collect_left_behind(host)
         collect_left_behind(host)
+        let_go_of_old_records(host, days)
 
 
 class Ran(NamedTuple):
@@ -598,9 +602,7 @@ def recorded_session(
         ):
             running.enter_context(recording)
         told = running.enter_context(_session_watched(plan, name, owner, runtime))
-        copier = running.enter_context(
-            transcripts_copied(host, settings.transcript_days)
-        )
+        copier = running.enter_context(transcripts_copied(host, settings.keep_days))
         running.enter_context(login_shared(host))
         hit = running.enter_context(limits_watched(settings, name))
         hosts = running.enter_context(
@@ -698,7 +700,7 @@ def named_session(
             " it changes there starts and sandboxes the next session, and is"
             " named when this one ends"
         )
-    collect_all_left_behind(host)
+    collect_all_left_behind(host, settings.keep_days)
     if plan.unlisted_id:
         note_unlisted(host, plan.unlisted_id)
     # Kept on disk from here: nothing that Ctrl-C can end comes between

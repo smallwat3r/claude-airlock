@@ -73,10 +73,18 @@ LONGEST_LINE = 64 << 10
 T = "t"
 # What the line a record of Lines starts with once it let go of its
 # oldest holds: how many it let go of in all. Its time is that of the
-# latest of them, see Lines.let_go_until.
+# latest of them, see Lines.let_go. And, where it last let go of them by
+# their age, the days it kept
 LET_GO = "let_go"
+LET_GO_DAYS = "days"
 # What a line is stamped to: the millisecond
 STAMP_PER_SECOND = 1000
+# The seconds of a day, by which what sessions left is kept (see
+# State.kept_from)
+DAY = 86400
+# What the check of a session that has yet to run is kept as, see
+# PendingCheck of sandbox/check/tamper.py
+PENDING_CHECK = ".json"
 
 
 def stamped(when: float) -> float:
@@ -97,6 +105,16 @@ def stamp_now() -> float:
 # How much of a record of Lines is read at a time as its lines are
 # counted, see Lines.add
 COUNTED_AT_ONCE = 1 << 20
+# How a record of Lines is opened to let go of its oldest lines by their
+# age: never through a link, a record of the launcher's is none
+_READ_RECORD = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+# How long past the days kept the oldest line of a record of Lines waits
+# for those after it to go together, at most, see Lines.let_go_of_older:
+# a record noted to every day would otherwise be written anew at every
+# launch, for the few lines that got old since the last
+LINES_WAIT = DAY
+# And at most this part of the days kept, where that is less
+LINES_WAIT_PART = 10
 # How many bytes of records of Lines a launcher keeps what it read of,
 # see _Read: a run that traces many sessions reads the same few records
 # of their project for each, a few MB at most, whose objects take several
@@ -107,10 +125,12 @@ MOST_READ_KEPT = 16 << 20
 @dataclass(frozen=True)
 class Kept:
     """What a record of Lines keeps: its latest so many lines, none longer
-    than so many bytes."""
+    than so many bytes, and whether those go by their age too, see
+    Lines.let_go_of_older."""
 
     lines: int
     longest: int = LONGEST_LINE
+    aged: bool = True
 
     @property
     def past(self) -> int:
@@ -133,14 +153,25 @@ CHANGES = Kept(1000)
 #   started.py
 STARTS = Kept(2000)
 #   The sessions started with --unlisted, which /resume does not offer,
-#   see unlisted.py
-UNLISTED_SESSIONS = Kept(2000)
+#   see unlisted.py. Not by their age: a line says what is not to be
+#   offered as long as its transcript is there, which Claude Code keeps
+#   for days of its own
+UNLISTED_SESSIONS = Kept(2000, aged=False)
 #   The requests to the model, see api_calls.py
 CALLS = Kept(5000)
 #   The sessions with something recorded besides their transcript, of
-#   every project, see records.py: well past the captures that are kept
-#   (see capture.py) and what the egress proxy's log holds
-TRACED_SESSIONS = Kept(1000)
+#   every project, see records.py: three lines for each session whose
+#   capture and record of processes are kept at most (see KEPT_CAPTURES
+#   of capture.py and KEPT_RECORDS of processes.py), its address, its
+#   capture and its processes, which is past what the egress proxy's log
+#   holds
+TRACED_SESSIONS = Kept(6000)
+# The names of the records of Lines of each project, in its directory of
+# RECORDS, see the properties of State
+DOOR_USE_FILE = "door-use.jsonl"
+CHANGES_FILE = "claude-code-changes.jsonl"
+UNLISTED_FILE = "unlisted-sessions.jsonl"
+CALLS_FILE = "api-calls.jsonl"
 # The longest Document of what each project's sessions reached, see
 # digest.py: KEPT_DESTINATIONS of a name each, no longer than DNS has one,
 # with its port and when, as JSON escapes it, twice over
@@ -239,11 +270,62 @@ def _lines_in(descriptor: int) -> int:
 
 
 @dataclass(frozen=True)
+class LetGo:
+    """What the first line of a record of Lines says once it let go of its
+    oldest (see LET_GO): when the latest of those was added, how many it
+    let go of in all, and the days it kept as it last let go of some, by
+    their age, none when that was by their count."""
+
+    until: float | None
+    count: int = 0
+    days: int | None = None
+
+    @classmethod
+    def of(cls, said: Mapping[str, object] | None) -> LetGo | None:
+        """What a line says it let go of, none for a line that is not
+        one that says so."""
+        if said is None or LET_GO not in said:
+            return None
+        count, days = said[LET_GO], said.get(LET_GO_DAYS)
+        return cls(
+            _time_of(said),
+            count if type(count) is int and count > 0 else 0,
+            days if type(days) is int and days > 0 else None,
+        )
+
+    def line(self) -> bytes:
+        """The line that says it, first in the record."""
+        said: dict[str, object] = {T: self.until or stamp_now(), LET_GO: self.count}
+        if self.days is not None:
+            said[LET_GO_DAYS] = self.days
+        return json.dumps(said).encode() + b"\n"
+
+
+def _older(lines: list[bytes], oldest: float, now: float) -> tuple[int, float | None]:
+    """How many lines a record of Lines starts with that are older than a
+    time, and when the latest of them was added: up to the last stamped
+    before it, and none from the first stamped since on. A line that says
+    no time, or one past now, which no line was added at (a clock set
+    wrong for a while), is not known to be old: it goes with older ones
+    after it, never alone, and holds none back."""
+    gone, until = 0, None
+    for at, line in enumerate(lines):
+        when = _time_of(json_object(line) or {})
+        if when is None or when > now:
+            continue
+        if when >= oldest:
+            break
+        gone, until = at + 1, max(until or when, when)
+    return gone, until
+
+
+@dataclass(frozen=True)
 class Lines:
     """A record of JSON lines, an object a line, in the order they were
     added and each with when (T), by the launcher's clock. Its latest
-    lines are kept, see Kept, and once it let go of its oldest, its first
-    line says so, see let_go_until.
+    lines are kept, see Kept, those of so many days where they go by
+    their age too (see let_go_of_older), and once it let go of its
+    oldest, its first line says so, see let_go.
 
     earlier is the file of every project's lines an earlier version of
     the launcher kept the record in, read before path while it is there
@@ -287,33 +369,88 @@ class Lines:
 
     def _let_go(self, descriptor: int) -> None:
         """Write the record anew with the latest lines it keeps, under the
-        lock, first a line that says how many it let go of in all, with
-        the time of the latest of them: none noted later is gone. Written
-        whole, see write_whole: cut short in place, a record would be
-        left empty by a launcher that is killed, or a disk that is full,
-        before they are written back."""
+        lock, see _written_without."""
+        before, lines = self._marked(descriptor)
+        gone, until = max(len(lines) - self.kept.lines, 0), None
+        for line in reversed(lines[:gone]):
+            said = json_object(line)
+            if said is not None and (until := _time_of(said)) is not None:
+                break
+        self._written_without(before, lines, gone, until)
+
+    def let_go_of_older(self, oldest: float, days: int) -> None:
+        """Let go of the lines added before oldest, given the days kept
+        (see State.kept_from), where they go by their age (see
+        Kept.aged): those the record starts with, see _older, written anew
+        under the lock as when the oldest go by their count, with the
+        days. Once the first of them is older still, by LINES_WAIT: those
+        that got old since go with it. Of a record whose first line is
+        not that old no more is read than that, as a rule, and nothing is
+        locked. Never through a link, the launcher's records are none.
+        Raises OSError when the record cannot be read or written."""
+        now = time.time()
+        wait = min(LINES_WAIT, days * DAY / LINES_WAIT_PART)
+        if not self.kept.aged or not self._starts_before(oldest - wait, now):
+            return
+        with locked(self.path + LOCKED):
+            descriptor = os.open(self.path, _READ_RECORD)
+            try:
+                before, lines = self._marked(descriptor)
+            finally:
+                os.close(descriptor)
+            gone, until = _older(lines, oldest, now)
+            if gone:
+                self._written_without(before, lines, gone, until, days)
+
+    def _starts_before(self, oldest: float, now: float) -> bool:
+        """Whether the first line of the record that says a time it can
+        have been added at says one before oldest: none is let go of by
+        its age otherwise, see _older. False of a record not there."""
+        try:
+            descriptor = os.open(self.path, _READ_RECORD)
+        except FileNotFoundError:
+            return False
+        with os.fdopen(descriptor, "rb") as file:
+            for line in bounded_lines(file, self.kept.longest):
+                said = json_object(line) if line else None
+                when = None if said is None or LET_GO in said else _time_of(said)
+                if when is not None and when <= now:
+                    return when < oldest
+        return False
+
+    def _marked(self, descriptor: int) -> tuple[LetGo | None, list[bytes]]:
+        """What the record let go of so far, as its first line says, and
+        its other lines, read whole from an open file of it."""
         with os.fdopen(os.dup(descriptor), "rb") as file:
             file.seek(0)
             lines = [line for line in bounded_lines(file, self.kept.longest) if line]
-        first = json_object(lines[0]) if lines else None
-        count, until = 0, None
-        if first is not None and LET_GO in first:
-            lines = lines[1:]
-            before = first[LET_GO]
-            count = before if type(before) is int and before > 0 else 0
-            until = _time_of(first)
-        gone, staying = lines[: -self.kept.lines], lines[-self.kept.lines :]
-        for line in reversed(gone):
-            said = json_object(line)
-            if said is not None and (when := _time_of(said)) is not None:
-                until = max(until or when, when)
-                break
+        before = LetGo.of(json_object(lines[0])) if lines else None
+        return before, lines[1:] if before is not None else lines
+
+    def _written_without(
+        self,
+        before: LetGo | None,
+        lines: list[bytes],
+        gone: int,
+        until: float | None,
+        days: int | None = None,
+    ) -> None:
+        """Write the record anew without the first so many of its lines
+        (gone), first a line that says how many it let go of in all, with
+        the time of the latest of them (until): none noted later is gone.
+        And the days kept, where they went by their age. Written whole,
+        see write_whole: cut short in place, a record would be left empty
+        by a launcher that is killed, or a disk that is full, before they
+        are written back."""
+        if before is not None and before.until is not None:
+            until = max(before.until, until or before.until)
+        staying = lines[gone:]
         if until is None and staying:
             # None of what goes says when: none before the oldest kept
             until = _time_of(json_object(staying[0]) or {})
-        marker = json.dumps({T: until or stamp_now(), LET_GO: count + len(gone)})
+        marker = LetGo(until, (before.count if before else 0) + gone, days)
         ended = [line if line.endswith(b"\n") else line + b"\n" for line in staying]
-        write_whole(self.path, marker.encode() + b"\n" + b"".join(ended))
+        write_whole(self.path, marker.line() + b"".join(ended))
 
     def read(self) -> list[dict]:
         """The objects of the lines, in the order they were added: those
@@ -347,17 +484,17 @@ class Lines:
                 continue
         return found
 
-    def let_go_until(self) -> float | None:
-        """When the latest line the record let go of was added, past which
-        it has every line it was given. None when it let go of none, or
-        cannot be read."""
+    def let_go(self) -> LetGo | None:
+        """What the record let go of, as its first line says: past when
+        the latest of it was added (LetGo.until), it has every line it was
+        given. None when it let go of none, or cannot be read."""
         try:
             with open(self.path, "rb") as file:
                 first = next(bounded_lines(file, self.kept.longest), None)
         except OSError:
             return None
-        said = json_object(first) if first else None
-        return _time_of(said) if said is not None and LET_GO in said else None
+        said = LetGo.of(json_object(first) if first else None)
+        return said if said is not None and said.until is not None else None
 
     def unread(self) -> str:
         """Why the record cannot be read, empty when it can or is not
@@ -540,6 +677,30 @@ class State:
             if held is not None:
                 os.close(held)
 
+    def kept_from(self, days: int, now: float) -> float:
+        """From when what the sessions left is kept by its age, given the
+        days it is kept: so many days before now, or from when the check
+        of a session that runs was taken, where that is earlier. Each
+        launcher writes the check of its session before it starts, and
+        it is removed once the session is over and checked (see
+        pending_checks_dir): what a session that runs wrote, it wrote
+        since. So is a check that could not be run, kept for a later
+        launch, which holds back what goes by age until it has run."""
+        oldest = now - days * DAY
+        try:
+            with os.scandir(self.pending_checks_dir) as listed:
+                for entry in listed:
+                    if entry.name.endswith(PENDING_CHECK):
+                        with contextlib.suppress(OSError):
+                            taken = entry.stat(follow_symlinks=False).st_mtime
+                            oldest = min(oldest, taken)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # Nothing is known of what runs, nothing goes by age
+            return -math.inf
+        return oldest
+
     def covered(self) -> list[str]:
         """The directories of the top the dashboard's container is kept
         from, each once: that of each place that says so (see
@@ -559,17 +720,40 @@ class State:
         directory = os.path.join(self.top, RECORDS, project_slug(self.project))
         return Lines(os.path.join(directory, name), kept, os.path.join(self.top, name))
 
+    def aged_records(self) -> list[Lines]:
+        """The records of Lines whose lines go by their age too (see
+        Kept.aged), of every project: those of each directory of RECORDS,
+        a project's, and the one of all of them. Not what an earlier
+        version kept, which is never written."""
+        named = (
+            (DOOR_USE_FILE, DOOR_USES),
+            (CHANGES_FILE, CHANGES),
+            (STARTS_FILE, STARTS),
+            (UNLISTED_FILE, UNLISTED_SESSIONS),
+            (CALLS_FILE, CALLS),
+        )
+        aged = [(name, kept) for name, kept in named if kept.aged]
+        found = [self.traced_sessions]
+        try:
+            with os.scandir(os.path.join(self.top, RECORDS)) as listed:
+                projects = [e.path for e in listed if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            return found
+        for project in sorted(projects):
+            found += [Lines(os.path.join(project, name), kept) for name, kept in aged]
+        return found
+
     @property
     @seen(Seen.READ)
     def door_uses(self) -> Lines:
         # Each use of the SSH agent and of the Docker socket, see doors.py
-        return self._of_project("door-use.jsonl", DOOR_USES)
+        return self._of_project(DOOR_USE_FILE, DOOR_USES)
 
     @property
     @seen(Seen.READ)
     def changes(self) -> Lines:
         # What chats found changed in what Claude Code says, see changes.py
-        return self._of_project("claude-code-changes.jsonl", CHANGES)
+        return self._of_project(CHANGES_FILE, CHANGES)
 
     @property
     @seen(Seen.READ)
@@ -581,13 +765,13 @@ class State:
     @seen(Seen.READ)
     def unlisted_sessions(self) -> Lines:
         # The sessions started with --unlisted, see unlisted.py
-        return self._of_project("unlisted-sessions.jsonl", UNLISTED_SESSIONS)
+        return self._of_project(UNLISTED_FILE, UNLISTED_SESSIONS)
 
     @property
     @seen(Seen.READ)
     def calls(self) -> Lines:
         # A line per request to the model, see api_log.py
-        return self._of_project("api-calls.jsonl", CALLS)
+        return self._of_project(CALLS_FILE, CALLS)
 
     @property
     @seen(Seen.READ)

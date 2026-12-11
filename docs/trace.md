@@ -805,8 +805,8 @@ what came of it:
   what a command changed are the transcript's word too.
 - The copies of a transcript are kept as long as it is there. A session
   that removed its transcript is still listed and traced from the copy,
-  for 30 days from when a launch first found it gone
-  (`CLAUDE_AIRLOCK_TRANSCRIPT_DAYS`).
+  for the days kept (`CLAUDE_AIRLOCK_KEEP_DAYS`, 30 by default) from
+  when a launch first found it gone, see [What is kept](#what-is-kept).
 - A session can close a transcript or its directory to the launcher, or
   move the directory and leave a link, and write out of sight. The
   launcher gives the right to read back where it can, never through a
@@ -1476,7 +1476,8 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
 - A transcript that was there as the session started, or that it wrote
   to, and is gone is said to be `removed`, those of subagents too: a
   session can take what an earlier one did out of sight. Claude Code
-  itself removes transcripts not written to for 30 days.
+  itself removes transcripts not written to for 30 days, unless its
+  `cleanupPeriodDays` says otherwise, see [What is kept](#what-is-kept).
 - Ahead of this, as it stops copying, the launcher says what it could
   not: transcripts `NOT SEEN` at times or `IN TWO PLACES`, directories
   of transcripts it could not list, the directories it cannot tell to be
@@ -1581,32 +1582,49 @@ claude-airlock --trace --follow --json | jq -c 'select(.denied or .failed)'
 ## What is kept
 
 The records are under `~/.local/state/claude-airlock`, but for the proxy's
-log:
+log. What a session left goes once it is older than the days
+`CLAUDE_AIRLOCK_KEEP_DAYS` sets, 30 by default, as a later launch starts:
+its capture and the record of its processes by when it ended, its
+requests to the model by the last of them, each line noted of it by when
+that was. That is as long as Claude Code keeps a transcript: it removes
+one not written to for the days `cleanupPeriodDays` sets in
+`~/.claude/settings.json`, 30 unless it is set. The launcher's copy of a
+transcript stays as long as the transcript is there, then the days kept
+from when a launch found it gone. Of a session that still runs nothing
+goes by its age, nor any line noted since it started, until it is over
+and checked. Within the days kept, each record is bounded, past which
+the oldest go first:
 
 | What | Holds | How much |
 | --- | --- | --- |
 | `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB in two files, more by what a session logs within 10 seconds. A launcher rotates it as its session starts and while it runs: a session whose launcher was killed grows it until the next one starts |
-| `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule, near 0.6 GB at most (see [Limits](#limits)). The latest 100 |
-| `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule, the latest 100 |
+| `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule, near 0.6 GB at most (see [Limits](#limits)). Those of the latest 2000 sessions, 10 GB in all |
+| `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule. Those of the latest 2000 sessions, 4 GB in all |
 | `views` | The dashboard's view of each long conversation, a file each, and a log of each project of what went wrong as they were made (see [A project, and a conversation](dashboard.md#a-project-and-a-conversation)) | About a third of what the conversation's transcripts hold. Those of the latest 2,000 conversations of each project, the others' go as a session of it starts and ends, the log is started again past 1 MB |
-| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then 30 days from when it was found gone, as `CLAUDE_AIRLOCK_TRANSCRIPT_DAYS` sets. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |
-| `net-sessions.jsonl` | A line per recorded session, of every project | The latest 1000 |
+| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then the days kept from when it was found gone. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |
+| `net-sessions.jsonl` | A line per recorded session, of every project | The latest 6000 |
 | `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
 | `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
-| `records/PROJECT/unlisted-sessions.jsonl` | The id of each session started with `--unlisted`, which `/resume` and `--continue` pass over | The latest 2000 |
+| `records/PROJECT/unlisted-sessions.jsonl` | The id of each session started with `--unlisted`, which `/resume` and `--continue` pass over | The latest 2000, whatever their age: Claude Code may keep a transcript longer than the days kept |
 | `records/PROJECT/claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
-| `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | For 14 days, 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
+| `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
 | `records/PROJECT/api-calls.jsonl` | A line per request to the model | The latest 5000 |
 | `records/PROJECT/destinations.json` | What the project is known to reach | 2000 destinations, no more than 500 new of one session |
 
 `PROJECT` is the last part of the project's path and a hash of all of it,
 so one project's sessions cannot push another's lines out. A record of
-lines lets go of its oldest once it holds a quarter more than it keeps,
-and a trace whose span goes back before that says so (`INCOMPLETE, what
-was noted up to 10:02:41 is no longer kept`), as it says of a record it
-cannot read that it `CANNOT BE READ`. The files of the same names at the
-top of the directory are those of an earlier version: read, never
-written, and yours to remove.
+lines lets go of those older than the days kept once the oldest of them
+is a day older still, or a tenth of the days kept where that is less: it
+is not written anew at every launch for the few lines that got old since
+the last. It lets go of its oldest too once it holds a quarter more lines
+than it keeps, and a trace whose span goes back before what it let go of
+says so, and by which (`INCOMPLETE, what was noted up to 2026-11-10
+10:02:41 is no longer kept: the record keeps what was noted in the last
+30 days`), as it says of a record it cannot read that it `CANNOT BE
+READ`. Of a session whose line is kept, a capture or a record of
+processes that went is said to be `NO LONGER KEPT`. The files of the
+same names at the top of the directory are those of an earlier version:
+read, never written, and yours to remove.
 
 The directory also holds the launcher's locks, the lines typed in line
 mode, `api-drop`, where a running session leaves its requests to the

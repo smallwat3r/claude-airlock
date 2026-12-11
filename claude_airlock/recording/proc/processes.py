@@ -68,7 +68,7 @@ from ...settings import Host, Settings, variable
 from .. import procwatch
 from ..procwatch import Note, Secrets, is_loopback, stamped, started_last
 from ..records import TracedSession, moment
-from ..sidecar import Sidecar
+from ..sidecar import KeptAtMost, Sidecar
 from .health import Ended, Sample, read_health
 from .secrets import CLAUDE_PROGRAM
 
@@ -83,9 +83,13 @@ WATCHER_IN_SIDECAR = "/watcher/procwatch"
 # No module of the watcher is near this, what is past it is no module of
 # the checkout's: the copy ends there
 WATCHER_MODULE_BYTES = 1 << 20
-# The records are a few hundred kB each as a rule, the oldest go once
-# there are more
-KEPT_RECORDS = 100
+# The records are a few hundred kB each as a rule, 20 MB at most (see
+# MOST_BYTES of record.py of procwatch). Within the days kept, those of
+# as many sessions as of captures (see KEPT_CAPTURES of capture.py), and
+# 4 GB of them: some seven times what as many take as a rule, and of a
+# run of sessions that fill their records, the latest 200. The oldest go
+# first.
+KEPT_RECORDS = KeptAtMost(2000, 4 << 30)
 # Of a command line as shown next to a connection
 SHOWN_WIDTH = 60
 # How many of those a process comes from are named next to it, and of the
@@ -169,13 +173,14 @@ class Watcher(Sidecar):
     RECORD: ClassVar[str] = "process record"
     FILE: ClassVar[str] = RECORD_FILE
     EXTENSION: ClassVar[str] = "jsonl"
-    KEPT: ClassVar[int] = KEPT_RECORDS
+    KEPT: ClassVar[KeptAtMost] = KEPT_RECORDS
     STOP_SECONDS: ClassVar[int | None] = 1
     MEMORY: ClassVar[str] = "128m"
     # To read as the session's user, see watcher.py of procwatch
     CAPABILITIES: ClassVar[tuple[str, ...]] = ("SETUID", "SETGID")
 
-    def directory(self, host: Host) -> str:
+    @classmethod
+    def directory(cls, host: Host) -> str:
         return host.state.process_records_dir
 
     def noted(self, file: str, end: float) -> TracedSession:

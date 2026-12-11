@@ -31,7 +31,7 @@ from packets import (
 
 from claude_airlock.budget import Budget
 from claude_airlock.events import Event, Kind
-from claude_airlock.recording import api_calls, records
+from claude_airlock.recording import api_calls, old_records, records
 from claude_airlock.recording.net import answers, model_api, pcap, uploads
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net.pcap_file import PcapReader
@@ -301,7 +301,7 @@ class WireTest(LauncherTest):
         assert upload.sent == 9_000
         # And goes with it when it is let go of
         kept.with_suffix("").unlink()
-        capture_module.CaptureSidecar.for_session("s", "p").pruned(kept.parent)
+        old_records.let_go_of_old_records(self.host, 30)
         assert not kept.exists()
 
     def test_a_request_is_placed_in_the_upload_that_carried_it(self):

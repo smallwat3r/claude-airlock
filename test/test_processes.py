@@ -32,7 +32,7 @@ from packets import pcap_file, tcp
 from claude_airlock import docker as docker_module
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who
-from claude_airlock.recording import procwatch, records, sidecar
+from claude_airlock.recording import old_records, procwatch, records, sidecar
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.proc import health, processes, secrets
 from claude_airlock.recording.procwatch import watcher
@@ -2724,6 +2724,31 @@ class SidecarTest(LauncherTest):
         )
         assert re.search(r"listen      tcp 127\.0\.0\.1:9229  by: \[7\] claude", shown)
         assert "2 sockets waited for connections, OPEN" in shown
+
+    def test_a_record_no_longer_kept_is_said_so(self):
+        self.watched()
+        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        gone = "  claude-proj: the record of its processes is NO LONGER KEPT"
+        assert gone not in self.launch("--trace").stdout
+        # Past the most that is kept, its line staying
+        (kept,) = Path(self.host.state.process_records_dir).glob("*.jsonl")
+        none = sidecar.KeptAtMost(0, 0)
+        with mock.patch.object(processes.Watcher, "KEPT", none):
+            old_records.let_go_of_old_records(self.host, 30)
+        assert not kept.exists()
+        assert gone in self.launch("--trace").stdout
+        # Its line too, by its age: what was recorded then is not known
+        later = time.time() + 31 * 86400
+        with mock.patch.object(old_records.time, "time", return_value=later):
+            old_records.let_go_of_old_records(self.host, 30)
+        shown = self.launch("--trace").stdout
+        assert gone not in shown
+        assert "not recorded (CLAUDE_AIRLOCK_NET_LOG=0" not in shown
+        assert re.search(
+            r"# network\n#   INCOMPLETE, what was recorded up to \d{4}-\d\d-\d\d"
+            r" [\d:]{8} is no longer kept: the record keeps those of the last 30 days\n",
+            shown,
+        )
 
     def test_a_file_of_secrets_opened_is_said_with_its_process(self):
         home = "/home/sandbox"

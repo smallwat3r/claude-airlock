@@ -9,6 +9,7 @@ themselves are the launcher's own."""
 from __future__ import annotations
 
 import math
+import os
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
@@ -49,7 +50,7 @@ from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
 from ...recording.records import TracedSession, read_traced_sessions
 from ...recording.started import stays_between
 from ...settings import EGRESS_PORT
-from ...state import TRACED_SESSIONS
+from ...state import TRACED_SESSIONS, LetGo
 from ..shown import (
     DROPPED,
     GAP,
@@ -1239,14 +1240,17 @@ def network(recorded: Recorded, verbose: bool) -> tuple[list[str], list[Event]]:
     what the launcher kept of their time: the egress proxy's log for a
     filtered session, a capture for one run without
     CLAUDE_AIRLOCK_NET_LOG=0, and the record of its processes for one run
-    without CLAUDE_AIRLOCK_PROC_LOG=0. Of a session whose start says it
-    was recorded and whose record is not there, why, see not_in_record."""
+    without CLAUDE_AIRLOCK_PROC_LOG=0. Of a time the record of them let
+    go of, and of a session whose start says it was recorded and whose
+    record is not there, why, see gone_from_record, not_in_record and
+    records_gone."""
     found = [_proxy_requests(recorded)] if recorded.filtered else []
     found += [
         _captured_connections(recorded, captured, verbose)
         for captured in recorded.captures_told
     ]
-    missing = not_in_record(recorded)
+    missing = gone_from_record(recorded) + not_in_record(recorded)
+    missing += records_gone(recorded)
     told = [line for some, _ in found for line in some]
     lines = (
         ["network", *told, *(f"  {line}" for line in missing)]
@@ -1295,8 +1299,8 @@ def not_in_record(recorded: Recorded) -> list[str]:
     reads it as it runs. What was recorded of its processes so far is not
     said of, it is in the trace, see Recorded.running. One whose
     launcher is gone has its sidecar collected by a later launch. Of one
-    that is over the line went with older ones, past the most the record
-    keeps, or could not be written as it ended."""
+    that is over the line went with older ones, by its age or past the
+    most the record keeps, or could not be written as it ended."""
     lines = []
     host = recorded.host
     noted = [
@@ -1305,6 +1309,7 @@ def not_in_record(recorded: Recorded) -> list[str]:
         if session.project == host.project_dir
     ]
     noted += recorded.running
+    kept = _lines_kept(host.state.traced_sessions.let_go())
     for stay in stays_between(host, recorded.start, recorded.end):
         for recorded_as, what, of_it in RECORDED_BY:
             if recorded_as not in stay.recorded or any(
@@ -1317,7 +1322,47 @@ def not_in_record(recorded: Recorded) -> list[str]:
                 " see --trace --follow while it runs"
                 if stay.over is None
                 else f"{name}: {what} is NO LONGER KEPT, its line of the record"
-                f" went with older ones (the latest {TRACED_SESSIONS.lines} are kept), or"
-                " could not be written as the session ended"
+                f" went with older ones ({kept} are kept), or could not be written"
+                " as the session ended"
             )
     return lines
+
+
+def _lines_kept(let_go: LetGo | None) -> str:
+    """What the record of the sessions keeps, as it last let go of its
+    oldest lines (see Lines.let_go of state.py): those of so many days, or
+    so many of them."""
+    if let_go is not None and let_go.days is not None:
+        return f"those of the last {let_go.days} days"
+    return f"the latest {TRACED_SESSIONS.lines}"
+
+
+def gone_from_record(recorded: Recorded) -> list[str]:
+    """What is said of the time of the sessions when the record of them
+    let go of what was noted then, by its age or past the lines it keeps:
+    what was recorded then is not known, not even whether it was."""
+    let_go = recorded.host.state.traced_sessions.let_go()
+    if let_go is None or let_go.until is None or let_go.until < recorded.stay[0]:
+        return []
+    until = datetime.fromtimestamp(let_go.until)
+    said = (
+        f"INCOMPLETE, what was recorded up to {until:%Y-%m-%d %H:%M:%S} is no"
+        f" longer kept: the record keeps {_lines_kept(let_go)}"
+    )
+    return [said]
+
+
+def records_gone(recorded: Recorded) -> list[str]:
+    """What is said of the sessions whose line of the record names a
+    record of their processes that is not there: it went with older
+    ones, by its age or past the most that is kept (see old_records.py of
+    recording). Not of one that is there and cannot be read."""
+    directory = recorded.host.state.process_records_dir
+    return [
+        f"{clean(found.session.name)}: the record of its processes is NO LONGER KEPT"
+        for found in recorded.traced
+        if found.session.processes
+        and not found.session.aloud
+        and found.processes is None
+        and not os.path.lexists(os.path.join(directory, found.session.processes))
+    ]

@@ -123,20 +123,18 @@ class SettingsListTest(LauncherTest):
     ):
         config = self.work / "config"
         missing = str(self.work / "no-config")
-        assert settings.load_settings({}, missing).transcript_days == 30
-        config.write_text("CLAUDE_AIRLOCK_TRANSCRIPT_DAYS=90\n")
-        assert settings.load_settings({}, str(config)).transcript_days == 90
+        assert settings.load_settings({}, missing).keep_days == 30
+        config.write_text("CLAUDE_AIRLOCK_KEEP_DAYS=90\n")
+        assert settings.load_settings({}, str(config)).keep_days == 90
         for said, days in (("1", 1), ("7", 7), (" 14 ", 14), ("36500", 36500)):
-            env = {"CLAUDE_AIRLOCK_TRANSCRIPT_DAYS": said}
-            assert settings.load_settings(env, str(config)).transcript_days == days
+            env = {"CLAUDE_AIRLOCK_KEEP_DAYS": said}
+            assert settings.load_settings(env, str(config)).keep_days == days
         for said in ("0", "-1", "1.5", "36501", "lots", "٣", "9" * 5000):
             with (
                 subtests.test(said=said[:10]),
                 pytest.raises(errors.Fatal, match="a number of days"),
             ):
-                settings.load_settings(
-                    {"CLAUDE_AIRLOCK_TRANSCRIPT_DAYS": said}, missing
-                )
+                settings.load_settings({"CLAUDE_AIRLOCK_KEEP_DAYS": said}, missing)
 
     def test_a_name_falls_back_to_its_default_and_empty_says_none(self):
         config = self.work / "config"

@@ -60,7 +60,7 @@ from ...sandbox.net.network import namespace_args
 from ...settings import Host, Settings
 from ..procwatch import RESOLVER
 from ..records import TracedSession
-from ..sidecar import Sidecar
+from ..sidecar import KeptAtMost, Sidecar
 from .answers import ANSWERS_PART, DOWNLOADS_PART
 from .model_api import MODEL_API
 from .payloads import HTTP_METHODS, TLS_CLIENT_HELLO, TLS_HANDSHAKE, TLS_MAJOR
@@ -101,9 +101,13 @@ SEQUENCE_LENGTH = 96
 # The model sends what it makes back in many small packets: the part that
 # has them takes more than the others before it stops
 ANSWERS_LIMIT = 200_000
-# Captures are a few kB each as a rule, and some hundred with the headers
-# of what a session sent: the oldest go once there are more
-KEPT_CAPTURES = 100
+# Captures are a few kB each as a rule, some hundred with the headers of
+# what a session sent, and near 0.6 GB at most, each part at its limit.
+# Within the days kept, those of 2000 sessions at most, a month of some
+# 65 a day, past a busy one, and 10 GB of them: some twenty times what
+# as many take as a rule, and of a run of sessions that fill their
+# captures, the latest 16. The oldest go first.
+KEPT_CAPTURES = KeptAtMost(2000, 10 << 30)
 # Where the TCP of the capture is told apart from the rest, for the filter.
 # The filter's tcp[] is of IPv4 alone, over IPv6 the same is spelled by
 # where things are in a packet without headers between the two. One with
@@ -507,7 +511,9 @@ class CaptureSidecar(Sidecar):
     RECORD: ClassVar[str] = "capture"
     FILE: ClassVar[str] = CAPTURE_FILE
     EXTENSION: ClassVar[str] = "pcap"
-    KEPT: ClassVar[int] = KEPT_CAPTURES
+    # The parts but for the main one, beside it, see copy_out
+    BESIDE: ClassVar[tuple[str, ...]] = tuple(part.suffix for part in PARTS[1:])
+    KEPT: ClassVar[KeptAtMost] = KEPT_CAPTURES
     MEMORY: ClassVar[str] = "256m"
     # A tcpdump for each part, the script that looks after them, and what
     # reads the parts for whoever follows the session, two of them at once
@@ -515,7 +521,8 @@ class CaptureSidecar(Sidecar):
     # Raw sockets, and what the start-up change of user of tcpdump asks for
     CAPABILITIES: ClassVar[tuple[str, ...]] = ("NET_RAW", "SETUID", "SETGID")
 
-    def directory(self, host: Host) -> str:
+    @classmethod
+    def directory(cls, host: Host) -> str:
         return host.state.captures_dir
 
     def noted(self, file: str, end: float) -> TracedSession:
@@ -627,14 +634,6 @@ class CaptureSidecar(Sidecar):
                 if other.stat().st_size:
                     latest = max(latest, super().last_wrote(other))
         return latest
-
-    def pruned(self, directory: Path) -> None:
-        """Let go of the parts whose main capture is gone, and keep the
-        others by the same count: they go with it, not on their own."""
-        for part in PARTS[1:]:
-            for file in directory.glob(f"*.{self.EXTENSION}{part.suffix}"):
-                if not file.with_suffix("").exists():
-                    file.unlink(missing_ok=True)
 
 
 def dropped_packets(said: str) -> int:
