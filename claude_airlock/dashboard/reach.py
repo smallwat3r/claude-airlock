@@ -42,7 +42,7 @@ from ..report.records.recorded import Recorded
 from ..settings import Host
 from .catalogue import Project, Run
 from .conversations import stamp
-from .destinations import Destination, add_told
+from .destinations import Destination, Traffic, add_told
 from .kept import Kept, Maker
 from .traces import MOST_LISTED
 
@@ -142,7 +142,9 @@ def read_reach(
     proxied = proxied_containers(events)
     told: dict[Place, Destination] = {}
     for event in events:
-        add_told(told, event, proxied)
+        # Kept for as long as the run is: of each place, what the run
+        # carried there over time is said at when it first reached it
+        add_told(told, event, proxied, timed=False)
     places: dict[Place, Destination] = {}
     for one in told.values():
         key = listed_as(one)
@@ -304,8 +306,15 @@ class Reached:
         """The place's host: its name, or its address without one."""
         return self.place.name or self.place.address
 
-    def said(self) -> dict:
+    def said(
+        self,
+        traffic: Traffic | None = None,
+        span: tuple[float, float] | None = None,
+    ) -> dict:
+        """What it is, and what was carried there over a span, as drawn,
+        see Traffic.drawn."""
         place = self.place
+        drawn = traffic.drawn(*span) if traffic is not None and span else None
         return {
             "protocol": place.protocol,
             "host": self.host,
@@ -327,7 +336,36 @@ class Reached:
                 for one in sorted(self.projects.values(), key=lambda one: one.name)
             ],
             "latest_session": self.latest,
+            "traffic": drawn.said() if drawn is not None else None,
         }
+
+
+def _key(place: Destination) -> Place:
+    return Place(place.protocol, place.name, place.address, place.port)
+
+
+def said_over_time(
+    reached: Iterable[tuple[Run, Reach]],
+    chosen: Sequence[Reached],
+    shown: Sequence[Reached],
+) -> list[dict]:
+    """The places shown, each with what was carried there over the span
+    of all those chosen, see Traffic: of each run that reached it, what
+    it carried there at when it first did. Kept of those shown alone, no
+    more than a page of them: a run keeps no more than its sum."""
+    seen = [one.place for one in chosen if one.place.first]
+    span = (
+        (min(one.first for one in seen), max(one.last for one in seen))
+        if seen
+        else None
+    )
+    traffic = {_key(one.place): Traffic() for one in shown}
+    for _, reach in reached:
+        for one in reach.places:
+            found = traffic.get(_key(one))
+            if found is not None:
+                found.add(one.first, one.count, one.bytes_out + one.bytes_in)
+    return [one.said(traffic[_key(one.place)], span) for one in shown]
 
 
 def summed(reached: Iterable[tuple[Run, Reach]]) -> list[Reached]:
@@ -335,7 +373,7 @@ def summed(reached: Iterable[tuple[Run, Reach]]) -> list[Reached]:
     places: dict[Place, Reached] = {}
     for run, reach in reached:
         for one in reach.places:
-            key = Place(one.protocol, one.name, one.address, one.port)
+            key = _key(one)
             found = places.get(key)
             if found is None:
                 found = places[key] = Reached(Destination(*key))

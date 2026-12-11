@@ -85,7 +85,7 @@ from .queries import (
     RunQuery,
     searched,
 )
-from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, summed
+from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
 from .records import conversation_records, run_records
 from .traces import Choice
 from .views import TraceView
@@ -644,7 +644,7 @@ class Dashboard:
                 "left_out": len(runs) - len(looked),
                 "places_left_out": sum(reach.left_out for _, reach in read),
             },
-            "places": [one.said() for one in chosen[offset : offset + limit]],
+            "places": said_over_time(read, chosen, chosen[offset : offset + limit]),
         }
 
     @staticmethod

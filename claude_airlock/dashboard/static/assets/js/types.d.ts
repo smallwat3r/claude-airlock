@@ -519,6 +519,20 @@ export interface Destination {
   new: boolean;
   first: number;
   last: number;
+  /** What was carried there over the trace, none of a trace read before it was drawn. */
+  traffic?: Traffic | null;
+}
+
+/** What was carried to a place over a span, in buckets of the same length, see Traffic of destinations.py. */
+export interface Traffic {
+  /** How high each bucket is drawn, 0 to 8: never 0 where something was carried. */
+  levels: number[];
+  /** The most carried in one bucket. */
+  most: number;
+  /** What most counts: bytes, or connections of a place nothing was carried to. */
+  by: "bytes" | "connections";
+  /** How long a bucket is, 0 of a span of no length, all of it then in the first. */
+  seconds: number;
 }
 
 /** Where the events of a trace connected, the places that most need a look first. */
@@ -761,6 +775,8 @@ export interface Place {
   projects: Array<{ slug: string; name: string }>;
   /** The id of the run that last reached it. */
   latest_session: string;
+  /** What was carried there over the time of the places chosen, by when each run first reached it. */
+  traffic: Traffic | null;
 }
 
 /** Of the runs the places were looked for in, what became of each. */

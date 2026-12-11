@@ -15,6 +15,7 @@ import * as store from "../store.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
+import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import { Cursor, Facts, Loading, PageHeader, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import { Ago, Failed, FailedCount, placeGravity } from "./parts.js";
@@ -159,6 +160,7 @@ function PlaceDetail({ one, slug }) {
         "traffic",
         `${fmt.plural(one.connections, "connection")}, ${fmt.bytes(one.bytes_out)} sent, ${fmt.bytes(one.bytes_in)} received`,
       ],
+      one.traffic ? ["over time", h(TrafficSaid, { traffic: one.traffic })] : null,
       notes ? ["notes", h(PlaceNotes, { place: one })] : null,
     ],
   });
@@ -227,6 +229,13 @@ function placeColumns(slug) {
     },
     { id: "bytes_out", label: "sent", numeric: true, cell: (one) => fmt.bytes(one.bytes_out) },
     { id: "bytes_in", label: "recv", numeric: true, cell: (one) => fmt.bytes(one.bytes_in) },
+    {
+      id: "over",
+      label: "over time",
+      sortable: false,
+      className: "col-spark",
+      cell: (one) => h(Sparkline, { traffic: one.traffic }),
+    },
     { id: "notes", label: "notes", sortable: false, cell: (one) => h(PlaceNotes, { place: one }) },
     { id: "last", label: "last", cell: (one) => h(Ago, { epoch: one.last }) },
   ];

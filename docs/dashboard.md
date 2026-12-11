@@ -246,9 +246,16 @@ their captures saw, and of a filtered session as the egress proxy's log
 has it, by where each request asked to go: its host, port and protocol,
 how many sessions reached it and of which projects, its connections,
 those refused or never answered, those the egress filter denied, the
-bytes sent and received, and when it was last reached. Its count of
-sessions leads to them, as `reached:` on the list of sessions. The page
-of a project has its own, under `network`.
+bytes sent and received, when over time, and when it was last reached.
+Over time runs from when the first of the places listed was reached to
+when the last was, in 24 buckets of the same length, each a block as
+high as the bytes of the sessions that first reached the place in it: a
+bucket where a connection was made is never drawn empty, and one where
+none was is a blank on the line. Its title says how long a bucket is
+and the most carried in one, in connections where no byte was. On a
+narrow screen it shows as a row opens. Its count of sessions
+leads to them, as `reached:` on the list of sessions. The page of a
+project has its own, under `network`.
 
 A session's capture is read once it is over, in the background, and
 kept: the page says how many are still being read, and fills in as they

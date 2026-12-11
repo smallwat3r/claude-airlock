@@ -18,6 +18,7 @@ import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { dataTable, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
+import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import { Empty, Facts, Loading, PageHeader, said, Stats, Status, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import {
@@ -273,6 +274,7 @@ function DestinationDetail({ one }) {
       ["by", `${one.protocol}${one.port === null ? "" : `, port ${one.port}`}`],
       ["seen", `${fmt.fullTime(one.first)} to ${fmt.fullTime(one.last)}`],
       ["traffic", `${fmt.bytes(one.bytes_out)} sent, ${fmt.bytes(one.bytes_in)} received`],
+      one.traffic ? ["over time", h(TrafficSaid, { traffic: one.traffic })] : null,
       notes ? ["notes", h(DestinationNotes, { one })] : null,
     ],
   });
@@ -392,6 +394,18 @@ function NetworkTab({ trace, live }) {
           sort: (one) => one.bytes_in,
           cell: (one) => fmt.bytes(one.bytes_in),
         },
+        // Of a trace read before its traffic was drawn, none
+        ...(network.listed.some((one) => one.traffic)
+          ? [
+              {
+                id: "over",
+                label: "over time",
+                sortable: false,
+                className: "col-spark",
+                cell: (/** @type {Destination} */ one) => h(Sparkline, { traffic: one.traffic }),
+              },
+            ]
+          : []),
         {
           id: "state",
           label: "notes",

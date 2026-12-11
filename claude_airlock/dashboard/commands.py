@@ -235,7 +235,7 @@ class _Making:
         if at is None:
             return
         for one in self._with(at):
-            add_told(one.reached, event)
+            add_told(one.reached, event, timed=False)
 
     def _with(self, at: int) -> Iterator[_Made]:
         """The command at a place, and the nearest git or gh command among
