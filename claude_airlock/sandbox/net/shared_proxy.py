@@ -65,7 +65,8 @@ class SharedProxy:
         (PROXY_LOG). Every session it serves reaches it, and one that has
         it hold more than it is meant to, or one gone wrong, does not take
         the host's memory, fill it with processes, nor fill the daemon's
-        disk with its log."""
+        disk with its log. No core file, as a session leaves none: the
+        memory of a proxy holds what the sessions sent through it."""
         memory = f"{self.memory}m"
         return (
             DROP_CAPABILITIES,
@@ -75,6 +76,7 @@ class SharedProxy:
             f"--memory={memory}",
             f"--memory-swap={memory}",
             f"--pids-limit={PROXY_PIDS}",
+            "--ulimit=core=0",
             *PROXY_LOG,
         )
 

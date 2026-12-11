@@ -1384,6 +1384,7 @@ class SharedProxyTest(LauncherTest):
             "--memory=64m",
             "--memory-swap=64m",
             "--pids-limit=512",
+            "--ulimit=core=0",
             # What docker keeps of what it writes out, whatever the daemon's
             # default driver: a session has the socket proxy write a line
             # for each call it makes
