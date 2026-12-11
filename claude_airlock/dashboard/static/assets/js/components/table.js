@@ -22,7 +22,9 @@ import { RowToggle, useOpenRows } from "./ui.js";
  * A column. cell: what a row shows in it. sort: what the column puts
  * rows in order by, the row's value of its id by default. numeric:
  * figures, the largest first; text: words, a to z first. link: the cell
- * a row's link is in. sortable: false for one that does not sort.
+ * a row's link is in. sortable: false for one that does not sort. data:
+ * what it shows is data, drawn as figures are (hosts, paths, commands,
+ * times, ids), not words of the page.
  * @template R
  * @typedef {object} Column
  * @property {string} id
@@ -33,6 +35,7 @@ import { RowToggle, useOpenRows } from "./ui.js";
  * @property {boolean} [text]
  * @property {boolean} [link]
  * @property {boolean} [sortable]
+ * @property {boolean} [data]
  * @property {string} [className]
  */
 
@@ -175,7 +178,9 @@ export function DataTable({
       const content = column.cell(row);
       return h(
         "td",
-        { class: cx(column.numeric && "num", column.className) || undefined },
+        {
+          class: cx(column.numeric && "num", column.data && "data", column.className) || undefined,
+        },
         at === linkAt && href ? h("a", { class: "row-link__anchor", href }, content) : content,
       );
     });

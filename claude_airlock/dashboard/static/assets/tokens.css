@@ -1,7 +1,8 @@
 /* The one token layer of the dashboard. Every colour, size, radius,
    duration and font of app.css comes from here: the themes swap the
-   semantic layer alone. A terminal's materials: one monospace family,
-   square corners, hairlines, no shadow. Dark is the default, as the
+   semantic layer alone. A terminal's materials: a monospace family for
+   what is data, the system's own face for the rest, square corners,
+   hairlines, no shadow. Dark is the default, as the
    terminal it runs next to; light follows the system or the toggle,
    which wins both ways. Every text pair is measured against each surface
    it sits on to WCAG AA or better, the dim text against a selected row. */
@@ -9,7 +10,10 @@
 :root {
   color-scheme: dark;
 
-  /* One family, the system's own: nothing is loaded */
+  /* The system's own faces, nothing is loaded: the proportional one of
+     the page, its titles, names, labels and what it says, and the
+     monospace one of what is data (see app.css) */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
   --font-mono: Monaco, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
 
   /* Type: a dense body, the title one step above it */

@@ -1,6 +1,7 @@
-/* The dashboard, as a terminal monitor draws one: one monospace family,
-   square boxes of hairlines, dense rows, colour for state alone and the
-   cyan accent for what acts. Every value comes from tokens.css. */
+/* The dashboard, as a terminal monitor draws one: what is data in a
+   monospace family, the rest in the system's own face, square boxes of
+   hairlines, dense rows, colour for state alone and the cyan accent for
+   what acts. Every value comes from tokens.css. */
 
 *,
 *::before,
@@ -11,7 +12,7 @@
 html {
   background: var(--color-surface-page);
   color: var(--color-text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scrollbar-color: var(--color-border-strong) transparent;
@@ -33,6 +34,58 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+}
+
+/* What is data is drawn monospace, compared down a column or copied as
+   it is: figures, times, ids, hosts and ports, paths, programs and
+   command lines, the lines of an event, what is typed as a query, keys,
+   and the status line. Each by the class of what shows it, and a column
+   of a table by its data (see table.js). Titles, names, labels and what
+   the page says are in the page's face. */
+.data,
+td.num,
+.ago,
+.box__count,
+.brand,
+.chart__tick,
+.cmd__prompt,
+.cmd__text,
+.code-block,
+.command-line,
+.cpu,
+.ev__json,
+.ev__lines,
+.ev__link,
+.ev__time,
+.ev__what,
+.ev__who,
+.facts__value,
+.filter__input,
+.filter__prompt,
+.hbar__text,
+.head__path,
+.kbd,
+.latest,
+.legend-item,
+.length,
+.logline__text,
+.logline__time,
+.logline__what,
+.logline__who,
+.palette__input,
+.palette__prompt,
+.palette__sub,
+.ranked__name,
+.ranked__value,
+.search-trigger__prompt,
+.seg__count,
+.stat__detail,
+.st__glyph,
+.stat__value,
+.statusline,
+.tab__count,
+.tag {
+  font-family: var(--font-mono);
 }
 
 /* What is hidden stays hidden, whatever display a class gives it */
@@ -1072,7 +1125,6 @@ svg {
 /* A command line, whole: wrapped where the row is narrower, never cut */
 .command-line {
   margin: 0;
-  font-family: var(--font-mono);
   font-size: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1457,7 +1509,6 @@ button.ev__head:hover {
 .ev__lines {
   padding-right: var(--space-2);
   padding-bottom: var(--space-1);
-  font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: var(--leading-row);
   white-space: pre-wrap;
@@ -1502,7 +1553,6 @@ button.ev__head:hover {
   overflow: auto;
   background: var(--color-surface-sunken);
   border: var(--size-hairline) solid var(--color-border-subtle);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-row);
   white-space: pre;
@@ -1593,7 +1643,6 @@ button.ev__head:hover {
   flex: 1;
   min-width: 0;
   padding-block: var(--space-1);
-  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 
@@ -2125,7 +2174,6 @@ button.ev__head:hover {
 
 .chart__tick {
   fill: var(--color-text-tertiary);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
@@ -2374,7 +2422,6 @@ button.ev__head:hover {
   border: var(--size-hairline) solid var(--color-border-strong);
   border-radius: var(--radius-1);
   color: var(--color-text-secondary);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-row);
   text-align: center;

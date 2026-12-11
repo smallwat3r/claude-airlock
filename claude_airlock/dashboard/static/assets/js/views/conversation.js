@@ -350,6 +350,7 @@ function NetworkTab({ trace, live }) {
           id: "name",
           label: "destination",
           text: true,
+          data: true,
           className: "cell-title",
           sort: (one) => destinationName(one).toLowerCase(),
           cell: (one) =>
@@ -363,7 +364,7 @@ function NetworkTab({ trace, live }) {
             ),
         },
         { id: "port", label: "port", numeric: true, cell: (one) => one.port ?? fmt.NONE },
-        { id: "protocol", label: "proto", text: true, cell: (one) => one.protocol },
+        { id: "protocol", label: "proto", text: true, data: true, cell: (one) => one.protocol },
         { id: "count", label: "conns", numeric: true, cell: (one) => fmt.count(one.count) },
         {
           id: "traffic",
@@ -385,7 +386,13 @@ function NetworkTab({ trace, live }) {
           sortable: false,
           cell: (one) => h(DestinationNotes, { one }),
         },
-        { id: "last", label: "last", sort: (one) => one.last, cell: (one) => fmt.time(one.last) },
+        {
+          id: "last",
+          label: "last",
+          data: true,
+          sort: (one) => one.last,
+          cell: (one) => fmt.time(one.last),
+        },
       ],
       rowClass: (one) => (one.denied || one.refused || one.unanswered ? "row--critical" : null),
       detail: (one) => h(DestinationDetail, { one }),
@@ -636,11 +643,12 @@ function CommandDetail({ one }) {
 
 /** @type {Column<Command>[]} */
 const COMMAND_COLUMNS = [
-  { id: "when", label: "when", cell: (one) => fmt.time(one.t) },
+  { id: "when", label: "when", data: true, cell: (one) => fmt.time(one.t) },
   {
     id: "command",
     label: "command",
     text: true,
+    data: true,
     className: "cell-title",
     cell: (one) => {
       const line = one.argv.length ? commandLine(one.argv) : one.exe || "?";
@@ -658,18 +666,21 @@ const COMMAND_COLUMNS = [
     id: "cwd",
     label: "dir",
     text: true,
+    data: true,
     className: "cell-path",
     cell: (one) => h("span", { class: "cell-name", title: one.cwd }, one.cwd || fmt.NONE),
   },
   {
     id: "parent",
     label: "from",
+    data: true,
     sortable: false,
     cell: (one) => h("span", { class: "text-quiet" }, one.parent || fmt.NONE),
   },
   {
     id: "reached",
     label: "reached",
+    data: true,
     sortable: false,
     cell: (one) => h(PlacesReached, { one }),
   },

@@ -175,6 +175,7 @@ function placeColumns(slug) {
       id: "host",
       label: "host",
       text: true,
+      data: true,
       className: "cell-title",
       cell: (one) =>
         h(
@@ -185,7 +186,7 @@ function placeColumns(slug) {
         ),
     },
     { id: "port", label: "port", numeric: true, cell: (one) => one.port ?? fmt.NONE },
-    { id: "protocol", label: "proto", text: true, cell: (one) => one.protocol },
+    { id: "protocol", label: "proto", text: true, data: true, cell: (one) => one.protocol },
     {
       id: "sessions",
       label: "sessions",
