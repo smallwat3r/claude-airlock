@@ -69,11 +69,11 @@ from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
 from .catalogue import Catalogue, Project, Run, Snapshot, Status
+from .commands import CommandQuery
 from .containers import Listing, list_containers
 from .conversations import Conversations, opens
 from .live import Hub, LiveFeed, RunLive
 from .queries import (
-    CommandQuery,
     ConversationFacts,
     ConversationQuery,
     PlaceQuery,
@@ -82,7 +82,8 @@ from .queries import (
     searched,
 )
 from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, summed
-from .traces import Choice, TraceView, listed_events, whole_event
+from .traces import Choice
+from .views import TraceView
 
 API = "/api/v1"
 # The version of what the API answers: within it a value keeps its name
@@ -664,17 +665,14 @@ class Dashboard:
         the one at offset, in the order they happened or the latest
         first: past the last, none."""
         view, _ = self._trace(slug, conversation, wait)
-        places = view.chosen(choice)
-        if latest_first:
-            places.reverse()
-        offset = min(offset, len(places))
+        total, listed = view.events(choice, offset, limit, latest_first)
         return {
             "schema": SCHEMA,
             "made": view.made,
-            "total": len(places),
-            "all": len(view.shown),
-            "offset": offset,
-            "events": listed_events(view, places[offset : offset + limit]),
+            "total": total,
+            "all": view.count,
+            "offset": min(offset, total),
+            "events": listed,
         }
 
     def commands(
@@ -690,15 +688,14 @@ class Dashboard:
         in the order they ran without one, limit of them from the one at
         offset: past the last, none."""
         view, _ = self._trace(slug, conversation, wait)
-        chosen = (query or CommandQuery()).chosen(view.commands.kept)
-        offset = min(offset, len(chosen))
+        total, said = view.commands(query or CommandQuery(), offset, limit)
         return {
             "schema": SCHEMA,
             "made": view.made,
-            "total": len(chosen),
-            "all": view.commands.total,
-            "offset": offset,
-            "commands": [one.said() for one in chosen[offset : offset + limit]],
+            "total": total,
+            "all": view.commands_count,
+            "offset": min(offset, total),
+            "commands": said,
         }
 
     def event(
@@ -718,7 +715,7 @@ class Dashboard:
         view, _ = self._trace(slug, conversation, wait)
         if made is not None and made != view.made:
             raise Stale(view.made)
-        found = whole_event(view, place)
+        found = view.event(place)
         if found is None:
             raise NotFound("no such event")
         return {

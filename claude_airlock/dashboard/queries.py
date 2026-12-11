@@ -1,9 +1,11 @@
 """What the lists of the dashboard take of a query and in what order they
-give it: the runs, the conversations of a project, the places the
-sessions reached and the commands a conversation ran. Each is filtered
-and put in order where all of it is, on the server, and a page given a
-part of it at a time: what a page looks for is looked for in all of it,
-not in what it was given.
+give it: the runs, the conversations of a project and the places the
+sessions reached. Each is filtered and put in order where all of it is,
+on the server, and a page given a part of it at a time: what a page
+looks for is looked for in all of it, not in what it was given. The
+events and the commands of a conversation are its view's to give so
+(see views.py), by a Choice of traces.py and a CommandQuery of
+commands.py.
 
 A query is that of the pages (see search.js), its keys taken apart by
 the page: what a key takes is a list (status=running,ended), another
@@ -21,9 +23,7 @@ from typing import Any
 from ..report.session_list import SessionRow
 from ..settings import Host
 from .catalogue import Run
-from .commands import Command
 from .conversations import Conversations
-from .git_ops import Flag
 from .reach import Reach, Reached
 
 # The longest text looked for and the most texts looked for at once
@@ -405,62 +405,4 @@ class PlaceQuery:
     def chosen(self, places: Iterable[Reached]) -> list[Reached]:
         taken = [one for one in places if self.takes(one)]
         sort = PLACE_SORTS.get(self.sort, PLACE_SORTS["last"])
-        return ordered(taken, sort, self.descending)
-
-
-class CommandIs(enum.StrEnum):
-    """What a command can be asked to be, by is: of git or gh, flagged at
-    all or for one kind of reason (see Flag), connected somewhere, it or
-    what it started."""
-
-    GIT = "git"
-    FLAGGED = "flagged"
-    OUT = Flag.OUT
-    REWRITE = Flag.REWRITE
-    TRUST = Flag.TRUST
-    REACHED = "reached"
-
-
-def _command_is(one: Command, what: str) -> bool:
-    if what == CommandIs.GIT:
-        return one.git is not None
-    if what == CommandIs.FLAGGED:
-        return bool(one.flags)
-    if what == CommandIs.REACHED:
-        return bool(one.reached)
-    return any(flagged.flag == what for flagged in one.flags)
-
-
-# What a list of commands can be put in order by
-COMMAND_SORTS: dict[str, Callable[[Command], object]] = {
-    "when": lambda one: one.when,
-    "command": lambda one: (one.name.lower(), one.argv),
-    "cwd": lambda one: one.cwd or None,
-    "sent": lambda one: one.sent or None,
-}
-
-
-@dataclass(frozen=True)
-class CommandQuery:
-    """What a list of the commands of a conversation takes: those that
-    are each of is (see CommandIs), those not of each, and with every text
-    in their command line or their directory. In the order of sort, see
-    COMMAND_SORTS, the order they ran in by default."""
-
-    is_: frozenset[str] = frozenset()
-    not_is: frozenset[str] = frozenset()
-    texts: tuple[str, ...] = ()
-    sort: str = "when"
-    descending: bool = False
-
-    def takes(self, one: Command) -> bool:
-        return (
-            all(_command_is(one, what) for what in self.is_)
-            and not any(_command_is(one, what) for what in self.not_is)
-            and all(text in one.text for text in self.texts)
-        )
-
-    def chosen(self, commands: Iterable[Command]) -> list[Command]:
-        taken = [one for one in commands if self.takes(one)]
-        sort = COMMAND_SORTS.get(self.sort, COMMAND_SORTS["when"])
         return ordered(taken, sort, self.descending)

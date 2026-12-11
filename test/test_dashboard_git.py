@@ -4,13 +4,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import SupportsIndex
 
 from claude_airlock.dashboard import commands
-from claude_airlock.dashboard.commands import made_commands
+from claude_airlock.dashboard.commands import CommandQuery, made_commands
 from claude_airlock.dashboard.git_ops import GitOp, git_op
-from claude_airlock.dashboard.queries import CommandQuery
+from claude_airlock.dashboard.views import made_view
 from claude_airlock.events import Event, Kind, Who
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
 GIT = "/usr/bin/git"
 GH = "/usr/bin/gh"
@@ -499,14 +502,6 @@ class CommandsTest:
         (place,) = curl.reached
         assert (place.count, place.flagged, place.bytes_out) == (1, 1, 600)
 
-    def test_what_the_commands_hold_is_counted_as_it_is_held(self):
-        # An argument with a character past the BMP at four bytes a
-        # character, and as much again for what a search makes of it
-        wide = "\U0001f600" * 5000
-        made = made_commands([ran(10, 1, "echo", wide), ran(11, 1, "true")])
-        assert made.bytes >= 2 * 4 * len(wide)
-        assert made_commands([ran(11, 1, "true")]).bytes < 1024
-
     def test_what_is_asked_for_is_chosen_searched_and_put_in_order(self):
         events = [
             ran(10, 1, "git", "status", cwd="/w/api"),
@@ -514,10 +509,13 @@ class CommandsTest:
             ran(12, 1, "make", "test", cwd="/w/api", when=3.0),
             connected(12, "pypi.org", when=4.0, bytes_out=10),
         ]
-        kept = made_commands(events).kept
+        trace = SessionTrace(
+            [], events, session_figures([], "/project"), "", 0, Flagged()
+        )
+        view = made_view(Path("c.jsonl"), trace, 5.0)
 
         def chosen(query: CommandQuery) -> list[int]:
-            return [one.pid for one in query.chosen(kept)]
+            return [one["pid"] for one in view.commands(query, 0, 100)[1]]
 
         assert chosen(CommandQuery()) == [10, 11, 12]
         assert chosen(CommandQuery(frozenset({"git"}))) == [10, 11]
@@ -539,12 +537,33 @@ class CommandsTest:
         # Those without what they are put in order by last, either way
         assert chosen(CommandQuery(sort="sent", descending=True)) == [12, 10, 11]
         assert chosen(CommandQuery(sort="cwd")) == [10, 12, 11]
+        # A page at a time, none past the last
+        assert view.commands(CommandQuery(), 1, 1) == (
+            3,
+            view.commands(CommandQuery(), 0, 3)[1][1:2],
+        )
+        assert view.commands(CommandQuery(), 5, 10) == (3, [])
         assert made_commands(events).said() == {
             "all": 3,
             "kept": 3,
             "git": 2,
             "flagged": 1,
         }
+
+    def test_a_command_line_is_put_in_order_argument_by_argument(self):
+        # As their lists are, not as their arguments read joined: an
+        # argument is the session's to write, spaces and all
+        events = [
+            ran(10, 1, "echo", "a b"),
+            ran(11, 1, "echo", "a", "c", when=2.0),
+            ran(12, 1, "echo", "a", when=3.0),
+        ]
+        trace = SessionTrace(
+            [], events, session_figures([], "/project"), "", 0, Flagged()
+        )
+        view = made_view(Path("c.jsonl"), trace, 4.0)
+        _, said = view.commands(CommandQuery(sort="command"), 0, 10)
+        assert [one["pid"] for one in said] == [12, 11, 10]
 
     def test_no_more_are_kept_than_the_most_but_all_are_counted(self, monkeypatch):
         monkeypatch.setattr(commands, "MOST_COMMANDS", 2)

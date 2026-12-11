@@ -41,6 +41,7 @@ from claude_airlock.dashboard import (
     live,
     queries,
     traces,
+    views,
 )
 from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
 from claude_airlock.dashboard.containers import Listing, list_containers
@@ -545,19 +546,20 @@ class BoundedReadingTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = self.padded()
-        whole = conversations.made_trace(self.host, path, None)
+        whole = conversations.made_trace(self.host, path)
         assert whole.figures["calls"] == 2
         assert not [line for line in whole.header if "NOT ALL READ" in line]
-        monkeypatch.setattr(conversations, "TRACE_BYTES", self.SMALL)
-        cut = conversations.made_trace(self.host, path, None)
+        monkeypatch.setattr(views, "TRACE_BYTES", self.SMALL)
+        cut = conversations.made_trace(self.host, path)
         assert cut.figures["calls"] == 1
         (said,) = [line for line in cut.header if "NOT ALL READ" in line]
         assert "past its limit of 65,536 bytes: 1 in part" in said
         # Nothing of it read: the view says why, and nothing else
-        monkeypatch.setattr(conversations, "TRACE_SECONDS", 0.0)
-        unread = conversations.made_trace(self.host, path, None)
+        monkeypatch.setattr(views, "TRACE_SECONDS", 0.0)
+        unread = conversations.made_trace(self.host, path)
         assert "was not read: past its limit of 0 seconds" in unread.why
-        assert unread.shown == ()
+        assert unread.count == 0
+        assert unread.cut_by_time
 
     def test_no_figures_are_read_while_a_trace_is_made(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
@@ -621,7 +623,7 @@ class FiguresTest(LauncherTest):
         Copier(self.host, time.time() - 60).look()
         theirs.unlink()
         listed = conversations.light_figures(self.host, own)
-        traced = conversations.made_trace(self.host, own, None)
+        traced = conversations.made_trace(self.host, own)
         assert sum(listed.calls.values()) == traced.figures["calls"] == 3
         # And of a session whose own transcript is gone too
         own.unlink()
@@ -641,7 +643,7 @@ class TraceMakerTest(LauncherTest):
         makers: list[str] = []
         made_trace = conversations.made_trace
 
-        def slow(*given: object) -> traces.TraceView:
+        def slow(*given: object) -> views.TraceView:
             makers.append(threading.current_thread().name)
             let.wait(30)
             return made_trace(*given)  # type: ignore[arg-type]
@@ -653,7 +655,8 @@ class TraceMakerTest(LauncherTest):
                 made.trace(self.host, path, False, wait=0.01)
         let.set()
         view = made.trace(self.host, path, False, wait=30)
-        assert [shown.what for shown in view.shown] == ["step", "bash"]
+        _, listed = view.events(traces.Choice(), 0, 10)
+        assert [shown["what"] for shown in listed] == ["step", "bash"]
         # Once for all who asked, on the thread of the traces, which
         # ends when nothing more is asked for
         assert makers == ["dashboard-traces"]
@@ -669,10 +672,10 @@ class TraceMakerTest(LauncherTest):
         )
         made_trace = conversations.made_trace
 
-        def failing(host: Host, path: Path, made_of: object) -> traces.TraceView:
+        def failing(host: Host, path: Path) -> views.TraceView:
             if path == broken:
                 raise RuntimeError("no trace of this one")
-            return made_trace(host, path, made_of)
+            return made_trace(host, path)
 
         monkeypatch.setattr(conversations, "made_trace", failing)
         made = Conversations(self.host)
@@ -690,7 +693,7 @@ class TraceMakerTest(LauncherTest):
         let = threading.Event()
         made_trace = conversations.made_trace
 
-        def slow(*given: object) -> traces.TraceView:
+        def slow(*given: object) -> views.TraceView:
             let.wait(30)
             return made_trace(*given)  # type: ignore[arg-type]
 
@@ -706,9 +709,9 @@ class TraceMakerTest(LauncherTest):
         assert made.trace(self.host, path, True, wait=0).made > first.made
 
     def test_a_trace_is_not_made_again_sooner_than_its_making_took(self):
-        view = traces.TraceView(Path("a.jsonl"), 0.0, made_of="as it was")
-        quick = conversations._KeptTrace(view, 0, at=100.0, took=0.5)
-        slow = conversations._KeptTrace(view, 0, at=100.0, took=40.0)
+        view = views.unmade_view(Path("a.jsonl"), 0.0, "", None)
+        quick = conversations._KeptTrace(view, 0, 100.0, 0.5, "as it was")
+        slow = conversations._KeptTrace(view, 0, 100.0, 40.0, "as it was")
         # Of a session that is over: as long as its files are as they were
         assert quick.fresh("as it was", False, 9000.0)
         assert not quick.fresh("changed", False, 101.0)
@@ -1140,15 +1143,15 @@ class ApiTest(LauncherTest):
         made = commands.made_commands(
             [ran(10, "git", "status"), ran(11, "git", "push", "-f"), ran(12, "make")]
         )
-        monkeypatch.setattr(traces, "made_commands", lambda _events: made)
+        monkeypatch.setattr(views, "made_commands", lambda _events: made)
         said = self.dashboard.commands(self.slug, self.CONVERSATION)
         assert [one["argv"][0] for one in said["commands"]] == ["git", "git", "make"]
         assert (said["total"], said["all"], said["offset"]) == (3, 3, 0)
-        flagged = queries.CommandQuery(frozenset({"flagged"}))
+        flagged = commands.CommandQuery(frozenset({"flagged"}))
         said = self.dashboard.commands(self.slug, self.CONVERSATION, flagged)
         assert [one["git"]["op"] for one in said["commands"]] == ["push"]
         assert (said["total"], said["all"]) == (1, 3)
-        latest = queries.CommandQuery(descending=True)
+        latest = commands.CommandQuery(descending=True)
         said = self.dashboard.commands(self.slug, self.CONVERSATION, latest, 1, 1)
         assert [one["pid"] for one in said["commands"]] == [11]
         later = self.dashboard.commands(self.slug, self.CONVERSATION, offset=9)

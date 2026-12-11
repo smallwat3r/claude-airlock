@@ -1,0 +1,453 @@
+"""The views of the traces of conversations as the dashboard reads them
+(dashboard/views.py), as the launcher keeps them for it (dashboard/
+stored.py), and the maker that keeps them as a session runs (dashboard/
+maker.py)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+from dashboard_harness import (
+    SESSION,
+    a_call,
+    noted_start,
+    recorded_session,
+    wait_until,
+)
+from harness import LauncherTest
+
+from claude_airlock.dashboard import (
+    conversations,
+    maker,
+    maker_start,
+    stored,
+    views,
+)
+from claude_airlock.dashboard.commands import CommandQuery
+from claude_airlock.dashboard.conversations import Conversations
+from claude_airlock.dashboard.traces import Choice
+from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.events import Event, Kind, Who
+from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.summary import Flagged, session_figures
+from claude_airlock.settings import Settings
+
+CONVERSATION = str(uuid.UUID(int=7))
+# An entry no trace has an event of, for a transcript to hold as much as
+# the view of a long conversation's does to be kept
+PADDING = {"type": "padding", "text": "x" * stored.KEPT_FROM_BYTES}
+
+
+def long_session(case: LauncherTest, container: str) -> Path:
+    """A session as a launcher leaves it, see recorded_session, whose
+    conversation is long enough for its view to be kept."""
+    return recorded_session(case, container, CONVERSATION, (*SESSION, PADDING))
+
+
+def a_view(*events: Event) -> TraceView:
+    """The view of a trace whose transcripts gave those events."""
+    trace = SessionTrace(
+        [], list(events), session_figures([], "/project"), "", 0, Flagged()
+    )
+    return made_view(Path("c.jsonl"), trace, 9.0)
+
+
+def ran(pid: int, *argv: str, when: float = 3.0) -> Event:
+    """A program started, as the record of processes gives it."""
+    values = {"pid": pid, "ppid": 1, "exe": f"/usr/bin/{argv[0]}", "argv": [*argv]}
+    return Event(when, Who.SANDBOX, Kind.EXEC, [" ".join(argv)], values)
+
+
+EVENTS = (
+    Event(1.0, Who.USER, Kind.PROMPT, ["fix the build"], {}),
+    Event(2.0, Who.CLAUDE, "bash", ["make test"], {"command": "make"}, call=True),
+    ran(10, "git", "push", "-f", "origin", "main"),
+    # What a session writes is its own, a lone surrogate among it
+    Event(4.0, Who.CLAUDE, "bash", ["echo a\udc80b"], {}, call=True),
+)
+
+
+class SavedTest:
+    """A view saved to a file reads as the view it was made as."""
+
+    def test_a_view_saved_reads_back_as_it_was(self, tmp_path: Path):
+        made = a_view(*EVENTS)
+        file = tmp_path / "c.sqlite"
+        made.save(file, {"note": [1, "two"]})
+        # Under its own name alone, nothing left of its making
+        assert list(tmp_path.iterdir()) == [file]
+        read = TraceView.opened(file, Path("c.jsonl"))
+        assert read is not None
+        assert read.summary() == made.summary()
+        assert read.count == made.count == 4
+        for latest_first in (False, True):
+            assert read.events(Choice(), 1, 2, latest_first) == made.events(
+                Choice(), 1, 2, latest_first
+            )
+        for place in range(made.count):
+            assert read.event(place) == made.event(place)
+        query = CommandQuery(frozenset({"flagged"}))
+        assert read.commands(query, 0, 10) == made.commands(query, 0, 10)
+        assert read.commands_count == made.commands_count == 1
+        # What is noted is the file's, and it holds nothing in memory
+        assert (read.noted("note"), made.noted("note")) == ([1, "two"], None)
+        assert read.bytes == 0 < made.bytes
+
+    def test_a_text_is_searched_as_the_session_wrote_it(self, tmp_path: Path):
+        made = a_view(*EVENTS)
+        made.save(tmp_path / "c.sqlite", {})
+        read = TraceView.opened(tmp_path / "c.sqlite", Path("c.jsonl"))
+        assert read is not None
+        for view in (made, read):
+            assert view.chosen(Choice(texts=("a\udc80b",))) == [3]
+            assert view.chosen(Choice(texts=("\udc80",))) == [3]
+            assert view.chosen(Choice(texts=("a\udc81",))) == []
+            _, (listed,) = view.events(Choice(), 3, 1)
+            assert listed["lines"] == ["echo a\udc80b"]
+
+    def test_one_read_as_another_is_saved_in_its_place_stays_as_it_was(
+        self, tmp_path: Path
+    ):
+        file = tmp_path / "c.sqlite"
+        a_view(*EVENTS[:1]).save(file, {})
+        first = TraceView.opened(file, Path("c.jsonl"))
+        assert first is not None
+        a_view(*EVENTS).save(file, {})
+        assert first.count == 1
+        assert first.events(Choice(), 0, 10)[0] == 1
+        again = TraceView.opened(file, Path("c.jsonl"))
+        assert again is not None
+        assert again.count == 4
+
+    def test_what_is_no_view_reads_as_none(self, tmp_path: Path):
+        nothing = tmp_path / "none.sqlite"
+        assert TraceView.opened(nothing, Path("c.jsonl")) is None
+        assert not nothing.exists()
+        garbage = tmp_path / "garbage.sqlite"
+        garbage.write_bytes(b"not a database" * 100)
+        assert TraceView.opened(garbage, Path("c.jsonl")) is None
+        other = tmp_path / "other.sqlite"
+        with sqlite3.connect(other) as db:
+            db.execute("CREATE TABLE about (name TEXT, value TEXT)")
+            db.execute("INSERT INTO about VALUES ('made', '\"never\"')")
+        assert TraceView.opened(other, Path("c.jsonl")) is None
+
+    def test_an_event_past_what_is_kept_whole_has_no_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(views, "MOST_KEPT_BYTES", 1)
+        view = a_view(*EVENTS[:2])
+        first, second = view.event(0), view.event(1)
+        assert first is not None
+        assert second is not None
+        assert first["values"] is not None
+        assert (second["lines"], second["values"]) == (["make test"], None)
+        # None of a place that holds none
+        assert view.event(2) is None
+        assert view.event(-1) is None
+
+
+class StoredTest(LauncherTest):
+    """A view the launcher kept is given while it is the one to give."""
+
+    def test_a_view_is_given_while_its_files_are_as_they_were(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert stored.stored_view(self.host, path) is None
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        assert (view.count, view.title, view.bytes) == (4, "Fix the build", 0)
+        assert view.path == path
+        # Not once its transcript is written to
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        assert stored.stored_view(self.host, path) is None
+        assert stored.store_view(self.host, path, 30.0)
+        assert stored.stored_view(self.host, path) is not None
+        # Nor once the launcher's copy is
+        copy = copy_path(self.host, path)
+        copy.write_bytes(path.read_bytes() + b"\n")
+        assert stored.stored_view(self.host, path) is None
+
+    def test_one_other_code_made_is_not_given(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert stored.store_view(self.host, path, 30.0)
+        monkeypatch.setattr(stored, "made_by", lambda: "other code")
+        assert stored.stored_view(self.host, path) is None
+
+    def test_none_is_kept_of_a_conversation_whose_session_runs(self, sandbox: None):
+        noted_start(self, "claude-proj")
+        path = self.write_transcript(CONVERSATION, [a_call(1)])
+        copy = copy_path(self.host, path)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(path.read_bytes())
+        assert not stored.store_view(self.host, path, 30.0)
+        assert not stored.view_file(self.host, path).exists()
+
+    def test_none_is_kept_that_the_clock_cut_short(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert not stored.store_view(self.host, path, 0.0)
+        assert not stored.view_file(self.host, path).exists()
+
+    def test_the_dashboard_gives_the_view_kept_and_makes_none(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert stored.store_view(self.host, path, 30.0)
+
+        def unmade(*_given: object) -> TraceView:
+            raise AssertionError("made where one was kept")
+
+        monkeypatch.setattr(conversations, "made_trace", unmade)
+        made = Conversations(self.host)
+        view = made.trace(self.host, path, False)
+        assert (view.count, view.bytes) == (4, 0)
+        assert made.trace(self.host, path, False) is view
+
+
+class MadeByTest:
+    """What tells the code that makes the views from another."""
+
+    def test_what_a_module_imports_is_named_from_where_it_is(self):
+        source = (
+            b"from . import a\n"
+            b"from ..b import c\n"
+            b"from claude_airlock.d import e\n"
+            b"import claude_airlock.f.g, json\n"
+            b"from os import path\n"
+            b"def later():\n"
+            b"    from .h import i\n"
+        )
+        assert list(stored._imported(source, ("x", "y"), False)) == [
+            ("x",),
+            ("x", "a"),
+            ("b",),
+            ("b", "c"),
+            ("d",),
+            ("d", "e"),
+            ("f", "g"),
+            ("x", "h"),
+            ("x", "h", "i"),
+        ]
+        # Those of a package from the package itself
+        assert list(stored._imported(b"from . import a", ("x",), True)) == [
+            ("x",),
+            ("x", "a"),
+        ]
+
+    def test_it_changes_with_a_module_the_views_are_made_with_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        package = tmp_path / "claude_airlock"
+        (package / "dashboard").mkdir(parents=True)
+        for name, source in {
+            "__init__.py": "",
+            "dashboard/__init__.py": "",
+            "dashboard/views.py": "from ..events import Event\n",
+            "dashboard/stored.py": "from .views import made\n",
+            "events.py": "Event = 1\n",
+            "cli.py": "from .dashboard import stored\n",
+        }.items():
+            (package / name).write_text(source)
+        monkeypatch.setattr(stored, "PACKAGE", package)
+        first = stored.made_by.__wrapped__()
+        (package / "cli.py").write_text("from .dashboard import views\n")
+        assert stored.made_by.__wrapped__() == first
+        (package / "events.py").write_text("Event = 2\n")
+        assert stored.made_by.__wrapped__() != first
+
+    def test_it_is_of_the_modules_of_the_views_and_what_they_import(self):
+        names = {
+            file.relative_to(stored.PACKAGE).as_posix() for file in stored._made_from()
+        }
+        assert {
+            "__init__.py",
+            "dashboard/__init__.py",
+            "dashboard/views.py",
+            "dashboard/stored.py",
+            "dashboard/traces.py",
+            "dashboard/commands.py",
+            "events.py",
+            "report/session_trace.py",
+        } <= names
+        assert "dashboard/maker.py" not in names
+
+
+class MakerTest(LauncherTest):
+    """The launcher's maker of the views of a project's conversations."""
+
+    def test_the_view_of_a_short_conversation_is_not_kept(self, sandbox: None):
+        # Made at once as it is asked for
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert maker.make_views(self.host) == 0
+        assert not stored.view_file(self.host, path).exists()
+
+    def test_what_a_conversation_holds_is_of_all_its_transcripts(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        own = path.stat().st_size
+        assert stored.transcripts_bytes(self.host, path) == own
+        theirs = path.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_bytes(b"{}\n" * 10)
+        assert stored.transcripts_bytes(self.host, path) == own + 30
+        # Those gone, by the launcher's copies of them
+        for transcript in (path, theirs):
+            copy = copy_path(self.host, transcript)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(transcript.read_bytes())
+            transcript.unlink()
+        assert stored.transcripts_bytes(self.host, path) == own + 30
+        assert not stored.worth_keeping(self.host, path)
+        copy_path(self.host, path).write_bytes(b"x" * stored.KEPT_FROM_BYTES)
+        assert stored.worth_keeping(self.host, path)
+
+    def test_a_pass_makes_the_views_not_kept(self, sandbox: None):
+        path = long_session(self, "claude-proj")
+        assert maker.make_views(self.host) == 1
+        assert stored.stored_view(self.host, path) is not None
+        assert maker.make_views(self.host) == 0
+        # Stopped, it makes none more
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        stop = threading.Event()
+        stop.set()
+        assert maker.make_views(self.host, stop) == 0
+        assert maker.make_views(self.host) == 1
+
+    def test_the_views_of_conversations_no_longer_listed_are_let_go_of(
+        self, sandbox: None
+    ):
+        path = long_session(self, "claude-proj")
+        assert maker.make_views(self.host) == 1
+        place = stored.view_file(self.host, path).parent
+        gone = place / f"{uuid.UUID(int=8)}{stored.VIEW_SUFFIX}"
+        gone.write_bytes(b"")
+        cut_short = place / f"{views.SAVING_PREFIX}x{views.SAVING_SUFFIX}"
+        cut_short.write_bytes(b"")
+        # Not what is no view, nor that of another project
+        other = Path(self.host.state.views_dir, "-elsewhere", gone.name)
+        other.parent.mkdir()
+        for left in (place / "notes.txt", other):
+            left.write_bytes(b"")
+        assert maker.make_views(self.host) == 0
+        assert set(place.iterdir()) == {
+            place / "notes.txt",
+            stored.view_file(self.host, path),
+        }
+        assert other.exists()
+        # Nor once the transcript is gone, while the launcher has its copy:
+        # made again of that
+        path.unlink()
+        assert maker.make_views(self.host) == 1
+        assert stored.stored_view(self.host, path) is not None
+
+    def test_one_that_cannot_be_made_is_said_and_passed_over(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        path = long_session(self, "claude-proj")
+
+        def broken(*_given: object) -> bool:
+            raise RuntimeError("no view of this one")
+
+        monkeypatch.setattr(maker, "store_view", broken)
+        assert maker.make_views(self.host) == 0
+        said = capsys.readouterr().err
+        assert f"the view of {path} was not made" in said
+        assert "RuntimeError: no view of this one" in said
+
+    def test_it_ends_once_told_the_session_is_over_with_the_views_made(
+        self, sandbox: None
+    ):
+        path = long_session(self, "claude-proj")
+        with maker_start.views_made(Settings(), self.host) as made:
+            made.ready()
+            # It makes them while the session runs
+            wait_until(lambda: stored.stored_view(self.host, path) is not None, 60)
+            process = made._process
+            assert process is not None
+        assert process.wait(60) == 0
+        log = Path(maker_start.project_file(self.host, maker_start.LOG_SUFFIX))
+        said = log.read_text()
+        assert f"{maker_start.STARTED}, 1 views kept" in said
+        assert f"{maker_start.OVER}, 0 views kept" in said
+        assert Path(self.host.state.views_dir).stat().st_mode & 0o077 == 0
+
+    def test_a_session_that_starts_the_dashboard_has_the_views_made(
+        self, sandbox: None
+    ):
+        # Which the launch waits for, see LauncherTest.launch
+        path = long_session(self, "claude-before")
+        result = self.launch("-p", "hi", CLAUDE_AIRLOCK_DASHBOARD="1")
+        assert result.status == 0, result.stderr
+        assert self.views_made() == 1
+        assert stored.stored_view(self.host, path) is not None
+        # And none with it off
+        assert self.launch("-p", "hi").status == 0
+        assert self.views_made() == 1
+
+    def test_one_told_no_host_ends_at_once(self, sandbox: None):
+        told = subprocess.run(
+            maker_start._command(),
+            input=b"no host\n",
+            capture_output=True,
+            check=False,
+        )
+        assert (told.returncode, told.stdout) == (2, b"")
+        assert b"the maker of the views was told no host" in told.stderr
+
+    def test_one_that_never_says_it_is_ready_is_ended_and_said(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # As one that says something else, or ends first
+        for says in ("import sys; sys.stdin.read()", "print('ready?')", "pass"):
+            monkeypatch.setattr(
+                maker_start, "_command", lambda says=says: [sys.executable, "-c", says]
+            )
+            monkeypatch.setattr(maker_start, "READY_SECONDS", 0.5)
+            with maker_start.views_made(Settings(), self.host) as made:
+                process = made._process
+                assert process is not None
+                made.ready()
+                assert made._process is None
+            assert process.returncode is not None
+            said = capsys.readouterr().err
+            assert "the views of the conversations are not made" in said
+            assert "their maker did not start within 0.5 seconds" in said
+
+    def test_a_session_without_the_dashboard_starts_none(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        def started(*_given: object) -> None:
+            raise AssertionError("started")
+
+        monkeypatch.setattr(maker_start.Maker, "started", started)
+        with maker_start.views_made(Settings(dashboard=False), self.host) as made:
+            made.ready()
+
+    def test_one_that_cannot_be_started_is_said(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        nothing = [str(self.home / "nothing")]
+        monkeypatch.setattr(maker_start, "_command", lambda: nothing)
+        with maker_start.views_made(Settings(), self.host) as made:
+            made.ready()
+        assert "the views of the conversations are not made" in capsys.readouterr().err

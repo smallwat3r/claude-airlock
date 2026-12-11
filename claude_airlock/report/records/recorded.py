@@ -14,7 +14,7 @@ import itertools
 import json
 import subprocess
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
@@ -49,12 +49,15 @@ class Traced:
 @dataclass(frozen=True)
 class Recorded:
     """What the launcher kept of some sessions that ran in a span of
-    time. Each part is read when it is first asked for, and once."""
+    time, and whether each of them was over as that was looked for:
+    what the launcher records of a session that runs is copied out as it
+    ends. Each part is read when it is first asked for, and once."""
 
     host: Host
     sessions: list[TracedSession]
     start: float
     end: float
+    settled: bool = field(default=True, kw_only=True)
 
     @classmethod
     def between(cls, host: Host, start: float, end: float) -> Recorded:
@@ -72,7 +75,8 @@ class Recorded:
             host, [(stay.container, stay.start) for stay in stays if stay.over is None]
         )
         kept = _held_to_stays(recorded_sessions(host, start, end), stays, start)
-        return cls(host, [*kept, *running], start, end)
+        settled = not running and all(stay.over is not None for stay in stays)
+        return cls(host, [*kept, *running], start, end, settled=settled)
 
     @cached_property
     def stay(self) -> tuple[float, float]:

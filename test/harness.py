@@ -26,6 +26,7 @@ from typing import NoReturn
 import pytest
 
 from claude_airlock import settings
+from claude_airlock.dashboard import maker_start
 from claude_airlock.docker import SIDECAR_SEPARATOR
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording.net import capture, egress_log
@@ -426,6 +427,7 @@ class LauncherTest:
         }
         if session:
             environment["FAKE_SESSION"] = session
+        made = self.views_made()
         process = subprocess.run(
             [*LAUNCH, *args],
             cwd=cwd or self.project,
@@ -435,7 +437,20 @@ class LauncherTest:
             text=True,
             check=False,
         )
+        if environment["CLAUDE_AIRLOCK_DASHBOARD"] == "1" and process.returncode == 0:
+            # The maker of the views the session started outlives it, see
+            # dashboard/maker.py: what it writes in this home is waited for
+            deadline = time.monotonic() + 60
+            while self.views_made() == made:
+                assert time.monotonic() < deadline, "the views were never made"
+                time.sleep(0.01)
         return Result(process, self.calls())
+
+    def views_made(self) -> int:
+        """How many makers of the views of the conversations were over in
+        this home so far, by what their logs say."""
+        logs = Path(self.host.state.views_dir).glob(f"*{maker_start.LOG_SUFFIX}")
+        return sum(log.read_text().count(maker_start.OVER) for log in logs)
 
     def write_transcript(self, session: str, entries: list[dict]) -> Path:
         """Leave a transcript the way Claude Code does, a line per entry."""

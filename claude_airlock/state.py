@@ -690,6 +690,13 @@ class State:
         return os.path.join(self.top, "processes")
 
     @property
+    @seen(Seen.READ)
+    def views_dir(self) -> str:
+        # The view of each conversation the launcher made for the
+        # dashboard, and what made them, see dashboard/stored.py
+        return os.path.join(self.top, "views")
+
+    @property
     @seen(Seen.COVERED)
     def gvisor_dir(self) -> str:
         # What gVisor is told to send what runs in a session to, and where

@@ -91,8 +91,10 @@ class SessionTrace:
     """The trace of a session: its header and its events, with the
     figures of the entries its transcripts are known to hold, those of
     its subagents too (see Figures), its title as its header names it,
-    and how many of what it read show signs of being planted and of its
-    calls were flagged."""
+    how many of what it read show signs of being planted and of its
+    calls were flagged, and whether every session that ran in its time
+    was over as its records were read (see Recorded): a trace made again
+    once one that ran is over has what the launcher copied out of it."""
 
     header: list[str]
     events: list[Event]
@@ -100,6 +102,7 @@ class SessionTrace:
     title: str
     planted: int
     flagged: Flagged
+    settled: bool = True
 
 
 def trace_budget() -> Budget:
@@ -490,4 +493,5 @@ def traced_session(
     ]
     placing.happened([*net_events, *noted])
     events = placing.ordered(Timeline(), chosen)
-    return SessionTrace(header, events, figures, named, planted, flagged)
+    settled = recorded is None or recorded.settled
+    return SessionTrace(header, events, figures, named, planted, flagged, settled)

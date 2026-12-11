@@ -3,7 +3,8 @@ reads it into: lists of names (see lowered) and words (see searched), the
 name of what the list is put in order by, which way, from where and how
 many. A parameter none of them names is refused, as one past its bounds
 or a sort the list has not (400, see problems.py), and each model is made
-into the query of queries.py or the choice of traces.py it stands for.
+into the query of queries.py or commands.py, or the choice of traces.py,
+it stands for.
 
 A name a list does not know (status:nothing, is:nothing) takes nothing
 rather than being refused: a page asks as its filter is typed."""
@@ -16,14 +17,13 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from ..api import MOST_PAGE, MOST_PAGE_EVENTS, PAGE, PAGE_EVENTS, SEGMENT, choice_of
+from ..commands import CommandQuery, CommandSort
 from ..queries import (
-    COMMAND_SORTS,
     CONVERSATION_ORDERS,
     LISTED,
     MOST_TEXTS,
     PLACE_SORTS,
     RUN_SORTS,
-    CommandQuery,
     ConversationQuery,
     PlaceQuery,
     RunQuery,
@@ -153,7 +153,7 @@ class CommandsAsked(PageAsked):
     is_: Annotated[Names, Field(alias="is")] = []
     not_is: Names = []
     q: Words = []
-    sort: Annotated[str, _sorted_by(COMMAND_SORTS)] = "when"
+    sort: Annotated[str, _sorted_by(frozenset(CommandSort))] = CommandSort.WHEN
     order: Order = "asc"
 
     def query(self) -> CommandQuery:

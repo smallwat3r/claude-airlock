@@ -12,18 +12,20 @@ while the files it was made of are as they were (see stamp):
     Figures of summary.py). Of the whole transcript and its subagents',
     so made one at a time on a thread of their own (see FiguresMaker),
     and a page is given them once they are there.
-  - its trace, whole (see traces.py). Made when a page asks for it, one
-    at a time on a thread of its own (see TraceMaker): a trace can take
-    seconds and several times the memory of the transcript, and a page
-    asks for few of them. A request waits a moment for one, then is told
-    it is being read.
+  - the view of its trace, whole (see views.py). The one the launcher
+    kept while it is the one to give (see stored.py), else made when a
+    page asks for it, one at a time on a thread of its own (see
+    TraceMaker): a trace can take seconds and several times the memory
+    of the transcript, and a page asks for few of them. A request waits
+    a moment for one, then is told it is being read.
 
 A session writes its transcripts, as long and as many as it likes, and
 the dashboard runs in a container: the figures and the trace are each
-read within a budget of the dashboard's own (see TRACE_BYTES), never both
-at once, the traces kept are bounded by what they hold (see TraceView.bytes),
-and of a project the latest MOST_LISTED are listed, with how many are
-not (see Listed). Any of them is still found by its id.
+read within a budget of the dashboard's own (see TRACE_BYTES of
+views.py), never both at once, the views kept are bounded by what they
+hold in memory (see TraceView.bytes) and by their count, and of a
+project the latest MOST_LISTED are listed, with how many are not (see
+Listed). Any of them is still found by its id.
 
 Which conversations are a run's: those its launcher noted when it was
 over (see note_end of started.py), the run's own first, and of one that
@@ -35,7 +37,6 @@ from __future__ import annotations
 import functools
 import heapq
 import os
-import pickle
 import re
 import threading
 import time
@@ -46,7 +47,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..budget import Budget
-from ..errors import Fatal
 from ..projects import listed_transcripts, project_root, subagent_files
 from ..recording.transcripts.copies import (
     CopyTimes,
@@ -56,13 +56,13 @@ from ..recording.transcripts.copies import (
     removed_transcripts,
 )
 from ..report.session_list import SessionRow, session_rows
-from ..report.session_trace import TRACE_STEPS, traced_session
 from ..report.transcripts.entries import Reading
 from ..report.transcripts.summary import Figures, session_figures
 from ..settings import Host
 from .catalogue import Run
 from .kept import Grouped, Kept, Maker
-from .traces import TraceView, made_view
+from .stored import stored_view
+from .views import TraceView, made_trace
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
@@ -87,28 +87,17 @@ LIVE_TRACE_SECONDS = 15.0
 LIVE_TRACE_CHANGED_SECONDS = 3.0
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
-# What the transcripts of one conversation may take as they are read,
-# for its trace and for its figures, where --trace has TRACE_BYTES of
-# session_trace.py: the dashboard runs in a container of 2048 MB (see
-# DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
-# Reading counts what is read and held. Measured, of resident memory: a
-# transcript of nothing but lines of a few bytes, which a session can
-# write, takes 1.3 times its count as its trace is made, one of Claude
-# Code's about half of it. A long session of days, 26 MB of transcript
-# and 43 MB of its subagents', counts 265 MB for its trace and for its
-# figures alike, and was cut short at a third of this. One reading runs
-# at a time (see Conversations), so the most held at once is a trace in
-# the making, about 1 GB, next to the traces kept. Past it the header of
-# a trace says what was not read, as --trace does, and the figures say
-# they were cut. The seconds are for what no count foresees, several
-# times what a reading at its count takes.
-TRACE_BYTES = 768 << 20
-TRACE_SECONDS = 60.0
+# What the transcripts of one conversation may take as they are read for
+# its figures, as for its trace (see TRACE_BYTES of views.py): a long
+# session counts as much for one as for the other, and one reading runs
+# at a time. Past it the figures say they were cut.
 FIGURES_BYTES = 768 << 20
 FIGURES_SECONDS = 30.0
-# The most bytes of traces kept, as TraceView.bytes counts them, the least
-# lately asked for let go first
+# The most bytes of the views kept in memory, as TraceView.bytes counts
+# them, and the most views kept, those the launcher kept among them,
+# each of which holds a file open: the least lately asked for let go first
 MOST_TRACES_BYTES = 256 << 20
+MOST_TRACES_KEPT = 64
 
 type Stamp = tuple[int, int, int] | None
 
@@ -151,13 +140,8 @@ def conversation_files(host: Host) -> tuple[list[Path], int]:
     return latest, len(files) - len(latest)
 
 
-def trace_budget() -> Budget:
-    """What the trace of one conversation may take here, see TRACE_BYTES."""
-    return Budget(TRACE_SECONDS, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
-
-
 def figures_budget() -> Budget:
-    """What the figures of one conversation may take, see TRACE_BYTES."""
+    """What the figures of one conversation may take, see FIGURES_BYTES."""
     return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
 
 
@@ -240,28 +224,6 @@ class FiguresMaker(Maker[dict]):
         return self.get(str(path), made_of, make, kept_for, host.project_dir)
 
 
-def _traced_view(host: Host, path: Path, made_of: object) -> TraceView:
-    """The view of the trace of a conversation, read within trace_budget:
-    of one that could not be traced, the view that says why."""
-    now = time.time()
-    try:
-        traced = traced_session(path, host, True, trace_budget())
-    except Fatal as problem:
-        return TraceView(path, now, why=str(problem), made_of=made_of)
-    return made_view(path, traced, now, made_of)
-
-
-def made_trace(host: Host, path: Path, made_of: object) -> TraceView:
-    """The view of the trace of a conversation, see _traced_view, made
-    anew of its own pickle once all its making read is let go. A view is
-    made among the entries and the events of its transcripts, and what
-    it keeps stays spread over the memory those took, which is then not
-    given back. Measured, of 76,000 calls: a view of 60 MB held 270 MB
-    resident, and 60 MB made anew, in half a second."""
-    packed = pickle.dumps(_traced_view(host, path, made_of), pickle.HIGHEST_PROTOCOL)
-    return pickle.loads(packed)  # noqa: S301, of the line above
-
-
 class BeingRead(Exception):
     """The trace asked for is in the making, and was not made within what
     the request waits for one: asked for again in a moment, it is there,
@@ -270,13 +232,16 @@ class BeingRead(Exception):
 
 @dataclass(frozen=True)
 class _KeptTrace:
-    """A view kept: how much it holds, counted once, when its making
-    ended, by the clock that never goes back, and how long that took."""
+    """A view kept: how much it holds in memory, when its making ended or
+    it was found kept by the launcher, by the clock that never goes back,
+    how long its making took, and the stamps of the files it is of as
+    they were then (see stamps)."""
 
     view: TraceView
     bytes: int
     at: float
     took: float
+    made_of: object
 
     def fresh(self, made_of: object, live: bool, now: float) -> bool:
         """Whether the view is still the one to give: while the files it
@@ -289,7 +254,7 @@ class _KeptTrace:
         age = now - self.at
         if age < self.took:
             return True
-        same = self.view.made_of == made_of
+        same = self.made_of == made_of
         if not live:
             return same
         return age < LIVE_TRACE_CHANGED_SECONDS or (same and age < LIVE_TRACE_SECONDS)
@@ -306,13 +271,15 @@ class _Asked:
 
 
 class TraceMaker:
-    """Makes the traces of conversations one at a time, on a thread of
-    its own that runs while some are asked for, and keeps the latest
-    within MOST_TRACES_BYTES. Who asks waits for one as long as it says,
-    then is told it is being read (see BeingRead): a trace at its budget
-    takes a minute, and a request that waited it out held a thread of
-    the server, as many as pages asked. reading is held while one is
-    made, see FiguresMaker."""
+    """Gives the view of the trace of a conversation: the one the
+    launcher kept while it is the one to give (see stored_view), else one
+    made here, one at a time on a thread of its own that runs while some
+    are asked for. Keeps the latest within MOST_TRACES_BYTES and
+    MOST_TRACES_KEPT. Who asks waits for one to be made as long as it
+    says, then is told it is being read (see BeingRead): a trace at its
+    budget takes a minute, and a request that waited it out held a
+    thread of the server, as many as pages asked. reading is held while
+    one is made, see FiguresMaker."""
 
     def __init__(self, reading: threading.Lock):
         self._reading = reading
@@ -325,14 +292,15 @@ class TraceMaker:
     def trace(
         self, host: Host, path: Path, live: bool, wait: float | None = None
     ) -> TraceView:
-        """The trace of a conversation, see TraceView: the one kept while
-        it is fresh (see _KeptTrace.fresh), else made anew, and waited
-        for up to wait seconds, as long as it takes without. BeingRead
-        for one not made by then, which is made all the same. Of a
-        running run's (live), the one kept is given as it is while the
-        next is made: its transcript grows with each step, and a long
-        one would have each look wait for the whole of it again. Its
-        view says when it was made, and the next look has the next."""
+        """The view of the trace of a conversation: the one kept while it
+        is fresh (see _KeptTrace.fresh), else the launcher's of one that
+        is not running (live), else made anew, and waited for up to wait
+        seconds, as long as it takes without. BeingRead for one not made
+        by then, which is made all the same. Of a running run's, the one
+        kept is given as it is while the next is made: its transcript
+        grows with each step, and a long one would have each look wait
+        for the whole of it again. Its view says when it was made, and
+        the next look has the next."""
         found = self._fresh_or_asked(host, path, live)
         if isinstance(found, TraceView):
             return found
@@ -346,9 +314,10 @@ class TraceMaker:
     def _fresh_or_asked(
         self, host: Host, path: Path, live: bool
     ) -> TraceView | Future[TraceView]:
-        """The view kept of a conversation while it is fresh, else its
-        making, asked for unless it is already: of a running run's, the
-        view kept all the same, its making behind it."""
+        """The view kept of a conversation while it is fresh, else the
+        launcher's, else its making, asked for unless it is already: of a
+        running run's, the view kept all the same, its making behind
+        it."""
         key = str(path)
         made_of = stamps(host, path)
         with self._lock:
@@ -357,6 +326,14 @@ class TraceMaker:
                 self._kept.move_to_end(key)
                 if kept.fresh(made_of, live, time.monotonic()):
                     return kept.view
+        # Read with no lock held: a file to open, which a disk can be slow
+        # to give
+        stored = None if live else stored_view(host, path)
+        with self._lock:
+            if stored is not None:
+                found = _KeptTrace(stored, 0, time.monotonic(), 0.0, made_of)
+                self._keep(key, found)
+                return stored
             asked = self._asked.get(key)
             if asked is None:
                 asked = self._asked[key] = _Asked(host, path, Future())
@@ -389,14 +366,14 @@ class TraceMaker:
             with self._reading:
                 began = time.monotonic()
                 made_of = stamps(asked.host, asked.path)
-                view = made_trace(asked.host, asked.path, made_of)
+                view = made_trace(asked.host, asked.path)
                 now = time.monotonic()
         except Exception as problem:  # noqa: BLE001, said to who waits, the next is made
             with self._lock:
                 del self._asked[key]
             asked.making.set_exception(problem)
             return
-        kept = _KeptTrace(view, view.bytes, now, now - began)
+        kept = _KeptTrace(view, view.bytes, now, now - began, made_of)
         with self._lock:
             del self._asked[key]
             self._keep(key, kept)
@@ -404,12 +381,13 @@ class TraceMaker:
 
     def _keep(self, key: str, kept: _KeptTrace) -> None:
         """Keep a view, and let go of those least lately asked for past
-        MOST_TRACES_BYTES, but the one just made."""
+        MOST_TRACES_BYTES and MOST_TRACES_KEPT, but the one just kept. One
+        let go of is closed once nothing asks it any more."""
         self._kept[key] = kept
         self._kept.move_to_end(key)
-        while (
-            len(self._kept) > 1
-            and sum(one.bytes for one in self._kept.values()) > MOST_TRACES_BYTES
+        while len(self._kept) > 1 and (
+            len(self._kept) > MOST_TRACES_KEPT
+            or sum(one.bytes for one in self._kept.values()) > MOST_TRACES_BYTES
         ):
             self._kept.popitem(last=False)
 

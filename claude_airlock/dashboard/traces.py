@@ -1,48 +1,34 @@
-"""The trace of a conversation as the dashboard holds it: what --trace
-says of it, made once (see traced_session of session_trace.py) and kept
-in the forms a page asks for.
+"""What the dashboard makes of the events of a trace (see traced_session
+of session_trace.py), for its view of it (see views.py):
 
-  - Each event as --trace --json writes it, whole (see event_json), for
-    the page that shows one event, and its lines as --trace shows them,
-    for the list: the first of them (see LINES_KEPT), with how many more
-    it has. What tells events apart for a filter (who, what, whether it
-    is a call, whether it tells of something wrong) is kept on its own,
-    and the lines in small letters for what a page looks for in them,
-    those past the ones kept too (see MOST_SEARCHED).
+  - Of each event, what a list shows of it and what a choice tells it by
+    (see Shown): its lines as --trace shows them, the first of them (see
+    LINES_KEPT), with how many more it has, and in small letters for what
+    a page looks for in them, those past the ones kept too (see
+    MOST_SEARCHED). Who, what, whether it is a call and whether it tells
+    of something wrong are kept on their own.
   - What its events come to: where it connected and how much it carried,
     what it looked up, what it ran, the files of secrets its processes
-    opened, how it used its memory and CPU, its uses of the doors.
-  - The commands it ran, with where each connected (see commands.py).
-  - The header and the figures of the trace, as its header says them.
-
-A session can write any amount of anything, so what is kept of a trace
-is bounded (see MOST_KEPT_BYTES): past it, events are kept without what
-their one page would show, and the page says --trace has it."""
+    opened, how it used its memory and CPU, its uses of the doors (see
+    Tally).
+  - The figures of its transcripts and what of them was flagged, as its
+    header says them."""
 
 from __future__ import annotations
 
-import json
 import os
-import sys
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 from ..events import Event, Kind, Who, Wrong, flat
-from ..report.layout import event_json
-from ..report.records.net_events import proxied_containers, stands_out
+from ..report.records.net_events import stands_out
 from ..report.records.reached import Place
-from ..report.session_trace import SessionTrace
 from ..report.transcripts.summary import Figures, Flagged
-from .commands import Commands, made_commands
 from .destinations import Destination, add_told
 
-# The most bytes of the events of one trace kept whole, as JSON: past it,
-# those after are kept without their one page, see TraceView.full
-MOST_KEPT_BYTES = 96 << 20
 # Of each event, the lines kept and how long each is kept, as --trace
 # cuts one without --verbose
 LINES_KEPT = 200
@@ -55,9 +41,6 @@ MOST_SEARCHED = LINES_KEPT * LINE_KEPT
 # rest is on the event's own page
 LINES_LISTED = 14
 LINE_LISTED = 1200
-# What an event of a view takes besides its strings: what holds them,
-# its tuples and its numbers
-EVENT_BYTES = 512
 # How many of each list of what a trace comes to are given, the largest
 # first (with how many there are in all, see _counted), and the most
 # points of a series of health
@@ -142,10 +125,11 @@ def shown_of(event: Event) -> Shown:
 class Choice:
     """The events a page asks for: of whom, of what, the calls alone or
     the rest alone, those that tell of something wrong alone or the rest
-    alone, and those whose lines hold every one of some texts. Each empty
-    or none for any. And those of none of some who, nor of some what: a
-    page that wants all kinds but one names that one, not every other,
-    of which a session makes as many as it names tools."""
+    alone, and those whose lines hold every one of some texts (see Shown).
+    Each empty or none for any. And those of none of some who, nor of
+    some what: a page that wants all kinds but one names that one, not
+    every other, of which a session makes as many as it names tools. A
+    view takes them so, see _chosen of views.py."""
 
     who: frozenset[str] = frozenset()
     what: frozenset[str] = frozenset()
@@ -154,17 +138,6 @@ class Choice:
     texts: tuple[str, ...] = ()
     not_who: frozenset[str] = frozenset()
     not_what: frozenset[str] = frozenset()
-
-    def takes(self, shown: Shown) -> bool:
-        return (
-            (not self.who or shown.who in self.who)
-            and (not self.what or shown.what in self.what)
-            and shown.who not in self.not_who
-            and shown.what not in self.not_what
-            and (self.call is None or shown.call is self.call)
-            and (self.wrong is None or (shown.wrong > int(Wrong.NO)) is self.wrong)
-            and all(text in shown.text for text in self.texts)
-        )
 
 
 def _number(value: object) -> float | None:
@@ -416,112 +389,3 @@ def flagged_said(planted: int, flagged: Flagged) -> dict:
 
 def _epoch(when: datetime | None) -> float | None:
     return when.timestamp() if when else None
-
-
-@dataclass(frozen=True)
-class TraceView:
-    """A trace as the dashboard keeps it, see the module: the
-    conversation it is of, when it was made, its header and title, the
-    figures of its transcripts and how many of what it read or called were
-    flagged, each event as a list shows it and whole (none for one past
-    MOST_KEPT_BYTES), what its events come to, and the commands it ran.
-    Of a trace that could not be made, why, with nothing else."""
-
-    path: Path
-    made: float
-    header: tuple[str, ...] = ()
-    title: str = ""
-    figures: dict = field(default_factory=dict)
-    flagged: dict = field(default_factory=dict)
-    shown: tuple[Shown, ...] = ()
-    full: tuple[str | None, ...] = ()
-    tally: dict = field(default_factory=dict)
-    commands: Commands = field(default_factory=Commands)
-    why: str = ""
-    # The stamps of the files it was made of, see stamps of
-    # conversations.py, for whoever keeps it to tell when it is stale
-    made_of: object = None
-
-    @property
-    def bytes(self) -> int:
-        """About how much it holds, for those kept to be bounded by: each
-        of its strings as it is held, a text with one character past
-        Latin-1 at two or four bytes a character, which is a session's to
-        write, EVENT_BYTES an event, and its commands."""
-        whole = sum(sys.getsizeof(one) for one in self.full if one is not None)
-        listed = sum(
-            sys.getsizeof(shown.text) + sum(map(sys.getsizeof, shown.lines))
-            for shown in self.shown
-        )
-        return whole + listed + EVENT_BYTES * len(self.shown) + self.commands.bytes
-
-    def chosen(self, choice: Choice) -> list[int]:
-        """The places of the events a choice takes, in the order they
-        happened."""
-        return [at for at, shown in enumerate(self.shown) if choice.takes(shown)]
-
-    def summary(self) -> dict:
-        return {
-            "id": self.path.stem,
-            "made": self.made,
-            "title": self.title,
-            "header": list(self.header),
-            "figures": self.figures,
-            "flagged": self.flagged,
-            "events": len(self.shown),
-            "tally": self.tally,
-            "commands": self.commands.said(),
-            "why": self.why,
-        }
-
-
-def made_view(
-    path: Path, traced: SessionTrace, made: float, made_of: object = None
-) -> TraceView:
-    """The view of a trace, its events gone through once, see Tally."""
-    session = path.stem
-    tally = Tally(proxied_containers(traced.events))
-    shown: list[Shown] = []
-    full: list[str | None] = []
-    kept = 0
-    for event in traced.events:
-        tally.add(event)
-        shown.append(shown_of(event))
-        whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
-        kept += len(whole or "")
-        full.append(whole)
-    return TraceView(
-        path,
-        made,
-        tuple(traced.header),
-        traced.title,
-        figures_said(traced.figures),
-        flagged_said(traced.planted, traced.flagged),
-        tuple(shown),
-        tuple(full),
-        tally.said(),
-        made_commands(traced.events),
-        made_of=made_of,
-    )
-
-
-def whole_event(view: TraceView, index: int) -> dict | None:
-    """One event of a trace with all that is kept of it: its lines, with
-    how many more it has, and its values as --trace --json writes them,
-    none where they were past what is kept. None for a place that holds
-    none."""
-    if not 0 <= index < len(view.shown):
-        return None
-    shown = view.shown[index]
-    whole = view.full[index]
-    return {
-        **shown.listed(index),
-        "lines": list(shown.lines),
-        "more_lines": shown.more,
-        "alerts": list(shown.alerts),
-        "values": json.loads(whole) if whole is not None else None,
-    }
-
-
-def listed_events(view: TraceView, places: Iterable[int]) -> list[dict]:
-    return [view.shown[at].listed(at) for at in places]

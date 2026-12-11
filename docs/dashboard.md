@@ -182,6 +182,18 @@ filtered session its requests through the egress proxy. Its other
 connections show once the session is over, see
 [what it reaches](#the-key-and-what-it-reaches).
 
+A long conversation of a session that is over opens at once: each
+session that starts the dashboard makes the view of every conversation
+of its project whose transcripts hold 5 MB or more and that has none, in
+the background and at the lowest priority, the latest first, then once
+it is over those it wrote. The dashboard reads a shorter one as it is
+opened, which takes a fraction of a second, as it reads one that no
+session made a view of yet and one a running session writes to. A view
+is made again once its transcript or the launcher's copy of it changes,
+and once the code that makes it does. What went wrong as views were
+made is in `~/.local/state/claude-airlock/views`, in the log of the
+project.
+
 ### The network
 
 `network` lists every place the sessions of the machine reached, as
@@ -281,8 +293,9 @@ values:
 - **How it runs.** As you, with no capability, on a filesystem it cannot
   write, within bounds of memory and processes, and it leaves no core
   file. It reads a conversation within 768 MB of what it holds and a
-  minute, its figures within the same: past that the header of its trace
-  says NOT ALL READ, and its figures say they were cut. It asks Docker
+  minute, its figures within the same, and the launcher makes the view
+  of one within 768 MB and five minutes: past that the header of its
+  trace says NOT ALL READ, and its figures say they were cut. It asks Docker
   which sessions run through a proxy of its own, which lets it list the
   containers and nothing else.
 - **The network of a session that runs** shows once the session is

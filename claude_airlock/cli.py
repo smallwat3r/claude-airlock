@@ -19,6 +19,7 @@ from typing import NamedTuple
 from . import __version__
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
+from .dashboard.maker_start import views_made
 from .dashboard.sidecar import dashboard, dashboard_held
 from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
@@ -580,6 +581,11 @@ def recorded_session(
     # The container whose network namespace the session is in
     owner = capture or name
     with contextlib.ExitStack() as running:
+        # The maker of the views of the project's conversations for the
+        # dashboard, started before the session can change what it runs,
+        # and told the session is over last: once its records are copied
+        # out and its end is noted, what a view of it is made of
+        maker = running.enter_context(views_made(settings, host))
         # What is done once the recorders are, see where the start is
         # noted
         at_last = running.enter_context(contextlib.ExitStack())
@@ -658,6 +664,9 @@ def recorded_session(
         # Each mount of the session checked as one, those of its doors
         # with the rest
         run_args = planned.placed.checked_args([*planned.args, *agent_args, *api_args])
+        # Once the maker of the views has read all it runs, which the
+        # session could change (see dashboard/maker.py)
+        maker.ready()
         try:
             planned.placed.refuse_moved()
             status = run_session(run_args, image, _command_args(plan), ending, through)

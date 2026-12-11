@@ -18,12 +18,15 @@ process comes from where one does: what a git push opens, the ssh it
 starts or the helper of HTTPS opens. Which events are of a connection is
 the trace's to say (see told_of of reached.py). In a filtered session a
 command connects to the egress proxy, and is said to: the proxy's log
-does not tell which process asked it for what."""
+does not tell which process asked it for what.
+
+What a list of them takes of a query is a CommandQuery, which a view of
+a trace answers (see views.py)."""
 
 from __future__ import annotations
 
 import dataclasses
-import sys
+import enum
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -31,7 +34,7 @@ from functools import cached_property
 from ..events import Event, Kind, Who, flat
 from ..report.records.reached import Place
 from .destinations import Destination, add_told
-from .git_ops import Flagged, GitOp, git_op, program_name
+from .git_ops import Flag, Flagged, GitOp, git_op, program_name
 
 # The most commands of a trace kept, the first ones: a build starts tens
 # of thousands of programs, a page lists them a page at a time
@@ -143,15 +146,46 @@ class Commands:
             "flagged": sum(bool(command.flags) for command in self.kept),
         }
 
-    @property
-    def bytes(self) -> int:
-        """About how much it holds, see TraceView.bytes: each argument of
-        a command as it is held, and as much again for what a search
-        makes of them once and keeps (see Command.text)."""
-        return sum(
-            256 + 2 * sum(map(sys.getsizeof, one.argv)) + 256 * len(one.reached)
-            for one in self.kept
-        )
+
+class CommandIs(enum.StrEnum):
+    """What a command can be asked to be, by is: of git or gh, flagged at
+    all or for one kind of reason (see Flag), connected somewhere, it or
+    what it started."""
+
+    GIT = "git"
+    FLAGGED = "flagged"
+    OUT = Flag.OUT
+    REWRITE = Flag.REWRITE
+    TRUST = Flag.TRUST
+    REACHED = "reached"
+
+
+class CommandSort(enum.StrEnum):
+    """What a list of commands can be put in order by: when each ran, its
+    name and then its arguments, the directory it started in, and what
+    it and what it started sent."""
+
+    WHEN = "when"
+    COMMAND = "command"
+    CWD = "cwd"
+    SENT = "sent"
+
+
+@dataclass(frozen=True)
+class CommandQuery:
+    """What a list of the commands of a conversation takes: those that
+    are each of is (see CommandIs), those not of each, and with every text
+    in their command line or their directory (see Command.text). In the
+    order of sort, see CommandSort, the order they ran in by default.
+    Those the order does not tell apart in the order they ran, and those
+    without what it is by last, whichever way, as ordered of queries.py
+    puts them."""
+
+    is_: frozenset[str] = frozenset()
+    not_is: frozenset[str] = frozenset()
+    texts: tuple[str, ...] = ()
+    sort: str = CommandSort.WHEN
+    descending: bool = False
 
 
 @dataclass

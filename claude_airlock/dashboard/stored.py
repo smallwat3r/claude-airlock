@@ -1,0 +1,254 @@
+"""The views of the conversations as the launcher keeps them for the
+dashboard (see views.py): a file of each in the state directory, made by
+the maker each session starts (see maker.py), which the dashboard gives a
+page rather than make it as the page waits (see stored_view). Of a long
+conversation alone (see worth_keeping): a short one is made in less time
+than a page takes to be drawn.
+
+A view kept is the one to give while:
+
+  - it was made by the code that reads it, see made_by: what a view of a
+    trace holds is that code's to say, and one another code made would
+    be read as if this one had made it
+  - its transcript and the launcher's copy of it are as they were, see
+    view_stamps: by their length and time alone, the dashboard has them
+    through a mount, which another system's file sharing gives inodes of
+    its own
+  - every session that ran in its time was over as it was made, see
+    SessionTrace.settled: what the launcher records of a session that
+    runs is copied out as it ends.
+
+None is kept that the clock cut short (see TraceView.cut_by_time): the
+maker runs at the lowest priority, as long as the machine is busy, and
+the dashboard would give for good what a busier hour left out."""
+
+from __future__ import annotations
+
+import ast
+import functools
+import hashlib
+import os
+from collections.abc import Collection, Iterator
+from contextlib import suppress
+from pathlib import Path
+
+from ..files import private_dir
+from ..projects import (
+    TRANSCRIPT_SUFFIX,
+    own_dir_name,
+    own_transcript_dirs,
+    subagent_files,
+)
+from ..recording.transcripts.copies import copy_path, removed_subagents
+from ..settings import Host
+from .views import SAVING_PREFIX, SAVING_SUFFIX, TraceView, made_trace
+
+# What the file of a view ends with
+VIEW_SUFFIX = ".sqlite"
+# What the transcripts of a conversation hold at the least for its view
+# to be kept, see worth_keeping. Measured on the 306 conversations of a
+# project: every one whose view took more than a quarter of a second to
+# make held more than this, 48 of them did, and the median took 12 ms
+KEPT_FROM_BYTES = 5 << 20
+# What a view kept notes of itself, see TraceView.noted: the code that
+# made it, and the stamps of the files it was made of
+MADE_BY = "made_by"
+MADE_OF = "made_of"
+# The package, and the modules whose code makes and reads a view, by
+# their names in it: with what they import of it, see made_by
+PACKAGE = Path(__file__).resolve().parent.parent
+VIEW_MODULES = (("dashboard", "views"), ("dashboard", "stored"))
+# Of a time a stamp keeps, as many as are in a second: what another
+# system's file sharing keeps of it for certain
+STAMP_PER_SECOND = 1000
+
+type Stamps = list[list[int] | None]
+
+
+def view_file(host: Host, transcript: Path) -> Path:
+    """Where the view of a conversation is kept: by the names of the
+    directory of its transcript and of its file, as its copy is (see
+    copy_path of copies.py), its suffix VIEW_SUFFIX."""
+    name = transcript.name.removesuffix(TRANSCRIPT_SUFFIX) + VIEW_SUFFIX
+    return Path(host.state.views_dir, own_dir_name(host, transcript.parent.name), name)
+
+
+def _stamped(path: Path) -> list[int] | None:
+    """The length of a file and when it was last written, to the
+    millisecond, none for one that is not there. Not through a link."""
+    try:
+        about = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return None
+    return [about.st_size, about.st_mtime_ns * STAMP_PER_SECOND // 1_000_000_000]
+
+
+def _size(path: Path) -> int | None:
+    stamped = _stamped(path)
+    return None if stamped is None else stamped[0]
+
+
+def transcripts_bytes(host: Host, transcript: Path) -> int:
+    """What the transcripts of a conversation hold, as its trace reads
+    them: its own and those of its subagents, or the launcher's copy of
+    one that is gone, and the copies of those of its subagents a session
+    removed."""
+    total = 0
+    for path in (transcript, *subagent_files(transcript)):
+        size = _size(path)
+        total += size if size is not None else _size(copy_path(host, path)) or 0
+    for path in removed_subagents(host, transcript):
+        total += _size(copy_path(host, path)) or 0
+    return total
+
+
+def worth_keeping(host: Host, transcript: Path) -> bool:
+    """Whether the view of a conversation is worth keeping: whether its
+    transcripts hold KEPT_FROM_BYTES. What its making takes follows how
+    many events it has, which only its reading tells, and their length
+    goes with that: a look at its files tells it, where making the view
+    of a short one to find out would cost what keeping it saves."""
+    return transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
+
+
+def view_stamps(host: Host, transcript: Path) -> Stamps:
+    """What tells a transcript and the launcher's copy of it from
+    themselves as they were, as values a view keeps, see the module."""
+    return [_stamped(transcript), _stamped(copy_path(host, transcript))]
+
+
+def _module_file(name: tuple[str, ...]) -> Path | None:
+    """The file of a module of the package by its name in it, none for a
+    name that is no module's: what was imported from one."""
+    place = PACKAGE.joinpath(*name)
+    for file in (place / "__init__.py", place.with_suffix(".py")):
+        if file.is_file():
+            return file
+    return None
+
+
+def _imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
+    """The import statements of a module's tree, within any other
+    statement too: by its statements alone, an expression holds none."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Import | ast.ImportFrom):
+            yield child
+        elif isinstance(child, ast.stmt | ast.excepthandler | ast.match_case):
+            yield from _imports(child)
+
+
+def _imported(
+    source: bytes, name: tuple[str, ...], package: bool
+) -> Iterator[tuple[str, ...]]:
+    """The names in the package of what a module of it imports, modules
+    or what is in them, by the statements of its source: whether or not
+    they run. package, whether the module is that of a package, which
+    what it imports is named from."""
+    within = name if package else name[:-1]
+    for node in _imports(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = within[: len(within) - node.level + 1]
+                found = (*base, *node.module.split(".")) if node.module else base
+            elif node.module and node.module.split(".")[0] == PACKAGE.name:
+                found = tuple(node.module.split(".")[1:])
+            else:
+                continue
+            yield found
+            for alias in node.names:
+                yield (*found, alias.name)
+        else:
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == PACKAGE.name:
+                    yield tuple(parts[1:])
+
+
+def _made_from() -> dict[Path, bytes]:
+    """The source of each module of the package the views are made and
+    read by, see VIEW_MODULES, and of each they import, and each
+    package any of them is in."""
+    sources: dict[Path, bytes] = {}
+    asked: list[tuple[str, ...]] = list(VIEW_MODULES)
+    while asked:
+        name = asked.pop()
+        for length in range(len(name) + 1):
+            part = name[:length]
+            file = _module_file(part)
+            if file is None or file in sources:
+                continue
+            sources[file] = file.read_bytes()
+            asked += _imported(sources[file], part, file.name == "__init__.py")
+    return sources
+
+
+@functools.cache
+def made_by() -> str:
+    """What tells the code that makes and reads the views from another: a
+    hash of the source of each module it is made of (see _made_from), by
+    where each is in the package. Read once, as the first view is made or
+    read: a module changed after that is not what the process runs, and
+    a process that makes views reads it as it starts (see maker.py)."""
+    digest = hashlib.sha256()
+    sources = _made_from()
+    for file in sorted(sources, key=lambda one: one.relative_to(PACKAGE).as_posix()):
+        for part in (file.relative_to(PACKAGE).as_posix().encode(), sources[file]):
+            digest.update(len(part).to_bytes(8, "big") + part)
+    return digest.hexdigest()[:16]
+
+
+def stored_view(host: Host, transcript: Path) -> TraceView | None:
+    """The view kept of the conversation of a transcript, while it is the
+    one to give, see the module. None without one."""
+    view = TraceView.opened(view_file(host, transcript), transcript)
+    if view is None:
+        return None
+    if (
+        view.noted(MADE_BY) != made_by()
+        or view.noted(MADE_OF) != view_stamps(host, transcript)
+        or not view.settled
+    ):
+        return None
+    return view
+
+
+def store_view(host: Host, transcript: Path, seconds: float) -> bool:
+    """Make the view of the conversation of a transcript, within so many
+    seconds, and keep it in the place of the one kept, unless it is not
+    to be given (see the module). Whether it was kept. The stamps it
+    notes are taken before it is made: a transcript written to meanwhile
+    has it made again."""
+    made_of = view_stamps(host, transcript)
+    view = made_trace(host, transcript, seconds)
+    if not view.settled or view.cut_by_time:
+        return False
+    file = view_file(host, transcript)
+    private_dir(str(file.parent))
+    view.save(file, {MADE_BY: made_by(), MADE_OF: made_of})
+    return True
+
+
+def pruned_views(host: Host, listed: Collection[Path]) -> int:
+    """Remove the views kept of a project's conversations, but those of
+    the transcripts listed (see conversation_files of conversations.py):
+    of a conversation past the latest, or gone. And what a saving cut
+    short left (see TraceView.save), none of which is underway: by the
+    lock of the project's makers, see maker.py. How many were removed."""
+    kept = {view_file(host, path) for path in listed}
+    places = {file.parent for file in kept}
+    places |= {Path(host.state.views_dir, d.name) for d in own_transcript_dirs(host)}
+    removed = 0
+    for place in places:
+        try:
+            entries = list(os.scandir(place))
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            saving = name.startswith(SAVING_PREFIX) and name.endswith(SAVING_SUFFIX)
+            view = name.endswith(VIEW_SUFFIX) and Path(entry.path) not in kept
+            if (saving or view) and not entry.is_dir(follow_symlinks=False):
+                with suppress(FileNotFoundError):
+                    os.unlink(entry.path)
+                    removed += 1
+    return removed
