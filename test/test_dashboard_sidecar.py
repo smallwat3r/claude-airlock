@@ -580,13 +580,43 @@ class StartTest(DashboardTest):
         run = self.run_of(DASHBOARD)
         assert calls.index(["rm", "--force", DASHBOARD]) < calls.index(run)
 
-    def test_the_images_of_earlier_checkouts_go(self, monkeypatch: pytest.MonkeyPatch):
-        earlier = f"{sidecar.IMAGE}:{'0' * 16}"
-        self.images_env(monkeypatch, earlier, IMAGE.tag, "elsewhere:1")
+    def test_the_images_of_earlier_checkouts_go_but_for_the_latest(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Whatever order docker lists them in
+        old, older, oldest = (f"{sidecar.IMAGE}:{n:016x}" for n in (3, 2, 1))
+        images = [
+            {"id": f"sha256:{number:064x}", "tags": [tag], "created": created}
+            for number, (tag, created) in enumerate(
+                (
+                    (older, "2026-12-08 09:00:00 +0000 UTC"),
+                    (IMAGE.tag, "2026-12-10 09:00:00 +0000 UTC"),
+                    (old, "2026-12-09 09:00:00 +0000 UTC"),
+                    ("elsewhere:1", "2026-12-01 09:00:00 +0000 UTC"),
+                    (oldest, "2026-12-07 09:00:00 +0000 UTC"),
+                ),
+                1,
+            )
+        ]
+        for each in images:
+            each["labels"] = {sidecar.IMAGE_LABEL: each["tags"][0]}
+        monkeypatch.setenv("FAKE_IMAGES", json.dumps(images))
         self.wanted()
         sidecar._brought_up(self.host, IMAGE)
         removed = [call[2] for call in self.calls() if call[:2] == ["image", "rm"]]
-        assert removed == [earlier]
+        assert removed == [oldest, older]
+
+    def test_two_checkouts_that_take_turns_keep_each_others_image(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Each removed the other's, to be built again at its next start
+        other = sidecar.DashboardImage({**IMAGE.files, "Dockerfile": b"FROM other\n"})
+        self.images_env(monkeypatch, IMAGE.tag, other.tag)
+        self.wanted()
+        for image in (IMAGE, other, IMAGE):
+            sidecar._brought_up(self.host, image)
+            assert self.runs_of(DASHBOARD)[-1][-2] == image.tag
+        assert not [call for call in self.calls() if call[:2] == ["image", "rm"]]
 
     def test_not_started_when_nothing_wants_it(self):
         assert sidecar._brought_up(self.host, IMAGE) is None

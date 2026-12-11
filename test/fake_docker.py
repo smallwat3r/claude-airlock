@@ -344,8 +344,9 @@ def image_list(args: list[str]) -> int:
     image without one as <none>:<none>, of the label and the repository or
     tag asked for. One without a tag only with --all or
     --filter=dangling=true, as the docker CLI lists them since 29, and
-    only those with the filter. A daemon that fails it with
-    FAKE_IMAGES_FAIL."""
+    only those with the filter. When each was made as its "created" says,
+    in the way docker writes it, else by its place among them: one built
+    later was made later. A daemon that fails it with FAKE_IMAGES_FAIL."""
     if "FAKE_IMAGES_FAIL" in os.environ:
         return refuse(UNREACHABLE)
     images = images_now(args)
@@ -353,8 +354,9 @@ def image_list(args: list[str]) -> int:
     wanted = [arg[15:] for arg in args if arg.startswith("--filter=label=")]
     named = [arg for arg in args[1:] if not arg.startswith("-")]
     dangling = "--filter=dangling=true" in args
-    for image in images:
+    for place, image in enumerate(images):
         untagged = not image["tags"]
+        created = image.get("created") or f"2026-01-01 00:00:{place:02d} +0000 UTC"
         if any(label not in image["labels"] for label in wanted):
             continue
         if dangling and not untagged:
@@ -367,6 +369,7 @@ def image_list(args: list[str]) -> int:
                 continue
             id_shown = image["id"] if "--no-trunc" in args else image["id"][7:19]
             said = form.replace("{{.ID}}", id_shown).replace("{{.Tag}}", tag)
+            said = said.replace("{{.CreatedAt}}", created)
             put(said.replace("{{.Repository}}", repository))
     return 0
 

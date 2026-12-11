@@ -130,6 +130,10 @@ DASHBOARD_WEB = DASHBOARD + SIDECAR_SEPARATOR + "web"
 # of them has, for those of an earlier checkout to be removed
 IMAGE = "claude-airlock-dashboard"
 IMAGE_LABEL = "claude-airlock.dashboard"
+# How many images built before the current one are kept, the latest:
+# that of the other checkout, where two take turns, see
+# _drop_earlier_images
+IMAGES_KEPT_BEFORE = 1
 # What the image is built from: the Dockerfile and the lock of its
 # packages, and the package, by where each is in the context
 IMAGE_DIR = Path(DOCKERFILE_DIR, "dashboard")
@@ -617,14 +621,25 @@ def _brought_up(
 
 
 def _drop_earlier_images(image: DashboardImage) -> None:
-    """Remove the images earlier checkouts built, but for those in use.
-    Best effort, without force: what is left goes at a later start."""
+    """Remove the images earlier checkouts built, but for the one made
+    last of them, and for those in use: a second checkout of the
+    launcher on the machine has an image of its own, and each would
+    remove the other's, to build it again at its next start. Best
+    effort, without force: what is left goes at a later start."""
     said = docker_answer(
-        "images", f"--filter=label={IMAGE_LABEL}", "--format={{.Repository}}:{{.Tag}}"
+        "images",
+        f"--filter=label={IMAGE_LABEL}",
+        "--format={{.CreatedAt}}\t{{.Repository}}:{{.Tag}}",
     )
-    for tag in (said or "").split():
-        if tag != image.tag and tag.startswith(f"{IMAGE}:"):
-            docker_ok("image", "rm", tag)
+    listed = (line.rpartition("\t")[::2] for line in (said or "").splitlines())
+    # When each was made is written so that the later one sorts last
+    earlier = sorted(
+        (made, tag)
+        for made, tag in listed
+        if tag != image.tag and tag.startswith(f"{IMAGE}:")
+    )
+    for _, tag in earlier[:-IMAGES_KEPT_BEFORE]:
+        docker_ok("image", "rm", tag)
 
 
 def _have_image(
