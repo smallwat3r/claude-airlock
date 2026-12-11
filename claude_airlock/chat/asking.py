@@ -21,8 +21,9 @@ such calls from now on is said in full before it can be taken. What the
 session writes meanwhile comes between the call and its question: so the
 call's first line and what always allows are said again on rows written
 with the question, which nothing comes between (see Console.ask). A
-question claude asks with its options is said again whole on such rows,
-as much of it as the terminal has room for, see QuestionRows.
+question claude asks with its options is shown whole on such rows, as
+much of it as the terminal has room for, and kept in the scroll with how
+it went, see QuestionRows.
 
 Claude may ask again before it has an answer, a subagent of its does while
 another waits: what it asked is put one question at a time, by a thread of
@@ -227,6 +228,9 @@ IN_TURN = "{place} of {count}, claude asks:"
 ANSWER = "answer"
 PLACE = "question {place} of {count}"
 NONE_SENT = "none to question {place} of {count}: the answers above are not sent"
+# What is said back of the first question left without one: claude is
+# refused what it asked
+NO_ANSWER = "none, the call is refused"
 # What an answer of nothing is said back as
 NOTHING_TYPED = "(empty)"
 # What the row says that says how many more wait to be asked after a
@@ -277,6 +281,8 @@ class Question:
         # entered meanwhile is for it, and what is typed at the end of it
         # too, see typed_for
         self.watched = 0.0
+        # Whether it went because claude withdrew it, see Asker._waited
+        self.withdrawn = False
 
     def meant_before(self, line: str) -> bool:
         """Whether a line that was entered is the one that was being
@@ -405,6 +411,9 @@ def waiting_rows(page: Page, behind: int, after: str) -> list[str]:
 # again while it waits, and the terminal can change meanwhile, see
 # Asker.ask
 type About = Callable[[int], Sequence[str]]
+# What says how a question went once it was let go of, answered or not,
+# see Asker.ask
+type Over = Callable[[Question], None]
 
 
 @dataclass(frozen=True)
@@ -483,21 +492,27 @@ class Asks:
             answered = ", ".join(
                 f"{n}. {flat(options[n - 1].get('label', ''))}" for n in numbers
             )
+        return self._of_it(shortened(answered))
+
+    @property
+    def none_said(self) -> tuple[str, str]:
+        """What is said when it is left without an answer, and the label
+        it is said under: what was said back of those before it was not
+        sent, and of the first that the call is refused."""
+        if self.place == 1:
+            return ANSWER, self._of_it(NO_ANSWER)
+        return "chat", NONE_SENT.format(place=self.place, count=self.count)
+
+    def _of_it(self, said: str) -> str:
+        """What is said of it after the question it is of, by its place
+        and its header. The place first, in words of the chat's own: a
+        header can read as anything."""
         about = []
         if self.count > 1:
             about.append(PLACE.format(place=self.place, count=self.count))
         if self.header:
             about.append(self.header)
-        said = shortened(answered)
         return f"{', '.join(about)}: {said}" if about else said
-
-    @property
-    def none_sent(self) -> str:
-        """What is said when it is left without an answer: what was said
-        back of those before it was not sent. Empty for the first."""
-        if self.place == 1:
-            return ""
-        return NONE_SENT.format(place=self.place, count=self.count)
 
     @property
     def after(self) -> str:
@@ -509,15 +524,22 @@ class Asks:
 class QuestionRows:
     """The rows above the prompt of a question claude asks while it
     waits, as they are now (see now), and laid out again for a terminal
-    that was made wider or narrower since.
+    that was made wider or narrower since, and its copy in the scroll.
 
-    At a terminal, what heads it as in the scroll, then it whole, as it
-    was written into the scroll above: no more of it than the rows a
-    question has room for (see Page.question_room), the last of them a
-    row that says how many more there are. Anywhere else, where these
-    rows are written once more with each prompt and never in their
-    place, what heads it and its first row: it is whole right above.
-    Under them, how many more wait to be asked when any do."""
+    At a terminal, what heads it, then it whole: no more of it than the
+    rows a question has room for (see Page.question_room). It is shown
+    there alone while it waits: shown twice, it would read as a glitch.
+    Those rows stay above the line that answers it, its record in the
+    scroll, and its answer is said back under them. Where it goes without
+    one, they go, and it is written into the scroll then with what is
+    said of how it went under it, see over. One that has no room for it
+    whole is written into the scroll first, as soon as it has none, and
+    the last of its rows above the prompt says how many more there are,
+    whole above: they go with the answer. Anywhere else, where these rows
+    are written once more with each prompt and never in their place, it
+    is written into the scroll as it is put, see copy, and the rows are
+    what heads it and its first row: it is whole right above. Under them,
+    how many more wait to be asked when any do."""
 
     def __init__(self, page: Page, asks: Asks, laid: tuple[int | None, list[Shown]]):
         self._page = page
@@ -526,6 +548,8 @@ class QuestionRows:
         # out: one made wider or narrower as they were is laid out for
         # again, see _said
         self._laid = laid
+        # Whether it was written into the scroll
+        self._copied = False
 
     def now(self, behind: int) -> list[str]:
         """The rows above the prompt, for the terminal as it is now, with
@@ -537,12 +561,63 @@ class QuestionRows:
             first = page.said([shortened(self._asks.said)])[:1]
             return [*heading, *first, *under]
         said: list[str] = list(self._said())
-        room = page.question_room() - len(heading) - len(under)
+        room = self._room(behind)
         if len(said) > room:
+            # The rows say it is whole above: it is from now on
+            self.copy()
             kept = max(0, room - 1)
             more = MORE_ROWS.format(count=f"{len(said) - kept:,}")
             said = [*said[:kept], *page.above_prompt([labelled(QUESTION, more)])]
         return [*heading, *said, *under]
+
+    def fits(self, behind: int) -> bool:
+        """Whether it has room above the prompt whole at a terminal, with
+        so many more waiting to be asked after it, see now."""
+        return len(self._said()) <= self._room(behind)
+
+    @property
+    def stays(self) -> bool:
+        """Whether its rows stay above the line that answers it, see
+        Question of console.py: at a terminal, where it is whole there
+        and nowhere else."""
+        return self._page.redrawn and not self._copied
+
+    def _room(self, behind: int) -> int:
+        """The rows it has room for above the prompt at a terminal, under
+        what heads it and over how many more wait."""
+        page = self._page
+        heading = page.above_prompt([labelled(QUESTION, self._asks.heading)])
+        under = waiting_rows(page, behind, self._asks.after)
+        return page.question_room() - len(heading) - len(under)
+
+    def copy(self) -> None:
+        """Write it into the scroll whole, under what heads it, unless it
+        was: those rows stay where they are, see Page.put_about."""
+        if not self._copied:
+            self._copied = True
+            self._page.put_about(QUESTION, self._asks.heading, self._said())
+
+    def over(self, question: Question) -> None:
+        """It was let go of: say how it went, its answer said back, or
+        that it has none, or that claude withdrew it. Under it, together,
+        where it is not in the scroll yet, its rows above the prompt going
+        without the line that would have kept them, see stays: what stays
+        of it."""
+        if question.withdrawn:
+            label, said = "chat", WITHDRAWN
+        elif question.said is None:
+            label, said = self._asks.none_said
+        else:
+            label, said = ANSWER, self._asks.said_back(question.said)
+        told = self._page.header([labelled(label, said)])
+        # Its rows stayed above the line that answers it, at a terminal
+        kept = question.said is not None and self._page.redrawn
+        if self._copied or kept:
+            self._page.put(told)
+            return
+        self._copied = True
+        heading = self._page.header([labelled(QUESTION, self._asks.heading)])
+        self._page.put([*heading, *self._said(), *told])
 
     def _said(self) -> list[Shown]:
         """Its rows at the width the terminal has now."""
@@ -868,6 +943,7 @@ class Asker:
         typed_since: bool = False,
         about: About | None = None,
         stays: bool = True,
+        over: Over | None = None,
     ) -> str | None:
         """Put a question to the user and wait for what they say, none
         for no answer. In a style where there is colour, for a question
@@ -883,24 +959,33 @@ class Asker:
         row that says how many more wait, when any do. Asked again while
         it waits, and written again when they changed, see _waited. They
         stay above the line that answers it unless told, see Question of
-        console.py."""
+        console.py. Over says how it went once it was let go of, whatever
+        became of it, see _over."""
         console = self._console
         rows = about or self._waiting
         if typed_since and console.interactive and not console.sees_typing:
             self._page.note("chat", UNSEEN)
-            first = self._put(ENTER_FIRST, style, rows, stays)
+            first = self._put(ENTER_FIRST, style, rows, stays, self._over)
             if first is None:
                 return None
             if first.strip():
                 self._page.note("chat", NOT_SINCE)
-        return self._put(prompt, style, rows, stays)
+        return self._put(prompt, style, rows, stays, over or self._over)
 
     def _waiting(self, behind: int) -> list[str]:
         """The rows of a question that has none of its own: how many more
         wait to be asked after it, see waiting_rows."""
         return waiting_rows(self._page, behind, THIS_ONE)
 
-    def _put(self, prompt: str, style: Style, about: About, stays: bool) -> str | None:
+    def _over(self, question: Question) -> None:
+        """Say how a question went that says nothing of it itself, see
+        ask: that claude withdrew it."""
+        if question.withdrawn:
+            self._page.note("chat", WITHDRAWN)
+
+    def _put(
+        self, prompt: str, style: Style, about: About, stays: bool, over: Over
+    ) -> str | None:
         """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
             return None
@@ -931,8 +1016,10 @@ class Asker:
             self._waited(question, about, rows)
         finally:
             # Unless answered by a line, or given up on, which have let go
-            # of it. Whatever went wrong: the usual prompt is back
+            # of it. Whatever went wrong: the usual prompt is back, and how
+            # it went is said
             self._let_go(question)
+            over(question)
         self._page.touched()
         return question.said
 
@@ -947,9 +1034,10 @@ class Asker:
                 return
             if self._withdrawn() and question.answer(None):
                 # Gone without the user: what they begin in the moment
-                # after it may be for it, see look_back
+                # after it may be for it, see look_back. Said once it is
+                # let go of, see _over
                 question.watched = self._too_soon()
-                self._page.note("chat", WITHDRAWN)
+                question.withdrawn = True
                 return
             now = list(about(self.behind()))
             if now != rows:
@@ -1030,11 +1118,18 @@ class Asker:
         """Show what a question asks about under a heading, see
         Page.put_about, unless it is too long to be read (see
         MOST_ASKED_ROWS), which is said instead. Whether it was shown."""
+        if not self._readable(name, said):
+            return False
+        self._page.put_about(label, heading, said)
+        return True
+
+    def _readable(self, name: str, said: list[Shown]) -> bool:
+        """Whether what a question asks about can be read before it is
+        answered, see MOST_ASKED_ROWS. Said when it cannot."""
         chars = sum(map(len, said))
         if len(said) > MOST_ASKED_ROWS or chars > MOST_ASKED_CHARS:
             self._too_long(name, f" ({len(said):,} rows, {chars:,} characters)")
             return False
-        self._page.put_about(label, heading, said)
         return True
 
     def _too_much(self, name: str, *lines: Sequence[str]) -> bool:
@@ -1164,9 +1259,9 @@ class Asker:
     def _questions(self, tool_input: dict) -> dict:
         """Put the questions claude has for the user, each with its
         options, and give it the answers. A question and its options are
-        claude's to write, and are written above the prompt as its word
-        is, see _reviewed, then on the rows written with its prompt, which
-        go once it is answered, see QuestionRows. Each says its place among
+        claude's to write, and are written as its word is (see _reviewed)
+        on the rows written with its prompt, and kept in the scroll with
+        how it went, see QuestionRows. Each says its place among
         them, and each answer is said back as it is taken. All are refused
         once one is too long to be read, see MOST_ASKED_ROWS, or one is
         not answered. Refused where it asks none: allowed, all it was
@@ -1185,29 +1280,34 @@ class Asker:
             rows = self._asked_shown(name, asks)
             if rows is None:
                 return TOO_LONG_REFUSED
-            typed = self.ask(asks.prompt, about=rows.now, stays=False)
+            typed = self.ask(
+                asks.prompt, about=rows.now, stays=rows.stays, over=rows.over
+            )
             if typed is None:
-                if asks.none_sent:
-                    self._page.note("chat", asks.none_sent)
                 return REFUSED
             answers[asks.text] = asks.answer(typed)
-            self._page.note(ANSWER, asks.said_back(typed))
         if not answers:
             return NOTHING_ASKED
         return {"behavior": "allow", "updatedInput": {**tool_input, "answers": answers}}
 
     def _asked_shown(self, name: str, asks: Asks) -> QuestionRows | None:
-        """Show a question claude asks whole, see _put_about, and what
-        says the rows above its prompt. None when it was not shown, too
-        long to be read, which is said instead."""
+        """What shows a question claude asks whole, see QuestionRows.
+        None when it is too long to be read, which is said instead (see
+        _readable)."""
         width = self._page.width
         lines = asks.lines(self._page.said_width)
         if self._too_much(name, lines):
             return None
         said = self._page.said(lines)
-        if not self._put_about(name, QUESTION, asks.heading, said):
+        if not self._readable(name, said):
             return None
-        return QuestionRows(self._page, asks, (width, said))
+        rows = QuestionRows(self._page, asks, (width, said))
+        if not self._page.redrawn or not rows.fits(self.behind()):
+            # Whole right above the prompt where nothing is written again
+            # in its place, and above the rows that say how much more of
+            # it there is, see QuestionRows
+            rows.copy()
+        return rows
 
 
 class Answered(Protocol):

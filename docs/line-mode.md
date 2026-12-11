@@ -468,21 +468,26 @@ of its question, and an option by its number and label:
 # answer      question 1 of 3, Auth method: 2. API keys
 ```
 
-- It is also written once into the scroll as it is asked, the copy that
-  stays once you answered it. The rows above the prompt go then.
+- At a terminal it is shown once, above the prompt, while it waits. It
+  stays there once you answer it, above your answer and the line that
+  says it back. A question that goes without an answer is written into
+  the scroll as it goes, with the line that says why under it: one you
+  leave (Ctrl-C), one of a turn that was interrupted, one claude
+  withdrew (`claude no longer asks that, it is not answered`).
 - At a terminal it takes no more than two thirds of the rows, and is
   laid out again when the terminal gets wider or narrower. A longer
-  question shows as many of its rows as fit, then how many more there
-  are (`and 12 more rows: the question is whole above`), whole in its
-  copy above.
+  question is written into the scroll whole first, and shows as many of
+  its rows above the prompt as fit, then how many more there are (`and
+  12 more rows: the question is whole above`).
 - In an Emacs shell buffer or a file, where nothing is written again in
-  its place, the copy is all of it, right above the prompt. Each prompt
-  that comes while it waits has the row that says what it is and the
-  first of the question over it, and how many more wait as it is
-  written.
+  its place, it is written whole as it is asked, right above the prompt.
+  Each prompt that comes while it waits has the row that says what it is
+  and the first of the question over it, and how many more wait as it
+  is written.
 - A question you leave without an answer (Ctrl-C) refuses the call, the
-  answers to the questions before it too, and a line says so (`none to
-  question 2 of 3: the answers above are not sent`).
+  answers to the questions before it too, and a line says so (`Auth
+  method: none, the call is refused` for the first, `none to question 2
+  of 3: the answers above are not sent` for a later one).
 - What claude writes is under the `|` gutter, or after the chat's own
   words on a line of the chat's: a question that reads as a line of the
   chat's, its place or how many wait shows as claude's.

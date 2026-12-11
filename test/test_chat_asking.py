@@ -25,7 +25,7 @@ from claude_airlock.chat.terminal import screen as screens
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
 from claude_airlock.report.brief import shortened
-from claude_airlock.report.layout import PLAIN, Layout, Style, columns_at_most
+from claude_airlock.report.layout import PLAIN, Layout, Shown, Style, columns_at_most
 from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
@@ -72,12 +72,19 @@ class AskingTest:
             typed_since: bool = False,
             about: asking.About | None = None,
             stays: bool = True,
+            over: asking.Over | None = None,
         ) -> str | None:
             self.asked.append(prompt)
             self.about.append(list(about(self.waiting)) if about else [])
             self.typed_since.append(typed_since)
             self.stays.append(stays)
-            return answers.pop(0)
+            answer = answers.pop(0)
+            if over:
+                # Let go of once it has its answer, as Asker.ask has it
+                question = asking.Question()
+                question.answer(answer)
+                over(question)
+            return answer
 
         asker.ask = ask  # type: ignore[method-assign]
         return asker
@@ -812,7 +819,11 @@ class AskingTest:
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
         assert refused == asking.REFUSED
-        assert not any(line.startswith("# answer") for line in lines)
+        # Said under the question, as an answer would be
+        assert lines[-2:] == [
+            "|   2. Blue",
+            "# answer      question 1 of 2: none, the call is refused",
+        ]
         # Left without an answer after the first was given one: that one
         # is not sent either, and the line says so
         with written() as lines:
@@ -914,12 +925,10 @@ class AskingTest:
         # as its text
         own = [line for line in lines if not line.startswith(("| ", " " * 14))]
         assert own == [
-            "# question    1 of 2, claude asks:",
             "# answer      question 1 of 2, 2 of 3, claude asks: 1. # answer      question",
-            "# question    2 of 2, claude asks:",
             "# answer      question 2 of 2, Auth method: 1. OAuth",
         ]
-        said_back = lines[lines.index(own[1]) + 1]
+        said_back = lines[lines.index(own[0]) + 1]
         assert said_back == " " * 14 + "1 of 3, Auth method: 2. OAuth"
         first = self.about[0]
         assert first[0] == "# question    1 of 2, claude asks:"
@@ -1096,9 +1105,9 @@ class AskingTest:
             "|   2. API keys",
             "|      Static keys in the environment",
         ]
-        # As written into the scroll, which keeps it whole, then said again
-        # with its prompt each time, the header and the options among it
-        assert lines[: len(auth)] == auth
+        # Whole with its prompt, the header and the options among it, and
+        # nowhere else while it waits: those rows stay above the line that
+        # answers it, the answer is said back under that
         assert self.about[0] == auth
         assert self.about[1][1] == "| Which auth method should the API use?"
         assert self.about[2] == ["# question    3 of 3, claude asks:", "| Date: When?"]
@@ -1108,10 +1117,10 @@ class AskingTest:
             "answer (numbers separated by commas, or in words): ",
             "answer (in words): ",
         ]
-        assert self.stays == [False] * 3
+        assert self.stays == [True] * 3
         # Each answer said back as it is taken, by the place and the header
         # of its question, an option by its number and label
-        assert [line for line in lines if line.startswith("# answer")] == [
+        assert lines == [
             "# answer      question 1 of 3, Auth method: 2. API keys",
             "# answer      question 2 of 3: 1. OAuth, 2. API keys",
             "# answer      question 3 of 3, Date: soon",
@@ -1397,6 +1406,20 @@ class HostQuestionsTest:
             assert lines[-1].endswith(taken_back) == (allowed is False)
 
 
+def scrolled(shown: Page) -> list[list[str]]:
+    """What is written into the scroll of a page from now on, each time
+    as its rows, without colour."""
+    puts: list[list[str]] = []
+    put = shown.put
+
+    def kept(lines: list[Shown]) -> None:
+        puts.append([str(line) for line in lines])
+        put(lines)
+
+    shown.put = kept  # type: ignore[method-assign]
+    return puts
+
+
 def comes(
     asker: asking.Asker,
     clock: list[float],
@@ -1623,6 +1646,91 @@ class AnswersTest:
         assert claude.said == {"r1": None, "r2": allowed}
         failed = "FAILED to ask, refused: ValueError('no width to lay it out in')"
         assert failed in out.getvalue()
+
+    def test_a_question_that_fits_is_shown_once_and_kept_with_how_it_went(self):
+        # At a terminal it is above the prompt alone while it waits, shown
+        # twice it would read as a glitch. Its rows stay above the line
+        # that answers it, and where it goes without one it is written
+        # into the scroll with how it went under it, together: withdrawn,
+        # or left without an answer as the turn is interrupted
+        asker, screen, _ = AskingTest().at_a_terminal()
+        screen.height = lambda: 24
+        clock = [100.0]
+        asked = asking.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        puts = scrolled(asker._page)
+        record = [
+            "# question    claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+        ]
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", call)
+            first = comes(asker, clock, asking.SEEN_TOO_SOON)
+            # Above the prompt, and not in the scroll
+            waited(lambda: screen._question is not None)
+            assert screen._question.about[1:] == tuple(record[1:])
+            assert puts == []
+            # Its rows stay above the line that answers it, its answer is
+            # said back under that
+            assert screen._question.stays
+            assert asker.take("2")
+            waited(lambda: "r1" in claude.said)
+            assert puts == [["# answer      Auth method: 2. API keys"]]
+            assert asked.put("r2", call)
+            second = comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
+            asked.cancel("r2")
+            waited(lambda: asker._question is None)
+            waited(lambda: len(puts) == 2)
+            assert puts[1] == [*record, f"# chat        {asking.WITHDRAWN}"]
+            assert asked.put("r3", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON, after=second)
+            asker.give_up()
+            waited(lambda: "r3" in claude.said)
+            asked.close()
+        none = "# answer      Auth method: none, the call is refused"
+        assert puts[2:] == [[*record, none]]
+        assert claude.said["r3"] == asking.REFUSED
+
+    def test_a_question_without_room_above_the_prompt_is_kept_in_the_scroll_first(
+        self,
+    ):
+        # Its rows above the prompt say how many more there are, whole
+        # above: it is, as it is put, and its answer is said under it
+        asker, screen, _ = AskingTest().at_a_terminal()
+        screen.height = lambda: 6
+        clock = [100.0]
+        asked = asking.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        puts = scrolled(asker._page)
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: screen._question is not None)
+            assert screen._question.about[-1].startswith("# question    and ")
+            assert not screen._question.stays
+            assert len(puts) == 1
+            assert puts[0][0] == "# question    claude asks:"
+            assert puts[0][-1] == "|      Static keys in the environment"
+            assert asker.take("1")
+            waited(lambda: "r1" in claude.said)
+            asked.close()
+        assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
 
     def test_where_typing_is_not_seen_a_line_is_entered_before_the_answer(self):
         screen = console.Console("/nowhere")

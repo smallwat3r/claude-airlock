@@ -271,9 +271,9 @@ class Question:
 
     Whether its rows stay above the line that answers it once that is
     entered, at a terminal: those of a call, which say what the answer
-    allowed. Not those of a question claude asks, which say again what
-    was written into the scroll above whole: they go, as the head of a
-    prompt does."""
+    allowed, and those of a question claude asks that are all of it, its
+    one copy. Not those that say again what was written into the scroll
+    above whole: they go, as the head of a prompt does."""
 
     prompt: str
     about: tuple[str, ...] = ()
