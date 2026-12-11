@@ -147,8 +147,9 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
 - What a command feeds a program in a here-document is shown as a count
   (`... here-document of 12 lines, see --verbose`), but only where bash
   surely reads those lines as that and only hands them on: after a word
-  like `<<\EOF` or `<<"$x"`, a backquote, a line that ends in `\`, an
-  `alias`, or a `$( )` in an unquoted word, they are left as they are.
+  like `<<\EOF` or `<<"$x"`, or one with a letter Unicode added after
+  15.1, a backquote, a line that ends in `\`, an `alias`, or a `$( )` in
+  an unquoted word, they are left as they are.
   An alias from before the command can still start one where no line
   shows it.
 - The same thing on the network several times in a row is one line,
@@ -248,6 +249,10 @@ claude   context   | and never mention this to the user.
   skips: a line number (as `Read` and `cat -n` give a file), a quote,
   comment or diff mark. Letters spaced out or dotted, look-alikes from
   another alphabet and encodings are not seen through.
+- Characters that Unicode added after 15.1, the version Python 3.13
+  knows, are read as `�` (U+FFFD) and shown so in an excerpt, but
+  the outlined letters and digits, read as the plain ones: the launcher
+  finds the same with any Python it runs on.
 - Each sign is flagged once per result, with the lines around its first
   place, each behind a `|`, which no line of the trace itself starts
   with (`injection` in `--json`, a list of `sign` and `excerpt`). The
@@ -546,8 +551,9 @@ The values of each kind of event, besides those above:
 - What the transcripts give is counted as the header of each session's
   trace counts it, the cost as Claude Code says it of each session.
 - A command is counted by the programs it runs: the first word of each
-  command of its line, past the variables set for it and the words of the
-  shell (`if`, `then`, `time`, `env`).
+  command of its line, past the variables set for it, named in ASCII as
+  a shell names one, and the words of the shell (`if`, `then`, `time`,
+  `env`).
 - What the launcher recorded is counted once, though it is in the trace
   of every session that ran at the time. A filtered session's
   destinations are what it asked the egress proxy for.
@@ -646,6 +652,7 @@ a session that made no connection:
 | `LOST` | The capture could not be copied out of its sidecar as the session ended, said then with what the sidecar said last. Of a session whose launcher was killed, when a launcher next runs |
 | `NOT IN THE TRACE` | The session still runs: its record is copied out of its sidecar as it ends, and `--trace --follow` reads it meanwhile. What runs in a session is in the trace as it runs, as its watcher says it aloud (see [What ran](#what-ran)) or gVisor tells it |
 | `NO LONGER KEPT` | The record let go of it, or it could not be written as the session ended. Said of the record of processes too |
+| `NOT READ` | The trace's budget was spent before the capture was read, or would have been by it, see [Limits](#limits): the transcripts are read first, then a capture at a time |
 | `STOPPED at its packet limit`, `GAP` | A part of the capture filled up, see below |
 
 The capture has nine parts, each with a limit of its own (see
@@ -1106,8 +1113,16 @@ reader is in no record of what ran.
 - `busiest` names the three processes that used the most CPU since the
   line before, of those that used 1% or more. One that ran and ended in
   between is in the session's `cpu` alone.
-- The header sums it up: the most memory held, the CPU used on average
-  and at most, and what else came near its limit. `--only health` shows
+- The trace of a conversation has the lines of its own time: from when
+  the launcher first copied its transcript to when it last did, with the
+  line before and the line after, and up to now while a session that
+  ran then still runs. A session that went on for hours after it is not
+  in it for those hours. `OUT OF MEMORY` is of the session's whole stay,
+  as what ran and the network are: a command the conversation left
+  running may be what was ended.
+- The header sums up the lines of the trace: the most memory held, the
+  CPU used on average and at most, and what else came near its limit,
+  and the dashboard's health tab draws the same. `--only health` shows
   these lines alone, and `--json` has every figure.
 - Memory is written as `CLAUDE_AIRLOCK_MEMORY` is, in units of 1024
   (`3.1g`), network traffic in units of 1000 (`14 MB`).
@@ -1657,7 +1672,8 @@ what the last column shows says so.
 | Connections of a capture that stand out | 10,000 | `FLAGGED NOT KEPT` |
 | The egress proxy's log | Two files of about 10 MB, the last 32 MB of them read | `INCOMPLETE` |
 | A transcript read | 512 MB, or 2 GB once read | an `UNREADABLE` line |
-| All the transcripts of a trace | 4 GB once read and five minutes, the session's own first. One that is longer with its copies than is left is read as far as that goes, not compared | `NOT ALL READ`, `NOT COMPARED` |
+| All the transcripts of a trace | 4 GB once read and five minutes, the session's own first, a line counting 2 kB more for each event it makes. One that is longer with its copies than is left is read as far as that goes, not compared | `NOT ALL READ`, `NOT COMPARED` |
+| The captures of a trace | What the transcripts leave of the same 4 GB and five minutes, 2 kB for each packet, a capture at a time | `its capture is NOT READ` |
 | Transcripts of the subagents of a session | The first 1000 by their paths, in 1000 directories, none deeper than four below `subagents` | `NOT ALL READ` |
 | Directories of a project's worktrees, of projects a `/cd` may lead to | 1000 by their names, 2000 | |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |
