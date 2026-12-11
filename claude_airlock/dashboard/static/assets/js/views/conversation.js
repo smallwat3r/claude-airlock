@@ -15,15 +15,23 @@ import { HealthBoard, RankedBars } from "../components/chart.js";
 import { Timeline } from "../components/events.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
-import { dataTable } from "../components/table.js";
+import { dataTable, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Empty, Facts, Loading, PageHeader, said, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
-import { Failed, healthMissing, samplesSaid, useLiveHealth, useProjectName } from "./parts.js";
+import {
+  Failed,
+  healthMissing,
+  placeGravity,
+  samplesSaid,
+  useLiveHealth,
+  useProjectName,
+} from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Query } from "../api.js" */
-/** @import { Column } from "../components/table.js" */
+/** @import { Column, Gravity } from "../components/table.js" */
+/** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
 /** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, NamedCount, Run, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
@@ -45,13 +53,16 @@ const COMMAND_PRESETS = [
   { label: "flagged", query: "is:flagged", count: (counts) => counts.flagged },
 ];
 // The tone each kind of flag of a command is said in
-/** @type {Record<CommandFlag["flag"], Tone>} */
+/** @type {Record<CommandFlag["flag"], Gravity>} */
 const FLAG_TONES = { out: "warning", rewrite: "critical", trust: "serious" };
 // The tones of the flags, the gravest first
-/** @type {readonly Tone[]} */
+/** @type {readonly Gravity[]} */
 const GRAVEST_FIRST = ["critical", "serious", "warning"];
 // The most places a command's cell names, the others counted after them
 const MOST_PLACES_NAMED = 2;
+// How a file written outside the project is marked among those written
+/** @type {RankedItem["wrong"]} */
+const OUTSIDE_THE_PROJECT = { gravity: "warning", tag: "outside" };
 
 // What a session's capture holds shows once it is over, as its launcher
 // copies it out of its sidecar and notes it: none of it while it runs,
@@ -394,7 +405,7 @@ function NetworkTab({ trace, live }) {
           cell: (one) => fmt.time(one.last),
         },
       ],
-      rowClass: (one) => (one.denied || one.refused || one.unanswered ? "row--critical" : null),
+      rowClass: (one) => wrongRow(placeGravity(one)),
       detail: (one) => h(DestinationDetail, { one }),
       empty: "no connection",
       compact: true,
@@ -411,8 +422,8 @@ function NetworkTab({ trace, live }) {
 
 /**
  * A box of a list, the largest first. all: how many there are, of a list
- * the API gives cut.
- * @param {{ title: string, items: readonly NamedCount[], opened: Opened, all?: number, tone?: Tone, empty: string, most?: number }} props
+ * the API gives cut. wrong: how an item went wrong, where it did.
+ * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, most?: number }} props
  */
 function ListBox({ title, items, opened, all, tone, empty, most = 12 }) {
   return h(
@@ -426,7 +437,7 @@ function ListBox({ title, items, opened, all, tone, empty, most = 12 }) {
     ),
     items.length
       ? h(RankedBars, {
-          items: items.map((item) => ({ name: item.name, value: item.count })),
+          items: items.map((item) => ({ name: item.name, value: item.count, wrong: item.wrong })),
           label: title,
           tone,
           most,
@@ -524,15 +535,25 @@ const commandLine = (argv) =>
     .join(" ");
 
 /**
+ * The tone of the gravest flag of a command, none for one without
+ * @param {Command} one
+ * @returns {Gravity | null}
+ */
+function gravestFlag(one) {
+  const tones = (one.git?.flags ?? []).map(({ flag }) => FLAG_TONES[flag]);
+  if (!tones.length) return null;
+  return GRAVEST_FIRST.find((each) => tones.includes(each)) ?? "serious";
+}
+
+/**
  * How many flags a command has, in the tone of the gravest: which and
  * why are for its row opened (see CommandDetail)
  * @param {{ one: Command }} props
  */
 function CommandFlags({ one }) {
   const flags = one.git?.flags ?? [];
-  if (!flags.length) return null;
-  const tones = flags.map(({ flag }) => FLAG_TONES[flag]);
-  const tone = GRAVEST_FIRST.find((each) => tones.includes(each)) ?? "serious";
+  const tone = gravestFlag(one);
+  if (!tone) return null;
   return h(
     Tag,
     { tone, title: flags.map(({ flag }) => flag).join(", ") },
@@ -763,7 +784,7 @@ function CommandsTab({ slug, id, trace, live }) {
       sortBy: "when",
       descending: false,
       columns: COMMAND_COLUMNS,
-      rowClass: (one) => (one.git?.flags.length ? "row--serious" : null),
+      rowClass: (one) => wrongRow(gravestFlag(one)),
       detail: (one) => h(CommandDetail, { one }),
       empty: "no command matches",
       compact: true,
@@ -784,12 +805,15 @@ function FilesTab({ trace, opened }) {
   const { figures } = trace;
   const { counted } = figures;
   const outside = figures.written_outside;
+  const apart = new Set(outside);
   return h(
     "div",
     { class: "boxes boxes--wide" },
     h(ListBox, {
       title: "files written",
-      items: figures.written,
+      items: figures.written.map((item) =>
+        apart.has(item.name) ? { ...item, wrong: OUTSIDE_THE_PROJECT } : item,
+      ),
       opened,
       all: counted.written.all,
       empty: "no file was written",

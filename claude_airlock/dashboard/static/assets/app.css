@@ -968,6 +968,39 @@ svg {
   box-shadow: inset var(--size-indicator) 0 var(--color-critical);
 }
 
+.row--warning td:first-child {
+  box-shadow: inset var(--size-indicator) 0 var(--color-warning);
+}
+
+/* What went wrong, loudly: a tint of its gravity under the row, on top of
+   its bar, of an event, a line of a log, a row of a table and an item of
+   a list. Not of what opens under a row, which keeps its own. Under the
+   cursor the row takes the cursor's colour alone, as a selection does, its
+   bar still saying it went wrong. */
+.ev--wrong,
+.logline--wrong,
+.ranked__item.row--wrong.row--critical,
+.row--wrong.row--critical:not(.row-detail) > td,
+.ev--wrong button.ev__head:hover {
+  background-image: linear-gradient(var(--color-critical-tint), var(--color-critical-tint));
+}
+
+.ranked__item.row--wrong.row--serious,
+.row--wrong.row--serious:not(.row-detail) > td {
+  background-image: linear-gradient(var(--color-serious-tint), var(--color-serious-tint));
+}
+
+.ranked__item.row--wrong.row--warning,
+.row--wrong.row--warning:not(.row-detail) > td {
+  background-image: linear-gradient(var(--color-warning-tint), var(--color-warning-tint));
+}
+
+.ev--wrong:has(.ev__head:focus-visible),
+.logline--wrong:has(:focus-visible),
+.table tbody tr.row--wrong:has(:focus-visible) > td {
+  background-image: none;
+}
+
 /* The column of names takes what the others leave, its text cut short
    with an ellipsis rather than the table made wider */
 .table .cell-title,
@@ -1257,11 +1290,15 @@ svg {
 }
 
 .logline:hover {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
+}
+
+.logline--wrong {
+  box-shadow: inset var(--size-indicator) 0 var(--color-critical);
 }
 
 .logline:has(:focus-visible) {
-  background: var(--color-surface-cursor);
+  background-color: var(--color-surface-cursor);
   box-shadow: inset var(--size-indicator) 0 var(--color-accent);
 }
 
@@ -1409,7 +1446,7 @@ svg {
 }
 
 .ev:has(.ev__head:focus-visible) {
-  background: var(--color-surface-cursor);
+  background-color: var(--color-surface-cursor);
 }
 
 /* Its text on one baseline, of a line as high as the row, for the line
@@ -1860,6 +1897,25 @@ button.ev__head:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* An item that went wrong, as a row of a table: its bar and its tint as
+   wide as its box */
+.ranked__item.row--wrong {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+}
+
+.ranked__item.row--critical {
+  box-shadow: inset var(--size-indicator) 0 var(--color-critical);
+}
+
+.ranked__item.row--serious {
+  box-shadow: inset var(--size-indicator) 0 var(--color-serious);
+}
+
+.ranked__item.row--warning {
+  box-shadow: inset var(--size-indicator) 0 var(--color-warning);
 }
 
 .ranked__track {

@@ -13,10 +13,11 @@ import { useAnswer, useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
 import { pagedTable, shownOf } from "../components/paged.js";
+import { wrongRow } from "../components/table.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { Cursor, Facts, Loading, PageHeader, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
-import { Ago, Failed, FailedCount } from "./parts.js";
+import { Ago, Failed, FailedCount, placeGravity } from "./parts.js";
 import { ProjectHeader } from "./projects.js";
 
 /** @import { Query } from "../api.js" */
@@ -302,7 +303,7 @@ const placeKey = (one) =>
   `${one.protocol} ${one.named ? "name" : "address"} ${one.host} ${one.port}`;
 
 /** @param {Place} one */
-const placeClass = (one) => (one.denied || one.refused || one.unanswered ? "row--critical" : null);
+const placeClass = (one) => wrongRow(placeGravity(one));
 
 /**
  * The places, of the machine, or of a project by its slug

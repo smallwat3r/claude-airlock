@@ -7,9 +7,18 @@ import { h } from "preact";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
+import { wrongRow } from "./table.js";
+import { Tag } from "./ui.js";
 
 /** @import { HealthPoint } from "../types" */
+/** @import { Gravity } from "./table.js" */
 /** @import { Tone } from "./ui.js" */
+
+/**
+ * An item of a ranked list: its name, its figure, what it says on a
+ * pointer over it, and how it went wrong where it did, with a word of it
+ * @typedef {{ name: string, value: number, title?: string, wrong?: { gravity: Gravity, tag: string } }} RankedItem
+ */
 
 const MARGIN = { top: 8, right: 8, bottom: 18, left: 44 };
 const HEIGHT = 136;
@@ -458,8 +467,10 @@ function LineChart({
  * the rest come on a click of the line that counts them, and go again on
  * another. open: whether they are shown at first, onOpen(open) told of a
  * click, for a list drawn again to keep them as they were. all: how many
- * there are, of a list given cut, those past it said at its end.
- * @param {{ items: readonly { name: string, value: number, title?: string }[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number }} props
+ * there are, of a list given cut, those past it said at its end. An item
+ * that went wrong is marked as a row of a table is, with a tag that says
+ * how.
+ * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number }} props
  */
 export function RankedBars({
   items,
@@ -492,8 +503,19 @@ export function RankedBars({
     shown.map((item) =>
       h(
         "li",
-        { key: item.name, class: "ranked__item", title: item.title || item.name },
-        h("span", { class: "ranked__name" }, item.name),
+        {
+          key: item.name,
+          class: cx("ranked__item", wrongRow(item.wrong?.gravity ?? null)),
+          title: item.title || item.name,
+        },
+        item.wrong
+          ? h(
+              "span",
+              { class: "ranked__name cell-line" },
+              h("span", { class: "cell-name" }, item.name),
+              h(Tag, { tone: item.wrong.gravity }, item.wrong.tag),
+            )
+          : h("span", { class: "ranked__name" }, item.name),
         h(
           "span",
           { class: "ranked__track", "aria-hidden": "true" },

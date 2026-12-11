@@ -175,6 +175,11 @@
   --color-critical: #ff7b72;
   --color-critical-subtle: rgba(255, 123, 114, 0.13);
   --color-neutral: #8a929d;
+  /* What went wrong, under its row as a tint of its gravity: every text
+     at 4.5:1 on it, the pointer over the row too */
+  --color-critical-tint: rgba(255, 123, 114, 0.12);
+  --color-serious-tint: rgba(242, 154, 98, 0.1);
+  --color-warning-tint: rgba(229, 192, 123, 0.09);
 
   /* The kinds of event, quieter than the status colours: the what word of
      an event in the colour of its kind, the button of the kind marked with
@@ -231,6 +236,9 @@
     --color-critical: #bb2f28;
     --color-critical-subtle: rgba(187, 47, 40, 0.09);
     --color-neutral: #5f656d;
+    --color-critical-tint: rgba(187, 47, 40, 0.08);
+    --color-serious-tint: rgba(160, 70, 15, 0.08);
+    --color-warning-tint: rgba(131, 92, 0, 0.085);
     --color-kind-chat: #26467e;
     --color-kind-tools: #6f46a5;
     --color-kind-net: #1e614e;
@@ -278,6 +286,9 @@
   --color-critical: #bb2f28;
   --color-critical-subtle: rgba(187, 47, 40, 0.09);
   --color-neutral: #5f656d;
+  --color-critical-tint: rgba(187, 47, 40, 0.08);
+  --color-serious-tint: rgba(160, 70, 15, 0.08);
+  --color-warning-tint: rgba(131, 92, 0, 0.085);
   --color-kind-chat: #26467e;
   --color-kind-tools: #6f46a5;
   --color-kind-net: #1e614e;

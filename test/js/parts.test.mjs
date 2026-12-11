@@ -1,11 +1,12 @@
 // What several pages say of a run (views/parts.js): the command that
 // reaches its trace from a terminal, whose every part a session can name
-// is read whole by a shell.
+// is read whole by a shell, and how gravely a place it reached went wrong.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { runCommand, shellQuoted } from "/assets/js/views/parts.js";
+import { wrongRow } from "/assets/js/components/table.js";
+import { placeGravity, runCommand, shellQuoted } from "/assets/js/views/parts.js";
 
 // What a session can name a transcript, or a user a directory, that a
 // shell would run, split or expand as it is
@@ -102,4 +103,23 @@ test("a shell runs nothing of the command of a run but cd and claude-airlock", (
 
 test("a run without a conversation has no command", () => {
   assert.equal(runCommand({ ...runOf("x"), conversation: null }), null);
+});
+
+const place = (said) => ({ denied: 0, refused: 0, unanswered: 0, flagged: 0, ...said });
+
+test("a place denied, refused or never answered went gravely wrong, one flagged less so", () => {
+  assert.equal(placeGravity(place({ denied: 1 })), "critical");
+  assert.equal(placeGravity(place({ refused: 3 })), "critical");
+  assert.equal(placeGravity(place({ unanswered: 1 })), "critical");
+  assert.equal(placeGravity(place({ flagged: 2 })), "serious");
+  assert.equal(placeGravity(place({ flagged: 1, refused: 1 })), "critical");
+  assert.equal(placeGravity(place({})), null);
+});
+
+test("a row that went wrong has its bar and its tint, of its gravity, one that did not neither", () => {
+  assert.equal(wrongRow("critical"), "row--wrong row--critical");
+  assert.equal(wrongRow("serious"), "row--wrong row--serious");
+  assert.equal(wrongRow("warning"), "row--wrong row--warning");
+  assert.equal(wrongRow(null), null);
+  assert.equal(wrongRow(placeGravity(place({}))), null);
 });

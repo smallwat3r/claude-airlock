@@ -18,7 +18,7 @@ import { Lines } from "../components/events.js";
 import { parseQuery, statusWord } from "../components/search.js";
 import { Command, ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 
-/** @import { Column } from "../components/table.js" */
+/** @import { Column, Gravity } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
 /** @import { ConversationRef, HealthPoint, ListedFigures, Run, Started, TraceEvent } from "../types" */
 
@@ -456,3 +456,13 @@ export function ConversationRowDetail({ one }) {
 
 /** @param {Run} run */
 export const runRowClass = (run) => run.status === "cut-short" && "row--serious";
+
+/**
+ * How gravely a place a session reached went wrong, none where nothing
+ * did: a connection the egress filter denied, one refused or never
+ * answered, or a place flagged
+ * @param {{ denied: number, refused: number, unanswered: number, flagged: number }} one
+ * @returns {Gravity | null}
+ */
+export const placeGravity = (one) =>
+  one.denied || one.refused || one.unanswered ? "critical" : one.flagged ? "serious" : null;

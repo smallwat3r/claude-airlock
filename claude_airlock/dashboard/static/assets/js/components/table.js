@@ -61,6 +61,18 @@ import { RowToggle, useOpenRows } from "./ui.js";
 /** @typedef {string | number | boolean | null | undefined} SortValue */
 
 /**
+ * How gravely what a row is of went wrong, in the colour said of it
+ * @typedef {"critical" | "serious" | "warning"} Gravity
+ */
+
+/**
+ * The classes of a row that went wrong, none for one that did not: the
+ * bar on its left and the tint under it, of its gravity
+ * @param {Gravity | null} gravity
+ */
+export const wrongRow = (gravity) => (gravity ? `row--wrong row--${gravity}` : null);
+
+/**
  * @param {SortValue} value
  * @returns {value is null | undefined | ""}
  */
