@@ -480,7 +480,8 @@ class Layout:
     # time: a terminal can be made wider or narrower meanwhile
     width: Callable[[], int | None] = _no_width
     # Whether a line of an event is cut at MOST_DETAIL, as a trace is
-    # without --verbose. The chat's are whole, it has windows of its own
+    # without --verbose, and a chat's events are (see Page.events of
+    # chat/terminal/page.py), whole for /show and for a reply in a file
     cut: bool = False
     # The day of the event shown last, when compact
     _day: str = ""
