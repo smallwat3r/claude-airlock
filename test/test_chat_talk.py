@@ -13,7 +13,6 @@ import signal
 import threading
 import time
 import unittest.mock
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -35,8 +34,8 @@ from chat_harness import (
 )
 from harness import LauncherTest
 
+from claude_airlock.chat import asking, pipe, talk
 from claude_airlock.chat import followed as following
-from claude_airlock.chat import pipe, talk
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
@@ -574,10 +573,10 @@ class TalkTest(LauncherTest):
         called: list[str] = []
 
         def ask(
-            prompt: str, typed_since: bool = False, about: Sequence[str] = ()
+            prompt: str, typed_since: bool = False, about: asking.About = asking.no_rows
         ) -> str | None:
             asked.append(prompt)
-            called.append(about[0])
+            called.append(about()[0])
             return "y"
 
         chat._parts.asker.ask = ask

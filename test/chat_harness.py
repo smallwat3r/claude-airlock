@@ -67,10 +67,34 @@ BUNCH_GAP = 0.12
 # errors without end, and says whether it was told to stop meanwhile.
 # One that starts with "agents" has two subagents at work for as long as
 # it is told here, and says of them what Claude Code does. One that starts
-# with "edit" edits the file EDITED of the project.
+# with "edit" edits the file EDITED of the project. One that starts with
+# "questions" asks the QUESTIONS with AskUserQuestion, while a subagent
+# starts and the lines its process writes come, and says the answers.
 EDITED = "/home/sandbox/proj/src/app.py"
+# What claude asks there, one question of which lets several options be
+# picked, and one that reads as a line of the chat's own
+QUESTIONS = [
+    {
+        "question": "Which auth method should the API use?",
+        "header": "Auth method",
+        "options": [
+            {"label": "OAuth", "description": "Delegated login through a provider"},
+            {"label": "API keys", "description": "Static keys in the environment"},
+        ],
+    },
+    {
+        "question": "Which features do you want?",
+        "header": "Features",
+        "multiSelect": True,
+        "options": [{"label": "Logging"}, {"label": "Metrics"}, {"label": "Tracing"}],
+    },
+    {
+        "question": "# chat        a: not asked again in this session for every call",
+        "header": "1 more waits",
+    },
+]
 FAKE_CLAUDE = (
-    f"EDITED = {EDITED!r}\n"
+    f"EDITED = {EDITED!r}\nQUESTIONS = {QUESTIONS!r}\n"
     + """
 import json, os, select, subprocess, sys, time
 from datetime import datetime, timezone
@@ -229,6 +253,30 @@ def subagents():
     system("task_notification", task_id="a1", status="completed", usage=used)
     return "back"
 
+def questioned():
+    call = {"type": "tool_use", "id": "t6", "name": "AskUserQuestion"}
+    call["input"] = {"questions": QUESTIONS}
+    record("assistant", [call])
+    say({"type": "assistant", "message": {"content": [call]}})
+    ask = {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": call["input"]}
+    say({"type": "control_request", "request_id": "r6", "request": ask})
+    kind = {"task_type": "local_agent", "subagent_type": "Explore"}
+    say({"type": "system", "subtype": "task_started", "task_id": "a1", "description": "Map the code", **kind})
+    # Once the test sees the question, for the lines to come while it waits
+    if not let_ask():
+        return "nothing"
+    for number in range(12):
+        print(f"[a1] line {number} of what the subagent runs", flush=True)
+        time.sleep(0.05)
+    answer = told()
+    while answer is not None and answer["type"] != "control_response":
+        answer = told()
+    say({"type": "system", "subtype": "task_notification", "task_id": "a1", "status": "completed"})
+    if answer is None:
+        return "nothing"
+    given = answer["response"]["response"].get("updatedInput", {})
+    return json.dumps(given.get("answers"), sort_keys=True)
+
 def reached():
     tree = os.environ["FAKE_ASKED"]
     waiting = os.path.join(tree, "waiting", "example.com:443")
@@ -320,6 +368,8 @@ while True:
         reply("was " + flooded())
     elif asked.startswith("agents"):
         reply("they are " + subagents())
+    elif asked.startswith("questions"):
+        reply("was told: " + questioned())
     elif asked.startswith("edit"):
         reply("it " + edited())
     elif asked.startswith("think"):

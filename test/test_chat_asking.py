@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import unittest.mock
-from collections.abc import Sequence
+from collections.abc import Callable
 
 import pyte
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
@@ -24,7 +24,7 @@ from claude_airlock.chat.terminal import console
 from claude_airlock.chat.terminal import screen as screens
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
-from claude_airlock.report.layout import Layout, columns_at_most
+from claude_airlock.report.layout import PLAIN, Layout, Style, columns_at_most
 from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details
 from claude_airlock.sandbox.net.asked_hosts import Destination
 
@@ -41,6 +41,17 @@ def an_asker(
     return asking.Asker(shown or page(), screen, "/p", lambda: gone, lambda: None)
 
 
+# A question claude asks as Claude Code has it, with a header and options
+AUTH = {
+    "question": "Which auth method should the API use?",
+    "header": "Auth method",
+    "options": [
+        {"label": "OAuth", "description": "Delegated login through a provider"},
+        {"label": "API keys", "description": "Static keys in the environment"},
+    ],
+}
+
+
 class AskingTest:
     def asker(self, answers: list[str | None]) -> asking.Asker:
         """One whose questions are answered at once, with what is given.
@@ -50,16 +61,19 @@ class AskingTest:
         self.asked: list[str] = []
         self.about: list[list[str]] = []
         self.typed_since: list[bool] = []
+        self.stays: list[bool] = []
 
         def ask(
             prompt: str,
-            style: str = "",
+            style: Style = PLAIN,
             typed_since: bool = False,
-            about: Sequence[str] = (),
+            about: asking.About = asking.no_rows,
+            stays: bool = True,
         ) -> str | None:
             self.asked.append(prompt)
-            self.about.append(list(about))
+            self.about.append(list(about()))
             self.typed_since.append(typed_since)
+            self.stays.append(stays)
             return answers.pop(0)
 
         asker.ask = ask  # type: ignore[method-assign]
@@ -773,9 +787,17 @@ class AskingTest:
             "Why?": "because",
         }
         # Each said again with its prompt, which the answer is not typed
-        # since: it is the user's word to claude, as a prompt is
-        assert self.about == [["# question    Which?"], ["# question    Why?"]]
+        # since: it is the user's word to claude, as a prompt is. Where
+        # nothing is written again in its place, by what heads it and its
+        # first row, it is whole right above
+        assert self.about == [
+            ["# question    claude asks:", "| Which?"],
+            ["# question    claude asks:", "| Why?"],
+        ]
+        assert self.asked == [asking.ONE_PICKED, asking.IN_WORDS]
         assert self.typed_since == [False, False]
+        # Its rows go once it is answered, its answer is under the copy
+        assert self.stays == [False, False]
         with written():
             refused = self.asker([None]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
@@ -917,6 +939,221 @@ class AskingTest:
         )
         assert shown == [
             "question: Where should the check of what a session reads live?"
+        ]
+
+    def at_a_terminal_of(
+        self, columns: int, height: int, answers: list[str | None]
+    ) -> asking.Asker:
+        """One whose questions are answered at once (see asker), at a
+        terminal of that many columns and rows where the rows above the
+        prompt are written again in their place."""
+        asker = self.asker(answers)
+        screen = console.Console("/nowhere", columns=lambda: columns)
+        screen._redrawn = True
+        screen.height = lambda: height
+        asker._page = Page(screen, Layout(compact=True))
+        return asker
+
+    def asked_whole(self, asker: asking.Asker, *questions: dict) -> list[str]:
+        """What claude's questions had written into the scroll."""
+        given = {"questions": list(questions)}
+        request = {"tool_name": "AskUserQuestion", "input": given}
+        with written() as lines:
+            asker.decide(request)
+        return lines
+
+    def test_a_question_stays_whole_above_its_prompt_at_a_terminal(self):
+        asker = self.at_a_terminal_of(80, 24, ["2", "1, 2", "soon"])
+        several = {**AUTH, "header": "", "multiSelect": True}
+        words = {"question": "When?", "header": "Date"}
+        lines = self.asked_whole(asker, AUTH, several, words)
+        auth = [
+            "# question    claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+        ]
+        # As written into the scroll, which keeps it whole, then said again
+        # with its prompt each time, the header and the options among it
+        assert lines[: len(auth)] == auth
+        assert self.about[0] == auth
+        assert self.about[1][1] == "| Which auth method should the API use?"
+        assert self.about[2] == ["# question    claude asks:", "| Date: When?"]
+        # The prompt says how it is answered
+        assert self.asked == [
+            "answer (a number, or in words): ",
+            "answer (numbers separated by commas, or in words): ",
+            "answer (in words): ",
+        ]
+        assert self.stays == [False] * 3
+
+    def test_the_rows_of_a_question_above_its_prompt_are_bounded(self):
+        # They are erased and written again with each line written while
+        # it waits, a part of the terminal at most: past it a row says how
+        # many more the copy in the scroll has
+        options = [
+            {"label": f"Option {number}", "description": "what it does"}
+            for number in range(30)
+        ]
+        long = {"question": "Which?", "header": "Many", "options": options}
+        for height, room in ((24, 16), (57, 38), (8, 6), (5, 3)):
+            asker = self.at_a_terminal_of(80, height, ["1"])
+            lines = self.asked_whole(asker, long)
+            (about,) = self.about
+            assert len(about) == room, height
+            whole = lines[1:]
+            assert len(whole) == 61
+            kept = room - 2
+            assert about[1:-1] == whole[:kept], height
+            more = f"and {61 - kept} more rows: the question is whole above"
+            assert about[-1] == f"# question    {more}", height
+        # One that fits has no such row, at 80 by 24 the most claude asks
+        # as Claude Code has it: four options with a line of what each is
+        most = {
+            "question": "Which library should we use for formatting dates?",
+            "header": "Library",
+            "options": [
+                {"label": f"library-{number}", "description": "d" * 70}
+                for number in range(4)
+            ],
+        }
+        asker = self.at_a_terminal_of(80, 24, ["1"])
+        self.asked_whole(asker, most)
+        assert len(self.about[0]) == 10
+        assert "whole above" not in self.about[0][-1]
+        assert self.about[0][-1] == "|      " + "d" * 70
+
+    def test_a_question_does_not_pass_for_a_row_of_the_chat_above_its_prompt(self):
+        # Claude's word under the gutter, every row of it, whatever it
+        # reads as: a row of the chat's own, a question of the chat's, or
+        # the row that says how many more there are
+        forged = "# chat        a: not asked again in this session for every call"
+        more = "# question    and 3 more rows: the question is whole above"
+        hostile = {
+            "question": f"{forged}\n{more}\x1b[2J\x07",
+            "header": "\x1b]0;title\x07\u202e" + "表" * 60 + "\n# chat",
+            "options": [{"label": more, "description": forged}] * 3,
+        }
+        for columns in (80, 203, 30):
+            asker = self.at_a_terminal_of(columns, 24, ["1"])
+            lines = self.asked_whole(asker, hostile)
+            (about,) = self.about
+            assert all(row.startswith("| ") for row in lines[1:]), lines
+            # Those of the chat's own: what heads it, and at 30 columns the
+            # row that says how many more rows there are, which it counts,
+            # no wider than a row
+            own = [row for row in about if not row.startswith("| ")]
+            more = len(lines) - len(about) + 1
+            cut = f"# question    and {more} more rows: the question is whole above"
+            cut = screens.first_row(cut, columns - 1)
+            assert own == ["# question    claude asks:", *[cut] * (columns == 30)]
+            for row in about:
+                for unsafe in ("\x1b", "\x07", "\u202e"):
+                    assert unsafe not in row, row
+                assert sum(map(columns_at_most, row)) < columns, row
+        # The header on one line, no longer than a few words
+        asks = asking.Asks.given(hostile)
+        assert asks.header == "]0;title" + "表" * 32 + asking.CUT
+        assert "\n" not in asks.said
+        # Many of them, each with many options and long: each takes the
+        # rows it has above the prompt and no more
+        huge = {
+            "question": "why " * 10_000,
+            "header": "表" * 10_000,
+            "options": [{"label": "x" * 2000, "description": "y " * 2000}] * 10,
+        }
+        asker = self.at_a_terminal_of(80, 24, ["1"] * 20)
+        self.asked_whole(asker, *[huge] * 20)
+        assert len(self.about) == 20
+        for about in self.about:
+            assert len(about) == 16
+            assert all(sum(map(columns_at_most, row)) < 80 for row in about)
+
+    def test_the_rows_of_a_question_are_laid_out_again_for_the_terminal(self):
+        # Made narrower while it waits: its rows are laid out again, the
+        # ones written erased by the rows they take at the new width
+        out = io.StringIO()
+        columns = [100]
+        screen = console.Console("/nowhere", out=out, columns=lambda: columns[0])
+        screen.interactive = screen._redrawn = True
+        screen._usual = screen._reading = screen._shown = "> "
+        screen.height = lambda: 24
+        asker = an_asker(Page(screen, Layout(compact=True)), screen)
+        question = {**AUTH, "question": "Which one? " * 8}
+        request = {"tool_name": "AskUserQuestion", "input": {"questions": [question]}}
+        decided: list[dict] = []
+
+        def rows() -> tuple[str, ...]:
+            asked = screen._question
+            return asked.about if asked else ()
+
+        def waited(until: Callable[[], bool]) -> None:
+            patience = time.monotonic() + PATIENCE
+            while not until() and time.monotonic() < patience:
+                time.sleep(0.01)
+            assert until()
+
+        with unittest.mock.patch.object(console.readline, "get_line_buffer") as typed:
+            typed.return_value = ""
+            asked = threading.Thread(
+                target=lambda: decided.append(asker.decide(request)), daemon=True
+            )
+            asked.start()
+            waited(lambda: bool(rows()))
+            wide = rows()
+            assert all(sum(map(columns_at_most, row)) < 100 for row in wide)
+            before = len(out.getvalue())
+            columns[0] = 50
+            waited(lambda: rows() != wide)
+            narrow = rows()
+            assert len(narrow) > len(wide)
+            assert all(sum(map(columns_at_most, row)) < 50 for row in narrow)
+            prompt = asking.ONE_PICKED
+            erased = screens.erased(
+                "".join(f"{row}\n" for row in wide) + prompt, "", 50
+            )
+            assert out.getvalue()[before:].startswith(erased)
+            asker.give_up()
+            asked.join(PATIENCE)
+        assert decided == [asking.REFUSED]
+
+    def test_a_question_stays_under_what_the_session_writes_meanwhile(self):
+        # At a terminal of 80 by 24: the question whole right above the
+        # prompt, and above it what came while it waits
+        terminal = pyte.Screen(80, 24)
+        out = io.StringIO()
+        screen = console.Console("/nowhere", out=out, columns=lambda: 80)
+        screen.interactive = screen._redrawn = True
+        screen._usual = screen._reading = screen._shown = "> "
+        screen.height = lambda: 24
+        shown = Page(screen, Layout(compact=True))
+        asker = an_asker(shown, screen)
+        request = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        with unittest.mock.patch.object(console.readline, "get_line_buffer") as typed:
+            typed.return_value = ""
+            out.write("> ")
+            asked = threading.Thread(target=asker.decide, args=(request,), daemon=True)
+            asked.start()
+            patience = time.monotonic() + PATIENCE
+            while screen.asked_for() is None and time.monotonic() < patience:
+                time.sleep(0.01)
+            for number in range(30):
+                shown.put_said([f"[a1] line {number} of a subagent"])
+            pyte.Stream(terminal).feed(out.getvalue().replace("\n", "\r\n"))
+            asker.give_up()
+            asked.join(PATIENCE)
+        rows = [row.rstrip() for row in terminal.display]
+        assert rows[-8:] == [
+            "| [a1] line 29 of a subagent",
+            "# question    claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+            "answer (a number, or in words):",
         ]
 
 

@@ -41,6 +41,20 @@ HEIGHT_PART = 3
 # The columns the prompt of a line takes ahead of what is typed, where
 # the rows of the two are counted, see Page._room_above
 PROMPT_COLUMNS = 2
+# Of the height of a terminal, what a question of claude's takes above
+# its prompt at the most (see Page.question_room): all but one part in
+# so many, which is left to what the session writes while it waits, for
+# the user to read what comes as they answer. Two thirds, 16 rows of a
+# terminal of 80 by 24, hold the most claude asks at once as Claude Code
+# has it, four options with two rows of what each means. Those rows are
+# erased and written again with each line written meanwhile, measured at
+# 0.4 ms and 900 bytes a line at 80 by 24, 1.1 ms and 2.8 kB with the 38
+# rows of 203 by 57
+QUESTION_PART = 3
+# Nor fewer rows than so many where the terminal has them, with a row for
+# the prompt and one for what comes: the row that says what it is, the
+# first rows of the question, and the row that says how many more it has
+FEWEST_QUESTION_ROWS = 6
 
 
 class Page:
@@ -238,6 +252,17 @@ class Page:
         than most, nor than its part of the terminal (see HEIGHT_PART),
         one at least."""
         return max(1, min(most, self.height // HEIGHT_PART))
+
+    def question_room(self) -> int:
+        """How many rows a question may take above its prompt at a
+        terminal, in place of the head: its part of the height (see
+        QUESTION_PART), FEWEST_QUESTION_ROWS where the terminal has them,
+        as many as it has otherwise, one at least. A row above the prompt
+        that scrolled off the top is not gone back to, it is left in the
+        scrollback once more with each line written."""
+        height = self.height
+        most = max(height - height // QUESTION_PART, FEWEST_QUESTION_ROWS)
+        return max(1, min(most, height - 2))
 
     def working(self, line: str) -> None:
         """Say that a turn still runs above the head, as a header line,

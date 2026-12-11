@@ -435,10 +435,34 @@ would take more than 5000 rows or a million characters to show: it
 could not be read before it is answered. Claude is told why. A file of a
 few thousand lines that claude writes whole is still asked about.
 
-When claude asks you a question with options, it is shown above the
-prompt as claude wrote it, the options numbered, and you answer with a
-number, several numbers separated by commas, or in words. The question
-is said again on the row right above the prompt.
+When claude asks you a question, it is shown as claude wrote it, after
+its header, each option numbered with what it means under it. It stays
+above the prompt until you answer: whatever is written while it waits,
+a subagent's lines among it, comes above it, never between it and the
+prompt. The prompt says how to answer: a number, several separated by
+commas where claude lets you pick more than one, or in words.
+
+```
+# question    claude asks:
+| Auth method: Which auth method should the API use?
+|   1. OAuth
+|      Delegated login through a provider
+|   2. API keys
+|      Static keys in the environment
+answer (a number, or in words):
+```
+
+- It is also written once into the scroll as it is asked, the copy that
+  stays once you answered it. The rows above the prompt go then.
+- At a terminal it takes no more than two thirds of the rows, and is
+  laid out again when the terminal gets wider or narrower. A longer
+  question shows as many of its rows as fit, then how many more there
+  are (`and 12 more rows: the question is whole above`), whole in its
+  copy above.
+- In an Emacs shell buffer or a file, where nothing is written again in
+  its place, the copy is all of it, right above the prompt. Each prompt
+  that comes while it waits has the row that says what it is and the
+  first of the question over it.
 
 A line answers a question only once you could read it:
 

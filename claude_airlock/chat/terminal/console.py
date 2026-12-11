@@ -266,10 +266,17 @@ class Question:
     asks, the rows above it that say what about, and since when it is
     before the user, as the prompt of a line being read. None while it is
     not: no answer can be read then, and another question starts without
-    one. The same question whenever it came."""
+    one. The same question whenever it came.
+
+    Whether its rows stay above the line that answers it once that is
+    entered, at a terminal: those of a call, which say what the answer
+    allowed. Not those of a question claude asks, which say again what
+    was written into the scroll above whole: they go, as the head of a
+    prompt does."""
 
     prompt: str
     about: tuple[str, ...] = ()
+    stays: bool = True
     since: float | None = field(default=None, compare=False)
 
 
@@ -729,12 +736,15 @@ class Console:
         the screen once it is no longer true, the lines that said what ran
         then most of all, and a copy of the status for each line entered
         would pile up. The next prompt has the head as it is then. The
-        rows above a question stay as they are, see ask. Called with the
-        lock held."""
+        rows above a question stay as they are, unless it is one whose
+        rows go with its answer, see Question. Called with the lock
+        held."""
         prompt = self._reading
         line = shown_typed(line)
         styled = bool(self._sent and line.strip())
-        headed = self._headed and self._question is None and bool(self._above())
+        question = self._question
+        gone = self._headed if question is None else not question.stays
+        headed = gone and bool(self._above())
         marked = self._opens_command()
         if prompt is None or not (styled or headed or marked):
             return
@@ -864,16 +874,19 @@ class Console:
         if self._reading is not None and self._headed and self._asked is None:
             self._put("", self._reading)
 
-    def ask(self, prompt: Prompt | None, about: Sequence[str] = ()) -> None:
+    def ask(
+        self, prompt: Prompt | None, about: Sequence[str] = (), stays: bool = True
+    ) -> None:
         """Have the next line read with a prompt of its own, the one being
         read too, or with none for the usual one again. For a question
         that comes while the user is at the prompt, and for one that is
         over without a line: the line being read is not its answer. What
         it asks about are rows above it in place of the head, no wider
         than a row of the terminal each, as the head's: written again
-        with it each time it is, whatever is written meanwhile."""
+        with it each time it is, whatever is written meanwhile. They stay
+        above the line that answers it unless told, see Question."""
         with self._lock:
-            asked = None if prompt is None else Question(prompt, tuple(about))
+            asked = None if prompt is None else Question(prompt, tuple(about), stays)
             if asked == self._question:
                 return
             # One that differs starts as not yet before the user
@@ -889,6 +902,22 @@ class Console:
             self._reading = shown
             if prompt is not None:
                 self._asked_at = came
+
+    def set_about(self, about: Sequence[str]) -> None:
+        """Have the rows above the question asked say this from now on,
+        the question the same, and before the user since it came: laid
+        out again for a terminal that is wider or narrower, or saying
+        how many more wait after it. At a terminal they are written again
+        in their place, as the head is when it changes: the rows that
+        were are erased by those they take at the width it has now (see
+        erased). Anywhere else with the prompt, the next time it is."""
+        with self._lock:
+            question = self._question
+            if question is None or tuple(about) == question.about:
+                return
+            self._question = dataclasses.replace(question, about=tuple(about))
+            if self._redrawn and self._reading is not None:
+                self._put("", self._reading)
 
     def _keys_waiting(self) -> bool:
         """Whether keys were typed that nothing has read yet, at a

@@ -255,6 +255,68 @@ class ConsoleTest(LauncherTest):
             screen._entered("y")
         assert out.getvalue().endswith("allow? \x1b[1A\r\x1b[J\x1b[1mallow? y\x1b[0m\n")
 
+    def test_at_a_terminal_the_rows_of_a_question_of_claude_go_once_answered(self):
+        # They say again what was written into the scroll whole, its
+        # answer is under that: as the head, they go with the prompt
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out, sent=BOLD)
+        screen._redrawn, screen._reading, screen._shown = True, "> ", "> "
+        rows = ["# question    claude asks:", "| Which?", "|   1. Red"]
+        with unittest.mock.patch.object(console.readline, "get_line_buffer") as typed:
+            typed.return_value = ""
+            screen.ask(screens.as_prompt("answer: "), rows, stays=False)
+            assert out.getvalue() == "\r\x1b[J" + "\n".join(rows) + "\nanswer: "
+            screen._entered("1")
+        # From the row under the line, up past it and its three rows
+        gone = "\x1b[1A\x1b[3A\r\x1b[J"
+        assert out.getvalue().endswith(f"answer: {gone}\x1b[1manswer: 1\x1b[0m\n")
+
+    def test_the_rows_of_a_question_are_written_again_as_it_still_waits(self):
+        # Laid out again for a terminal made narrower: the rows written at
+        # the width it had are erased by those they take at the new one,
+        # as the head's are, and it is before the user since it came
+        out = io.StringIO()
+        columns = [100]
+        screen = console.Console(str(self.project), out=out, columns=lambda: columns[0])
+        screen._redrawn, screen._reading, screen._shown = True, "> ", "> "
+        wide = ["# question    claude asks:", "| " + "x" * 90]
+        narrow = ["# question    claude asks:", "| " + "x" * 57, "| " + "x" * 33]
+        clock = [100.0]
+        with (
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+            unittest.mock.patch.object(console.time, "monotonic", lambda: clock[0]),
+        ):
+            typed.return_value = ""
+            screen.ask(screens.as_prompt("answer: "), wide, stays=False)
+            clock[0] += 5
+            columns[0] = 60
+            before = len(out.getvalue())
+            screen.set_about(narrow)
+            # The same again writes nothing
+            screen.set_about(list(narrow))
+            assert screen.asked_for() == 5
+        # Three rows above the prompt's: the second of the two wrapped at 60
+        again = out.getvalue()[before:]
+        assert again == "\x1b[3A\r\x1b[J" + "\n".join(narrow) + "\nanswer: "
+        assert screen._question == console.Question(
+            screens.as_prompt("answer: "), tuple(narrow), stays=False
+        )
+        # Anywhere else nothing is written for it: the next prompt has them
+        out = io.StringIO()
+        screen = console.Console(str(self.project), out=out)
+        screen._reading, screen._on_screen = "> ", True
+        screen.ask(screens.as_prompt("answer: "), wide)
+        screen.set_about(narrow)
+        assert out.getvalue() == "\n" + "\n".join(wide) + "\nanswer: "
+        screen.write([Shown("one")])
+        assert out.getvalue().endswith("\none\n" + "\n".join(narrow) + "\nanswer: ")
+        # Nor is anything made of rows for no question
+        screen.ask(None)
+        written_by_now = out.getvalue()
+        screen.set_about(wide)
+        assert out.getvalue() == written_by_now
+        assert screen._question is None
+
     def test_at_a_terminal_the_head_is_written_again_in_its_place(self):
         out = io.StringIO()
         screen = console.Console(str(self.project), out=out, columns=lambda: 40)

@@ -140,6 +140,64 @@ class TerminalTest(LineModeTest):
         assert "sent, claude takes it up" not in said
         assert turns(said) == 1
 
+    def test_at_a_terminal_a_question_of_claude_stays_whole_above_the_prompt(self):
+        last = "[a1] line 11 of what the subagent runs"
+        said = self.at_a_terminal(
+            ("> ", "questions\r"),
+            (asking.ONE_PICKED, self.let_ask),
+            (last, Paused("2\r")),
+            (asking.SEVERAL_PICKED, Paused("1, 3\r")),
+            (asking.IN_WORDS, Paused("fine\r")),
+            ("was told", "\x04"),
+            LINES="30",
+        )
+        # As it was on the screen once the subagent's lines came: they are
+        # above the question, its rows whole above the prompt
+        shown = said[
+            : said.index(asking.ONE_PICKED, said.rindex(last)) + len(asking.ONE_PICKED)
+        ]
+        terminal = pyte.Screen(100, 30)
+        pyte.Stream(terminal).feed(shown.replace("\n", "\r\n"))
+        rows = [row.rstrip() for row in terminal.display]
+        end = rows.index(asking.ONE_PICKED.rstrip())
+        assert rows[end - 7 : end] == [
+            f"| {last}",
+            "# question    claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+        ]
+        # Each answered in turn, the options picked by their numbers, the
+        # one that reads as a line of the chat's own under the gutter
+        replied = said.replace("\n| ", " ")
+        assert '"Which auth method should the API use?": "API keys"' in replied
+        assert '"Which features do you want?": "Logging, Tracing"' in replied
+        assert 'in this session for every call": "fine"' in replied
+        assert "\n| 1 more waits: # chat        a: not asked again" in said
+        assert turns(said) == 1
+
+    def test_in_a_shell_buffer_of_emacs_a_question_of_claude_is_whole_once(self):
+        said = self.at_a_terminal(
+            ("> ", "questions\n"),
+            (asking.ONE_PICKED, self.let_ask),
+            ("line 11 of what", Paused("2\n")),
+            (asking.SEVERAL_PICKED, Paused("1\n")),
+            (asking.IN_WORDS, Paused("fine\n")),
+            ("was told", "\x04"),
+            term="dumb",
+        )
+        # Whole once, right above the prompt, then over each prompt that
+        # comes while it waits what it is and its first row
+        assert said.count("|   1. OAuth\n") == 1
+        heading = "# question    claude asks:\n"
+        first = "| Auth method: Which auth method should the API use?\n"
+        again = f"{heading}{first}{asking.ONE_PICKED}"
+        assert said.count(again) >= 2
+        assert f"[a1] line 11 of what the subagent runs\n{again}" in said
+        assert '"Which features do you want?": "Logging"' in said
+
     def test_at_a_terminal_tab_completes_a_command(self):
         # The help is written: the line was entered as the command it is
         said = self.at_a_terminal(("> ", "/he\t\r"), ("drops the line", "\x04"))
