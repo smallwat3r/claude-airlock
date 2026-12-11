@@ -1,7 +1,7 @@
 // The events of a conversation (components/events.js): what a query of
 // them asks the API, the joining of a page to those shown, of a trace
-// that a running session makes grow between two pages, and the kind each
-// is coloured as.
+// that a running session makes grow between two pages, the kind each is
+// coloured as and the time since the one before each.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import {
   dayStarts,
   eventKeys,
   fromStart,
+  gapsOf,
   kindOf,
   listRows,
   withPage,
@@ -325,4 +326,54 @@ test("someone the page does not know is of no kind", () => {
   for (const who of ["system", "Sandbox", "__proto__", ""]) {
     assert.equal(kindOf({ who, what: "net", call: false }), "other", who);
   }
+});
+
+const when = (i, t) => ({ ...event(i), t });
+
+test("each event shown says the time since the one shown before it, whichever way they are listed", () => {
+  const oldestFirst = [when(1, 100), when(2, 100.25), when(5, 130), when(9, 131.5)];
+  assert.deepEqual(gapsOf(oldestFirst, false), [null, 0.25, 29.75, 1.5]);
+  // Newest first the one before is under it, and the last has none until
+  // the page after it is read
+  assert.deepEqual(gapsOf(oldestFirst.toReversed(), true), [1.5, 29.75, 0.25, null]);
+  assert.deepEqual(gapsOf([], false), []);
+  assert.deepEqual(gapsOf([when(1, 100)], true), [null]);
+});
+
+test("an event without a time, or after one without, has no time since", () => {
+  const events = [when(1, 100), when(2, null), when(3, 104), when(4, 107)];
+  assert.deepEqual(gapsOf(events, false), [null, null, null, 3]);
+  assert.deepEqual(gapsOf(events.toReversed(), true), [3, null, null, null]);
+});
+
+test("the last shown newest first has its time since once the page after it is read", () => {
+  const first = [when(9, 140), when(8, 120)];
+  const both = [...first, when(7, 119.5), when(6, 100)];
+  assert.deepEqual(gapsOf(first, true), [20, null]);
+  assert.deepEqual(gapsOf(both, true), [20, 0.5, 19.5, null]);
+});
+
+test("a row says the time since the event before it, the row of its day none of its own", () => {
+  const newestFirst = [at(10, 1), at(9, 23), at(9, 22)];
+  const rows = listRows(newestFirst, true);
+  assert.deepEqual(
+    rows.map((row) => [row.day, row.gap]),
+    [
+      [true, null],
+      [false, 7200],
+      [true, null],
+      [false, 3600],
+      [false, null],
+    ],
+  );
+  assert.deepEqual(
+    listRows(newestFirst.toReversed()).map((row) => [row.day, row.gap]),
+    [
+      [true, null],
+      [false, null],
+      [false, 3600],
+      [true, null],
+      [false, 7200],
+    ],
+  );
 });

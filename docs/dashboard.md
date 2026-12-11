@@ -253,6 +253,7 @@ values:
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `c` | colour each event by its kind, or not, as `colours` does |
+| `d` | say the time since the event before each, or not, as `delta` does |
 | `t` | switch the theme: the system's, light or dark |
 | `?` | list the keys |
 

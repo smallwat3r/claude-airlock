@@ -53,6 +53,7 @@ td.num,
 .code-block,
 .command-line,
 .cpu,
+.ev__gap,
 .ev__json,
 .ev__lines,
 .ev__link,
@@ -1421,11 +1422,18 @@ svg {
   gap: var(--space-2);
 }
 
+/* Where the lines of an event start: under its who, after its time and
+   the time since the event before where that is shown */
 .evs {
+  --ev-indent: calc(var(--space-2) + var(--size-icon-toggle) + var(--space-3) + var(--size-time) + var(--space-3));
   margin: 0;
   padding: 0;
   list-style: none;
   border-top: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.evs--gaps {
+  --ev-indent: calc(var(--space-2) + var(--size-icon-toggle) + var(--space-3) + var(--size-time) + var(--space-3) + var(--size-gap) + var(--space-3));
 }
 
 .ev {
@@ -1492,6 +1500,20 @@ button.ev__head:hover {
   flex: none;
   width: var(--size-time);
   color: var(--color-text-tertiary);
+}
+
+/* The time since the event before, right aligned for the figures to be
+   read down the column, a long one in the colour of the text */
+.ev__gap {
+  flex: none;
+  width: var(--size-gap);
+  color: var(--color-text-tertiary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ev__gap--long {
+  color: var(--color-text-primary);
 }
 
 .ev__who {
@@ -1579,7 +1601,7 @@ button.ev__head:hover {
 .ev__lines,
 .ev__more,
 .ev__detail {
-  padding-left: calc(var(--space-2) + var(--size-icon-toggle) + var(--space-3) + var(--size-time) + var(--space-3));
+  padding-left: var(--ev-indent);
 }
 
 .ev__lines {

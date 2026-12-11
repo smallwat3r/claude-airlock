@@ -179,6 +179,27 @@ test("a length of time runs its two largest units together, none below nothing",
   assert.equal(fmt.duration(-5), "0s");
 });
 
+test("the time between two events is in milliseconds below a second, tenths below a minute", () => {
+  assert.equal(fmt.gap(0), "0ms");
+  assert.equal(fmt.gap(0.0123), "12ms");
+  assert.equal(fmt.gap(0.999), "999ms");
+  assert.equal(fmt.gap(1), "1.0s");
+  assert.equal(fmt.gap(1.44), "1.4s");
+  assert.equal(fmt.gap(10), "10.0s");
+  assert.equal(fmt.gap(59.94), "59.9s");
+  assert.equal(fmt.gap(60), "1m00s");
+  assert.equal(fmt.gap(89.6), "1m30s");
+  assert.equal(fmt.gap(3725), "1h02m");
+  // Rounded up to the next unit, never to a thousand of the one below it
+  assert.equal(fmt.gap(0.9996), "1.0s");
+  assert.equal(fmt.gap(59.96), "1m00s");
+  // Of events the trace has out of order of their times
+  assert.equal(fmt.gap(-0.25), "-250ms");
+  assert.equal(fmt.gap(-75), "-1m15s");
+  assert.equal(fmt.gap(-0), "0ms");
+  for (const value of [null, undefined, NaN, Infinity, "1"]) assert.equal(fmt.gap(value), fmt.NONE);
+});
+
 test("a time ago is said in its largest unit, a moment ahead as now", () => {
   const now = Date.UTC(2026, 11, 10, 12, 0, 0) / 1000;
   assert.equal(fmt.ago(now - 5, now), "now");

@@ -113,6 +113,11 @@ const COMMANDS = [
     keys: "c",
     run: store.switchKindColours,
   },
+  {
+    title: "the time since the event before each, or not",
+    keys: "d",
+    run: store.switchGaps,
+  },
   { title: "show the keys", keys: "?", run: () => open("help") },
 ];
 
@@ -146,7 +151,13 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  ["the events", [[["c"], "colour each by its kind, or not"]]],
+  [
+    "the events",
+    [
+      [["c"], "colour each by its kind, or not"],
+      [["d"], "the time since the one before each, or not"],
+    ],
+  ],
   [
     "queries",
     [
@@ -518,6 +529,7 @@ function keysOf(main) {
       "?": () => open("help"),
       t: cycleTheme,
       c: store.switchKindColours,
+      d: store.switchGaps,
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),
       o: toggleRow,

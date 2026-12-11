@@ -164,6 +164,23 @@ export function duration(seconds) {
   return `${s}s`;
 }
 
+/**
+ * The time between two events, tersely: in milliseconds below a second,
+ * in seconds to a tenth below a minute, then as a length of time (see
+ * duration). One below none, of events out of order, with its minus.
+ * @param {unknown} seconds
+ * @returns {string}
+ */
+export function gap(seconds) {
+  if (!isNumber(seconds)) return NONE;
+  if (seconds < 0) return `-${gap(-seconds)}`;
+  const ms = Math.round(seconds * 1000);
+  if (ms < 1000) return `${ms}ms`;
+  const tenths = Math.round(seconds * 10);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`;
+  return duration(Math.round(seconds));
+}
+
 /** @param {unknown} epoch */
 export function time(epoch) {
   return isNumber(epoch) ? clock.format(new Date(epoch * 1000)) : NONE;

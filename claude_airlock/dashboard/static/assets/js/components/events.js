@@ -34,6 +34,10 @@ const KEYS = ["who", "what", "is"];
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
+// A time since the event before that stands out, in seconds: longer than
+// a command or a step of the model takes as a rule, a stall or a wait,
+// where most follow each other within a second or two
+const LONG_GAP = 10;
 
 /**
  * The kind of an event, as the presets choose it and its colour says it
@@ -267,10 +271,28 @@ function Whole({ event, answer, words }) {
  */
 
 /**
- * An event of the log. whole: how all of it is read, for one that opens.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null }} props
+ * The time since the event before, quiet, and less so where it is long:
+ * blank where there is none to tell. Said in words to a screen reader.
+ * @param {{ seconds: number | null }} props
  */
-function EventRow({ event, words, whole }) {
+function Gap({ seconds }) {
+  if (seconds === null) return h("span", { class: "ev__gap" });
+  const said = `${fmt.gap(seconds)} since the event before`;
+  return h(
+    "span",
+    { class: cx("ev__gap", seconds >= LONG_GAP && "ev__gap--long"), title: said },
+    h("span", { "aria-hidden": "true" }, seconds < 0 ? fmt.gap(seconds) : `+${fmt.gap(seconds)}`),
+    h("span", { class: "visually-hidden" }, said),
+  );
+}
+
+/**
+ * An event of the log. whole: how all of it is read, for one that opens.
+ * gap: the time since the event before, none where there is none to tell,
+ * undefined while the reader has not asked for it.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null }} props
+ */
+function EventRow({ event, words, whole, gap }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -311,6 +333,7 @@ function EventRow({ event, words, whole }) {
       { class: "ev__time", dateTime: fmt.isoTime(event.t), title: fmt.fullTime(event.t) },
       fmt.time(event.t),
     ),
+    gap === undefined ? null : h(Gap, { seconds: gap }),
     h("span", { class: cx("ev__who", `ev__who--${event.who}`) }, event.who),
     h("span", { class: cx("ev__what", `kind--${kindOf(event)}`) }, event.what),
     wrong
@@ -478,28 +501,58 @@ export function eventKeys(events) {
  * @property {unknown} problem
  * @property {boolean} stuck Whether the latest page added nothing: no
  *   more is asked for until the reader does
+ * @property {boolean} newest Whether they are the newest first, as they
+ *   were asked for: the order chosen since is not theirs until they are
+ *   read again in it
  * @typedef {Held & ShownState} Shown
  */
 
 /** @type {Shown} */
-const READING = { ...NOTHING, words: [], state: "reading", problem: null, stuck: false };
+const READING = {
+  ...NOTHING,
+  words: [],
+  state: "reading",
+  problem: null,
+  stuck: false,
+  newest: false,
+};
+
+/**
+ * The time since the event before each, in seconds, of those shown: the
+ * one under it newest first, the one above it oldest first. None for the
+ * first of them all, and none newest first for the last shown until the
+ * page after it is read, which has the one before it.
+ * @param {readonly TraceEvent[]} events
+ * @param {boolean} newest
+ * @returns {(number | null)[]}
+ */
+export function gapsOf(events, newest) {
+  return events.map((event, at) => {
+    const before = events[newest ? at + 1 : at - 1];
+    return before && fmt.isNumber(event.t) && fmt.isNumber(before.t) ? event.t - before.t : null;
+  });
+}
 
 /**
  * The rows of a list of events, in the order drawn: one for each event,
  * and before the first event of each day one that says the day (see
  * dayStarts). One list, each row by a key of its own (see eventKeys): a
  * row keeps what the reader opened of it by its key, which rows in a
- * list within the list would not have.
+ * list within the list would not have. Each event's with the time since
+ * the event before it (see gapsOf), as they are listed newest first or
+ * not.
  * @param {readonly TraceEvent[]} events
- * @returns {{ key: string, event: TraceEvent, day: boolean }[]}
+ * @param {boolean} [newest]
+ * @returns {{ key: string, event: TraceEvent, day: boolean, gap: number | null }[]}
  */
-export function listRows(events) {
+export function listRows(events, newest = false) {
   const keys = eventKeys(events);
   const days = dayStarts(events);
+  const gaps = gapsOf(events, newest);
   return events.flatMap((event, at) => {
     const key = keys[at] ?? "";
-    const row = { key, event, day: false };
-    return days.has(at) ? [{ key: `day ${key}`, event, day: true }, row] : [row];
+    const row = { key, event, day: false, gap: gaps[at] ?? null };
+    return days.has(at) ? [{ ...row, key: `day ${key}`, day: true, gap: null }, row] : [row];
   });
 }
 
@@ -544,17 +597,21 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
    * @param {(signal: AbortSignal) => Promise<Held & { stuck?: boolean }>} work
    * @param {Held} before
    * @param {readonly string[]} words
+   * @param {boolean} newest Whether they are asked for the newest first
    */
-  const show = (work, before, words) =>
+  const show = (work, before, words, newest) =>
     requests.run(work).then(
       (done) => {
-        if (done) setShown({ stuck: false, ...done.value, words, state: "read", problem: null });
+        if (done) {
+          const value = done.value;
+          setShown({ stuck: false, ...value, words, newest, state: "read", problem: null });
+        }
       },
       (problem) => {
         if (problem instanceof Locked) goLocked();
         else {
           const { events, made } = before;
-          setShown({ ...READING, events, made, words, state: "failed", problem });
+          setShown({ ...READING, events, made, words, newest, state: "failed", problem });
         }
       },
     );
@@ -562,8 +619,8 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   useEffect(() => {
     const query = askOf(filter.text);
     asked.current = query.ask;
-    setShown({ ...READING, words: query.free });
-    show((signal) => fromStart(pageOf(signal), PAGE), NOTHING, query.free);
+    setShown({ ...READING, words: query.free, newest: latest });
+    show((signal) => fromStart(pageOf(signal), PAGE), NOTHING, query.free, latest);
   }, [filter.text, order, reads]);
   useEffect(() => () => requests.stop(), []);
 
@@ -585,6 +642,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
       },
       held,
       held.words,
+      held.newest,
     );
   };
   useNearEnd(end, () => more());
@@ -595,7 +653,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     const held = latestShown.current;
     if (held.state !== "read") return;
     const want = Math.max(PAGE, held.events.length);
-    show((signal) => fromStart(pageOf(signal), want), held, held.words).finally(() =>
+    show((signal) => fromStart(pageOf(signal), want), held, held.words, held.newest).finally(() =>
       setRereads((count) => count + 1),
     );
   };
@@ -622,7 +680,8 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     stale: again,
     listed: String(rereads),
   };
-  const rows = useMemo(() => listRows(events), [events]);
+  const rows = useMemo(() => listRows(events, shown.newest), [events, shown.newest]);
+  const gaps = store.gaps.value;
 
   return h(
     "section",
@@ -647,6 +706,13 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         { class: "toolbar__end" },
         h("p", { class: "log-status", role: "status", "aria-live": "polite" }, status),
         h(KindColours, null),
+        h(Switch, {
+          on: gaps,
+          label: "delta",
+          title: "Show the time since the event before each",
+          keys: "d",
+          onSwitch: store.switchGaps,
+        }),
         h(
           "button",
           {
@@ -678,14 +744,20 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     h(
       "ol",
       {
-        class: "evs",
+        class: cx("evs", gaps && "evs--gaps"),
         "aria-label": "Events",
         "aria-busy": state === "reading" ? "true" : undefined,
       },
       rows.map((row) =>
         row.day
           ? h("li", { key: row.key, class: "evs__day" }, fmt.dayOf(row.event.t))
-          : h(EventRow, { key: row.key, event: row.event, words: shown.words, whole }),
+          : h(EventRow, {
+              key: row.key,
+              event: row.event,
+              words: shown.words,
+              whole,
+              gap: gaps ? row.gap : undefined,
+            }),
       ),
       state === "read" && !total
         ? h(

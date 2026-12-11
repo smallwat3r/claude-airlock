@@ -70,4 +70,34 @@ test("where the browser refuses its storage the choice lasts as long as the page
   assert.equal(store.kindColours.value, true);
   store.switchKindColours();
   assert.equal(store.kindColours.value, false);
+  store.switchGaps();
+  assert.equal(store.gaps.value, true);
+});
+
+test("the time since the event before is said once the reader asked for it", async () => {
+  const storage = new Storage();
+  const store = await opened("gaps", () => storage);
+  assert.equal(store.gaps.value, false);
+  assert.deepEqual([...storage.kept], []);
+
+  store.switchGaps();
+  assert.equal(store.gaps.value, true);
+  assert.deepEqual([...storage.kept], [["airlock-event-gaps", "on"]]);
+  assert.equal((await opened("gaps-after", () => storage)).gaps.value, true);
+
+  store.switchGaps();
+  assert.equal(store.gaps.value, false);
+  assert.deepEqual([...storage.kept], []);
+  assert.equal((await opened("gaps-off-after", () => storage)).gaps.value, false);
+});
+
+test("the two choices are kept apart", async () => {
+  const storage = new Storage();
+  const store = await opened("apart", () => storage);
+  store.switchGaps();
+  store.switchKindColours();
+  const after = await opened("apart-after", () => storage);
+  assert.deepEqual([after.gaps.value, after.kindColours.value], [true, false]);
+  storage.setItem("airlock-event-gaps", "off");
+  assert.equal((await opened("gaps-other", () => storage)).gaps.value, false);
 });

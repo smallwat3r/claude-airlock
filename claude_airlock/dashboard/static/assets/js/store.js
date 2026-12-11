@@ -32,6 +32,7 @@ const GATHER_MS = 100;
 // Where the reader's choices of how events are drawn are kept, as the
 // theme is: each kept only where it is not the default
 const KIND_COLOURS_KEY = "airlock-kind-colours";
+const GAPS_KEY = "airlock-event-gaps";
 
 export const runs = signal(/** @type {RunsPayload | null} */ (null));
 // The latest first, see withActivity
@@ -51,6 +52,18 @@ export function switchKindColours() {
   const next = !kindColours.value;
   kindColours.value = next;
   keep(KIND_COLOURS_KEY, next ? null : "off");
+}
+
+// Whether each event says the time since the event before it, as it does
+// once the reader asked for that (d)
+export const gaps = signal(kept(GAPS_KEY) === "on");
+
+// Say the time since the event before each, or no longer, for this page
+// and those after
+export function switchGaps() {
+  const next = !gaps.value;
+  gaps.value = next;
+  keep(GAPS_KEY, next ? "on" : null);
 }
 
 /** @param {readonly Pick<ProjectRef, "slug" | "name">[]} projects */
