@@ -19,6 +19,7 @@ from typing import NamedTuple
 from . import __version__
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
+from .chat.terminal.resizing import kept_from_threads
 from .dashboard.maker_start import views_made
 from .dashboard.sidecar import dashboard, dashboard_held
 from .docker import RunArg, container_gone, docker_ok
@@ -348,14 +349,19 @@ def _chats(plan: Plan) -> int:
     with (/resume). Each is a session of its own from start to finish:
     the one before is over, recorded and checked before the next starts,
     in a container of its own. One gone on with is listed, whatever this
-    one was: it keeps its own id, which claude is not given another for."""
-    while True:
-        handover = Handover()
-        status = session(dataclasses.replace(plan, handover=handover))
-        if not handover.session:
-            return status
-        resumed = resumed_args(plan.claude_args, handover.session)
-        plan = dataclasses.replace(plan, claude_args=resumed, unlisted_id="")
+    one was: it keeps its own id, which claude is not given another for.
+    The signal of a resize of the terminal is kept from every thread a
+    session of a chat starts, the launcher's recorders among them, for
+    the one that reads lines alone: editline's handler, run on two
+    threads at once, ends the chat (see chat/terminal/resizing.py)."""
+    with kept_from_threads():
+        while True:
+            handover = Handover()
+            status = session(dataclasses.replace(plan, handover=handover))
+            if not handover.session:
+                return status
+            resumed = resumed_args(plan.claude_args, handover.session)
+            plan = dataclasses.replace(plan, claude_args=resumed, unlisted_id="")
 
 
 def session(plan: Plan) -> int:

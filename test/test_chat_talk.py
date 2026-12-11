@@ -36,6 +36,8 @@ from chat_harness import (
 )
 from harness import ROOT, LauncherTest
 
+from claude_airlock import cli
+from claude_airlock.action import Action
 from claude_airlock.chat import asking, pipe, talk
 from claude_airlock.chat import followed as following
 from claude_airlock.chat import reply as replying
@@ -75,6 +77,34 @@ class TalkTest(LauncherTest):
             chat.run()
         assert signal.SIGWINCH in masks[0]
         # As it was once the chat is over
+        assert signal.SIGWINCH not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
+
+    def test_the_launcher_keeps_it_from_its_threads_for_every_chat_it_runs(self):
+        # Its recorders start before the chat does: one that took the
+        # signal while the chat read ended the chat all the same
+        image = unittest.mock.Mock(tag="img", language_servers=())
+        settings = unittest.mock.Mock()
+        plan = cli.Plan(settings, self.host, image, Action.LINE_MODE, [], [], [])
+        masks: list[set[int | signal.Signals]] = []
+
+        def mask() -> None:
+            masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
+
+        def session(each: cli.Plan) -> int:
+            started = threading.Thread(target=mask)
+            started.start()
+            started.join(PATIENCE)
+            # The first goes on with another (/resume), a session of its own
+            assert each.handover is not None
+            if len(masks) == 1:
+                each.handover.session = SESSION
+            return 0
+
+        with unittest.mock.patch.object(cli, "session", session):
+            assert cli._chats(plan) == 0
+        assert len(masks) == 2
+        assert all(signal.SIGWINCH in each for each in masks)
+        # As it was once the last chat is over
         assert signal.SIGWINCH not in signal.pthread_sigmask(signal.SIG_BLOCK, ())
 
     def test_a_crash_of_the_interpreter_in_a_chat_is_said_on_its_errors(self):
