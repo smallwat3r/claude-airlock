@@ -975,16 +975,50 @@ svg {
   box-shadow: inset var(--size-indicator) 0 var(--color-warning);
 }
 
+/* Each event across its row in a faint tint of its kind, in the events
+   and in a log: the eye finds the network or the processes among the
+   chat before it reads a word. An event of no kind has none, one that
+   went wrong the tint of its gravity in its place (below). The pointer
+   over it darkens the row under its tint, see button.ev__head:hover. */
+.ev--chat,
+.logline--chat {
+  background-image: linear-gradient(var(--color-kind-chat-tint), var(--color-kind-chat-tint));
+}
+
+.ev--tools,
+.logline--tools {
+  background-image: linear-gradient(var(--color-kind-tools-tint), var(--color-kind-tools-tint));
+}
+
+.ev--net,
+.logline--net {
+  background-image: linear-gradient(var(--color-kind-net-tint), var(--color-kind-net-tint));
+}
+
+.ev--proc,
+.logline--proc {
+  background-image: linear-gradient(var(--color-kind-proc-tint), var(--color-kind-proc-tint));
+}
+
+.ev--health,
+.logline--health {
+  background-image: linear-gradient(var(--color-kind-health-tint), var(--color-kind-health-tint));
+}
+
+.ev--doors,
+.logline--doors {
+  background-image: linear-gradient(var(--color-kind-doors-tint), var(--color-kind-doors-tint));
+}
+
 /* What went wrong, loudly: a tint of its gravity under the row, on top of
    its bar, of an event, a line of a log, a row of a table and an item of
-   a list. Not of what opens under a row, which keeps its own. Under the
-   cursor the row takes the cursor's colour alone, as a selection does, its
-   bar still saying it went wrong. */
+   a list, in the place of the tint of its kind. Not of what opens under
+   a row, which keeps its own. Under the cursor the row takes the cursor's
+   colour alone, as a selection does, its bar still saying it went wrong. */
 .ev--wrong,
 .logline--wrong,
 .ranked__item.row--wrong.row--critical,
-.row--wrong.row--critical:not(.row-detail) > td,
-.ev--wrong button.ev__head:hover {
+.row--wrong.row--critical:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-critical-tint), var(--color-critical-tint));
 }
 
@@ -998,8 +1032,8 @@ svg {
   background-image: linear-gradient(var(--color-warning-tint), var(--color-warning-tint));
 }
 
-.ev--wrong:has(.ev__head:focus-visible),
-.logline--wrong:has(:focus-visible),
+.ev:has(.ev__head:focus-visible),
+.logline:has(:focus-visible),
 .table tbody tr.row--wrong:has(:focus-visible) > td {
   background-image: none;
 }
@@ -1480,8 +1514,10 @@ button.ev__head {
   cursor: pointer;
 }
 
+/* Over the tint of its row, as the line of a log has it */
 button.ev__head:hover {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
+  background-image: inherit;
 }
 
 .ev__head:focus-visible {

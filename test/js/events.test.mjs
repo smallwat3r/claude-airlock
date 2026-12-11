@@ -1,9 +1,11 @@
 // The events of a conversation (components/events.js): what a query of
 // them asks the API, the joining of a page to those shown, of a trace
 // that a running session makes grow between two pages, the kind each is
-// coloured as and the time since the one before each.
+// coloured as, its tint across its row, and the time since the one
+// before each.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { query } from "/assets/js/api.js";
 import {
@@ -395,4 +397,49 @@ test("a row says the time since the event before it, the row of its day none of 
       [false, 7200],
     ],
   );
+});
+
+// The stylesheets, as the server gives them
+const ASSETS = new URL("../../claude_airlock/dashboard/static/assets/", import.meta.url);
+const TOKENS = readFileSync(new URL("tokens.css", ASSETS), "utf8");
+const STYLES = readFileSync(new URL("app.css", ASSETS), "utf8");
+const KINDS = PRESETS.flatMap((preset) => (preset.kind ? [preset.kind] : []));
+
+/**
+ * The block of tokens.css that opens where start is
+ * @param {string} start
+ */
+function themeOf(start) {
+  const at = TOKENS.indexOf(start);
+  assert.ok(at >= 0, `tokens.css has no ${start}`);
+  return TOKENS.slice(at, TOKENS.indexOf("}", at));
+}
+
+test("each kind has its colour and the tint of its rows in every theme", () => {
+  assert.deepEqual(KINDS, ["chat", "tools", "net", "proc", "health", "doors"]);
+  const themes = [":root {", ':root:where(:not([data-theme="dark"]))', ':root[data-theme="light"]'];
+  for (const start of themes) {
+    const theme = themeOf(start);
+    for (const kind of KINDS) {
+      assert.match(theme, new RegExp(`--color-kind-${kind}: #`), `${start} ${kind}`);
+      assert.match(theme, new RegExp(`--color-kind-${kind}-tint: rgba\\(`), `${start} ${kind}`);
+    }
+  }
+});
+
+test("each kind tints its rows, and what went wrong takes the place of that tint", () => {
+  const wrong = STYLES.indexOf(".ev--wrong,\n.logline--wrong,");
+  assert.ok(wrong >= 0, "app.css tints no row that went wrong");
+  for (const kind of KINDS) {
+    const rule = STYLES.indexOf(`.ev--${kind},\n.logline--${kind} {`);
+    assert.ok(rule >= 0, `app.css tints no row of ${kind}`);
+    assert.ok(
+      STYLES.slice(rule, STYLES.indexOf("}", rule)).includes(`var(--color-kind-${kind}-tint)`),
+      kind,
+    );
+    // Of the same weight, the later rule is the one a row takes
+    assert.ok(rule < wrong, `the tint of ${kind} comes after that of what went wrong`);
+  }
+  // What is of no kind has no tint
+  assert.ok(!STYLES.includes(".ev--other"));
 });

@@ -33,10 +33,16 @@ function LogLine({ item, names, words, named, open, onToggle }) {
   const event = item.event;
   const where = names.get(item.project) ?? item.project;
   const first = event.lines[0] ?? "";
+  const kind = kindOf(event);
   return h(
     "li",
     {
-      class: cx("logline", event.wrong > 0 && "logline--wrong", open && "logline--open"),
+      class: cx(
+        "logline",
+        `logline--${kind}`,
+        event.wrong > 0 && "logline--wrong",
+        open && "logline--open",
+      ),
       "data-row": "",
       onClick: onRow(onToggle),
     },
@@ -58,7 +64,7 @@ function LogLine({ item, names, words, named, open, onToggle }) {
         )
       : null,
     h("span", { class: cx("logline__who", `ev__who--${event.who}`) }, event.who),
-    h("span", { class: cx("logline__what", `kind--${kindOf(event)}`) }, event.what),
+    h("span", { class: cx("logline__what", `kind--${kind}`) }, event.what),
     h(
       "span",
       { class: "logline__text", title: first || undefined },

@@ -182,17 +182,27 @@
   --color-serious-tint: rgba(242, 154, 98, 0.1);
   --color-warning-tint: rgba(229, 192, 123, 0.09);
 
-  /* The kinds of event, quieter than the status colours: the what word of
-     an event in the colour of its kind, the button of the kind marked with
-     it. Each at 4.5:1 or more on every surface a row is on, a
-     trouble tint under it too, and told apart from each other, the status
-     colours and the text as the common colour blindnesses see them */
+  /* The kinds of event: the what word of an event in the colour of its
+     kind, the button of the kind marked with it. Each at 4.5:1 or more on
+     every surface a row is on, its own tint and a trouble tint under it
+     too, and told apart from each other, the status colours and the text
+     as the common colour blindnesses see them */
   --color-kind-chat: #89a2fa;
   --color-kind-tools: #a786bf;
   --color-kind-net: #6eaa94;
   --color-kind-proc: #d7ce4a;
   --color-kind-health: #e294b8;
   --color-kind-doors: #fdc0b7;
+  /* Each kind across the row of its event, faint: every text of the row
+     at 4.5:1 on it, the pointer over the row too, and fainter than what
+     went wrong, whose tint takes its place. In light of a brighter colour
+     of the kind than its word, whose dark would grey the row */
+  --color-kind-chat-tint: rgba(137, 162, 250, 0.08);
+  --color-kind-tools-tint: rgba(167, 134, 191, 0.08);
+  --color-kind-net-tint: rgba(110, 170, 148, 0.08);
+  --color-kind-proc-tint: rgba(215, 206, 74, 0.08);
+  --color-kind-health-tint: rgba(226, 148, 184, 0.08);
+  --color-kind-doors-tint: rgba(253, 192, 183, 0.08);
 
   /* Data: one series per chart, its limit, and the chrome */
   --color-series-1: #5cc8e0;
@@ -237,15 +247,21 @@
     --color-critical: #bb2f28;
     --color-critical-subtle: rgba(187, 47, 40, 0.09);
     --color-neutral: #5f656d;
-    --color-critical-tint: rgba(187, 47, 40, 0.08);
+    --color-critical-tint: rgba(240, 68, 58, 0.1);
     --color-serious-tint: rgba(160, 70, 15, 0.08);
     --color-warning-tint: rgba(131, 92, 0, 0.085);
-    --color-kind-chat: #26467e;
-    --color-kind-tools: #6f46a5;
-    --color-kind-net: #1e614e;
-    --color-kind-proc: #4f4a08;
-    --color-kind-health: #761c60;
-    --color-kind-doors: #833534;
+    --color-kind-chat: #2b38da;
+    --color-kind-tools: #8e33b2;
+    --color-kind-net: #0a6742;
+    --color-kind-proc: #6e6229;
+    --color-kind-health: #a33277;
+    --color-kind-doors: #9c4a4f;
+    --color-kind-chat-tint: rgba(68, 117, 246, 0.07);
+    --color-kind-tools-tint: rgba(160, 80, 230, 0.07);
+    --color-kind-net-tint: rgba(12, 169, 112, 0.07);
+    --color-kind-proc-tint: rgba(208, 184, 14, 0.07);
+    --color-kind-health-tint: rgba(219, 71, 154, 0.07);
+    --color-kind-doors-tint: rgba(228, 125, 109, 0.07);
     --color-series-1: #0b6a80;
     --color-series-2: #f47230;
     --color-series-3: #00b894;
@@ -287,15 +303,21 @@
   --color-critical: #bb2f28;
   --color-critical-subtle: rgba(187, 47, 40, 0.09);
   --color-neutral: #5f656d;
-  --color-critical-tint: rgba(187, 47, 40, 0.08);
+  --color-critical-tint: rgba(240, 68, 58, 0.1);
   --color-serious-tint: rgba(160, 70, 15, 0.08);
   --color-warning-tint: rgba(131, 92, 0, 0.085);
-  --color-kind-chat: #26467e;
-  --color-kind-tools: #6f46a5;
-  --color-kind-net: #1e614e;
-  --color-kind-proc: #4f4a08;
-  --color-kind-health: #761c60;
-  --color-kind-doors: #833534;
+  --color-kind-chat: #2b38da;
+  --color-kind-tools: #8e33b2;
+  --color-kind-net: #0a6742;
+  --color-kind-proc: #6e6229;
+  --color-kind-health: #a33277;
+  --color-kind-doors: #9c4a4f;
+  --color-kind-chat-tint: rgba(68, 117, 246, 0.07);
+  --color-kind-tools-tint: rgba(160, 80, 230, 0.07);
+  --color-kind-net-tint: rgba(12, 169, 112, 0.07);
+  --color-kind-proc-tint: rgba(208, 184, 14, 0.07);
+  --color-kind-health-tint: rgba(219, 71, 154, 0.07);
+  --color-kind-doors-tint: rgba(228, 125, 109, 0.07);
   --color-series-1: #0b6a80;
   --color-series-2: #f47230;
   --color-series-3: #00b894;

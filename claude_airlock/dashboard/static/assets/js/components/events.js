@@ -316,6 +316,7 @@ function EventRow({ event, words, whole, gap }) {
   }, [open, whole?.listed]);
 
   const wrong = event.wrong > 0;
+  const kind = kindOf(event);
   const head = [
     h(
       "span",
@@ -329,7 +330,7 @@ function EventRow({ event, words, whole, gap }) {
     ),
     gap === undefined ? null : h(Gap, { seconds: gap }),
     h("span", { class: cx("ev__who", `ev__who--${event.who}`) }, event.who),
-    h("span", { class: cx("ev__what", `kind--${kindOf(event)}`) }, event.what),
+    h("span", { class: cx("ev__what", `kind--${kind}`) }, event.what),
     wrong
       ? h(
           "span",
@@ -345,7 +346,13 @@ function EventRow({ event, words, whole, gap }) {
   return h(
     "li",
     {
-      class: cx("ev", wrong && "ev--wrong", event.call && "ev--call", open && "ev--open"),
+      class: cx(
+        "ev",
+        `ev--${kind}`,
+        wrong && "ev--wrong",
+        event.call && "ev--call",
+        open && "ev--open",
+      ),
       "data-row": "",
     },
     whole
