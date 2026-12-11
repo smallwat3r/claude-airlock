@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
+from ...budget import Budget
 from ...recording.net.capture import session_capture
 from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
 from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
@@ -30,6 +31,17 @@ from ...recording.transcripts.compared import Compared
 from ...settings import Host
 from ..transcripts.entries import unreadable_lines
 from .links import Links
+
+# What a capture takes from the budget of a trace for each of its packets,
+# see Recorded.traced: what reading it holds, with the events made of it
+# and the rows of the dashboard's view of those. Of a capture every part of
+# which is at its packet limit (see PACKET_LIMIT of pcap.py), each packet
+# a place of its own, 930,000 packets, reading it holds 394 MB, 444 bytes
+# a packet, and its 480,000 events 450 MB more. Of one whose every packet
+# is an event, its trace and its view took 610 MB of 300,000 packets, 2.1
+# kB a packet. A session can fill its capture, and as many sessions as
+# ran at once in a project are of the trace of a conversation of then
+CAPTURE_HELD = 2048
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,9 @@ class Traced:
     # The numbers the connections of its capture are told by, see
     # links.py: none without a capture, and for one told of alone
     links: Links | None = None
+    # Why its capture was not read, see Recorded.traced: empty for one
+    # that was, and for none
+    unread: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,6 +76,9 @@ class Recorded:
     # From when to when the readings of the sessions' health are kept,
     # see health_within: all that their records hold without
     health: tuple[float, float] | None = field(default=None, kw_only=True)
+    # What reading their captures takes from, see traced: none for no
+    # bound
+    budget: Budget | None = field(default=None, kw_only=True)
 
     @classmethod
     def between(cls, host: Host, start: float, end: float) -> Recorded:
@@ -105,17 +123,36 @@ class Recorded:
     def traced(self) -> list[Traced]:
         """Each session with its capture and the record of its
         processes. The connections of the captures are numbered by one
-        count, see links.py."""
+        count, see links.py. Each capture is read within the budget, see
+        _captured."""
         numbers = itertools.count(1)
         found = []
         for session in self.sessions:
-            capture = session_capture(self.host, session)
+            capture, unread = self._captured(session)
             links = Links(numbers) if capture else None
             record = session_record(self.host, session)
             if record is not None and self.health is not None:
                 record = health_within(record, *self.health)
-            found.append(Traced(session, capture, record, links))
+            found.append(Traced(session, capture, record, links, unread))
         return found
+
+    def _captured(self, session: TracedSession) -> tuple[Capture | None, str]:
+        """The capture of a session, read within the budget, CAPTURE_HELD
+        for each of its packets, and why not where it is not read: none
+        once the budget is spent, and one that would spend it is let go
+        of as soon as it is read. That one is the most a trace holds past
+        its budget, held to the packet limits of its parts, where the
+        captures are as many as the sessions that ran with the
+        conversation."""
+        budget = self.budget
+        if budget is None or not session.capture:
+            return session_capture(self.host, session), ""
+        if budget.spent is not None:
+            return None, budget.said()
+        capture = session_capture(self.host, session)
+        if capture is not None and not budget.take(size=CAPTURE_HELD * capture.packets):
+            return None, budget.said()
+        return capture, ""
 
     @cached_property
     def proxy_log(self) -> ProxyLog | None:

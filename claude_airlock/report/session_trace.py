@@ -446,7 +446,7 @@ def _when_ran(host: Host, read: Sequence[ReadTranscript]) -> tuple[float, float]
     return (min(times), max(times)) if times else None
 
 
-def _recorded(host: Host, first: float, last: float) -> Recorded:
+def _recorded(host: Host, first: float, last: float, budget: Budget) -> Recorded:
     """What the launcher kept of the sessions that ran in a
     conversation's span, see Recorded.between, with the readings of their
     health held to the span, HEALTH_MARGIN each side, see health_within
@@ -457,10 +457,13 @@ def _recorded(host: Host, first: float, last: float) -> Recorded:
     still runs (see Recorded.settled), as the dashboard says the
     conversation is live (see _trace_of of api.py): it may be the one the
     session writes, which can go a while without an entry. So is one the
-    session left for another, until the session is over."""
+    session left for another, until the session is over. Their captures
+    are read within the trace's budget, after its transcripts, see
+    Recorded.traced."""
     recorded = Recorded.between(host, first, last)
     until = last + HEALTH_MARGIN if recorded.settled else math.inf
-    return dataclasses.replace(recorded, health=(first - HEALTH_MARGIN, until))
+    health = (first - HEALTH_MARGIN, until)
+    return dataclasses.replace(recorded, health=health, budget=budget)
 
 
 def session_events(
@@ -535,7 +538,7 @@ def _traced(
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
     span = _when_ran(host, [own, *subagents])
-    recorded = _recorded(host, *span) if span else None
+    recorded = _recorded(host, *span, budget) if span else None
     if recorded is not None:
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in

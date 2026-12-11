@@ -101,10 +101,12 @@ LIVE_WAIT_SECONDS = 2.0
 # while both are held, where each takes over two from nothing. What is
 # held is no more than what is counted, 0.92 times of it of nothing but
 # lines of a few bytes, about half of Claude Code's: it is held next to the
-# one reading that runs at a time, 660 MB at the most at its budget, the
-# views kept (MOST_TRACES_BYTES) and the 90 MB the process takes before
-# it reads anything, within the 2048 MB of the dashboard (see TRACE_BYTES
-# of views.py, which says what they come to together).
+# one reading that runs at a time, 660 MB at the most at its budget and 773
+# MB with a full capture read past what was left of it (see CAPTURE_HELD of
+# recorded.py), the views kept (MOST_TRACES_BYTES) and the 90 MB the
+# process takes before it reads anything, within the 2048 MB of the
+# dashboard (see TRACE_BYTES of views.py, which says what they come to
+# together).
 REMEMBERED_SECONDS = 60.0
 MOST_REMEMBERED_BYTES = 512 << 20
 MOST_REMEMBERED = 64
@@ -119,14 +121,18 @@ LIVE_FIGURES_SECONDS = 30.0
 FIGURES_BYTES = 768 << 20
 FIGURES_SECONDS = 30.0
 # The most bytes of the views kept in memory, as TraceView.bytes counts
-# them, and the most views kept, those the launcher kept among them,
-# each of which holds a file open: the least lately asked for let go
-# first. The one just kept is kept past it, alone, and a view made at the
-# budget of its trace holds 164 MB at the most of the worst transcripts
-# built, within it too. One the launcher kept holds no more than the 2 MB
-# SQLite keeps of its file
+# them and STORED_HELD those the launcher kept, and the most views kept,
+# those the launcher kept among them, each of which holds a file open: the
+# least lately asked for let go first. The one just kept is kept past it,
+# alone, and a view made at the budget of its trace holds 164 MB at the
+# most of the worst transcripts built, within it too
 MOST_TRACES_BYTES = 256 << 20
 MOST_TRACES_KEPT = 64
+# What a view the launcher kept holds in memory, as kept: what SQLite
+# keeps of its file once read, 2000 kB of pages as it is opened with,
+# which came to 2.36 MB each of 64 opened and searched whole. 151 MB of
+# the 64 kept at the most, which MOST_TRACES_BYTES did not count
+STORED_HELD = 5 << 19
 
 type Stamp = tuple[int, ...] | None
 
@@ -506,7 +512,9 @@ class TraceMaker:
         stored = None if live else stored_view(host, path)
         with self._lock:
             if stored is not None:
-                found = _KeptTrace(stored, 0, time.monotonic(), 0.0, made_of, runs)
+                found = _KeptTrace(
+                    stored, STORED_HELD, time.monotonic(), 0.0, made_of, runs
+                )
                 self._keep(key, found)
                 return stored
             asked = self._asked.get(key)

@@ -27,7 +27,8 @@ from dashboard_harness import (
     recorded_session,
     wait_until,
 )
-from harness import LauncherTest
+from harness import LauncherTest, prompts_at
+from packets import sample_capture
 from transcribed import (
     call,
     given_texts,
@@ -39,6 +40,7 @@ from transcribed import (
     system,
 )
 
+from claude_airlock.budget import Budget
 from claude_airlock.dashboard import (
     conversations,
     maker,
@@ -52,10 +54,13 @@ from claude_airlock.dashboard.traces import Choice
 from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.files import Unreadable
-from claude_airlock.recording import started
+from claude_airlock.recording import records, started
+from claude_airlock.recording.net.capture import read_parts
+from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report import session_trace
+from claude_airlock.report.records import recorded
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries, planted
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
@@ -63,6 +68,8 @@ from claude_airlock.report.worked import ENTRY_HELD
 from claude_airlock.settings import Host, Settings
 
 CONVERSATION = str(uuid.UUID(int=7))
+# The name the capture of a session is kept by
+CAPTURED = "claude-proj.pcap"
 # An entry no trace has an event of, for a transcript to hold as much as
 # the view of a long conversation's does to be kept
 PADDING = {"type": "padding", "text": "x" * stored.KEPT_FROM_BYTES}
@@ -270,6 +277,27 @@ class StoredTest(LauncherTest):
         copy = copy_path(self.host, path)
         copy.write_bytes(path.read_bytes() + b"\n")
         assert stored.stored_view(self.host, path) is None
+
+    def test_one_kept_counts_what_sqlite_holds_of_its_file(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        first, second = (
+            recorded_session(self, f"claude-{name}", str(uuid.UUID(int=number)))
+            for number, name in ((1, "one"), (2, "two"))
+        )
+        for path in (first, second):
+            assert stored.store_view(self.host, path, 30.0)
+        made = Conversations(self.host)
+        kept = made.trace_maker._kept
+        made.trace(self.host, first, False)
+        assert [one.bytes for one in kept.values()] == [conversations.STORED_HELD]
+        # Each within the bound of all views kept, the least lately asked
+        # for let go of first
+        monkeypatch.setattr(
+            conversations, "MOST_TRACES_BYTES", conversations.STORED_HELD
+        )
+        made.trace(self.host, second, False)
+        assert list(kept) == [str(second)]
 
     def test_not_once_a_later_session_writes_a_subagent_s_transcript_over(
         self, sandbox: None
@@ -767,6 +795,53 @@ class HeldToItsBudgetTest(LauncherTest):
         assert entries.events_of(prompt("go")) == 1
         assert entries.events_of({"type": "user", "message": {"content": []}}) == 1
         assert entries.events_of({"type": "system", "message": "go"}) == 1
+
+    def captured(self) -> Path:
+        """A conversation of a session whose capture is kept."""
+        now = time.time() - 600
+        captures = Path(self.host.state.captures_dir)
+        captures.mkdir(parents=True, exist_ok=True)
+        (captures / CAPTURED).write_bytes(sample_capture(now))
+        session = TracedSession(
+            "claude-proj", str(self.project), now, capture=CAPTURED, end=now + 60
+        )
+        records.record_traced_session(self.host, session)
+        return self.write_transcript(CONVERSATION, prompts_at(now + 1, now + 2))
+
+    def counted(self, path: Path, most: int | None = None) -> tuple[int, SessionTrace]:
+        """What a trace of a conversation took from a budget of so many
+        bytes, and the trace."""
+        budget = Budget(600, most_bytes=most)
+        traced = session_trace.traced_session(path, self.host, True, budget)
+        return budget._bytes, traced
+
+    def test_a_capture_takes_from_the_budget_for_each_of_its_packets(
+        self, sandbox: None
+    ):
+        # A session sends what it likes, as many packets as its capture
+        # takes, and there are as many captures as sessions ran with the
+        # conversation
+        path = self.captured()
+        capture = Path(self.host.state.captures_dir, CAPTURED)
+        packets = read_parts(capture).packets
+        assert packets > 0
+        with_it, traced = self.counted(path)
+        assert any(event.kind == Kind.NET for event in traced.events)
+        moved = capture.rename(capture.with_name("elsewhere.pcap"))
+        without, _ = self.counted(path)
+        assert with_it - without == recorded.CAPTURE_HELD * packets
+        # One that does not fit what is left is let go of, and said
+        moved.rename(capture)
+        took, traced = self.counted(path, with_it - 1)
+        assert took == without
+        assert not any(event.kind == Kind.NET for event in traced.events)
+        assert any(
+            "its capture is NOT READ, the trace is past its limit of" in line
+            for line in traced.header
+        )
+        # Nor once the transcripts spent the budget
+        _, traced = self.counted(path, without // 2)
+        assert not any(event.kind == Kind.NET for event in traced.events)
 
 
 class MadeByTest:

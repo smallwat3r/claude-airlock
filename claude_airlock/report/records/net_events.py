@@ -1217,6 +1217,8 @@ def _captured_connections(
     recorders = [f"  {line}" for line in capture_recorders(session)]
     if capture is None:
         gone = CAPTURE_LOST if session.capture_lost else "is NO LONGER KEPT"
+        if found.unread:
+            gone = f"is NOT READ, the trace is {found.unread}"
         return [heading, f"  its capture {gone}", *recorders], []
     events = capture_events(capture, verbose, links=found.links)
     record = recorded.processes_of(session)
