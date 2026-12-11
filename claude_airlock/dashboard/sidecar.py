@@ -31,9 +31,11 @@ holds a code of one use, never the key, see access.py.
 
 It reads the launcher's state directory, Claude Code's transcripts and
 the launcher's config, read-only, each at the path the host has it at:
-what the records say of a path is then where it is. And the egress
-proxy's log, read-only, in the proxy's group, which the log is readable
-to: what the filtered sessions ask of the proxy shows as they run. Not what the state
+what the records say of a path is then where it is. Each of the three
+is asked of the rule for what a session is given of the host, and left
+out when that keeps it back (see Read). And the egress proxy's log,
+read-only, in the proxy's group, which the log is readable to: what the
+filtered sessions ask of the proxy shows as they run. Not what the state
 directory holds that a session's secrets would be reached through: the
 sockets of the SSH agent, of tmux and of gVisor's record (a read-only
 mount keeps none from being connected to), the login of the sandbox,
