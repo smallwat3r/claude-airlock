@@ -99,8 +99,8 @@ LIVE_WAIT_SECONDS = 2.0
 # too much among them (see Remembering). Two of the largest conversations
 # here count 257 MB and 215 MB, and are each made again in under a second
 # while both are held, where each takes over two from nothing. What is
-# held is at most what is counted, 1.06 times of nothing but lines of a
-# few bytes, about half of it of Claude Code's: it is held next to the
+# held is no more than what is counted, 0.92 times of it of nothing but
+# lines of a few bytes, about half of Claude Code's: it is held next to the
 # one reading that runs at a time, about 1 GB at its budget (see
 # TRACE_BYTES of views.py), the views kept (MOST_TRACES_BYTES) and the
 # 90 MB the process takes before it reads anything, within the 2048 MB

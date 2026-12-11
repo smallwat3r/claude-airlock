@@ -645,6 +645,8 @@ class FiguresTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(conversations, "LIVE_FIGURES_SECONDS", 0.0)
+        # Every line kept however short, see LEAST_KEPT
+        monkeypatch.setattr(entries, "LEAST_KEPT", 0)
         own = self.write_transcript(
             str(uuid.UUID(int=1)), [a_prompt(0, "hello"), a_call(1, "ls")]
         )

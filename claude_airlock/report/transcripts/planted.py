@@ -15,6 +15,7 @@ write, and none may take more than a pass over it."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ...events import clean, flat
+from ...files import HELD_BY_VALUE, held_by
 from ..worked import Worked
 
 # Of a text, how much is looked at, as written and as it reads (see
@@ -78,8 +80,10 @@ INJECTION = "injection"
 # makes it alone, and not passed down: planted is asked by what walks
 # each kind of entry (results, what was told, hooks, what was given) and
 # by the figures, which would each take it to pass on. What it gives is
-# the same within one or not, see _signs
-_KEPT: ContextVar[Worked[tuple[str, str], tuple[Planted, ...]] | None] = ContextVar(
+# the same within one or not, see _signs. By the digest of the text and
+# its source (see _signs_key): a key that holds the text would keep it as
+# long as its signs, and hold it uncounted
+_KEPT: ContextVar[Worked[bytes, tuple[Planted, ...]] | None] = ContextVar(
     "planted_kept", default=None
 )
 
@@ -717,11 +721,34 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
     kept = _KEPT.get()
     if kept is None:
         return _signs(text, source)
-    return kept.of((text, source), lambda: _signs(text, source))
+    return kept.of(_signs_key(text, source), lambda: _signs(text, source))
+
+
+def _signs_key(text: str, source: str) -> bytes:
+    """What the signs of a text with a source are kept by: a digest of
+    both, the length of the text ahead of it so that no two pairs of them
+    read as one. A session cannot make two texts share it, and it holds
+    its few bytes however long the text."""
+    held = text.encode("utf-8", "surrogatepass")
+    digest = hashlib.sha256(len(held).to_bytes(8, "big"))
+    digest.update(held)
+    digest.update(source.encode("utf-8", "surrogatepass"))
+    return digest.digest()
+
+
+def signs_held(signs: tuple[Planted, ...]) -> int:
+    """About how many bytes the signs of a text take as they are kept, as
+    held_size counts the values of a line once read."""
+    return sum(
+        HELD_BY_VALUE
+        + held_by(one.excerpt) * len(one.excerpt)
+        + held_by(one.source) * len(one.source)
+        for one in signs
+    )
 
 
 @contextmanager
-def signs_kept(kept: Worked[tuple[str, str], tuple[Planted, ...]]) -> Iterator[None]:
+def signs_kept(kept: Worked[bytes, tuple[Planted, ...]]) -> Iterator[None]:
     """Within the block, the signs found of each text with each source
     are those found before, as kept, see planted: the making of the
     trace of a running session looks through the same texts again each

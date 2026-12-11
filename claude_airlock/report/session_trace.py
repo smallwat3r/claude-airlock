@@ -51,7 +51,13 @@ from .transcripts.entries import (
     title,
     written_order,
 )
-from .transcripts.planted import INJECTION, Planted, read_said, signs_kept
+from .transcripts.planted import (
+    INJECTION,
+    Planted,
+    read_said,
+    signs_held,
+    signs_kept,
+)
 from .transcripts.summary import (
     Figures,
     Flagged,
@@ -299,22 +305,24 @@ class Remembered:
     A trace made with it is the trace made without, each value is kept by
     what it is worked out of alone, and left as it is by what it is given
     to, see _worked_entry_of and _signs. The entry of a line is given
-    once a making:
-    the walk tells entries apart by what they are, a session can write
-    many lines alike, see transcript.py. What it holds is counted as a
-    Reading counts the entries it holds, see bytes."""
+    once a making: the walk tells entries apart by what they are, a
+    session can write many lines alike, see transcript.py. Not that of a
+    short line, which is read anew (see LEAST_KEPT of entries.py). What it
+    holds is counted as a Reading counts the entries it holds, see bytes."""
 
     lines: Worked[bytes, tuple[dict | None, int]] = field(
         default_factory=lambda: Worked(once=True, size=lambda found: found[1])
     )
-    signs: Worked[tuple[str, str], tuple[Planted, ...]] = field(default_factory=Worked)
+    signs: Worked[bytes, tuple[Planted, ...]] = field(
+        default_factory=lambda: Worked(size=signs_held)
+    )
 
     @property
     def bytes(self) -> int:
         """What it holds, counted as a Reading counts the entries it holds
-        (see held_size), which is more than Claude Code's lines take in
-        memory: the signs are kept by the texts of those entries."""
-        return self.lines.bytes
+        (see held_size and signs_held), which is more than Claude Code's
+        lines take in memory."""
+        return self.lines.bytes + self.signs.bytes
 
     @contextmanager
     def making(self) -> Iterator[None]:

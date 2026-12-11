@@ -7,6 +7,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+# What an entry holds besides its value, of a key that is a digest of 32
+# bytes: the key and its place in the dict, measured at 117 bytes
+ENTRY_HELD = 128
+
 
 class Worked[Key, Value]:
     """The values a making worked out, each by what it was worked out of
@@ -14,7 +18,7 @@ class Worked[Key, Value]:
     worked out is given again, not worked out anew, so each is what
     working it out again would give. What is held between two is what
     the last asked for: bytes counts it, by what size says each value
-    holds.
+    holds and ENTRY_HELD for each.
 
     With once, a value is given once a making: what holds the same is
     worked out anew the next time, each value is one of its own, as it
@@ -51,7 +55,7 @@ class Worked[Key, Value]:
         found = self._last.pop(key) if key in self._last else work()
         if self._size is not None:
             if key in self._now:
-                self.bytes -= self._size(self._now[key])
-            self.bytes += self._size(found)
+                self.bytes -= ENTRY_HELD + self._size(self._now[key])
+            self.bytes += ENTRY_HELD + self._size(found)
         self._now[key] = found
         return found

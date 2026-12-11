@@ -89,6 +89,13 @@ ROWS_AT_ONCE = 1000
 # is made while a page waits, and this takes a quarter of the time of the
 # default for a fifth more of what it holds
 DEFLATED = 1
+# The fewest bytes of a text whose row is kept deflated from one making to
+# the next, see _deflated. Measured as LEAST_KEPT of entries.py is: a
+# shorter one is deflated again in 3 to 7 microseconds, 8 ms a making for
+# the conversation of 72 MB, where keeping those of 200,000 lines of a few
+# bytes adds 190 MB to the making. Four times this would deflate again
+# 36 ms worth.
+LEAST_KEPT = 256
 # What tells an event that tells of something wrong from one that does
 # not, as a choice asks for it
 WRONG_FROM = int(Wrong.NO)
@@ -153,9 +160,10 @@ def _held(text: str) -> bytes:
 
 def _deflated(text: str, worked: Worked[bytes, bytes] | None = None) -> bytes:
     """A text as a row holds it, deflated: as it was before when it is
-    kept in worked, by the digest of what is deflated."""
+    kept in worked, by the digest of what is deflated, unless it is
+    shorter than LEAST_KEPT."""
     held = _held(text)
-    if worked is None:
+    if worked is None or len(held) < LEAST_KEPT:
         return zlib.compress(held, DEFLATED)
     digest = hashlib.sha256(held).digest()
     return worked.of(digest, lambda: zlib.compress(held, DEFLATED))

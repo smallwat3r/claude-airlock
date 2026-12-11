@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from claude_airlock.report.worked import Worked
+from claude_airlock.report.worked import ENTRY_HELD, Worked
 
 
 class Counted:
@@ -79,13 +79,14 @@ class WorkedTest:
         assert counted.made == ["a", "a", "a"]
 
     def test_what_is_held_for_the_next_is_counted(self):
+        # Each value with what its entry holds besides
         worked: Worked[str, str] = Worked(once=True, size=len)
         with worked.making():
             worked.of("a", lambda: "xx")
             worked.of("b", lambda: "yyy")
             # The first of the two is the making's alone
             worked.of("a", lambda: "zzzz")
-        assert worked.bytes == 7
+        assert worked.bytes == 7 + 2 * ENTRY_HELD
         with worked.making():
             worked.of("b", lambda: "")
-        assert worked.bytes == 3
+        assert worked.bytes == 3 + ENTRY_HELD

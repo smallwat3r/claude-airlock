@@ -85,6 +85,14 @@ MOST_READ = 512 * 1024 * 1024
 NOT_ALL_READ = f"(the rest of the transcript, past {MOST_READ >> 20} MB, was not read)"
 # How much of a transcript is read at once for its digest, see read_digest
 DIGESTED_AT_ONCE = 1 << 20
+# The fewest bytes of a line whose entry is kept from one making to the
+# next, see _worked_entry_of. Measured on a conversation of 72 MB of
+# transcripts: the entry of a shorter line holds four to six times its
+# length and is read again in 2 to 7 microseconds, 7 ms a making for the
+# 15% of its lines that are shorter, where keeping those of 200,000 lines
+# of a few bytes adds 240 MB to the making and saves no time that shows.
+# Twice this would read again its 42% of lines of 1 to 2 KB, 50 ms more.
+LEAST_KEPT = 1024
 # Nor more of it than takes this much once read, as held_size counts it:
 # about what a transcript of MOST_READ takes that Claude Code wrote. A line that is
 # not read takes none of it.
@@ -347,8 +355,9 @@ def _worked_entry_of(
     takes what the last one was given. So whatever reads an entry leaves
     it as it is, its blocks and all it holds (no setdefault, no value put
     in the place of another), or the next trace would differ from one
-    made anew, as nothing says."""
-    if worked is None or line is None:
+    made anew, as nothing says. Of a line shorter than LEAST_KEPT, read
+    anew each time: keeping it would cost more than it saves."""
+    if worked is None or line is None or len(line) < LEAST_KEPT:
         return _entry_of(line)
     return worked.of(hashlib.sha256(line).digest(), lambda: _entry_of(line))
 
