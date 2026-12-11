@@ -221,11 +221,14 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   follows from the row. A call whose result has not come is `running`.
 - **files**, the files written, by their whole paths, those outside the
   project apart, and the pages fetched, by host.
-- **health**, the memory, CPU and processes of the sandbox over the
-  conversation's own time, as charts or as a table: from when the
-  launcher first copied its transcript to when it last did, 30 seconds
-  each side, and up to now while its session runs. Its network, the
-  programs it ran and its doors are of every session's whole stay.
+- **health**, the readings of the memory, CPU and processes of the
+  sandbox over the conversation's own time, as charts or as a table:
+  from when the launcher first copied its transcript to when it last
+  did, 30 seconds each side, and up to now while its session runs. A
+  session that went on for hours after it has none of those hours here.
+  The processes ended for want of memory are of every session's whole
+  stay, as its network, the programs it ran and its doors are: a command
+  the conversation left running may be what was ended.
 - **record**, the sessions it was written in, where it is kept on the
   host, as on the page of a session: its transcript and those of its
   subagents, the launcher's copies of them and its view, the first 100
@@ -295,7 +298,9 @@ project has its own, under `network`.
 
 A session's capture is read once it is over, in the background, and
 kept: the page says how many are still being read, and fills in as they
-are. It sums up the latest 2,000 sessions.
+are. It is read within 384 MB, 2 kB for each packet, about 196,000 of
+them: the page says how many captures were too large to read, and what
+they saw is not in the list. It sums up the latest 2,000 sessions.
 
 ## Searching
 
@@ -388,10 +393,16 @@ values:
   file. It reads a conversation within 768 MB of what it holds and a
   minute, its figures within the same, and the launcher makes the view
   of one within 768 MB and five minutes, within 2 GB of memory on Linux
-  (macOS holds a process to none): past that the header of its
-  trace says NOT ALL READ, and its figures say they were cut. It asks Docker
-  which sessions run through a proxy of its own, which lets it list the
-  containers and nothing else.
+  (macOS holds a process to none): past that the header of its trace
+  says NOT ALL READ, and its figures say they were cut. The captures of
+  the sessions that ran with it are read after its transcripts, within
+  what those left, 2 kB for each packet, a capture at a time. One past
+  that is NOT READ, as the header says on the record tab: what the
+  session did on the network then is not in the events, the net tab or
+  the places the commands reached. `claude-airlock --trace` reads
+  captures within its own 4 GB. It asks Docker which sessions run
+  through a proxy of its own, which lets it list the containers and
+  nothing else.
 - **The network of a session that runs** shows once the session is
   over: its capture stays in the session's sidecar until the launcher
   copies it out as it ends, and reading it before that takes
