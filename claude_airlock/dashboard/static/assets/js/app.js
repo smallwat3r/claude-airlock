@@ -134,8 +134,8 @@ const HELP = [
   [
     "in a list",
     [
-      [["j"], "next row"],
-      [["k"], "previous row"],
+      [["j"], "next row, or ↓"],
+      [["k"], "previous row, or ↑"],
       [["enter"], "open it"],
       [["o"], "show all the row holds, or less again"],
       [["esc"], "leave the filter"],
@@ -414,9 +414,11 @@ function focusTitle(main) {
 
 /**
  * The rows of the page j and k move through: those shown that lead
- * somewhere or open, each its link or button focused (see rowTarget)
+ * somewhere or open, each its link or button focused (see rowTarget).
+ * Whether the page has any
  * @param {HTMLElement} main
  * @param {number} step
+ * @returns {boolean}
  */
 function moveRow(main, step) {
   const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
@@ -424,7 +426,7 @@ function moveRow(main, step) {
     const target = rowTarget(row);
     return target ? [{ row, target }] : [];
   });
-  if (!targets.length) return;
+  if (!targets.length) return false;
   const at = targets.findIndex(({ row }) => row.contains(document.activeElement));
   const next =
     at < 0
@@ -433,9 +435,10 @@ function moveRow(main, step) {
         : targets.length - 1
       : Math.max(0, Math.min(targets.length - 1, at + step));
   const chosen = targets[next];
-  if (!chosen) return;
+  if (!chosen) return false;
   chosen.target.focus({ preventScroll: true });
   chosen.row.scrollIntoView({ block: "nearest" });
+  return true;
 }
 
 /**
@@ -449,6 +452,10 @@ function toggleRow() {
   );
   toggle?.click();
 }
+
+// The arrows that move through the rows, and which way, see keysOf
+/** @type {Record<string, number>} */
+const ARROWS = { ArrowDown: 1, ArrowUp: -1 };
 
 /**
  * The keys of the dashboard, see HELP
@@ -509,9 +516,17 @@ function keysOf(main) {
       o: toggleRow,
     };
     const action = actions[event.key];
-    if (!action) return;
-    event.preventDefault();
-    action();
+    if (action) {
+      event.preventDefault();
+      action();
+      return;
+    }
+    // The arrows move through the rows as j and k do, and scroll a page
+    // that has none, as they would without
+    const step = ARROWS[event.key];
+    if (step !== undefined && !event.shiftKey && moveRow(main, step)) {
+      event.preventDefault();
+    }
   };
 }
 

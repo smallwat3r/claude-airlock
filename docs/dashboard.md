@@ -125,8 +125,8 @@ conversation whose transcript is not named as Claude Code names one is
 listed without a page, marked `--trace alone`.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-how long it took), what `--trace` flagged in it, and its tabs, each a
-card that says what it holds: the events that went wrong, the
+how long it took), what `--trace` flagged in it, and its tabs, each
+saying what it holds: the events that went wrong, the
 destinations and the connections that failed, the tools called most,
 the files written outside the project, the peak of memory. Here its
 events, filtered with `what:bash,net`: each command, then the
@@ -247,7 +247,7 @@ values:
 | --- | --- |
 | Ctrl-K | search every project, session and conversation |
 | `/` | filter this page, or search |
-| `j`, `k` | next row, previous row |
+| `j` or ↓, `k` or ↑ | next row, previous row: the arrows scroll a page that has none |
 | Enter | open the row |
 | `o` | show all the row holds, under it, as its chevron does, or less again |
 | Esc | leave the filter |

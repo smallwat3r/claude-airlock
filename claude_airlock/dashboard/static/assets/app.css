@@ -1932,15 +1932,28 @@ button.ev__head:hover {
 }
 
 /* Tabs as cards, each saying what its panel holds: what a conversation
-   did is worth seeing before a tab is opened */
+   did is worth seeing before a tab is opened. Tabs all the same, not
+   boxes of figures: a strip on the rule its panel starts at, the others
+   set back behind it and the open one open into the panel, on the page
+   as the panel is, with no rule under it. On one line, all of it as wide
+   as a tablet, which scrolls where it is narrower, the tab cut at the edge
+   saying there are more */
 .tabs--cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: var(--space-2);
-  padding-bottom: var(--space-2);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  border-bottom: 0;
+  scrollbar-width: thin;
+}
+
+/* The rule past the last tab, as far as the panel goes */
+.tabs--cards::after {
+  content: "";
+  flex: 1 0 0;
+  border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
 .tabs--cards .tab {
+  flex: 1 0 6.5rem;
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-0);
@@ -1948,18 +1961,40 @@ button.ev__head:hover {
   margin-bottom: 0;
   padding: var(--space-2) var(--space-3);
   border: var(--size-hairline) solid var(--color-border);
-  border-top: var(--size-indicator) solid var(--color-border);
-  background: var(--color-surface-panel);
+  border-left-width: 0;
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
   text-align: left;
 }
 
+.tabs--cards .tab:first-child {
+  border-left-width: var(--size-hairline);
+}
+
+.tabs--cards .tab:hover {
+  background: var(--color-surface-hover);
+  box-shadow: inset 0 var(--size-indicator) 0 var(--color-border-strong);
+}
+
 .tabs--cards .tab[aria-selected="true"] {
-  border-color: var(--color-accent);
-  background: var(--color-accent-subtle);
+  border-bottom-color: transparent;
+  background: var(--color-surface-page);
+  box-shadow: inset 0 var(--size-indicator) 0 var(--color-accent);
+}
+
+.tabs--cards .tab:not([aria-selected="true"]) .tab__label,
+.tabs--cards .tab:not([aria-selected="true"]) .tab__count {
+  color: var(--color-text-secondary);
+}
+
+.tabs--cards .tab:not([aria-selected="true"]):hover .tab__label,
+.tabs--cards .tab:not([aria-selected="true"]):hover .tab__count {
+  color: var(--color-text-primary);
 }
 
 .tab__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
@@ -2772,5 +2807,11 @@ button.ev__head:hover {
   .tab[aria-selected="true"],
   .nav__link[aria-current="page"] {
     border-bottom-color: Highlight;
+  }
+
+  /* The open card tab is marked on top, its colours being gone */
+  .tabs--cards .tab[aria-selected="true"] {
+    border-top: var(--size-indicator) solid Highlight;
+    border-bottom-color: Canvas;
   }
 }
