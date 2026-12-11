@@ -33,6 +33,7 @@ from functools import cached_property
 
 from ..events import Event, Kind, Who, flat
 from ..report.records.reached import Place
+from ..report.unicode_known import known_lower
 from .destinations import Destination, add_told
 from .git_ops import Flag, Flagged, GitOp, git_op, program_name
 
@@ -87,8 +88,9 @@ class Command:
     @cached_property
     def text(self) -> str:
         """What a search looks in: its command line and its directory as
-        a page is given them, in small letters."""
-        return " ".join(map(flat, (*self.argv, self.cwd))).lower()
+        a page is given them, in small letters as every Python the views
+        are made by has them (see known_lower)."""
+        return known_lower(" ".join(map(flat, (*self.argv, self.cwd))))
 
     def said(self) -> dict:
         ranked = sorted(self.reached, key=Destination.rank, reverse=True)
