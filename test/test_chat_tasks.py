@@ -601,8 +601,10 @@ class ProgressTest:
         assert said[-1] == "and 3 more"
 
     def at_a_terminal(self, height: int) -> tuple[console.Console, Page]:
-        """A terminal of that many rows, and what is written to it."""
-        terminal = console.Console("/nowhere")
+        """A terminal of that many rows and 80 columns, and what is
+        written to it: not of the width COLUMNS of the environment says,
+        which a shell exports and the rows counted depend on."""
+        terminal = console.Console("/nowhere", columns=lambda: 80)
         terminal._redrawn = True
         terminal.height = lambda: height
         return terminal, Page(terminal, Layout())
