@@ -299,6 +299,16 @@ class StoredTest(LauncherTest):
         made.trace(self.host, second, False)
         assert list(kept) == [str(second)]
 
+    def test_a_view_the_launcher_kept_holds_little_of_its_file(self, sandbox: None):
+        # Up to MOST_TRACES_KEPT are open at once, each read a page at a
+        # time
+        path = recorded_session(self, "claude-one", str(uuid.UUID(int=1)))
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        (size,) = view._db.execute("PRAGMA cache_size").fetchone()
+        assert size == -views.STORED_CACHE_KIB
+
     def test_not_once_a_later_session_writes_a_subagent_s_transcript_over(
         self, sandbox: None
     ):

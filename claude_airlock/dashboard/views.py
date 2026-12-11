@@ -66,26 +66,42 @@ from .commands import (
 from .ties import tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 
-# What the transcripts of one conversation may take as they are read for
-# its trace, where --trace has TRACE_BYTES of session_trace.py: the
-# dashboard runs in a container of 2048 MB (see DASHBOARD_MEMORY of
-# sidecar.py), which this is held to. Counted as a Reading counts what is
-# read and held, with the events made of it (see EVENT_HELD of
-# session_trace.py). Measured, of resident memory as a trace and its view
-# are made, of the worst transcripts built (results of a few bytes, a
-# line each or a thousand to a line, prompts, calls, a thousand
-# subagents, results of 1 MB): at most 0.86 times its count, 660 MB at
-# this. Claude Code's take less than half of it: the largest
-# conversation here, 82 MB of transcripts, counts 478 MB with the
-# launcher's copies of them and takes 184 MB. One reading runs at a time
-# (see Conversations), next to what is remembered and the views kept
-# (see MOST_REMEMBERED_BYTES and MOST_TRACES_BYTES of conversations.py):
-# with both at their bounds, the worst readings one after another took a
-# process of 57 MB to 1370 MB. Past it the header of a trace says what
-# was not read, as --trace does. The seconds are for what no count
-# foresees, several times what a reading at its count takes.
+# What the transcripts of one conversation, then its captures, may take
+# as they are read for its trace, where --trace has TRACE_BYTES of
+# session_trace.py: the dashboard runs in a container of 2048 MB (see
+# DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
+# Reading counts what is read and held, with the events made of it (see
+# EVENT_HELD of session_trace.py), and a capture CAPTURE_HELD of
+# recorded.py for each of its packets. Measured, of resident memory as a
+# trace and its view are made, of the worst transcripts built (results
+# of a few bytes, a line each or a thousand to a line, prompts, calls, a
+# thousand subagents, results of 1 MB): at most 0.86 times its count,
+# 660 MB at this. The worst making, of a conversation counting 527 MB
+# with a capture whose every part is full, read past what that left,
+# took 773 MB.
+# Claude Code's take less than half of it: the largest conversation
+# here, 82 MB of transcripts, counts 478 MB with the launcher's copies
+# of them and takes 184 MB. One reading runs at a time (see
+# Conversations), next to what is remembered, held to 0.92 of its 512
+# MB, the views kept within 256 MB, each the launcher kept counted at
+# 1 MiB (see MOST_REMEMBERED_BYTES, MOST_TRACES_BYTES and STORED_HELD
+# of conversations.py), the reach of one run read for the page of the
+# network, 399 MB at the most (see REACH_BYTES of reach.py), and the 90
+# MB the process takes before it reads anything: about 1990 MB at the
+# worst of each. With what is remembered and kept at their bounds, the
+# worst readings of transcripts one after another took a process of 57
+# MB to 1370 MB. Past it the header of a trace says what was not read,
+# as --trace does. The seconds are for what no count foresees, several
+# times what a reading at its count takes.
 TRACE_BYTES = 768 << 20
 TRACE_SECONDS = 60.0
+# What SQLite keeps in memory of the file of a view the launcher kept, in
+# KiB: such a view is read a page at a time, and up to MOST_TRACES_KEPT
+# of them are open at once (see STORED_HELD of conversations.py). Of a
+# view of 250,000 events, 64 opened and searched whole held 0.84 MB each
+# at this, 2.34 MB at SQLite's 2000, and its pages, searches and events
+# were read as fast
+STORED_CACHE_KIB = 512
 # The most bytes of the events of one trace kept whole, as JSON: past it,
 # those after are kept without their one page, see TraceView.event
 MOST_KEPT_BYTES = 96 << 20
@@ -516,6 +532,7 @@ class TraceView:
         except sqlite3.Error:
             return None
         try:
+            db.execute(f"PRAGMA cache_size = -{STORED_CACHE_KIB}")
             about = _about_of(db)
             float(about["made"])
             int(about["events"])

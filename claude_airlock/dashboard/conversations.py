@@ -129,10 +129,10 @@ FIGURES_SECONDS = 30.0
 MOST_TRACES_BYTES = 256 << 20
 MOST_TRACES_KEPT = 64
 # What a view the launcher kept holds in memory, as kept: what SQLite
-# keeps of its file once read, 2000 kB of pages as it is opened with,
-# which came to 2.36 MB each of 64 opened and searched whole. 151 MB of
-# the 64 kept at the most, which MOST_TRACES_BYTES did not count
-STORED_HELD = 5 << 19
+# keeps of its file once read, STORED_CACHE_KIB of views.py of pages,
+# which came to 0.84 MB each of 64 opened and searched whole, 54 MB of the
+# 64 kept at the most
+STORED_HELD = 1 << 20
 
 type Stamp = tuple[int, ...] | None
 
