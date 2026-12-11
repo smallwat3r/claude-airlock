@@ -92,12 +92,13 @@ LIVE_TRACE_CHANGED_SECONDS = 3.0
 # worked out (see Remade) takes 0.8 s for the largest conversation here,
 # 72 MB of transcripts, where one made from nothing takes 2.3 s
 LIVE_WAIT_SECONDS = 2.0
-# Seconds what the makings of a running run's trace worked out is held
-# after the last while no trace is asked for, past the 15 s a page reads
-# one again every, and the most it may hold, as a Reading counts what
-# it holds. It is held next to the one reading that runs at a time,
-# about 1 GB at the most (see TRACE_BYTES of views.py), and the views
-# kept. The largest conversation here counts 280 MB and holds 160 MB.
+# Seconds what the makings of a running run's trace and figures worked
+# out is held after the last, past the 15 s a page reads a trace again
+# every and the 30 s figures are kept, and the most it may hold, as a
+# Reading counts what it holds. It is held next to the one reading that
+# runs at a time, about 1 GB at the most (see TRACE_BYTES of views.py),
+# and the views kept. The largest conversation here counts 280 MB and
+# holds 160 MB.
 REMEMBERED_SECONDS = 60.0
 MOST_REMEMBERED_BYTES = 384 << 20
 # Seconds the figures of a conversation that is written to are kept
@@ -217,21 +218,89 @@ def figures_brief(figures: Figures, cut: bool = False) -> dict:
     }
 
 
+class Remembering:
+    """What the makings of a running run's conversation worked out (see
+    Remade), its trace's and its figures', kept for the next making of
+    either: its transcripts grow with each step, and the next reads them
+    again as far as what they wrote since. Of the conversation made last
+    alone, within MOST_REMEMBERED_BYTES, and let go of once none was made
+    within REMEMBERED_SECONDS, by a thread that waits that long while it
+    holds some. A making takes what it is made with out (see taken), and
+    gives it back once made (see kept), as no other making uses it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Told as what was made is kept, which the thread waits for
+        self._kept_more = threading.Condition(self._lock)
+        self._kept: tuple[str, Remade] | None = None
+        # When a making last took or gave back, by the clock that never
+        # goes back
+        self._last = 0.0
+        self._thread: threading.Thread | None = None
+
+    def taken(self, key: str) -> Remade:
+        """What the makings of a conversation worked out, by its key, for
+        the next to be made with, nothing yet for one that is not the
+        last made. What was kept of another is let go of first: it can
+        hold as much as the making."""
+        with self._lock:
+            kept, self._kept = self._kept, None
+            self._last = time.monotonic()
+        return kept[1] if kept is not None and kept[0] == key else Remade()
+
+    def let_go(self) -> None:
+        """Let go of what is kept, for a making with nothing: it can hold
+        as much as that making."""
+        with self._lock:
+            self._kept = None
+
+    def kept(self, key: str, remade: Remade) -> None:
+        """Keep what a making of a conversation worked out, for the next,
+        unless it holds more than MOST_REMEMBERED_BYTES."""
+        with self._lock:
+            self._last = time.monotonic()
+            if remade.bytes <= MOST_REMEMBERED_BYTES:
+                self._kept = (key, remade)
+            self._kept_more.notify()
+            if self._kept is not None and self._thread is None:
+                self._thread = threading.Thread(
+                    target=self._linger, name="dashboard-remembered", daemon=True
+                )
+                self._thread.start()
+
+    def _linger(self) -> None:
+        """Hold what is kept until no making took or gave back any within
+        REMEMBERED_SECONDS, then let go of it, and end: the next kept
+        starts another."""
+        with self._lock:
+            while self._kept is not None:
+                left = self._last + REMEMBERED_SECONDS - time.monotonic()
+                if left <= 0:
+                    break
+                self._kept_more.wait(left)
+            self._kept = None
+            self._thread = None
+
+
 class FiguresMaker(Maker[dict]):
     """Makes the figures of conversations one at a time, on a thread of
     its own, and keeps what a list says of them (see figures_brief): a
     page is given those that are there, and told once more are, by done.
     Not the Figures themselves, which hold every file a session wrote
     and every name it gave a tool. reading is held while one is read:
-    what else reads a conversation whole takes it too."""
+    what else reads a conversation whole takes it too. Of a running
+    run's, read with what the last making of it worked out, its trace's
+    or its figures', see Remembering."""
 
     def __init__(
         self,
         done: Callable[[], None] = lambda: None,
         reading: threading.Lock | None = None,
+        remembering: Remembering | None = None,
     ):
         super().__init__("dashboard-figures", done=done)
         self._reading = reading or threading.Lock()
+        self._remembering = remembering or Remembering()
 
     def figures(self, host: Host, path: Path, live: bool) -> dict | None:
         """The figures of a conversation as last made, none before they
@@ -241,13 +310,28 @@ class FiguresMaker(Maker[dict]):
         def make() -> tuple[object, dict]:
             with self._reading:
                 made_of = all_stamps(host, path)
-                reading = Reading(figures_budget())
-                figures = light_figures(host, path, reading)
+                reading, figures = self._read(host, path, live)
             return made_of, figures_brief(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         made_of = all_stamps(host, path)
         return self.get(str(path), made_of, make, kept_for, host.project_dir)
+
+    def _read(self, host: Host, path: Path, live: bool) -> tuple[Reading, Figures]:
+        """The figures of a conversation and the reading they were read
+        by, see light_figures: of a running run's, each line read before
+        as it was then, see Remembering. The same figures as from
+        nothing, the lines take from the budget all the same."""
+        if not live:
+            reading = Reading(figures_budget())
+            return reading, light_figures(host, path, reading)
+        key = str(path)
+        remade = self._remembering.taken(key)
+        reading = Reading(figures_budget(), remade.trace.lines)
+        with remade.trace.lines.making():
+            figures = light_figures(host, path, reading)
+        self._remembering.kept(key, remade)
+        return reading, figures
 
 
 class BeingRead(Exception):
@@ -323,23 +407,16 @@ class TraceMaker:
 
     The trace of a running run's conversation is made with what the last
     making of it worked out (see Remade), but for what its latest lines
-    hold: of the conversation made last alone, within
-    MOST_REMEMBERED_BYTES, let go of as another is made, which can hold
-    as much, and once none is asked for within REMEMBERED_SECONDS."""
+    hold, see Remembering."""
 
-    def __init__(self, reading: threading.Lock):
+    def __init__(self, reading: threading.Lock, remembering: Remembering | None = None):
         self._reading = reading
+        self._remembering = remembering or Remembering()
         self._kept: OrderedDict[str, _KeptTrace] = OrderedDict()
         # Those asked for and not made yet, the first asked first
         self._asked: dict[str, _Asked] = {}
         self._lock = threading.Lock()
-        # Told when one is asked for, which the thread waits for while it
-        # remembers what a making worked out
-        self._asked_more = threading.Condition(self._lock)
         self._thread: threading.Thread | None = None
-        # The conversation made last, by its key, and what its making
-        # worked out, while it is remembered
-        self._remade: tuple[str, Remade] | None = None
 
     def trace(
         self, host: Host, path: Path, live: bool, wait: float | None = None
@@ -392,7 +469,6 @@ class TraceMaker:
             asked = self._asked.get(key)
             if asked is None:
                 asked = self._asked[key] = _Asked(host, path, live, Future())
-                self._asked_more.notify()
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._make, name="dashboard-traces", daemon=True
@@ -402,34 +478,24 @@ class TraceMaker:
 
     def _make(self) -> None:
         """Make what is asked for until nothing is: the thread ends then,
-        and the next trace asked for starts another. While it remembers
-        what a making worked out, not before none is asked for within
-        REMEMBERED_SECONDS, and that is let go of as it ends."""
+        and the next trace asked for starts another."""
         while True:
             with self._lock:
-                if self._remade is not None:
-                    self._asked_more.wait_for(lambda: self._asked, REMEMBERED_SECONDS)
                 asked = next(iter(self._asked.values()), None)
                 if asked is None:
-                    self._remade = None
                     self._thread = None
                     return
             self._made(asked)
 
     def _remade_for(self, asked: _Asked) -> Remade | None:
         """What the making of a trace asked for is made with: of a running
-        run's, what the last making of it worked out, if it was the last
-        made, else nothing yet, kept as it is made. None for another,
-        made from nothing. What was remembered of another is let go of
-        first: it can hold as much as the making."""
-        key = str(asked.path)
-        with self._lock:
-            remembered, self._remade = self._remade, None
-        if not asked.live:
-            return None
-        if remembered is not None and remembered[0] == key:
-            return remembered[1]
-        return Remade()
+        run's, what the last making of it worked out, see Remembering.
+        None for another, made from nothing, once what was remembered is
+        let go of: it can hold as much as the making."""
+        if asked.live:
+            return self._remembering.taken(str(asked.path))
+        self._remembering.let_go()
+        return None
 
     def _made(self, asked: _Asked) -> None:
         """Make one trace, keep it and give it to those who wait for it.
@@ -449,11 +515,11 @@ class TraceMaker:
             asked.making.set_exception(problem)
             return
         kept = _KeptTrace(view, view.bytes, now, now - began, made_of)
+        if remade is not None:
+            self._remembering.kept(key, remade)
         with self._lock:
             del self._asked[key]
             self._keep(key, kept)
-            if remade is not None and remade.bytes <= MOST_REMEMBERED_BYTES:
-                self._remade = (key, remade)
         asked.making.set_result(view)
 
     def _keep(self, key: str, kept: _KeptTrace) -> None:
@@ -501,10 +567,13 @@ class Conversations:
         self._listing = threading.Lock()
         self._rows: Grouped[str, SessionRow] = Grouped()
         # One trace made at a time, and no figures meanwhile, see the
-        # module
+        # module, with what the makings of each worked out
         self._making = threading.Lock()
-        self.figures_maker = FiguresMaker(reading=self._making)
-        self.trace_maker = TraceMaker(self._making)
+        self.remembering = Remembering()
+        self.figures_maker = FiguresMaker(
+            reading=self._making, remembering=self.remembering
+        )
+        self.trace_maker = TraceMaker(self._making, self.remembering)
 
     def files(self, host: Host) -> list[Path]:
         """The latest transcripts of a project, see listed."""

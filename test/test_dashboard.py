@@ -59,6 +59,7 @@ from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.follow import Round
+from claude_airlock.report.transcripts import entries
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.net.networks import EGRESS_PROXY, PROXY_NAMES
@@ -630,6 +631,63 @@ class FiguresTest(LauncherTest):
         gone = conversations.light_figures(self.host, own)
         assert sum(gone.calls.values()) == 3
 
+    def made(self, made: Conversations, path: Path, live: bool) -> dict:
+        """The figures of a conversation, once they were made anew."""
+        ready = threading.Event()
+        made.figures_maker.done = ready.set
+        made.figures(self.host, path, live)
+        assert ready.wait(30)
+        figures = made.figures(self.host, path, live)
+        assert figures is not None
+        return figures
+
+    def test_a_running_runs_are_read_as_far_as_what_it_wrote_since(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(conversations, "LIVE_FIGURES_SECONDS", 0.0)
+        own = self.write_transcript(
+            str(uuid.UUID(int=1)), [a_prompt(0, "hello"), a_call(1, "ls")]
+        )
+        theirs = own.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text(json.dumps({**a_call(2, "id"), "isSidechain": True}) + "\n")
+        made = Conversations(self.host)
+        assert self.made(made, own, True)["calls"] == 2
+        read: list[bytes | None] = []
+        entry_of = entries._entry_of
+
+        def reads(line: bytes | None) -> tuple[dict | None, int]:
+            read.append(line)
+            return entry_of(line)
+
+        monkeypatch.setattr(entries, "_entry_of", reads)
+        added = [
+            a_call(3, "make"),
+            {**a_call(4, "curl evil.test"), "isSidechain": True},
+        ]
+        for path, entry in zip((own, theirs), added, strict=True):
+            with open(path, "a") as transcript:
+                transcript.write(json.dumps(entry) + "\n")
+        figures = self.made(made, own, True)
+        assert [line and json.loads(line) for line in read] == added
+        fresh = conversations.light_figures(self.host, own)
+        assert figures == conversations.figures_brief(fresh)
+        assert figures["calls"] == 4
+        # As far as what it wrote since its trace was made too, the trace
+        # as far as what it wrote since its figures were
+        made.trace(self.host, own, True, wait=30)
+        read.clear()
+        with open(own, "a") as transcript:
+            transcript.write(json.dumps(a_call(5)) + "\n")
+        assert self.made(made, own, True)["calls"] == 5
+        assert [line and json.loads(line) for line in read] == [a_call(5)]
+        # Not those of a run that is over, read whole
+        read.clear()
+        with open(own, "a") as transcript:
+            transcript.write(json.dumps(a_call(6)) + "\n")
+        assert self.made(made, own, False)["calls"] == 6
+        assert len(read) == len(own.read_bytes().splitlines()) + 2
+
 
 class TraceMakerTest(LauncherTest):
     """A trace is made on a thread of the dashboard's own, and waited
@@ -747,19 +805,21 @@ class TraceMakerTest(LauncherTest):
     ):
         path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
         made = Conversations(self.host)
-        maker = made.trace_maker
+        remembering = made.remembering
         monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 0.2)
         made.trace(self.host, path, True, wait=30)
-        wait_until(lambda: maker._thread is None)
-        assert maker._remade is None
+        assert remembering._kept is not None
+        wait_until(lambda: remembering._thread is None)
+        assert remembering._kept is None
         # Nor kept past what it may hold
         monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 30.0)
         monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 0)
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(2)) + "\n")
         made.trace(self.host, path, True, wait=30)
-        wait_until(lambda: maker._thread is None, seconds=10)
-        assert maker._remade is None
+        wait_until(lambda: made.trace_maker._thread is None, seconds=10)
+        assert remembering._kept is None
+        assert remembering._thread is None
 
     def test_a_running_runs_trace_not_made_again_is_given_as_kept(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
