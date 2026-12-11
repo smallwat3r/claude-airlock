@@ -445,6 +445,23 @@ a subagent's lines among it, comes above it, never between it and the
 prompt. The prompt says how to answer: a number, several separated by
 commas where claude lets you pick more than one, or in words.
 
+A line claude gives to help answer a question is under it. A question
+for a quantity says under it what it takes: a number between two
+bounds, both taken, and where claude gives them its unit, the step from
+one to the next and the number taken when you type none.
+
+```
+# question    claude asks:
+| Slides: How many slides should the deck have?
+|   Count the title slide too.
+|   a number from 3 to 20 slides, in steps of 1, 8 if none is typed
+answer (the number, or in words):
+```
+
+A number outside the bounds, with its unit or without (`25`, `25
+slides`), is not sent: a line says so, and the question is asked again.
+Words are sent as you type them, and so is a number between the steps.
+
 Claude can ask several questions at once, which you answer in turn,
 each headed by its place among them. When more wait to be asked after
 the last of them, calls of claude's or of its subagents, a row under

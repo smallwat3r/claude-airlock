@@ -51,6 +51,18 @@ AUTH = {
         {"label": "API keys", "description": "Static keys in the environment"},
     ],
 }
+# A question claude asks for a quantity, as Claude Code 2.1.335 has it
+SLIDES = {
+    "question": "How many slides should the deck have?",
+    "header": "Slides",
+    "kind": "number",
+    "description": "Count the title slide too.",
+    "min": 3,
+    "max": 20,
+    "step": 1,
+    "defaultValue": 8,
+    "unit": "slides",
+}
 
 
 class AskingTest:
@@ -847,6 +859,122 @@ class AskingTest:
                 )
             assert nothing == asking.NOTHING_ASKED, given
 
+    def test_a_question_says_its_bounds_and_what_helps_to_answer_it(self):
+        auth = {**AUTH, "description": "Both work with the CLI."}
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [SLIDES, auth]}}
+        with written() as lines:
+            decision = self.asker(["12", "1"]).decide(call)
+        # Under the question the line claude gave to help answer it, and
+        # what a quantity takes, ahead of the options of a choice
+        assert lines == [
+            "# question    1 of 2, claude asks:",
+            "| Slides: How many slides should the deck have?",
+            "|   Count the title slide too.",
+            "|   a number from 3 to 20 slides, in steps of 1, 8 if none is typed",
+            "# answer      question 1 of 2, Slides: 12",
+            "# question    2 of 2, claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   Both work with the CLI.",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+            "# answer      question 2 of 2, Auth method: 1. OAuth",
+        ]
+        assert self.asked == [asking.NUMBER_TYPED, asking.ONE_PICKED]
+        assert decision["updatedInput"]["answers"] == {
+            SLIDES["question"]: "12",
+            AUTH["question"]: "OAuth",
+        }
+        # Nothing typed is the number it starts at, where claude gave one,
+        # and words are taken as they are
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [SLIDES]}}
+        with written() as lines:
+            decision = self.asker([""]).decide(call)
+        assert lines[-1] == "# answer      Slides: 8"
+        assert decision["updatedInput"]["answers"] == {SLIDES["question"]: "8"}
+        with written():
+            decision = self.asker([" as few as will do "]).decide(call)
+        answers = decision["updatedInput"]["answers"]
+        assert answers == {SLIDES["question"]: "as few as will do"}
+
+    def test_a_number_outside_the_bounds_is_not_sent_and_asked_again(self):
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [SLIDES]}}
+        with written() as lines:
+            decision = self.asker(["25", " 2 slides ", "1e3", "-4", "20"]).decide(call)
+        asked_again = "it is not sent: the question is asked again"
+        within = "a number from 3 to 20 slides"
+        assert [line for line in lines if line.startswith("# ")] == [
+            "# question    claude asks:",
+            f"# chat        Slides: 25 is not {within}, {asked_again}",
+            f"# chat        Slides: 2 slides is not {within}, {asked_again}",
+            f"# chat        Slides: 1e3 is not {within}, {asked_again}",
+            f"# chat        Slides: -4 is not {within}, {asked_again}",
+            "# answer      Slides: 20",
+        ]
+        assert self.asked == [asking.NUMBER_TYPED] * 5
+        assert decision["updatedInput"]["answers"] == {SLIDES["question"]: "20"}
+        # Left without an answer as it is asked again, the call is refused
+        with written() as lines:
+            refused = self.asker(["2", None]).decide(call)
+        assert refused == asking.REFUSED
+        assert lines[-1] == "# answer      Slides: none, the call is refused"
+
+    def test_the_bounds_are_taken_as_claude_code_asks_with_them_alone(self):
+        given = asking.Bounds.given
+        assert given(SLIDES) == asking.Bounds(3, 20, 1, 8, "slides")
+        # Claude Code refuses to ask for a quantity without a least below
+        # its most: such a question takes words
+        unbounded = {k: v for k, v in SLIDES.items() if k not in ("min", "max")}
+        for broken in (
+            {"min": 3},
+            {"max": 20},
+            {"min": 20, "max": 3},
+            {"min": 3, "max": 3},
+            {"min": "3", "max": 20},
+            {"min": False, "max": True},
+            {"min": float("nan"), "max": 20},
+            {"min": 3, "max": float("inf")},
+            {"min": 3, "max": 10**400},
+            {"min": 3, "max": 20, "kind": "text"},
+            {"min": 3, "max": 20, "kind": None},
+        ):
+            question = {**unbounded, **broken}
+            assert given(question) is None, broken
+            assert asking.Asks.given(question).prompt == asking.IN_WORDS
+        assert given({k: v for k, v in SLIDES.items() if k != "kind"}) is None
+        # A step not above nought and a start outside them are none, a
+        # unit is short and on one line
+        odd = {**SLIDES, "step": 0, "defaultValue": 21, "unit": "x\n" + "y" * 40}
+        bounds = given(odd)
+        assert bounds is not None
+        assert (bounds.step, bounds.start) == (None, None)
+        assert bounds.unit == "x\\n" + "y" * (asking.UNIT_WIDTH - 3) + asking.CUT
+        assert bounds.said == f"a number from 3 to 20 {bounds.unit}"
+        bounds = given({**SLIDES, "min": 0.5, "max": 1e20, "unit": 4})
+        assert bounds is not None
+        wide = "a number from 0.5 to 1e+20, in steps of 1, 8 if none is typed"
+        assert bounds.said == wide
+        # Within them, both taken, with the unit after it or not, a
+        # number of any length outside them, and words are no number
+        within = asking.Bounds(3, 20, unit="%")
+        for typed in ("3", "20", "3.5", "+7", " 10 % ", "10%", "words", "", "1 2"):
+            assert not within.breaks(typed), typed
+        for typed in ("2.99", "20.01", "-3", "1e3", "9" * 5000, "21 %"):
+            assert within.breaks(typed), typed
+
+    def test_a_number_typed_for_a_quantity_is_of_digits_of_ascii(self):
+        assert [saying.decimal(t) for t in ("12", "-1.5", ".5", "2.", "1E2")] == [
+            12,
+            -1.5,
+            0.5,
+            2,
+            100,
+        ]
+        for typed in ("", "-", ".", "1,5", "1 000", "٢", "１２", "inf", "nan", "0x10"):
+            assert saying.decimal(typed) is None, typed
+        assert saying.decimal("9" * 5000) == float("inf")
+
     def test_how_many_more_wait_is_said_under_a_question(self):
         # Under the rows of claude's question, after the last of its call,
         # in the chat's own words: those of the other calls are asked next
@@ -995,7 +1123,7 @@ class AskingTest:
             assert len(lines) == 1, tool
             assert " lines, " in lines[0], tool
         # Nor are the options of a question gone through to the last
-        listed = asking._question_lines("?", options, 80)
+        listed = asking._question_lines("?", [], options, 80)
         assert asking.MOST_ASKED_ROWS < len(listed) <= asking.MOST_ASKED_ROWS + 2
         # One a little shorter is asked about, all of it shown
         shorter = "\n".join(f"echo {number}" for number in range(4000))
@@ -1731,6 +1859,50 @@ class AnswersTest:
             waited(lambda: "r1" in claude.said)
             asked.close()
         assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
+
+    def test_a_number_outside_the_bounds_at_a_terminal_is_said_and_asked_again(
+        self,
+    ):
+        # The rows stay above the line that answers it, the line under
+        # it says why that is not sent, and the question is asked again
+        # above the prompt, as it was. Claude is given the answer that
+        # is within them alone
+        asker, screen, _ = AskingTest().at_a_terminal()
+        screen.height = lambda: 24
+        clock = [100.0]
+        asked = asking.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [SLIDES]}}
+        puts = scrolled(asker._page)
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", call)
+            first = comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: screen._question is not None)
+            rows = screen._question.about
+            bounds = "a number from 3 to 20 slides, in steps of 1, 8 if none is typed"
+            assert rows[-1] == f"|   {bounds}"
+            assert screen._question.stays
+            assert asker.take("21")
+            second = comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
+            again = "it is not sent: the question is asked again"
+            assert puts == [[f"# chat        Slides: 21 is not {bounds[:28]}, {again}"]]
+            waited(lambda: screen._question is not None)
+            assert screen._question.about == rows
+            assert screen._question.stays
+            assert "r1" not in claude.said
+            assert asker.take("20")
+            waited(lambda: "r1" in claude.said)
+            asked.close()
+        assert second.said == "20"
+        assert puts[1:] == [["# answer      Slides: 20"]]
+        decision = claude.said["r1"]
+        assert decision is not None
+        assert decision["updatedInput"]["answers"] == {SLIDES["question"]: "20"}
 
     def test_where_typing_is_not_seen_a_line_is_entered_before_the_answer(self):
         screen = console.Console("/nowhere")

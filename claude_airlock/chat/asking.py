@@ -23,7 +23,8 @@ call's first line and what always allows are said again on rows written
 with the question, which nothing comes between (see Console.ask). A
 question claude asks with its options is shown whole on such rows, as
 much of it as the terminal has room for, and kept in the scroll with how
-it went, see QuestionRows.
+it went, see QuestionRows. One that asks for a quantity says its bounds,
+and a number typed outside them is not sent, see Bounds.
 
 Claude may ask again before it has an answer, a subagent of its does while
 another waits: what it asked is put one question at a time, by a thread of
@@ -68,7 +69,7 @@ from ..report.transcripts.calls import (
 )
 from ..report.transcripts.outcomes import FILE_TOOLS, outside_flag
 from .reply import reply_lines_within, wrapped
-from .said import picked
+from .said import decimal, picked
 from .terminal.console import Console
 from .terminal.page import Page
 from .terminal.screen import as_prompt
@@ -215,6 +216,16 @@ CALL_PROMPT = "allow this call of {name}{flag}? [y/a/N] "
 ONE_PICKED = "answer (a number, or in words): "
 SEVERAL_PICKED = "answer (numbers separated by commas, or in words): "
 IN_WORDS = "answer (in words): "
+# The prompt of a question claude asks for a quantity, whose rows say the
+# number it takes, see Bounds
+NUMBER_TYPED = "answer (the number, or in words): "
+# The kind claude gives a question that asks for a quantity, between the
+# bounds it gives, see Bounds
+NUMBER_KIND = "number"
+# How many characters of the unit of a quantity are shown: a short one,
+# Claude Code asks, "px" or "slides". One that is longer is cut there,
+# with CUT
+UNIT_WIDTH = 20
 # The label of the rows of the chat's own that say what a question claude
 # asks is, and what heads it, in the scroll and above the prompt: with
 # which of how many it is where its call asks several
@@ -256,6 +267,22 @@ MORE_ROWS = "and {count} more rows: the question is whole above"
 # be. One alone is always kept, however large: it is bounded as a line
 MOST_WAITING = 100
 MOST_WAITING_BYTES = 256 << 20
+
+
+@dataclass(frozen=True)
+class BoundsSaid:
+    """What the chat says of the bounds of a quantity claude asks for,
+    see Bounds: the number it takes, the step from one to the next, the
+    number taken when none is typed, each said where claude gave it, and
+    what is said of a number typed outside them."""
+
+    within: str = "a number from {least} to {most}{unit}"
+    step: str = "in steps of {step}"
+    start: str = "{start} if none is typed"
+    broken: str = "{typed} is not {within}, it is not sent: the question is asked again"
+
+
+BOUNDS_SAID = BoundsSaid()
 
 
 class Question:
@@ -373,12 +400,17 @@ def _laid_out(start: str, text: str, width: int | None) -> list[str]:
     return wrapped(start + text, room, " " * len(start))
 
 
-def _question_lines(asks: str, options: list[dict], width: int | None) -> list[str]:
+def _question_lines(
+    asks: str, helped: list[str], options: list[dict], width: int | None
+) -> list[str]:
     """A question claude has for the user as the lines it is shown in,
-    each option under it with its number, see _laid_out. No more of the
-    options than make it too long to be read (see MOST_ASKED_ROWS): it
-    is refused then, and they are as many as claude gives."""
+    what helps to answer it under it, then each option with its number,
+    see _laid_out. No more of the options than make it too long to be
+    read (see MOST_ASKED_ROWS): it is refused then, and they are as many
+    as claude gives."""
     lines = _laid_out("", asks, width)
+    for helping in helped:
+        lines += _laid_out("  ", helping, width)
     for number, option in enumerate(options, 1):
         if len(lines) > MOST_ASKED_ROWS:
             break
@@ -416,13 +448,118 @@ type About = Callable[[int], Sequence[str]]
 type Over = Callable[[Question], None]
 
 
+def _quantity(value: object) -> float | None:
+    """A number claude gave, none for what is not one, or is not finite:
+    JSON as Python reads it has NaN and Infinity, and an integer can be
+    too large for a float."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _figure(number: float) -> str:
+    """A number as it is said and typed: no point for a whole one, and
+    none of the noise of a float in its last digits."""
+    return f"{number:.15g}"
+
+
+def _short(text: str, width: int) -> str:
+    """Text no longer than a width, cut there with CUT."""
+    return text[:width] + CUT if len(text) > width else text
+
+
+def _text_of(question: dict, key: str) -> str:
+    """A text claude gave a question under a key, on one line, empty for
+    none or for what is not text."""
+    value = question.get(key)
+    return flat(value).strip() if isinstance(value, str) else ""
+
+
+@dataclass(frozen=True)
+class Bounds:
+    """What a question claude asks for a quantity takes, as it gave it:
+    a number from least to most, both taken, in unit, empty for none.
+    Where it gave them, the step from one to the next and the number
+    taken when none is typed, start. Claude Code's own form for it is a
+    slider between least and most, which gives no other number, and it
+    takes any text as the answer: a number typed outside them is said
+    and not sent, words are."""
+
+    least: float
+    most: float
+    step: float | None = None
+    start: float | None = None
+    unit: str = ""
+
+    @classmethod
+    def given(cls, question: dict) -> Bounds | None:
+        """Those of a question as claude gave it, none for one that asks
+        for no quantity, or whose least is not a number below its most:
+        Claude Code refuses to ask that. A step that is not above nought
+        is none, as a start outside them is."""
+        least = _quantity(question.get("min"))
+        most = _quantity(question.get("max"))
+        kind = question.get("kind")
+        if kind != NUMBER_KIND or least is None or most is None or least >= most:
+            return None
+        step = _quantity(question.get("step"))
+        start = _quantity(question.get("defaultValue"))
+        return cls(
+            least,
+            most,
+            step if step is not None and step > 0 else None,
+            start if start is not None and least <= start <= most else None,
+            _short(_text_of(question, "unit"), UNIT_WIDTH),
+        )
+
+    @property
+    def within(self) -> str:
+        """The numbers it takes, see BoundsSaid."""
+        unit = f" {self.unit}" if self.unit else ""
+        least, most = _figure(self.least), _figure(self.most)
+        return BOUNDS_SAID.within.format(least=least, most=most, unit=unit)
+
+    @property
+    def said(self) -> str:
+        """All of it as the row under the question says it."""
+        said = [self.within]
+        if self.step is not None:
+            said.append(BOUNDS_SAID.step.format(step=_figure(self.step)))
+        if self.start is not None:
+            said.append(BOUNDS_SAID.start.format(start=_figure(self.start)))
+        return ", ".join(said)
+
+    def breaks(self, typed: str) -> bool:
+        """Whether what was typed is a number outside them, with its unit
+        after it or not."""
+        text = typed.strip()
+        if self.unit and text.endswith(self.unit):
+            text = text[: -len(self.unit)].rstrip()
+        number = decimal(text)
+        return number is not None and not self.least <= number <= self.most
+
+    def answer(self, typed: str) -> str:
+        """What claude is given of what was typed: as it is, or the start
+        for nothing typed where there is one."""
+        text = typed.strip()
+        if not text and self.start is not None:
+            return _figure(self.start)
+        return text
+
+
 @dataclass(frozen=True)
 class Asks:
     """A question claude asks with AskUserQuestion, as it gave it: its
     text, which its answer is given back under, the header it gave it,
     on one line and cut at HEADER_WIDTH, its options, whether more than
     one of them can be picked, and which of how many questions of its
-    call it is, the first being 1."""
+    call it is, the first being 1. The line it gave to help answer it,
+    on one line, empty for none, and the bounds of the quantity it asks
+    for, none where it asks for none."""
 
     text: str
     header: str
@@ -430,6 +567,8 @@ class Asks:
     several: bool
     place: int = 1
     count: int = 1
+    description: str = ""
+    bounds: Bounds | None = None
 
     @classmethod
     def given(cls, question: dict, place: int = 1, count: int = 1) -> Asks:
@@ -437,9 +576,7 @@ class Asks:
         call."""
         given = question.get("options")
         listed = given if isinstance(given, list) else []
-        header = flat(question.get("header", "")).strip()
-        if len(header) > HEADER_WIDTH:
-            header = header[:HEADER_WIDTH] + CUT
+        header = _short(flat(question.get("header", "")).strip(), HEADER_WIDTH)
         return cls(
             str(question.get("question", "")),
             header,
@@ -447,6 +584,8 @@ class Asks:
             question.get("multiSelect") is True,
             place,
             count,
+            _text_of(question, "description"),
+            Bounds.given(question),
         )
 
     @property
@@ -464,29 +603,51 @@ class Asks:
         return f"{self.header}: {text}" if self.header else text
 
     def lines(self, width: int | None) -> list[str]:
-        """It as the lines it is shown in, see _question_lines."""
-        return _question_lines(self.said, list(self.options), width)
+        """It as the lines it is shown in, see _question_lines: under it
+        the line claude gave to help answer it, then what its bounds
+        take."""
+        helped = [self.description] if self.description else []
+        if self.bounds is not None:
+            helped.append(self.bounds.said)
+        return _question_lines(self.said, helped, list(self.options), width)
 
     @property
     def prompt(self) -> str:
         """The prompt it is answered at, which says how."""
+        if self.bounds is not None:
+            return NUMBER_TYPED
         if not self.options:
             return IN_WORDS
         return SEVERAL_PICKED if self.several else ONE_PICKED
 
     def answer(self, typed: str) -> str:
-        """What claude is given of what was typed to it, see chosen."""
+        """What claude is given of what was typed to it, see chosen and
+        Bounds.answer."""
+        if self.bounds is not None:
+            return self.bounds.answer(typed)
         return chosen(typed, list(self.options))
+
+    def breaks(self, typed: str) -> bool:
+        """Whether what was typed to it is a number outside its bounds,
+        which is not sent: it is asked again, see Bounds."""
+        return self.bounds is not None and self.bounds.breaks(typed)
+
+    def broken(self, typed: str) -> str:
+        """What is said of what was typed to it outside its bounds, see
+        breaks, after the question it is of."""
+        within = self.bounds.within if self.bounds is not None else ""
+        typed = shortened(flat(typed).strip())
+        return self._of_it(BOUNDS_SAID.broken.format(typed=typed, within=within))
 
     def said_back(self, typed: str) -> str:
         """What is said of what was typed to it once that is taken: the
         question it answers by its place and its header, then each
-        option picked by its number and label, or the words typed, no
-        more of them than a preview. The place first, in words of the
-        chat's own: a header can read as anything."""
+        option picked by its number and label, or what claude is given
+        (see answer), no more of it than a preview. The place first, in
+        words of the chat's own: a header can read as anything."""
         numbers = picked_numbers(typed, len(self.options))
         if numbers is None:
-            answered = flat(typed).strip() or NOTHING_TYPED
+            answered = flat(self.answer(typed)).strip() or NOTHING_TYPED
         else:
             options = self.options
             answered = ", ".join(
@@ -598,18 +759,11 @@ class QuestionRows:
             self._page.put_about(QUESTION, self._asks.heading, self._said())
 
     def over(self, question: Question) -> None:
-        """It was let go of: say how it went, its answer said back, or
-        that it has none, or that claude withdrew it. Under it, together,
-        where it is not in the scroll yet, its rows above the prompt going
-        without the line that would have kept them, see stays: what stays
-        of it."""
-        if question.withdrawn:
-            label, said = "chat", WITHDRAWN
-        elif question.said is None:
-            label, said = self._asks.none_said
-        else:
-            label, said = ANSWER, self._asks.said_back(question.said)
-        told = self._page.header([labelled(label, said)])
+        """It was let go of: say how it went, see _went. Under it,
+        together, where it is not in the scroll yet, its rows above the
+        prompt going without the line that would have kept them, see
+        stays: what stays of it."""
+        told = self._page.header([labelled(*self._went(question))])
         # Its rows stayed above the line that answers it, at a terminal
         kept = question.said is not None and self._page.redrawn
         if self._copied or kept:
@@ -618,6 +772,19 @@ class QuestionRows:
         self._copied = True
         heading = self._page.header([labelled(QUESTION, self._asks.heading)])
         self._page.put([*heading, *self._said(), *told])
+
+    def _went(self, question: Question) -> tuple[str, str]:
+        """How it went, and the label that is said under: its answer said
+        back, or one typed outside its bounds, which is not sent, or that
+        it has none, or that claude withdrew it."""
+        asks = self._asks
+        if question.withdrawn:
+            return "chat", WITHDRAWN
+        if question.said is None:
+            return asks.none_said
+        if asks.breaks(question.said):
+            return "chat", asks.broken(question.said)
+        return ANSWER, asks.said_back(question.said)
 
     def _said(self) -> list[Shown]:
         """Its rows at the width the terminal has now."""
@@ -1258,14 +1425,15 @@ class Asker:
 
     def _questions(self, tool_input: dict) -> dict:
         """Put the questions claude has for the user, each with its
-        options, and give it the answers. A question and its options are
-        claude's to write, and are written as its word is (see _reviewed)
-        on the rows written with its prompt, and kept in the scroll with
-        how it went, see QuestionRows. Each says its place among
-        them, and each answer is said back as it is taken. All are refused
-        once one is too long to be read, see MOST_ASKED_ROWS, or one is
-        not answered. Refused where it asks none: allowed, all it was
-        given would be given back unasked."""
+        options, or the bounds of the quantity it asks for (see Bounds),
+        and give it the answers. A question and its options are claude's
+        to write, and are written as its word is (see _reviewed) on the
+        rows written with its prompt, and kept in the scroll with how it
+        went, see QuestionRows. Each says its place among them, and each
+        answer is said back as it is taken. All are refused once one is
+        too long to be read, see MOST_ASKED_ROWS, or one is not answered.
+        Refused where it asks none: allowed, all it was given would be
+        given back unasked."""
         asked = tool_input.get("questions")
         questions = (
             [q for q in asked if isinstance(q, dict)] if isinstance(asked, list) else []
@@ -1280,15 +1448,24 @@ class Asker:
             rows = self._asked_shown(name, asks)
             if rows is None:
                 return TOO_LONG_REFUSED
-            typed = self.ask(
-                asks.prompt, about=rows.now, stays=rows.stays, over=rows.over
-            )
+            typed = self._answer_to(asks, rows)
             if typed is None:
                 return REFUSED
             answers[asks.text] = asks.answer(typed)
         if not answers:
             return NOTHING_ASKED
         return {"behavior": "allow", "updatedInput": {**tool_input, "answers": answers}}
+
+    def _answer_to(self, asks: Asks, rows: QuestionRows) -> str | None:
+        """The line that answers a question claude asks, none for no
+        answer. A number typed outside its bounds is not sent: it is said
+        (see QuestionRows.over) and the question is asked again."""
+        while True:
+            typed = self.ask(
+                asks.prompt, about=rows.now, stays=rows.stays, over=rows.over
+            )
+            if typed is None or not asks.breaks(typed):
+                return typed
 
     def _asked_shown(self, name: str, asks: Asks) -> QuestionRows | None:
         """What shows a question claude asks whole, see QuestionRows.

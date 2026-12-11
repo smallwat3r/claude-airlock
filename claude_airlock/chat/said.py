@@ -38,6 +38,9 @@ _CHOSEN = re.compile(r"(?:Set model to|Kept model as) `([^`\n]{1,100})`")
 # any list it is picked from has, and far fewer than int reads, which
 # raises past 4300 of them
 MOST_DIGITS = 9
+# A number typed where a quantity is asked for: digits of ASCII, with a
+# sign, a decimal point and an exponent where it has them
+_DECIMAL = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 
 
 def is_number(typed: str) -> bool:
@@ -57,6 +60,13 @@ def picked(typed: str, count: int) -> int | None:
         return None
     number = int(typed)
     return number if 1 <= number <= count else None
+
+
+def decimal(typed: str) -> float | None:
+    """The number typed where a quantity is asked for, none for what is
+    no number. Of any length: float reads every digit, and a number too
+    large for it is infinite, larger than any it is compared with."""
+    return float(typed) if _DECIMAL.fullmatch(typed) else None
 
 
 def kept_id(value: object) -> str | None:
