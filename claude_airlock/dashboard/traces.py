@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
@@ -54,6 +55,9 @@ MOST_SEARCHED = LINES_KEPT * LINE_KEPT
 # rest is on the event's own page
 LINES_LISTED = 14
 LINE_LISTED = 1200
+# What an event of a view takes besides its strings: what holds them,
+# its tuples and its numbers
+EVENT_BYTES = 512
 # How many of each list of what a trace comes to are given, the largest
 # first (with how many there are in all, see _counted), and the most
 # points of a series of health
@@ -434,10 +438,16 @@ class TraceView:
 
     @property
     def bytes(self) -> int:
-        """About how much it holds, for what keeps several to bound."""
-        whole = sum(len(one) for one in self.full if one is not None)
-        listed = sum(len(shown.text) * 2 for shown in self.shown)
-        return whole + listed + 512 * len(self.shown) + self.commands.bytes
+        """About how much it holds, for those kept to be bounded by: each
+        of its strings as it is held, a text with one character past
+        Latin-1 at two or four bytes a character, which is a session's to
+        write, EVENT_BYTES an event, and its commands."""
+        whole = sum(sys.getsizeof(one) for one in self.full if one is not None)
+        listed = sum(
+            sys.getsizeof(shown.text) + sum(map(sys.getsizeof, shown.lines))
+            for shown in self.shown
+        )
+        return whole + listed + EVENT_BYTES * len(self.shown) + self.commands.bytes
 
     def chosen(self, choice: Choice) -> list[int]:
         """The places of the events a choice takes, in the order they

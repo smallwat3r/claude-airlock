@@ -325,6 +325,23 @@ class ShownTest:
         assert view.chosen(Choice(texts=("make",))) == [1]
         assert view.chosen(Choice(texts=("nowhere.example",))) == []
 
+    def test_what_a_view_holds_is_counted_as_it_is_held(self):
+        # A text with a character past the BMP is held at four bytes a
+        # character, in the lines of its event and in what a search looks
+        # through: the views kept are bounded by this, and what a text is
+        # made of is the session's to write
+        wide = "\U0001f600" * (LINE_KEPT - 96)
+        call = Event(1.0, Who.CLAUDE, "bash", [wide], {"command": wide}, call=True)
+        view = made_view(Path("c.jsonl"), a_trace(call), 2.0)
+        (whole,) = view.full
+        assert whole is not None
+        assert view.bytes >= len(whole) + 2 * 4 * len(wide)
+        # And no more than it is, within what holds an event
+        narrow = made_view(Path("c.jsonl"), a_trace(connection("a.test", 443)), 2.0)
+        (whole,) = narrow.full
+        assert whole is not None
+        assert narrow.bytes < len(whole) + 1024
+
     def test_a_search_looks_no_further_than_its_bound(self):
         # As far as the lines kept would hold at the most, then no more:
         # how much an event holds is the session's doing

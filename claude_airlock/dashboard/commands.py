@@ -23,6 +23,7 @@ does not tell which process asked it for what."""
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -144,9 +145,11 @@ class Commands:
 
     @property
     def bytes(self) -> int:
-        """About how much it holds, see TraceView.bytes."""
+        """About how much it holds, see TraceView.bytes: each argument of
+        a command as it is held, and as much again for what a search
+        makes of them once and keeps (see Command.text)."""
         return sum(
-            256 + sum(len(arg) for arg in one.argv) + 256 * len(one.reached)
+            256 + 2 * sum(map(sys.getsizeof, one.argv)) + 256 * len(one.reached)
             for one in self.kept
         )
 

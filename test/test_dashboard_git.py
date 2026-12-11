@@ -499,6 +499,14 @@ class CommandsTest:
         (place,) = curl.reached
         assert (place.count, place.flagged, place.bytes_out) == (1, 1, 600)
 
+    def test_what_the_commands_hold_is_counted_as_it_is_held(self):
+        # An argument with a character past the BMP at four bytes a
+        # character, and as much again for what a search makes of it
+        wide = "\U0001f600" * 5000
+        made = made_commands([ran(10, 1, "echo", wide), ran(11, 1, "true")])
+        assert made.bytes >= 2 * 4 * len(wide)
+        assert made_commands([ran(11, 1, "true")]).bytes < 1024
+
     def test_what_is_asked_for_is_chosen_searched_and_put_in_order(self):
         events = [
             ran(10, 1, "git", "status", cwd="/w/api"),
