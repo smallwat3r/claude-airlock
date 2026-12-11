@@ -403,6 +403,13 @@ export function ProjectPage({ project: slug, q }) {
         empty: "no conversation matches",
         compact: true,
       }),
+      said.left_out
+        ? h(
+            "p",
+            { class: "unlisted" },
+            `the latest ${fmt.count(said.conversations)} are listed, ${fmt.count(said.left_out)} older are not: claude-airlock --trace list has them`,
+          )
+        : null,
     ),
   ];
 }

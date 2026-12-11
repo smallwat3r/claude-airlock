@@ -5,7 +5,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { query } from "/assets/js/api.js";
-import { askOf, dayStarts, eventKeys, fromStart, withPage } from "/assets/js/components/events.js";
+import {
+  askOf,
+  dayStarts,
+  eventKeys,
+  fromStart,
+  listRows,
+  withPage,
+} from "/assets/js/components/events.js";
 
 const event = (i) => ({
   i,
@@ -255,4 +262,29 @@ test("over several days each day is said before its first event, whichever way t
   const oldestFirst = [at(8, 22), at(8, 23), at(9, 0), at(9, 12), at(11, 3)];
   assert.deepEqual([...dayStarts(oldestFirst)], [0, 2, 4]);
   assert.deepEqual([...dayStarts(oldestFirst.toReversed())], [0, 1, 3]);
+});
+
+test("the rows of a list are one list, each with a key of its own", () => {
+  const newestFirst = [at(11, 3), at(9, 12), at(9, 0), at(8, 23)];
+  const rows = listRows(newestFirst);
+  assert.deepEqual(
+    rows.map((row) => row.day),
+    [true, false, true, false, false, true, false],
+  );
+  assert.equal(new Set(rows.map((row) => row.key)).size, rows.length);
+  assert.ok(rows.every((row) => typeof row.key === "string" && !Array.isArray(row)));
+  // Of one day: the events alone
+  assert.deepEqual(
+    listRows([at(9, 1), at(9, 2)]).map((row) => row.day),
+    [false, false],
+  );
+});
+
+test("a row keeps its key as newer events come before it, of another day too", () => {
+  const held = [at(9, 12), at(9, 0)];
+  const keyOf = (rows, event) => rows.find((row) => !row.day && row.event === event).key;
+  const before = listRows(held);
+  // Read again, newest first: three more at the top, one past midnight
+  const after = listRows([at(10, 1), at(9, 23), at(9, 22), ...held]);
+  for (const event of held) assert.equal(keyOf(after, event), keyOf(before, event));
 });

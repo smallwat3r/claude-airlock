@@ -143,6 +143,12 @@ export interface Figures {
   last: number | null;
 }
 
+/** The figures of a conversation as a list says them. */
+export interface ListedFigures extends Figures {
+  /** Whether they are of a part of its transcripts alone, the rest past what the dashboard reads of them. */
+  cut: boolean;
+}
+
 /**
  * A conversation of a project or of a run, with its figures. A row of
  * /projects/{slug}/conversations has live, one of a run's
@@ -150,7 +156,7 @@ export interface Figures {
  */
 export interface ConversationRow extends ConversationRef {
   /** Null until they are made, a page is told once they are. */
-  figures: Figures | null;
+  figures: ListedFigures | null;
   /** Whether a running session of the project may still write to it. */
   live?: boolean;
 }
@@ -217,7 +223,7 @@ export interface TraceEvent {
   /** What ties it to the events of the same call or connection, empty for none. */
   link: string;
   lines: string[];
-  /** How many lines past those given its own page has. */
+  /** How many lines it has past those given, those the dashboard does not keep among them. */
   more_lines: number;
   /** The places in lines of those that tell of something wrong. */
   alerts: number[];
@@ -256,7 +262,7 @@ export interface Run {
   /** How many transcripts its launcher saw written, 0 where it noted none. */
   written: number;
   /** Of its own conversation, null without one or until they are made. */
-  figures: Figures | null;
+  figures: ListedFigures | null;
   /** Null unless the live feed saw it running. */
   live: Live | null;
 }
@@ -265,6 +271,11 @@ export interface Run {
 export interface RunDetail extends Run {
   /** Its own first, none of them with live. */
   all_conversations: ConversationRow[];
+  /**
+   * Of a run not noted over, whose conversations are looked for among
+   * the latest of its project: how many of the project are past those.
+   */
+  left_out: number;
 }
 
 /**
@@ -330,8 +341,10 @@ export interface ProjectTotals {
 export interface ProjectAnswer {
   schema: Schema;
   project: Project;
-  /** How many conversations it has. */
+  /** How many conversations it lists, the latest. */
   conversations: number;
+  /** How many older ones are not listed. */
+  left_out: number;
   totals: ProjectTotals;
   /** Conversations whose figures are not made yet, left out of the totals. */
   pending: number;
@@ -347,9 +360,12 @@ export interface ConversationsPage {
   schema: Schema;
   at: number;
   total: number;
+  /** How many are listed, the latest of the project. */
   all: number;
   offset: number;
-  /** Conversations of the project whose figures are not made yet. */
+  /** How many older ones are not listed. */
+  left_out: number;
+  /** Conversations of the page whose figures are not made yet. */
   pending: number;
   conversations: ProjectConversationRow[];
 }
@@ -403,7 +419,7 @@ export interface TraceFigures extends Figures {
   first: number | null;
   /** Prompts that came from outside the session, by where from. */
   from_outside: Counts;
-  /** Calls by tool, the most first. */
+  /** Calls by tool, the most first, the 200 largest. */
   by_tool: Counts;
   /** The files it wrote, the most written first. */
   written: NamedCount[];
@@ -412,6 +428,7 @@ export interface TraceFigures extends Figures {
   /** The hosts it fetched pages from. */
   pages: NamedCount[];
   counted: {
+    by_tool: Counted;
     written: Counted;
     written_outside: Counted;
     pages: Counted;
@@ -437,7 +454,7 @@ export interface Destination {
   /** Its address, empty for a request to the egress proxy. */
   address: string;
   port: number | null;
-  /** Connections opened. */
+  /** Connections opened, those alone: none where only something stood out. */
   count: number;
   bytes_out: number;
   bytes_in: number;
@@ -445,6 +462,7 @@ export interface Destination {
   denied: number;
   refused: number;
   unanswered: number;
+  /** How many times something stood out there, never a connection more. */
   flagged: number;
   /** Connections made to the session. */
   inbound: number;
@@ -470,7 +488,7 @@ export interface NetworkTally {
 
 /** What the events of a trace come to. */
 export interface Tally {
-  /** Events by what, the most first. */
+  /** Events by what, the most first: the 200 largest, and every kind that is no tool's name. */
   kinds: Counts;
   /** Events by who. */
   who: Counts;
@@ -488,6 +506,7 @@ export interface Tally {
   /** What it listened on, address:port. */
   listening: NamedCount[];
   counted: {
+    kinds: Counted;
     programs: Counted;
     secrets: Counted;
     listening: Counted;
@@ -529,7 +548,7 @@ export interface GitOp {
   tool: "git" | "gh";
   /** Its operation, of gh its group and action, empty for none. */
   op: string;
-  /** The directory it works in, empty where not known. */
+  /** The directory it works in, the one --git-dir or --work-tree names when given, empty where not known. */
   repo: string;
   /** The remote it names, a name, a URL or of gh a repository, empty for none. */
   remote: string;
@@ -641,9 +660,10 @@ export interface EventValues {
 
 /** One event with all that is kept of it. */
 export interface WholeEvent extends TraceEvent {
-  /** Every line kept, more_lines always 0. */
+  /** Every line kept. */
   lines: string[];
-  more_lines: 0;
+  /** How many lines it has past those kept, which --trace --verbose has. */
+  more_lines: number;
   /** Null where they were past what a trace keeps whole. */
   values: EventValues | null;
 }
@@ -664,12 +684,14 @@ export interface EventAnswer {
 
 /** A place the runs reached, with what was done there in all. */
 export interface Place {
+  /** Of what a filtered run asked the egress proxy, proxy/https or proxy/http. */
   protocol: string;
-  /** Its name, or its address without one. */
+  /** Its name, or its address without one: of a filtered run, the host asked for. */
   host: string;
   /** Whether host is a name rather than an address. */
   named: boolean;
   port: number | null;
+  /** Connections alone, see Destination.count. */
   connections: number;
   bytes_out: number;
   bytes_in: number;

@@ -20,7 +20,7 @@ import { Command, ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../compone
 
 /** @import { Column } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
-/** @import { ConversationRef, HealthPoint, Run, Started, TraceEvent } from "../types" */
+/** @import { ConversationRef, HealthPoint, ListedFigures, Run, Started, TraceEvent } from "../types" */
 
 /**
  * A run as several pages name it: its conversation, or when it started
@@ -404,6 +404,11 @@ function LatestEvent({ event }) {
   ];
 }
 
+// What is said of figures the dashboard made of a part of a
+// conversation's transcripts alone
+const CUT_FIGURES =
+  "of the first part of its transcripts alone, the dashboard reads no further: claude-airlock --trace says them whole";
+
 /**
  * All a row of a run holds, as it opens: its conversation's title and
  * last prompt whole, which its cells cut short, its branch and container,
@@ -422,6 +427,7 @@ export function RunRowDetail({ run }) {
       ["started", fmt.fullTime(run.start)],
       run.over ? ["ended", fmt.fullTime(run.over)] : null,
       run.conversations > 1 ? ["conversations", fmt.count(run.conversations)] : null,
+      run.figures?.cut ? ["figures", CUT_FIGURES] : null,
       latest ? ["latest", h(LatestEvent, { event: latest })] : null,
     ],
   });
@@ -429,8 +435,9 @@ export function RunRowDetail({ run }) {
 
 /**
  * All a row of a conversation holds, as it opens: its title and last
- * prompt whole, its branch, its whole id, and when it was last written
- * @param {{ one: ConversationRef }} props
+ * prompt whole, its branch, its whole id, when it was last written, and
+ * of figures that are of a part of its transcripts alone, that they are
+ * @param {{ one: ConversationRef & { figures?: ListedFigures | null } }} props
  */
 export function ConversationRowDetail({ one }) {
   return h(Facts, {
@@ -442,6 +449,7 @@ export function ConversationRowDetail({ one }) {
       one.opens === false ? ["page", `none, ${TRACE_ALONE.why}`] : null,
       fmt.isNumber(one.last) ? ["written", fmt.fullTime(one.last)] : null,
       one.removed ? ["transcript", "removed, the launcher's copy of it left"] : null,
+      one.figures?.cut ? ["figures", CUT_FIGURES] : null,
     ],
   });
 }

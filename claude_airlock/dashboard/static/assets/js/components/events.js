@@ -142,9 +142,16 @@ function Whole({ event, answer, words }) {
   return [
     whole.lines.length > event.lines.length
       ? [
-          h("p", { class: "ev__label" }, "all lines"),
+          h("p", { class: "ev__label" }, whole.more_lines ? "its first lines" : "all lines"),
           h(Lines, { lines: whole.lines, alerts: whole.alerts, wrong: whole.wrong, words }),
         ]
+      : null,
+    whole.more_lines
+      ? h(
+          "p",
+          { class: "ev__more" },
+          `+${fmt.plural(whole.more_lines, "line")} past what the dashboard keeps of an event: claude-airlock --trace --verbose has them`,
+        )
       : null,
     values
       ? [
@@ -403,6 +410,25 @@ export function eventKeys(events) {
 const READING = { ...NOTHING, words: [], state: "reading", problem: null, stuck: false };
 
 /**
+ * The rows of a list of events, in the order drawn: one for each event,
+ * and before the first event of each day one that says the day (see
+ * dayStarts). One list, each row by a key of its own (see eventKeys): a
+ * row keeps what the reader opened of it by its key, which rows in a
+ * list within the list would not have.
+ * @param {readonly TraceEvent[]} events
+ * @returns {{ key: string, event: TraceEvent, day: boolean }[]}
+ */
+export function listRows(events) {
+  const keys = eventKeys(events);
+  const days = dayStarts(events);
+  return events.flatMap((event, at) => {
+    const key = keys[at] ?? "";
+    const row = { key, event, day: false };
+    return days.has(at) ? [{ key: `day ${key}`, event, day: true }, row] : [row];
+  });
+}
+
+/**
  * The log of one conversation, its query and its pages. q: the query it
  * opens with, kept in the page's link as it changes. trace: the trace as
  * it was read last, the counts of the presets and the names a minus
@@ -521,8 +547,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     stale: again,
     listed: String(rereads),
   };
-  const keys = useMemo(() => eventKeys(events), [events]);
-  const days = useMemo(() => dayStarts(events), [events]);
+  const rows = useMemo(() => listRows(events), [events]);
 
   return h(
     "section",
@@ -581,12 +606,11 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "aria-label": "Events",
         "aria-busy": state === "reading" ? "true" : undefined,
       },
-      events.map((event, at) => [
-        days.has(at)
-          ? h("li", { key: `day ${keys[at]}`, class: "evs__day" }, fmt.dayOf(event.t))
-          : null,
-        h(EventRow, { key: keys[at], event, words: shown.words, whole }),
-      ]),
+      rows.map((row) =>
+        row.day
+          ? h("li", { key: row.key, class: "evs__day" }, fmt.dayOf(row.event.t))
+          : h(EventRow, { key: row.key, event: row.event, words: shown.words, whole }),
+      ),
       state === "read" && !total
         ? h(
             "li",

@@ -454,6 +454,7 @@ function ToolsTab({ trace, live, opened }) {
       title: "tool calls",
       items: ranked(trace.figures.by_tool),
       opened,
+      all: trace.figures.counted.by_tool?.all,
       empty: "no tool was called",
     }),
     h(ListBox, {
