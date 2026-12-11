@@ -136,6 +136,7 @@ dockerfile: ## Print the generated Dockerfile
 pins: ## Refresh every pinned version, checksum and image digest. One held back, once checked: make pins TAKE='NAME=VALUE ...'
 	docker/update-pins.py $(foreach take,$(TAKE),--take '$(subst ','\'',$(take))')
 	uv lock --upgrade
+	$(MAKE) vendor
 
 .PHONY: upgrade
 upgrade: pins rebuild ## Refresh the pins, then rebuild the image

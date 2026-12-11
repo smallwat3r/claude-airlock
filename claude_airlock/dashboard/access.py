@@ -30,7 +30,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
-import ipaddress
 import math
 import os
 import re
@@ -97,14 +96,6 @@ SECURITY_HEADERS: Mapping[str, str] = {
     ),
     "Cache-Control": "no-store",
 }
-
-
-def is_loopback(address: str) -> bool:
-    """Whether an address to listen on is one of the loopback."""
-    try:
-        return ipaddress.ip_address(address).is_loopback
-    except ValueError:
-        return False
 
 
 def host_name(header: str | None) -> str | None:

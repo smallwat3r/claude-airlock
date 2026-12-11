@@ -7,8 +7,9 @@ HOME and XDG_STATE_HOME name, with the token kept there and the codes
 of one use the launcher writes there (see sidecar.py and access.py).
 
 --listen says where it listens, everywhere in its container by default:
-docker publishes it on the host's loopback alone. Anywhere else, as a
-check of the dashboard on the host, it is given the loopback.
+docker publishes it on the host's loopback alone. Run anywhere else, as
+a check of the dashboard on the host, it is to be given the loopback:
+nothing refuses another address.
 
 --proxy-log says where the egress proxy's log is, the volume it is kept
 in mounted read-only (see sidecar.py): what the filtered sessions ask of

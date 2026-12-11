@@ -30,7 +30,8 @@ jobs:
       # ruff, its formatter, shellcheck and mypy, as the Makefile runs them.
       # Which files and which rules: pyproject.toml. Which versions: uv.lock.
       # Then the dashboard's scripts, tsc and prettier at the versions of
-      # package-lock.json, and its copy of Preact
+      # package-lock.json, their tests by node alone, and its copy of
+      # Preact
       - run: make lint types js
 
   test:

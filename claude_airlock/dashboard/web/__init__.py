@@ -35,8 +35,10 @@ in.
 
 What a route answers is written by as_json, never by FastAPI's encoder,
 which would walk all of it first: the events of a trace are many. The
-routes read the disk, on the threads of the pool. A page's stream waits
-for what it is told on a thread of its own, see routes/stream.py."""
+routes read the disk, on the threads of the pool, but for those of a
+conversation, which wait for its trace on a few threads of their own
+(see routes/conversations.py). A page's stream waits for what it is told
+on a thread of its own, see routes/stream.py."""
 
 from __future__ import annotations
 
