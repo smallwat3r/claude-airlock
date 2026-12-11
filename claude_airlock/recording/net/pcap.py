@@ -860,16 +860,31 @@ def take_frames(
             continue
 
 
-def _read_part(capture: Capture, path: Path, part: str) -> None:
+class TooManyPackets(Exception):
+    """A capture given up on as soon as it held more packets than it was
+    allowed, see read_capture."""
+
+    def __init__(self, packets: int):
+        super().__init__(f"given up on at {packets} packets")
+        # How many it held then
+        self.packets = packets
+
+
+def _read_part(
+    capture: Capture, path: Path, part: str, most_packets: int | None = None
+) -> None:
     """Add what the file of a part of a capture tells to it, and note
     how the file ended when it was not read to its end (see
     Capture.unread). Raises FileNotFoundError when there is no such
-    file."""
+    file, and TooManyPackets once the capture holds more than
+    most_packets."""
     reader = PcapReader()
     try:
         with open(path, "rb") as file:
             while data := file.read(PCAP_READ_SIZE):
                 take_frames(capture, reader.feed(data), part)
+                if most_packets is not None and capture.packets > most_packets:
+                    raise TooManyPackets(capture.packets)
         ended = reader.ended
     except FileNotFoundError:
         raise
@@ -879,7 +894,9 @@ def _read_part(capture: Capture, path: Path, part: str) -> None:
         capture.unread[part] = PartEnded(ended, reader.frames, reader.last)
 
 
-def read_capture(path: Path, others: Iterable[Path] = ()) -> Capture:
+def read_capture(
+    path: Path, others: Iterable[Path] = (), most_packets: int | None = None
+) -> Capture:
     """What a capture file says a session reached, with the files of the
     other parts of the capture that are there. Raises FileNotFoundError
     when the first is not there, and passes over one of the others that
@@ -887,16 +904,19 @@ def read_capture(path: Path, others: Iterable[Path] = ()) -> Capture:
     cannot be read to its end is noted, see Capture.unread. The hellos
     are not held against the lookups here, see Capture.look_at_hellos:
     whoever reads a capture knows whether its lookups are all there, see
-    read_parts of capture.py."""
+    read_parts of capture.py. With most_packets, raises TooManyPackets as
+    soon as the capture holds more: what is read of a file at a time
+    (PCAP_READ_SIZE) past it at the most, not the whole of a capture that
+    is let go of all the same."""
     others = list(others)
     sending = (f".{UPLOADS_PART}", f".{ELSEWHERE_PART}")
     capture = Capture(
         sends_known=any(other.suffix in sending and _written(other) for other in others)
     )
-    _read_part(capture, path, FIRST_PART)
+    _read_part(capture, path, FIRST_PART, most_packets)
     for other in others:
         with suppress(FileNotFoundError):
-            _read_part(capture, other, other.suffix.lstrip("."))
+            _read_part(capture, other, other.suffix.lstrip("."), most_packets)
     capture.dns.finish()
     capture.note_sends_cut()
     return capture

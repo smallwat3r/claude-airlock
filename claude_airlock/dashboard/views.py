@@ -76,9 +76,9 @@ from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 # trace and its view are made, of the worst transcripts built (results
 # of a few bytes, a line each or a thousand to a line, prompts, calls, a
 # thousand subagents, results of 1 MB): at most 0.86 times its count,
-# 660 MB at this. The worst making, of a conversation counting 527 MB
-# with a capture whose every part is full, read past what that left,
-# took 773 MB.
+# 660 MB at this. Of a conversation counting 527 MB with a capture whose
+# every part is full, given up on as soon as it held more than what that
+# left (see TooManyPackets of pcap.py), the making took 513 MB.
 # Claude Code's take less than half of it: the largest conversation
 # here, 82 MB of transcripts, counts 478 MB with the launcher's copies
 # of them and takes 184 MB. One reading runs at a time (see
@@ -86,8 +86,8 @@ from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 # MB, the views kept within 256 MB, each the launcher kept counted at
 # 1 MiB (see MOST_REMEMBERED_BYTES, MOST_TRACES_BYTES and STORED_HELD
 # of conversations.py), the reach of one run read for the page of the
-# network, 399 MB at the most (see REACH_BYTES of reach.py), and the 90
-# MB the process takes before it reads anything: about 1990 MB at the
+# network, 157 MB at the most (see REACH_BYTES of reach.py), and the 90
+# MB the process takes before it reads anything: about 1630 MB at the
 # worst of each. With what is remembered and kept at their bounds, the
 # worst readings of transcripts one after another took a process of 57
 # MB to 1370 MB. Past it the header of a trace says what was not read,

@@ -58,14 +58,15 @@ MOST_RUNS_READ = 2000
 # recorded.py for each packet, as the captures of a trace take from its
 # budget (see Recorded.traced): a capture of more than some 196,000
 # packets is not read. Runs are read on a thread of their own, next to a
-# conversation's making, which leaves some 450 MB of the dashboard's 2048
+# conversation's making, which leaves some 570 MB of the dashboard's 2048
 # (see TRACE_BYTES of views.py). Measured, as the process grew, a
 # capture of 300,000 packets, its connections, lookups and flows full,
 # took 525 MB to rank its places, and one with every part full 919 MB.
-# Within this, each is let go of as soon as it is read, at 189 MB and 399
-# MB, and one of 190,000 packets read whole takes 371 MB. No deadline:
-# what is read is kept while its lines are as they were, and a run cut
-# short by a slow reading would stay so
+# Within this, each is given up on as soon as it holds more packets than
+# it takes (see TooManyPackets of pcap.py), at 146 MB and 157 MB, and
+# one of 190,000 packets read whole takes 371 MB. No deadline: what is
+# read is kept while its lines are as they were, and a run cut short by
+# a slow reading would stay so
 REACH_BYTES = 384 << 20
 
 

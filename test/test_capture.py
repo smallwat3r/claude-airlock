@@ -52,7 +52,12 @@ from claude_airlock.recording import records, sidecar, started
 from claude_airlock.recording.net import address, egress_log, payloads, pcap
 from claude_airlock.recording.net import capture as capture_module
 from claude_airlock.recording.net import lookups as lookups_module
-from claude_airlock.recording.net.pcap_file import Ended, PcapReader, ring_joined
+from claude_airlock.recording.net.pcap_file import (
+    PCAP_READ_SIZE,
+    Ended,
+    PcapReader,
+    ring_joined,
+)
 from claude_airlock.recording.proc import processes
 from claude_airlock.recording.reader import NotThis
 from claude_airlock.recording.transcripts.copier import Copier
@@ -75,11 +80,28 @@ def within(source: str, sent: tuple[int, int, int, bytes, int]) -> bytes:
 
 
 class CaptureFileTest:
-    def read(self, data: bytes):
+    def read(self, data: bytes, most_packets: int | None = None):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory, "capture.pcap")
             file.write_bytes(data)
-            return pcap.read_capture(file)
+            return pcap.read_capture(file, most_packets=most_packets)
+
+    def test_a_capture_of_more_packets_than_allowed_is_given_up_on_early(self):
+        # A session can fill every part of its capture, hundreds of
+        # megabytes to read before a trace with little of its budget left
+        # would let go of it: it stops a read of a file past the most
+        packets = [
+            (1000.0 + n / 1000, tcp("198.51.100.7", 443, sequence=n), True)
+            for n in range(10_000)
+        ]
+        data = pcap_file(packets)
+        assert len(data) > 8 * PCAP_READ_SIZE
+        whole = self.read(data)
+        with pytest.raises(pcap.TooManyPackets) as given_up:
+            self.read(data, most_packets=10)
+        assert 10 < given_up.value.packets < whole.packets / 4
+        # As many as it is allowed, it is read whole
+        assert self.read(data, most_packets=whole.packets).packets == whole.packets
 
     def test_connections_names_and_lookups_are_read(self):
         for link_type in (276, 113):

@@ -22,7 +22,7 @@ from ...budget import Budget
 from ...recording.net.capture import session_capture
 from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
 from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
-from ...recording.net.pcap import Capture
+from ...recording.net.pcap import Capture, TooManyPackets
 from ...recording.proc.host_health import being_recorded
 from ...recording.proc.processes import ProcessRecord, said_aloud, session_record
 from ...recording.records import TracedSession, recorded_sessions
@@ -139,17 +139,25 @@ class Recorded:
     def _captured(self, session: TracedSession) -> tuple[Capture | None, str]:
         """The capture of a session, read within the budget, CAPTURE_HELD
         for each of its packets, and why not where it is not read: none
-        once the budget is spent, and one that would spend it is let go
-        of as soon as it is read. That one is the most a trace holds past
-        its budget, held to the packet limits of its parts, where the
-        captures are as many as the sessions that ran with the
-        conversation."""
+        once the budget is spent, and one that would spend it is given up
+        on as soon as it holds more packets than what is left of it
+        takes, see read_capture of pcap.py. What that one held, a read of
+        a file past it at the most, is all a capture holds past the
+        budget, however full: the captures are as many as the sessions
+        that ran with the conversation, and each can fill its parts."""
         budget = self.budget
         if budget is None or not session.capture:
             return session_capture(self.host, session), ""
         if budget.spent is not None:
             return None, budget.said()
-        capture = session_capture(self.host, session)
+        left = budget.bytes_left()
+        most = None if left is None else left // CAPTURE_HELD
+        try:
+            capture = session_capture(self.host, session, most)
+        except TooManyPackets as large:
+            # More than is left, which what it held spends
+            budget.take(size=CAPTURE_HELD * large.packets)
+            return None, budget.said()
         if capture is not None and not budget.take(size=CAPTURE_HELD * capture.packets):
             return None, budget.said()
         return capture, ""

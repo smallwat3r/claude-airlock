@@ -101,8 +101,8 @@ LIVE_WAIT_SECONDS = 2.0
 # while both are held, where each takes over two from nothing. What is
 # held is no more than what is counted, 0.92 times of it of nothing but
 # lines of a few bytes, about half of Claude Code's: it is held next to the
-# one reading that runs at a time, 660 MB at the most at its budget and 773
-# MB with a full capture read past what was left of it (see CAPTURE_HELD of
+# one reading that runs at a time, 660 MB at the most at its budget, a
+# full capture given up on as soon as it would pass it (see CAPTURE_HELD of
 # recorded.py), the views kept (MOST_TRACES_BYTES) and the 90 MB the
 # process takes before it reads anything, within the 2048 MB of the
 # dashboard (see TRACE_BYTES of views.py, which says what they come to

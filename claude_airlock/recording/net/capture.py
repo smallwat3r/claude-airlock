@@ -782,10 +782,13 @@ def cut_short(capture: Capture) -> bool:
     return bool(parts_cut_short(capture))
 
 
-def session_capture(host: Host, session: TracedSession) -> Capture | None:
+def session_capture(
+    host: Host, session: TracedSession, most_packets: int | None = None
+) -> Capture | None:
     """The capture of a session, none when it has none or it is no
     longer kept. What of it could not be read is said by the capture,
-    see Capture.unread."""
+    see Capture.unread. With most_packets, raises TooManyPackets as soon
+    as it holds more, see read_capture of pcap.py."""
     if not session.capture:
         return None
     try:
@@ -798,7 +801,8 @@ def session_capture(host: Host, session: TracedSession) -> Capture | None:
             or session.ended_early is not None
             or session.how_ended
         )
-        return read_parts(Path(host.state.captures_dir, session.capture), whole)
+        main = Path(host.state.captures_dir, session.capture)
+        return read_parts(main, whole, most_packets)
     except FileNotFoundError:
         return None
 
@@ -815,14 +819,17 @@ def lookups_whole(capture: Capture) -> bool:
     return not LOOKUP_PARTS.intersection(stopped)
 
 
-def read_parts(main: Path, whole: bool = True) -> Capture:
+def read_parts(
+    main: Path, whole: bool = True, most_packets: int | None = None
+) -> Capture:
     """What a capture says, by its main file and the files of its other
     parts next to it. Raises FileNotFoundError when the main one is not
     there. With whole, whether nothing of it is known to be missing: the
     hellos are held against what was looked up, which takes all the
-    lookups (see Capture.look_at_hellos)."""
+    lookups (see Capture.look_at_hellos). With most_packets, raises
+    TooManyPackets as soon as it holds more, see read_capture."""
     others = [main.with_name(main.name + part.suffix) for part in PARTS[1:]]
-    capture = read_capture(main, others)
+    capture = read_capture(main, others, most_packets)
     capture.lookups_whole = whole and lookups_whole(capture)
     capture.look_at_hellos(over=True)
     return capture
