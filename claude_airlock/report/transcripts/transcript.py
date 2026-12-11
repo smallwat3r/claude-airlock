@@ -25,6 +25,7 @@ from ...files import Unreadable
 from ...recording.procwatch import Secrets
 from ..brief import TALK_LINES, VERBOSE_OUTPUT, amount, clip, shortened
 from ..shown import size
+from ..unicode_known import known_lower
 from .calls import (
     SERVER_CALLS,
     UPLOAD,
@@ -1019,7 +1020,7 @@ class Walk:
             Event(
                 self._when,
                 call.who,
-                call.name.lower(),
+                known_lower(call.name),
                 ["of: " + call.label, WENT_ON],
                 {"stage": Stage.RESULT, "tool": call.name, "id": name},
                 call.link,
@@ -1259,7 +1260,7 @@ class Walk:
         event = Event(
             self._when,
             issued.who,
-            issued.name.lower(),
+            known_lower(issued.name),
             details,
             fields,
             issued.link,

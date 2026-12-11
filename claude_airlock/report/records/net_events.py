@@ -66,6 +66,7 @@ from ..shown import (
     unread_parts,
     verdict,
 )
+from ..unicode_known import known_lower
 from .links import Links, links_of
 from .recorded import Recorded, Traced
 
@@ -197,13 +198,25 @@ def proxy_request(event: Event) -> bool:
 def asked_for(values: Mapping[str, object]) -> str:
     """Where a request to the egress proxy asked to go, by the values of
     its event: the host of its URL, or the host it asked to be connected
-    to, the URL itself when it names none."""
+    to, the URL itself when it names none. In small letters as the
+    Unicode of Python 3.13 has them, see known_lower."""
     url = str(values.get("url"))
     try:
-        host = urlsplit(url if "//" in url else f"//{url}").hostname
+        host = _host_written(urlsplit(url if "//" in url else f"//{url}").netloc)
     except ValueError:
-        host = None
-    return (host or url).lower()
+        host = ""
+    return known_lower(host or url)
+
+
+def _host_written(netloc: str) -> str:
+    """The host of the place a URL names, as the hostname of urlsplit
+    has it but as it is written: that is in small letters, by the Unicode
+    of the Python that reads it."""
+    _, _, place = netloc.rpartition("@")
+    _, bracketed, within = place.partition("[")
+    if bracketed:
+        return within.partition("]")[0]
+    return place.partition(":")[0]
 
 
 def proxied_containers(events: Iterable[Event]) -> set[object]:

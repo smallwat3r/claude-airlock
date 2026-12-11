@@ -27,6 +27,7 @@ from ..brief import (
     shortened,
 )
 from ..shown import size
+from ..unicode_known import known_lower
 from .entries import (
     MOST_LISTED,
     block_text,
@@ -801,7 +802,7 @@ def _call_made(
     return Event(
         when,
         who,
-        fields["tool"].lower(),
+        known_lower(fields["tool"]),
         details,
         fields,
         alerts=alerts,

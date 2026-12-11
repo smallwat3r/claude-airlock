@@ -74,6 +74,9 @@ def _words(command: str) -> list[str]:
 
 
 def _sets_variable(word: str) -> bool:
-    """Whether a word sets a variable for the command that follows."""
+    """Whether a word sets a variable for the command that follows: a
+    name of letters, digits and underscores of ASCII, as a shell takes
+    one, not what a Python takes for a name of its own, which its Unicode
+    has more letters for the newer it is."""
     name, sets, _ = word.partition("=")
-    return bool(sets) and name.isidentifier()
+    return bool(sets) and name.isascii() and name.isidentifier()

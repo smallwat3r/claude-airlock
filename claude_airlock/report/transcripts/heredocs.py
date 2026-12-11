@@ -17,13 +17,23 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ..brief import SEE_VERBOSE
+from ..unicode_known import SINCE
 
+# A character of a word to a pattern, as the Unicode of Python 3.13 has it
+# whatever the Python that reads the command (see unicode_known.py): of
+# what newer Pythons read as letters, those assigned since are none. It is
+# told a range at a time, 0.2 s for a word of a megabyte against 0.01 s for
+# a word to the Python that reads, and only the words that end a
+# here-document and the names of ${ } are read with it
+_WORD = rf"[^\W{SINCE}]"
 # What starts a here-document in a command: << or <<-, then the word that
 # ends it, quoted or not. Not <<<, which is a here-string. The word is
 # taken only when it ends where a shell ends it too, at a blank, an
 # operator or the end of the line: of <<END.x a shell's word is END.x,
 # and the line END then ends nothing.
-_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)(\w+)\2(?=[ \t;&|()<>]|\Z)")
+_HEREDOC = re.compile(
+    rf"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)({_WORD}+)\2(?=[ \t;&|()<>]|\Z)"
+)
 _HERE_STRING = "<<<"
 # What a shell reads as it is, a << in it starts nothing: between quotes
 # of either kind, those of $'' among them, and in the arithmetic of (( ))
@@ -53,9 +63,9 @@ _ENDS_EITHER = ")"
 _ALIAS = "alias"
 _TAKEN_OUT = re.compile(r"[\\'\"]")
 # The one ${ } that is read: a name and no more
-_PARAMETER = re.compile(r"\$\{\w+\}")
+_PARAMETER = re.compile(rf"\$\{{{_WORD}+\}}")
 # What a subscript follows, as in the name[1<<2]=x a shell takes whole
-_NAME_END = re.compile(r"\w")
+_NAME_END = re.compile(_WORD)
 # What a ( follows where it starts no commands: the list of name=( ), and
 # a pattern such as @( ), which a shell that has them on takes whole
 _BEFORE_LIST = "=?*+@!"

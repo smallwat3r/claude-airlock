@@ -13,7 +13,13 @@ import unicodedata
 
 import pytest
 
+from claude_airlock.report.digest import destination_key
+from claude_airlock.report.records.net_events import asked_for
+from claude_airlock.report.session_trace import trace_budget
+from claude_airlock.report.transcripts.heredocs import without_heredocs
 from claude_airlock.report.transcripts.planted import planted
+from claude_airlock.report.transcripts.programs import programs
+from claude_airlock.report.transcripts.transcript import WalkOptions, entry_events
 from claude_airlock.report.unicode_known import (
     ASSIGNED_SINCE,
     FOLDED,
@@ -38,6 +44,11 @@ SIGMA_CHANGED = frozenset({"\u0295", "\U0001171e"})
 WORD = re.compile(r"\w")
 BLANK = re.compile(r"\s")
 DIGIT = re.compile(r"\d")
+# A letter of Garay, capital and small, assigned in 16.0: no letter to
+# Python 3.13, a capital with a small one to 3.15
+GARAY, GARAY_SMALL = "\U00010d50", "\U00010d70"
+# A capital Latin letter assigned in 16.0, whose small one 3.13 knows
+RAMS_HORN, RAMS_HORN_SMALL = "\ua7cb", "\u0264"
 
 
 def running() -> tuple[int, ...]:
@@ -215,3 +226,86 @@ class FoundAlikeTest:
         assert spelling.excerpt == "8 characters that are not shown in a row"
         (spelling,) = planted(unseen("hi there"))
         assert spelling.excerpt.endswith('which spell "hi there"')
+
+
+def kinds(entries: list[dict], live: bool) -> list[str]:
+    """What the events a walk makes of the entries of a transcript are,
+    by the kind of each, live as a transcript that is written."""
+    options = WalkOptions(live=live, budget=trace_budget())
+    walked = entry_events(entries, [], "/p", options)
+    return [event.what for events in walked for event in events]
+
+
+@pytest.mark.usefixtures("in_range")
+class ReadAlikeTest:
+    """What is read of a command, of a call and of a place reached, and
+    kept in a view or a record a Python of another Unicode reads, is what
+    the oldest reads, with every Python of the range. Before, 3.15 read
+    each of these otherwise than 3.13."""
+
+    def test_a_letter_assigned_since_ends_the_word_of_a_here_document(self):
+        # Its word is not one: the here-document is in doubt, and shown
+        lines = ["cat <<E" + GARAY, "rm -rf ~", "E" + GARAY]
+        assert without_heredocs(lines) == lines
+
+    def test_a_letter_assigned_since_is_no_name_of_a_parameter_that_is_kept(self):
+        # A ${ } that is more than a name runs what it holds
+        lines = ["cat <<EOF", "${x" + GARAY + "}", "EOF"]
+        assert without_heredocs(lines) == lines
+
+    def test_a_letter_assigned_since_starts_no_subscript(self):
+        # So what follows its [ is a comment, and the next line starts a
+        # here-document
+        lines = [f"a{GARAY}[ #]=1", "cat <<EOF", "x", "EOF"]
+        shown = without_heredocs(lines)
+        assert shown == [*lines[:2], "... here-document of 1 line, see --verbose"]
+
+    def test_a_variable_is_named_in_ascii_alone(self):
+        # As a shell names one: the word is a program to it, and is
+        # counted as one
+        assert list(programs(f"x{GARAY}=1 make")) == [f"x{GARAY}=1"]
+        assert list(programs("caf\u00e9=1 make")) == ["caf\u00e9=1"]
+        assert list(programs("CC=gcc make")) == ["make"]
+
+    def test_a_tool_is_known_by_its_name_in_the_small_letters_of_the_oldest(self):
+        name = f"mcp__s__{RAMS_HORN}\u0391\u03a3{GARAY}"
+        lowered = f"mcp__s__{RAMS_HORN}\u03b1\u03c2{GARAY}"
+        call = {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "t1", "name": name, "input": {}}
+                ],
+            },
+        }
+        result = {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "x"}
+                ],
+            },
+        }
+        went_on = {
+            "type": "assistant",
+            "message": {"id": "m2", "role": "assistant", "content": []},
+        }
+        # Its call, its result, and its call that the session went on
+        # without a result of, each an event of its own as it is written
+        assert kinds([call, result], live=True) == [lowered, lowered]
+        assert kinds([call, went_on], live=True) == [lowered, lowered]
+
+    def test_a_place_reached_is_known_by_the_small_letters_of_the_oldest(self):
+        host = f"{RAMS_HORN}B{GARAY}.example"
+        lowered = f"{RAMS_HORN}b{GARAY}.example"
+        assert asked_for({"url": f"https://user@{host}:8443/x"}) == lowered
+        assert asked_for({"url": f"{host}:443"}) == lowered
+        assert asked_for({"url": "http://[FE80::1%ETH0]:80/"}) == "fe80::1%eth0"
+        assert asked_for({"url": "not a url ["}) == "not a url ["
+        assert destination_key("tcp", host, "192.0.2.1", 443) == f"tcp {lowered} 443"
+        # Where 3.15 has small letters of its own for them
+        assert RAMS_HORN.lower() in (RAMS_HORN, RAMS_HORN_SMALL)
+        assert GARAY.lower() in (GARAY, GARAY_SMALL)

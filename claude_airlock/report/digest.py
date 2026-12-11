@@ -82,6 +82,7 @@ from .transcripts.entries import Reading, short_id, unreadable_lines
 from .transcripts.outcomes import outside, taken_path
 from .transcripts.planted import FLAG, read_said
 from .transcripts.summary import planted_reads
+from .unicode_known import known_lower
 
 # To one destination in one session, from this many bytes on it is said.
 # Not to the model's API, where the conversation goes again with every
@@ -132,8 +133,10 @@ def digest_budget() -> Budget:
 
 def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
     """What a destination is known by: its transport, its name (its
-    address without one) and its port."""
-    return f"{transport} {(name or address).lower()} {port}"
+    address without one) in small letters as the Unicode of Python 3.13
+    has them (see known_lower), and its port. What a project's sessions
+    reached before is kept by it, and a host of another Python reads it."""
+    return f"{transport} {known_lower(name or address)} {port}"
 
 
 @dataclass
@@ -189,7 +192,7 @@ def _destinations(capture: Capture) -> dict[str, Reach]:
     the connections that stand out and the lookups that do."""
     found: dict[str, Reach] = {}
     noticed = {id(connection) for _, _, connection in capture.noticed}
-    looked_up = {lookup.name.lower() for _, lookup in capture.dns.flagged}
+    looked_up = {known_lower(lookup.name) for _, lookup in capture.dns.flagged}
     reaches = [
         (c.address, c.port, "tcp", c.when, _sent(c), id(c) in noticed)
         for c in capture.connections
@@ -203,8 +206,8 @@ def _destinations(capture: Capture) -> dict[str, Reach]:
         reach = found.get(key)
         if reach is None:
             shown = reached(capture, address, port, transport, when)
-            reach = found[key] = Reach(shown, name=(name or "").lower())
-        reach.flagged |= stands_out or (name or "").lower() in looked_up
+            reach = found[key] = Reach(shown, name=known_lower(name or ""))
+        reach.flagged |= stands_out or known_lower(name or "") in looked_up
         reach.sent += sent
     return found
 
@@ -283,7 +286,7 @@ class _Hosts:
         if more:
             self._more.add(shown)
         nodes = [f"address {address}"] if address else []
-        nodes += [f"name {name.lower()}"] if name else []
+        nodes += [f"name {known_lower(name)}"] if name else []
         at = self._top(nodes[0] if nodes else f"shown {shown}")
         for node in nodes[1:]:
             by = self._top(node)
