@@ -69,7 +69,8 @@ BUNCH_GAP = 0.12
 # it is told here, and says of them what Claude Code does. One that starts
 # with "edit" edits the file EDITED of the project. One that starts with
 # "questions" asks the QUESTIONS with AskUserQuestion, while a subagent
-# starts and the lines its process writes come, and says the answers.
+# starts, the lines its process writes come and it asks to run a call,
+# and says the answers.
 EDITED = "/home/sandbox/proj/src/app.py"
 # What claude asks there, one question of which lets several options be
 # picked, and one that reads as a line of the chat's own
@@ -268,14 +269,20 @@ def questioned():
     for number in range(12):
         print(f"[a1] line {number} of what the subagent runs", flush=True)
         time.sleep(0.05)
-    answer = told()
-    while answer is not None and answer["type"] != "control_response":
+    # The subagent asks too while the questions wait, asked after them
+    run = {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls -R"}}
+    say({"type": "control_request", "request_id": "r7", "request": run})
+    answers = {}
+    while len(answers) < 2:
         answer = told()
+        if answer is None:
+            return "nothing"
+        if answer["type"] == "control_response":
+            answers[answer["response"]["request_id"]] = answer["response"].get("response", {})
     say({"type": "system", "subtype": "task_notification", "task_id": "a1", "status": "completed"})
-    if answer is None:
-        return "nothing"
-    given = answer["response"]["response"].get("updatedInput", {})
-    return json.dumps(given.get("answers"), sort_keys=True)
+    given = answers["r6"].get("updatedInput", {})
+    picked = json.dumps(given.get("answers"), sort_keys=True)
+    return f"{picked}, the subagent: {answers['r7'].get('behavior')}"
 
 def reached():
     tree = os.environ["FAKE_ASKED"]

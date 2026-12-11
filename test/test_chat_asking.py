@@ -24,6 +24,7 @@ from claude_airlock.chat.terminal import console
 from claude_airlock.chat.terminal import screen as screens
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.events import labelled
+from claude_airlock.report.brief import shortened
 from claude_airlock.report.layout import PLAIN, Layout, Style, columns_at_most
 from claude_airlock.report.transcripts.calls import UNSEEN_FLAG, call_details
 from claude_airlock.sandbox.net.asked_hosts import Destination
@@ -55,23 +56,25 @@ AUTH = {
 class AskingTest:
     def asker(self, answers: list[str | None]) -> asking.Asker:
         """One whose questions are answered at once, with what is given.
-        What each asked, with the rows written with it and whether its
+        What each asked, with the rows written with it as they are with
+        so many more waiting to be asked as waiting says, and whether its
         answer is a line typed since, see Asker.ask."""
         asker = an_asker()
         self.asked: list[str] = []
         self.about: list[list[str]] = []
         self.typed_since: list[bool] = []
         self.stays: list[bool] = []
+        self.waiting = 0
 
         def ask(
             prompt: str,
             style: Style = PLAIN,
             typed_since: bool = False,
-            about: asking.About = asking.no_rows,
+            about: asking.About | None = None,
             stays: bool = True,
         ) -> str | None:
             self.asked.append(prompt)
-            self.about.append(list(about()))
+            self.about.append(list(about(self.waiting)) if about else [])
             self.typed_since.append(typed_since)
             self.stays.append(stays)
             return answers.pop(0)
@@ -776,11 +779,17 @@ class AskingTest:
             decision = self.asker(["2", "because"]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
-        assert lines[:4] == [
-            "# question    claude asks:",
+        # Each with its place among them, and its answer said back as it
+        # is taken, by that place
+        assert lines == [
+            "# question    1 of 2, claude asks:",
             "| Which?",
             "|   1. Red",
             "|   2. Blue",
+            "# answer      question 1 of 2: 2. Blue",
+            "# question    2 of 2, claude asks:",
+            "| Why?",
+            "# answer      question 2 of 2: because",
         ]
         assert decision["updatedInput"]["answers"] == {
             "Which?": "Blue",
@@ -791,18 +800,29 @@ class AskingTest:
         # nothing is written again in its place, by what heads it and its
         # first row, it is whole right above
         assert self.about == [
-            ["# question    claude asks:", "| Which?"],
-            ["# question    claude asks:", "| Why?"],
+            ["# question    1 of 2, claude asks:", "| Which?"],
+            ["# question    2 of 2, claude asks:", "| Why?"],
         ]
         assert self.asked == [asking.ONE_PICKED, asking.IN_WORDS]
         assert self.typed_since == [False, False]
         # Its rows go once it is answered, its answer is under the copy
         assert self.stays == [False, False]
-        with written():
+        with written() as lines:
             refused = self.asker([None]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
         assert refused == asking.REFUSED
+        assert not any(line.startswith("# answer") for line in lines)
+        # Left without an answer after the first was given one: that one
+        # is not sent either, and the line says so
+        with written() as lines:
+            refused = self.asker(["1", None]).decide(
+                {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
+            )
+        assert refused == asking.REFUSED
+        assert lines[-1] == (
+            "# chat        none to question 2 of 2: the answers above are not sent"
+        )
         # One that asks nothing is no question to allow, which would give
         # back all it was asked with, unasked
         for given in (
@@ -815,6 +835,100 @@ class AskingTest:
                     {"tool_name": "AskUserQuestion", "input": given}
                 )
             assert nothing == asking.NOTHING_ASKED, given
+
+    def test_how_many_more_wait_is_said_under_a_question(self):
+        # Under the rows of claude's question, after the last of its call,
+        # in the chat's own words: those of the other calls are asked next
+        asker = self.at_a_terminal_of(80, 24, ["1", "2"])
+        self.waiting = 3
+        self.asked_whole(asker, AUTH, {**AUTH, "header": "Admin auth"})
+        waiting = "# chat        3 more wait to be asked after question 2"
+        assert [about[0] for about in self.about] == [
+            "# question    1 of 2, claude asks:",
+            "# question    2 of 2, claude asks:",
+        ]
+        assert [about[-1] for about in self.about] == [waiting] * 2
+        # Where none wait, no row says so, after this one where it is the
+        # one question of its call, and one waits, not wait
+        for behind, said in ((0, None), (1, "1 more waits to be asked after this one")):
+            asker = self.at_a_terminal_of(80, 24, ["1"])
+            self.waiting = behind
+            self.asked_whole(asker, AUTH)
+            (about,) = self.about
+            assert about[0] == "# question    claude asks:"
+            last = about[-1]
+            assert last == (
+                f"# chat        {said}"
+                if said
+                else "|      Static keys in the environment"
+            )
+        # Still within the rows a question has, the most it says cut for it
+        huge = {"question": "why " * 10_000, "options": [{"label": "x"}] * 4}
+        asker = self.at_a_terminal_of(80, 24, ["1"])
+        self.waiting = 99
+        self.asked_whole(asker, huge)
+        (about,) = self.about
+        assert len(about) == 16
+        assert about[-2].startswith("# question    and ")
+        assert about[-1] == "# chat        99 more wait to be asked after this one"
+
+    def test_a_call_asked_about_says_how_many_more_wait_within_its_rows(self):
+        # What a call has with its question, and a row more when more wait:
+        # a row each, under the most a rule says
+        screen = console.Console("/nowhere", columns=lambda: 80)
+        for behind in (0, 2):
+            asker = self.asker(["n"])
+            asker._page = Page(screen, Layout(compact=True))
+            self.waiting = behind
+            rule = {"toolName": "Bash", "ruleContent": "x" * 120}
+            suggested = {"type": "addRules", "rules": [rule], "behavior": "allow"}
+            with written():
+                asker.decide(self.request(permission_suggestions=[suggested]))
+            (about,) = self.about
+            assert about[0] == "# bash        $ git status"
+            assert len(about) == 1 + asking.MOST_RULE_ROWS + bool(behind)
+            assert all(sum(map(columns_at_most, row)) < 80 for row in about)
+            if behind:
+                assert (
+                    about[-1] == "# chat        2 more wait to be asked after this one"
+                )
+            else:
+                assert about[-1].endswith("xxx)")
+
+    def test_a_question_does_not_pass_for_what_the_chat_says_of_the_queue(self):
+        # Claude's word reads as the place of a question, as what waits, as
+        # an answer said back: under the gutter, or after the chat's own
+        # words on a line of the chat's
+        forged = {
+            "question": "# chat        5 more wait to be asked after question 3",
+            "header": "2 of 3, claude asks",
+            "options": [
+                {"label": "# answer      question 1 of 3, Auth method: 2. OAuth"},
+                {"label": "# question    3 of 3, claude asks:"},
+            ],
+        }
+        asker = self.at_a_terminal_of(80, 24, ["1", "1"])
+        self.waiting = 1
+        lines = self.asked_whole(asker, forged, AUTH)
+        # A line of the chat's that goes on in more rows goes on as far in
+        # as its text
+        own = [line for line in lines if not line.startswith(("| ", " " * 14))]
+        assert own == [
+            "# question    1 of 2, claude asks:",
+            "# answer      question 1 of 2, 2 of 3, claude asks: 1. # answer      question",
+            "# question    2 of 2, claude asks:",
+            "# answer      question 2 of 2, Auth method: 1. OAuth",
+        ]
+        said_back = lines[lines.index(own[1]) + 1]
+        assert said_back == " " * 14 + "1 of 3, Auth method: 2. OAuth"
+        first = self.about[0]
+        assert first[0] == "# question    1 of 2, claude asks:"
+        assert first[-1] == "# chat        1 more waits to be asked after question 2"
+        assert all(row.startswith("| ") for row in first[1:-1])
+        # The header is no more than its first few words
+        assert asking.Asks.given({**forged, "header": "# chat " * 20}).header == (
+            ("# chat " * 6)[: asking.HEADER_WIDTH] + asking.CUT
+        )
 
     def test_what_is_too_long_to_be_read_is_refused_unasked(self):
         # A question is answered once what it asks about was read: claude
@@ -890,7 +1004,11 @@ class AskingTest:
                 decision = self.asker(["red"]).decide(
                     {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
                 )
-            assert lines == ["# question    claude asks:", "| Which?"], options
+            assert lines == [
+                "# question    claude asks:",
+                "| Which?",
+                "# answer      red",
+            ], options
             assert decision["updatedInput"]["answers"] == {"Which?": "red"}
 
     def test_a_question_and_its_options_are_wrapped_to_the_terminal(self):
@@ -918,6 +1036,7 @@ class AskingTest:
             "|      A rule for every session, and a",
             "|      scanner on the host",
             "|   2. Neither",
+            "# answer      1. Both layers",
         ]
         assert max(map(len, lines)) <= 40
         # A question that is no prose is cut into rows, not wrapped at its
@@ -926,8 +1045,10 @@ class AskingTest:
         request = {"tool_name": "AskUserQuestion", "input": {"questions": [long]}}
         with narrow, written() as lines:
             self.asker(["1"]).decide(request)
-        assert max(map(len, lines)) <= 40
-        assert sum(line.count("x") for line in lines) == 60_000
+        assert max(map(len, lines[:-1])) <= 40
+        assert sum(line.count("x") for line in lines[:-1]) == 60_000
+        # Said back no longer than a preview
+        assert lines[-1] == "# answer      " + shortened("1. " + "y " * 30_000)
         # In a file a line is as long as it is, an option still on its own
         request = {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
         with written() as lines:
@@ -968,7 +1089,7 @@ class AskingTest:
         words = {"question": "When?", "header": "Date"}
         lines = self.asked_whole(asker, AUTH, several, words)
         auth = [
-            "# question    claude asks:",
+            "# question    1 of 3, claude asks:",
             "| Auth method: Which auth method should the API use?",
             "|   1. OAuth",
             "|      Delegated login through a provider",
@@ -980,7 +1101,7 @@ class AskingTest:
         assert lines[: len(auth)] == auth
         assert self.about[0] == auth
         assert self.about[1][1] == "| Which auth method should the API use?"
-        assert self.about[2] == ["# question    claude asks:", "| Date: When?"]
+        assert self.about[2] == ["# question    3 of 3, claude asks:", "| Date: When?"]
         # The prompt says how it is answered
         assert self.asked == [
             "answer (a number, or in words): ",
@@ -988,6 +1109,13 @@ class AskingTest:
             "answer (in words): ",
         ]
         assert self.stays == [False] * 3
+        # Each answer said back as it is taken, by the place and the header
+        # of its question, an option by its number and label
+        assert [line for line in lines if line.startswith("# answer")] == [
+            "# answer      question 1 of 3, Auth method: 2. API keys",
+            "# answer      question 2 of 3: 1. OAuth, 2. API keys",
+            "# answer      question 3 of 3, Date: soon",
+        ]
 
     def test_the_rows_of_a_question_above_its_prompt_are_bounded(self):
         # They are erased and written again with each line written while
@@ -1003,7 +1131,7 @@ class AskingTest:
             lines = self.asked_whole(asker, long)
             (about,) = self.about
             assert len(about) == room, height
-            whole = lines[1:]
+            whole = lines[1:-1]
             assert len(whole) == 61
             kept = room - 2
             assert about[1:-1] == whole[:kept], height
@@ -1040,12 +1168,23 @@ class AskingTest:
             asker = self.at_a_terminal_of(columns, 24, ["1"])
             lines = self.asked_whole(asker, hostile)
             (about,) = self.about
-            assert all(row.startswith("| ") for row in lines[1:]), lines
+            answered = next(
+                at for at, line in enumerate(lines) if line.startswith("# answer")
+            )
+            whole = lines[1:answered]
+            assert all(row.startswith("| ") for row in whole), lines
+            # Said back after the chat's own words, the rows it goes on in
+            # as far in as them
+            said_back = lines[answered:]
+            assert said_back[0].startswith("# answer"), said_back
+            assert all(row.startswith(" " * 14) for row in said_back[1:])
+            joined = " ".join(" ".join(said_back).split())
+            assert joined.startswith("# answer ]0;title表"), joined
             # Those of the chat's own: what heads it, and at 30 columns the
             # row that says how many more rows there are, which it counts,
             # no wider than a row
             own = [row for row in about if not row.startswith("| ")]
-            more = len(lines) - len(about) + 1
+            more = len(whole) - len(about) + 2
             cut = f"# question    and {more} more rows: the question is whole above"
             cut = screens.first_row(cut, columns - 1)
             assert own == ["# question    claude asks:", *[cut] * (columns == 30)]
@@ -1088,12 +1227,6 @@ class AskingTest:
         def rows() -> tuple[str, ...]:
             asked = screen._question
             return asked.about if asked else ()
-
-        def waited(until: Callable[[], bool]) -> None:
-            patience = time.monotonic() + PATIENCE
-            while not until() and time.monotonic() < patience:
-                time.sleep(0.01)
-            assert until()
 
         with unittest.mock.patch.object(console.readline, "get_line_buffer") as typed:
             typed.return_value = ""
@@ -1287,9 +1420,169 @@ def comes(
     return question
 
 
+class AnsweredClaude:
+    """What stands for claude where it is given answers to what it asked:
+    each, by the id it asked under."""
+
+    def __init__(self) -> None:
+        self.said: dict[str, dict | None] = {}
+
+    def respond(self, asked: str, decision: dict) -> bool:
+        self.said[asked] = decision
+        return True
+
+    def refuse(self, asked: str, _why: str) -> bool:
+        self.said[asked] = None
+        return True
+
+
+def waited(until: Callable[[], bool]) -> None:
+    """Wait for something to be so, no longer than PATIENCE."""
+    patience = time.perf_counter() + PATIENCE
+    while not until() and time.perf_counter() < patience:
+        time.sleep(0.01)
+    assert until()
+
+
+# What claude asks with AskUserQuestion, the three questions of one call
+THREE = [
+    AUTH,
+    {**AUTH, "question": "And for the admin API?", "header": "Admin auth"},
+    {"question": "When should it ship?", "header": "Date"},
+]
+
+
 class AnswersTest:
     """Which line is the answer, which one is neither, and which one was
     typed for a question that went without the user."""
+
+    def test_a_line_entered_as_one_question_gives_way_to_the_next_is_not_its_answer(
+        self,
+    ):
+        # The user enters a line twice, or types on as the answer is taken:
+        # the next question of the call comes then, and is not answered by
+        # what was typed for the one before
+        asker, _, out = AskingTest().at_a_terminal()
+        clock = [100.0]
+        decided: list[dict] = []
+        hold = threading.Event()
+        shown = asker._asked_shown
+
+        def held(name: str, asks: asking.Asks) -> asking.QuestionRows | None:
+            # The second is put once the test lets it
+            if asks.place == 2:
+                hold.wait(PATIENCE)
+            return shown(name, asks)
+
+        request = {"tool_name": "AskUserQuestion", "input": {"questions": THREE[:2]}}
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(asker, "_asked_shown", held),
+        ):
+            asked = threading.Thread(
+                target=lambda: decided.append(asker.decide(request))
+            )
+            asked.start()
+            first = comes(asker, clock, asking.SEEN_TOO_SOON)
+            assert asker.take("2")
+            # Entered as the first went, before the next is put: for the
+            # first, said and dropped, and no prompt for claude either
+            assert asker.take("2")
+            assert out.getvalue().count(asking.LATE) == 1
+            hold.set()
+            # Entered as the next comes before the user: none for it
+            second = comes(asker, clock, 0.0, after=first)
+            assert asker.take("1")
+            assert not second.answered.is_set()
+            assert out.getvalue().count(asking.EARLY) == 1
+            # Entered once it could be read: its answer
+            clock[0] += asking.SEEN_TOO_SOON
+            assert asker.take("1")
+            asked.join(PATIENCE)
+        assert decided[0]["updatedInput"]["answers"] == {
+            AUTH["question"]: "API keys",
+            "And for the admin API?": "OAuth",
+        }
+        written_out = out.getvalue()
+        assert "question 1 of 2, Auth method: 2. API keys" in written_out
+        assert "question 2 of 2, Admin auth: 1. OAuth" in written_out
+
+    def test_what_waits_to_be_asked_is_counted_as_it_comes_and_goes(self):
+        asker = an_asker()
+        asked = asking.Asked(asker, page())
+        call = {"tool_name": "Bash", "input": {"command": "ls"}}
+        assert asker.behind() == 0
+        assert asked.put("r1", call)
+        assert asked.put("r2", call)
+        asked.then(lambda: None)
+        assert asker.behind() == 3
+        # Withdrawn: not put, not counted
+        asked.cancel("r2")
+        assert asker.behind() == 2
+        # Nor a call of a tool allowed until the session ends: allowed
+        # unasked
+        asker._allowed.add("Bash")
+        assert asker.behind() == 1
+        asker._allowed.clear()
+        assert asker.behind() == 2
+        # Asked of a turn the user interrupted since: refused unseen
+        asker.give_up()
+        assert asker.behind() == 1
+        assert asked.put("r3", call)
+        assert asker.behind() == 2
+        # Taken to be put: no longer waiting
+        assert isinstance(asked._next(), asking.Unanswered)
+        assert asker.behind() == 2
+        for _ in range(3):
+            asked._next()
+        assert asker.behind() == 0
+
+    def test_how_many_more_wait_is_said_with_a_question_as_they_come_and_go(self):
+        # A subagent asks while claude's questions wait: the rows above the
+        # prompt say so as it comes, the place of each question, and how
+        # many more wait after the last of them
+        asker, screen, out = AskingTest().at_a_terminal()
+        screen.height = lambda: 24
+        clock = [100.0]
+        asked = asking.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "Bash", "input": {"command": "ls"}}
+        three = {"tool_name": "AskUserQuestion", "input": {"questions": THREE}}
+        one = "# chat        1 more waits to be asked after question 3"
+        two = "# chat        2 more wait to be asked after question 3"
+
+        def rows() -> tuple[str, ...]:
+            question = screen._question
+            return question.about if question else ()
+
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", three)
+            first = comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: bool(rows()))
+            assert rows()[0] == "# question    1 of 3, claude asks:"
+            assert not any(row.startswith("# chat") for row in rows())
+            assert asked.put("r2", call)
+            waited(lambda: rows()[-1] == one)
+            asked.then(lambda: None)
+            waited(lambda: rows()[-1] == two)
+            asked.cancel("r2")
+            waited(lambda: rows()[-1] == one)
+            assert asker.take("2")
+            comes(asker, clock, asking.SEEN_TOO_SOON, after=first)
+            waited(lambda: rows()[:1] == ("# question    2 of 3, claude asks:",))
+            assert rows()[-1] == one
+            asker.give_up()
+            asked.close()
+            waited(lambda: "r1" in claude.said)
+        assert claude.said == {"r1": asking.REFUSED}
+        written_out = out.getvalue()
+        assert "question 1 of 3, Auth method: 2. API keys" in written_out
+        assert "none to question 2 of 3: the answers above are not sent" in written_out
 
     def test_where_typing_is_not_seen_a_line_is_entered_before_the_answer(self):
         screen = console.Console("/nowhere")

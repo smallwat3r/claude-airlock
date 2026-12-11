@@ -428,7 +428,10 @@ is the rule Claude Code suggests for the call, a tab in it shown as a
 space, when that line takes three rows at most, or 500 characters in a
 file. Otherwise it is every call of the tool, and the line says so.
 
-You are asked one call at a time. A call is refused at once, and a line
+You are asked one call at a time. When more wait, those of subagents and
+the chat's own questions among them, a row under the call says how many
+(`# chat        2 more wait to be asked after this one`), and the count
+follows them as they come and go. A call is refused at once, and a line
 says so (`REFUSED bash unasked`), when 100 calls already wait to be asked
 about or 256 MB of what they would be made with, or when what it asks
 would take more than 5000 rows or a million characters to show: it
@@ -442,16 +445,32 @@ a subagent's lines among it, comes above it, never between it and the
 prompt. The prompt says how to answer: a number, several separated by
 commas where claude lets you pick more than one, or in words.
 
+Claude can ask several questions at once, which you answer in turn,
+each headed by its place among them. When more wait to be asked after
+the last of them, calls of claude's or of its subagents, a row under
+the question says how many.
+
 ```
-# question    claude asks:
+# question    1 of 3, claude asks:
 | Auth method: Which auth method should the API use?
 |   1. OAuth
 |      Delegated login through a provider
 |   2. API keys
 |      Static keys in the environment
+# chat        1 more waits to be asked after question 3
 answer (a number, or in words):
 ```
 
+Each answer is said back as it is taken, with the place and the header
+of its question, and an option by its number and label:
+
+```
+# answer      question 1 of 3, Auth method: 2. API keys
+```
+
+- What claude writes is under the `|` gutter, or after the chat's own
+  words on a line of the chat's: a question that reads as a line of the
+  chat's, its place or how many wait shows as claude's.
 - It is also written once into the scroll as it is asked, the copy that
   stays once you answered it. The rows above the prompt go then.
 - At a terminal it takes no more than two thirds of the rows, and is
@@ -462,7 +481,11 @@ answer (a number, or in words):
 - In an Emacs shell buffer or a file, where nothing is written again in
   its place, the copy is all of it, right above the prompt. Each prompt
   that comes while it waits has the row that says what it is and the
-  first of the question over it.
+  first of the question over it, and how many more wait as it is
+  written.
+- A question you leave without an answer (Ctrl-C) refuses the call, the
+  answers to the questions before it too, and a line says so (`none to
+  question 2 of 3: the answers above are not sent`).
 
 A line answers a question only once you could read it:
 
@@ -470,7 +493,8 @@ A line answers a question only once you could read it:
   second at a terminal, a second in an Emacs shell buffer), or for a
   question no longer asked (the turn was interrupted, the question was
   answered or withdrawn), is dropped. A line says so, and it is not sent
-  to claude as a prompt either: enter it again if it was one.
+  to claude as a prompt either: enter it again if it was one. So a line
+  entered twice answers one question, never the one that comes next.
 - What you were typing when the question appeared is sent as the prompt
   you meant once you enter it, not taken as the answer. Unless it is
   `y`, `yes`, `a` or `always`, which is dropped as neither: nothing tells

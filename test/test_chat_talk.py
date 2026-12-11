@@ -573,10 +573,11 @@ class TalkTest(LauncherTest):
         called: list[str] = []
 
         def ask(
-            prompt: str, typed_since: bool = False, about: asking.About = asking.no_rows
+            prompt: str, typed_since: bool = False, about: asking.About | None = None
         ) -> str | None:
             asked.append(prompt)
-            called.append(about()[0])
+            assert about is not None
+            called.append(about(0)[0])
             return "y"
 
         chat._parts.asker.ask = ask
