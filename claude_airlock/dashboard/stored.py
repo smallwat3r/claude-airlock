@@ -10,10 +10,15 @@ A view kept is the one to give while:
   - it was made by the code that reads it, see made_by: what a view of a
     trace holds is that code's to say, and one another code made would
     be read as if this one had made it
-  - its transcript and the launcher's copy of it are as they were, see
-    view_stamps: by their length and time alone, the dashboard has them
-    through a mount, which another system's file sharing gives inodes of
-    its own
+  - every file it was made of is as it was (see made_of_files): its
+    transcript and those of its subagents, the launcher's copies of each
+    and of those of the subagents a session removed. The maker tells
+    them by their stamps whole, as the host has them, which no session
+    can put back (see view_stamps). The dashboard has them through a
+    mount, which another system's file sharing gives inodes and times
+    of its own: it tells them by their lengths and when they were
+    written, and the transcripts, which a session writes and can put
+    the times of back, by what they hold (see view_held)
   - every session that ran in its time was over as it was made, see
     SessionTrace.settled: what the launcher records of a session that
     runs is copied out as it ends.
@@ -32,7 +37,7 @@ from collections.abc import Collection, Iterator
 from contextlib import suppress
 from pathlib import Path
 
-from ..files import private_dir
+from ..files import private_dir, stat_stamp
 from ..projects import (
     TRANSCRIPT_SUFFIX,
     own_dir_name,
@@ -40,8 +45,9 @@ from ..projects import (
     subagent_files,
 )
 from ..recording.transcripts.copies import copy_path, removed_subagents
+from ..report.transcripts.entries import read_digest
 from ..settings import Host
-from .views import SAVING_PREFIX, SAVING_SUFFIX, TraceView, made_trace
+from .views import SAVING_PREFIX, SAVING_SUFFIX, TRACE_BYTES, TraceView, made_trace
 
 # What the file of a view ends with
 VIEW_SUFFIX = ".sqlite"
@@ -51,9 +57,11 @@ VIEW_SUFFIX = ".sqlite"
 # make held more than this, 48 of them did, and the median took 12 ms
 KEPT_FROM_BYTES = 5 << 20
 # What a view kept notes of itself, see TraceView.noted: the code that
-# made it, and the stamps of the files it was made of
+# made it, the stamps of the files it was made of, and what its
+# transcripts held
 MADE_BY = "made_by"
 MADE_OF = "made_of"
+HELD = "held"
 # The package, and the modules whose code makes and reads a view, by
 # their names in it: with what they import of it, see made_by
 PACKAGE = Path(__file__).resolve().parent.parent
@@ -61,8 +69,18 @@ VIEW_MODULES = (("dashboard", "views"), ("dashboard", "stored"))
 # Of a time a stamp keeps, as many as are in a second: what another
 # system's file sharing keeps of it for certain
 STAMP_PER_SECOND = 1000
+# The most of the transcripts of a conversation that is read for what
+# they hold (see view_held), as much as the dashboard reads of them for
+# a trace (see TRACE_BYTES of views.py): the view of one that holds more
+# is not kept, giving it would have the dashboard read all of that
+MOST_DIGESTED = TRACE_BYTES
 
-type Stamps = list[list[int] | None]
+# Of each file, its name below its place, then its stamp as stat_stamp
+# has it, none where it is not there: [name, device, inode, length,
+# written, changed], the times in nanoseconds. How many values that is
+STAMPED = 6
+
+type Stamps = list[list[str | int]]
 
 
 def view_file(host: Host, transcript: Path) -> Path:
@@ -73,19 +91,13 @@ def view_file(host: Host, transcript: Path) -> Path:
     return Path(host.state.views_dir, own_dir_name(host, transcript.parent.name), name)
 
 
-def _stamped(path: Path) -> list[int] | None:
-    """The length of a file and when it was last written, to the
-    millisecond, none for one that is not there. Not through a link."""
+def _size(path: Path) -> int | None:
+    """The length of a file, none for one that is not there. Not
+    through a link."""
     try:
-        about = os.stat(path, follow_symlinks=False)
+        return os.stat(path, follow_symlinks=False).st_size
     except OSError:
         return None
-    return [about.st_size, about.st_mtime_ns * STAMP_PER_SECOND // 1_000_000_000]
-
-
-def _size(path: Path) -> int | None:
-    stamped = _stamped(path)
-    return None if stamped is None else stamped[0]
 
 
 def transcripts_bytes(host: Host, transcript: Path) -> int:
@@ -107,14 +119,83 @@ def worth_keeping(host: Host, transcript: Path) -> bool:
     transcripts hold KEPT_FROM_BYTES. What its making takes follows how
     many events it has, which only its reading tells, and their length
     goes with that: a look at its files tells it, where making the view
-    of a short one to find out would cost what keeping it saves."""
-    return transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
+    of a short one to find out would cost what keeping it saves. Not
+    one whose transcripts hold more than MOST_DIGESTED."""
+    transcripts, _ = made_of_files(host, transcript)
+    own = sum(_size(path) or 0 for path in transcripts)
+    return (
+        own <= MOST_DIGESTED and transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
+    )
+
+
+def made_of_files(host: Host, transcript: Path) -> tuple[list[Path], list[Path]]:
+    """The files the trace of a conversation is made of, as traced_session
+    of session_trace.py reads them: its transcripts, its own and those of
+    its subagents, which a session writes, and the launcher's copies of
+    each and of those of its subagents a session removed."""
+    transcripts = [transcript, *subagent_files(transcript)]
+    removed = removed_subagents(host, transcript)
+    return transcripts, [copy_path(host, path) for path in (*transcripts, *removed)]
+
+
+def _stamped(path: Path, top: Path) -> list[str | int]:
+    """The stamp of a file (see Stamps), by its name below top. Not
+    through a link."""
+    name = path.relative_to(top).as_posix()
+    try:
+        about = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return [name]
+    return [name, *stat_stamp(about)]
 
 
 def view_stamps(host: Host, transcript: Path) -> Stamps:
-    """What tells a transcript and the launcher's copy of it from
-    themselves as they were, as values a view keeps, see the module."""
-    return [_stamped(transcript), _stamped(copy_path(host, transcript))]
+    """The stamps of the files the view of a conversation is made of (see
+    made_of_files), as values a view keeps: the transcripts by their
+    names below the directory of the conversation's own, the copies
+    below that of the copies."""
+    transcripts, copies = made_of_files(host, transcript)
+    copied = Path(host.state.transcript_copies_dir)
+    return [
+        *(_stamped(path, transcript.parent) for path in transcripts),
+        *(_stamped(path, copied) for path in copies),
+    ]
+
+
+def _across(stamps: object) -> list[object] | None:
+    """What of the stamps of files holds across systems (see the module):
+    the name of each, its length and when it was written, to the
+    millisecond (see STAMP_PER_SECOND). None for what are no stamps."""
+    if not isinstance(stamps, list):
+        return None
+    found: list[object] = []
+    for stamped in stamps:
+        if not isinstance(stamped, list) or len(stamped) not in (1, STAMPED):
+            return None
+        if len(stamped) == 1:
+            found.append(stamped)
+            continue
+        name, _, _, size, written, _ = stamped
+        if not isinstance(written, int):
+            return None
+        found.append([name, size, written * STAMP_PER_SECOND // 1_000_000_000])
+    return found
+
+
+def view_held(transcripts: list[Path]) -> list[str] | None:
+    """What the transcripts of a conversation hold, each by its digest
+    (see read_digest), none where they hold more than MOST_DIGESTED to
+    read."""
+    left = MOST_DIGESTED
+    held = []
+    for path in transcripts:
+        found = read_digest(path, left)
+        if found is None:
+            return None
+        digest, read = found
+        held.append(digest)
+        left -= read
+    return held
 
 
 def _module_file(name: tuple[str, ...]) -> Path | None:
@@ -199,32 +280,54 @@ def made_by() -> str:
 
 def stored_view(host: Host, transcript: Path) -> TraceView | None:
     """The view kept of the conversation of a transcript, while it is the
-    one to give, see the module. None without one."""
+    one to give, see the module: as the dashboard tells it, through a
+    mount. None without one."""
     view = TraceView.opened(view_file(host, transcript), transcript)
-    if view is None:
+    if view is None or view.noted(MADE_BY) != made_by() or not view.settled:
         return None
-    if (
-        view.noted(MADE_BY) != made_by()
-        or view.noted(MADE_OF) != view_stamps(host, transcript)
-        or not view.settled
-    ):
+    made_of = _across(view.noted(MADE_OF))
+    if made_of is None or made_of != _across(view_stamps(host, transcript)):
+        return None
+    # Read last, the stamps tell most changes at the cost of a look
+    transcripts, _ = made_of_files(host, transcript)
+    held = view.noted(HELD)
+    if held is None or held != view_held(transcripts):
         return None
     return view
+
+
+def kept_as_made(host: Host, transcript: Path) -> bool:
+    """Whether the view kept of the conversation of a transcript is the
+    one to give, as the maker tells it, which has the files as the host
+    does: by their stamps whole, see view_stamps. A view it keeps is of
+    a time every session of which was over (see store_view)."""
+    view = TraceView.opened(view_file(host, transcript), transcript)
+    return (
+        view is not None
+        and view.noted(MADE_BY) == made_by()
+        and view.noted(MADE_OF) == view_stamps(host, transcript)
+    )
 
 
 def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     """Make the view of the conversation of a transcript, within so many
     seconds, and keep it in the place of the one kept, unless it is not
-    to be given (see the module). Whether it was kept. The stamps it
-    notes are taken before it is made: a transcript written to meanwhile
-    has it made again."""
+    to be given (see the module). Whether it was kept. What it notes of
+    its files is taken before it is made, and their stamps again after:
+    one written to meanwhile has it made again."""
     made_of = view_stamps(host, transcript)
+    transcripts, _ = made_of_files(host, transcript)
+    held = view_held(transcripts)
+    if held is None:
+        return False
     view = made_trace(host, transcript, seconds)
     if not view.settled or view.cut_by_time:
         return False
+    if view_stamps(host, transcript) != made_of:
+        return False
     file = view_file(host, transcript)
     private_dir(str(file.parent))
-    view.save(file, {MADE_BY: made_by(), MADE_OF: made_of})
+    view.save(file, {MADE_BY: made_by(), MADE_OF: made_of, HELD: held})
     return True
 
 

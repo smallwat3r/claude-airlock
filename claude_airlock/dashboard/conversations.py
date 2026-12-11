@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..budget import Budget
+from ..files import stat_stamp
 from ..projects import listed_transcripts, project_root, subagent_files
 from ..recording.transcripts.copies import (
     CopyTimes,
@@ -62,7 +63,7 @@ from ..report.transcripts.summary import Figures, session_figures
 from ..settings import Host
 from .catalogue import Run
 from .kept import Grouped, Kept, Maker
-from .stored import stored_view
+from .stored import made_of_files, stored_view
 from .views import Remade, TraceView, made_trace
 
 # What a conversation's id is, the name of its transcript: Claude Code
@@ -113,17 +114,19 @@ FIGURES_SECONDS = 30.0
 MOST_TRACES_BYTES = 256 << 20
 MOST_TRACES_KEPT = 64
 
-type Stamp = tuple[int, int, int] | None
+type Stamp = tuple[int, ...] | None
 
 
 def stamp(path: Path) -> Stamp:
-    """What tells a file from itself as it was: its length, when it was
-    written and its inode. None for one that is not there."""
+    """What tells a file from itself as it was, see stat_stamp: by when
+    what is known of it changed too, a session can write its transcript
+    over in place and put the time it was written back. None for one
+    that is not there."""
     try:
         about = os.stat(path)
     except OSError:
         return None
-    return about.st_size, about.st_mtime_ns, about.st_ino
+    return stat_stamp(about)
 
 
 def opens(conversation: str) -> bool:
@@ -133,8 +136,17 @@ def opens(conversation: str) -> bool:
 
 
 def stamps(host: Host, path: Path) -> tuple[Stamp, Stamp]:
-    """The stamps of a transcript and of the launcher's copy of it."""
+    """The stamps of a transcript and of the launcher's copy of it: what
+    the row of its conversation is made of."""
     return stamp(path), stamp(copy_path(host, path))
+
+
+def all_stamps(host: Host, path: Path) -> tuple[tuple[Path, Stamp], ...]:
+    """The stamps of every file the trace and the figures of a
+    conversation are made of, see made_of_files, each with its path: a
+    later session can write those of its subagents."""
+    transcripts, copies = made_of_files(host, path)
+    return tuple((file, stamp(file)) for file in (*transcripts, *copies))
 
 
 def every_conversation(host: Host) -> list[Path]:
@@ -228,13 +240,13 @@ class FiguresMaker(Maker[dict]):
 
         def make() -> tuple[object, dict]:
             with self._reading:
-                made_of = stamps(host, path)
+                made_of = all_stamps(host, path)
                 reading = Reading(figures_budget())
                 figures = light_figures(host, path, reading)
             return made_of, figures_brief(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
-        made_of = stamps(host, path)
+        made_of = all_stamps(host, path)
         return self.get(str(path), made_of, make, kept_for, host.project_dir)
 
 
@@ -249,7 +261,7 @@ class _KeptTrace:
     """A view kept: how much it holds in memory, when its making ended or
     it was found kept by the launcher, by the clock that never goes back,
     how long its making took, and the stamps of the files it is of as
-    they were then (see stamps)."""
+    they were then (see all_stamps)."""
 
     view: TraceView
     bytes: int
@@ -362,7 +374,7 @@ class TraceMaker:
         launcher's, else its making, asked for unless it is already: of a
         running run's, with the view kept, given while it is made."""
         key = str(path)
-        made_of = stamps(host, path)
+        made_of = all_stamps(host, path)
         with self._lock:
             kept = self._kept.get(key)
             if kept is not None:
@@ -428,7 +440,7 @@ class TraceMaker:
         try:
             with self._reading:
                 began = time.monotonic()
-                made_of = stamps(asked.host, asked.path)
+                made_of = all_stamps(asked.host, asked.path)
                 view = made_trace(asked.host, asked.path, remade=remade)
                 now = time.monotonic()
         except Exception as problem:  # noqa: BLE001, said to who waits, the next is made

@@ -83,6 +83,8 @@ MOST_COUNTED = 10**15
 # most (see copies.py). What is said in the place of the rest.
 MOST_READ = 512 * 1024 * 1024
 NOT_ALL_READ = f"(the rest of the transcript, past {MOST_READ >> 20} MB, was not read)"
+# How much of a transcript is read at once for its digest, see read_digest
+DIGESTED_AT_ONCE = 1 << 20
 # Nor more of it than takes this much once read, as held_size counts it:
 # about what a transcript of MOST_READ takes that Claude Code wrote. A line that is
 # not read takes none of it.
@@ -260,6 +262,30 @@ def _opened(path: Path) -> BinaryIO | None:
 def read_entries(path: Path, most: int | None = None) -> list[dict]:
     """The entries of a transcript, see read_transcript."""
     return read_transcript(path, most).entries
+
+
+def read_digest(path: Path, most: int) -> tuple[str, int] | None:
+    """What tells what read_transcript reads of a transcript from all
+    else it could hold, whatever its length and times say: a digest of
+    its first MOST_READ bytes, opened as it opens one, with how many
+    bytes those are. A session can write its transcript over in place
+    and put its times back. Empty, of none, for one that cannot be
+    opened, and none for one that holds more than most of those, which
+    is as far as it is read."""
+    file = _opened(path)
+    if file is None:
+        return "", 0
+    digest = hashlib.sha256()
+    # One byte past most tells one that holds more
+    limit = min(MOST_READ, most + 1)
+    read = 0
+    with file:
+        while read < limit and (
+            piece := file.read(min(limit - read, DIGESTED_AT_ONCE))
+        ):
+            digest.update(piece)
+            read += len(piece)
+    return None if read > most else (digest.hexdigest(), read)
 
 
 def entries_with(path: Path, text: str, most: int) -> list[dict]:

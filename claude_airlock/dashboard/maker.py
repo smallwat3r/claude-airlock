@@ -46,7 +46,7 @@ from .maker_start import (
     STARTED,
     project_file,
 )
-from .stored import made_by, pruned_views, store_view, stored_view, worth_keeping
+from .stored import kept_as_made, made_by, pruned_views, store_view, worth_keeping
 
 # The priority the maker runs at, the lowest there is
 NICENESS = 19
@@ -70,7 +70,7 @@ def make_views(host: Host, stop: threading.Event | None = None) -> int:
     for path in files:
         if stop is not None and stop.is_set():
             break
-        if not worth_keeping(host, path) or stored_view(host, path) is not None:
+        if not worth_keeping(host, path) or kept_as_made(host, path):
             continue
         try:
             kept += store_view(host, path, MAKING_SECONDS)
