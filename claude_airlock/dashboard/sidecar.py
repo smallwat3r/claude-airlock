@@ -66,6 +66,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO
 
@@ -702,7 +703,9 @@ def _bring_up(host: Host) -> None:
             try:
                 image = DashboardImage.of_checkout()
                 if _have_image(host, image, log, foreground=False):
-                    _brought_up(host, image, lambda said: print(said, file=log))
+                    # Written at once, ahead of what docker says after it
+                    noted = partial(print, file=log, flush=True)
+                    _brought_up(host, image, noted)
             except Exception as problem:  # noqa: BLE001, kept for --dashboard
                 log.write(f"the dashboard was not started: {problem}\n")
     except OSError:
