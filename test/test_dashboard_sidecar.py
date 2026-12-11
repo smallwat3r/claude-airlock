@@ -646,10 +646,11 @@ class PortTest(DashboardTest):
         assert sidecar.PORT + sidecar.PORTS_TRIED <= 32768
 
     def test_a_port_taken_is_passed_over(self, monkeypatch: pytest.MonkeyPatch):
+        # For one after it, whichever: the next one may be taken too, by
+        # a connection another check just closed
         taken = self.listening()
         monkeypatch.setattr(sidecar, "PORT", taken)
-        monkeypatch.setattr(sidecar, "PORTS_TRIED", 2)
-        assert sidecar._free_port() == taken + 1
+        assert taken < sidecar._free_port() < taken + sidecar.PORTS_TRIED
 
     def test_fatal_when_none_is_free(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(sidecar, "PORT", self.listening())
