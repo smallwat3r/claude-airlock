@@ -468,9 +468,6 @@ of its question, and an option by its number and label:
 # answer      question 1 of 3, Auth method: 2. API keys
 ```
 
-- What claude writes is under the `|` gutter, or after the chat's own
-  words on a line of the chat's: a question that reads as a line of the
-  chat's, its place or how many wait shows as claude's.
 - It is also written once into the scroll as it is asked, the copy that
   stays once you answered it. The rows above the prompt go then.
 - At a terminal it takes no more than two thirds of the rows, and is
@@ -486,6 +483,9 @@ of its question, and an option by its number and label:
 - A question you leave without an answer (Ctrl-C) refuses the call, the
   answers to the questions before it too, and a line says so (`none to
   question 2 of 3: the answers above are not sent`).
+- What claude writes is under the `|` gutter, or after the chat's own
+  words on a line of the chat's: a question that reads as a line of the
+  chat's, its place or how many wait shows as claude's.
 
 A line answers a question only once you could read it:
 
