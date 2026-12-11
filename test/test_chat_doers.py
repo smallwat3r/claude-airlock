@@ -10,16 +10,17 @@ import io
 import json
 import os
 import re
+import time
 import unittest.mock
 from collections.abc import Callable
 
 from chat_harness import SESSION, LineModeTest, lines_now, page, written
 from harness import LauncherTest
 
+from claude_airlock.chat import pipe, turn
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import said as saying
 from claude_airlock.chat import tasks as tasking
-from claude_airlock.chat import turn
 from claude_airlock.chat.commands import (
     aside,
     backgrounded,
@@ -49,13 +50,14 @@ class Claude:
     def request(
         self,
         subtype: str,
-        on_answer: Callable[[dict], None] | None = None,
+        on_answer: pipe.OnAnswer | None = None,
         waited: bool = True,
         **more: object,
     ) -> str:
         self.asked.append((subtype, {**more, "waited": waited}))
         if on_answer:
-            on_answer(self._answers.get(subtype, {"subtype": "success"}))
+            response = self._answers.get(subtype, {"subtype": "success"})
+            on_answer(pipe.Answer.read(response, time.monotonic()))
         return "chat-1"
 
 
@@ -557,6 +559,41 @@ class AsksTest:
             "# chat        claude's progress notes not asked for: unknown[2J",
         ]
 
+    def test_an_answer_to_what_is_no_longer_the_latest_asked_is_passed_over(self):
+        # /thinking on then off, entered before claude answered the first:
+        # that answer would show a summary claude was last asked not to
+        # make
+        told: list[pipe.OnAnswer] = []
+
+        def request(_subtype: str, on_answer: pipe.OnAnswer, **_more: object) -> str:
+            told.append(on_answer)
+            return f"chat-{len(told)}"
+
+        def answered(at: int, **response: object) -> None:
+            told[at](pipe.Answer.read(response, time.monotonic()))
+
+        shown = redrawn()
+        replies = replying.ReplyStream(shown, lambda: None)
+        thought = thinking.Thinking(shown, replies, request, ThinkingShown.NOTES)
+        with written() as lines:
+            thought.start()
+            thought.command(["on"])
+            thought.command(["off"])
+            for at in (0, 1, 2):
+                answered(at, subtype="success")
+            assert replies.thinking is ThinkingShown.NOTES
+            # Nor is a refusal of what was asked before said of the latest
+            thought.command(["on"])
+            thought.command(["live"])
+            answered(3, subtype="error", error="busy")
+            assert replies.thinking is ThinkingShown.NOTES
+            answered(4, subtype="success")
+            assert replies.thinking is ThinkingShown.LIVE
+        assert lines == [
+            "# chat        claude's thinking is not shown, its progress notes are",
+            f"# chat        {thinking.SAID[ThinkingShown.LIVE]}",
+        ]
+
 
 def redrawn() -> Page:
     """Somewhere to write to where what is above the prompt is written
@@ -703,6 +740,91 @@ class RewindTest:
         )
         _, lines = self.rewind(Claude(), running=True)
         assert lines == ["# chat        not while a turn runs"]
+
+    def test_what_claude_does_not_answer_in_time_is_not_said_to_be_undone(self):
+        # The request to put the files back was sent: they may be, and
+        # the answer that comes once nobody waits says whether
+        late: list[pipe.OnAnswer] = []
+        can = {"canRewind": True, "filesChanged": ["/p/a.txt"]}
+
+        def request(_subtype: str, on_answer: pipe.OnAnswer, **more: object) -> str:
+            if more.get("dry_run") and not silent:
+                on_answer(read(subtype="success", response=can))
+            else:
+                late.append(on_answer)
+            return "chat-9"
+
+        def read(**response: object) -> pipe.Answer:
+            return pipe.Answer.read(response, time.monotonic())
+
+        def rewound(*typed: str) -> list[str]:
+            prompts = rewind.Prompts()
+            prompts.sent("p1", "fix the build")
+            undo = rewind.Rewind(
+                page(), prompts, turn.Turns(), request, answering(*typed)
+            )
+            with (
+                unittest.mock.patch.object(rewind, "ANSWER_WAIT", 0.05),
+                written() as lines,
+            ):
+                undo.rewind([])
+                while late:
+                    late.pop(0)(answers.pop(0))
+            return lines
+
+        silent = False
+        answers = [read(subtype="success", response={"canRewind": True})]
+        lines = rewound("1", "y")
+        assert lines[-2:] == [
+            f"# chat        {rewind.NOT_KNOWN}",
+            f"# chat        claude answered /rewind late: {rewind.PUT_BACK}",
+        ]
+        assert "NOT KNOWN whether the files were put back" in rewind.NOT_KNOWN
+        answers = [read(subtype="error", error="no checkpoint\x1b[2J")]
+        assert rewound("1", "y")[-2:] == [
+            f"# chat        {rewind.NOT_KNOWN}",
+            "# chat        nothing put back: no checkpoint[2J",
+        ]
+        # Asked what would be put back, nothing was: said, and what comes
+        # later of that is not
+        silent = True
+        answers = [read(subtype="success", response=can)]
+        assert (
+            rewound("1")[-1] == "# chat        claude did not answer, nothing put back"
+        )
+
+    def test_an_answer_goes_to_who_waits_or_is_said_late_never_neither(self):
+        said: list[pipe.Answer] = []
+        answer = pipe.Answer(True, "", {}, 1.0)
+        waited = rewind.Waited(said.append)
+        waited.told(answer)
+        assert waited.within(0.0) is answer
+        assert said == []
+        waited = rewind.Waited(said.append)
+        assert waited.within(0.0) is None
+        waited.told(answer)
+        assert said == [answer]
+
+    def test_the_files_are_not_put_back_into_a_turn_claude_started_meanwhile(self):
+        # Asked once before two questions to the user, who takes their
+        # time: a subagent that ends has claude start a turn of its own
+        can = {"canRewind": True, "filesChanged": ["/p/a.txt"]}
+        claude = Claude(rewind_files={"subtype": "success", "response": can})
+        prompts = rewind.Prompts()
+        prompts.sent("p1", "fix the build")
+        turns = turn.Turns()
+
+        def typed(prompt: object) -> str:
+            if prompt is rewind.REWIND_SURE:
+                turns.begin()
+                return "y"
+            return "1"
+
+        undo = rewind.Rewind(page(), prompts, turns, claude.request, typed)
+        with written() as lines:
+            undo.rewind([])
+        assert lines[-1] == "# chat        nothing put back: a turn runs now"
+        assert [more.get("dry_run") for _, more in claude.asked] == [True]
 
     def test_no_more_prompts_are_kept_than_so_many(self):
         prompts = rewind.Prompts(most=3)

@@ -21,9 +21,8 @@ between live and on, which ask for the same."""
 from __future__ import annotations
 
 from ...settings import ThinkingShown
-from ..pipe import Answer, Request
+from ..pipe import Answer, OnAnswer, Request
 from ..reply import ReplyStream
-from ..said import given
 from ..terminal.page import Page
 
 REQUEST = "set_max_thinking_tokens"
@@ -64,6 +63,9 @@ class Thinking:
         self._replies = replies
         self._request = request
         self._chosen = chosen
+        # How many times claude was asked what to tell of its thinking:
+        # the answer to the latest alone is acted on, see _ask
+        self._asked = 0
 
     def start(self) -> None:
         """Ask for the summary or the notes as the chat starts, not waited
@@ -102,31 +104,43 @@ class Thinking:
         else:
             self._ask(True, lambda response: self._shown(response, wanted))
 
-    def _ask(self, show: bool, on_answer: Answer, waited: bool = True) -> None:
-        display = SUMMARIZED if show else OMITTED
-        self._request(REQUEST, on_answer, waited=waited, thinking_display=display)
+    def _ask(self, show: bool, on_answer: OnAnswer, waited: bool = True) -> None:
+        """Ask claude for a summary of its thinking, or for none, and
+        have its answer told. Not once it was asked again since: /thinking
+        on then off, entered before the first answer comes, would else
+        have that answer show a summary claude was last asked not to
+        make."""
+        self._asked += 1
+        asked = self._asked
 
-    def _shown(self, response: dict, wanted: ThinkingShown) -> None:
+        def latest(answer: Answer) -> None:
+            if asked == self._asked:
+                on_answer(answer)
+
+        display = SUMMARIZED if show else OMITTED
+        self._request(REQUEST, latest, waited=waited, thinking_display=display)
+
+    def _shown(self, answer: Answer, wanted: ThinkingShown) -> None:
         """Take in claude's answer to /thinking live or on."""
-        if response.get("subtype") != "success":
-            self._refused(response)
+        if not answer.ok:
+            self._refused(answer)
             return
         self._replies.thinking = wanted
         self._page.note("chat", SAID[wanted])
 
-    def _refused(self, response: dict) -> None:
+    def _refused(self, answer: Answer) -> None:
         """Say that claude did not take the summary it was asked for, if
         it did not: the thinking is then not shown."""
-        if response.get("subtype") == "success":
+        if answer.ok:
             return
         self._replies.thinking = ThinkingShown.NOTES
-        reason = given(response.get("error")) or "claude refused"
-        self._page.note("chat", f"claude's thinking is not shown: {reason}")
+        self._page.note("chat", f"claude's thinking is not shown: {answer.reason}")
 
-    def _notes_refused(self, response: dict) -> None:
+    def _notes_refused(self, answer: Answer) -> None:
         """Say that claude did not take being asked for no summary, if it
         did not: the notes may not come, the thinking is not shown."""
-        if response.get("subtype") == "success":
+        if answer.ok:
             return
-        reason = given(response.get("error")) or "claude refused"
-        self._page.note("chat", f"claude's progress notes not asked for: {reason}")
+        self._page.note(
+            "chat", f"claude's progress notes not asked for: {answer.reason}"
+        )

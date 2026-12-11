@@ -61,7 +61,7 @@ from .followed import ASK_SETTLE, POLL
 from .guard import Brake, Guard, Interrupt
 from .listener import Listener
 from .parts import Parts
-from .pipe import Agent, Answer, Unread
+from .pipe import ANSWER_DUE, Agent, OnAnswer, Unread
 from .reply import ASIDE, PROGRESS, THINKING, THINKING_STYLE
 from .status import Sandbox
 from .tasks import Progress
@@ -109,6 +109,16 @@ ANSWER_WAIT = 1.0
 # Seconds lines that are all there, a file or a pipe, wait for claude to
 # answer what one of them asked of it, see _wait_for_turn
 ANSWER_PATIENCE = 10.0
+# What the user typed that asked claude for something, by the request it
+# was asked with: said when claude has not answered it, see
+# Chat._say_unanswered. Not /rewind, which waits for its answers itself
+ASKED_BY = {
+    "set_permission_mode": "/mode",
+    "background_tasks": "/bg",
+    "stop_task": "/stop",
+    "side_question": "/btw",
+    "set_max_thinking_tokens": "/thinking",
+}
 
 
 class Life(enum.Enum):
@@ -202,7 +212,7 @@ class Chat:
                 chosen.guard,
                 parts,
                 self._stop_claude,
-                self._send,
+                self._send_own,
                 self._gone,
                 self._stopped_by_brake,
             )
@@ -539,7 +549,7 @@ class Chat:
     def _request(
         self,
         subtype: str,
-        on_answer: Answer | None = None,
+        on_answer: OnAnswer | None = None,
         waited: bool = True,
         **more: object,
     ) -> str:
@@ -572,13 +582,14 @@ class Chat:
         ):
             time.sleep(0.02)
 
-    def _send(self, text: str) -> None:
+    def _send(self, text: str, kept: bool = True) -> None:
         """Give claude a prompt. While a turn runs claude takes it up
         when it can: within that turn between two of its steps, or as a
         turn of its own after it, which it then says it starts. The turn
         is started before it is given, claude may say it starts as soon
         as it is: one that is not given is ended again, none comes of
-        it."""
+        it. Kept, it is one the files can be put back to before (see
+        rewind.py): not what the chat sends itself, see _send_own."""
         started = self._listener.begin()
         # Over with the turn it starts, which may end as soon as it is
         # given, see Listener._turn_over. Not with one that runs, which
@@ -602,11 +613,19 @@ class Chat:
                 # Which is what came of it
                 self._parts.console.over(False)
             return
-        self._prompts.sent(given_as, text)
+        if kept:
+            self._prompts.sent(given_as, text)
         if self._brake:
             self._brake.sent()
         if not started:
             self._parts.page.note("chat", "sent, claude takes it up when it can")
+
+    def _send_own(self, text: str) -> None:
+        """Give claude what the chat itself has to send, the /clear of a
+        turn that was stopped (see Brake): no prompt of the user's, and
+        not offered by /rewind as one. From the thread that asks the
+        user, which the prompts are not for, see Prompts."""
+        self._send(text, kept=False)
 
     def _listen(self) -> None:
         """Take in what claude says and write what the session does,
@@ -698,7 +717,21 @@ class Chat:
         if self._hosts:
             self._hosts.look()
         self._heartbeat.beat()
+        self._say_unanswered()
         self._plain.say_left_out()
+
+    def _say_unanswered(self) -> None:
+        """Say what the user asked of claude that it has not answered
+        within ANSWER_DUE, once each: a command that says what came of it
+        when claude answers would else say nothing at all, and the user
+        not know whether the mode changed or the task was stopped."""
+        for subtype in self._agent.late():
+            command = ASKED_BY.get(subtype)
+            if command:
+                said = f"claude has not answered {command} within {ANSWER_DUE:.0f}s"
+                self._parts.page.note(
+                    "chat", f"{said}, what it answers is said if it does"
+                )
 
     def _interrupt_turn(self) -> str:
         """Ask claude to end the turn that runs, for the user's Ctrl-C.

@@ -21,6 +21,7 @@ from chat_harness import PATIENCE, page, written
 
 from claude_airlock import files
 from claude_airlock.chat import pipe
+from claude_airlock.chat import said as saying
 from claude_airlock.chat.terminal import console, plain
 from claude_airlock.chat.terminal.page import Page
 from claude_airlock.errors import Fatal
@@ -410,7 +411,8 @@ class PipeTest:
         assert sent[3]["response"]["subtype"] == "error"
 
     def test_what_claude_answers_is_told_to_what_asked_for_it(self, agent: pipe.Agent):
-        answers: list[dict] = []
+        answers: list[pipe.Answer] = []
+        began = time.monotonic()
         asked = agent.request("set_permission_mode", answers.append, mode="plan")
         # Nothing waits for the answer to an interrupt
         stopped = agent.request("interrupt")
@@ -421,17 +423,55 @@ class PipeTest:
         answer = {"request_id": asked, "subtype": "success"}
         agent.answered({"response": answer})
         assert not agent.pending
-        # Told once
+        # Told once, as it is read: that it did what was asked, with
+        # nothing more, and when it was asked
         agent.answered({"response": answer})
-        assert answers == [answer]
+        (told,) = answers
+        assert (told.ok, told.reason, told.result) == (True, "", {})
+        assert began <= told.asked <= time.monotonic()
         # What the chat goes on without is told its answer, and holds
         # nothing up meanwhile
         quiet = agent.request("get_settings", answers.append, waited=False)
         assert not agent.pending
-        answer = {"request_id": quiet, "subtype": "success"}
-        agent.answered({"response": answer})
-        assert answers[-1] == answer
+        answer = {"request_id": quiet, "subtype": "error", "error": "no\x1b[2J"}
+        agent.answered({"response": {**answer, "response": {"applied": {}}}})
+        assert not answers[-1].ok
+        assert (answers[-1].reason, answers[-1].result) == ("no[2J", {"applied": {}})
         assert agent._unwaited == set()
+
+    def test_an_answer_is_read_for_what_it_should_be(self):
+        # Every part of it is the session's to write
+        read = pipe.Answer.read
+        for response in ({}, {"subtype": "error"}, {"subtype": ["success"]}):
+            assert read(response, 1.0) == pipe.Answer(False, pipe.REFUSED, {}, 1.0)
+        long = read({"subtype": "error", "error": "x" * 5_000_000}, 1.0)
+        assert long.reason == "x" * saying.GIVEN_WIDTH + saying.CUT
+        for result in ("text", ["a"], 7, None):
+            assert read({"subtype": "success", "response": result}, 1.0).result == {}
+        # One that says yes and gives what says no has its reason there
+        said = read({"subtype": "success", "response": {"error": "none\nkept"}}, 1.0)
+        assert said.refused(said.result.get("error")) == "none\\nkept"
+        assert said.refused(None) == pipe.REFUSED
+
+    def test_what_claude_has_not_answered_is_told_once_it_is_late(
+        self, agent: pipe.Agent
+    ):
+        answers: list[pipe.Answer] = []
+        asked = agent.request("set_permission_mode", answers.append, mode="plan")
+        # Not what nothing waits for the answer to, nor what the chat
+        # goes on without
+        agent.request("interrupt")
+        agent.request("get_settings", answers.append, waited=False)
+        assert agent.late() == []
+        assert agent.late(after=0.0) == ["set_permission_mode"]
+        # Once, and its answer is still told when it comes
+        assert agent.late(after=0.0) == []
+        agent.answered({"response": {"request_id": asked, "subtype": "success"}})
+        assert [answer.ok for answer in answers] == [True]
+        # Nor what was answered in time
+        agent.request("stop_task", answers.append, task_id="t1")
+        agent.answered({"response": {"request_id": "chat-4", "subtype": "success"}})
+        assert agent.late(after=0.0) == []
 
     def test_what_the_session_wrote_with_no_chat_is_behind_the_gutter(
         self, capsys: pytest.CaptureFixture[str]

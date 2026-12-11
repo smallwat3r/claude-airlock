@@ -21,7 +21,9 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 from ..docker import docker_popen, unstartable
@@ -29,6 +31,7 @@ from ..events import clean
 from ..files import MOST_LINE_HELD, bounded_lines, held_object
 from ..notice import warn
 from ..report.layout import GUTTER
+from .said import given
 
 # What claude is run with: print mode, JSON Lines both ways, its questions
 # about permissions asked over the same pipe, and a reply told as it is made
@@ -72,12 +75,63 @@ NO_MORE = "the session wrote more to its errors as it ended, which is not shown"
 # Seconds a session whose pipes cannot all be read is given to end at
 # each step of stopping it, see Agent._stop
 STOP_STEP = 2.0
+# Seconds claude is given to answer a request of the chat's, which it
+# does at once: past them the user is told that no answer came (see
+# Agent.late), and what waits for one in its place waits no longer (see
+# rewind.py)
+ANSWER_DUE = 10.0
+# What a request was refused for when claude gives no reason
+REFUSED = "claude refused"
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What claude answered to a request of the chat's, read in the one
+    place there is (see read): whether it did what was asked, why not,
+    as a line of the chat's says it (see given) and never empty for a
+    refusal, what it gave with its answer, nothing when it gave none,
+    and when it was asked, as time.monotonic has it. All of it is the
+    session's to write: a process of it can answer what the chat asks
+    with anything."""
+
+    ok: bool
+    reason: str
+    result: dict
+    asked: float
+
+    @classmethod
+    def read(cls, response: dict, asked: float) -> Answer:
+        """The answer a response of claude's is, to what was asked then."""
+        ok = response.get("subtype") == "success"
+        result = response.get("response")
+        reason = "" if ok else given(response.get("error")) or REFUSED
+        return cls(ok, reason, result if isinstance(result, dict) else {}, asked)
+
+    def refused(self, why: object) -> str:
+        """Why what was asked was not done, for an answer that says yes
+        and gives what says no (see rewind.py): the reason it gives
+        there, as a line of the chat's says it."""
+        return self.reason or given(why) or REFUSED
+
+
 # What is told the answer claude gives to a request of the chat's
-type Answer = Callable[[dict], None]
+type OnAnswer = Callable[[Answer], None]
 # What asks claude for something a line of the user's asks of it, given
 # the subtype of the request, what is told its answer and what more it
 # says, and gives the id the answer will name, see Chat._request
 type Request = Callable[..., str]
+
+
+@dataclass
+class Asked:
+    """A request of the chat's that waits for its answer: what it asked
+    for (its subtype), what is told the answer, when it was asked, and
+    whether it was said to be late, see Agent.late."""
+
+    subtype: str
+    take: OnAnswer
+    at: float
+    late: bool = False
 
 
 class Errors(Protocol):
@@ -217,7 +271,7 @@ class Agent:
         self._requests = itertools.count(1)
         # What waits for the answer to a request of the chat's, by the id
         # it was asked under
-        self._answers: dict[str, Answer] = {}
+        self._answers: dict[str, Asked] = {}
         # Those of them the chat does not wait for the answer to
         self._unwaited: set[str] = set()
         self._asking = threading.Lock()
@@ -394,7 +448,7 @@ class Agent:
     def request(
         self,
         subtype: str,
-        on_answer: Answer | None = None,
+        on_answer: OnAnswer | None = None,
         waited: bool = True,
         **more: object,
     ) -> str:
@@ -408,7 +462,7 @@ class Agent:
         if on_answer:
             # Before it is asked: the answer may come at once
             with self._asking:
-                self._answers[asked] = on_answer
+                self._answers[asked] = Asked(subtype, on_answer, time.monotonic())
                 if not waited:
                     self._unwaited.add(asked)
         said = {"type": "control_request", "request_id": asked, "request": request}
@@ -421,17 +475,18 @@ class Agent:
 
     def answered(self, message: dict) -> None:
         """Take in what claude answers to a request of the chat's, for
-        what waits for it. Nothing waits for the answer to an interrupt,
-        which shows in how its turn ends."""
+        what waits for it, which is told it as it is read here, see
+        Answer. Nothing waits for the answer to an interrupt, which
+        shows in how its turn ends."""
         response = message.get("response")
         asked = response.get("request_id") if isinstance(response, dict) else None
         if not isinstance(response, dict) or not isinstance(asked, str):
             return
         with self._asking:
-            take = self._answers.pop(asked, None)
+            waits = self._answers.pop(asked, None)
             self._unwaited.discard(asked)
-        if take:
-            take(response)
+        if waits:
+            waits.take(Answer.read(response, waits.at))
 
     @property
     def pending(self) -> bool:
@@ -439,6 +494,24 @@ class Agent:
         those that are waited for."""
         with self._asking:
             return bool(self._answers.keys() - self._unwaited)
+
+    def late(self, after: float = ANSWER_DUE) -> list[str]:
+        """What the chat asked claude for and waits for that has had no
+        answer for so many seconds, each by what it asked for (its
+        subtype) and told once: for the user to be told that no answer
+        came, see Chat. Its answer is still told when it comes."""
+        now = time.monotonic()
+        with self._asking:
+            late = [
+                waits
+                for asked, waits in self._answers.items()
+                if asked not in self._unwaited
+                and not waits.late
+                and now - waits.at >= after
+            ]
+            for waits in late:
+                waits.late = True
+        return [waits.subtype for waits in late]
 
     def respond(self, asked: str, decision: dict) -> bool:
         """Answer what claude asked under an id, whether the answer is

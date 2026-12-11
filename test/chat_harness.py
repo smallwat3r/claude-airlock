@@ -431,6 +431,9 @@ class RecordedClaude:
         self.prompts.append(text)
         return True
 
+    def late(self) -> list[str]:
+        return []
+
 
 class WaitingHosts:
     """What stands for the egress filter where it asks: the hosts a

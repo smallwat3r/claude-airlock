@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 
 from ...events import labelled
 from ...settings import variable
-from ..said import Session, given
+from ..pipe import Answer
+from ..said import Session
 from ..terminal.page import Page
 
 LEAVE = ("/exit", "/quit")
@@ -216,16 +217,14 @@ class Commands:
         self._request("set_permission_mode", self._mode_answered, mode=names[0])
         return Did.DONE
 
-    def _mode_answered(self, response: dict) -> None:
+    def _mode_answered(self, answer: Answer) -> None:
         """Take in what claude answers to a request for a mode: whether
         it changed. A mode as Session.mode_told takes one, a name it
         gives that the status shows."""
-        if response.get("subtype") != "success":
-            reason = given(response.get("error")) or "claude refused"
-            self._page.note("chat", f"mode not changed: {reason}")
+        if not answer.ok:
+            self._page.note("chat", f"mode not changed: {answer.reason}")
             return
-        told = response.get("response")
-        self._session.mode_told(told.get("mode") if isinstance(told, dict) else None)
+        self._session.mode_told(answer.result.get("mode"))
         self._changed()
         self._page.note("chat", f"mode {self._session.mode}")
 

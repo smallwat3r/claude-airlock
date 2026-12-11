@@ -14,8 +14,8 @@ import re
 from collections.abc import Callable
 
 from ...events import flat, labelled
-from ..pipe import Request
-from ..said import given, picked
+from ..pipe import Answer, Request
+from ..said import picked
 from ..tasks import Task, Tasks
 from ..terminal.page import Page
 from ..terminal.screen import Prompt, as_prompt
@@ -65,10 +65,9 @@ class Background:
             return
         self._request("background_tasks", self._backgrounded)
 
-    def _backgrounded(self, response: dict) -> None:
-        if response.get("subtype") != "success":
-            reason = given(response.get("error")) or "claude refused"
-            self._page.note("chat", f"nothing sent to the background: {reason}")
+    def _backgrounded(self, answer: Answer) -> None:
+        if not answer.ok:
+            self._page.note("chat", f"nothing sent to the background: {answer.reason}")
 
     def stop(self, words: list[str]) -> None:
         """/stop: stop a task of claude's, picked from those that run or,
@@ -121,11 +120,10 @@ class Background:
         """Ask claude to stop a task, said once it answered: how it
         ended is said as claude tells it, see Notices."""
 
-        def answered(response: dict) -> None:
-            if response.get("subtype") == "success":
+        def answered(answer: Answer) -> None:
+            if answer.ok:
                 self._page.note("chat", f"claude was asked to stop: {_listed(task)}")
             else:
-                reason = given(response.get("error")) or "claude refused"
-                self._page.note("chat", f"not stopped: {reason}")
+                self._page.note("chat", f"not stopped: {answer.reason}")
 
         self._request("stop_task", answered, task_id=task_id)

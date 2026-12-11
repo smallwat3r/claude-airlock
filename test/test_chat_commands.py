@@ -27,7 +27,7 @@ from chat_harness import (
 )
 from harness import LauncherTest, reads_proc
 
-from claude_airlock.chat import asking, talk, turn
+from claude_airlock.chat import asking, pipe, talk, turn
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
 from claude_airlock.chat.commands import local, shell
@@ -693,8 +693,12 @@ class CommandsTest(LauncherTest):
             assert ours.do("/mode") is local.Did.DONE
             assert self.requests == []
             assert ours.do("/mode plan") is local.Did.DONE
-            ((asked, answered, more),) = self.requests
+            ((asked, take, more),) = self.requests
             assert (asked, more) == ("set_permission_mode", {"mode": "plan"})
+
+            def answered(response: dict) -> None:
+                take(pipe.Answer.read(response, time.monotonic()))
+
             answered({"subtype": "error", "error": "no such\x1b[2J mode"})
             assert self.session.mode == ""
             assert told == []

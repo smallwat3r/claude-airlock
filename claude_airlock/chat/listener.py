@@ -21,7 +21,7 @@ from .followed import ASK_SETTLE
 from .guard import Brake
 from .notices import Notices
 from .parts import Parts
-from .pipe import Agent
+from .pipe import Agent, Answer
 from .said import NAME_KEPT, given, kept_id, own
 from .tasks import Running, still_running
 from .turn import READY, READY_STYLE, ended_badly, turn_line
@@ -166,16 +166,16 @@ class Listener:
         self._parts.status.refresh()
         self._parts.wake.set()
 
-    def _settings_said(self, response: dict) -> None:
+    def _settings_said(self, answer: Answer) -> None:
         """Take in the settings claude answers that it goes by. The
         status is written again once an answer was taken in, see
         _answered."""
         self._settings_asked = False
         try:
-            if response.get("subtype") != "success":
+            if not answer.ok:
                 self._parts.drift.missed("settings")
                 return
-            applied = self._parts.drift.field(response.get("response"), "applied", dict)
+            applied = self._parts.drift.field(answer.result, "applied", dict)
             if applied is not None:
                 self._parts.session.settled(applied)
         finally:

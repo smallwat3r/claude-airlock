@@ -7,18 +7,25 @@ the prompt was given under: the chat gives each prompt one, see
 Chat._send. Asked (rewind_files), it says first which files would change
 and how much, and puts them back once the user said yes. The
 conversation goes on as it is: claude is not told, and what it said of
-those files is still what it remembers."""
+those files is still what it remembers.
+
+Claude answers at once, and the chat waits for each answer no longer
+than ANSWER_WAIT. Asked to put the files back and given no answer in
+that time, it does not know whether they were: the request was sent,
+and that is what it says, and what claude answers later is said when it
+does."""
 
 from __future__ import annotations
 
 import queue
+import threading
 from collections import deque
 from collections.abc import Callable
 from typing import NamedTuple
 
 from ...events import flat, labelled
 from ...report.transcripts.entries import counted
-from ..pipe import Request
+from ..pipe import ANSWER_DUE, Answer, Request
 from ..said import given, picked
 from ..terminal.page import Page
 from ..terminal.screen import Prompt, as_prompt
@@ -34,7 +41,14 @@ OFFERED = 10
 PROMPT_SHOWN = 100
 MOST_FILES_SHOWN = 20
 # Seconds claude is given to answer, which it does at once
-ANSWER_WAIT = 10.0
+ANSWER_WAIT = ANSWER_DUE
+# What is said once the files were put back, and what of a request to put
+# them back that claude has not answered: it was sent, so they may be
+PUT_BACK = "files put back, the conversation goes on as it is"
+NOT_KNOWN = (
+    "claude did not answer: it is NOT KNOWN whether the files were put back,"
+    " what it answers is said if it does"
+)
 REWIND_WHICH = as_prompt(
     "rewind the files to before which, by its number (none: Enter): "
 )
@@ -52,7 +66,9 @@ class Sent(NamedTuple):
 class Prompts:
     """The prompts of this chat that claude was given, the latest
     MOST_PROMPTS: sent and asked for by the thread that reads the user,
-    the one thread that touches them."""
+    the one thread that touches them. The user's own, not what the chat
+    sends claude itself (see Chat._send_own), which is nothing to put
+    the files back to before."""
 
     def __init__(self, most: int = MOST_PROMPTS):
         self._sent: deque[Sent] = deque(maxlen=most)
@@ -65,6 +81,43 @@ class Prompts:
     def latest(self, most: int = OFFERED) -> list[Sent]:
         """The latest of them, the latest first."""
         return list(reversed(self._sent))[:most]
+
+
+class Waited:
+    """The answer to one request, waited for by the thread that asked
+    and told by the one that listens to claude: given to who waits while
+    they do, and to late once they no longer do, whichever comes first.
+    Under a lock: an answer that comes as the wait ends is given to one
+    of the two, never to neither."""
+
+    def __init__(self, late: Callable[[Answer], None]):
+        self._late = late
+        self._answers: queue.Queue[Answer] = queue.Queue(maxsize=1)
+        self._waiting = True
+        self._lock = threading.Lock()
+
+    def told(self, answer: Answer) -> None:
+        """Take in the answer."""
+        with self._lock:
+            if self._waiting:
+                self._answers.put_nowait(answer)
+                return
+        self._late(answer)
+
+    def within(self, seconds: float) -> Answer | None:
+        """The answer once it came, none when it did not within so many
+        seconds: it is then told to late if it comes."""
+        try:
+            return self._answers.get(timeout=seconds)
+        except queue.Empty:
+            with self._lock:
+                self._waiting = self._answers.full()
+            return self._answers.get_nowait() if self._waiting else None
+
+
+def _unsaid(_answer: Answer) -> None:
+    """What claude answered late to what putting the files back would
+    do: nothing was put back, and nothing is said of it."""
 
 
 class Rewind:
@@ -89,7 +142,10 @@ class Rewind:
     def rewind(self, words: list[str]) -> None:
         """Put the files back as they were before a prompt picked from
         the latest, once the user saw which would change and said yes.
-        Not while a turn runs: claude would go on changing them."""
+        Not while a turn runs: claude would go on changing them. Asked
+        again before they are put back, the user took their time to
+        answer twice and claude starts a turn on its own when a subagent
+        ends."""
         if words:
             self._page.note("chat", "/rewind takes no words, it asks which prompt")
             return
@@ -127,8 +183,11 @@ class Rewind:
         if self._answer(REWIND_SURE).lower() not in ("y", "yes"):
             self._page.note("chat", "nothing put back")
             return
+        if self._turns.running:
+            self._page.note("chat", "nothing put back: a turn runs now")
+            return
         if self._asked(prompt.id) is not None:
-            self._page.note("chat", "files put back, the conversation goes on as it is")
+            self._page.note("chat", PUT_BACK)
 
     def _answer(self, prompt: Prompt) -> str:
         """A line typed for a question of /rewind's, empty for none. A
@@ -166,23 +225,37 @@ class Rewind:
     def _asked(self, prompt_id: str, dry_run: bool = False) -> dict | None:
         """Ask claude to put the files back, or what that would do, and
         wait for its answer: what it says, none when it could not, which
-        is said."""
-        answers: queue.Queue[dict] = queue.Queue(maxsize=1)
+        is said. And none when it did not answer in time. Asked what
+        that would do, nothing was put back. Asked to do it, whether it
+        did is not known, which is said, and what it answers later is
+        said then, see _said_late."""
+        waited = Waited(_unsaid if dry_run else self._said_late)
         more = {"dry_run": True} if dry_run else {}
         asked = self._request(
-            "rewind_files", answers.put_nowait, user_message_id=prompt_id, **more
+            "rewind_files", waited.told, user_message_id=prompt_id, **more
         )
         if not asked:
             return None
-        try:
-            response = answers.get(timeout=ANSWER_WAIT)
-        except queue.Empty:
-            self._page.note("chat", "claude did not answer, nothing put back")
+        answer = waited.within(ANSWER_WAIT)
+        if answer is None:
+            unanswered = "claude did not answer, nothing put back"
+            self._page.note("chat", unanswered if dry_run else NOT_KNOWN)
             return None
-        told = response.get("response")
-        result = told if isinstance(told, dict) else {}
-        if response.get("subtype") != "success" or result.get("canRewind") is not True:
-            reason = given(response.get("error") or result.get("error"))
-            self._page.note("chat", f"nothing put back: {reason or 'claude refused'}")
+        return self._put_back(answer)
+
+    def _put_back(self, answer: Answer) -> dict | None:
+        """What claude gave with an answer that says the files can be
+        put back, or were: none for one that says otherwise, which is
+        said with its reason."""
+        if not answer.ok or answer.result.get("canRewind") is not True:
+            reason = answer.refused(answer.result.get("error"))
+            self._page.note("chat", f"nothing put back: {reason}")
             return None
-        return result
+        return answer.result
+
+    def _said_late(self, answer: Answer) -> None:
+        """Say what claude answered to a request to put the files back
+        once nobody waited for it any more: whether it did was said not
+        to be known."""
+        if self._put_back(answer) is not None:
+            self._page.note("chat", f"claude answered /rewind late: {PUT_BACK}")

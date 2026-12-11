@@ -196,6 +196,40 @@ class TalkTest(LauncherTest):
                 # Every line the launcher's own, whatever the message held
                 assert all(line[0] == "#" or line[:2] == "20" for line in lines), kind
 
+    def test_what_claude_has_not_answered_is_said_once_it_is_late(self):
+        # A command says what came of it when claude answers: without an
+        # answer nothing was said at all, of the mode, of a task to stop
+        claude = RecordedClaude()
+        asked = ["set_permission_mode", "get_settings", "rewind_files", "stop_task"]
+        claude.late = lambda: [asked.pop(0)] if asked else []
+        chat = a_chat(self.host, claude)
+        with written() as lines:
+            for _ in range(6):
+                chat._look()
+        said = "within 10s, what it answers is said if it does"
+        assert lines == [
+            f"# chat        claude has not answered /mode {said}",
+            f"# chat        claude has not answered /stop {said}",
+        ]
+        # Each command that asks claude and says its answer has a name
+        assert sorted(talk.ASKED_BY.values()) == [
+            "/bg",
+            "/btw",
+            "/mode",
+            "/stop",
+            "/thinking",
+        ]
+
+    def test_what_the_chat_sends_itself_is_no_prompt_to_rewind_to(self):
+        claude = RecordedClaude()
+        chat = a_chat(self.host, claude)
+        with written():
+            chat._send("fix the build")
+            # The /clear of a turn that was stopped, see Brake
+            chat._send_own("/clear")
+        assert claude.prompts == ["fix the build", "/clear"]
+        assert [sent.line for sent in chat._prompts.latest()] == ["fix the build"]
+
     def test_a_prompt_waits_once_for_what_the_chat_asked_of_claude(self):
         claude = RecordedClaude()
         chat = a_chat(self.host, claude, typed=True)

@@ -10,9 +10,8 @@ import time
 from collections.abc import Callable
 
 from ...events import Event, Who
-from ..pipe import Request
+from ..pipe import Answer, Request
 from ..reply import ASIDE, said_whole
-from ..said import given
 from ..terminal.page import Page
 
 
@@ -37,21 +36,19 @@ class Asides:
         self._page.note("chat", "asked aside, the answer comes when claude has it")
         self._request("side_question", self._answered, question=question)
 
-    def _answered(self, response: dict) -> None:
+    def _answered(self, answer: Answer) -> None:
         """Write what claude answered aside, or why it did not. One that
         Claude Code wrote in the model's place (synthetic) is said to be
         so."""
-        if response.get("subtype") != "success":
-            reason = given(response.get("error")) or "claude refused"
-            self._page.note("chat", f"no answer aside: {reason}")
+        if not answer.ok:
+            self._page.note("chat", f"no answer aside: {answer.reason}")
             return
-        told = response.get("response")
-        answer = told.get("response") if isinstance(told, dict) else None
-        if not isinstance(answer, str) or not answer.strip():
+        text = answer.result.get("response")
+        if not isinstance(text, str) or not text.strip():
             self._page.note("chat", "claude gave no answer aside")
             return
         self._make_way()
-        if isinstance(told, dict) and told.get("synthetic") is True:
+        if answer.result.get("synthetic") is True:
             self._page.note("chat", "said by Claude Code, not by the model:")
-        said = Event(time.time(), Who.CLAUDE, ASIDE.what, [], {"text": answer})
+        said = Event(time.time(), Who.CLAUDE, ASIDE.what, [], {"text": text})
         self._page.put(said_whole(self._page, said, ASIDE))

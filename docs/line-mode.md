@@ -140,7 +140,12 @@ The network and the sandbox, recorded from outside it:
   got each time it carried 16 MB more, see
   [What comes in](trace.md#what-comes-in).
 - Each secrets file a process of the session opens (`secret`), except
-  Claude Code reading its own login.
+  Claude Code reading its own login. These, the sockets that start
+  listening and which process made a connection are each said up to a
+  size of their own, see [Limits](trace.md#limits): past it a line
+  says once what is no longer said (`the files of secrets its
+  processes open are no longer said`), and `--trace` has all of it
+  once the session is over.
 - Each request the egress filter refused (`DENIED`), each use of the SSH
   agent and of the Docker socket, and with `CLAUDE_AIRLOCK_NET_ASK=1` a
   host the filter does not allow, before it is refused, see
@@ -361,6 +366,11 @@ You can type a line at any time, and claude takes it up when it can.
 A command of Claude Code's that its print mode cannot do, such as
 `/permissions`, answers that it is not available here.
 
+`/mode`, `/bg`, `/stop`, `/btw` and `/thinking` ask Claude Code over
+its pipe, and say what it answers. When it has not answered within 10
+seconds a line says so (`claude has not answered /mode within 10s`),
+and what it answers later is still said.
+
 `/copy` asks the terminal to put the text on its clipboard (OSC 52),
 which kitty, iTerm2, WezTerm, Ghostty, foot, Windows Terminal and eat
 do, and tmux with `set-clipboard on`, which the launcher's own tmux has
@@ -379,8 +389,12 @@ then asks (`put these files back as they were? [y/N]`). What claude
 changed with its own file tools since that prompt is put back, as with
 Claude Code's own `/rewind`, not what a command changed. The
 conversation goes on as it is: claude is not told, so tell it when it
-matters. Not while a turn runs. Claude Code keeps what the files were
-because line mode sets `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`.
+matters. Not while a turn runs, which is looked at again before the
+files are put back. Should Claude Code not answer within 10 seconds once
+it was asked to put them back, the chat says that it is not known
+whether they were, and what Claude Code answers later is said then.
+Claude Code keeps what the files were because line mode sets
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`.
 
 When claude asks to use a tool, the call is shown whole above the
 question, with every argument, and a yes allows all of it. `y` allows
