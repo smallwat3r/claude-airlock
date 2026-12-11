@@ -325,7 +325,9 @@ its own lines.
   is the status it gives, else its last call.
 - There are no more than 7 rows, nor more than a third of the
   terminal's height, the last saying how many have none
-  (`and 3 more`).
+  (`and 3 more`). On a terminal with too few rows for these, Claude's
+  thinking, the status and the line you type together, the thinking has
+  the rows that are left, its latest, or none.
 - A command a subagent runs is part of that subagent, not a task of
   claude's that `tasks` counts, and a subagent started by a subagent is
   one more subagent.

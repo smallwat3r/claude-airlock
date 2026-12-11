@@ -659,7 +659,63 @@ class ProgressTest:
         assert rows(24) == tasking.MOST_ROWS
         assert rows(12) == 4
         # Counted in a row, however few there are
-        assert rows(6) == rows(1) == 1
+        assert rows(6) == rows(2) == 1
+        # None where the prompt has the one row there is
+        assert rows(1) == 0
+
+    def test_what_is_above_the_prompt_is_no_more_rows_than_the_terminal_has(self):
+        # Each thing said there took its part of the height, and nobody
+        # added them up with the status and the line typed: 13 rows on a
+        # terminal of 12, one left in the scrollback with each line written
+        started = tasking.Tasks()
+        for at in range(1, 5):
+            started.started(agent_started(f"a{at}", f"Part {at}"))
+        thought = [f"| thought {at}" for at in range(1, 5)]
+        typed = [""]
+
+        def above(height: int, head: int = 2) -> list[str]:
+            terminal, shown = self.at_a_terminal(height)
+            terminal.typed = lambda: typed[0]
+            shown.head([f"status {at}" for at in range(head)])
+            shown.working("working     5s, waiting for agent")
+            tasking.Progress(shown, lambda: started.running).show()
+            shown.glimpse(["# thinking", *thought])
+            # With the head and the prompt, no more than there are
+            assert len(terminal._working) + head + 1 <= max(height, head + 1)
+            return terminal._working
+
+        whole = above(24)
+        assert len(whole) == 1 + 5 + 5
+        working, thinking = whole[0], "# thinking"
+        # The line that says a turn runs, how far the subagents are in
+        # the rows they have at this height, and of the thinking its
+        # latest rows under the row that says what they are
+        rows = above(12)
+        assert len(rows) == 9
+        assert rows[:2] == whole[:2]
+        assert rows[5:] == [thinking, *thought[1:]]
+        rows = above(8)
+        assert (rows[0], rows[2:]) == (working, [thinking, *thought[2:]])
+        # None of it without room for two rows, nor of the rest without
+        # room for any
+        assert above(6) == above(8)[:2]
+        assert above(4) == [working]
+        assert above(3) == []
+        # And fewer for each row of what is typed, a paste of several
+        # lines or one longer than the terminal is wide
+        typed[0] = "one\ntwo\n" + "x" * 100
+        rows = above(12)
+        assert len(rows) + 2 + 4 <= 12
+        assert rows[0] == working
+        assert thinking not in rows
+        # As the status takes two rows where it took one
+        typed[0] = ""
+        terminal, shown = self.at_a_terminal(8)
+        shown.head(["status"])
+        shown.progress([f"row {at}" for at in range(6)])
+        assert len(terminal._working) == 6
+        shown.head(["sandbox", "session"])
+        assert len(terminal._working) == 5
 
     def test_a_row_is_no_longer_than_the_terminal_is_wide(self):
         terminal = console.Console("/nowhere", columns=lambda: 40)

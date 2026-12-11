@@ -38,6 +38,9 @@ from .screen import first_row
 # again by the rows it takes, and no more of them can be than are on the
 # screen
 HEIGHT_PART = 3
+# The columns the prompt of a line takes ahead of what is typed, where
+# the rows of the two are counted, see Page._room_above
+PROMPT_COLUMNS = 2
 
 
 class Page:
@@ -85,6 +88,8 @@ class Page:
         self._working: list[str] = []
         self._progress: list[str] = []
         self._glimpse: list[str] = []
+        # How many rows the head has, under them
+        self._head_rows = 0
         # How much is shown of what the session writes as fast as it
         # likes, its rows as wide as said_width: of the lines that are no
         # message of claude's, and of the replies, each in a window of its
@@ -214,7 +219,10 @@ class Page:
         """Have these lines above the prompt, see Console.set_head. No
         more of each than a row of the terminal: what is erased with the
         prompt is counted in rows, and a line of more, long by what the
-        session named, could have the rows above it erased."""
+        session named, could have the rows above it erased. What is said
+        above them has the rows they leave it, see _above_head."""
+        self._head_rows = len(lines)
+        self._above_head()
         self._console.set_head([self._row(line) for line in lines])
 
     @property
@@ -248,10 +256,40 @@ class Page:
         self._glimpse = [self._row(row) for row in rows]
         self._above_head()
 
+    def _room_above(self) -> int:
+        """How many rows the terminal has for what is said above the
+        head: those it has, less the head and the rows the prompt takes
+        with what is typed after it, in the terminal that shows that
+        widest. None where those take them all."""
+        columns = max(1, self._console.columns())
+        typed = (" " * PROMPT_COLUMNS + self._console.typed()).split("\n")
+        below = sum(len(rows(line, columns, at_spaces=False)) for line in typed)
+        return max(0, self.height - self._head_rows - below)
+
     def _above_head(self) -> None:
         """Have what is said above the head written there, see
-        Console.set_working."""
-        self._console.set_working([*self._working, *self._progress, *self._glimpse])
+        Console.set_working, in no more rows than the terminal has for
+        all of it (see _room_above). Each thing said there takes its part
+        of the height at most (see rows_above), and together with the
+        head and the line typed they can be more rows than a small
+        terminal has: what is above the prompt is erased by going up the
+        rows it takes, and one that scrolled off the top is not gone
+        back to, it stays in the scrollback, once more with each line
+        written. The line that says a turn runs comes first, then how
+        far the subagents are, as many of their rows as there is room
+        for. Of claude's thinking, in what is left: its latest rows
+        under the row that says what they are, none without room for
+        two."""
+        room = self._room_above()
+        working = self._working[:room]
+        progress = self._progress[: room - len(working)]
+        left = room - len(working) - len(progress)
+        glimpse = self._glimpse
+        if left < 2:
+            glimpse = []
+        elif len(glimpse) > left:
+            glimpse = [glimpse[0], *glimpse[len(glimpse) - left + 1 :]]
+        self._console.set_working([*working, *progress, *glimpse])
 
     def above_prompt(self, texts: list[str]) -> list[str]:
         """Texts of the chat's own as the header lines that are written
