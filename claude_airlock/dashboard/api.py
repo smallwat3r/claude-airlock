@@ -40,7 +40,9 @@ What a value says is what --trace says of it, under the names --trace
 --json gives it where it has one. Times are seconds since the epoch, a
 length of time seconds, a size bytes. A list given a page at a time says
 how many of all it holds the query took (total), how many it holds
-(all), and from where the page starts (offset), see queries.py."""
+(all), from where the page starts (offset), see queries.py, and how many
+it does not hold of what there is (left_out): of a project the latest
+conversations are listed, see MOST_LISTED of conversations.py."""
 
 from __future__ import annotations
 
