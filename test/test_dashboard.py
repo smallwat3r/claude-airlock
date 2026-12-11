@@ -680,6 +680,31 @@ class TraceMakerTest(LauncherTest):
             made.trace(self.host, broken, False)
         assert made.trace(self.host, sound, False).path == sound
 
+    def test_a_running_runs_trace_is_given_as_last_made_while_the_next_is(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A long one would have each look wait for the whole of it again
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        made = Conversations(self.host)
+        first = made.trace(self.host, path, True, wait=30)
+        let = threading.Event()
+        made_trace = conversations.made_trace
+
+        def slow(*given: object) -> traces.TraceView:
+            let.wait(30)
+            return made_trace(*given)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "made_trace", slow)
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
+        # The one it had, at once, and the same until the next is made
+        assert made.trace(self.host, path, True, wait=0) is first
+        assert made.trace(self.host, path, True, wait=0) is first
+        let.set()
+        wait_until(lambda: made.trace(self.host, path, True, wait=0) is not first)
+        assert made.trace(self.host, path, True, wait=0).made > first.made
+
     def test_a_trace_is_not_made_again_sooner_than_its_making_took(self):
         view = traces.TraceView(Path("a.jsonl"), 0.0, made_of="as it was")
         quick = conversations._KeptTrace(view, 0, at=100.0, took=0.5)

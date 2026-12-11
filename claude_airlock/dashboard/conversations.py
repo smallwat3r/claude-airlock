@@ -328,7 +328,11 @@ class TraceMaker:
         """The trace of a conversation, see TraceView: the one kept while
         it is fresh (see _KeptTrace.fresh), else made anew, and waited
         for up to wait seconds, as long as it takes without. BeingRead
-        for one not made by then, which is made all the same."""
+        for one not made by then, which is made all the same. Of a
+        running run's (live), the one kept is given as it is while the
+        next is made: its transcript grows with each step, and a long
+        one would have each look wait for the whole of it again. Its
+        view says when it was made, and the next look has the next."""
         found = self._fresh_or_asked(host, path, live)
         if isinstance(found, TraceView):
             return found
@@ -343,7 +347,8 @@ class TraceMaker:
         self, host: Host, path: Path, live: bool
     ) -> TraceView | Future[TraceView]:
         """The view kept of a conversation while it is fresh, else its
-        making, asked for unless it is already."""
+        making, asked for unless it is already: of a running run's, the
+        view kept all the same, its making behind it."""
         key = str(path)
         made_of = stamps(host, path)
         with self._lock:
@@ -360,6 +365,8 @@ class TraceMaker:
                     target=self._make, name="dashboard-traces", daemon=True
                 )
                 self._thread.start()
+            if kept is not None and live:
+                return kept.view
             return asked.making
 
     def _make(self) -> None:
