@@ -74,7 +74,11 @@ SOURCE_WIDTH = 200
 INJECTION = "injection"
 
 # The signs found of each text with each source, as the making that keeps
-# them has them, see signs_kept: none outside of one
+# them has them, see signs_kept: none outside of one. Of the thread that
+# makes it alone, and not passed down: planted is asked by what walks
+# each kind of entry (results, what was told, hooks, what was given) and
+# by the figures, which would each take it to pass on. What it gives is
+# the same within one or not, see _signs
 _KEPT: ContextVar[Worked[tuple[str, str], tuple[Planted, ...]] | None] = ContextVar(
     "planted_kept", default=None
 )
@@ -730,7 +734,13 @@ def signs_kept(kept: Worked[tuple[str, str], tuple[Planted, ...]]) -> Iterator[N
 
 
 def _signs(text: str, source: str) -> tuple[Planted, ...]:
-    """The signs a text that is not empty shows, see planted."""
+    """The signs a text that is not empty shows, see planted. Of the text
+    and the source alone, and given as they are to whatever asks again
+    (see signs_kept): the making of a running session's trace takes them
+    as the last one found them, so anything else they were made of (the
+    settings, the time, what was looked at before) or a sign changed by
+    whoever was given it would make that trace differ from one made
+    anew, as nothing says."""
     whole, text = text, text[:MOST_SCANNED]
     plain = _plain(text)
     stopped = _stopped(whole, plain, source)

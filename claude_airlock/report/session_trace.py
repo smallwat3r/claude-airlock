@@ -297,7 +297,9 @@ class Remembered:
     the next, see Worked: of a running session's, which writes a few
     lines between two, most of what the next reads is what the last did.
     A trace made with it is the trace made without, each value is kept by
-    what it is worked out of. The entry of a line is given once a making:
+    what it is worked out of alone, and left as it is by what it is given
+    to, see _worked_entry_of and _signs. The entry of a line is given
+    once a making:
     the walk tells entries apart by what they are, a session can write
     many lines alike, see transcript.py. What it holds is counted as a
     Reading counts the entries it holds, see bytes."""

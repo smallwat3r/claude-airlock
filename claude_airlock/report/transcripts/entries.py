@@ -342,7 +342,12 @@ def _worked_entry_of(
 ) -> tuple[dict | None, int]:
     """The entry a line holds, see _entry_of, as it was read before when
     it is kept in worked, by the digest of its bytes, which a session
-    cannot make two lines share."""
+    cannot make two lines share. The same entry, not one like it: of a
+    line that is as it was, the next making of a running session's trace
+    takes what the last one was given. So whatever reads an entry leaves
+    it as it is, its blocks and all it holds (no setdefault, no value put
+    in the place of another), or the next trace would differ from one
+    made anew, as nothing says."""
     if worked is None or line is None:
         return _entry_of(line)
     return worked.of(hashlib.sha256(line).digest(), lambda: _entry_of(line))
