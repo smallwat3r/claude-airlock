@@ -1,10 +1,12 @@
 // What the pages share, as signals a page reads and is drawn again by as
 // they change: the runs as the stream last said them, the latest activity
 // of the running sessions, the notes of following them, whether the
-// stream is open, and the name of each project.
+// stream is open, the name of each project, and how the reader chose to
+// see events, kept for the pages opened after.
 
 import { batch, signal } from "@preact/signals";
 import { serverNow, toldAt } from "./clock.js";
+import { keep, kept } from "./dom.js";
 
 /** @import { Connection } from "./api.js" */
 /** @import { ActivityItem, Note, ProjectRef, RunsPayload } from "./types" */
@@ -27,6 +29,10 @@ const MOST_NOTES = 50;
 // changes for them, in milliseconds: no longer than goes unseen
 const GATHER_MS = 100;
 
+// Where the reader's choices of how events are drawn are kept, as the
+// theme is: each kept only where it is not the default
+const KIND_COLOURS_KEY = "airlock-kind-colours";
+
 export const runs = signal(/** @type {RunsPayload | null} */ (null));
 // The latest first, see withActivity
 export const activity = signal(/** @type {readonly Activity[]} */ ([]));
@@ -35,6 +41,17 @@ export const connection = signal(/** @type {Connection} */ ("connecting"));
 // The name of each project by its slug, as the runs and the list of
 // projects said it
 export const names = signal(/** @type {ReadonlyMap<string, string>} */ (new Map()));
+
+// Whether the what of each event is drawn in the colour of its kind, as
+// it is unless the reader turned that off (c)
+export const kindColours = signal(kept(KIND_COLOURS_KEY) !== "off");
+
+// Colour the kinds of event, or no longer, for this page and those after
+export function switchKindColours() {
+  const next = !kindColours.value;
+  kindColours.value = next;
+  keep(KIND_COLOURS_KEY, next ? null : "off");
+}
 
 /** @param {readonly Pick<ProjectRef, "slug" | "name">[]} projects */
 export function nameProjects(projects) {

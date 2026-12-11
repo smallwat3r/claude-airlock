@@ -39,6 +39,15 @@ registerHooks({
 
 // The router reads where the page is as it is loaded
 globalThis.location = /** @type {Location} */ ({ hash: "" });
+// The store reads what the reader chose as it is loaded: a browser that
+// refuses its storage, as node's has no file to keep it in, without a
+// warning at each test file that it has none
+Object.defineProperty(globalThis, "localStorage", {
+  get() {
+    throw new Error("no storage");
+  },
+  configurable: true,
+});
 // The reader's clock, for a day to start when the tests say wherever
 // they run
 process.env.TZ = "UTC";

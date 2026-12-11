@@ -252,6 +252,7 @@ values:
 | `o` | show all the row holds, under it, as its chevron does, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
+| `c` | colour each event by its kind, or not, as `colours` does |
 | `t` | switch the theme: the system's, light or dark |
 | `?` | list the keys |
 

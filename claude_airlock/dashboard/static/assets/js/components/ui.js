@@ -279,6 +279,26 @@ export function Sparkline({ values, label, max }) {
 }
 
 /**
+ * A switch: a button shown pressed while what it turns on is, which its
+ * key turns too, said in its title
+ * @param {{ on: boolean, label: string, title: string, keys: string, onSwitch: () => void }} props
+ */
+export function Switch({ on, label, title, keys, onSwitch }) {
+  return h(
+    "button",
+    {
+      class: "btn btn--sm",
+      type: "button",
+      "aria-pressed": String(on),
+      "aria-keyshortcuts": keys,
+      title: `${title} (${keys})`,
+      onClick: onSwitch,
+    },
+    label,
+  );
+}
+
+/**
  * A button that copies a text, and says for a moment whether it could
  * @param {{ text: string, label?: string }} props
  */

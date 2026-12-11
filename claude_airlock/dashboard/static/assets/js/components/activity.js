@@ -10,7 +10,7 @@ import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
-import { kindOf, Lines } from "./events.js";
+import { KindColours, kindOf, Lines } from "./events.js";
 import { onRow } from "./table.js";
 import { FilterInput, highlighted, isWrong, parseQuery, useFilter } from "./search.js";
 import { Empty, Panel, RowToggle, useOpenRows } from "./ui.js";
@@ -193,6 +193,7 @@ export function ActivityLog({ q = "", of = () => true, named = true, kept = true
           },
           !paused ? "pause" : waiting ? `resume +${fmt.count(waiting)}` : "resume",
         ),
+        h(KindColours, null),
       ],
     },
     h(
@@ -206,7 +207,10 @@ export function ActivityLog({ q = "", of = () => true, named = true, kept = true
     ),
     h(
       "ol",
-      { class: cx("loglines", "kinds", !named && "loglines--one"), "aria-label": label },
+      {
+        class: cx("loglines", store.kindColours.value && "kinds", !named && "loglines--one"),
+        "aria-label": label,
+      },
       items.length
         ? items.map((item) => {
             const key = String(item.seq);

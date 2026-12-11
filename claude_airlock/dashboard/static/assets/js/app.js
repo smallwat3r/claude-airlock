@@ -108,6 +108,11 @@ const COMMANDS = [
   { title: "connections the egress filter denied", run: () => go(link.network("is:denied")) },
   { title: "log of what went wrong", run: () => go(link.overview("is:wrong")) },
   { title: "switch the theme", keys: "t", run: cycleTheme },
+  {
+    title: "colour each event by its kind, or not",
+    keys: "c",
+    run: store.switchKindColours,
+  },
   { title: "show the keys", keys: "?", run: () => open("help") },
 ];
 
@@ -141,6 +146,7 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
+  ["the events", [[["c"], "colour each by its kind, or not"]]],
   [
     "queries",
     [
@@ -511,6 +517,7 @@ function keysOf(main) {
       },
       "?": () => open("help"),
       t: cycleTheme,
+      c: store.switchKindColours,
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),
       o: toggleRow,

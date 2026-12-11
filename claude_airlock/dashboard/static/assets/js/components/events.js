@@ -14,8 +14,9 @@ import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
 import { goLocked } from "../router.js";
+import * as store from "../store.js";
 import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
-import { CopyButton, Empty, ErrorState, Loading } from "./ui.js";
+import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
 /** @import { EventAnswer, EventsPage, TraceEvent, TraceRead } from "../types" */
@@ -168,6 +169,17 @@ export function askOf(text) {
   if (is.some(isWrong)) ask.wrong = "1";
   else if (isNot.some(isWrong)) ask.wrong = "0";
   return { ask, free };
+}
+
+// The switch of the colours of the kinds of event, which c turns too
+export function KindColours() {
+  return h(Switch, {
+    on: store.kindColours.value,
+    label: "colours",
+    title: "Colour each event by its kind",
+    keys: "c",
+    onSwitch: store.switchKindColours,
+  });
 }
 
 /**
@@ -614,7 +626,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
 
   return h(
     "section",
-    { class: "log kinds", "aria-label": "Events" },
+    { class: cx("log", store.kindColours.value && "kinds"), "aria-label": "Events" },
     h(
       "div",
       { class: "toolbar" },
@@ -634,6 +646,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         "div",
         { class: "toolbar__end" },
         h("p", { class: "log-status", role: "status", "aria-live": "polite" }, status),
+        h(KindColours, null),
         h(
           "button",
           {
