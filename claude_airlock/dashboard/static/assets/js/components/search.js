@@ -193,9 +193,10 @@ export function FilterInput({ filter, placeholder, label }) {
 }
 
 /**
- * A button of a query: its label, the keyed words it writes, and how many
- * it finds where that is known
- * @typedef {{ label: string, query: string, count?: number | null }} Preset
+ * A button of a query: its label, the keyed words it writes, how many it
+ * finds where that is known, and the kind of what it shows where that has
+ * a colour, marked before its label: the buttons are the legend
+ * @typedef {{ label: string, query: string, count?: number | null, kind?: string }} Preset
  */
 
 /**
@@ -222,6 +223,9 @@ export function Presets({ items, filter, known, label }) {
             filter.set([item.query, free].filter(Boolean).join(" "));
           },
         },
+        item.kind
+          ? h("span", { class: cx("seg__kind", `kind--${item.kind}`), "aria-hidden": "true" })
+          : null,
         item.label,
         h("span", { class: "seg__count", hidden: !counted }, counted ? fmt.count(item.count) : ""),
       );

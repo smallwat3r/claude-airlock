@@ -35,30 +35,93 @@ const TYPING_MS = 220;
 const ORDER_KEY = "airlock-events-order";
 
 /**
- * A preset's query, with the kinds of the tally its count comes from.
- * over: of the sandbox's records, which the trace of a session that runs
- * has not until it is over (the doors are the launcher's, and come as
- * they are used)
- * @typedef {{ id: string, label: string, query: string, kinds?: readonly string[], over?: boolean }} EventPreset
+ * The kind of an event, as the presets choose it and its colour says it
+ * (see kindOf), other for an event of none of them
+ * @typedef {"chat" | "tools" | "net" | "proc" | "health" | "doors" | "other"} Kind
+ */
+
+// Who the lines of the chat are of
+const TALKING = ["user", "claude", "agent"];
+// The launcher's records of the sandbox by their kind, what each is: no
+// session names them, a call of a tool being no record of the sandbox
+/** @type {Readonly<Record<"net" | "proc" | "health" | "doors", readonly string[]>>} */
+const RECORDED = {
+  net: ["net", "dns"],
+  proc: ["exec", "listen", "secret"],
+  health: ["health"],
+  doors: ["ssh-agent", "docker"],
+};
+// The kind of each record of the sandbox, by what it is
+/** @type {ReadonlyMap<string, Kind>} */
+const RECORDED_KINDS = new Map(
+  /** @type {[Kind, readonly string[]][]} */ (Object.entries(RECORDED)).flatMap(([kind, whats]) =>
+    whats.map((what) => /** @type {[string, Kind]} */ ([what, kind])),
+  ),
+);
+
+/**
+ * A preset's query, with the kinds of the tally its count comes from,
+ * and the kind of event it shows, its colour (see kindOf). over: of the
+ * sandbox's records, which the trace of a session that runs has not
+ * until it is over (the doors are the launcher's, and come as they are
+ * used)
+ * @typedef {{ id: string, label: string, query: string, kind?: Kind, kinds?: readonly string[], over?: boolean }} EventPreset
  */
 
 /** @type {readonly EventPreset[]} */
 const PRESETS = [
   { id: "all", label: "all", query: "" },
-  { id: "chat", label: "chat", query: "who:user,claude,agent -is:call" },
-  { id: "tools", label: "tools", query: "is:call" },
-  { id: "net", label: "net", query: "what:net,dns", kinds: ["net", "dns"], over: true },
+  { id: "chat", label: "chat", query: `who:${TALKING.join(",")} -is:call`, kind: "chat" },
+  { id: "tools", label: "tools", query: "is:call", kind: "tools" },
+  {
+    id: "net",
+    label: "net",
+    query: `what:${RECORDED.net.join(",")}`,
+    kind: "net",
+    kinds: RECORDED.net,
+    over: true,
+  },
   {
     id: "proc",
     label: "proc",
-    query: "what:exec,listen,secret",
-    kinds: ["exec", "listen", "secret"],
+    query: `what:${RECORDED.proc.join(",")}`,
+    kind: "proc",
+    kinds: RECORDED.proc,
     over: true,
   },
-  { id: "health", label: "health", query: "what:health", kinds: ["health"], over: true },
-  { id: "doors", label: "doors", query: "what:ssh-agent,docker", kinds: ["ssh-agent", "docker"] },
+  {
+    id: "health",
+    label: "health",
+    query: `what:${RECORDED.health.join(",")}`,
+    kind: "health",
+    kinds: RECORDED.health,
+    over: true,
+  },
+  {
+    id: "doors",
+    label: "doors",
+    query: `what:${RECORDED.doors.join(",")}`,
+    kind: "doors",
+    kinds: RECORDED.doors,
+  },
   { id: "wrong", label: "wrong", query: "is:wrong" },
 ];
+
+/**
+ * The kind of an event, as the presets show it: a call is of tools
+ * whatever its tool is named, a line of the chat is of who talks, and a
+ * record of the sandbox is of what it records. Never of a name alone: a
+ * session names its tools, one of an MCP server can be named net or exec,
+ * and a call is no record of the sandbox's. Other for an event of none,
+ * such as the start the launcher noted.
+ * @param {Pick<TraceEvent, "who" | "what" | "call">} event
+ * @returns {Kind}
+ */
+export function kindOf(event) {
+  if (event.call) return "tools";
+  if (event.who === "sandbox") return RECORDED_KINDS.get(event.what) ?? "other";
+  return TALKING.includes(event.who) ? "chat" : "other";
+}
 
 /**
  * The count of a preset's button, none where it is not known yet
@@ -237,7 +300,7 @@ function EventRow({ event, words, whole }) {
       fmt.time(event.t),
     ),
     h("span", { class: cx("ev__who", `ev__who--${event.who}`) }, event.who),
-    h("span", { class: "ev__what" }, event.what),
+    h("span", { class: cx("ev__what", `kind--${kindOf(event)}`) }, event.what),
     wrong
       ? h(
           "span",
@@ -551,7 +614,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
 
   return h(
     "section",
-    { class: "log", "aria-label": "Events" },
+    { class: "log kinds", "aria-label": "Events" },
     h(
       "div",
       { class: "toolbar" },

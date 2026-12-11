@@ -10,7 +10,7 @@ import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
-import { Lines } from "./events.js";
+import { kindOf, Lines } from "./events.js";
 import { onRow } from "./table.js";
 import { FilterInput, highlighted, isWrong, parseQuery, useFilter } from "./search.js";
 import { Empty, Panel, RowToggle, useOpenRows } from "./ui.js";
@@ -58,7 +58,7 @@ function LogLine({ item, names, words, named, open, onToggle }) {
         )
       : null,
     h("span", { class: cx("logline__who", `ev__who--${event.who}`) }, event.who),
-    h("span", { class: "logline__what" }, event.what),
+    h("span", { class: cx("logline__what", `kind--${kindOf(event)}`) }, event.what),
     h(
       "span",
       { class: "logline__text", title: first || undefined },
@@ -206,7 +206,7 @@ export function ActivityLog({ q = "", of = () => true, named = true, kept = true
     ),
     h(
       "ol",
-      { class: cx("loglines", !named && "loglines--one"), "aria-label": label },
+      { class: cx("loglines", "kinds", !named && "loglines--one"), "aria-label": label },
       items.length
         ? items.map((item) => {
             const key = String(item.seq);

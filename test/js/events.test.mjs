@@ -1,6 +1,7 @@
 // The events of a conversation (components/events.js): what a query of
-// them asks the API, and the joining of a page to those shown, of a trace
-// that a running session makes grow between two pages.
+// them asks the API, the joining of a page to those shown, of a trace
+// that a running session makes grow between two pages, and the kind each
+// is coloured as.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,6 +11,7 @@ import {
   dayStarts,
   eventKeys,
   fromStart,
+  kindOf,
   listRows,
   withPage,
 } from "/assets/js/components/events.js";
@@ -287,4 +289,40 @@ test("a row keeps its key as newer events come before it, of another day too", (
   // Read again, newest first: three more at the top, one past midnight
   const after = listRows([at(10, 1), at(9, 23), at(9, 22), ...held]);
   for (const event of held) assert.equal(keyOf(after, event), keyOf(before, event));
+});
+
+test("each event is of the kind its preset shows, what the launcher records by what it is", () => {
+  const sandbox = (what) => kindOf({ who: "sandbox", what, call: false });
+  assert.equal(kindOf({ who: "user", what: "prompt", call: false }), "chat");
+  assert.equal(kindOf({ who: "claude", what: "reply", call: false }), "chat");
+  assert.equal(kindOf({ who: "agent", what: "step", call: false }), "chat");
+  assert.equal(kindOf({ who: "claude", what: "bash", call: true }), "tools");
+  assert.deepEqual(
+    ["net", "dns", "exec", "listen", "secret", "health", "ssh-agent", "docker"].map(sandbox),
+    ["net", "net", "proc", "proc", "proc", "health", "doors", "doors"],
+  );
+  // What the launcher noted of its start, or of a transcript it could
+  // not read, is of none
+  assert.equal(sandbox("started"), "other");
+  assert.equal(sandbox("transcript"), "other");
+});
+
+test("a tool a session names after a kind is of the tools, whatever the name", () => {
+  const named = ["net", "dns", "exec", "secret", "health", "ssh-agent", "docker", "prompt"];
+  for (const what of [...named, "__proto__", "constructor", "toString", "hasOwnProperty"]) {
+    assert.equal(kindOf({ who: "claude", what, call: true }), "tools", what);
+    assert.equal(kindOf({ who: "agent", what, call: true }), "tools", what);
+  }
+  // Nor is a line of the chat a record of the sandbox for what it says it is
+  assert.equal(kindOf({ who: "claude", what: "net", call: false }), "chat");
+  // And a sandbox's record is of no kind by a name no record has
+  for (const what of ["__proto__", "constructor", "NET", "net ", ""]) {
+    assert.equal(kindOf({ who: "sandbox", what, call: false }), "other", what);
+  }
+});
+
+test("someone the page does not know is of no kind", () => {
+  for (const who of ["system", "Sandbox", "__proto__", ""]) {
+    assert.equal(kindOf({ who, what: "net", call: false }), "other", who);
+  }
 });
