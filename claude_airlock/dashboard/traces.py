@@ -27,6 +27,7 @@ from ..events import Event, Kind, Who, Wrong, flat
 from ..report.records.net_events import stands_out
 from ..report.records.reached import Place
 from ..report.transcripts.summary import Figures, Flagged
+from ..report.unicode_known import known_lower
 from .destinations import Destination, add_told
 
 # Of each event, the lines kept and how long each is kept, as --trace
@@ -93,7 +94,9 @@ class Shown:
 
 def _searched(lines: Sequence[str]) -> str:
     """The lines of an event in small letters, for a search: all of them
-    whole, as far as MOST_SEARCHED characters."""
+    whole, as far as MOST_SEARCHED characters. The small letters of the
+    dashboard's Python, which a search is put in, whichever Python made
+    the view (see known_lower)."""
     taken = []
     left = MOST_SEARCHED
     for line in lines:
@@ -101,7 +104,7 @@ def _searched(lines: Sequence[str]) -> str:
             break
         taken.append(line[:left])
         left -= len(line) + 1
-    return "\n".join(taken).lower()
+    return known_lower("\n".join(taken))
 
 
 def shown_of(event: Event) -> Shown:

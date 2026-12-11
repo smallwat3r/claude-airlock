@@ -36,7 +36,6 @@ import functools
 import hashlib
 import json
 import os
-import sys
 import tempfile
 import unicodedata
 from collections.abc import Collection, Iterator
@@ -53,6 +52,7 @@ from ..projects import (
 from ..recording.transcripts.copies import copy_path, removed_subagents
 from ..report.records.recorded import Recorded
 from ..report.transcripts.entries import read_digest
+from ..report.unicode_known import alike
 from ..settings import Host
 from .views import SAVING_PREFIX, SAVING_SUFFIX, TRACE_BYTES, TraceView, made_trace
 
@@ -281,26 +281,27 @@ def _made_from() -> dict[Path, bytes]:
     return sources
 
 
-def _python() -> bytes:
-    """The Python that makes or reads the views, as made_by tells it: its
-    version and that of the Unicode it knows. The maker runs the
-    launcher's, the dashboard its image's, and what a text is found to
-    hold (NFKC, what \\w takes) is of the Unicode of each."""
-    major, minor = sys.version_info[:2]
-    return f"{major}.{minor} {unicodedata.unidata_version}".encode()
+def _unicode() -> bytes:
+    """The Unicode of the Python that makes or reads the views, as far as
+    made_by tells it: none from that of the oldest the launcher runs on
+    to the newest whose characters are known (see unicode_known.py),
+    which read a text alike, else its version. The maker runs the
+    launcher's Python, the dashboard its image's 3.13."""
+    version = unicodedata.unidata_version
+    return b"" if alike(version) else version.encode()
 
 
 @functools.cache
 def made_by() -> str:
     """What tells the code that makes and reads the views from another: a
-    hash of the Python that runs it (see _python) and of the source of
-    each module it is made of (see _made_from), by where each is in the
-    package. Read once, as the first view is made or read: a module
-    changed after that is not what the process runs, and a process that
-    makes views reads it as it starts (see maker.py)."""
+    hash of the Unicode of the Python that runs it (see _unicode) and of
+    the source of each module it is made of (see _made_from), by where
+    each is in the package. Read once, as the first view is made or
+    read: a module changed after that is not what the process runs, and
+    a process that makes views reads it as it starts (see maker.py)."""
     digest = hashlib.sha256()
-    python = _python()
-    digest.update(len(python).to_bytes(8, "big") + python)
+    unicode = _unicode()
+    digest.update(len(unicode).to_bytes(8, "big") + unicode)
     sources = _made_from()
     for file in sorted(sources, key=lambda one: one.relative_to(PACKAGE).as_posix()):
         for part in (file.relative_to(PACKAGE).as_posix().encode(), sources[file]):

@@ -26,6 +26,7 @@ from functools import cached_property
 
 from ...events import clean, flat
 from ...files import HELD_BY_VALUE, held_by
+from ..unicode_known import known
 from ..worked import Worked
 
 # Of a text, how much is looked at, as written and as it reads (see
@@ -479,7 +480,9 @@ def _spelled(unshown: str) -> str:
     """What characters that are not shown spell, empty when nothing that
     reads: each tag the ASCII character of its place, each selector of a
     variation the byte of its place, the bytes read as UTF-8, and a blank
-    between them as a space. No more of it than an excerpt."""
+    between them as a space. No more of it than an excerpt. What reads is
+    a letter or a digit the Unicode of the oldest Python the launcher runs
+    on knows, see known."""
     spelled = bytearray()
     for character in unshown[: 4 * EXCERPT_WIDTH]:
         place = ord(character)
@@ -492,7 +495,7 @@ def _spelled(unshown: str) -> str:
         elif 0 <= place - MORE_SELECTORS_BASE < MORE_SELECTORS:
             spelled.append(place - MORE_SELECTORS_BASE + SELECTORS)
     read = flat(spelled.decode("utf-8", "ignore")).strip()
-    return read[:EXCERPT_WIDTH] if any(map(str.isalnum, read)) else ""
+    return read[:EXCERPT_WIDTH] if any(map(str.isalnum, known(read))) else ""
 
 
 def _hidden(reading: _Reading) -> str | None:
@@ -767,8 +770,11 @@ def _signs(text: str, source: str) -> tuple[Planted, ...]:
     as the last one found them, so anything else they were made of (the
     settings, the time, what was looked at before) or a sign changed by
     whoever was given it would make that trace differ from one made
-    anew, as nothing says."""
-    whole, text = text, text[:MOST_SCANNED]
+    anew, as nothing says. Nor of the Python that looks: what is looked
+    at is read as the Unicode of the oldest the launcher runs on knows it
+    (see unicode_known.py), and the view the host makes of a
+    conversation is the one the dashboard would."""
+    whole, text = text, known(text[:MOST_SCANNED])
     plain = _plain(text)
     stopped = _stopped(whole, plain, source)
     plain = plain[:MOST_SCANNED]

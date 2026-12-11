@@ -186,6 +186,27 @@ class SavedTest:
             _, (listed,) = view.events(Choice(), 3, 1)
             assert listed["lines"] == ["echo a\udc80b"]
 
+    def test_a_text_is_searched_in_the_small_letters_of_the_dashboard(
+        self, tmp_path: Path
+    ):
+        # A capital assigned since Unicode 15.1, which the dashboard's
+        # Python does not know, is none to it, nor a letter a final sigma
+        # is read past: a view made by a later Python is searched as one
+        # the dashboard made
+        written = "\ua7cb \u0391\u03a3\U00010d50"
+        line = f"echo {written}"
+        made = a_view(Event(1.0, Who.CLAUDE, "bash", [line], {}, call=True))
+        made.save(tmp_path / "c.sqlite", {})
+        read = TraceView.opened(tmp_path / "c.sqlite", Path("c.jsonl"))
+        assert read is not None
+        for view in (made, read):
+            found = Choice(texts=("\ua7cb", "\u03b1\u03c2\U00010d50"))
+            assert view.chosen(found) == [0]
+            for lowered_since in ("\u0264", "\u03b1\u03c3"):
+                assert view.chosen(Choice(texts=(lowered_since,))) == []
+            _, (listed,) = view.events(Choice(), 0, 1)
+            assert listed["lines"] == [line]
+
     def test_one_read_as_another_is_saved_in_its_place_stays_as_it_was(
         self, tmp_path: Path
     ):
@@ -775,19 +796,22 @@ class MadeByTest:
         (package / "events.py").write_text("Event = 2\n")
         assert stored.made_by.__wrapped__() != first
 
-    def test_it_changes_with_the_python_and_the_unicode_it_knows(
+    def test_it_is_the_same_with_any_unicode_that_reads_alike(
         self, monkeypatch: pytest.MonkeyPatch
     ):
-        # The maker runs the launcher's, the dashboard its image's: what a
-        # text is found to hold is of the Unicode of each
-        first = stored.made_by.__wrapped__()
-        monkeypatch.setattr(
-            stored, "unicodedata", types.SimpleNamespace(unidata_version="99.0.0")
-        )
-        other_unicode = stored.made_by.__wrapped__()
-        assert other_unicode != first
-        monkeypatch.setattr(stored, "sys", types.SimpleNamespace(version_info=(3, 99)))
-        assert stored.made_by.__wrapped__() not in (first, other_unicode)
+        # The maker runs the launcher's Python, 3.13 or later, the
+        # dashboard its image's 3.13: a view made with the tables of 3.14
+        # or 3.15 is given, one made with later tables is not
+        def made_with(version: str) -> str:
+            monkeypatch.setattr(
+                stored, "unicodedata", types.SimpleNamespace(unidata_version=version)
+            )
+            return stored.made_by.__wrapped__()
+
+        alike = {made_with(version) for version in ("15.1.0", "16.0.0", "17.0.0")}
+        assert len(alike) == 1
+        unlike = [made_with(version) for version in ("15.0.0", "17.0.1", "18.0.0")]
+        assert len({*alike, *unlike}) == 4
 
     def test_it_is_of_the_modules_of_the_views_and_what_they_import(self):
         names = {

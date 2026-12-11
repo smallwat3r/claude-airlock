@@ -52,6 +52,7 @@ from ..report.session_trace import (
     SessionTrace,
     traced_session,
 )
+from ..report.unicode_known import known_lower
 from ..report.worked import Worked
 from ..settings import Host
 from .commands import (
@@ -192,13 +193,14 @@ def _event_row(
 
 def _command_row(place: int, command: Command) -> tuple[object, ...]:
     """A command as its row holds it: its kinds of flag each between
-    commas, for a query to find one by its name, and what is none (a
-    directory that was not recorded, nothing sent) as none."""
+    commas, for a query to find one by its name, its name in the small
+    letters of the dashboard's Python (see known_lower), and what is none
+    (a directory that was not recorded, nothing sent) as none."""
     flags = "".join(f",{flagged.flag}" for flagged in command.flags)
     return (
         place,
         command.when,
-        _held(command.name.lower()),
+        _held(known_lower(command.name)),
         # In the order of the arguments, one by one: no argument holds a
         # NUL, which comes before any character
         _held("\0".join(command.argv)),
