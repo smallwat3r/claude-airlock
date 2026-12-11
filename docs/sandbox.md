@@ -101,14 +101,15 @@ next session. Keep these outside every directory a session is given:
   file with another name elsewhere (a hard link). `--dockerfile` and
   `--rebuild` stop on them too. A feature that is not selected is not
   read.
-- The programs the launcher runs on the host, `docker`, `git`, `ps` and
-  on macOS `security`, found once where your `PATH` finds each first: a
-  session could leave a `docker` of its own in a directory of the project
-  on `PATH` (direnv's `PATH_add`, `node_modules/.bin`), for the launcher
-  to run as you. The launch ends, rather than run the next one on `PATH`,
-  which your shell finds too. What those programs start by name, docker's
-  credential helpers, is looked for only in the directories of `PATH`
-  that no session can write, never in a relative one.
+- The programs the launcher runs on the host, `docker`, `git`, `ps`,
+  `tmux` and on macOS `security`, found once where your `PATH` finds
+  each first: a session could leave a `docker` of its own in a directory
+  of the project on `PATH` (direnv's `PATH_add`, `node_modules/.bin`),
+  for the launcher to run as you. The launch ends, rather than run the
+  next one on `PATH`, which your shell finds too. What those programs
+  start by name, docker's credential helpers, is looked for only in the
+  directories of `PATH` that no session can write, never in a relative
+  one.
 - What docker reads by itself each time it is run: `config.json`,
   `cli-plugins` and `contexts` of its own config directory, `~/.docker`
   or the one `DOCKER_CONFIG` names. docker looks for its plugins in the
