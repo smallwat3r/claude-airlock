@@ -281,6 +281,23 @@ class TallyTest:
         tally.add(dataclasses.replace(forged, call=True))
         assert tally.said()["network"]["listed"] == []
 
+    def test_the_places_listed_say_their_traffic_over_the_trace_s_span(self):
+        # From its first event to its last, whatever they are of: a page
+        # draws each place's over the same span
+        tally = Tally()
+        tally.add(Event(1000.0, Who.USER, Kind.PROMPT, ["go"], {}))
+        for when, carried in ((1000.0 + 3600, 900), (1000.0 + 3600, 100)):
+            sent = connection("a.test", 443, bytes_out=carried)
+            tally.add(dataclasses.replace(sent, when=when))
+        (listed,) = tally.said()["network"]["listed"]
+        drawn = listed["traffic"]
+        assert drawn is not None
+        assert drawn["most"] == 1000
+        assert drawn["levels"][-1] > 0
+        assert set(drawn["levels"][:-1]) == {0}
+        (place,) = tally.destinations.values()
+        assert drawn == place.said((1000.0, 1000.0 + 3600))["traffic"]
+
 
 def a_trace(*events: Event) -> SessionTrace:
     """The trace of a session whose transcripts gave those events."""

@@ -329,7 +329,10 @@ class Tally:
                 "new": sum(one.new for one in destinations),
                 "bytes_out": sum(one.bytes_out for one in destinations),
                 "bytes_in": sum(one.bytes_in for one in destinations),
-                "listed": [one.said() for one in destinations[:MOST_LISTED]],
+                "listed": [
+                    one.said((self.first, self.last))
+                    for one in destinations[:MOST_LISTED]
+                ],
             },
             "dns": {
                 "lookups": self.lookups,
