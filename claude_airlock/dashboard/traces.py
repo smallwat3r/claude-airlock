@@ -128,8 +128,9 @@ def shown_of(event: Event) -> Shown:
 class Choice:
     """The events a page asks for: of whom, of what, the calls alone or
     the rest alone, those that tell of something wrong alone or the rest
-    alone, and those whose lines hold every one of some texts (see Shown).
-    Each empty or none for any. And those of none of some who, nor of
+    alone, those whose lines hold every one of some texts (see Shown), and
+    those tied to any of some values (see ties.py). Each empty or none
+    for any. And those of none of some who, nor of
     some what: a page that wants all kinds but one names that one, not
     every other, of which a session makes as many as it names tools. A
     view takes them so, see _chosen of views.py."""
@@ -141,6 +142,7 @@ class Choice:
     texts: tuple[str, ...] = ()
     not_who: frozenset[str] = frozenset()
     not_what: frozenset[str] = frozenset()
+    links: frozenset[str] = frozenset()
 
 
 def _number(value: object) -> float | None:

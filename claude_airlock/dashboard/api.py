@@ -87,6 +87,7 @@ from .queries import (
 )
 from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
 from .records import conversation_records, run_records
+from .ties import FOLLOWED
 from .traces import Choice
 from .views import TraceView
 
@@ -115,6 +116,9 @@ DAY = 86400.0
 # keeps (MOST_KEPT of kept.py), with room for the pages' own
 MOST_INDEXED_RUNS = 2000
 MOST_INDEXED_CONVERSATIONS = 2000
+# What a value of links that ties no event is taken as: none is tied to
+# it, an event's ties hold no empty value (see _chosen of views.py)
+NO_LINK = ""
 
 
 class NotFound(Exception):
@@ -786,13 +790,16 @@ def choice_of(
     texts: Iterable[str],
     not_who: Iterable[str] = (),
     not_what: Iterable[str] = (),
+    links: Iterable[str] = (),
 ) -> Choice:
     """The events of a trace a page chooses, by the values of its query:
     who and what as lists of names, call 1 for those of a call and 0 for
     the others (anything else for both), wrong 1 for those that tell of
     something wrong and 0 for the others, texts they hold every one of,
-    see searched, and not_who and not_what as lists of names, for those
-    of none of them."""
+    see searched, not_who and not_what as lists of names, for those of
+    none of them, and links as values of what ties events (see ties.py),
+    for those tied to any: a value that is none takes nothing, as it is
+    typed."""
     return Choice(
         who=names(who),
         what=names(what),
@@ -801,6 +808,9 @@ def choice_of(
         texts=searched(texts),
         not_who=names(not_who),
         not_what=names(not_what),
+        links=frozenset(
+            value if FOLLOWED.fullmatch(value) else NO_LINK for value in links
+        ),
     )
 
 

@@ -1,0 +1,181 @@
+"""What ties the events of a trace to one another (see dashboard/ties.py):
+a call, what ran under it and what that connected to, as a page follows
+an event (link:VALUE) and as each command says the call it ran under."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from claude_airlock.dashboard.api import choice_of
+from claude_airlock.dashboard.commands import made_commands
+from claude_airlock.dashboard.ties import CALL_DIGITS, FOLLOWED, call_value, tied
+from claude_airlock.dashboard.traces import Choice
+from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.events import Event, Kind, Stage, Who
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.summary import Flagged, session_figures
+
+ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
+
+
+def a_view(*events: Event) -> TraceView:
+    """The view of a trace whose transcripts and records gave those events."""
+    trace = SessionTrace(
+        [], list(events), session_figures([], "/project"), "", 0, Flagged()
+    )
+    return made_view(Path("c.jsonl"), trace, 9.0)
+
+
+def call(
+    when: float, said: str, seconds: float | None = 10.0, **ended: object
+) -> Event:
+    """A call of Bash of a trace read whole, with how it ended where
+    seconds says it did."""
+    fields: dict = {"tool": "Bash", "id": said, "input": {"command": "make"}}
+    if seconds is not None:
+        fields |= {"failed": False, "output": "done", "seconds": seconds} | ended
+    return Event(when, Who.CLAUDE, "bash", ["$ make"], fields, call=True)
+
+
+def ran(when: float, pid: int, ppid: int, *argv: str) -> Event:
+    values = {"pid": pid, "ppid": ppid, "exe": f"/usr/bin/{argv[0]}", "argv": [*argv]}
+    return Event(when, Who.SANDBOX, Kind.EXEC, [" ".join(argv)], values)
+
+
+def connected(when: float, link: str, *during: str, **more: object) -> Event:
+    values = {"transport": "tcp", "name": "x.test", "address": "10.0.0.9", "port": 443}
+    if during:
+        values["during"] = list(during)
+    return Event(when, Who.SANDBOX, Kind.NET, ["tcp x.test"], values | more, link)
+
+
+def followed(view: TraceView, *values: str) -> list[int]:
+    return view.chosen(Choice(links=frozenset(values)))
+
+
+# A call, the shell it ran and what that started, a connection one of
+# them made during it and what became of it, and what ran under none
+SESSION = (
+    ran(1.0, 7, 1, "claude"),
+    call(10.0, "toolu_1"),
+    ran(11.0, 20, 7, "bash", "-c", "make"),
+    ran(12.0, 21, 20, "cc", "a.c"),
+    connected(13.0, "n1", "toolu_1"),
+    connected(14.0, "n1.1"),
+    Event(15.0, Who.CLAUDE, "reply", ["built"], {}),
+    # A hook after the call, by claude: under no call
+    ran(30.0, 22, 7, "sh", "hook.sh"),
+    # What the build left running, long after: still the call's
+    ran(40.0, 23, 21, "cc1"),
+)
+
+
+def test_an_event_is_followed_to_its_call_what_ran_under_it_and_their_connections():
+    view = a_view(*SESSION)
+    value = call_value("toolu_1")
+    assert followed(view, value) == [1, 2, 3, 4, 5, 8]
+    _, listed = view.events(Choice(), 0, 20)
+    follows = [one["follow"] for one in listed]
+    assert follows == ["", value, value, value, value, value, "", "", value]
+    # A connection is followed by its call, and alone by its own link
+    assert followed(view, "n1") == [4, 5]
+
+
+def test_a_command_says_the_call_it_ran_under_and_how_that_ended():
+    commands = made_commands(list(SESSION)).kept
+    claude, shell, cc, hook, cc1 = (one.said()["call"] for one in commands)
+    assert claude is None
+    assert hook is None
+    assert shell == cc == cc1
+    assert shell == {
+        "follow": call_value("toolu_1"),
+        "i": 1,
+        "tool": "bash",
+        "done": True,
+        "failed": False,
+        "exit": None,
+        "meaning": "",
+        "seconds": 10.0,
+        "interrupted": False,
+        "programs": 3,
+    }
+
+
+def test_a_failed_call_says_its_exit_code_where_its_result_does():
+    output = f"Exit code 2\n{ESCAPES}" + "x" * 100_000
+    events = [call(1.0, "t", failed=True, output=output), ran(2.0, 9, 1, "make")]
+    (make,) = made_commands(events).kept
+    under = make.said()["call"]
+    assert (under["failed"], under["exit"]) == (True, 2)
+    # Its output is the call's event's, given by the event's route alone
+    assert "x" * 100 not in str(make.said())
+    for said in ("Error: Exit code 127\nnot found", "Exit code 99999999999\n"):
+        (make,) = made_commands(
+            [call(1.0, "t", failed=True, output=said), events[1]]
+        ).kept
+        assert make.said()["call"]["exit"] == (127 if "127" in said else None)
+
+
+def test_a_call_with_no_result_yet_is_running_and_its_result_holds_its_output():
+    waiting = call(1.0, "t", seconds=None)
+    waiting.fields["stage"] = Stage.CALL
+    shell = ran(2.0, 9, 1, "bash")
+    (running,) = made_commands([waiting, shell]).kept
+    assert running.said()["call"]["done"] is False
+    assert running.said()["call"]["i"] == 0
+    result = Event(
+        5.0,
+        Who.CLAUDE,
+        "bash",
+        ["of: $ make"],
+        {
+            "stage": Stage.RESULT,
+            "tool": "Bash",
+            "id": "t",
+            "failed": True,
+            "output": "Exit code 1",
+        },
+        call=True,
+    )
+    later = ran(6.0, 10, 1, "after")
+    commands = made_commands([waiting, shell, result, later]).kept
+    first, after = (one.said()["call"] for one in commands)
+    assert (first["done"], first["i"], first["exit"]) == (True, 2, 1)
+    # Once its result came it no longer runs
+    assert after is None
+    view = a_view(waiting, shell, result, later)
+    assert followed(view, call_value("t")) == [0, 1, 2]
+
+
+def test_calls_that_ran_at_once_each_have_what_ran_then():
+    events = [
+        call(1.0, "a", seconds=20.0),
+        call(2.0, "b", seconds=5.0),
+        ran(3.0, 9, 1, "make"),
+        ran(10.0, 10, 1, "make"),
+    ]
+    view = a_view(*events)
+    a, b = call_value("a"), call_value("b")
+    assert followed(view, a) == [0, 2, 3]
+    assert followed(view, b) == [1, 2]
+    # Followed by the one started last
+    _, listed = view.events(Choice(), 0, 10)
+    assert [one["follow"] for one in listed[2:]] == [b, a]
+    assert followed(view, a, b) == [0, 1, 2, 3]
+
+
+def test_an_id_a_session_wrote_is_followed_by_a_short_value():
+    for said in (ESCAPES, "x" * 1_000_000, "", "c" + "0" * CALL_DIGITS):
+        value = call_value(said)
+        assert FOLLOWED.fullmatch(value)
+        assert len(value) == CALL_DIGITS + 1
+    assert tied([call(1.0, ESCAPES)]).ties == [(call_value(ESCAPES),)]
+
+
+def test_a_value_that_ties_nothing_takes_nothing():
+    view = a_view(*SESSION)
+    for asked in (["nothing"], [",c,"], ["n1,n2"], [""], ["c" + "0" * 200]):
+        choice = choice_of((), (), "", "", (), links=asked)
+        assert view.chosen(choice) == [], asked
+    choice = choice_of((), (), "", "", (), links=["n1", "nothing"])
+    assert view.chosen(choice) == [4, 5]

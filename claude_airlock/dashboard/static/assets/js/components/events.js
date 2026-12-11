@@ -19,7 +19,7 @@ import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } fro
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
-/** @import { EventAnswer, EventsPage, TraceEvent, TraceRead } from "../types" */
+/** @import { EventAnswer, EventsPage, RanUnder, TraceEvent, TraceRead } from "../types" */
 
 const PAGE = 200;
 // The most events asked for at once, as a list is read again from its
@@ -30,7 +30,8 @@ const MOST_PAGE = 500;
 // list was read again for it
 const START_TRIES = 3;
 const STALE_TRIES = 2;
-const KEYS = ["who", "what", "is"];
+// The keys of the filter: link: is what ties events, see follow
+const KEYS = ["who", "what", "is", "link"];
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
@@ -171,6 +172,7 @@ export function askOf(text) {
     not_who: names(against.who),
     what: names(terms.what),
     not_what: names(against.what),
+    link: names(terms.link),
     q: free.slice(0, MOST_TEXTS),
   };
   if (is.includes("call")) ask.call = "1";
@@ -281,12 +283,32 @@ function Gap({ seconds }) {
 }
 
 /**
+ * How the call a command ran under ended, in a word: ok, failed with its
+ * exit code where its result says it, or what that code means where it
+ * is no failure, running before its result came
+ * @param {RanUnder} call
+ */
+export function outcomeOf(call) {
+  if (!call.done) return "running";
+  if (call.interrupted) return "interrupted";
+  if (!call.failed) return call.meaning ? `ok, ${call.meaning}` : "ok";
+  return call.exit === null ? "failed" : `exit ${call.exit}`;
+}
+
+/**
+ * The filter that follows an event to what is tied to it (see ties.py)
+ * @param {string} value
+ */
+export const followQuery = (value) => `link:${value}`;
+
+/**
  * An event of the log. whole: how all of it is read, for one that opens.
  * gap: the time since the event before, none where there is none to tell,
- * undefined while the reader has not asked for it.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null }} props
+ * undefined while the reader has not asked for it. follow: what follows
+ * it to what is tied to it, none where the list does not.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void }} props
  */
-function EventRow({ event, words, whole, gap }) {
+function EventRow({ event, words, whole, gap, follow }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -352,8 +374,10 @@ function EventRow({ event, words, whole, gap }) {
         wrong && "ev--wrong",
         event.call && "ev--call",
         open && "ev--open",
+        follow && event.follow && "ev--follows",
       ),
       "data-row": "",
+      "data-event": event.i,
     },
     whole
       ? h(
@@ -370,6 +394,19 @@ function EventRow({ event, words, whole, gap }) {
           head,
         )
       : h("div", { class: "ev__head" }, head),
+    follow && event.follow
+      ? h(
+          "button",
+          {
+            class: "btn btn--sm ev__follow",
+            type: "button",
+            "data-follow": event.follow,
+            title: `Show what is tied to it: ${followQuery(event.follow)} (f)`,
+            onClick: () => follow(event),
+          },
+          "follow",
+        )
+      : null,
     h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
     event.more_lines
       ? h("p", { class: "ev__more" }, `+${fmt.plural(event.more_lines, "line")}`)
@@ -582,6 +619,20 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   // How many times the list was read again for an event opened of a
   // trace made again since
   const [rereads, setRereads] = useState(0);
+  // The event followed, whose row takes the focus back once the list
+  // of what is tied to it is drawn
+  const followed = useRef(/** @type {number | null} */ (null));
+  const list = useRef(/** @type {HTMLOListElement | null} */ (null));
+
+  /**
+   * Show what is tied to an event, by the term the filter shows
+   * @param {TraceEvent} event
+   */
+  const follow = (event) => {
+    if (!event.follow) return;
+    followed.current = event.i;
+    filter.set(followQuery(event.follow));
+  };
 
   /**
    * A page of the list as the query shown asks for it
@@ -684,6 +735,15 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   const rows = useMemo(() => listRows(events, shown.newest), [events, shown.newest]);
   const gaps = store.gaps.value;
 
+  useEffect(() => {
+    if (followed.current === null || state === "reading") return;
+    const row = list.current?.querySelector(`[data-event="${followed.current}"]`);
+    followed.current = null;
+    const head = row?.querySelector(".ev__head");
+    if (head instanceof HTMLElement) head.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }, [shown]);
+
   return h(
     "section",
     { class: "log", "aria-label": "Events" },
@@ -698,9 +758,9 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
       }),
       h(FilterInput, {
         filter,
-        placeholder: "who:claude what:bash,read is:call -is:call is:wrong words",
+        placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
         label:
-          "Search the events: who:, what:, is:call, is:wrong, a minus for the opposite, and words",
+          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, a minus for the opposite, and words",
       }),
       h(
         "div",
@@ -744,6 +804,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
     h(
       "ol",
       {
+        ref: list,
         class: cx("evs", gaps && "evs--gaps"),
         "aria-label": "Events",
         "aria-busy": state === "reading" ? "true" : undefined,
@@ -757,6 +818,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
               words: shown.words,
               whole,
               gap: gaps ? row.gap : undefined,
+              follow,
             }),
       ),
       state === "read" && !total

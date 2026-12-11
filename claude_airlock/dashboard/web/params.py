@@ -181,6 +181,7 @@ class EventsAsked(Asked):
     what: Names = []
     not_who: Names = []
     not_what: Names = []
+    link: Names = []
     call: Switch = None
     wrong: Switch = None
     q: Words = []
@@ -201,4 +202,5 @@ class EventsAsked(Asked):
             self.q,
             self.not_who,
             self.not_what,
+            self.link,
         )

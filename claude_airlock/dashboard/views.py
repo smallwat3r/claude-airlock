@@ -9,7 +9,8 @@ database that a page asks a part of at a time.
   events    each event, in the order they happened: what a list gives
             of it (see Shown.listed), the lines kept of it, its values as
             --trace --json writes them (none past MOST_KEPT_BYTES), and
-            what a choice tells it by (see Choice)
+            what a choice tells it by (see Choice): what ties it to
+            others among it (see ties.py)
   commands  each command it ran (see commands.py): what a list gives of
             it, and what a query tells it by and puts it in order by
 
@@ -62,6 +63,7 @@ from .commands import (
     CommandSort,
     made_commands,
 )
+from .ties import tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 
 # What the transcripts of one conversation may take as they are read for
@@ -108,7 +110,7 @@ WRONG_FROM = int(Wrong.NO)
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
 # What adds an event and a command to a view
-EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
@@ -119,6 +121,7 @@ CREATE TABLE events (
     what BLOB NOT NULL,
     call INTEGER NOT NULL,
     wrong INTEGER NOT NULL,
+    ties TEXT NOT NULL,
     listed TEXT NOT NULL,
     kept BLOB NOT NULL,
     text BLOB NOT NULL,
@@ -179,16 +182,25 @@ def _inflated(blob: bytes) -> str:
 
 
 def _event_row(
-    place: int, shown: Shown, whole: str | None, worked: Worked[bytes, bytes] | None
+    place: int,
+    shown: Shown,
+    ties: tuple[str, ...],
+    whole: str | None,
+    worked: Worked[bytes, bytes] | None,
 ) -> tuple[object, ...]:
+    """An event as its row holds it: what ties it to others each between
+    commas, for a choice to find it by one (see ties.py), and as a list
+    gives it, with the value a page follows it by."""
     kept = json.dumps([shown.lines, shown.alerts, shown.more])
+    listed = {**shown.listed(place), "follow": ties[0] if ties else ""}
     return (
         place,
         _held(shown.who),
         _held(shown.what),
         int(shown.call),
         shown.wrong,
-        json.dumps(shown.listed(place)),
+        "".join(f",{value}" for value in ties) + ("," if ties else ""),
+        json.dumps(listed),
         _deflated(kept, worked),
         _held(shown.text),
         None if whole is None else _deflated(whole, worked),
@@ -232,8 +244,8 @@ def _chosen(choice: Choice) -> tuple[str, list[object]]:
     """What a choice takes of the events, as the clause of a query and
     what it is given: of whom and of what it asks for, of none of whom
     and of what it leaves out, the calls or the rest, those that tell of
-    something wrong or the rest, and those whose text holds each of its
-    texts."""
+    something wrong or the rest, those whose text holds each of its
+    texts, and those tied to any of its values."""
     clauses: list[str] = []
     given: list[object] = []
     for column, names, among in (
@@ -254,6 +266,9 @@ def _chosen(choice: Choice) -> tuple[str, list[object]]:
     for text in choice.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))
+    if choice.links:
+        clauses.append(f"({' OR '.join(['instr(ties, ?) > 0'] * len(choice.links))})")
+        given += [f",{value}," for value in sorted(choice.links)]
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), given
 
 
@@ -542,6 +557,7 @@ def made_view(
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
+    ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
@@ -549,12 +565,13 @@ def made_view(
             tally.add(event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
-            rows.append(_event_row(place, shown_of(event), whole, deflated))
+            row = _event_row(place, shown_of(event), ties.ties[place], whole, deflated)
+            rows.append(row)
             if len(rows) >= ROWS_AT_ONCE:
                 db.executemany(EVENT_ADDED, rows)
                 rows.clear()
     db.executemany(EVENT_ADDED, rows)
-    commands = made_commands(traced.events)
+    commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,
         (_command_row(place, one) for place, one in enumerate(commands.kept)),

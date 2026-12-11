@@ -1,0 +1,242 @@
+"""What ties the events of a trace to one another, for a page to follow
+an event to all that goes with it (see views.py), and for each command
+the call of a tool it ran under (see commands.py):
+
+  - A call of a tool and its result, where that is an event of its own,
+    by the call's id.
+  - What ran under a call: a program started while it ran, by a process
+    that ran under none, and every program that one started, however
+    long after. A program started while several calls ran is tied to
+    each, the one started last first, as the trace names the call a
+    connection was made during.
+  - A connection and all that is told of it, as the trace ties them (see
+    Event.link): when it opened, what became of it, what was sent over
+    it. And the calls its opening was made during, as the trace says.
+
+Each is told by a short value a filter can be given (link:VALUE): a call
+by c and the start of a digest of its id, which the session wrote and
+may be of any length and hold anything, a connection by its link."""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from ..events import Event, Kind, Stage, Who, connection_number
+from ..report.stream import MOST_DURING, MOST_LOOKED_AT
+
+# Of the digest of a call's id, how many hexadecimal digits tell it: two
+# calls of a trace told alike by chance are one in some 10**14
+CALL_DIGITS = 12
+CALL_START = "c"
+# What a value a filter follows is made of, and its most length: a call's
+# or a connection's (n and its number)
+FOLLOWED = re.compile(rf"(?:{CALL_START}[0-9a-f]{{{CALL_DIGITS}}}|n[0-9]{{1,12}})")
+# What the result of a call of a shell says first of how it ended, of one
+# that failed, as Claude Code writes it: the exit code, where it is said
+_EXIT = re.compile(r"\A(?:Error: )?Exit code (-?[0-9]{1,9})\b")
+
+
+def call_value(said: str) -> str:
+    """What a call is followed by, see the module."""
+    digest = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+    return CALL_START + digest[:CALL_DIGITS]
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+@dataclass
+class Ran:
+    """A call of a tool as what ran under it is tied to it: what follows
+    it, the place of the event that holds its result (its own, of a trace
+    read whole, else its result's), when it started and ended (never,
+    while its result has not come), its tool, how it ended once it has
+    (failed, with its exit code where the result says it, and what that
+    code means where it is no failure), and how long it took."""
+
+    value: str
+    place: int
+    started: float
+    ended: float
+    tool: str
+    failed: bool | None = None
+    exit: int | None = None
+    meaning: str = ""
+    seconds: float | None = None
+    interrupted: bool = False
+
+    @classmethod
+    def of(cls, value: str, place: int, event: Event) -> Ran:
+        """A call as its event tells it: of a trace read whole, with how
+        it ended, and as having run for as long as its result says, or
+        not at all where it says nothing (see Timeline of stream.py)."""
+        ran = cls(value, place, event.when, event.when, event.what)
+        if event.fields.get("stage") == Stage.CALL:
+            ran.ended = math.inf
+        else:
+            ran.ended_by(place, event)
+        return ran
+
+    def ended_by(self, place: int, event: Event) -> None:
+        """Take how it ended from the event of its result."""
+        fields = event.fields
+        if "failed" not in fields:
+            return
+        self.place = place
+        self.failed = fields.get("failed") is True
+        self.seconds = _number(fields.get("seconds"))
+        self.ended = max(self.started, event.when + (self.seconds or 0.0))
+        if event.fields.get("stage") == Stage.RESULT:
+            self.ended = event.when
+        meaning = fields.get("exit_meaning")
+        self.meaning = meaning if isinstance(meaning, str) else ""
+        self.interrupted = fields.get("interrupted") is True
+        output = fields.get("output")
+        found = _EXIT.match(output) if self.failed and isinstance(output, str) else None
+        self.exit = int(found[1]) if found else None
+
+    def said(self) -> dict:
+        return {
+            "follow": self.value,
+            "i": self.place,
+            "tool": self.tool,
+            "done": self.failed is not None,
+            "failed": self.failed,
+            "exit": self.exit,
+            "meaning": self.meaning,
+            "seconds": self.seconds,
+            "interrupted": self.interrupted,
+        }
+
+
+@dataclass
+class _Running:
+    """The calls running as the events are gone through in the order they
+    happened, the latest started last, no more than MOST_LOOKED_AT of
+    them: a session can leave thousands with no result."""
+
+    running: dict[str, Ran] = field(default_factory=dict)
+
+    def add(self, ran: Ran) -> None:
+        self.running.pop(ran.value, None)
+        self.running[ran.value] = ran
+        while len(self.running) > MOST_LOOKED_AT:
+            del self.running[next(iter(self.running))]
+
+    def at(self, when: float) -> tuple[str, ...]:
+        """The calls running at a time, the latest started first, no more
+        than MOST_DURING of them, as the trace names those a connection
+        was made during."""
+        for value, ran in list(self.running.items()):
+            if ran.ended < when:
+                del self.running[value]
+        latest = itertools.islice(reversed(self.running), MOST_DURING)
+        return tuple(latest)
+
+
+@dataclass
+class Tied:
+    """What ties each event of a trace to others, by its place: the
+    values it is followed by (see the module), the first of them the one
+    a page follows it by, none for an event tied to nothing. The calls,
+    by their value, and of each program started, the calls it ran under,
+    the one started last first."""
+
+    ties: list[tuple[str, ...]] = field(default_factory=list)
+    calls: dict[str, Ran] = field(default_factory=dict)
+    under: dict[int, tuple[str, ...]] = field(default_factory=dict)
+
+    def followed(self, place: int) -> str:
+        found = self.ties[place]
+        return found[0] if found else ""
+
+
+@dataclass
+class _Tying:
+    """The ties of the events of a trace as they are gone through, see
+    tied: the calls running, the calls each process runs under by its
+    id, and the calls each connection was opened during by its link."""
+
+    tied: Tied = field(default_factory=Tied)
+    running: _Running = field(default_factory=_Running)
+    of_pid: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    of_connection: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def take(self, place: int, event: Event) -> tuple[str, ...]:
+        said = event.fields.get("id")
+        if event.call and isinstance(said, str):
+            return self._call(place, event, call_value(said))
+        if event.who is not Who.SANDBOX:
+            return ()
+        if event.kind is Kind.EXEC:
+            return self._started(place, event)
+        if event.kind in (Kind.NET, Kind.SECRET):
+            return self._connected(event)
+        return ()
+
+    def _call(self, place: int, event: Event, value: str) -> tuple[str, ...]:
+        calls = self.tied.calls
+        found = calls.get(value)
+        if event.fields.get("stage") == Stage.RESULT and found is not None:
+            found.ended_by(place, event)
+        else:
+            found = calls[value] = Ran.of(value, place, event)
+            self.running.add(found)
+        return (value,)
+
+    def _started(self, place: int, event: Event) -> tuple[str, ...]:
+        """A program runs under what the process that started it runs
+        under, and one started by a process that runs under none under
+        the calls running then."""
+        values = event.fields
+        under = self.of_pid.get(_pid(values.get("ppid"))) or self.running.at(event.when)
+        self.of_pid[_pid(values.get("pid"))] = under
+        self.tied.under[place] = under
+        return under
+
+    def _connected(self, event: Event) -> tuple[str, ...]:
+        """A connection, as all that is told of it is tied, and the calls
+        it was opened during, as the trace says (see Timeline of
+        stream.py), the one started last first."""
+        number = connection_number(event.link.partition(".")[0])
+        own = () if number is None else (event.link.partition(".")[0],)
+        said = event.fields.get("during")
+        during = tuple(
+            call_value(one)
+            for one in (said if isinstance(said, list) else ())
+            if isinstance(one, str)
+        )[:MOST_DURING]
+        calls = self.tied.calls
+        during = tuple(
+            sorted(
+                (value for value in during if value in calls),
+                key=lambda value: calls[value].started,
+                reverse=True,
+            )
+        )
+        if own and during:
+            self.of_connection[own[0]] = during
+        elif own:
+            during = self.of_connection.get(own[0], ())
+        return (*during, *own)
+
+
+def _pid(value: object) -> int:
+    return value if type(value) is int else -1
+
+
+def tied(events: Sequence[Event]) -> Tied:
+    """What ties the events of a trace, in the order they happened, see
+    the module."""
+    tying = _Tying()
+    for place, event in enumerate(events):
+        tying.tied.ties.append(tying.take(place, event))
+    return tying.tied

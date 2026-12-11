@@ -146,12 +146,19 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  ["the events", [[["d"], "the time since the one before each, or not"]]],
+  [
+    "the events",
+    [
+      [["d"], "the time since the one before each, or not"],
+      [["f"], "follow the row: its call, what ran under it and its connections"],
+    ],
+  ],
   [
     "queries",
     [
       [["status:running"], "a key and its value, a list after a comma: what:bash,read"],
       [["-is:call"], "a minus for the opposite"],
+      [["link:c3f9a1b2c4d5e"], "the events tied to a call or a connection (n2), as f puts it"],
       [['"two words"'], "words kept together, every word must be found"],
     ],
   ],
@@ -459,6 +466,16 @@ function toggleRow() {
   toggle?.click();
 }
 
+/**
+ * Follow the row of the focus to what is tied to it, by its button (see
+ * EventRow), where it has one
+ */
+function followRow() {
+  const row = document.activeElement?.closest("[data-row]");
+  const follow = row?.querySelector(/** @type {"button"} */ ("[data-follow]"));
+  if (follow instanceof HTMLElement) follow.click();
+}
+
 // The arrows that move through the rows, and which way, see keysOf
 /** @type {Record<string, number>} */
 const ARROWS = { ArrowDown: 1, ArrowUp: -1 };
@@ -521,6 +538,7 @@ function keysOf(main) {
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),
       o: toggleRow,
+      f: followRow,
     };
     const action = actions[event.key];
     if (action) {

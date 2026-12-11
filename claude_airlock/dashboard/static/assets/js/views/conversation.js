@@ -6,20 +6,31 @@
 
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
+import { api, isAbort, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { keepTab, link } from "../router.js";
 import * as store from "../store.js";
 import { HealthBoard, RankedBars } from "../components/chart.js";
-import { Timeline } from "../components/events.js";
+import { followQuery, Lines, outcomeOf, Timeline } from "../components/events.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { dataTable, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
-import { Empty, Facts, Loading, PageHeader, said, Stats, Status, Tag } from "../components/ui.js";
+import {
+  Empty,
+  ErrorState,
+  Facts,
+  Loading,
+  PageHeader,
+  said,
+  Stats,
+  Status,
+  Tag,
+} from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import {
   Failed,
@@ -36,7 +47,7 @@ import {
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, NamedCount, RecordShelf, Run, RunRef, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // How often a live conversation is read again, when asked to
 const REFRESH_EVERY = 15000;
@@ -611,17 +622,105 @@ const placeLine = (one) =>
   `${destinationName(one)}${one.port === null ? "" : `:${one.port}`} ${one.protocol}`;
 
 /**
+ * The outcome of the call a command ran under, a link to that call in the
+ * events, which f follows from its row: none for a command that ran under
+ * no call
+ * @param {{ one: Command, slug: string, id: string }} props
+ */
+function CommandOutcome({ one, slug, id }) {
+  const call = one.call;
+  if (!call) return h("span", { class: "text-quiet" }, fmt.NONE);
+  return h(
+    "a",
+    {
+      class: cx("link", call.failed && "outcome--failed"),
+      href: link.conversation(slug, id, followQuery(call.follow), "events"),
+      "data-follow": call.follow,
+      title: `The ${call.tool} call it ran under, in the events (f)`,
+    },
+    outcomeOf(call),
+  );
+}
+
+/**
+ * The output of the call a command ran under, as the events show that
+ * call's result: read from its event as the row opens, never kept twice.
+ * Of the call, shared by every program it started.
+ * @param {{ call: RanUnder, slug: string, id: string, made: number | null }} props
+ */
+function CallOutput({ call, slug, id, made }) {
+  const [read, setRead] = useState(
+    /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
+      answer: null,
+      problem: null,
+    }),
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    api.event(slug, id, call.i, made, controller.signal).then(
+      (answer) => setRead({ answer, problem: null }),
+      (problem) => {
+        if (!isAbort(problem)) setRead({ answer: null, problem });
+      },
+    );
+    return () => controller.abort();
+  }, [slug, id, call.i, made]);
+  if (read.problem) return h(ErrorState, { problem: read.problem });
+  if (!read.answer) return h(Loading, { label: "reading its output" });
+  const { lines, alerts, wrong, more_lines: more } = read.answer.event;
+  return h(
+    "div",
+    { class: "call-output" },
+    h(Lines, { lines, alerts, wrong, words: [] }),
+    more ? h("p", { class: "ev__more" }, `+${fmt.plural(more, "line")}`) : null,
+  );
+}
+
+/**
+ * What is said of the call a command ran under, as its row opens: how it
+ * ended, how long it took, that its output is the call's, and a link to
+ * it in the events
+ * @param {{ call: RanUnder | null, slug: string, id: string }} props
+ */
+function RanUnderSaid({ call, slug, id }) {
+  if (!call) {
+    return h(
+      "span",
+      { class: "text-quiet" },
+      "no call: it ran while none ran, a hook or what claude started itself",
+    );
+  }
+  const shared =
+    call.programs > 1
+      ? `, its output shared by the ${fmt.count(call.programs)} programs it ran`
+      : "";
+  return [
+    h(
+      "a",
+      { class: "link", href: link.conversation(slug, id, followQuery(call.follow), "events") },
+      `the ${call.tool} call`,
+    ),
+    h("span", { class: "text-quiet" }, `, ${outcomeOf(call)}${shared}`),
+  ];
+}
+
+/**
  * All a command holds, as its row opens: its whole command line, its
  * program where the line names another, where it started and from what,
- * each flag with all of why, and every place it reached
- * @param {{ one: Command }} props
+ * the call it ran under with how that ended and its output, each flag
+ * with all of why, and every place it reached
+ * @param {{ one: Command, slug: string, id: string, made: number | null }} props
  */
-function CommandDetail({ one }) {
+function CommandDetail({ one, slug, id, made }) {
   const line = one.argv.length ? commandLine(one.argv) : one.exe || "?";
   const git = one.git;
+  const call = one.call;
   return h(Facts, {
     rows: [
       ["command", h("pre", { class: "command-line" }, line)],
+      ["ran under", h(RanUnderSaid, { call, slug, id })],
+      call && fmt.isNumber(call.seconds) ? ["took", fmt.gap(call.seconds)] : null,
+      call?.done ? ["output", h(CallOutput, { call, slug, id, made })] : null,
       one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
       ["started", fmt.fullTime(one.t)],
       ["dir", one.cwd || fmt.NONE],
@@ -676,6 +775,32 @@ function CommandDetail({ one }) {
     ],
   });
 }
+
+/**
+ * The columns of the commands, the outcome a link to the call in the
+ * events of the conversation
+ * @param {string} slug
+ * @param {string} id
+ * @returns {Column<Command>[]}
+ */
+const commandColumns = (slug, id) => [
+  ...COMMAND_COLUMNS.slice(0, 2),
+  {
+    id: "outcome",
+    label: "outcome",
+    data: true,
+    sortable: false,
+    cell: (one) => h(CommandOutcome, { one, slug, id }),
+  },
+  {
+    id: "took",
+    label: "took",
+    numeric: true,
+    sortable: false,
+    cell: (one) => (fmt.isNumber(one.call?.seconds) ? fmt.gap(one.call.seconds) : fmt.NONE),
+  },
+  ...COMMAND_COLUMNS.slice(2),
+];
 
 /** @type {Column<Command>[]} */
 const COMMAND_COLUMNS = [
@@ -798,9 +923,9 @@ function CommandsTab({ slug, id, trace, live }) {
       caption: "The programs the sandbox started",
       sortBy: "when",
       descending: false,
-      columns: COMMAND_COLUMNS,
+      columns: commandColumns(slug, id),
       rowClass: (one) => wrongRow(gravestFlag(one)),
-      detail: (one) => h(CommandDetail, { one }),
+      detail: (one) => h(CommandDetail, { one, slug, id, made: said?.answer.made ?? null }),
       empty: "no command matches",
       compact: true,
       onAnswer: (page, shown) => setSaid({ answer: page, shown }),

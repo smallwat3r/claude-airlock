@@ -222,6 +222,8 @@ export interface TraceEvent {
   wrong: Wrong;
   /** What ties it to the events of the same call or connection, empty for none. */
   link: string;
+  /** What a filter follows it by (link:VALUE), the call it is or ran under or its connection, empty for none. Of a trace's list alone. */
+  follow?: string;
   lines: string[];
   /** How many lines it has past those given, those the dashboard does not keep among them. */
   more_lines: number;
@@ -643,6 +645,31 @@ export interface Command {
   reached: Destination[];
   /** How many places it reached past those listed. */
   more_reached: number;
+  /** The call of a tool it ran under, the one started last of those that ran then, null for none (a hook, what claude started itself). */
+  call: RanUnder | null;
+}
+
+/** The call of a tool a command ran under, and how it ended. */
+export interface RanUnder {
+  /** What a filter follows it by, link:VALUE. */
+  follow: string;
+  /** The place of the event that holds its result: the call's own, or its result's while a session runs. */
+  i: number;
+  /** The tool, in small letters. */
+  tool: string;
+  /** Whether its result came. */
+  done: boolean;
+  /** Null before its result came. */
+  failed: boolean | null;
+  /** The exit code its result says, null where it says none. */
+  exit: number | null;
+  /** What its exit code means where that is no failure, as Claude Code says it (grep finding nothing). */
+  meaning: string;
+  /** How long it took, null where its result does not say. */
+  seconds: number | null;
+  interrupted: boolean;
+  /** How many of the commands listed ran under it, each of which its output is of. */
+  programs: number;
 }
 
 /** A trace that was made: why is empty. */

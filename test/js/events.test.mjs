@@ -12,10 +12,12 @@ import {
   askOf,
   dayStarts,
   eventKeys,
+  followQuery,
   fromStart,
   gapsOf,
   kindOf,
   listRows,
+  outcomeOf,
   PRESETS,
   withPage,
 } from "/assets/js/components/events.js";
@@ -207,6 +209,7 @@ test("a minus on who or what is asked of the server, not made into a list of all
     not_who: ["sandbox"],
     what: [],
     not_what: ["health"],
+    link: [],
     q: [],
   });
   assert.equal(query(askOf("-what:health,net").ask), "?not_what=health&not_what=net");
@@ -219,11 +222,19 @@ test("what is asked for and what is left out are sent side by side", () => {
     not_who: [],
     what: ["bash"],
     not_what: ["read"],
+    link: [],
     q: ["two", "words"],
     call: "1",
     wrong: "0",
   });
   assert.deepEqual(free, ["two", "words"]);
+});
+
+test("what an event is followed by is a term of the filter, sent as link", () => {
+  const { ask, free } = askOf(followQuery("c3f9a1b2c4d5e"));
+  assert.deepEqual(ask.link, ["c3f9a1b2c4d5e"]);
+  assert.deepEqual(free, []);
+  assert.equal(query(askOf("link:n2,n3 make").ask), "?link=n2&link=n3&q=make");
 });
 
 test("a kind named with a comma is chosen whole in quotes, a parameter of its own", () => {
@@ -450,4 +461,25 @@ test("a word found reads the same on whatever row it is found, in the primary te
   const at = STYLES.indexOf(".hit {");
   assert.ok(at >= 0, "app.css draws no word found");
   assert.match(STYLES.slice(at, STYLES.indexOf("}", at)), /color: var\(--color-text-primary\);/);
+});
+
+test("a command says how the call it ran under ended, in a word", () => {
+  const call = {
+    follow: "c3f9a1b2c4d5e",
+    i: 4,
+    tool: "bash",
+    done: true,
+    failed: false,
+    exit: null,
+    meaning: "",
+    seconds: 1.5,
+    interrupted: false,
+    programs: 1,
+  };
+  assert.equal(outcomeOf(call), "ok");
+  assert.equal(outcomeOf({ ...call, meaning: "No matches found" }), "ok, No matches found");
+  assert.equal(outcomeOf({ ...call, failed: true, exit: 2 }), "exit 2");
+  assert.equal(outcomeOf({ ...call, failed: true }), "failed");
+  assert.equal(outcomeOf({ ...call, interrupted: true, failed: true }), "interrupted");
+  assert.equal(outcomeOf({ ...call, done: false, failed: null }), "running");
 });

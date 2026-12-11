@@ -1417,7 +1417,7 @@ class ApiTest(LauncherTest):
         made = commands.made_commands(
             [ran(10, "git", "status"), ran(11, "git", "push", "-f"), ran(12, "make")]
         )
-        monkeypatch.setattr(views, "made_commands", lambda _events: made)
+        monkeypatch.setattr(views, "made_commands", lambda _events, _ties: made)
         said = self.dashboard.commands(self.slug, self.CONVERSATION)
         assert [one["argv"][0] for one in said["commands"]] == ["git", "git", "make"]
         assert (said["total"], said["all"], said["offset"]) == (3, 3, 0)

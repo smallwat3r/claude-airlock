@@ -177,6 +177,13 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   none, and newest first the last one shown has none until the next
   page is read. The choice is kept for the pages opened after, as the
   order is.
+  `f`, or the follow button of a row, shows what goes with its event:
+  the tool call, the programs started while it ran and every program
+  those started, however long after, and the connections they made,
+  with all that is told of each. The filter says it as `link:` and the
+  call's or the connection's value, so a word more narrows it, and the
+  row keeps the focus. A program started while several calls ran is of
+  each, and followed to the one started last.
 - **net**, where the session connected: each destination with its port,
   protocol, connections and bytes sent and received, in red those the
   egress filter denied and those refused or never answered, hosts not
@@ -204,6 +211,14 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   and an alias is not followed. The flags column says how many a
   command has, and a click on its row opens it on its whole command
   line, each flag with why, and every place it reached.
+  The outcome is how the tool call it ran under ended, `ok`, `failed`,
+  or `exit 2` where the call's result says the code, and took how long
+  that call took. A command started while no call ran, by a hook or by
+  claude itself, ran under none, and says so. Open, a command shows the
+  call's output, read from the call's event as the events show it: it
+  is the call's, shared by every program the call ran, and the row says
+  how many. The outcome is a link to the call in the events, which `f`
+  follows from the row. A call whose result has not come is `running`.
 - **files**, the files written, by their whole paths, those outside the
   project apart, and the pages fetched, by host.
 - **health**, the memory, CPU and processes of the sandbox over the
@@ -297,7 +312,7 @@ values:
 | The sessions, and a project's | `status`, `net`, `project`, `reached` | `status:running reached:pypi.org` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
-| The events | `who`, `what`, `is` | `who:claude what:bash,read -is:call is:wrong` |
+| The events | `who`, `what`, `is`, `link` | `who:claude what:bash,read -is:call is:wrong` |
 
 - A comma between values for any of them: `what:bash,read`.
 - A minus before a key for its opposite: `-is:call`.
@@ -309,6 +324,9 @@ values:
   `project`, `session`, `conversation` or `command`.
 - `project`, `reached` and `proto` take a part of the name: `proto:https`
   is `tcp/https`.
+- `link` takes what ties events, as `f` puts it: a call, `c` and twelve
+  hexadecimal digits, or a connection, `n` and its number,
+  `link:n2`. A value that is neither takes nothing.
 
 ## Keys
 
@@ -322,6 +340,7 @@ values:
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `d` | say the time since the event before each, or not, as `delta` does |
+| `f` | follow the row to what goes with it: of an event, its call, what ran under it and their connections, of a command, its call in the events |
 | `t` | switch the theme: the system's, light or dark |
 | `?` | list the keys |
 
@@ -410,9 +429,9 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, what its events come to, its records and the sessions it was written in |
-| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time, each with the value `link` follows it by (`follow`) |
 | `GET .../ID/events/N[?made=]` | one event, whole: with `made`, as its list said it, a 409 once the trace was read again |
-| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, those of git and `gh` (`is=git`), flagged (`is=flagged`, or `out`, `rewrite`, `trust`) or that connected (`is=reached`), a page at a time |
+| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, those of git and `gh` (`is=git`), flagged (`is=flagged`, or `out`, `rewrite`, `trust`) or that connected (`is=reached`), a page at a time, each with the call it ran under and the place of its event |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 Every route reads, none changes anything. A value says what `--trace`

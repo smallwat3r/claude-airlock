@@ -1473,9 +1473,29 @@ svg {
 }
 
 .ev {
+  position: relative;
   border-bottom: var(--size-hairline) solid var(--color-border-subtle);
   content-visibility: auto;
   contain-intrinsic-size: auto var(--size-event);
+}
+
+/* What follows an event to what is tied to it, at the end of its head,
+   which leaves it room: shown as the row is pointed at or holds the
+   focus, f from the row */
+.ev--follows .ev__head {
+  padding-right: var(--size-follow);
+}
+
+.ev__follow {
+  position: absolute;
+  top: var(--space-0);
+  right: var(--space-2);
+  opacity: 0;
+}
+
+.ev:hover .ev__follow,
+.ev:focus-within .ev__follow {
+  opacity: 1;
 }
 
 .evs__day {
@@ -3088,4 +3108,17 @@ button.ev__head:hover {
     border-top: var(--size-indicator) solid Highlight;
     border-bottom-color: Canvas;
   }
+}
+
+/* The output of the call a command ran under, as its row opens: the
+   lines the events show of that call, scrolled within the row */
+.call-output {
+  max-height: var(--size-json);
+  overflow: auto;
+}
+
+/* The outcome of a call that failed, a link to it in red as what went
+   wrong is */
+.link.outcome--failed {
+  color: var(--color-critical);
 }

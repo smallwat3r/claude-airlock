@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -36,6 +37,7 @@ from ..report.records.reached import Place
 from ..report.unicode_known import known_lower
 from .destinations import Destination, add_told
 from .git_ops import Flag, Flagged, GitOp, git_op, program_name
+from .ties import Tied, tied
 
 # The most commands of a trace kept, the first ones: a build starts tens
 # of thousands of programs, a page lists them a page at a time
@@ -54,8 +56,9 @@ class Command:
     trace, when, its process and the one that made it, its program and
     command line, the directory it started in, empty where that was not
     recorded, what it does of git or gh, the name of the program that
-    started it, empty where not known, and where it and what it started
-    connected."""
+    started it, empty where not known, where it and what it started
+    connected, and the call of a tool it ran under, as its result tells
+    how it ended, none for one that ran under none (see ties.py)."""
 
     place: int
     when: float
@@ -67,6 +70,7 @@ class Command:
     git: GitOp | None
     parent: str = ""
     reached: tuple[Destination, ...] = ()
+    under: dict | None = None
 
     @property
     def name(self) -> str:
@@ -108,6 +112,7 @@ class Command:
             "bytes_in": self.received,
             "reached": [place.said() for place in ranked[:MOST_PLACES]],
             "more_reached": max(0, len(ranked) - MOST_PLACES),
+            "call": self.under,
         }
 
 
@@ -207,6 +212,7 @@ class _Making:
     order they happened: the commands made, and the command each process
     is at that moment, by its place among them."""
 
+    tied: Tied = field(default_factory=Tied)
     made: list[_Made] = field(default_factory=list)
     of_pid: dict[int, int] = field(default_factory=dict)
     total: int = 0
@@ -255,7 +261,20 @@ class _Making:
                 return
             up = self.made[up].parent
 
+    def _under(self, made: _Made, programs: Counter[str]) -> dict | None:
+        """The call a command ran under, the one started last of those it
+        ran under, with how many of the commands kept ran under it too."""
+        under = self.tied.under.get(made.command.place, ())
+        if not under:
+            return None
+        return {**self.tied.calls[under[0]].said(), "programs": programs[under[0]]}
+
     def commands(self) -> Commands:
+        programs = Counter(
+            under[0]
+            for made in self.made
+            if (under := self.tied.under.get(made.command.place))
+        )
         kept = tuple(
             dataclasses.replace(
                 made.command,
@@ -263,16 +282,18 @@ class _Making:
                     "" if made.parent is None else self.made[made.parent].command.name
                 ),
                 reached=tuple(made.reached.values()),
+                under=self._under(made, programs),
             )
             for made in self.made
         )
         return Commands(kept, self.total)
 
 
-def made_commands(events: Sequence[Event]) -> Commands:
+def made_commands(events: Sequence[Event], ties: Tied | None = None) -> Commands:
     """The commands of the events of a trace, in the order they happened,
-    each with where it connected."""
-    making = _Making()
+    each with where it connected and the call it ran under, by what ties
+    the events (see ties.py), worked out here where it is not given."""
+    making = _Making(tied(events) if ties is None else ties)
     for place, event in enumerate(events):
         if event.who is not Who.SANDBOX:
             continue
