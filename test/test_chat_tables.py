@@ -7,7 +7,7 @@ import unittest.mock
 
 from claude_airlock.chat import reply as replying
 from claude_airlock.chat import tables
-from claude_airlock.report.layout import Styled
+from claude_airlock.report.layout import Styled, rows
 
 TABLE = """Compared:
 
@@ -60,6 +60,21 @@ def test_a_cell_is_padded_by_the_columns_it_takes():
         "|------|----|",
         "| ab   | y  |",
     ]
+
+
+def test_a_table_fits_as_the_page_counts_the_columns_of_its_rows():
+    # The page cuts a row where the terminal that shows it widest would,
+    # and to some an em dash, an arrow or a check mark is two columns: a
+    # table that fits as most show it had a row cut in two
+    table = "| a | b |\n|---|---|\n| " + "\u2014" * 10 + " \u2192 | \u2713 |"
+    shown = 3 * 2 + 1 + 12 + 1
+    widest = shown + 12
+    for width in (shown, widest - 1):
+        assert lines(table, width) == table.splitlines()
+    laid = lines(table, widest)
+    assert laid[1] == "|" + "-" * 14 + "|---|"
+    # Not one of its rows is cut where it is written
+    assert all(len(rows(row, widest, at_spaces=False)) == 1 for row in laid)
 
 
 def test_what_is_no_table_or_does_not_fit_is_left_as_written():

@@ -71,10 +71,19 @@ class Table:
             tuple(tuple(map(show, row)) for row in self.body),
         )
 
-    def laid_out(self, width: int, columns: Callable[[str], int]) -> list[str] | None:
+    def laid_out(
+        self,
+        width: int,
+        columns: Callable[[str], int],
+        widest: Callable[[str], int] | None = None,
+    ) -> list[str] | None:
         """Its rows, each cell as wide as its column, counted by columns,
         and a row of dashes under its head. None when that would be wider
-        than width."""
+        than width: as columns counts it, and with widest, as that counts
+        each row, the columns it takes where it is shown widest. What
+        writes a row cuts it there (see rows of layout.py), and a table
+        that fits as most terminals show it had a row cut in two, for an
+        arrow or a check mark that some show wide."""
         rows = (self.head, *self.body)
         counted = [tuple(map(columns, row)) for row in rows]
         widths = tuple(map(max, zip(*counted, strict=True)))
@@ -85,7 +94,10 @@ class Table:
             self._row(row, taken, widths)
             for row, taken in zip(rows, counted, strict=True)
         )
-        return [head, under, *body]
+        laid = [head, under, *body]
+        if widest and any(widest(row) > width for row in laid):
+            return None
+        return laid
 
     def _row(self, row: Row, taken: tuple[int, ...], widths: tuple[int, ...]) -> str:
         """A row with each cell padded to the width of its column, as its

@@ -54,6 +54,7 @@ from ..report.layout import (
     Shown,
     Style,
     Styled,
+    columns_at_most,
     painted,
     together,
 )
@@ -487,7 +488,9 @@ class ReplyWriter:
         if table is not None and (most is None or length <= most):
             if self._colour:
                 table = table.shown(_marked_cell)
-            laid = table.laid_out(self._width or MOST_MARKED, _shown_columns)
+            laid = table.laid_out(
+                self._width or MOST_MARKED, _shown_columns, _widest_columns
+            )
         if laid is None:
             self._give_as_written(len(rows))
             return None
@@ -558,6 +561,13 @@ def _shown_columns(text: str) -> int:
     terminals show it now, an emoji in two: one that shows it in one has
     its row a column short, which reads no worse than as written."""
     return columns_of(_MARKS.sub("", text), fewest=False)
+
+
+def _widest_columns(text: str) -> int:
+    """How many columns a text marked as this module marks it takes in
+    the terminal that shows it widest, as the page counts where it cuts a
+    row (see Page.replied): what decides whether a table fits."""
+    return sum(map(columns_at_most, _MARKS.sub("", text)))
 
 
 class Held(enum.Enum):
