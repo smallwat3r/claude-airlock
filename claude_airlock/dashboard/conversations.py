@@ -155,6 +155,17 @@ def stamps(host: Host, path: Path) -> tuple[Stamp, Stamp]:
     return stamp(path), stamp(copy_path(host, path))
 
 
+def run_stamps(host: Host) -> tuple[Stamp, Stamp]:
+    """The stamps of the records a trace tells by whether a session that
+    ran in its time is over (see Recorded.settled): that of the
+    project's starts, which notes each over, and that of the sessions
+    whose network and processes were kept, which has a line of each as
+    its records are copied out at its end."""
+    return stamp(Path(host.state.starts.path)), stamp(
+        Path(host.state.traced_sessions.path)
+    )
+
+
 def all_stamps(host: Host, path: Path) -> tuple[tuple[Path, Stamp], ...]:
     """The stamps of every file the trace and the figures of a
     conversation are made of, see made_of_files, each with its path: a
@@ -369,29 +380,36 @@ class BeingRead(Exception):
 class _KeptTrace:
     """A view kept: how much it holds in memory, when its making ended or
     it was found kept by the launcher, by the clock that never goes back,
-    how long its making took, and the stamps of the files it is of as
-    they were then (see all_stamps)."""
+    how long its making took, and the stamps of the files it is of and of
+    the records of the runs as they were then (see all_stamps and
+    run_stamps)."""
 
     view: TraceView
     bytes: int
     at: float
     took: float
     made_of: object
+    runs: object = None
 
-    def fresh(self, made_of: object, live: bool, now: float) -> bool:
+    def fresh(self, made_of: object, runs: object, live: bool, now: float) -> bool:
         """Whether the view is still the one to give: while the files it
         was made of are as they were, and of a running run's (live) no
         longer than LIVE_TRACE_SECONDS, its network grows without its
         transcript, nor than LIVE_TRACE_CHANGED_SECONDS once they
-        changed. None is made again sooner than its making took: a trace
-        that takes long would be in the making for good, and never
-        given."""
+        changed. Of one made while a session of its time ran (see
+        TraceView.settled), while the records of the runs are as they
+        were too: once that session is over, what the launcher copied out
+        of it is in the next, and its health no longer runs to the time
+        it was made. Not for each look until then, a session whose
+        launcher was killed is never noted over. None is made again
+        sooner than its making took: a trace that takes long would be in
+        the making for good, and never given."""
         age = now - self.at
         if age < self.took:
             return True
         same = self.made_of == made_of
         if not live:
-            return same
+            return same and (self.view.settled or self.runs == runs)
         return age < LIVE_TRACE_CHANGED_SECONDS or (same and age < LIVE_TRACE_SECONDS)
 
 
@@ -476,19 +494,19 @@ class TraceMaker:
         launcher's, else its making, asked for unless it is already: of a
         running run's, with the view kept, given while it is made."""
         key = str(path)
-        made_of = all_stamps(host, path)
+        made_of, runs = all_stamps(host, path), run_stamps(host)
         with self._lock:
             kept = self._kept.get(key)
             if kept is not None:
                 self._kept.move_to_end(key)
-                if kept.fresh(made_of, live, time.monotonic()):
+                if kept.fresh(made_of, runs, live, time.monotonic()):
                     return kept.view
         # Read with no lock held: a file to open, which a disk can be slow
         # to give
         stored = None if live else stored_view(host, path)
         with self._lock:
             if stored is not None:
-                found = _KeptTrace(stored, 0, time.monotonic(), 0.0, made_of)
+                found = _KeptTrace(stored, 0, time.monotonic(), 0.0, made_of, runs)
                 self._keep(key, found)
                 return stored
             asked = self._asked.get(key)
@@ -528,6 +546,7 @@ class TraceMaker:
             with self._reading:
                 began = time.monotonic()
                 made_of = all_stamps(asked.host, asked.path)
+                runs = run_stamps(asked.host)
                 view = made_trace(asked.host, asked.path, remade=remade)
                 now = time.monotonic()
         except Exception as problem:  # noqa: BLE001, said to who waits, the next is made
@@ -535,7 +554,7 @@ class TraceMaker:
                 del self._asked[key]
             asked.making.set_exception(problem)
             return
-        kept = _KeptTrace(view, view.bytes, now, now - began, made_of)
+        kept = _KeptTrace(view, view.bytes, now, now - began, made_of, runs)
         if remade is not None:
             self._remembering.kept(key, remade)
         with self._lock:

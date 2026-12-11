@@ -29,7 +29,7 @@ from dashboard_harness import (
     recorded_session,
     wait_until,
 )
-from harness import LauncherTest
+from harness import LauncherTest, prompts_at
 from packets import answer, dns_response, pcap_file, tcp
 
 from claude_airlock.dashboard import (
@@ -956,20 +956,51 @@ class TraceMakerTest(LauncherTest):
         quick = conversations._KeptTrace(view, 0, 100.0, 0.5, "as it was")
         slow = conversations._KeptTrace(view, 0, 100.0, 40.0, "as it was")
         # Of a session that is over: as long as its files are as they were
-        assert quick.fresh("as it was", False, 9000.0)
-        assert not quick.fresh("changed", False, 101.0)
+        assert quick.fresh("as it was", None, False, 9000.0)
+        assert not quick.fresh("changed", None, False, 101.0)
         # Of a running one: its network grows without its transcript
         changed = 100.0 + conversations.LIVE_TRACE_CHANGED_SECONDS
         kept = 100.0 + conversations.LIVE_TRACE_SECONDS
-        assert quick.fresh("changed", True, changed - 1)
-        assert not quick.fresh("changed", True, changed + 1)
-        assert quick.fresh("as it was", True, kept - 1)
-        assert not quick.fresh("as it was", True, kept + 1)
+        assert quick.fresh("changed", None, True, changed - 1)
+        assert not quick.fresh("changed", None, True, changed + 1)
+        assert quick.fresh("as it was", None, True, kept - 1)
+        assert not quick.fresh("as it was", None, True, kept + 1)
         # One that took long to make is given for as long, whatever
         # changed: it would be in the making for good, and never given
         for running in (False, True):
-            assert slow.fresh("changed", running, 139.0)
-            assert not slow.fresh("changed", running, 141.0)
+            assert slow.fresh("changed", "other runs", running, 139.0)
+            assert not slow.fresh("changed", None, running, 141.0)
+
+    def test_a_view_made_while_its_session_ran_is_made_again_once_it_is_over(
+        self, sandbox: None
+    ):
+        # The session that writes the conversation runs, its start noted
+        noted_start(self, "claude-proj")
+        now = time.time()
+        path = self.write_transcript(
+            str(uuid.UUID(int=1)), prompts_at(now + 1, now + 2)
+        )
+        made = Conversations(self.host)
+        first = made.trace(self.host, path, True, wait=30)
+        assert not first.settled
+        # Past the time its making took, which it is given for whatever
+        # changed
+        time.sleep(made.trace_maker._kept[str(path)].took)
+        # Given as it is once no run is said to run, while the records of
+        # the runs are as they were: a session whose launcher was killed
+        # is never noted over, and would have it made again at each look
+        assert made.trace(self.host, path, False, wait=30) is first
+        # Over, its records copied out: made again with them, then given
+        # as long as its files are as they were
+        started.note_end(self.host, "claude-proj", [], 0)
+        again = made.trace(self.host, path, False, wait=30)
+        assert again is not first
+        assert again.settled
+        assert made.trace(self.host, path, False, wait=30) is again
+        # One made once its session was over is not made again for a run
+        # that starts or ends later
+        noted_start(self, "claude-other")
+        assert made.trace(self.host, path, False, wait=30) is again
 
 
 class ContainersTest:
