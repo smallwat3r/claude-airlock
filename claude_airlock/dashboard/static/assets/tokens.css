@@ -180,8 +180,9 @@
   --color-critical-subtle: rgba(255, 123, 114, 0.13);
   --color-neutral: #8a929d;
   /* What went wrong, under its row as a tint of its gravity: every text
-     at 4.5:1 on it, the pointer over the row too */
-  --color-critical-tint: rgba(255, 123, 114, 0.12);
+     at 4.5:1 on it, the pointer over the row too. Critical of a deeper red
+     than its word, to stand out more than any kind's tint */
+  --color-critical-tint: rgba(255, 0, 77, 0.2);
   --color-serious-tint: rgba(242, 154, 98, 0.1);
   --color-warning-tint: rgba(229, 192, 123, 0.09);
 
@@ -190,22 +191,23 @@
      every surface a row is on, its own tint and a trouble tint under it
      too, and told apart from each other, the status colours and the text
      as the common colour blindnesses see them */
-  --color-kind-chat: #89a2fa;
-  --color-kind-tools: #a786bf;
-  --color-kind-net: #6eaa94;
-  --color-kind-proc: #d7ce4a;
-  --color-kind-health: #e294b8;
-  --color-kind-doors: #fdc0b7;
+  --color-kind-chat: #6c9afc;
+  --color-kind-tools: #c878db;
+  --color-kind-net: #00e8c1;
+  --color-kind-proc: #dcd245;
+  --color-kind-health: #fa87c6;
+  --color-kind-doors: #fea793;
   /* Each kind across the row of its event, faint: every text of the row
      at 4.5:1 on it, the pointer over the row too, and fainter than what
-     went wrong, whose tint takes its place. In light of a brighter colour
-     of the kind than its word, whose dark would grey the row */
-  --color-kind-chat-tint: rgba(137, 162, 250, 0.08);
-  --color-kind-tools-tint: rgba(167, 134, 191, 0.08);
-  --color-kind-net-tint: rgba(110, 170, 148, 0.08);
-  --color-kind-proc-tint: rgba(215, 206, 74, 0.08);
-  --color-kind-health-tint: rgba(226, 148, 184, 0.08);
-  --color-kind-doors-tint: rgba(253, 192, 183, 0.08);
+     went wrong, whose tint takes its place. Of a more vivid shade of the
+     kind than its word, whose own would grey the row, in dark each shade
+     chosen for the rows to stay apart as colour blindnesses see them */
+  --color-kind-chat-tint: rgba(47, 0, 252, 0.13);
+  --color-kind-tools-tint: rgba(220, 38, 255, 0.13);
+  --color-kind-net-tint: rgba(0, 170, 111, 0.13);
+  --color-kind-proc-tint: rgba(138, 149, 0, 0.13);
+  --color-kind-health-tint: rgba(255, 29, 154, 0.13);
+  --color-kind-doors-tint: rgba(255, 87, 49, 0.13);
 
   /* Data: one series per chart, its limit, and the chrome */
   --color-series-1: #5cc8e0;
