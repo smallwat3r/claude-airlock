@@ -413,6 +413,22 @@ class CountedTest:
             "count": 2 * (MOST_LISTED + 3) + 1,
         }
 
+    def test_a_call_named_as_a_kind_is_not_counted_of_it(self):
+        # A session names its tools, one of an MCP server after a kind of
+        # the launcher's records: a page counts the records of each kind
+        tally = Tally()
+        for kind in (Kind.NET, Kind.EXEC, Kind.HEALTH, Kind.DOCKER):
+            for _ in range(3):
+                tally.add(Event(1.0, Who.CLAUDE, kind, ["x"], {}, call=True))
+        tally.add(connection("a.test", 443))
+        tally.add(Event(1.0, Who.SANDBOX, Kind.HEALTH, ["memory"], {}))
+        kinds = tally.said()["kinds"]
+        assert (kinds["net"], kinds["health"]) == (1, 1)
+        assert "exec" not in kinds
+        assert "docker" not in kinds
+        # Each call is an event by its name all the same
+        assert tally.said()["counted"]["kinds"] == {"all": 4, "count": 14}
+
     def test_the_tools_past_the_most_listed(self):
         calls = Counter({f"mcp__s__tool{at}": at + 1 for at in range(MOST_LISTED + 2)})
         figures = dataclasses.replace(session_figures([], "/project"), calls=calls)

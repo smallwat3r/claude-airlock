@@ -203,15 +203,18 @@ def _most(counts: Counter[str], most: int = MOST_LISTED) -> dict[str, int]:
     return dict(counts.most_common(most))
 
 
-def _kinds(counts: Counter[str]) -> dict[str, int]:
-    """How many events there are of each kind, of those there are most of
-    (see _most), a call being of the kind its tool names. With every kind
-    that is no tool's name among them, however few events it has: they
-    are few (see Kind), and a page counts the choices it offers by them."""
-    said = _most(counts)
+def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
+    """How many events there are by what they are, of those there are most
+    of (see _most), a call by the name of its tool. Each kind (see Kind)
+    with the events of that kind alone, however few: a page counts the
+    choices it offers by them, and a session names its tools, one of an
+    MCP server as a kind, which is not of that kind (see Event.kind)."""
+    said = _most(whats)
     for kind in Kind:
-        if counts[kind]:
-            said[kind.value] = counts[kind]
+        if kinds[kind]:
+            said[kind.value] = kinds[kind]
+        else:
+            said.pop(kind.value, None)
     return said
 
 
@@ -230,7 +233,10 @@ class Tally:
     connections to it are counted by what they asked it for."""
 
     proxied: AbstractSet[object] = frozenset()
-    kinds: Counter[str] = field(default_factory=Counter)
+    # The events by what they are, a call by the name of its tool, and by
+    # their kind, never a call
+    whats: Counter[str] = field(default_factory=Counter)
+    kinds: Counter[Kind] = field(default_factory=Counter)
     who: Counter[str] = field(default_factory=Counter)
     wrong: int = 0
     destinations: dict[Place, Destination] = field(default_factory=dict)
@@ -248,7 +254,10 @@ class Tally:
     last: float | None = None
 
     def add(self, event: Event) -> None:
-        self.kinds[event.what] += 1
+        self.whats[event.what] += 1
+        kind = event.kind
+        if kind is not None:
+            self.kinds[kind] += 1
         self.who[event.who.value] += 1
         self.wrong += event.wrong > Wrong.NO
         self.first = min(self.first or event.when, event.when)
@@ -306,7 +315,7 @@ class Tally:
             self.destinations.values(), key=Destination.rank, reverse=True
         )
         return {
-            "kinds": _kinds(self.kinds),
+            "kinds": _kinds(self.whats, self.kinds),
             "who": dict(self.who),
             "wrong": self.wrong,
             "first": self.first,
@@ -331,7 +340,7 @@ class Tally:
             "secrets": _largest(self.secrets),
             "listening": _largest(self.listening),
             "counted": {
-                "kinds": _counted(self.kinds),
+                "kinds": _counted(self.whats),
                 "programs": _counted(self.programs),
                 "secrets": _counted(self.secrets),
                 "listening": _counted(self.listening),
