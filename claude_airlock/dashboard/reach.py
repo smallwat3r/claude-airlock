@@ -10,7 +10,9 @@ records.py): its capture as the run ends, so a run that runs is not read
 yet. Reading a capture takes a while, so each run's is read on a thread
 of its own, one at a time (see Maker), and kept while the lines that
 name it are as they were. A page is given what was read, with how many
-runs are not yet, and asks again.
+runs are not yet, and asks again. A capture is read within REACH_BYTES,
+as a trace reads one within its budget: one past it is not read, and
+the run says so.
 
 The places a run reached are the session's doing, any number of them:
 no more than MOST_PLACES of a run's are kept, those the network tab lists
@@ -29,6 +31,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
+from ..budget import Budget
 from ..errors import Fatal
 from ..recording.net.egress_log import ProxyLog, proxy_log
 from ..recording.records import (
@@ -51,6 +54,19 @@ MOST_PLACES = MOST_LISTED
 # The most runs whose places are kept, those last asked for: the page of
 # the network sums up no more than as many
 MOST_RUNS_READ = 2000
+# What reading the captures of one run may take, CAPTURE_HELD of
+# recorded.py for each packet, as the captures of a trace take from its
+# budget (see Recorded.traced): a capture of more than some 196,000
+# packets is not read. Runs are read on a thread of their own, next to a
+# conversation's making, which leaves some 450 MB of the dashboard's 2048
+# (see TRACE_BYTES of views.py). Measured, as the process grew, a
+# capture of 300,000 packets, its connections, lookups and flows full,
+# took 525 MB to rank its places, and one with every part full 919 MB.
+# Within this, each is let go of as soon as it is read, at 189 MB and 399
+# MB, and one of 190,000 packets read whole takes 371 MB. No deadline:
+# what is read is kept while its lines are as they were, and a run cut
+# short by a slow reading would stay so
+REACH_BYTES = 384 << 20
 
 
 def listed_as(place: Destination) -> Place:
@@ -67,12 +83,14 @@ class Reach:
     """The places a run reached, by what the launcher kept of its
     network: each with what was done there, the first MOST_PLACES as the
     network tab lists them, how many more there were, whether its network
-    was recorded, and whether what was recorded is still kept."""
+    was recorded, whether what was recorded is still kept, and whether a
+    capture of it was not read, past REACH_BYTES."""
 
     places: tuple[Destination, ...] = ()
     left_out: int = 0
     recorded: bool = False
     kept: bool = False
+    unread: bool = False
 
 
 # What is said of a run whose network nothing kept tells of: it was not
@@ -131,8 +149,10 @@ def read_reach(
     end, see Reach: its events of the network as a trace makes them, so
     the requests of a filtered run through the egress proxy by where each
     asked to go, with those the proxy denied, and not its connections to
-    the proxy, which they went over."""
-    recorded = RunRecorded(host, list(lines), start, end, logged)
+    the proxy, which they went over. Its captures are read within
+    REACH_BYTES."""
+    budget = Budget(math.inf, most_bytes=REACH_BYTES)
+    recorded = RunRecorded(host, list(lines), start, end, logged, budget=budget)
     try:
         events = network_events(recorded)
     except Fatal:
@@ -151,14 +171,16 @@ def read_reach(
         places.setdefault(key, Destination(*key)).merge(one)
     ranked = sorted(places.values(), key=Destination.rank, reverse=True)
     left_out = max(0, len(ranked) - MOST_PLACES)
-    return Reach(tuple(ranked[:MOST_PLACES]), left_out, bool(lines), _kept(recorded))
+    unread = any(found.unread for found in recorded.traced)
+    kept = _kept(recorded)
+    return Reach(tuple(ranked[:MOST_PLACES]), left_out, bool(lines), kept, unread)
 
 
 def _kept(recorded: Recorded) -> bool:
     """Whether something of what was recorded of some sessions' network
-    is still kept: a capture, or the egress proxy's log for a filtered
-    one."""
-    if any(found.capture is not None for found in recorded.traced):
+    is still kept: a capture, read or not, or the egress proxy's log for
+    a filtered one."""
+    if any(found.capture is not None or found.unread for found in recorded.traced):
         return True
     return bool(recorded.filtered) and recorded.requests is not None
 

@@ -609,7 +609,7 @@ class Dashboard:
         looked = runs[:MOST_RUNS_READ]
         captures = self.reaches.captures()
         read: list[tuple[Run, Reach]] = []
-        pending = running = not_recorded = not_kept = 0
+        pending = running = not_recorded = not_kept = not_read = 0
         for run in looked:
             reach = self.reaches.of(run, captures)
             if reach is None:
@@ -618,6 +618,8 @@ class Dashboard:
             if not reach.recorded:
                 running += run.running
                 not_recorded += not run.running
+            elif reach.unread:
+                not_read += 1
             elif not reach.kept:
                 not_kept += 1
             read.append((run, reach))
@@ -640,11 +642,12 @@ class Dashboard:
             },
             "sessions": {
                 "all": len(runs),
-                "read": len(read) - running - not_recorded - not_kept,
+                "read": len(read) - running - not_recorded - not_kept - not_read,
                 "pending": pending,
                 "running": running,
                 "not_recorded": not_recorded,
                 "not_kept": not_kept,
+                "not_read": not_read,
                 "left_out": len(runs) - len(looked),
                 "places_left_out": sum(reach.left_out for _, reach in read),
             },

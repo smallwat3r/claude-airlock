@@ -45,6 +45,7 @@ from claude_airlock.dashboard.traces import (
 )
 from claude_airlock.dashboard.views import made_view
 from claude_airlock.events import Event, Kind, Who, Wrong
+from claude_airlock.recording.net.capture import session_capture
 from claude_airlock.recording.net.connection import Went
 from claude_airlock.recording.net.egress_log import (
     ProxyLog,
@@ -60,6 +61,7 @@ from claude_airlock.report.records.net_events import (
     proxy_event,
     stands_out,
 )
+from claude_airlock.report.records.recorded import CAPTURE_HELD
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Network
 from claude_airlock.report.transcripts.summary import (
@@ -742,3 +744,38 @@ class ReachTest(LauncherTest):
         captures = reaches.captures()
         assert captures.of(running)
         assert reaches.of(running, captures) is NOT_RECORDED
+
+    def test_a_capture_past_what_a_run_may_take_is_said_rather_than_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A session can fill its capture, which would take hundreds of
+        # megabytes to read: it is read within REACH_BYTES, as a trace
+        # reads its captures within its budget, CAPTURE_HELD a packet
+        ok = "198.51.100.7"
+        packets = [
+            (1000.1, dns_response("good.test", ok), False),
+            (1000.2, tcp(ok, 443), True),
+            (1000.3, answer(ok, 443), False),
+        ]
+        captures = Path(self.host.state.captures_dir)
+        captures.mkdir(parents=True, exist_ok=True)
+        (captures / "claude-proj.pcap").write_bytes(pcap_file(packets))
+        line = TracedSession(
+            "claude-proj",
+            str(self.project),
+            999.0,
+            capture="claude-proj.pcap",
+            end=1061.0,
+        )
+        self.host.state.traced_sessions.add(line.as_line())
+        capture = session_capture(self.host, line)
+        assert capture is not None
+        held = CAPTURE_HELD * capture.packets
+        run = a_run(str(self.project), "claude-proj", 1000.0, 1060.0)
+        monkeypatch.setattr(reach_module, "REACH_BYTES", held)
+        read = self.read(self.host, run)
+        assert [place.name for place in read.places] == ["good.test"]
+        assert (read.kept, read.unread) == (True, False)
+        # A byte less, and it is not read, but still kept
+        monkeypatch.setattr(reach_module, "REACH_BYTES", held - 1)
+        assert self.read(self.host, run) == Reach(recorded=True, kept=True, unread=True)

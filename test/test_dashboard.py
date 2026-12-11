@@ -40,6 +40,7 @@ from claude_airlock.dashboard import (
     kept,
     live,
     queries,
+    reach,
     traces,
     views,
 )
@@ -1482,6 +1483,35 @@ class ApiTest(LauncherTest):
             self.slug, self.CONVERSATION, everything, 1, 2, latest_first=True
         )
         assert [event["what"] for event in page["events"]] == ["bash", "step"]
+
+    def test_a_run_whose_capture_is_too_large_to_read_is_counted_apart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Its capture is kept, and it reached somewhere: the page says
+        # how many were not read rather than count them as reaching nowhere
+        (run,) = self.dashboard.runs()["runs"]
+        captures = Path(self.host.state.captures_dir)
+        captures.mkdir(parents=True, exist_ok=True)
+        (captures / "claude-proj.pcap").write_bytes(
+            pcap_file([(run["start"] + 0.1, tcp("198.51.100.7", 443), True)])
+        )
+        line = TracedSession(
+            "claude-proj",
+            str(self.project),
+            run["start"] - 1,
+            capture="claude-proj.pcap",
+            end=run["over"] + 1,
+        )
+        self.host.state.traced_sessions.add(line.as_line())
+        monkeypatch.setattr(reach, "REACH_BYTES", 0)
+        made = threading.Event()
+        self.dashboard.reaches.maker.done = made.set
+        self.dashboard.network()
+        assert made.wait(30)
+        said = self.dashboard.network()
+        assert said["places"] == []
+        counted = {"all": 1, "read": 0, "not_read": 1, "not_kept": 0}
+        assert said["sessions"] | counted == said["sessions"]
 
     def test_where_the_runs_reached_once_their_captures_are_read(self):
         (run,) = self.dashboard.runs()["runs"]

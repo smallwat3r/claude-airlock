@@ -819,6 +819,8 @@ export interface PlacesSessions {
   not_recorded: number;
   /** Those whose captures are no longer kept. */
   not_kept: number;
+  /** Those whose captures were too large to read, see REACH_BYTES of reach.py. */
+  not_read: number;
   /** Those past the latest that are looked through. */
   left_out: number;
   /** Places past those kept of each run, summed. */

@@ -256,6 +256,8 @@ function sessionsSaid(sessions) {
   if (sessions.not_recorded) parts.push(`${fmt.count(sessions.not_recorded)} not recorded`);
   if (sessions.not_kept)
     parts.push(`${fmt.count(sessions.not_kept)} whose capture is no longer kept`);
+  if (sessions.not_read)
+    parts.push(`${fmt.count(sessions.not_read)} whose capture was too large to read`);
   if (sessions.left_out) parts.push(`${fmt.count(sessions.left_out)} older left out`);
   if (sessions.places_left_out) {
     parts.push(`${fmt.count(sessions.places_left_out)} places past what is kept of a session`);
