@@ -174,7 +174,12 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 - **net**, where the session connected: each destination with its port,
   protocol, connections and bytes sent and received, in red those the
   egress filter denied and those refused or never answered, hosts not
-  seen in earlier sessions marked new, and its DNS lookups.
+  seen in earlier sessions marked new, and its DNS lookups. Over time
+  is what it carried there across the conversation, from its first
+  event to its last, in 24 buckets of the same length, each a block as
+  high as its bytes, by when each connection began: a bucket where a
+  connection was made is never drawn empty. Its title says how long a
+  bucket is and the most carried in one.
 - **tools**, the tool calls by tool, the programs run, files of secrets
   opened, what listened, and each use of the SSH agent or the Docker
   socket.
@@ -221,11 +226,12 @@ gVisor tells them (see [What ran](trace.md#what-ran)). Its health tab
 draws the sandbox as the dashboard follows it, and the net tab of a
 filtered session its requests through the egress proxy. Its other
 connections show once the session is over, see
-[what it reaches](#the-key-and-what-it-reaches). Reading it again works
-through what the session wrote since alone: the dashboard keeps what it
-made of the rest, of the conversation it read last, for a minute after,
-and a conversation of 72 MB is read again in under a second, where
-reading it whole takes over two.
+[what it reaches](#the-key-and-what-it-reaches). Reading it again, and
+its figures, works through what the session wrote since alone: the
+dashboard keeps what it made of the rest of each conversation it reads,
+within 512 MB in all, for a minute after it last read it, and a
+conversation of 72 MB is read again in under a second, where reading it
+whole takes over two.
 
 A long conversation of a session that is over opens at once: each
 session that starts the dashboard makes the view of every conversation
@@ -234,8 +240,12 @@ the background and at the lowest priority, the latest first, then once
 it is over those it wrote. The dashboard reads a shorter one as it is
 opened, which takes a fraction of a second, as it reads one that no
 session made a view of yet and one a running session writes to. A view
-is made again once its transcript or the launcher's copy of it changes,
-and once the code that makes it does. What went wrong as views were
+is made again once any transcript it was made of changes, its own, its
+subagents' or the launcher's copies of them, and once the code that
+makes it does: the dashboard gives a view only while those transcripts
+hold what they held as it was made. One of a session that still ran as
+it was made is made again once its transcripts change or the session is
+over. What went wrong as views were
 made is in `~/.local/state/claude-airlock/views`, in the log of the
 project.
 
@@ -348,7 +358,8 @@ values:
   write, within bounds of memory and processes, and it leaves no core
   file. It reads a conversation within 768 MB of what it holds and a
   minute, its figures within the same, and the launcher makes the view
-  of one within 768 MB and five minutes: past that the header of its
+  of one within 768 MB and five minutes, within 2 GB of memory on Linux
+  (macOS holds a process to none): past that the header of its
   trace says NOT ALL READ, and its figures say they were cut. It asks Docker
   which sessions run through a proxy of its own, which lets it list the
   containers and nothing else.
