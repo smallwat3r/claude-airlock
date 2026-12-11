@@ -1,19 +1,48 @@
 /* The one token layer of the dashboard. Every colour, size, radius,
    duration and font of app.css comes from here: the themes swap the
    semantic layer alone. A terminal's materials: a monospace family for
-   what is data, the system's own face for the rest, square corners,
+   what is data, DejaVu Sans for the rest, square corners,
    hairlines, no shadow. Dark is the default, as the
    terminal it runs next to; light follows the system or the toggle,
    which wins both ways. Every text pair is measured against each surface
    it sits on to WCAG AA or better, the dim text against a selected row. */
 
+/* The page's face, DejaVu Sans 2.37, the same on every system, its
+   LICENSE next to it. Of the release dejavu-fonts-ttf-2.37.tar.bz2 of
+   github.com/dejavu-fonts/dejavu-fonts, sha256
+   fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7,
+   cut down to Latin, Greek,
+   Cyrillic, punctuation, currency, arrows and geometric shapes
+   (pyftsubset --unicodes=U+0000-024F,U+0370-03FF,U+0400-04FF,
+   U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2100-2122,U+2190-21FF,U+2212,
+   U+2264-2265,U+25A0-25FF,U+2713,U+2717 --layout-features='*', then
+   woff2_compress): a character past those is drawn in the system's
+   face, see --font-sans. Held back until loaded, which on the loopback
+   is at once: a page drawn in another face first would move under the
+   reader. */
+@font-face {
+  font-family: "DejaVu Sans";
+  src: url("fonts/dejavu-sans/DejaVuSans.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "DejaVu Sans";
+  src: url("fonts/dejavu-sans/DejaVuSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
 :root {
   color-scheme: dark;
 
-  /* The system's own faces, nothing is loaded: the proportional one of
-     the page, its titles, names, labels and what it says, and the
-     monospace one of what is data (see app.css) */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  /* The page's face, its titles, names, labels and what it says, the
+     one it is given (see above), the system's own for what that has
+     not: and the system's monospace one of what is data (see app.css) */
+  --font-sans: "DejaVu Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
   --font-mono: Monaco, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
 
   /* Type: a dense body, the title one step above it */

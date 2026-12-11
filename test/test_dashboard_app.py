@@ -7,6 +7,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import select
 import socket
 import threading
@@ -195,6 +196,23 @@ class PageTest(AppTest):
             answer = self.ask(path)
             assert answer.status == 200, path
             assert answer.headers["Content-Type"].startswith("text/javascript"), path
+
+    def test_the_faces_it_preloads_are_those_its_styles_name(self):
+        # Fonts, as WOFF2, each with the licence it is given under
+        page = self.ask("/").body.decode()
+        preloaded = re.findall(r'<link rel="preload" href="([^"]+)" as="font"', page)
+        tokens = self.ask("/assets/tokens.css").body.decode()
+        named = ["/assets/" + url for url in re.findall(r'url\("([^"]+)"\)', tokens)]
+        assert preloaded == named
+        assert len(named) == 2
+        for path in named:
+            answer = self.ask(path)
+            assert answer.status == 200, path
+            assert answer.headers["Content-Type"] == "font/woff2", path
+            assert answer.body[:4] == b"wOF2", path
+            licence = self.ask(path.rsplit("/", 1)[0] + "/LICENSE")
+            assert licence.status == 200
+            assert b"Bitstream Vera Fonts Copyright" in licence.body
 
     @pytest.mark.parametrize(
         "path",
