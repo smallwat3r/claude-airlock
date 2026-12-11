@@ -67,6 +67,28 @@ CONVERSATION = str(uuid.UUID(int=7))
 PADDING = {"type": "padding", "text": "x" * stored.KEPT_FROM_BYTES}
 
 
+# The maker, held to so much address space past what it takes as it is
+# held to it (see _bounded of maker.py): where that starts is the machine's
+BOUNDED = """
+import sys
+sys.path.append(sys.argv[1])
+from claude_airlock.dashboard import maker
+
+bounded = maker._bounded
+
+
+def _bounded(most):
+    with open("/proc/self/status") as status:
+        size = next(int(line.split()[1]) for line in status if line.startswith("VmSize:"))
+    bounded((size << 10) + most)
+
+
+maker._bounded = _bounded
+maker.MOST_MEMORY = int(sys.argv[2])
+sys.exit(maker.main())
+"""
+
+
 def long_session(case: LauncherTest, container: str) -> Path:
     """A session as a launcher leaves it, see recorded_session, whose
     conversation is long enough for its view to be kept."""
@@ -928,6 +950,70 @@ class MakerTest(LauncherTest):
         said = capsys.readouterr().err
         assert f"the view of {path} was not made" in said
         assert "RuntimeError: no view of this one" in said
+
+    def test_one_that_takes_more_memory_than_it_may_is_passed_over(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # The next made all the same, and nothing kept of the one
+        path = long_session(self, "claude-proj")
+        other = recorded_session(
+            self, "claude-other", str(uuid.UUID(int=9)), (*SESSION, PADDING)
+        )
+        store_view = maker.store_view
+
+        def short(host: Host, transcript: Path, seconds: float) -> bool:
+            if transcript == other:
+                raise MemoryError
+            return store_view(host, transcript, seconds)
+
+        monkeypatch.setattr(maker, "store_view", short)
+        assert maker.make_views(self.host) == 1
+        assert stored.stored_view(self.host, path) is not None
+        said = capsys.readouterr().err
+        assert f"the view of {other} was not made, it takes more memory" in said
+        # As one whose failure cannot be said for want of it
+        monkeypatch.setattr(maker, "store_view", lambda *_: 1 / 0)
+        monkeypatch.setattr(maker, "_said_not_made", lambda _: None)
+        assert maker.make_views(self.host) == 0
+        said = capsys.readouterr().err
+        assert f"the view of {other} was not made, it takes more memory" in said
+
+    @pytest.mark.skipif(
+        sys.platform == "darwin", reason="macOS holds no process to RLIMIT_AS"
+    )
+    def test_it_is_held_to_its_bound_the_making_of_one_view_failing_alone(
+        self, sandbox: None
+    ):
+        # A session writes as many tiny lines as it likes, which take far
+        # more once read than written: made first, as the latest
+        path = long_session(self, "claude-proj")
+        tiny = (given_back(number, "x") for number in range(60_000))
+        hostile = recorded_session(
+            self, "claude-other", str(uuid.UUID(int=9)), (*SESSION, *tiny)
+        )
+        told = json.dumps(
+            {name: getattr(self.host, name) for name in maker_start.HOST_FIELDS}
+        )
+        Path(self.host.state.views_dir).mkdir(mode=0o700, parents=True)
+        # With 32 MB more than it takes as it is held to it, where those
+        # lines take about 100 MB to make. Told the session is over as it
+        # starts: the last of its passes makes them
+        ran = subprocess.run(
+            [sys.executable, "-c", BOUNDED, maker_start.CHECKOUT_DIR, str(32 << 20)],
+            input=f"{told}\n".encode(),
+            capture_output=True,
+            check=False,
+            timeout=600,
+        )
+        assert ran.returncode == 0, ran.stderr
+        said = ran.stderr.decode()
+        assert f"the view of {hostile} was not made, it takes more memory" in said
+        assert stored.stored_view(self.host, path) is not None
+        kept = stored.view_file(self.host, path)
+        assert [one.name for one in kept.parent.iterdir()] == [kept.name]
 
     def test_it_ends_once_told_the_session_is_over_with_the_views_made(
         self, sandbox: None

@@ -21,12 +21,18 @@ over by the end of what it reads: the launcher closes what it writes to
 it as the session is over, and whatever ends the launcher closes it too.
 Makers of one project make views one at a time, under a lock of the
 project's, and what went wrong goes to a log of the project's, both
-next to the views."""
+next to the views.
+
+It holds itself to MOST_MEMORY as it starts making them: a session
+writes what it reads, and one making that would take more than that
+fails that view alone.
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import resource
 import sys
 import threading
 import time
@@ -63,6 +69,21 @@ NICENESS = 19
 MAKING_SECONDS = TRACE_SECONDS
 # Where the maker says it is ready, see _said_ready
 STDOUT = 1
+# The most address space the maker may take, set on itself before it
+# makes any view (see _bounded): past it, what it asks for more fails, a
+# MemoryError that fails the view being made alone (see make_views). As
+# much as the dashboard may take in its container (DASHBOARD_MEMORY of
+# sidecar.py), above the 1.6 GB measured of a making within the trace
+# budget, of a transcript of nothing but lines of a few bytes that the
+# budget cut short, where the largest conversation here takes 320 MB.
+# Near it a making goes on slower before it fails, three to four times
+# as slow here, as Python takes from malloc what its arenas cannot have.
+# RLIMIT_AS, which Linux holds every mapping to, and gVisor too, which
+# holds none to RLIMIT_DATA. macOS takes it and holds nothing to it (it
+# names there the most kept resident, which is not enforced), nor to
+# RLIMIT_DATA past what brk gives, which its allocator does not use:
+# there the trace budget alone bounds a making.
+MOST_MEMORY = 2 << 30
 
 
 def _passed_over(host: Host, path: Path) -> bool:
@@ -91,12 +112,53 @@ def make_views(host: Host, stop: threading.Event | None = None) -> int:
             break
         if _passed_over(host, path):
             continue
-        try:
-            kept += store_view(host, path, MAKING_SECONDS)
-        except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
-            print(f"{time.ctime()}: the view of {path} was not made", file=sys.stderr)
-            traceback.print_exc()
+        made = _made(host, path)
+        if made is None:
+            print(
+                f"{time.ctime()}: the view of {path} was not made,"
+                " it takes more memory than the maker may",
+                file=sys.stderr,
+            )
+        kept += bool(made)
     return kept
+
+
+def _made(host: Host, path: Path) -> bool | None:
+    """Whether the view of a conversation was kept, see store_view. None
+    for one whose making took more memory than the maker may, which is
+    said once what the making held is let go of: what saying it takes
+    could fail too until then. One that cannot be made otherwise is said
+    to the log with why, and passed over."""
+    try:
+        return store_view(host, path, MAKING_SECONDS)
+    except MemoryError:
+        return None
+    except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
+        return _said_not_made(path)
+
+
+def _said_not_made(path: Path) -> bool | None:
+    """Say to the log that the view of a conversation was not made, and
+    why: False, or None where saying it takes more memory than the maker
+    may, see _made."""
+    try:
+        print(f"{time.ctime()}: the view of {path} was not made", file=sys.stderr)
+        traceback.print_exc()
+    except MemoryError:
+        return None
+    return False
+
+
+def _bounded(most: int) -> None:
+    """Hold the maker to so much address space, see MOST_MEMORY, unless it
+    is held to less already."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if soft != resource.RLIM_INFINITY and soft <= most:
+        return
+    if hard != resource.RLIM_INFINITY:
+        most = min(most, hard)
+    with suppress(ValueError, OSError):
+        resource.setrlimit(resource.RLIMIT_AS, (most, hard))
 
 
 def _host_told(line: bytes) -> Host | None:
@@ -161,6 +223,7 @@ def main() -> int:
         target=_read_to_end, args=(sys.stdin.buffer, over), daemon=True
     )
     reader.start()
+    _bounded(MOST_MEMORY)
     _passed(host, over, STARTED)
     over.wait()
     _passed(host, None, OVER)
