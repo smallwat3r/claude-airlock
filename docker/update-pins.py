@@ -95,6 +95,17 @@ NO_CONFIG = "--no-config"
 # ships the tsserver typescript-language-server drives, see
 # features/typescript.Dockerfile.
 NPM_HELD = frozenset(("react", "react-dom", "typescript"))
+# Where a package.json names the packages it pins
+MANIFEST_KINDS = ("dependencies", "devDependencies")
+# The package.json of the dashboard's scripts, at the top of the
+# checkout: Preact and its signals, which run in the browser with every
+# value a session wrote, and the tools the scripts are checked with. What
+# the dashboard serves of Preact is a copy, see VENDORED_SAID
+SCRIPTS_MANIFEST = HERE.parent / "package.json"
+VENDORED_SAID = (
+    "The dashboard serves a copy of Preact: make vendor copies the one of"
+    " package.json there, and make js holds the two to each other."
+)
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -431,12 +442,14 @@ def npm_latest(package: str) -> str:
 
 def refreshed_manifest(text: str) -> str:
     """A package.json with each package it depends on at its latest
-    version, but those held (see NPM_HELD)."""
+    version, and each it is developed with (the tools the dashboard's
+    scripts are checked with), but those held (see NPM_HELD)."""
     manifest = json.loads(text)
-    dependencies = manifest.get("dependencies", {})
-    for package in sorted(set(dependencies) - NPM_HELD):
-        dependencies[package] = plain(npm_latest(package), package)
-        print(package, dependencies[package])
+    for kind in MANIFEST_KINDS:
+        packages = manifest.get(kind, {})
+        for package in sorted(set(packages) - NPM_HELD):
+            packages[package] = plain(npm_latest(package), package)
+            print(package, packages[package])
     return json.dumps(manifest, indent=2) + "\n"
 
 
@@ -988,8 +1001,10 @@ def default_paths() -> list[Path]:
             for lock in LOCKS
             for path in sorted(place.glob(f"*/{lock.source}"))
         ),
-        # The dashboard's image, its packages among the locks above
+        # The dashboard's image, its packages among the locks above, and
+        # the packages of its scripts, locked as those of a feature
         HERE / "dashboard" / "Dockerfile",
+        SCRIPTS_MANIFEST,
         HERE.parent / "claude_airlock" / "sandbox" / "net" / "egress_proxy.py",
         HERE.parent / "claude_airlock" / "sandbox" / "net" / "socket_proxy.py",
         HERE.parent / ".github" / "workflows" / "ci.yml",
@@ -1014,6 +1029,8 @@ def main(argv: list[str] | None = None) -> None:
     changed = pins.write()
     print(f"\nDone, {len(changed)} file(s) changed. Review with git diff, then")
     print("start claude-airlock, the image rebuilds itself when its parts change.")
+    if SCRIPTS_MANIFEST in changed:
+        print(VENDORED_SAID)
 
 
 if __name__ == "__main__":

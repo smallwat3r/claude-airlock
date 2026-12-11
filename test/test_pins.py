@@ -348,6 +348,61 @@ def test_the_packages_of_a_manifest_are_refreshed_but_those_held(
         pins.refreshed_manifest(json.dumps(said))
 
 
+def test_the_scripts_of_the_dashboard_are_refreshed_with_what_checks_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    # Preact, and the tools of make js, which pinned nothing moved
+    manifest = tmp_path / "package.json"
+    said = {
+        "name": "claude-airlock-dashboard",
+        "dependencies": {"preact": "11.3.0"},
+        "devDependencies": {"prettier": "3.10.2", "typescript": "6.0.3"},
+    }
+    manifest.write_text(json.dumps(said, indent=2) + "\n")
+    latest = {"preact": "11.4.0", "prettier": "3.11.0"}
+    # TypeScript is held, and never asked about
+    monkeypatch.setattr(pins, "npm_latest", latest.__getitem__)
+
+    def npm(command: list[str], cwd: str) -> None:
+        asked = json.loads(Path(cwd, "package.json").read_text())
+        locked = {
+            f"node_modules/{name}": {"version": version, "integrity": "sha512-x"}
+            for kind in ("dependencies", "devDependencies")
+            for name, version in asked[kind].items()
+        }
+        Path(cwd, "package-lock.json").write_text(json.dumps({"packages": locked}))
+
+    monkeypatch.setattr(pins, "run_tool", npm)
+    monkeypatch.setattr(pins, "SCRIPTS_MANIFEST", manifest)
+    pins.main([str(manifest)])
+    assert json.loads(manifest.read_text()) == {
+        "name": "claude-airlock-dashboard",
+        "dependencies": {"preact": "11.4.0"},
+        "devDependencies": {"prettier": "3.11.0", "typescript": "6.0.3"},
+    }
+    # Written as prettier holds it to, see make js
+    assert (
+        manifest.read_text()
+        == json.dumps(json.loads(manifest.read_text()), indent=2) + "\n"
+    )
+    lock = json.loads((tmp_path / "package-lock.json").read_text())
+    assert lock["packages"]["node_modules/prettier"]["version"] == "3.11.0"
+    out = capsys.readouterr().out
+    # What the dashboard serves of Preact is a copy, to be made anew
+    assert "make vendor copies the one of package.json" in out
+
+
+def test_no_word_of_the_copy_of_preact_when_the_scripts_did_not_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    file = tmp_path / "x.Dockerfile"
+    file.write_text("RUN true\n")
+    pins.main([str(file)])
+    out = capsys.readouterr().out
+    assert "Done, 0 file(s) changed." in out
+    assert "make vendor" not in out
+
+
 def test_a_lock_is_made_of_its_source_refreshed_and_written_with_the_pins(
     tmp_path: Path,
 ):
@@ -411,6 +466,11 @@ def test_what_the_locks_are_made_from_is_among_the_files_of_a_run(
     assert FEATURES / "excalidraw" / "package.json" in paths
     # Claude Code's own, refreshed and locked as those of a feature
     assert ROOT / "docker" / "claude-code" / "package.json" in paths
+    # And the dashboard's: its image, and the scripts of its page, which
+    # run in the browser with every value a session wrote
+    assert ROOT / "docker" / "dashboard" / "Dockerfile" in paths
+    assert ROOT / "docker" / "dashboard" / "requirements.in" in paths
+    assert ROOT / "package.json" in paths
     assert not [path for path in paths if path.name.endswith((".txt", "lock.json"))]
 
 
