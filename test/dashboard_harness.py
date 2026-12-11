@@ -1,27 +1,18 @@
 """What the checks of the dashboard share: a session as a launcher leaves
 it (see recorded_session), one that runs, as docker lists it and as its
 follower tells of it (see docker_listing and Followed), and the dashboard
-served on the loopback as its container serves it, for a check to ask
-over HTTP (see ServedTest)."""
+served on the loopback for a check to ask its API over HTTP (see
+ServedTest)."""
 
 from __future__ import annotations
 
-import http.client
-import json
-import socket
-import threading
 import time
-from collections.abc import Callable, Iterator
-from email.message import Message
+from collections.abc import Callable
 from pathlib import Path
 
-import pytest
-import uvicorn
 from harness import LauncherTest
+from test_dashboard_app import AppTest
 
-from claude_airlock.dashboard import web
-from claude_airlock.dashboard.access import Access
-from claude_airlock.dashboard.api import Wired, wired
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
@@ -30,9 +21,6 @@ from claude_airlock.report.follow import Round
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Settings
-
-# The token of the dashboard a check serves
-GIVEN = "B" * 43
 
 
 def wait_until(holds: Callable[[], bool], seconds: float = 30.0) -> None:
@@ -171,77 +159,13 @@ def recorded_session(
     return path
 
 
-class Answer:
-    """What the dashboard answered: its status, headers and body."""
-
-    def __init__(self, status: int, headers: Message, body: bytes) -> None:
-        self.status = status
-        self.headers = headers
-        self.body = body
-
-    def json(self) -> dict:
-        assert self.headers["Content-Type"] == "application/json"
-        return json.loads(self.body)
-
-
-class ServedTest(LauncherTest):
+class ServedTest(AppTest):
     """A check of the dashboard served for the state directory of the
-    check's home, asked with its token: what wired gives is served, a
-    check that wants another catalogue or feed gives its own."""
-
-    def wired(self) -> Wired:
-        return wired(self.host)
-
-    @pytest.fixture(autouse=True)
-    def served(self, sandbox: None) -> Iterator[None]:
-        listening = socket.socket()
-        listening.bind(("127.0.0.1", 0))
-        self.port = listening.getsockname()[1]
-        self.served_wired = self.wired()
-        self.dashboard = self.served_wired.dashboard
-        made = web.create_app(self.served_wired, Access(GIVEN, self.port))
-        config = uvicorn.Config(
-            made,
-            http="h11",
-            loop="asyncio",
-            ws="none",
-            lifespan="on",
-            proxy_headers=False,
-            server_header=False,
-            access_log=False,
-            log_level="critical",
-            limit_concurrency=web.MOST_CONNECTIONS,
-            timeout_graceful_shutdown=1,
-        )
-        server = uvicorn.Server(config)
-        thread = threading.Thread(
-            target=server.run, kwargs={"sockets": [listening]}, daemon=True
-        )
-        thread.start()
-        wait_until(lambda: server.started or not thread.is_alive())
-        assert thread.is_alive()
-        try:
-            yield
-        finally:
-            server.should_exit = True
-            thread.join(10)
-            listening.close()
-
-    def ask(self, path: str) -> Answer:
-        """What a request with the token is answered."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        try:
-            connection.putrequest("GET", path, skip_host=True)
-            connection.putheader("Host", f"127.0.0.1:{self.port}")
-            connection.putheader("Authorization", f"Bearer {GIVEN}")
-            connection.endheaders()
-            response = connection.getresponse()
-            return Answer(response.status, response.headers, response.read())
-        finally:
-            connection.close()
+    check's home, as test_dashboard_app.py serves it, and asked with its
+    token."""
 
     def said(self, path: str) -> dict:
         """What a request of the API is answered, which it is."""
-        answer = self.ask(f"/api/v1{path}")
+        answer = self.with_token(f"/api/v1{path}")
         assert answer.status == 200, answer.body
         return answer.json()

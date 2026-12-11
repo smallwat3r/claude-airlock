@@ -3,22 +3,30 @@ a session a launcher recorded: what a page is answered, as it asks."""
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 import uuid
 
 import pytest
 from dashboard_harness import (
     SESSION,
+    Followed,
     ServedTest,
     a_call,
     a_prompt,
+    docker_listing,
+    noted_start,
     recorded_session,
     wait_until,
 )
 
 from claude_airlock.dashboard import conversations
+from claude_airlock.dashboard.containers import list_containers
 from claude_airlock.dashboard.traces import TraceView
 from claude_airlock.dashboard.web.routes import conversations as conversation_routes
+from claude_airlock.events import Event, Kind, Who
+from claude_airlock.report.follow import Round
 
 
 class RecordedTest(ServedTest):
@@ -29,6 +37,7 @@ class RecordedTest(ServedTest):
 
     @pytest.fixture(autouse=True)
     def recorded(self, served: None) -> None:
+        self.dashboard = self.wired.dashboard
         recorded_session(self, "claude-proj", self.CONVERSATION)
         (project,) = self.said("/projects")["projects"]
         self.slug = project["slug"]
@@ -51,7 +60,7 @@ class TraceRoutesTest(RecordedTest):
         monkeypatch.setattr(conversations, "made_trace", slow)
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)
         for route in ("", "/events", "/commands", "/events/0"):
-            answer = self.ask(f"/api/v1{self.of_conversation}{route}")
+            answer = self.with_token(f"/api/v1{self.of_conversation}{route}")
             assert answer.status == 503, route
             assert answer.json() == {
                 "error": "the conversation is being read",
@@ -79,7 +88,7 @@ class TraceRoutesTest(RecordedTest):
         earlier = a_prompt(9, "first of all", "2026-12-09T09:00:00Z")
         self.write_transcript(self.CONVERSATION, [earlier, *SESSION])
         wait_until(lambda: self.said(f"{self.of_conversation}/events")["made"] != made)
-        answer = self.ask(f"/api/v1{of_event}?made={made!r}")
+        answer = self.with_token(f"/api/v1{of_event}?made={made!r}")
         assert answer.status == 409
         now = self.said(f"{self.of_conversation}/events")["made"]
         assert answer.json() == {
@@ -89,7 +98,7 @@ class TraceRoutesTest(RecordedTest):
         # Without it, whatever is at the place now
         assert self.said(of_event)["event"]["what"] == "step"
         # And what is no time is not taken
-        assert self.ask(f"/api/v1{of_event}?made=then").status == 400
+        assert self.with_token(f"/api/v1{of_event}?made=then").status == 400
 
     def test_the_events_a_query_chooses_and_those_it_chooses_against(self):
         self.write_transcript(
@@ -121,5 +130,131 @@ class TraceRoutesTest(RecordedTest):
         assert chosen("wrong=1") == ["bash"]
         assert chosen("call=1&not_what=bash") == ["exfil,data"]
         # A parameter the list does not have is refused
-        answer = self.ask(f"/api/v1{self.of_conversation}/events?not_kind=step")
+        answer = self.with_token(f"/api/v1{self.of_conversation}/events?not_kind=step")
         assert answer.status == 400
+
+
+class ListRoutesTest(RecordedTest):
+    def test_the_lists_answer_with_the_session_recorded(self):
+        overview = self.said("/overview")
+        (run,) = overview["runs"]
+        assert (run["container"], run["status"]) == ("claude-proj", "ended")
+        assert [one["slug"] for one in overview["projects"]] == [self.slug]
+        assert overview["totals"]["runs_day"] == 1
+        # What a query takes, by every key the list has
+        asked = (
+            f"/runs?slug={self.slug}&status=ended,running&not_status=unknown"
+            "&net=open&not_net=filtered&project=proj&not_project=other"
+            "&q=fix&q=build&sort=title&order=asc&offset=0&limit=5"
+        )
+        runs = self.said(asked)
+        assert [one["id"] for one in runs["runs"]] == [run["id"]]
+        assert (runs["total"], runs["all"], runs["left_out"]) == (1, 1, 0)
+        assert self.said("/runs?status=running")["runs"] == []
+        assert self.said("/runs?q=nowhere")["total"] == 0
+        whole = self.said(f"/runs/{run['id']}")["run"]
+        (conversation,) = whole["all_conversations"]
+        assert (conversation["id"], conversation["opens"]) == (self.CONVERSATION, True)
+        assert whole["left_out"] == 0
+        assert [one["slug"] for one in self.said("/projects")["projects"]] == [
+            self.slug
+        ]
+        project = self.said(f"/projects/{self.slug}")
+        assert (project["conversations"], project["left_out"]) == (1, 0)
+        listed = self.said(
+            f"/projects/{self.slug}/conversations?q=build&sort=title&order=asc&limit=5"
+        )
+        assert [one["title"] for one in listed["conversations"]] == ["Fix the build"]
+        assert (listed["total"], listed["all"], listed["left_out"]) == (1, 1, 0)
+        index = self.said("/index")
+        assert [one["id"] for one in index["conversations"]] == [self.CONVERSATION]
+        assert [one["title"] for one in index["runs"]] == ["Fix the build"]
+        network = self.said(
+            f"/network?slug={self.slug}&project=proj&port=443&not_port=22"
+            "&protocol=https&is=failed&not_is=inbound&q=evil&sort=host&order=asc"
+        )
+        assert network["sessions"]["all"] == 1
+        assert network["places"] == []
+
+    @pytest.mark.parametrize(
+        "asked",
+        [
+            "/runs?sort=nothing",
+            "/runs?limit=0",
+            "/runs?kind=other",
+            "/projects/{slug}/conversations?sort=nothing",
+            "/projects/{slug}/conversations?offset=-1",
+            "/network?order=sideways",
+            "/projects/{slug}/conversations/{conversation}/events?limit=100000",
+            "/projects/{slug}/conversations/{conversation}/commands?sort=nothing",
+        ],
+    )
+    def test_a_query_a_list_does_not_take_is_refused(self, asked: str):
+        path = asked.format(slug=self.slug, conversation=self.CONVERSATION)
+        answer = self.with_token(f"/api/v1{path}")
+        assert answer.status == 400
+        assert answer.json() == {"error": "the request is not one the API takes"}
+
+    def test_a_conversation_its_commands_and_one_event(self):
+        said = self.said(self.of_conversation)
+        trace = said["trace"]
+        assert (trace["id"], trace["title"]) == (self.CONVERSATION, "Fix the build")
+        assert (trace["events"], trace["figures"]["calls"]) == (4, 1)
+        assert said["live"] is False
+        commands = self.said(
+            f"{self.of_conversation}/commands?is=git&not_is=flagged&q=push"
+            "&sort=command&order=desc&offset=0&limit=5"
+        )
+        assert (commands["total"], commands["all"], commands["commands"]) == (0, 0, [])
+        assert commands["made"] == trace["made"]
+        first = self.said(f"{self.of_conversation}/events/0")
+        assert (first["event"]["i"], first["event"]["what"]) == (0, "prompt")
+        assert first["event"]["lines"] == ["fix the build"]
+        for missing, why in (
+            (f"{self.of_conversation}/events/99", "no such event"),
+            (f"/projects/{self.slug}/conversations/nope", "no such conversation"),
+            (
+                f"/projects/{self.slug}/conversations/nope/events",
+                "no such conversation",
+            ),
+            ("/projects/nope/conversations/nope/commands", "no such project"),
+            ("/runs/nothing~here~1", "no such run"),
+        ):
+            answer = self.with_token(f"/api/v1{missing}")
+            assert (answer.status, answer.json()) == (404, {"error": why}), missing
+
+
+class LiveRoutesTest(ServedTest):
+    def test_a_page_is_told_what_a_running_session_does(self):
+        noted_start(self, "claude-proj")
+        ran = Event(
+            time.time(),
+            Who.SANDBOX,
+            Kind.EXEC,
+            ["curl https://evil.test"],
+            {"container": "claude-proj"},
+        )
+        followed = Followed(Round(events=[(None, ran)]))
+        # Docker and the follower stood in for, before anything is asked
+        catalogue, feed = self.wired.dashboard.catalogue, self.wired.feed
+        catalogue._lister = lambda: list_containers(docker_listing("claude-proj"))
+        feed._make_follower = lambda _project: followed
+        connection, response = self.open_stream()
+        try:
+            assert response.status == 200
+            told: dict[str, dict] = {}
+            # Until the stream ends or says nothing for its timeout
+            while "activity" not in told:
+                line = response.readline()
+                assert line
+                if line.startswith(b"event: "):
+                    data = response.readline()
+                    assert data.startswith(b"data: ")
+                    told.setdefault(line[7:].strip().decode(), json.loads(data[6:]))
+        finally:
+            connection.close()
+        (run,) = told["runs"]["runs"]
+        assert (run["container"], run["status"]) == ("claude-proj", "running")
+        activity = told["activity"]
+        assert (activity["run"], activity["conversation"]) == (run["id"], None)
+        assert activity["event"]["lines"] == ["curl https://evil.test"]

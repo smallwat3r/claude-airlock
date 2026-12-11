@@ -15,6 +15,7 @@ import threading
 import time
 import unittest.mock
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,9 @@ from claude_airlock.dashboard.reach import Reach, summed
 from claude_airlock.dashboard.traces import (
     Destination,
 )
-from claude_airlock.events import Event, Kind, Who
+from claude_airlock.docker import Answer as Docker
+from claude_airlock.events import Event, Kind, Who, Wrong
+from claude_airlock.launcher import Launcher
 from claude_airlock.recording import started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
@@ -57,7 +60,9 @@ from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.follow import Round
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
+from claude_airlock.sandbox.net.networks import EGRESS_PROXY, PROXY_NAMES
 from claude_airlock.sandbox.runtime import Runtime
+from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Host, Settings
 
 
@@ -258,12 +263,16 @@ class LiveFeedTest(LauncherTest):
     lists it and as the follower of its project tells of it."""
 
     def following(self, *rounds: Round) -> tuple[live.LiveFeed, live.Subscription]:
-        """The feed of one session that runs, whose follower gives those
-        rounds, and a page it tells."""
+        """The feed of the sessions that run, claude-proj unless a check
+        says otherwise, whose follower gives those rounds, and a page it
+        tells. Docker is asked at every look."""
+        self.sessions = ["claude-proj"]
         noted_start(self, "claude-proj")
         listed = Catalogue(
-            self.host, lambda: list_containers(docker_listing("claude-proj"))
+            self.host, lambda: list_containers(docker_listing(*self.sessions))
         )
+        listed.snapshot = functools.partial(listed.snapshot, 0.0)  # type: ignore[method-assign]
+        self.listed = listed
         hub = live.Hub()
         page = hub.subscribe()
         assert page is not None
@@ -281,6 +290,115 @@ class LiveFeedTest(LauncherTest):
         """What a page was told of a kind since it last read."""
         messages = page.take(0) or []
         return [json.loads(one.data) for one in messages if one.kind == kind]
+
+    def test_what_a_running_session_does_is_told_and_kept_with_its_run(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(live, "RUNS_EVERY", 0.0)
+        now = time.time() - 5
+        mine = self.transcripts / "0a1b2c3d-mine.jsonl"
+        said = Event(now, Who.CLAUDE, Kind.REPLY, ["on it"], {})
+        denied = Event(
+            now + 1,
+            Who.SANDBOX,
+            Kind.NET,
+            ["evil.test:443 DENIED"],
+            {"container": "claude-proj"},
+        )
+        denied.went_wrong(Wrong.THROUGHOUT)
+        health = Event(
+            now + 2,
+            Who.SANDBOX,
+            Kind.HEALTH,
+            ["memory 1.0 GB of 2.0 GB"],
+            {
+                "container": "claude-proj",
+                "memory": {"used": 1 << 30, "limit": 2 << 30},
+                "pids": {"used": 12, "limit": 512},
+                "cpu": 0.5,
+                "cpus": 4,
+            },
+        )
+        feed, page = self.following(
+            Round(
+                notes=["network     LATE"],
+                events=[(mine, said), (None, denied), (None, health)],
+            )
+        )
+        feed.step()
+        (run,) = self.listed.snapshot().running
+        slug = run.project.slug
+        assert self.told(page, "note") == [
+            {"project": slug, "text": "network     LATE"}
+        ]
+        # A page that reads later is told the same: read again for the
+        # events
+        feed.step()
+        assert self.told(page, "activity") == []
+        seen = feed.live()[run.id].said()
+        assert (seen["events"], seen["wrong"]) == (3, 1)
+        # The latest that is no point of its health
+        assert seen["latest"]["lines"] == ["evil.test:443 DENIED"]
+        (point,) = seen["health"]
+        assert (point["memory"], point["memory_limit"]) == (1 << 30, 2 << 30)
+        assert (point["pids"], point["cpu"], point["cpus"]) == (12, 0.5, 4)
+        # Over: what was seen of it goes, and its follower once the
+        # project had no run for long enough
+        self.sessions.clear()
+        feed.step()
+        assert feed.live() == {}
+        assert list(feed._followed) == [slug]
+        monkeypatch.setattr(live, "ENDED_KEPT_SECONDS", -1.0)
+        feed.step()
+        assert feed._followed == {}
+
+    def test_each_event_is_told_with_the_run_it_is_of(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        mine = self.transcripts / "0a1b2c3d-mine.jsonl"
+
+        def told_of(*sessions: str) -> list[tuple[str | None, str | None]]:
+            """Of an event of a transcript and one the launcher recorded
+            in claude-proj, the conversation and the container of the
+            run each is told with, while those sessions run."""
+            said = Event(time.time(), Who.CLAUDE, Kind.REPLY, ["on it"], {})
+            ran = Event(
+                time.time(),
+                Who.SANDBOX,
+                Kind.EXEC,
+                ["ls"],
+                {"container": "claude-proj"},
+            )
+            feed, page = self.following(Round(events=[(mine, said), (None, ran)]))
+            for session in sessions:
+                if session not in self.sessions:
+                    noted_start(self, session)
+                    self.sessions.append(session)
+            feed.step()
+            runs = {run.id: run.container for run in self.listed.snapshot().running}
+            return [
+                (one["conversation"], runs.get(one["run"]))
+                for one in self.told(page, "activity")
+            ]
+
+        # A transcript does not say which container wrote it: the one
+        # run of its project, and none where several run
+        assert told_of() == [("0a1b2c3d-mine", "claude-proj"), (None, "claude-proj")]
+        assert told_of("claude-proj-2") == [
+            ("0a1b2c3d-mine", None),
+            (None, "claude-proj"),
+        ]
+
+    def test_a_follower_that_fails_is_said_and_the_feed_goes_on(self, sandbox: None):
+        class Failing:
+            def poll(self) -> Round:
+                raise OSError("no such record")
+
+        feed, page = self.following()
+        feed._make_follower = lambda _project: Failing()  # type: ignore[assignment, return-value]
+        feed.step()
+        (note,) = self.told(page, "note")
+        assert note["text"] == "following failed: no such record"
 
     def test_an_event_of_a_transcript_is_told_no_later_than_now(self, sandbox: None):
         # A session dates the lines of its transcript as it likes: 2099
@@ -584,7 +702,124 @@ class TraceMakerTest(LauncherTest):
             assert not slow.fresh("changed", running, 141.0)
 
 
+class ContainersTest:
+    """The containers of the sessions as docker lists them, see
+    list_containers: docker stood in for by what answers its listing."""
+
+    CREATED = "2026-12-09 10:00:00 +0000 UTC"
+
+    def listed(self, *lines: tuple[str, ...]) -> str:
+        return "".join("\t".join(line) + "\n" for line in lines)
+
+    def test_the_sessions_by_their_label_and_the_proxies_by_their_names(self):
+        proxy = EGRESS_PROXY
+
+        def asked(*args: str) -> Docker:
+            assert args[:3] == ("ps", "--all", "--no-trunc")
+            if f"--filter=label={SESSION_LABEL}" in args:
+                return Docker(
+                    self.listed(
+                        # When its launcher started, as macOS writes it
+                        (
+                            "claude-proj",
+                            "running",
+                            "Up 2 hours",
+                            self.CREATED,
+                            "claude-proj 4242 Wed Dec  9 10:00:00 2026",
+                        ),
+                        (
+                            "claude-old",
+                            "exited",
+                            "Exited (0)",
+                            self.CREATED,
+                            "claude-old 7",
+                        ),
+                        # A label that names another container, and one
+                        # with no process in it
+                        (
+                            "claude-took",
+                            "running",
+                            "Up",
+                            self.CREATED,
+                            "claude-proj 9 x",
+                        ),
+                        (
+                            "claude-odd",
+                            "running",
+                            "Up",
+                            self.CREATED,
+                            "claude-odd pid x",
+                        ),
+                        # Not a line of the listing, and a container
+                        # without a name
+                        ("claude-short", "running"),
+                        ("", "running", "Up", self.CREATED, "x 1 y"),
+                    )
+                )
+            assert {f"--filter=name={name}" for name in PROXY_NAMES} <= set(args)
+            # Docker filters by a part of a name
+            return Docker(
+                self.listed(
+                    (proxy, "running", "Up 3 days", self.CREATED, ""),
+                    (f"{proxy}-of-mine", "running", "Up", self.CREATED, ""),
+                )
+            )
+
+        listing = list_containers(asked)
+        assert (listing.answered, listing.proxies_known) == (True, True)
+        assert list(listing.sessions) == [
+            "claude-proj",
+            "claude-old",
+            "claude-took",
+            "claude-odd",
+        ]
+        mine = listing.sessions["claude-proj"]
+        assert (mine.running, mine.status) == (True, "Up 2 hours")
+        assert mine.launcher == Launcher(4242, "Wed Dec  9 10:00:00 2026")
+        old = listing.sessions["claude-old"]
+        assert (old.running, old.launcher) == (False, Launcher(7, ""))
+        assert listing.sessions["claude-took"].launcher is None
+        assert listing.sessions["claude-odd"].launcher is None
+        assert list(listing.proxies) == [proxy]
+
+    def test_what_docker_does_not_say_is_said_as_why(self):
+        down = "Cannot connect to the Docker daemon"
+        listing = list_containers(lambda *args: Docker(None, down))
+        assert (listing.answered, listing.why) == (False, down)
+        assert (listing.sessions, listing.proxies) == ({}, {})
+        silent = list_containers(lambda *args: Docker(None))
+        assert silent.why == "docker did not answer"
+
+        def proxies_fail(*args: str) -> Docker:
+            if f"--filter=label={SESSION_LABEL}" in args:
+                return docker_listing("claude-proj")(*args)
+            return Docker(None, down)
+
+        partly = list_containers(proxies_fail)
+        assert (partly.answered, partly.proxies_known) == (True, False)
+        assert list(partly.sessions) == ["claude-proj"]
+
+
 class CatalogueTest(LauncherTest):
+    def test_what_became_of_a_run_not_noted_over_is_dockers_word(self, sandbox: None):
+        noted_start(self, "claude-proj")
+
+        def run_as(asker: Callable[..., Docker]) -> Run:
+            listed = Catalogue(self.host, lambda: list_containers(asker))
+            (run,) = listed.snapshot().runs
+            return run
+
+        running = run_as(docker_listing("claude-proj"))
+        assert (running.status, running.running) == (Status.RUNNING, True)
+        assert running.launcher == Launcher(4242, "then")
+        # Stopped, or gone: its launcher was killed
+        stopped = run_as(docker_listing("claude-proj", state="exited"))
+        assert (stopped.status, stopped.over) == (Status.CUT_SHORT, None)
+        assert run_as(docker_listing()).status is Status.CUT_SHORT
+        # A daemon down for a while runs the containers it will list again
+        down = run_as(lambda *args: Docker(None, "Cannot connect"))
+        assert (down.status, down.running) == (Status.UNKNOWN, False)
+
     def test_a_snapshot_is_as_old_as_since_it_was_taken(self, sandbox: None):
         # A docker that takes longer to list than a snapshot is kept
         took = 5 * catalogue.FRESH_SECONDS
@@ -1051,6 +1286,84 @@ class ApiTest(LauncherTest):
     def test_what_is_not_there_is_not_found(self, asked, said: str):
         with pytest.raises(api.NotFound, match=said):
             asked(self.dashboard, self.slug, self.CONVERSATION)
+
+
+class RunningApiTest(LauncherTest):
+    """What the API says of a session that runs: docker lists its
+    container, and its launcher copied its transcript since it started."""
+
+    CONVERSATION = str(uuid.UUID(int=7))
+
+    @pytest.fixture(autouse=True)
+    def running(self, sandbox: None) -> None:
+        noted_start(self, "claude-proj")
+        self.followed = Followed()
+        made = api.wired(
+            self.host,
+            lambda: list_containers(docker_listing("claude-proj")),
+            lambda _project: self.followed,  # type: ignore[arg-type, return-value]
+        )
+        self.dashboard, self.feed = made.dashboard, made.feed
+        (run,) = self.dashboard.catalogue.snapshot().runs
+        path = self.write_transcript(self.CONVERSATION, list(SESSION))
+        copy = copy_path(self.host, path)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(path.read_bytes())
+        # Written and copied just after it started, whatever the clock
+        # of the files says
+        for written in (path, copy):
+            os.utime(written, (run.start + 1e-6, run.start + 1e-6))
+        self.slug = run.project.slug
+
+    def test_a_run_that_runs_with_what_the_feed_saw_of_it(self):
+        (run,) = self.dashboard.runs()["runs"]
+        assert (run["status"], run["over"], run["launcher"]) == ("running", None, 4242)
+        assert run["conversation"]["id"] == self.CONVERSATION
+        assert run["live"] is None
+        denied = Event(
+            time.time(),
+            Who.SANDBOX,
+            Kind.NET,
+            ["evil.test:443 DENIED"],
+            {"container": "claude-proj"},
+        )
+        denied.went_wrong(Wrong.THROUGHOUT)
+        self.followed.rounds.append(Round(events=[(None, denied)]))
+        self.feed.step()
+        (run,) = self.dashboard.runs(query=queries.RunQuery(frozenset({"running"})))[
+            "runs"
+        ]
+        assert (run["live"]["events"], run["live"]["wrong"]) == (1, 1)
+        assert run["live"]["latest"]["lines"] == ["evil.test:443 DENIED"]
+        assert self.dashboard.overview()["totals"]["alerts_live"] == 1
+        whole = self.dashboard.run(run["id"])["run"]
+        assert [one["id"] for one in whole["all_conversations"]] == [self.CONVERSATION]
+        assert whole["left_out"] == 0
+        # A session that runs may still write to its conversation
+        (listed,) = self.dashboard.project_conversations(self.slug)["conversations"]
+        assert listed["live"] is True
+        assert self.dashboard.conversation(self.slug, self.CONVERSATION)["live"] is True
+        (project,) = self.dashboard.projects()["projects"]
+        assert (project["runs"], project["running"], project["cut_short"]) == (1, 1, 0)
+
+    def test_what_the_runs_of_the_day_come_to(self):
+        made = threading.Event()
+        self.dashboard.conversations.figures_maker.done = made.set
+        totals = self.dashboard.overview()["totals"]
+        assert (totals["running"], totals["runs_day"]) == (1, 1)
+        assert made.wait(30)
+        assert self.dashboard.overview()["totals"] == {
+            "running": 1,
+            "projects": 1,
+            "active_projects": 1,
+            "runs_day": 1,
+            "cost_day": 0.0,
+            "calls_day": 1,
+            "failed_day": 1,
+            "prompts_day": 1,
+            "partial": 0,
+            "alerts_live": 0,
+        }
 
 
 class OrderedTest:

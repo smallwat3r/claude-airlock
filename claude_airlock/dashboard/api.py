@@ -54,10 +54,12 @@ from dataclasses import dataclass
 from .. import __version__
 from ..recording.started import Start
 from ..recording.transcripts.copies import last_written
+from ..report.follow import Follower
 from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
 from .catalogue import Catalogue, Project, Run, Snapshot, Status
+from .containers import Listing, list_containers
 from .conversations import Conversations, opens
 from .live import Hub, LiveFeed, RunLive
 from .queries import (
@@ -754,13 +756,19 @@ class Wired:
     feed: LiveFeed
 
 
-def wired(host: Host) -> Wired:
-    """The dashboard of a host's state directory, see Wired."""
-    catalogue = Catalogue(host)
+def wired(
+    host: Host,
+    lister: Callable[[], Listing] = list_containers,
+    follower: Callable[[Project], Follower] | None = None,
+) -> Wired:
+    """The dashboard of a host's state directory, see Wired: docker
+    listed by lister, and each project with a session that runs followed
+    by what follower makes, the feed's own without one."""
+    catalogue = Catalogue(host, lister)
     hub = Hub()
     conversations = Conversations(host)
     made = Dashboard(catalogue, conversations, Reaches(host))
-    feed = LiveFeed(catalogue, hub, made.payload)
+    feed = LiveFeed(catalogue, hub, made.payload, follower)
     made.feed = feed
     # Figures made since the runs were last said have them said again
     conversations.figures_maker.done = feed.refresh
