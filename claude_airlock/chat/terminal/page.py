@@ -51,8 +51,11 @@ class Page:
     replied make them.
 
     The session's word is cleaned, and in no style but those given it
-    here: a line of it is never dimmed as a header line is, nor in the
-    colour of an event. Each row of it starts with the gutter (GUTTER of
+    here: the code and what is bold of a reply, and the dim of claude's
+    thinking and of its notes, among the lines and above the prompt
+    (see THINKING_STYLE of reply.py), as dim as a header line is. So
+    its style does not tell it from a line of the chat's own, the gutter
+    does. Each row of it starts with the gutter (GUTTER of
     layout.py), dimmed in colour, at a terminal, in a shell buffer of
     Emacs and in a file alike: a reply of claude's or a line the session
     wrote is the session's to fill, and one that started where a line of

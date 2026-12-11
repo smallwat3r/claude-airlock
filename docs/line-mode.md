@@ -377,8 +377,9 @@ and what it answers later is still said.
 which kitty, iTerm2, WezTerm, Ghostty, foot, Windows Terminal and eat
 do, and tmux with `set-clipboard on`, which the launcher's own tmux has
 in line mode. The terminal does not say whether it did, so the text is
-also written to a file of yours outside the project
-(`~/.local/state/claude-airlock/line-mode-copy`), which the line names.
+also written to a file of yours outside the project, one for each
+project in `~/.local/state/claude-airlock/line-mode-copy`, which the
+line names.
 What is copied is cleaned of escapes and control characters, the reply
 is the session's to write. Past 74 kB it goes to the file alone. It is a
 reply as line mode showed it: where replies came faster than they can be
