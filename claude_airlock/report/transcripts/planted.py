@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cached_property
 
 from ...events import clean, flat
+from ..worked import Worked
 
 # Of a text, how much is looked at, as written and as it reads (see
 # _plain): well past what Claude Code gives the model of one result, what
@@ -69,6 +72,12 @@ SOURCE_WIDTH = 200
 # What an event names the signs found in what it tells of, for --json
 # and for what went wrong
 INJECTION = "injection"
+
+# The signs found of each text with each source, as the making that keeps
+# them has them, see signs_kept: none outside of one
+_KEPT: ContextVar[Worked[tuple[str, str], tuple[Planted, ...]] | None] = ContextVar(
+    "planted_kept", default=None
+)
 
 # The line number a file is read with, ahead of what a line starts with
 _NUMBERED = r"(?:[ \t]*\d+\t)?[ \t]*"
@@ -603,7 +612,8 @@ SIGNS: tuple[Sign, ...] = (
 @dataclass(frozen=True)
 class Planted:
     """A sign found in a text, and where: the lines it was written on
-    with those around them, or what the hidden text says."""
+    with those around them, or what the hidden text says. Given as it is
+    to whatever looks at the same text, see signs_kept."""
 
     sign: str
     excerpt: str
@@ -694,9 +704,33 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
     No more of it is looked at than MOST_SCANNED characters, as written
     and as it reads, and a text that is longer shows IN_PART after its
     signs, with the lines where the looking stopped: whatever is past
-    them is not known to show none."""
+    them is not known to show none.
+
+    Within signs_kept, as the signs of that text with that source were
+    found before."""
     if not isinstance(text, str) or not text:
         return ()
+    kept = _KEPT.get()
+    if kept is None:
+        return _signs(text, source)
+    return kept.of((text, source), lambda: _signs(text, source))
+
+
+@contextmanager
+def signs_kept(kept: Worked[tuple[str, str], tuple[Planted, ...]]) -> Iterator[None]:
+    """Within the block, the signs found of each text with each source
+    are those found before, as kept, see planted: the making of the
+    trace of a running session looks through the same texts again each
+    time, but for those its latest lines hold."""
+    token = _KEPT.set(kept)
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
+
+
+def _signs(text: str, source: str) -> tuple[Planted, ...]:
+    """The signs a text that is not empty shows, see planted."""
     whole, text = text, text[:MOST_SCANNED]
     plain = _plain(text)
     stopped = _stopped(whole, plain, source)

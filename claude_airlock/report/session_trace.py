@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import functools
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -50,7 +51,7 @@ from .transcripts.entries import (
     title,
     written_order,
 )
-from .transcripts.planted import INJECTION, read_said
+from .transcripts.planted import INJECTION, Planted, read_said, signs_kept
 from .transcripts.summary import (
     Figures,
     Flagged,
@@ -60,6 +61,7 @@ from .transcripts.summary import (
     summary,
 )
 from .transcripts.transcript import WalkOptions, entry_events, taken_out_events
+from .worked import Worked
 
 # What an event of what was taken out of a transcript says of itself, and
 # one of what was put in where the launcher copied it
@@ -284,6 +286,38 @@ class Side(NamedTuple):
         return [*left, *self.put_in, *self.removed]
 
 
+@dataclass
+class Remembered:
+    """What the makings of the trace of one session work out of each line
+    of its transcripts (see Reading) and of each text they look through
+    for signs of being planted (see signs_kept), kept from one making to
+    the next, see Worked: of a running session's, which writes a few
+    lines between two, most of what the next reads is what the last did.
+    A trace made with it is the trace made without, each value is kept by
+    what it is worked out of. The entry of a line is given once a making:
+    the walk tells entries apart by what they are, a session can write
+    many lines alike, see transcript.py. What it holds is counted as a
+    Reading counts the entries it holds, see bytes."""
+
+    lines: Worked[bytes, tuple[dict | None, int]] = field(
+        default_factory=lambda: Worked(once=True, size=lambda found: found[1])
+    )
+    signs: Worked[tuple[str, str], tuple[Planted, ...]] = field(default_factory=Worked)
+
+    @property
+    def bytes(self) -> int:
+        """What it holds, counted as a Reading counts the entries it holds
+        (see held_size), which is more than Claude Code's lines take in
+        memory: the signs are kept by the texts of those entries."""
+        return self.lines.bytes
+
+    @contextmanager
+    def making(self) -> Iterator[None]:
+        """While a trace is made with it, see Worked.making."""
+        with self.lines.making(), self.signs.making(), signs_kept(self.signs):
+            yield
+
+
 def walked_lines(
     entries: list[dict], others: list[dict], project_dir: str, options: WalkOptions
 ) -> list[tuple[Dating, list[Event]]]:
@@ -400,6 +434,7 @@ def traced_session(
     budget: Budget,
     chosen: Filter = EVERYTHING,
     lines: bool = True,
+    remembered: Remembered | None = None,
 ) -> SessionTrace:
     """The trace of a session: the header lines and the events, those of
     the transcript and of the network record together, in the order they
@@ -409,8 +444,27 @@ def traced_session(
     Edits compared, within the budget (see trace_budget), and the header
     says what that left out: the session's own first, then those of its
     subagents. Fatal for a budget spent before the session's own is
-    read."""
-    reading = Reading(budget)
+    read. With remembered, what the last trace made with it worked out
+    is not worked out again, and what this one works out is kept in it
+    for the next."""
+    if remembered is None:
+        return _traced(path, host, verbose, budget, chosen, lines, Reading(budget))
+    with remembered.making():
+        reading = Reading(budget, remembered.lines)
+        return _traced(path, host, verbose, budget, chosen, lines, reading)
+
+
+def _traced(
+    path: Path,
+    host: Host,
+    verbose: bool,
+    budget: Budget,
+    chosen: Filter,
+    lines: bool,
+    reading: Reading,
+) -> SessionTrace:
+    """The trace of a session as traced_session makes it, its
+    transcripts read by reading."""
     own = _read_within(host, path, reading)
     if own is None:
         raise Fatal(f"the transcript of {short_id(path)} was not read: {budget.said()}")

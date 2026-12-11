@@ -26,6 +26,7 @@ the texts do. What a page is given is JSON, escaped to ASCII."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -35,7 +36,8 @@ import time
 import urllib.parse
 import zlib
 from collections.abc import Mapping
-from contextlib import closing, suppress
+from contextlib import closing, nullcontext, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +46,13 @@ from ..errors import Fatal
 from ..events import Wrong
 from ..report.layout import event_json
 from ..report.records.net_events import proxied_containers
-from ..report.session_trace import TRACE_STEPS, SessionTrace, traced_session
+from ..report.session_trace import (
+    TRACE_STEPS,
+    Remembered,
+    SessionTrace,
+    traced_session,
+)
+from ..report.worked import Worked
 from ..settings import Host
 from .commands import (
     Command,
@@ -143,15 +151,23 @@ def _held(text: str) -> bytes:
     return text.encode("utf-8", "surrogatepass")
 
 
-def _deflated(text: str) -> bytes:
-    return zlib.compress(_held(text), DEFLATED)
+def _deflated(text: str, worked: Worked[bytes, bytes] | None = None) -> bytes:
+    """A text as a row holds it, deflated: as it was before when it is
+    kept in worked, by the digest of what is deflated."""
+    held = _held(text)
+    if worked is None:
+        return zlib.compress(held, DEFLATED)
+    digest = hashlib.sha256(held).digest()
+    return worked.of(digest, lambda: zlib.compress(held, DEFLATED))
 
 
 def _inflated(blob: bytes) -> str:
     return zlib.decompress(blob).decode("utf-8", "surrogatepass")
 
 
-def _event_row(place: int, shown: Shown, whole: str | None) -> tuple[object, ...]:
+def _event_row(
+    place: int, shown: Shown, whole: str | None, worked: Worked[bytes, bytes] | None
+) -> tuple[object, ...]:
     kept = json.dumps([shown.lines, shown.alerts, shown.more])
     return (
         place,
@@ -160,9 +176,9 @@ def _event_row(place: int, shown: Shown, whole: str | None) -> tuple[object, ...
         int(shown.call),
         shown.wrong,
         json.dumps(shown.listed(place)),
-        _deflated(kept),
+        _deflated(kept, worked),
         _held(shown.text),
-        None if whole is None else _deflated(whole),
+        None if whole is None else _deflated(whole, worked),
     )
 
 
@@ -487,23 +503,30 @@ def _finished(
 
 
 def made_view(
-    path: Path, traced: SessionTrace, made: float, spent: Spent | None = None
+    path: Path,
+    traced: SessionTrace,
+    made: float,
+    spent: Spent | None = None,
+    deflated: Worked[bytes, bytes] | None = None,
 ) -> TraceView:
     """The view of a trace, its events gone through once (see Tally), and
-    why its budget was spent, none where it was not."""
+    why its budget was spent, none where it was not. With deflated, the
+    texts of its rows as they were deflated for the last view made with
+    it, kept in it for the next."""
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
     rows: list[tuple[object, ...]] = []
     kept = 0
-    for place, event in enumerate(traced.events):
-        tally.add(event)
-        whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
-        kept += len(whole or "")
-        rows.append(_event_row(place, shown_of(event), whole))
-        if len(rows) >= ROWS_AT_ONCE:
-            db.executemany(EVENT_ADDED, rows)
-            rows.clear()
+    with nullcontext() if deflated is None else deflated.making():
+        for place, event in enumerate(traced.events):
+            tally.add(event)
+            whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
+            kept += len(whole or "")
+            rows.append(_event_row(place, shown_of(event), whole, deflated))
+            if len(rows) >= ROWS_AT_ONCE:
+                db.executemany(EVENT_ADDED, rows)
+                rows.clear()
     db.executemany(EVENT_ADDED, rows)
     commands = made_commands(traced.events)
     db.executemany(
@@ -544,15 +567,35 @@ def trace_budget(seconds: float | None = None) -> Budget:
     return Budget(within, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
 
 
-def made_trace(host: Host, path: Path, seconds: float | None = None) -> TraceView:
+@dataclass
+class Remade:
+    """What the makings of the view of one conversation work out, kept
+    from one to the next: what its trace works out (see Remembered), and
+    the texts its rows hold, deflated. A view made with it is the view
+    made without, see Worked."""
+
+    trace: Remembered = field(default_factory=Remembered)
+    deflated: Worked[bytes, bytes] = field(default_factory=lambda: Worked(size=len))
+
+    @property
+    def bytes(self) -> int:
+        """What it holds, see Remembered.bytes."""
+        return self.trace.bytes + self.deflated.bytes
+
+
+def made_trace(
+    host: Host, path: Path, seconds: float | None = None, remade: Remade | None = None
+) -> TraceView:
     """The view of the trace of a conversation, read within trace_budget:
     of one that could not be traced, the view that says why. What its
     making read is let go of once it is made, the view keeps nothing of
-    it."""
+    it, but what remade keeps of it for the next making."""
     now = time.time()
     budget = trace_budget(seconds)
+    remembered = None if remade is None else remade.trace
     try:
-        traced = traced_session(path, host, True, budget)
+        traced = traced_session(path, host, True, budget, remembered=remembered)
     except Fatal as problem:
         return unmade_view(path, now, str(problem), budget.spent)
-    return made_view(path, traced, now, budget.spent)
+    deflated = None if remade is None else remade.deflated
+    return made_view(path, traced, now, budget.spent, deflated)

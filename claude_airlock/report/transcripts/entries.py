@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import enum
 import functools
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ from ...recording.transcripts.compared import Compared, compare, left_uncompared
 from ...recording.transcripts.copies import copy_path, copy_rank, length, put_aside
 from ...settings import Host
 from ..brief import between
+from ..worked import Worked
 
 # The times an entry can say it was written at, as seconds since the
 # epoch: any other is not one a session ran at, and not one every
@@ -309,11 +311,23 @@ def _entry_of(line: bytes | None) -> tuple[dict | None, int]:
     return line_read(line)
 
 
+def _worked_entry_of(
+    line: bytes | None, worked: Worked[bytes, tuple[dict | None, int]] | None
+) -> tuple[dict | None, int]:
+    """The entry a line holds, see _entry_of, as it was read before when
+    it is kept in worked, by the digest of its bytes, which a session
+    cannot make two lines share."""
+    if worked is None or line is None:
+        return _entry_of(line)
+    return worked.of(hashlib.sha256(line).digest(), lambda: _entry_of(line))
+
+
 def _entries_in(
     file: BinaryIO,
     most: int | None = None,
     budget: Budget | None = None,
     start: int = 0,
+    worked: Worked[bytes, tuple[dict | None, int]] | None = None,
 ) -> tuple[TranscriptRead, bool]:
     """The entries of an open transcript as read_transcript has them, of
     the lines after the one the byte before start is in, with whether
@@ -321,14 +335,15 @@ def _entries_in(
     what it holds once read (see held_size), or how far the reading went
     past it when that is more, of one too long to hold that is read
     through all the same: once that would spend it, an entry says the
-    rest was not read and why, see NOT_ALL_TAKEN."""
+    rest was not read and why, see NOT_ALL_TAKEN. The entry of each line
+    as worked has it, see _worked_entry_of."""
     entries: list[dict] = []
     held = 0
     limit = start + (MOST_READ if most is None else min(most, MOST_READ))
     lines = _lines_from(file, start)
     at = file.tell()
     for line in lines:
-        entry, takes = _entry_of(line)
+        entry, takes = _worked_entry_of(line, worked)
         held += takes
         if held > MOST_HELD:
             entries.append(Unreadable(NOT_ALL_HELD))
@@ -374,10 +389,19 @@ class Reading:
 
     It counts what it left out: the transcripts it did not read at all
     for the budget (left, see compared), those it read in part (cut),
-    and the names of a file read before (again)."""
+    and the names of a file read before (again).
 
-    def __init__(self, budget: Budget) -> None:
+    With worked, the entry of a line read before is taken as it was
+    read, see _worked_entry_of: each line takes from the budget all the
+    same."""
+
+    def __init__(
+        self,
+        budget: Budget,
+        worked: Worked[bytes, tuple[dict | None, int]] | None = None,
+    ) -> None:
         self.budget = budget
+        self._worked = worked
         self._files: set[tuple[int, int]] = set()
         self.left = 0
         self.cut = 0
@@ -425,7 +449,9 @@ class Reading:
                 self.again += 1
                 return Taken([], True)
             self._files.add(this)
-            read, cut = _entries_in(file, budget=self.budget, start=start)
+            read, cut = _entries_in(
+                file, budget=self.budget, start=start, worked=self._worked
+            )
         self.cut += cut
         return Taken(read.entries, read.whole, cut)
 

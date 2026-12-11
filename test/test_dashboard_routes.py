@@ -53,9 +53,9 @@ class TraceRoutesTest(RecordedTest):
         let = threading.Event()
         made_trace = conversations.made_trace
 
-        def slow(*given: object) -> TraceView:
+        def slow(*given: object, **named: object) -> TraceView:
             let.wait(30)
-            return made_trace(*given)  # type: ignore[arg-type]
+            return made_trace(*given, **named)  # type: ignore[arg-type]
 
         monkeypatch.setattr(conversations, "made_trace", slow)
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)

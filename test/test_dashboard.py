@@ -643,10 +643,10 @@ class TraceMakerTest(LauncherTest):
         makers: list[str] = []
         made_trace = conversations.made_trace
 
-        def slow(*given: object) -> views.TraceView:
+        def slow(*given: object, **named: object) -> views.TraceView:
             makers.append(threading.current_thread().name)
             let.wait(30)
-            return made_trace(*given)  # type: ignore[arg-type]
+            return made_trace(*given, **named)  # type: ignore[arg-type]
 
         monkeypatch.setattr(conversations, "made_trace", slow)
         made = Conversations(self.host)
@@ -672,10 +672,10 @@ class TraceMakerTest(LauncherTest):
         )
         made_trace = conversations.made_trace
 
-        def failing(host: Host, path: Path) -> views.TraceView:
+        def failing(host: Host, path: Path, **named: object) -> views.TraceView:
             if path == broken:
                 raise RuntimeError("no trace of this one")
-            return made_trace(host, path)
+            return made_trace(host, path, **named)  # type: ignore[arg-type]
 
         monkeypatch.setattr(conversations, "made_trace", failing)
         made = Conversations(self.host)
@@ -693,9 +693,9 @@ class TraceMakerTest(LauncherTest):
         let = threading.Event()
         made_trace = conversations.made_trace
 
-        def slow(*given: object) -> views.TraceView:
+        def slow(*given: object, **named: object) -> views.TraceView:
             let.wait(30)
-            return made_trace(*given)  # type: ignore[arg-type]
+            return made_trace(*given, **named)  # type: ignore[arg-type]
 
         monkeypatch.setattr(conversations, "made_trace", slow)
         with open(path, "a") as transcript:
@@ -707,6 +707,84 @@ class TraceMakerTest(LauncherTest):
         let.set()
         wait_until(lambda: made.trace(self.host, path, True, wait=0) is not first)
         assert made.trace(self.host, path, True, wait=0).made > first.made
+
+    def test_a_running_runs_trace_is_made_with_what_the_last_making_worked_out(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path, over = (
+            self.write_transcript(str(uuid.UUID(int=number)), [a_call(number)])
+            for number in (1, 2)
+        )
+        given: list[views.Remade | None] = []
+        made_trace = conversations.made_trace
+
+        def noted(
+            host: Host, path: Path, remade: views.Remade | None = None
+        ) -> views.TraceView:
+            given.append(remade)
+            return made_trace(host, path, remade=remade)
+
+        monkeypatch.setattr(conversations, "made_trace", noted)
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
+        made = Conversations(self.host)
+        first = made.trace(self.host, path, True, wait=30)
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(3)) + "\n")
+        # The next waited for, made by then
+        wait_until(lambda: made.trace(self.host, path, True, wait=30) is not first)
+        assert made.trace(self.host, path, True, wait=0).count > first.count
+        remade = given[0]
+        assert remade is not None
+        assert given == [remade, remade]
+        # Not one of a run that is over: what was remembered is let go of,
+        # it can hold as much as the making
+        made.trace(self.host, over, False, wait=30)
+        assert given[2:] == [None]
+        wait_until(lambda: made.trace_maker._thread is None)
+
+    def test_what_was_worked_out_is_let_go_of_when_nothing_is_asked_for(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        made = Conversations(self.host)
+        maker = made.trace_maker
+        monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 0.2)
+        made.trace(self.host, path, True, wait=30)
+        wait_until(lambda: maker._thread is None)
+        assert maker._remade is None
+        # Nor kept past what it may hold
+        monkeypatch.setattr(conversations, "REMEMBERED_SECONDS", 30.0)
+        monkeypatch.setattr(conversations, "MOST_REMEMBERED_BYTES", 0)
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        made.trace(self.host, path, True, wait=30)
+        wait_until(lambda: maker._thread is None, seconds=10)
+        assert maker._remade is None
+
+    def test_a_running_runs_trace_not_made_again_is_given_as_kept(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        made = Conversations(self.host)
+        first = made.trace(self.host, path, True, wait=30)
+        tried = threading.Event()
+
+        def failing(*_given: object, **_named: object) -> views.TraceView:
+            tried.set()
+            raise RuntimeError("no trace of this one")
+
+        monkeypatch.setattr(conversations, "made_trace", failing)
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+
+        def given_as_kept() -> bool:
+            # While its making is not tried yet, and once it failed
+            assert made.trace(self.host, path, True, wait=30) is first
+            return tried.is_set()
+
+        wait_until(given_as_kept)
+        assert made.trace(self.host, path, True, wait=30) is first
 
     def test_a_trace_is_not_made_again_sooner_than_its_making_took(self):
         view = views.unmade_view(Path("a.jsonl"), 0.0, "", None)

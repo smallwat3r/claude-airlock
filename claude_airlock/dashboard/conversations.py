@@ -42,6 +42,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent import futures
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,7 +63,7 @@ from ..settings import Host
 from .catalogue import Run
 from .kept import Grouped, Kept, Maker
 from .stored import stored_view
-from .views import TraceView, made_trace
+from .views import Remade, TraceView, made_trace
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
@@ -85,6 +86,19 @@ MOST_LISTED = 2000
 # grows without the transcript
 LIVE_TRACE_SECONDS = 15.0
 LIVE_TRACE_CHANGED_SECONDS = 3.0
+# Of a running run, seconds a look waits for the trace in the making
+# before it is given the one kept: one made with what the last making
+# worked out (see Remade) takes 0.8 s for the largest conversation here,
+# 72 MB of transcripts, where one made from nothing takes 2.3 s
+LIVE_WAIT_SECONDS = 2.0
+# Seconds what the makings of a running run's trace worked out is held
+# after the last while no trace is asked for, past the 15 s a page reads
+# one again every, and the most it may hold, as a Reading counts what
+# it holds. It is held next to the one reading that runs at a time,
+# about 1 GB at the most (see TRACE_BYTES of views.py), and the views
+# kept. The largest conversation here counts 280 MB and holds 160 MB.
+REMEMBERED_SECONDS = 60.0
+MOST_REMEMBERED_BYTES = 384 << 20
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
 # What the transcripts of one conversation may take as they are read for
@@ -262,12 +276,26 @@ class _KeptTrace:
 
 @dataclass(frozen=True)
 class _Asked:
-    """A trace asked for: of which conversation, and what those who wait
-    for it are given once it is made."""
+    """A trace asked for: of which conversation, whether a running run
+    may still write to it, and what those who wait for it are given once
+    it is made."""
 
     host: Host
     path: Path
+    live: bool
     making: Future[TraceView]
+
+
+def _made_within(
+    making: Future[TraceView], kept: TraceView, seconds: float
+) -> TraceView:
+    """The view in the making when it is made within so many seconds,
+    else the one kept: as it is when its making failed, which the next
+    look asks for again."""
+    done, _ = futures.wait([making], seconds)
+    if not done or making.exception() is not None:
+        return kept
+    return making.result()
 
 
 class TraceMaker:
@@ -279,7 +307,13 @@ class TraceMaker:
     says, then is told it is being read (see BeingRead): a trace at its
     budget takes a minute, and a request that waited it out held a
     thread of the server, as many as pages asked. reading is held while
-    one is made, see FiguresMaker."""
+    one is made, see FiguresMaker.
+
+    The trace of a running run's conversation is made with what the last
+    making of it worked out (see Remade), but for what its latest lines
+    hold: of the conversation made last alone, within
+    MOST_REMEMBERED_BYTES, let go of as another is made, which can hold
+    as much, and once none is asked for within REMEMBERED_SECONDS."""
 
     def __init__(self, reading: threading.Lock):
         self._reading = reading
@@ -287,7 +321,13 @@ class TraceMaker:
         # Those asked for and not made yet, the first asked first
         self._asked: dict[str, _Asked] = {}
         self._lock = threading.Lock()
+        # Told when one is asked for, which the thread waits for while it
+        # remembers what a making worked out
+        self._asked_more = threading.Condition(self._lock)
         self._thread: threading.Thread | None = None
+        # The conversation made last, by its key, and what its making
+        # worked out, while it is remembered
+        self._remade: tuple[str, Remade] | None = None
 
     def trace(
         self, host: Host, path: Path, live: bool, wait: float | None = None
@@ -297,27 +337,30 @@ class TraceMaker:
         is not running (live), else made anew, and waited for up to wait
         seconds, as long as it takes without. BeingRead for one not made
         by then, which is made all the same. Of a running run's, the one
-        kept is given as it is while the next is made: its transcript
-        grows with each step, and a long one would have each look wait
-        for the whole of it again. Its view says when it was made, and
-        the next look has the next."""
+        kept is given as it is unless the next is made within
+        LIVE_WAIT_SECONDS: its transcript grows with each step, and a long
+        one would have each look wait for the whole of it again. Its view
+        says when it was made, and the next look has the next."""
         found = self._fresh_or_asked(host, path, live)
         if isinstance(found, TraceView):
             return found
+        making, kept = found
+        if kept is not None:
+            within = LIVE_WAIT_SECONDS if wait is None else min(wait, LIVE_WAIT_SECONDS)
+            return _made_within(making, kept, within)
         try:
-            return found.result(wait)
+            return making.result(wait)
         except TimeoutError:
-            if found.done():
+            if making.done():
                 raise
             raise BeingRead("the conversation is being read") from None
 
     def _fresh_or_asked(
         self, host: Host, path: Path, live: bool
-    ) -> TraceView | Future[TraceView]:
+    ) -> TraceView | tuple[Future[TraceView], TraceView | None]:
         """The view kept of a conversation while it is fresh, else the
         launcher's, else its making, asked for unless it is already: of a
-        running run's, the view kept all the same, its making behind
-        it."""
+        running run's, with the view kept, given while it is made."""
         key = str(path)
         made_of = stamps(host, path)
         with self._lock:
@@ -336,37 +379,57 @@ class TraceMaker:
                 return stored
             asked = self._asked.get(key)
             if asked is None:
-                asked = self._asked[key] = _Asked(host, path, Future())
+                asked = self._asked[key] = _Asked(host, path, live, Future())
+                self._asked_more.notify()
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._make, name="dashboard-traces", daemon=True
                 )
                 self._thread.start()
-            if kept is not None and live:
-                return kept.view
-            return asked.making
+            return asked.making, (kept.view if kept is not None and live else None)
 
     def _make(self) -> None:
         """Make what is asked for until nothing is: the thread ends then,
-        and the next trace asked for starts another."""
+        and the next trace asked for starts another. While it remembers
+        what a making worked out, not before none is asked for within
+        REMEMBERED_SECONDS, and that is let go of as it ends."""
         while True:
             with self._lock:
+                if self._remade is not None:
+                    self._asked_more.wait_for(lambda: self._asked, REMEMBERED_SECONDS)
                 asked = next(iter(self._asked.values()), None)
                 if asked is None:
+                    self._remade = None
                     self._thread = None
                     return
             self._made(asked)
+
+    def _remade_for(self, asked: _Asked) -> Remade | None:
+        """What the making of a trace asked for is made with: of a running
+        run's, what the last making of it worked out, if it was the last
+        made, else nothing yet, kept as it is made. None for another,
+        made from nothing. What was remembered of another is let go of
+        first: it can hold as much as the making."""
+        key = str(asked.path)
+        with self._lock:
+            remembered, self._remade = self._remade, None
+        if not asked.live:
+            return None
+        if remembered is not None and remembered[0] == key:
+            return remembered[1]
+        return Remade()
 
     def _made(self, asked: _Asked) -> None:
         """Make one trace, keep it and give it to those who wait for it.
         Asked for until it is kept: who asks meanwhile waits for this
         one."""
         key = str(asked.path)
+        remade = self._remade_for(asked)
         try:
             with self._reading:
                 began = time.monotonic()
                 made_of = stamps(asked.host, asked.path)
-                view = made_trace(asked.host, asked.path)
+                view = made_trace(asked.host, asked.path, remade=remade)
                 now = time.monotonic()
         except Exception as problem:  # noqa: BLE001, said to who waits, the next is made
             with self._lock:
@@ -377,6 +440,8 @@ class TraceMaker:
         with self._lock:
             del self._asked[key]
             self._keep(key, kept)
+            if remade is not None and remade.bytes <= MOST_REMEMBERED_BYTES:
+                self._remade = (key, remade)
         asked.making.set_result(view)
 
     def _keep(self, key: str, kept: _KeptTrace) -> None:

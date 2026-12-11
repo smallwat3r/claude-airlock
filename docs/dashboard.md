@@ -180,7 +180,11 @@ gVisor tells them (see [What ran](trace.md#what-ran)). Its health tab
 draws the sandbox as the dashboard follows it, and the net tab of a
 filtered session its requests through the egress proxy. Its other
 connections show once the session is over, see
-[what it reaches](#the-key-and-what-it-reaches).
+[what it reaches](#the-key-and-what-it-reaches). Reading it again works
+through what the session wrote since alone: the dashboard keeps what it
+made of the rest, of the conversation it read last, for a minute after,
+and a conversation of 72 MB is read again in under a second, where
+reading it whole takes over two.
 
 A long conversation of a session that is over opens at once: each
 session that starts the dashboard makes the view of every conversation
