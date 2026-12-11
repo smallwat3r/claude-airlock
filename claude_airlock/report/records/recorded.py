@@ -9,6 +9,7 @@ And of a transcript, what it holds next to what the launcher copied of it
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import subprocess
@@ -62,13 +63,16 @@ class Recorded:
         their processes so far: the record of one recorded from outside
         (see being_recorded), what the watcher of another said aloud (see
         said_aloud). One runs that the record of starts does not have
-        over, however long after end that was noted, see stays_between."""
+        over, however long after end that was noted, see stays_between.
+        The address of a filtered session is held to the time of the
+        sessions that ran then, see _held_to_stays."""
         running = [session for session in being_recorded(host) if session.start <= end]
         stays = stays_between(host, start, end)
         running += said_aloud(
             host, [(stay.container, stay.start) for stay in stays if stay.over is None]
         )
-        return cls(host, [*recorded_sessions(host, start, end), *running], start, end)
+        kept = _held_to_stays(recorded_sessions(host, start, end), stays, start)
+        return cls(host, [*kept, *running], start, end)
 
     @cached_property
     def stay(self) -> tuple[float, float]:
@@ -212,6 +216,38 @@ class Recorded:
         if stay is None:
             return ANTHROPIC_ONLY
         return ModelPlaces(frozenset(stay.model_hosts))
+
+
+def _held_to_stays(
+    lines: list[TracedSession], stays: list[Stay], start: float
+) -> list[TracedSession]:
+    """The lines of the record of the sessions that ran at some point
+    from start on (see recorded_sessions), as a trace of that time reads
+    them: each as it is, but those that tell of the address of a filtered
+    session, which have no end.
+
+    An address is noted as its session starts and is over only once it
+    is given again, which may be never: its line is then among those of
+    every later time. Left as it is, a trace would go back to when the
+    address was noted (see Recorded.stay) and have what that session
+    asked the egress proxy for as the doing of a later one. So it is held
+    to the time of each session the record of starts has then in its
+    container, as the dashboard holds it to a run (see
+    Stay.asked_from), and left out where none of them is its own.
+
+    Where the record of starts has no session then, of a transcript no
+    sandboxed session wrote in that time, there is none to hold it to.
+    It is read from start on, no further back."""
+    held = []
+    for line in lines:
+        if line.end is not None:
+            held.append(line)
+        elif not stays:
+            held.append(dataclasses.replace(line, start=max(line.start, start)))
+        else:
+            asked = (stay.asked_from(line) for stay in stays)
+            held += [of_stay for of_stay in asked if of_stay is not None]
+    return held
 
 
 @dataclass(frozen=True)

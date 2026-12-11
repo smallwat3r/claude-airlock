@@ -500,14 +500,16 @@ def start_events(
 class Stay:
     """A session of the record of starts: the container it ran in, what
     was recorded of it, when it started, when it was over, none for one
-    that is not noted to be (see _stays), and where its model's API was
-    besides Anthropic's (see Start.model_hosts)."""
+    that is not noted to be (see _stays), where its model's API was
+    besides Anthropic's (see Start.model_hosts), and whether its network
+    was filtered."""
 
     container: str
     recorded: tuple[str, ...]
     start: float
     over: float | None
     model_hosts: tuple[str, ...] = ()
+    filtered: bool = False
 
     def holds(self, session: TracedSession) -> bool:
         """Whether a session of the record of what was recorded is this
@@ -518,6 +520,26 @@ class Stay:
             session.name == self.container
             and session.start <= until
             and (session.end is None or session.end >= self.start)
+        )
+
+    def asked_from(self, line: TracedSession) -> TracedSession | None:
+        """A line of the record that tells of an address a session of
+        this container was given (see recorded_sessions), as it is this
+        session's: from when its start was noted to when it was over,
+        and no longer than the address was its container's. A session
+        asks the egress proxy for nothing before its start is noted nor
+        once it is over, and the line of an address begins before the
+        first and ends only once the address is given again, which may
+        be never. None where it is not this session's: of another
+        container, of a session whose network was not filtered, noted
+        once it was over, or given again by the time it started."""
+        until = math.inf if self.over is None else self.over
+        if not self.filtered or line.name != self.container:
+            return None
+        if line.start > until or line.until <= self.start:
+            return None
+        return dataclasses.replace(
+            line, start=max(line.start, self.start), until=min(line.until, until)
         )
 
 
@@ -544,7 +566,16 @@ def stays_between(host: Host, start: float, end: float) -> list[Stay]:
         if began <= end and (began >= since or over is None or over >= since):
             said = Start.from_note(note)
             container = _text(note, "session")
-            found.append(Stay(container, said.recorded, began, over, said.model_hosts))
+            found.append(
+                Stay(
+                    container,
+                    said.recorded,
+                    began,
+                    over,
+                    said.model_hosts,
+                    said.net_filter,
+                )
+            )
     return found
 
 

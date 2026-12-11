@@ -26,7 +26,7 @@ from claude_airlock import files, projects, settings
 from claude_airlock.budget import Budget
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong, clean, labelled
-from claude_airlock.recording import started
+from claude_airlock.recording import records, started
 from claude_airlock.recording.changes import change_event
 from claude_airlock.recording.net import egress_log
 from claude_airlock.recording.transcripts import copies as copies_module
@@ -2255,6 +2255,89 @@ class NetworkTraceTest(LauncherTest):
     def test_a_session_without_the_filter_says_so(self):
         os.remove(self.state / "net-sessions.jsonl")
         assert "# network     not recorded" in self.trace()
+
+
+class EarlierAddressTest(LauncherTest):
+    """Two filtered sessions of one project, one after the other, the
+    address of the first not given again: what each asked the egress
+    proxy for is in its own trace, and in no later one."""
+
+    @pytest.fixture(autouse=True)
+    def two_sessions(self, sandbox: None) -> None:
+        self.then = time.time() - 1000
+        self.log = self.work / "access.log"
+        # What a session asks for is its own to write
+        self.session("claude-proj", "0a", 0, "172.20.0.5", "\x1b[31mearlier.test")
+        self.session("claude-proj", "0b", 200, "172.20.0.9", "later.test")
+
+    def noted(self, container: str, after: float, did: str, **said: object) -> None:
+        """A note of the record of starts, as a launcher added it so many
+        seconds after then."""
+        whose = {"project": str(self.project), "session": container}
+        note = {"did": did, **said, **whose, "t": self.then + after}
+        record = Path(self.host.state.starts.path)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        with open(record, "a") as notes:
+            notes.write(json.dumps(note) + "\n")
+
+    def session(
+        self, container: str, transcript: str, after: float, address: str, asked: str
+    ) -> None:
+        """A session that ran in that container for 100 seconds, from so
+        many seconds after then, as its launcher noted it: the address it
+        was given where it was filtered, its start, and its end. With the
+        transcript it wrote meanwhile, and the host it asked the egress
+        proxy for."""
+        began = self.then + after
+        if address:
+            given = records.TracedSession(
+                container, str(self.project), began - 0.5, ip=address
+            )
+            records.record_traced_session(self.host, given)
+            with open(self.log, "a") as logged:
+                logged.write(
+                    f"{began + 15:.3f} 0 {address} TCP_TUNNEL/200 4000 CONNECT"
+                    f" {asked}:443 - -\n"
+                )
+        start = started.Start("runc", "", "16g", "512", "", bool(address))
+        self.noted(container, after, started.STARTED, **start.fields())
+        self.write_transcript(transcript, prompts_at(began + 10, began + 20))
+        self.noted(container, after + 100, started.ENDED)
+
+    def trace(self, *args: str) -> str:
+        result = self.launch("--trace", *args, FAKE_ACCESS_LOG=str(self.log))
+        assert result.status == 0, result.stderr
+        return result.stdout
+
+    def test_each_session_has_what_it_asked_the_proxy_for_and_no_more(self):
+        first, second = self.trace("0a"), self.trace("0b")
+        assert "allowed  [31mearlier.test:443 x1" in first
+        assert "later.test" not in first
+        assert "allowed  later.test:443 x1" in second
+        assert "net         proxy/https CONNECT later.test:443 allowed" in second
+        assert "earlier.test" not in second
+        events = map(json.loads, self.trace("0b", "--json").splitlines())
+        asked = [event["url"] for event in events if event["what"] == "net"]
+        assert asked == ["later.test:443"]
+
+    def test_a_later_session_that_was_not_filtered_has_none_of_it(self):
+        self.session("claude-proj-2", "0c", 400, "", "")
+        shown = self.trace("0c")
+        assert "# sandbox     claude-proj-2 under runc" in shown
+        assert "# network     not recorded" in shown
+        assert "earlier.test" not in shown
+        assert "later.test" not in shown
+        assert "egress proxy" not in shown
+
+    def test_nor_has_a_later_session_that_ran_outside_the_sandbox(self):
+        # No launcher noted it: its trace has the time of its transcript,
+        # and goes no further back for an address that was not given again
+        after = self.then + 600
+        self.write_transcript("0d", prompts_at(after, after + 10))
+        shown = self.trace("0d")
+        assert "# sandbox " not in shown
+        assert "earlier.test" not in shown
+        assert "later.test" not in shown
 
 
 class CommandTest:
