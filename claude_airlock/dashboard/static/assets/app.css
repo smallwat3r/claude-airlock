@@ -1702,10 +1702,11 @@ button.ev__head:hover {
   height: var(--size-hairline);
 }
 
-/* The words looked for, in what was found */
+/* The words looked for, in what was found: in the primary text on the
+   mark, not in the colour of their line, which on it would not read */
 .hit {
   background: var(--color-mark);
-  color: inherit;
+  color: var(--color-text-primary);
 }
 
 /* Figures, facts and lists */

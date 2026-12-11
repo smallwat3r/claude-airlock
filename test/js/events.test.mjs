@@ -443,3 +443,11 @@ test("each kind tints its rows, and what went wrong takes the place of that tint
   // What is of no kind has no tint
   assert.ok(!STYLES.includes(".ev--other"));
 });
+
+test("a word found reads the same on whatever row it is found, in the primary text on an opaque mark", () => {
+  const themes = [":root {", ':root:where(:not([data-theme="dark"]))', ':root[data-theme="light"]'];
+  for (const start of themes) assert.match(themeOf(start), /--color-mark: #[0-9a-f]{6};/, start);
+  const at = STYLES.indexOf(".hit {");
+  assert.ok(at >= 0, "app.css draws no word found");
+  assert.match(STYLES.slice(at, STYLES.indexOf("}", at)), /color: var\(--color-text-primary\);/);
+});

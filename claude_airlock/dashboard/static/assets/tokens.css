@@ -164,7 +164,10 @@
   --color-accent-subtle: rgba(92, 200, 224, 0.12);
   /* What is pressed, the accent over the panel made opaque */
   --color-accent-wash: #1b2b32;
-  --color-mark: rgba(229, 192, 123, 0.28);
+  /* The words looked for, where found: opaque, under the primary text
+     whatever the colour of its line, so 4.5:1 or more on whatever row,
+     tint or cursor a word is found on */
+  --color-mark: #5c4a17;
   --color-focus-ring: #5cc8e0;
   --color-backdrop: rgba(4, 5, 7, 0.72);
 
@@ -223,7 +226,7 @@
     --color-surface-panel: #fdfdfb;
     --color-surface-sunken: #efefeb;
     --color-surface-hover: #f0f0ec;
-    --color-surface-cursor: #e4eef1;
+    --color-surface-cursor: #d2ebef;
     --color-surface-bar: #f1f1ed;
     --color-border-subtle: #e6e6e1;
     --color-border: #d9d9d3;
@@ -237,7 +240,7 @@
     --color-accent-hover: #08566a;
     --color-accent-subtle: rgba(11, 106, 128, 0.1);
     --color-accent-wash: #e5eeef;
-    --color-mark: rgba(214, 160, 0, 0.26);
+    --color-mark: #f7d56a;
     --color-focus-ring: #0b6a80;
     --color-backdrop: rgba(27, 30, 34, 0.32);
     --color-good: #1b7438;
@@ -279,7 +282,7 @@
   --color-surface-panel: #fdfdfb;
   --color-surface-sunken: #efefeb;
   --color-surface-hover: #f0f0ec;
-  --color-surface-cursor: #e4eef1;
+  --color-surface-cursor: #d2ebef;
   --color-surface-bar: #f1f1ed;
   --color-border-subtle: #e6e6e1;
   --color-border: #d9d9d3;
@@ -293,7 +296,7 @@
   --color-accent-hover: #08566a;
   --color-accent-subtle: rgba(11, 106, 128, 0.1);
   --color-accent-wash: #e5eeef;
-  --color-mark: rgba(214, 160, 0, 0.26);
+  --color-mark: #f7d56a;
   --color-focus-ring: #0b6a80;
   --color-backdrop: rgba(27, 30, 34, 0.32);
   --color-good: #1b7438;
