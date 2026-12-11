@@ -170,7 +170,6 @@ class JsonTest:
         assert api.choice_of([], [], "", "0", []).wrong is False
         assert api.choice_of([], [], "", "", []).wrong is None
         against = api.choice_of([], [], "", "", [], ["agent,user"], ["bash"])
-        assert isinstance(against, queries.EventChoice)
         assert against.not_who == {"agent", "user", "agent,user"}
         assert against.not_what == {"bash"}
 
@@ -594,7 +593,7 @@ class BoundedReadingTest(LauncherTest):
         made = Conversations(self.host)
         one = made.trace(self.host, first, False)
         assert made.trace(self.host, first, False) is one
-        holds = conversations.held_bytes(one)
+        holds = one.bytes
         assert holds > 8 * wide
         monkeypatch.setattr(conversations, "MOST_TRACES_BYTES", 2 * holds - 1)
         other = made.trace(self.host, second, False)

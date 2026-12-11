@@ -76,7 +76,6 @@ from .queries import (
     CommandQuery,
     ConversationFacts,
     ConversationQuery,
-    EventChoice,
     PlaceQuery,
     RunFacts,
     RunQuery,
@@ -745,7 +744,7 @@ def choice_of(
     something wrong and 0 for the others, texts they hold every one of,
     see searched, and not_who and not_what as lists of names, for those
     of none of them."""
-    return EventChoice(
+    return Choice(
         who=names(who),
         what=names(what),
         call=None if call not in ("0", "1") else call == "1",

@@ -21,7 +21,7 @@ while the files it was made of are as they were (see stamp):
 A session writes its transcripts, as long and as many as it likes, and
 the dashboard runs in a container: the figures and the trace are each
 read within a budget of the dashboard's own (see TRACE_BYTES), never both
-at once, the traces kept are bounded by what they hold (see held_bytes),
+at once, the traces kept are bounded by what they hold (see TraceView.bytes),
 and of a project the latest MOST_LISTED are listed, with how many are
 not (see Listed). Any of them is still found by its id.
 
@@ -37,7 +37,6 @@ import heapq
 import os
 import pickle
 import re
-import sys
 import threading
 import time
 from collections import OrderedDict
@@ -105,12 +104,9 @@ TRACE_BYTES = 256 << 20
 TRACE_SECONDS = 60.0
 FIGURES_BYTES = 128 << 20
 FIGURES_SECONDS = 30.0
-# The most bytes of traces kept, as held_bytes counts them, the least
+# The most bytes of traces kept, as TraceView.bytes counts them, the least
 # lately asked for let go first
 MOST_TRACES_BYTES = 128 << 20
-# What an event of a view takes besides its strings: what holds them,
-# its tuples and its numbers
-EVENT_BYTES = 512
 
 type Stamp = tuple[int, int, int] | None
 
@@ -240,19 +236,6 @@ class FiguresMaker(Maker[dict]):
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         made_of = stamps(host, path)
         return self.get(str(path), made_of, make, kept_for, host.project_dir)
-
-
-def held_bytes(view: TraceView) -> int:
-    """About how much a view holds, for those kept to be bounded by:
-    each of its strings as it is held, a text with one character past
-    Latin-1 at two or four bytes a character, which is a session's to
-    write, and EVENT_BYTES an event."""
-    whole = sum(sys.getsizeof(one) for one in view.full if one is not None)
-    listed = sum(
-        sys.getsizeof(shown.text) + sum(map(sys.getsizeof, shown.lines))
-        for shown in view.shown
-    )
-    return whole + listed + EVENT_BYTES * len(view.shown) + view.commands.bytes
 
 
 def _traced_view(host: Host, path: Path, made_of: object) -> TraceView:
@@ -404,7 +387,7 @@ class TraceMaker:
                 del self._asked[key]
             asked.making.set_exception(problem)
             return
-        kept = _KeptTrace(view, held_bytes(view), now, now - began)
+        kept = _KeptTrace(view, view.bytes, now, now - began)
         with self._lock:
             del self._asked[key]
             self._keep(key, kept)
