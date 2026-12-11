@@ -111,6 +111,20 @@ does as it comes, and its conversation, as on the page of a
 conversation. At the top, the `--trace` command
 that shows it in a terminal, to copy.
 
+Its records say what the session left on the host and where: its
+capture, its record of processes, the bodies of its requests to the
+model and the egress proxy's log, the lines the launcher's records hold
+of it, then of each conversation it wrote (the first 10) the transcript,
+the launcher's copy and the view. Each has its path, to copy, its size,
+when it was last written and whether it is there, and if not why: not
+recorded, not made yet while the session runs, let go of with its age
+(`CLAUDE_AIRLOCK_KEEP_DAYS`), or kept from the dashboard, whose
+container covers the directories it is not given. A record opens on a
+click with its path whole. A link is said as a link, never followed. A
+name a session chose is shown as text, on one line, a line break in it
+as `\n`, and cut at 1,024 characters: one shown other than it is has no
+button to copy it.
+
 `sessions` lists them all, the latest first, a hundred at a time and
 more as the list is scrolled. Its filter and its sort are of all of
 them, not of those shown: `reached:pypi.org` lists the sessions that
@@ -183,7 +197,11 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   project apart, and the pages fetched, by host.
 - **health**, the memory, CPU and processes of the sandbox over the
   session, as charts or as a table.
-- **record**, the header of the trace as `--trace` writes it.
+- **record**, the sessions it was written in, where it is kept on the
+  host, as on the page of a session: its transcript and those of its
+  subagents, the launcher's copies of them and its view, the first 100
+  of each with how many more, then the header of the trace as `--trace`
+  writes it.
 
 What went wrong has a bar at the left of its row and a tint under it,
 in the colour of its gravity, in the events, net, commands and files of
@@ -357,13 +375,13 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/meta` | the version of the API and of the dashboard, and when it started |
 | `GET /api/v1/overview` | the host, the totals, the sessions and the projects |
 | `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&q=...]` | the sessions a query takes, the latest first |
-| `GET /api/v1/runs/RUN` | one session and its conversations |
+| `GET /api/v1/runs/RUN` | one session, its conversations and its records |
 | `GET /api/v1/projects` | every project |
 | `GET /api/v1/projects/SLUG` | one project, and what its conversations come to |
 | `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query takes, the latest first |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
-| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures and what its events come to |
+| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, what its events come to, its records and the sessions it was written in |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=&order=&offset=&limit=]` | its events, those chosen, a page at a time |
 | `GET .../ID/events/N[?made=]` | one event, whole: with `made`, as its list said it, a 409 once the trace was read again |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, those of git and `gh` (`is=git`), flagged (`is=flagged`, or `out`, `rewrite`, `trust`) or that connected (`is=reached`), a page at a time |

@@ -10,6 +10,7 @@ route reads, none changes anything.
   GET /api/v1/runs[?slug=SLUG&...]           the runs a query takes, a
                                              page at a time
   GET /api/v1/runs/RUN                       one run, its conversations
+                                             and its records
   GET /api/v1/projects                       every project
   GET /api/v1/projects/SLUG                  one, and what its
                                              conversations come to
@@ -24,7 +25,9 @@ route reads, none changes anything.
                                              brief
   GET /api/v1/projects/SLUG/conversations/ID the trace of a conversation:
                                              its header, figures and
-                                             what its events come to
+                                             what its events come to,
+                                             its records and the runs
+                                             it was written in
   GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=...
       &order=&offset=&limit=]                its events, those chosen,
                                              a page at a time, the
@@ -60,6 +63,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from .. import __version__
 from ..recording.started import Start
@@ -82,6 +86,7 @@ from .queries import (
     searched,
 )
 from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, summed
+from .records import conversation_records, run_records
 from .traces import Choice
 from .views import TraceView
 
@@ -177,6 +182,17 @@ def _row_said(row: SessionRow) -> dict:
         "bytes": row.bytes,
         "whole": row.whole,
         "removed": row.removed,
+    }
+
+
+def _run_ref(run: Run) -> dict:
+    """A run as a conversation names the runs it was written in."""
+    return {
+        "id": run.id,
+        "container": run.container,
+        "status": run.status.value,
+        "start": run.start,
+        "over": run.over,
     }
 
 
@@ -395,11 +411,20 @@ class Dashboard:
         }
 
     def run(self, run_id: str) -> dict:
+        """A run, each of its conversations, and its records: where what
+        is kept of it is on the host, see records.py."""
         snapshot = self.catalogue.snapshot()
         found = snapshot.run(run_id)
         if found is None:
             raise NotFound("no such run")
-        return {"schema": SCHEMA, "run": self.run_said(found, self._live(), whole=True)}
+        host = found.project.host(self.catalogue.base)
+        paths = self.conversations.of_run(found)
+        records = run_records(host, found, paths, snapshot.at)
+        return {
+            "schema": SCHEMA,
+            "run": self.run_said(found, self._live(), whole=True),
+            "records": [shelf.said() for shelf in records],
+        }
 
     def _projects_said(self, snapshot: Snapshot) -> list[dict]:
         said = []
@@ -629,18 +654,30 @@ class Dashboard:
         starts = [run.start for run in snapshot.running if run.project == project]
         return min(starts) if starts else None
 
-    def _trace(
-        self, slug: str, conversation: str, wait: float | None
-    ) -> tuple[TraceView, bool]:
-        """The trace of a conversation of the project of a slug, and
-        whether a running session of the project may still write to it.
-        Waited for up to wait seconds while it is made, as long as it
-        takes without, BeingRead of conversations.py past it."""
+    def _found(self, slug: str, conversation: str) -> tuple[Snapshot, Project, Path]:
+        """The transcript of a conversation of the project of a slug."""
         snapshot, project = self._project(slug)
         host = project.host(self.catalogue.base)
         path = self.conversations.find(host, conversation)
         if path is None:
             raise NotFound("no such conversation")
+        return snapshot, project, path
+
+    def _trace(
+        self, slug: str, conversation: str, wait: float | None
+    ) -> tuple[TraceView, bool]:
+        """The trace of a conversation of the project of a slug, see
+        _trace_of."""
+        return self._trace_of(*self._found(slug, conversation), wait)
+
+    def _trace_of(
+        self, snapshot: Snapshot, project: Project, path: Path, wait: float | None
+    ) -> tuple[TraceView, bool]:
+        """The trace of a transcript of a project, and whether a running
+        session of the project may still write to it. Waited for up to
+        wait seconds while it is made, as long as it takes without,
+        BeingRead of conversations.py past it."""
+        host = project.host(self.catalogue.base)
         running = self._running_since(snapshot, project)
         live = running is not None and last_written(host, path) >= running
         return self.conversations.trace(host, path, live, wait), live
@@ -648,8 +685,23 @@ class Dashboard:
     def conversation(
         self, slug: str, conversation: str, wait: float | None = None
     ) -> dict:
-        view, live = self._trace(slug, conversation, wait)
-        return {"schema": SCHEMA, "trace": view.summary(), "live": live}
+        """The trace of a conversation, its records (see records.py) and
+        the runs it was written in, the latest first."""
+        snapshot, project, path = self._found(slug, conversation)
+        view, live = self._trace_of(snapshot, project, path, wait)
+        host = project.host(self.catalogue.base)
+        runs = [
+            run
+            for run in snapshot.runs_of(project)
+            if path in self.conversations.of_run(run)
+        ]
+        return {
+            "schema": SCHEMA,
+            "trace": view.summary(),
+            "live": live,
+            "records": [shelf.said() for shelf in conversation_records(host, path)],
+            "runs": [_run_ref(run) for run in runs],
+        }
 
     def events(
         self,

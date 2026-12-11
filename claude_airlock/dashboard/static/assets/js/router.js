@@ -149,9 +149,14 @@ export const link = {
    * @param {string} slug
    * @param {string} id
    * @param {string} [q]
+   * @param {string} [tab]
    */
-  conversation: (slug, id, q) =>
-    withQuery(`/projects/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(id)}`, q),
+  conversation: (slug, id, q, tab) =>
+    withQuery(
+      `/projects/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(id)}`,
+      q,
+      tab,
+    ),
   locked: () => "#/locked",
 };
 

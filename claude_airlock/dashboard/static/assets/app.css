@@ -66,6 +66,7 @@ td.num,
 .hbar__text,
 .head__path,
 .kbd,
+.record__whole,
 .latest,
 .legend-item,
 .length,
@@ -1974,6 +1975,102 @@ button.ev__head:hover {
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
+}
+
+/* The records of a run or a conversation, a table for each kind, with
+   its title over it */
+.records {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.records__shelf .box__title {
+  margin-bottom: var(--space-1);
+}
+
+/* The columns of every shelf as wide as those of the others, the path
+   given what they leave, the note a part of it */
+.records .table {
+  table-layout: fixed;
+}
+
+.records .col-what {
+  width: 9rem;
+}
+
+.records .col-size,
+.records .col-lines {
+  width: 5.5rem;
+}
+
+.records .col-written {
+  width: 8rem;
+}
+
+.records .col-found {
+  width: 4.5rem;
+}
+
+.records .col-note {
+  width: 30%;
+}
+
+/* What tells the records apart on a narrow screen: what each is, its
+   name and whether it is there, the rest as a row opens, with the button
+   that copies the path */
+@media (max-width: 48rem) {
+  .records .col-what {
+    width: 7rem;
+  }
+
+  .records .col-size,
+  .records .col-written,
+  .records .col-note,
+  .records .col-lines,
+  .records .col-path .copy {
+    display: none;
+  }
+}
+
+/* A record's path in a cell: its directory cut short before its name,
+   which tells the records of a shelf apart */
+.record__place {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.record__dir,
+.record__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.record__dir {
+  flex: 0 1 auto;
+  color: var(--color-text-tertiary);
+}
+
+.record__name {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* A record's path whole as its row opens, wrapped anywhere and
+   selectable as it is, its button that copies it after it */
+.record__path {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.record__whole {
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 /* How many a list given cut leaves out, under it, and under a table as

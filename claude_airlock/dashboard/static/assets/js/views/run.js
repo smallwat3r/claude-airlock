@@ -13,6 +13,7 @@ import { conversationHref, currentQuery, currentTab, link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
 import { HealthBoard } from "../components/chart.js";
+import { RecordShelves } from "../components/records.js";
 import { dataTable } from "../components/table.js";
 import {
   Empty,
@@ -382,6 +383,17 @@ export function RunPage({ run: id }) {
         : null,
     ),
     h("div", { class: "slot" }, health),
+    // Where what is kept of it is: read as the page was, a file the
+    // session writes meanwhile is its size of then
+    h(
+      "div",
+      null,
+      h(
+        Panel,
+        { title: "records" },
+        h(RecordShelves, { shelves: answer?.records ?? [], slug: run.project.slug }),
+      ),
+    ),
     h("div", null, h(RunConversations, { run })),
   ];
 }

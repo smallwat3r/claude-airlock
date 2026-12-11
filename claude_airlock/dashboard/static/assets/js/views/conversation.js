@@ -14,10 +14,11 @@ import * as store from "../store.js";
 import { HealthBoard, RankedBars } from "../components/chart.js";
 import { Timeline } from "../components/events.js";
 import { pagedTable, shownOf } from "../components/paged.js";
+import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { dataTable, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
-import { Empty, Facts, Loading, PageHeader, said, Stats, Tag } from "../components/ui.js";
+import { Empty, Facts, Loading, PageHeader, said, Stats, Status, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import {
   Failed,
@@ -34,7 +35,7 @@ import {
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, NamedCount, Run, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, NamedCount, RecordShelf, Run, RunRef, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // How often a live conversation is read again, when asked to
 const REFRESH_EVERY = 15000;
@@ -908,8 +909,30 @@ function HealthTab({ trace, live }) {
   ];
 }
 
-/** @param {{ trace: TraceRead }} props */
-function RecordTab({ trace }) {
+/**
+ * The runs a conversation was written in, each a link to its page
+ * @param {{ runs: readonly RunRef[] }} props
+ */
+function WrittenIn({ runs }) {
+  if (!runs.length) return h("span", { class: "text-quiet" }, "no session of airlock noted it");
+  return h(
+    "ul",
+    { class: "facts__list" },
+    runs.map((run) =>
+      h(
+        "li",
+        { key: run.id },
+        h(Status, { name: run.status, live: false, short: true }),
+        " ",
+        h("a", { class: "link", href: link.run(run.id) }, run.container),
+        h("span", { class: "text-quiet" }, ` ${fmt.when(run.start)}`),
+      ),
+    ),
+  );
+}
+
+/** @param {{ trace: TraceRead, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string }} props */
+function RecordTab({ trace, records, runs, slug }) {
   const { tally } = trace;
   const who = Object.entries(tally.who)
     .map(([name, number]) => `${name} ${fmt.count(number)}`)
@@ -923,8 +946,11 @@ function RecordTab({ trace }) {
           ? ["events", `${fmt.fullTime(tally.first)} to ${fmt.fullTime(tally.last)}`]
           : null,
         ["by whom", who || fmt.NONE],
+        ["written in", h(WrittenIn, { runs })],
       ],
     }),
+    h("p", { class: "ev__label" }, "where it is kept, on the host"),
+    h(RecordShelves, { shelves: records, slug }),
     h("p", { class: "ev__label" }, "header, as --trace writes it"),
     h(
       "pre",
@@ -999,7 +1025,7 @@ function tabCards(trace, live) {
         ? { detail: "out of memory", tone: "critical" }
         : { detail: `peak ${fmt.memory(peak)}` }
       : { ...unknown, detail: live && runningOf(trace.id) ? "live" : once },
-    record: { detail: "the trace's header" },
+    record: { detail: "its files and header" },
   };
 }
 
@@ -1086,9 +1112,23 @@ function useTrace(slug, id) {
  * query of its events, from the page's link. Read again, what it shows
  * changes in place: the tab open, the lists opened in it, the events
  * where the reader is in them and the focus stay.
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, problem: unknown, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, records: readonly RecordShelf[], runs: readonly RunRef[], problem: unknown, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
  */
-function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, embedded, q, tab }) {
+function TraceShown({
+  slug,
+  id,
+  trace,
+  live,
+  records,
+  runs,
+  problem,
+  auto,
+  onAuto,
+  onRefresh,
+  embedded,
+  q,
+  tab,
+}) {
   const opened = useRef(/** @type {Opened} */ (new Set())).current;
   // The same log while the trace is not read again, not drawn anew as
   // the stream says more of the session
@@ -1125,7 +1165,11 @@ function TraceShown({ slug, id, trace, live, problem, auto, onAuto, onRefresh, e
       count: trace.tally.health.samples,
       render: () => h(HealthTab, { trace, live }),
     },
-    { id: "record", label: "record", render: () => h(RecordTab, { trace }) },
+    {
+      id: "record",
+      label: "record",
+      render: () => h(RecordTab, { trace, records, runs, slug }),
+    },
   ].map((item) => ({ ...item, ...cards[/** @type {keyof typeof cards} */ (item.id)] }));
 
   return [
@@ -1168,6 +1212,8 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       id,
       trace: answer.trace,
       live: answer.live,
+      records: answer.records,
+      runs: answer.runs,
       problem,
       auto,
       onAuto: setAuto,

@@ -317,10 +317,59 @@ export interface RunsPage {
   runs: Run[];
 }
 
+/** What is at the path of a record: missing and unseen say why in its note. */
+export type Found = "file" | "directory" | "link" | "other" | "missing" | "unseen";
+
+/** A file or a directory a run or a conversation left on the host, or where one would be. */
+export interface KeptRecord {
+  /** What it is, in the page's words. */
+  what: string;
+  /** Where it is on the host, or in its volume: on one line and cut short, see altered. */
+  path: string;
+  /** Whether path is other than where the file is: a name a session chose held what is not shown, or was cut. */
+  altered: boolean;
+  /** The volume of docker it is in, empty for a path of the host. */
+  volume: string;
+  found: Found;
+  /** Of a file, and of the directory of the requests to the model what its files hold. */
+  size: number | null;
+  /** When it was last written, null where it is not there. */
+  written: number | null;
+  /** Why it is not there, or what more there is to say of it: that it is a link, not followed. */
+  note: string;
+  /** Of a record of the launcher's, how many of its lines are of the run. */
+  lines: number | null;
+}
+
+/** Records of one kind, under a title. */
+export interface RecordShelf {
+  title: string;
+  /** The first of them, in the order of their paths where a session names them. */
+  records: KeptRecord[];
+  /** How many more there are, more_of says of what. */
+  more: number;
+  more_of: string;
+  /** Whether more counts all of them, rather than as many as were looked at. */
+  counted: boolean;
+  /** The id of the conversation they are of, empty for none. */
+  conversation: string;
+}
+
+/** A run as a conversation names the runs it was written in. */
+export interface RunRef {
+  id: string;
+  container: string;
+  status: RunStatus;
+  start: number;
+  over: number | null;
+}
+
 /** GET /runs/{id}. */
 export interface RunAnswer {
   schema: Schema;
   run: RunDetail;
+  /** Where what is kept of it is on the host. */
+  records: RecordShelf[];
 }
 
 /** GET /projects. */
@@ -623,6 +672,10 @@ export interface TraceAnswer {
   trace: Trace;
   /** Whether a running session of the project may still write to it. */
   live: boolean;
+  /** Where its transcripts, the launcher's copies of them and its view are on the host. */
+  records: RecordShelf[];
+  /** The runs it was written in, the latest first. */
+  runs: RunRef[];
 }
 
 /** GET .../events: those a choice takes, a page at a time. */
