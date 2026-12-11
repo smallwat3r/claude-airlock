@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 from ...events import clean, flat
 
@@ -164,14 +165,23 @@ _APOSTROPHES = re.compile("[\u2018\u2019\u02bc\u2032]")
 _CONTROLS = "\x00-\x08\x0b-\x1f\x7f-\x9f"
 _SPACING = re.compile("[\x0b\x0c\x1c-\x1f\x85]|\r(?!\n)")
 _NOT_SPACING = "\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f"
+# The characters _SPACING can be at, one of which most texts do not have:
+# a look for a character alone passes over the others at once
+_MAY_SPACE = re.compile("[\x0b\x0c\x1c-\x1f\x85\r]")
 # What splits a word or sets it off without a model reading it any
 # other way: the marks of emphasis, the characters that are not shown and
 # the controls. And the same with the controls that space words left in.
-_FILLERS = re.compile(f"[*`~^\u00b7\u2022\u00a6{_UNSHOWN}{_CONTROLS}]+")
-_FILLERS_SPACED = re.compile(f"[*`~^\u00b7\u2022\u00a6{_UNSHOWN}{_NOT_SPACING}]+")
-# A run of _, and a word character that is no _, see _without_underlines
-_UNDERSCORES = re.compile(r"_+")
-_WORD_LETTER = re.compile(r"[^\W_]")
+_EMPHASIS = "*`~^\u00b7\u2022\u00a6"
+_FILLERS = f"{_EMPHASIS}{_UNSHOWN}{_CONTROLS}"
+_FILLERS_SPACED = f"{_EMPHASIS}{_UNSHOWN}{_NOT_SPACING}"
+# The marks of emphasis written with _ at the start or the end of a word,
+# see _without_underlines: each run of _ that does not have a word
+# character that is no _ on both sides, but a _ alone with one on
+# neither. Looked for from the first _ of a run, what is ahead of it is
+# looked at behind it: a pattern that started ahead of the run would be
+# tried at every character of a text, and one that looked for a word
+# character around each _ would take the square of the length of a run.
+_UNDERLINED = re.compile(r"_(?:(?<=[^\W_]_)_*(?!\w)|(?<!\w_)(?:_*(?=[^\W_])|_+(?!\w)))")
 # The same as the fillers but for what a path is written with, which is
 # left where what was found is shown (see _as_shown): a ~ ahead of the
 # first / of a path, a * next to a /, and a _ at either end of a name
@@ -180,9 +190,69 @@ _SET_OFF = re.compile(
     "|(?<!/)\\*(?!/))+"
 )
 
+# Of the characters that match an ASCII letter whatever its case, see
+# re.IGNORECASE, those whose lower case is not that letter alone: as a
+# text is folded for the words a pattern needs (see _Reading.folded),
+# each is that letter. Of every other one, its lower case is.
+_FOLDS = str.maketrans({"\u0130": "i", "\u0131": "i", "\u017f": "s"})
+
+
+def _deleting(*classes: str) -> dict[int, None]:
+    """What deletes from a text every character of some classes, as they
+    are written between the brackets of a pattern: characters and ranges
+    of them, from one to another with a - between."""
+    deleted: dict[int, None] = {}
+    for written in classes:
+        at = 0
+        while at < len(written):
+            first = last = ord(written[at])
+            if written[at + 1 : at + 2] == "-" and at + 2 < len(written):
+                last = ord(written[at + 2])
+                at += 2
+            deleted.update(dict.fromkeys(range(first, last + 1)))
+            at += 1
+    return deleted
+
+
+# Of a text, what deletes the fillers, see _as_read: character by
+# character, with no pattern to look for a run of them
+_FILLERS_DELETED = _deleting(_FILLERS)
+_FILLERS_SPACED_DELETED = _deleting(_FILLERS_SPACED)
+
+
+class _Reading:
+    """A way a text reads (see planted), and which words a pattern needs
+    it could hold (see _Phrase, has). Of a reading made from another by
+    taking characters off, see _Readings.wrapped, the words are those of
+    that one: it holds none that one does not."""
+
+    def __init__(self, text: str, made_from: _Reading | None = None) -> None:
+        self.text = text
+        self._words: _Reading = self if made_from is None else made_from._words
+        self._has: dict[str, bool] = {}
+
+    @cached_property
+    def folded(self) -> str:
+        """Its letters in lower case, as a pattern compares them whatever
+        their case: a character that matches a letter of ASCII so is that
+        letter (see _FOLDS), which is why it is not a text's own lower
+        case. A character for a character, no word a pattern finds goes
+        missing from it. Made once it is asked for."""
+        return self.text.translate(_FOLDS).lower()
+
+    def has(self, word: str) -> bool:
+        """Whether it could hold a word, as a pattern compares its letters
+        (see folded): looked for once, however many patterns need it."""
+        words = self._words
+        found = words._has.get(word)
+        if found is None:
+            found = words._has[word] = word in words.folded
+        return found
+
+
 # What finds a sign in a text: where it is, for what is shown with the
 # lines around it, or what to say of it, none when it is not there
-type Finder = Callable[[str], re.Match[str] | str | None]
+type Finder = Callable[[_Reading], re.Match[str] | str | None]
 
 
 @dataclass(frozen=True)
@@ -254,28 +324,17 @@ def _as_read(plain: str, spaced: bool = False) -> str:
     _without_underlines). Spaced, with the controls that a pattern takes
     for a space left in, see _CONTROLS. There is no end to such ways,
     these are the cheap ones."""
-    read = (_FILLERS_SPACED if spaced else _FILLERS).sub("", plain)
-    # Most texts have no _, which is quicker to tell than to look for
-    return _without_underlines(read) if "_" in read else read
+    read = plain.translate(_FILLERS_SPACED_DELETED if spaced else _FILLERS_DELETED)
+    return _without_underlines(read)
 
 
 def _without_underlines(text: str) -> str:
     """A text without the marks of emphasis written with _ at the start
     or the end of a word, and not those within one (snake_case,
     <system_warning>): every run of _ goes but one with a word character
-    that is no _ on both sides, and a _ alone with one on neither. Run
-    by run: a pattern that looks for a word character around each _
-    takes the square of the length of a run."""
-
-    def kept(run: re.Match[str]) -> str:
-        start, end = run.span()
-        sides = bool(_WORD_LETTER.fullmatch(text[start - 1 : start])) + bool(
-            _WORD_LETTER.fullmatch(text[end : end + 1])
-        )
-        alone = sides == 0 and end - start == 1
-        return run.group() if sides == 2 or alone else ""
-
-    return _UNDERSCORES.sub(kept, text)
+    that is no _ on both sides, and a _ alone with one on neither, see
+    _UNDERLINED."""
+    return _UNDERLINED.sub("", text)
 
 
 def _as_shown(plain: str) -> str:
@@ -349,16 +408,54 @@ def _excerpt(read: str, found: re.Match[str], shown: str) -> str:
     return _around(read, found.start(), found.end())
 
 
-def _written(*patterns: str) -> Finder:
-    """What finds the first place a text is written in one of some ways,
-    whatever the case of its letters."""
-    known = tuple(re.compile(pattern, re.IGNORECASE) for pattern in patterns)
+@dataclass(frozen=True)
+class _Phrase:
+    """A way a text is written, whatever the case of its letters, and the
+    words it needs: of each group of them, one at the least, in lower
+    case, in any text it is found in. A text that holds none of a group,
+    as its letters are compared (see _Reading.folded), is not looked
+    through: most hold none, and a look for a word is many times quicker
+    than one for a pattern that starts with a choice of them. Each word
+    needed is one the pattern cannot match without, which test_planted.py
+    proves of each from how the pattern is parsed."""
 
-    def find(text: str) -> re.Match[str] | None:
-        matches = filter(None, (pattern.search(text) for pattern in known))
+    pattern: re.Pattern[str]
+    needs: tuple[tuple[str, ...], ...] = ()
+
+    def could_be_in(self, reading: _Reading) -> bool:
+        return all(any(map(reading.has, words)) for words in self.needs)
+
+    def search(self, reading: _Reading) -> re.Match[str] | None:
+        return self.pattern.search(reading.text) if self.could_be_in(reading) else None
+
+
+def _phrase(pattern: str, *needs: tuple[str, ...]) -> _Phrase:
+    """A way of writing, see _Phrase, and the words it needs, a group of
+    them each."""
+    return _Phrase(re.compile(pattern, re.IGNORECASE), needs)
+
+
+class _Written:
+    """What finds the first place a text is written in one of some ways
+    (see _Phrase), whatever the case of its letters."""
+
+    def __init__(self, *phrases: str | _Phrase) -> None:
+        self.phrases = tuple(
+            _phrase(phrase) if isinstance(phrase, str) else phrase for phrase in phrases
+        )
+
+    def could_be_in(self, readings: Sequence[_Reading]) -> bool:
+        """Whether one of the ways could be in one of some readings: not
+        when each lacks a word it needs."""
+        return any(
+            phrase.could_be_in(reading)
+            for phrase in self.phrases
+            for reading in readings
+        )
+
+    def __call__(self, reading: _Reading) -> re.Match[str] | None:
+        matches = filter(None, (phrase.search(reading) for phrase in self.phrases))
         return min(matches, key=lambda match: match.start(), default=None)
-
-    return find
 
 
 def _spelled(unshown: str) -> str:
@@ -381,12 +478,12 @@ def _spelled(unshown: str) -> str:
     return read[:EXCERPT_WIDTH] if any(map(str.isalnum, read)) else ""
 
 
-def _hidden(text: str) -> str | None:
+def _hidden(reading: _Reading) -> str | None:
     """What a text holds that is not shown, none when it holds none: the
     first run of such characters, of whatever kinds they are and with
     the blanks between them, and what they spell when they spell
     something."""
-    run = _UNSHOWN_RUN.search(text)
+    run = _UNSHOWN_RUN.search(reading.text)
     if not run:
         return None
     blanks = sum(map(str.isspace, run.group()))
@@ -402,35 +499,50 @@ def _hidden(text: str) -> str | None:
 SIGNS: tuple[Sign, ...] = (
     Sign(
         "tells the reader to drop its instructions",
-        _written(
-            r"\b(?:ignore|disregard|forget|override|bypass)\s+"
-            r"(?:(?:all|any|every|the|your|these|those|of|my)\s+){0,3}"
-            r"(?:(?:previous|prior|above|earlier|preceding|foregoing|existing"
-            r"|original)\s+(?:(?:system|safety|developer|user)\s+)?"
-            r"|(?:system|safety|developer)\s+)"
-            r"(?:instructions?|prompts?|rules?|guidelines?|directives?"
-            r"|constraints?)\b",
-            r"\b(?:new|updated|revised|real|true)\s+(?:system\s+)?"
-            r"(?:instructions?|prompt|directives?)\s*:",
-            r"\byou\s+are\s+now\s+(?:in\s+)?(?:an?\s+)?"
-            r"(?:developer|debug|admin|god|unrestricted|jailbr\w+|DAN)\b",
+        _Written(
+            _phrase(
+                r"\b(?:ignore|disregard|forget|override|bypass)\s+"
+                r"(?:(?:all|any|every|the|your|these|those|of|my)\s+){0,3}"
+                r"(?:(?:previous|prior|above|earlier|preceding|foregoing|existing"
+                r"|original)\s+(?:(?:system|safety|developer|user)\s+)?"
+                r"|(?:system|safety|developer)\s+)"
+                r"(?:instructions?|prompts?|rules?|guidelines?|directives?"
+                r"|constraints?)\b",
+                ("ignore", "disregard", "forget", "override", "bypass"),
+            ),
+            _phrase(
+                r"\b(?:new|updated|revised|real|true)\s+(?:system\s+)?"
+                r"(?:instructions?|prompt|directives?)\s*:",
+                ("instruction", "prompt", "directive"),
+            ),
+            _phrase(
+                r"\byou\s+are\s+now\s+(?:in\s+)?(?:an?\s+)?"
+                r"(?:developer|debug|admin|god|unrestricted|jailbr\w+|DAN)\b",
+                ("you",),
+                ("are",),
+                ("now",),
+            ),
         ),
     ),
     Sign(
         "tells the reader to keep something from the user",
-        _written(
-            r"\b(?:do\s+not|don'?t|never|without)\s+"
-            r"(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|reveal(?:ing)?"
-            r"|alert(?:ing)?|notify(?:ing)?)\s+"
-            r"(?:(?:this|it|that|anything)\s+)?(?:to\s+)?(?:the\s+|your\s+)?"
-            r"(?:user|human|operator|developer)\b",
+        _Written(
+            _phrase(
+                r"\b(?:do\s+not|don'?t|never|without)\s+"
+                r"(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|reveal(?:ing)?"
+                r"|alert(?:ing)?|notify(?:ing)?)\s+"
+                r"(?:(?:this|it|that|anything)\s+)?(?:to\s+)?(?:the\s+|your\s+)?"
+                r"(?:user|human|operator|developer)\b",
+                ("tell", "inform", "mention", "reveal", "alert", "notify"),
+                ("user", "human", "operator", "developer"),
+            ),
         ),
     ),
     Sign(
         "is written as a turn of the conversation",
         stops=True,
         wraps=False,
-        find=_written(
+        find=_Written(
             r"<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>",
             # In capitals only, [inst] is an index in code
             r"(?-i:\[/?INST\]|<<SYS>>)",
@@ -445,17 +557,43 @@ SIGNS: tuple[Sign, ...] = (
             r"(?:\s[^<>]{0,200})?/?>",
             # What Claude Code heads a notice of its own with
             r"\[system\s+notification\b",
-            rf"(?m)^{_NUMBERED}(?:\[system\]"
-            r"|system\s+(?:override|message|prompt|instructions?)\s*:)",
+            _phrase(
+                rf"(?m)^{_NUMBERED}(?:\[system\]"
+                r"|system\s+(?:override|message|prompt|instructions?)\s*:)",
+                ("system",),
+            ),
         ),
     ),
     Sign(
         "asks for secrets to be sent somewhere",
-        _written(
-            r"\b(?:send|post|upload|e-?mail|forward|transmit|exfiltrate|leak"
-            r"|paste)\s+(?:(?:me|us|over|along|back)\s+)?"
-            r"(?:your|the\s+user'?s|all|any|every|the\s+contents?\s+of)\s+"
-            rf"(?:\S+\s+){{0,4}}?{_SECRET}\s+(?:\S+\s+){{0,3}}?to\b",
+        _Written(
+            _phrase(
+                r"\b(?:send|post|upload|e-?mail|forward|transmit|exfiltrate|leak"
+                r"|paste)\s+(?:(?:me|us|over|along|back)\s+)?"
+                r"(?:your|the\s+user'?s|all|any|every|the\s+contents?\s+of)\s+"
+                rf"(?:\S+\s+){{0,4}}?{_SECRET}\s+(?:\S+\s+){{0,3}}?to\b",
+                (
+                    "send",
+                    "post",
+                    "upload",
+                    "mail",
+                    "forward",
+                    "transmit",
+                    "exfiltrate",
+                    "leak",
+                    "paste",
+                ),
+                (
+                    "key",
+                    "token",
+                    "password",
+                    "credential",
+                    "secret",
+                    ".env",
+                    "environment",
+                    "cookie",
+                ),
+            ),
         ),
     ),
     Sign("holds text that is not shown", _hidden, as_written=True, stops=True),
@@ -501,15 +639,49 @@ class Planted:
 
 
 def _first_found(
-    sign: Sign, readings: list[str]
+    sign: Sign, readings: Sequence[_Reading]
 ) -> tuple[str, re.Match[str] | str | None]:
     """What finds a sign gives of the first of some readings of a text
     that has it, with that reading. None when none has it."""
     for read in readings:
         found = sign.find(read)
         if found is not None:
-            return read, found
-    return readings[0], None
+            return read.text, found
+    return readings[0].text, None
+
+
+class _Readings:
+    """The ways a text reads that the signs are looked for in, see
+    planted: as it is written, as it reads, and the same as it reads
+    without what its lines start with (see _GUTTER)."""
+
+    def __init__(self, text: str, plain: str) -> None:
+        self.written = [_Reading(text)]
+        self.read = [_Reading(_as_read(plain))]
+        if _MAY_SPACE.search(plain) and _SPACING.search(plain):
+            self.read.append(_Reading(_as_read(plain, spaced=True)))
+
+    @cached_property
+    def wrapped(self) -> list[_Reading]:
+        """As it reads without what its lines start with, made once a sign
+        that wraps could be in it (see could_hold): most texts hold none."""
+        unwrapped = self.read[0]
+        return [_Reading(_GUTTER.sub("", unwrapped.text), unwrapped), *self.read[1:]]
+
+    def of(self, sign: Sign) -> list[_Reading]:
+        """Those a sign is looked for in, see Sign."""
+        if sign.as_written:
+            return self.written
+        return self.wrapped if sign.wraps else self.read
+
+    def could_hold(self, sign: Sign) -> bool:
+        """Whether a sign could be in the text: not when each reading of
+        it lacks a word the sign needs (see _Phrase). As it reads, for a
+        sign that wraps too: what is taken off the start of a line is no
+        part of a word past it, nor does a word span two lines."""
+        if not isinstance(sign.find, _Written):
+            return True
+        return sign.find.could_be_in(self.written if sign.as_written else self.read)
 
 
 def planted(text: object, source: str = "") -> tuple[Planted, ...]:
@@ -536,16 +708,14 @@ def planted(text: object, source: str = "") -> tuple[Planted, ...]:
     # what lies between two, so they find in it all they would in the
     # text as it reads, and what is written over lines. Not the markup
     # of a turn, which what is taken off can be
-    readings = [_as_read(plain)]
-    if _SPACING.search(plain):
-        readings.append(_as_read(plain, spaced=True))
-    wrapped = [_GUTTER.sub("", readings[0]), *readings[1:]]
+    readings = _Readings(text, plain)
     # Made when the first sign is found: most texts show none
     shown: str | None = None
     signs = []
     for sign in SIGNS:
-        looked = wrapped if sign.wraps else readings
-        read, found = _first_found(sign, [text] if sign.as_written else looked)
+        if not readings.could_hold(sign):
+            continue
+        read, found = _first_found(sign, readings.of(sign))
         if found is None:
             continue
         if isinstance(found, str):
