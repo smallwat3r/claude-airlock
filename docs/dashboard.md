@@ -82,7 +82,9 @@ calls, failed calls, cost, network (open or filtered, and the doors
 opened, such as the SSH agent) and the latest thing they did. Under
 them, the sessions that ended, latest first, and a log of every event
 of the running sessions as it comes, which `/` filters and `pause`
-holds still. The log starts when the dashboard picks a session up, as
+holds still, coloured and marked as the events of a conversation are
+(see [A project, and a conversation](#a-project-and-a-conversation)).
+The log starts when the dashboard picks a session up, as
 it opens or as the session starts, so the notes under it say what it
 leaves out: of a session already running, all but its last 10 events
 (see [Following a session](trace.md#following-a-session)), and what
@@ -143,7 +145,18 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   which `--trace --verbose` shows. The search looks through every line
   of an event, as far as its first 819,200 characters. The buttons
   above choose the chat alone, the tool calls, the network, the
-  processes, the health, the doors or what went wrong.
+  processes, the health, the doors or what went wrong. Each event says
+  what it is in the colour of its kind, the colour of the mark on the
+  button that chooses it, so the buttons are the legend. A tool call is
+  of the tools whatever the session named its tool, and what the
+  launcher noted, such as how the sandbox started, is of none.
+  `colours`, or `c`, turns the colours off and on, and `delta`, or `d`,
+  adds the time since the event before each, of those shown: in
+  milliseconds below a second, in seconds to a tenth below a minute,
+  then in minutes and seconds. One of 10 seconds or more, a wait or a
+  stall, is brighter than the others. The first event has none, and
+  newest first the last one shown has none until the next page is read.
+  Both are kept for the pages opened after, as the order is.
 - **net**, where the session connected: each destination with its port,
   protocol, connections and bytes sent and received, in red those the
   egress filter denied and those refused or never answered, hosts not
@@ -171,6 +184,16 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 - **health**, the memory, CPU and processes of the sandbox over the
   session, as charts or as a table.
 - **record**, the header of the trace as `--trace` writes it.
+
+What went wrong has a bar at the left of its row and a tint under it,
+in the colour of its gravity, in the events, net, commands and files of
+a conversation and on `network`: red for an event that went wrong, a
+connection the egress filter denied, refused or never answered, and a
+command that rewrites history or throws work away, orange for a place
+flagged and a command that changes what is trusted, amber for a command
+that sends something out and a file written outside the project. Each
+says it in words too, and the bar and the tint stay with the colours of
+the kinds off.
 
 A conversation that a running session still writes to reads its trace
 again on `refresh`, or every 15 seconds once that is ticked: its calls,
