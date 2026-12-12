@@ -102,8 +102,10 @@ proxy's log, and for each conversation the transcript, the launcher's
 copy and the dashboard's view. Each comes with its path, size, last
 write and, when it is missing, why: not recorded, not written yet,
 expired (`CLAUDE_AIRLOCK_KEEP_DAYS`), or out of the dashboard's reach.
-Names a session chose are shown as plain text, on one line. Each list
-shows its first 3 records, and `+N more` shows the rest.
+Names a session chose are shown as plain text, on one line. The
+conversations are one table, a line each with the size of its
+transcript, copy and view, that opens on their paths. Each list shows
+its first 3 lines, and `+N more` shows the rest.
 
 `sessions` lists them all, latest first, loading more as you scroll.
 Its filter and sort cover every session, not only those loaded:
