@@ -576,13 +576,18 @@ class DigestTest(LauncherTest):
         transcript = self.write_transcript("0a", [])
         entry = json.dumps(prompts_at(time.time())[0])
         away = self.work / "away"
+        # Put back once the launcher has noted the link, however long its
+        # next listing takes to come: a slow one is put off for longer
+        notes = self.state / "transcripts"
+        noted = f"grep -qs 'a link in its place' '{notes}'/*/*.beyond"
+        wait = f"n=0; until {noted} || [ $n -ge 300 ]; do sleep 0.1; n=$((n+1)); done"
         # Written to, followed, then moved where the launcher cannot follow
         # with a link left, written to there, and put back
         hidden = (
             f"echo '{entry}' >> '{transcript}'; sleep 1.2;"
             f" mv '{self.transcripts}' '{away}';"
             f" ln -s /nowhere/on/the/host '{self.transcripts}';"
-            f" echo '{entry}' >> '{away}/{transcript.name}'; sleep 1.2;"
+            f" echo '{entry}' >> '{away}/{transcript.name}'; {wait};"
             f" rm '{self.transcripts}'; mv '{away}' '{self.transcripts}'"
         )
         said = self.session(session=hidden)
