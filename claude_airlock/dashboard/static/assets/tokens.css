@@ -15,9 +15,12 @@
    Cyrillic, punctuation, currency, arrows and geometric shapes
    (pyftsubset --unicodes=U+0000-024F,U+0370-03FF,U+0400-04FF,
    U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2100-2122,U+2190-21FF,U+2212,
-   U+2264-2265,U+25A0-25FF,U+2713,U+2717 --layout-features='*', then
-   woff2_compress): a character past those is drawn in the system's
-   face, see --font-sans. Held back until loaded, which on the loopback
+   U+2264-2265,U+25A0-25FF,U+2713,U+2717 --layout-features='*'
+   --notdef-outline --recalc-bounds, then woff2_compress): a character
+   past those is drawn in the system's face, see --font-sans. The bounds
+   of some of the release's glyphs are a unit or two off, which Firefox
+   puts right with a warning in the console for each, so they are worked
+   out again. Held back until loaded, which on the loopback
    is at once: a page drawn in another face first would move under the
    reader. */
 @font-face {
