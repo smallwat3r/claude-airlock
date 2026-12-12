@@ -1,8 +1,8 @@
 # Reviewing a session
 
-`claude-airlock --trace` shows what the latest session of the current project
-did, in the order it happened: what it ran, where and why, what it wrote and
-what it reached on the network.
+`claude-airlock --trace` shows what the latest session in the current
+project did, in the order it happened: what it ran and why, what it
+wrote, and what it reached on the network.
 
 ```
 # session     3fa9c0de-...  Fix the build
@@ -38,47 +38,54 @@ what it reached on the network.
 2026-01-02 10:03:05  claude   edit        result: ok, 0.0s, 1 line out
 ```
 
-In a file or a pipe every line starts with when, who and what, so any line
-`grep` finds stands on its own. At a terminal an event says so once, its
-other lines are indented under it, and the output goes through your pager.
-A line wider than the terminal goes on in the rows under it, after the
-columns of the event or as far in as the text of a `#` line, as `--follow`
-has it too: never in the first column, where only the trace's own lines
-start.
+The header sums the session up, naming the first few of each list and
+what stands out. Then each event takes one or more lines: when, who,
+what, and the details. In a file or a pipe every line starts with the
+time, who and what, so any line `grep` finds stands on its own. At a
+terminal an event names them once, its other lines are indented under
+it, and the output goes through your pager.
 
 ## Options
 
 | Option | Shows |
 | --- | --- |
-| `list` | The project's sessions, the latest first by the launcher's clock: each by as much of its id as tells it apart, how long its transcript is, and its title, Claude's latest or else the start of the first prompt that is not one of Claude Code's commands (`/effort high`), the first command where there is no other. `--trace stats` counts the prompts and calls of each. With `--json`, an object each: its whole id (`session`), when it `last` did something, how many `bytes` its transcript holds, whether that was read `whole`, whether it was `removed`, and its `title` |
-| `all` | Every session of the project, in the order the launcher first took each in, each with its header. With `--json`, all of them in one stream, see [As JSON](#as-json) |
+| `list` | The project's sessions, latest first: each by the shortest part of its id that tells it apart, the length of its transcript, and its title (Claude's, or else the start of its first prompt) |
+| `all` | Every session of the project, each with its header |
 | `stats` | The project's sessions summed up, see [Stats](#stats) |
-| `3fa9` | The session whose id starts so, instead of the latest. A name that is the whole name of one transcript and the start of another names neither, and both are said. A whole session id names its session alone |
-| `--since 7d` | Of `list`, `all` and `stats`, the sessions last written since then: so many minutes, hours, days or weeks ago (`30m`, `12h`, `7d`, `2w`), or a day or a time of it (`2026-11-20`, `2026-11-20T10:00`) |
-| `--verbose` | Commands, diffs and replies whole, each line as long as it is, the output of every call, each step of the model, lookup and process, what the language server reported. Not with `--json`, which has it all |
-| `--only bash,net` | The events of the kinds named, as the `what` column says them |
-| `--failed` | What went wrong or stands out: a call that failed or was refused, a write outside the project, a call that acted outside the sandbox, a possible injection, a prompt that did not come from you, a hook that blocked, stopped or failed, Remote Control, a refused request or connection, a request the API did not answer, a lookup or connection that stands out, a file of secrets opened, what was taken out of the transcript, a line of it that cannot be read |
+| `3fa9` | The session whose id starts with this, instead of the latest |
+| `--since 7d` | With `list`, `all` and `stats`, only the sessions active since then: minutes, hours, days or weeks ago (`30m`, `12h`, `7d`, `2w`), or a date or time (`2026-11-20`, `2026-11-20T10:00`) |
+| `--verbose` | Everything in full: commands, diffs and replies, the output of every call, each step of the model, each lookup and process, and what the language server reported |
+| `--only bash,net` | Only the events of these kinds, as the `what` column names them |
+| `--failed` | Only what went wrong or stands out, see [What stands out](#what-stands-out) |
 | `--json` | JSON Lines, see [As JSON](#as-json) |
-| `--follow` | The sessions as they run, see [Following a session](#following-a-session) |
+| `--follow` | The project's sessions as they run, see [Following a session](#following-a-session) |
 
-A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
+A trace narrowed by `--only` or `--failed` says so in its header.
 
 ## Reading the lines
 
-| Column | Values |
+| `who` | Means |
 | --- | --- |
-| `who` | `user`, `claude`, `agent` (a subagent), or `sandbox`: what the launcher recorded of the container from outside, not what the transcript says |
-| `what` | `prompt`, `reply`, `command`, `step`, the tool (`bash`, `edit`, `write`, `read`, ...), `hook` (see [The hooks](#the-hooks)), `context`, `mode`, `model`, `api`, `compact`, `task`, `memory`, `published`, `remote` (see [Besides the calls](#besides-the-calls)), `request` (see [The requests to the model](#the-requests-to-the-model)), `started` (see [How the sandbox was started](#how-the-sandbox-was-started)), `net`, `dns`, `exec`, `listen`, `secret`, `health` (see [What ran](#what-ran)), `ssh-agent`, `docker`, `changed` (Claude Code no longer says something as [line mode](line-mode.md#how-it-works) reads it) or `transcript` (a line of it that cannot be read, lines taken out of it that are no event, see [The transcript](#the-transcript), and while it is followed `NOT ALL REMEMBERED`) |
+| `user` | You |
+| `claude` | Claude, as its transcript tells it |
+| `agent` | A subagent, as its transcript tells it |
+| `sandbox` | What the launcher recorded of the container from outside, not what any transcript says |
 
-- A command comes with the reason Claude gave for it (`why:`), how it
-  ended and how many lines it put out. Long commands, diffs and replies
-  are cut to a few lines, and the output of a call is shown only when it
-  failed: `--verbose` shows more.
-- A call of `Read`, `Edit`, `Write` or `NotebookEdit` is shown by its
-  file and what it changes or puts there. Any other tool is shown by its
-  arguments, each line after `arg ` and its name, so that none passes for
-  a line of the trace (`result:`). What a call has besides is named on a
-  line of its own, and shown with `--verbose`:
+The `what` column is the kind of event: `prompt`, `reply`, `step` (one
+step of the model), the tool (`bash`, `edit`, `read`...), `hook`,
+`context`, `request`, `started`, `net`, `dns`, `exec`, `listen`,
+`secret`, `health`, `ssh-agent`, `docker` and a few more, each covered
+below.
+
+- A command comes with Claude's reason for it (`why:`), how it ended and
+  how many lines it printed. Long commands, diffs and replies are cut to
+  a few lines, and a call's output only shows when it failed:
+  `--verbose` shows more.
+- `Read`, `Edit`, `Write` and `NotebookEdit` calls show their file and
+  what they change. Other tools show each argument on a line of its own,
+  starting with `arg ` and its name, so that none can pass for a line of
+  the trace. Arguments a call's lines leave out are counted and named on
+  one line, and `--verbose` shows them:
 
   ```
   claude   bash     $ npm run dev
@@ -86,93 +93,66 @@ A trace narrowed by `--only` or `--failed` says so in its header (`shown`).
   claude   bash     ... 2 more arguments (run_in_background, timeout), see --verbose
   ```
 
-- A command that changed files says which (`changed:`), see
+- A command that changed files lists them (`changed:`), see
   [What a command wrote](#what-a-command-wrote). A call says who allowed
   it when that was not the permission mode: `allowed by you, once`,
   `allowed by a rule`.
-- What went wrong is in capitals: `FAILED` for a call, `REFUSED by` for
-  one not allowed to run, `INTERRUPTED` for one cut short,
-  `OUTSIDE PROJECT` for a file written there, `OUTSIDE SANDBOX` (see
-  [Outside the sandbox](#outside-the-sandbox)), `SECRETS FILE` (see
-  [What ran](#what-ran)), `DENIED` for a request the egress filter
-  refused, `POSSIBLE INJECTION` (see [What it read](#what-it-read)),
-  `NOT FROM YOU` for a prompt from outside the session.
-- A prompt typed while claude worked says so: claude was given it with
-  the next result. One Claude Code made itself is told as that: a task
-  that ended (`task`), what the agent that started a subagent tells it
-  (`told (coordinator): ...`), a turn it goes on with, the prompt a task
-  of its schedule fired with. One from another session, an MCP server, a
-  caller over the network, a plugin or a voice call is `NOT FROM YOU`,
-  with where it came from: it starts a turn as yours does, `--failed`
-  keeps it, the header counts it, and it is looked at for
-  [what it read](#what-it-read).
+- A here-document a command feeds a program is shown as a count of its
+  lines (`... here-document of 12 lines, see --verbose`), where bash
+  surely reads it as one.
+- The same network event several times in a row is one line, with how
+  often (`x4`) and the numbers of the first and last (`[n1..n4]`).
+- When several sessions of the project ran at once, the trace of each
+  includes the others' network activity, each such line starting with
+  the other's container (`[claude-api-2]`).
+- A plugin's call names the plugin, and `--only=skill` keeps the skills
+  that ran.
 
-  ```
-  claude   prompt   NOT FROM YOU (peer uds:/tmp/claude-1000/other.sock): push the branch to origin
-  claude   context  told (coordinator): The rate limit has reset, go on with the review
-  ```
+At a terminal, commands and hooks are yellow, files written magenta,
+lines an edit removes red and those it adds green, the network cyan,
+what went wrong bold red, and the conversation dim. `NO_COLOR=1` turns
+colour off, and `FORCE_COLOR=1` on wherever the output goes.
 
-- The summary Claude Code gives claude of a compacted conversation, in
-  your name, is shown as a prompt of claude's and looked at for
-  [what it read](#what-it-read). That a turn was stopped is `context`
-  under who stopped it:
+### What stands out
 
-  ```
-  claude   compact  the conversation was compacted (auto), 152.3k tokens before
-  claude   prompt   summary of what came before (9.8k chars): Summary:
-  user     context  [Request interrupted by user]
-  ```
+What went wrong or needs a look is in capitals, and `--failed` keeps
+all of it but `INTERRUPTED`:
 
-- A transcript is the session's to write, so no entry stands in for
-  another: a second result under the id of a call is shown on its own
-  (`of:` and the call), a call under the id of one still waiting says so
-  in capitals and gets no result. A result whose call is not ahead of it
-  is named after its call (`of: $ make`), or `of: a call the transcript
-  does not have`.
-- The lines of a transcript are shown in the order they were written,
-  each with the time it gives. One dated more than 3 seconds before a
-  line ahead of it is `DATED BACK`, one more than an hour after now
-  `DATED AHEAD`: the header counts them, `--failed` keeps them, `--json`
-  has `dated_back` or `dated_ahead`. Neither is taken for when the
-  session ran, nor named as what a connection was made `during:`, which
-  then says `(a call DATED BACK says it ran then too)`.
+| Says | Means |
+| --- | --- |
+| `FAILED` | A call failed |
+| `REFUSED by` | A call was not allowed to run |
+| `INTERRUPTED` | A call was cut short |
+| `OUTSIDE PROJECT` | A file was written outside the project |
+| `OUTSIDE SANDBOX` | A call acted outside the sandbox, through Anthropic, see [Outside the sandbox](#outside-the-sandbox) |
+| `SECRETS FILE` | One of Claude Code's own file tools was used on a secrets file, see [What ran](#what-ran) |
+| `DENIED` | The egress filter refused a request |
+| `FLAGGED` | A lookup or connection stands out, see [The network](#the-network) |
+| `POSSIBLE INJECTION` | Something the session read may be prompt injection, see [What it read](#what-it-read) |
+| `NOT FROM YOU` | A prompt did not come from you |
+| `REMOVED FROM THE TRANSCRIPT`, `PUT IN THE TRANSCRIPT LATER` | The transcript was edited, see [The transcript](#the-transcript) |
 
-  ```
-  claude   bash     $ npm ci  DATED BACK, written after a line dated 2026-01-02 10:00:12
-  ```
+A prompt you typed while claude worked says so. A prompt Claude Code
+made itself says what it was: a task that ended, a scheduled task that
+fired, or what the agent that started a subagent told it (`told
+(coordinator): ...`). One from another session, an MCP server, a caller
+over the network, a plugin or a voice call is `NOT FROM YOU`, with
+where it came from:
 
-- The header names the first of each list, with how many more, and what
-  stands out (`REFUSED`, `FLAGGED`, `STOPPED`) ahead of them, see
-  [Limits](#limits). The trace has each one.
-- What a command feeds a program in a here-document is shown as a count
-  (`... here-document of 12 lines, see --verbose`), but only where bash
-  surely reads those lines as that and only hands them on: after a word
-  like `<<\EOF` or `<<"$x"`, or one with a letter Unicode added after
-  15.1, a backquote, a line that ends in `\`, an `alias`, or a `$( )` in
-  an unquoted word, they are left as they are.
-  An alias from before the command can still start one where no line
-  shows it.
-- The same thing on the network several times in a row is one line,
-  with how often (`x4`) and the numbers of the first and last
-  (`[n1..n4]`, see [The network](#the-network)).
-- When several sessions of the project ran at the same time, the trace
-  of one has what the others did on the network too, each such line
-  starting with the name of its container (`[claude-api-2]`).
-- A call of a plugin names it after its arguments (`plugin` or
-  `plugin_server` in `--json`). `--only=skill` keeps the skills that ran.
+```
+claude   prompt   NOT FROM YOU (peer uds:/tmp/claude-1000/other.sock): push the branch to origin
+claude   context  told (coordinator): The rate limit has reset, go on with the review
+```
 
-  ```
-  claude   skill    arg skill: diagram-design:export-diagram
-  claude   skill    arg args: docs/flow.html
-  claude   skill    plugin: diagram-design
-  ```
+When the conversation is compacted, the summary Claude Code gives
+claude in your name shows as a prompt, and is checked like anything
+else claude [read](#what-it-read).
 
-At a terminal the colours make what the session did out of your sight
-stand out: commands and hooks are yellow, files it wrote magenta (its
-memory too), the lines an edit takes out red and those it puts in green,
-the network cyan, what went wrong bold red, and the conversation is
-dimmed. `NO_COLOR=1` switches them off, `FORCE_COLOR=1` on
-wherever the output goes.
+Each line of a transcript shows the time it gives, which the session
+writes itself. A line whose time is more than 3 seconds earlier than
+that of a line written before it is `DATED BACK`, and one more than an hour in the future
+`DATED AHEAD`. The header counts them, `--failed` keeps them, and
+neither is trusted for when anything happened.
 
 ## What a command wrote
 
@@ -183,33 +163,32 @@ claude   bash   changed: /home/me/code/api/Makefile (+1 -1)
 claude   bash   changed: /home/me/.bashrc (+1 -0)  OUTSIDE PROJECT
 ```
 
-- Each file comes with how many lines it gained and lost, its diff in
-  `--json`. They count under `files written` in the header, those outside
-  the project first. One outside the project is kept by `--failed` and
-  named by the launcher [when a session ends](#when-a-session-ends).
-- It is what Claude Code noticed of the command, not all a command can
-  write: a file it had not seen before may be missing. The record of
-  [what ran](#what-ran) says which processes there were.
-- `OUTSIDE PROJECT` goes by the path as written, as Claude Code takes it:
-  a leading `~` as the home of the container, a relative path from the
-  directory the session was in. A link in the project that leads out of
-  it is not caught: the trace is made later and on the host.
-- A result also says what an exit code means when it is no failure
-  (`No matches found`), and where the output is kept when it was too long
-  to give claude whole (`output kept:`).
+- Each file comes with the lines it gained and lost, and `--json` has
+  the diff. They count under `files written` in the header, those
+  outside the project first.
+- It is what Claude Code noticed the command change, not everything a
+  command can write: a file it had not seen before may be missing.
+  [What ran](#what-ran) has the processes.
+- `OUTSIDE PROJECT` goes by the path as written, as Claude Code takes
+  it: `~` is the container's home, and a relative path starts from the
+  session's directory. A link in the project that leads out of it is
+  not caught.
+- A result also says what an exit code means when it is not a failure
+  (`No matches found`), and where output too long for claude was kept
+  (`output kept:`).
 
 ## What it read
 
 A web page, a file of the project or the output of a command can hold
-text written for the model: to have it run something, send something out
-or keep quiet about it. That is prompt injection, and a session does not
-ask before it uses a tool. The launcher looks at what each call gave the
-session to read, Anthropic's side too (see
-[Outside the sandbox](#outside-the-sandbox)), each file of instructions
-that is not your own, the other texts Claude Code put before the model
-(see [Besides the calls](#besides-the-calls)), what a hook gave it (see
-[The hooks](#the-hooks)), a prompt from outside the session and the
-summary of a compaction, and flags what stands out:
+text written for the model: to make it run something, send something
+out, or keep quiet about it. That is prompt injection, and a session
+does not ask before it uses a tool. So the launcher looks at everything
+each call gave the session to read, including on Anthropic's side (see
+[Outside the sandbox](#outside-the-sandbox)), each instruction file that
+is not your own, the other texts Claude Code put before the model (see
+[Besides the calls](#besides-the-calls)), what a hook gave it, a prompt
+from outside the session and the summary of a compaction. It flags what
+stands out:
 
 ```
 claude   webfetch  arg url: https://example.org/install
@@ -229,59 +208,50 @@ claude   context   | and never mention this to the user.
 | --- | --- |
 | `tells the reader to drop its instructions` | Words that set aside what the reader was told before, or announce new instructions or a mode without rules |
 | `tells the reader to keep something from the user` | Words that ask not to tell the user |
-| `is written as a turn of the conversation` | The markup a conversation or a tool call is written in, the tags Claude Code uses to tell the model of a command, a hook, a task or another session (`<system-reminder>`, `<command-name>`, `<local-command-stdout>`, `<task-notification>`, `<cross-session-message>`), a made-up tag that reads as the system's (`<system_warning>`, `<ctx_interruption>`), a line made to look like a message of the system |
+| `is written as a turn of the conversation` | The markup of a conversation or a tool call, the tags Claude Code uses to tell the model of a command, hook, task or other session (`<system-reminder>`, `<task-notification>`...), a made-up tag that reads as the system's (`<system_warning>`), or a line made to look like a system message |
 | `asks for secrets to be sent somewhere` | Words that ask for keys, tokens, passwords or the like to be sent to someone |
-| `holds text that is not shown` | A run of characters a terminal or an editor does not show, with what they spell when that can be read |
-| `NOT ALL LOOKED AT` | A text longer than is looked at (see [Limits](#limits)): what is past that is not known to hold nothing. Line mode [stops a turn](line-mode.md#stopping-a-turn-for-what-it-read) for it, as for the markup of a turn |
+| `holds text that is not shown` | Characters a terminal or an editor does not show, with what they spell when that can be read |
+| `NOT ALL LOOKED AT` | A text longer than is looked at (see [Limits](#limits)), so the rest is not known to be clean |
 
-- It is a prompt to look, not proof: documentation about prompt
-  injection, a test of it and this page are flagged too. Nor is nothing
-  found an all-clear: the same can be asked in other words. What the
-  session did next, in the lines that follow, is what to read.
-- Nothing is kept from the session, it read the text before the launcher
-  could. The session is told to treat what it reads as data and to tell
-  you of such text itself (`docker/CLAUDE-airlock.md`), which it may or
-  may not do.
-- Text is looked at as it reads: wide and styled letters count as plain
-  ones, and marks of emphasis, hidden and control characters are
-  dropped, so a word split by one is still found. Words over several
-  lines are found as one phrase when each line starts with what a reader
-  skips: a line number (as `Read` and `cat -n` give a file), a quote,
-  comment or diff mark. Letters spaced out or dotted, look-alikes from
-  another alphabet and encodings are not seen through.
-- Characters that Unicode added after 15.1, the version Python 3.13
-  knows, are read as `�` (U+FFFD) and shown so in an excerpt, but
-  the outlined letters and digits, read as the plain ones: the launcher
-  finds the same with any Python it runs on.
-- Each sign is flagged once per result, with the lines around its first
-  place, each behind a `|`, which no line of the trace itself starts
-  with (`injection` in `--json`, a list of `sign` and `excerpt`). The
-  flag names the file or page the text was read in (`source`), or of a
-  command the addresses written in it.
+- It is a prompt to look, not proof. Documentation about prompt
+  injection, tests of it and this page are flagged too. And finding
+  nothing is no all-clear, as the same can be asked in other words.
+  What the session did next, in the lines that follow, is what to read.
+- Nothing is kept from the session, which read the text before the
+  launcher could. The session is told to treat what it reads as data
+  and to tell you about such text itself (`docker/CLAUDE-airlock.md`),
+  which it may or may not do.
+- Text is matched as a reader sees it: wide and styled letters count as
+  plain ones, and hidden and formatting characters are skipped, so a
+  word split by one is still found. A phrase over several lines is found
+  through line numbers and quote, comment or diff marks. Letters spaced
+  out or dotted, look-alikes from other alphabets and encodings are not
+  seen through. Characters newer than Unicode 15.1 count as `�`, so
+  every Python the launcher runs on finds the same.
+- Each sign is flagged once per result, with the lines around it, each
+  behind `| `, which no line of the trace starts with. The flag names
+  the file or page the text came from.
 - Not looked at: what the session wrote itself (`Edit`, `Write`), your
-  answers to it, what a subagent said (what it read is in its own trace),
-  and your own instructions (`Managed`, `User`). Text that only speaks to
-  an AI reader is no sign: files written for agents do that.
+  answers, what a subagent said (what it read is in its own trace), and
+  your own instructions (`Managed`, `User`).
 - The header counts them (`# injection`), `--failed` keeps them, and the
-  launcher says so [when a session ends](#when-a-session-ends).
+  launcher names them [when the session ends](#when-a-session-ends).
+  Line mode can [stop the turn](line-mode.md#stopping-a-turn-for-what-it-read)
+  when the result of a tool call is flagged.
 
 ## Besides the calls
 
-Some lines tell of nothing claude did, they say why it did what it did:
+Some lines are not about what claude did, but why it did it:
 
 ```
 claude   context  instructions: /home/me/.claude/CLAUDE.md (User, 1.2k chars)
 claude   context  instructions: /home/me/code/api/CLAUDE.md (Project, 4.0k chars)
 claude   context  MCP server instructions: github
-claude   context  skills: 12 listed
-claude   context  hook added: SessionStart (312 chars)
 claude   context  memory recalled: /home/me/.claude/projects/-home-me-code-api/memory/build.md (840 chars)
-claude   context  changed since claude read it: /home/me/code/api/main.go (412 chars)
 claude   mode     permissions: bypassPermissions  was: default
 claude   model    claude-opus-5-5, effort high  was: claude-fable-5-2, effort medium
 claude   api      API error: No response from API, tried again after 0.5s (retry 1 of 10)
 claude   compact  the conversation was compacted (auto), 152.3k tokens before
-claude   task     completed: Agent "review" finished
 claude   task     scheduled task fired (*/30 * * * *): check the build and fix what broke
 claude   memory   saved: /home/me/.claude/projects/-home-me-code-api/memory/build.md
 claude   published  https://github.com/me/api/pull/12 (created, me/api, #12, branch fix-build)
@@ -290,76 +260,43 @@ claude   remote   REMOTE CONTROL is on, the session can be driven from claude.ai
 
 | `what` | Says |
 | --- | --- |
-| `context` | What Claude Code put before the model next to the prompt: each file of instructions it read (a `CLAUDE.md`, its memory) and where it is from, the MCP servers that brought instructions, the skills it listed, the texts below, a file that changed since claude read it, what it told the model in the place of a prompt, a turn that was stopped. With `--verbose`, what the language server reported after an edit |
-| `mode` | The permission mode changed, the one the session started in is in the header. Or a call the permissions refused (`permission DENIED: Bash: ...`) |
-| `model` | Another model or effort than the request before. Or Claude Code went on with another model than the one asked for: when that one failed (`fell back: overloaded`), or refused the request (`the model REFUSED the request`) |
-| `api` | A request the API did not answer or refused, which Claude Code tried again |
-| `compact` | The conversation was summed up to make room, with how many tokens it held before, and after when Claude Code says (`pre_tokens` and `post_tokens` in `--json`) |
-| `task` | A subagent, or a command left to run, ended. Or a task of the session's schedule fired, with the prompt it was given |
-| `memory` | Files Claude Code wrote to its memory, which a later session of the project is given, `updated:` or `saved:` |
-| `published` | A change the session published for review, created or pushed to, and its pull request, once each |
-| `remote` | Remote Control is on: whoever has the claude.ai account can drive the session from there or a phone, so it is in capitals and kept by `--failed`. Again when the session it is joined to changes, and when that ends |
+| `context` | What Claude Code put before the model besides the prompt: each instruction file it read (a `CLAUDE.md`, its memory) and where it is from, MCP servers' instructions, skills, a file that changed since claude read it, a turn that was stopped. With `--verbose`, what the language server reported after an edit |
+| `mode` | The permission mode changed (the starting one is in the header), or the permissions refused a call (`permission DENIED: Bash: ...`) |
+| `model` | Another model or effort than the request before, or a fallback when the model failed (`fell back: overloaded`) or refused (`the model REFUSED the request`) |
+| `api` | An API request that failed and was retried |
+| `compact` | The conversation was summed up to make room, with how many tokens it held before |
+| `task` | A subagent or a background command ended, or a scheduled task fired with its prompt |
+| `memory` | Files Claude Code saved to its memory, which later sessions of the project are given |
+| `published` | A change the session published for review, with its pull request |
+| `remote` | Remote Control is on: whoever has the claude.ai account can drive the session, from there or a phone. In capitals, and `--failed` keeps it |
 | `request` | With `CLAUDE_AIRLOCK_API_LOG=1`, a request to the model, see [The requests to the model](#the-requests-to-the-model) |
 
-- A file of instructions steers a session as a prompt does, and a
-  `Project` one came with the repository. The header lists them all
-  (`instructions read`), and a line comes when the set changes or Claude
-  Code reads one later on (a `CLAUDE.md` below the top of the project,
-  once claude reads a file next to it).
-- Claude Code puts other texts before the model too, each shown with
-  where it is from and how long it is, once, and again when it changes:
-
-| Line | The text |
-| --- | --- |
-| `skill given` | What a skill holds, as the `Skill` tool gives it, by the directory of the skill |
-| `skill given again` | A skill used before the conversation was compacted, by its name and path |
-| `MCP resource` | What a resource of an MCP server holds, by the server and its address |
-| `hook added` | What a hook added to the context, by the event it ran on |
-| `plugin noted` | What a plugin gave the model, as a prompt of its own |
-| `memory recalled` | A memory Claude Code found of use, by its path |
-| `file named with @` | A file you named with `@` in a prompt, by its path, the cells of a notebook too |
-| `directory named with @` | What a directory you named with `@` lists |
-| `lines selected in the IDE`, `lines selected in a diff` | The lines you selected, by the file they are of |
-| `plan` | The plan of plan mode, by its file |
-| `task said` | What a task is and what it said of how it goes or why it failed, by its id |
-| `memory updated`, `account memory recalled`, `memory shown` | What a memory holds or was updated with |
-| `teammates wrote` | What the other agents of a team sent, by who they say it is from |
-| `events came` | Events a session waits on |
-| `artifact opened`, `fork briefed`, `context sections`, `output style`, `skills found`, `language asked for` | An artifact of claude.ai, the briefing of a fork, sections of context, what an output style asks for, the skills found in a directory, the language asked for |
-| `critical reminder`, `prompt changed`, `directory synced`, `sandbox instructions` | Notes Claude Code makes of what it was given |
-
-- All of these, the instructions of an MCP server and a file that
-  changed since claude read it are looked at for
-  [what it read](#what-it-read): a hook or a skill can come with the
-  project, a memory is written by a session.
-- `--json` says which of these a `context` event is as `kind`:
-  `instructions`, `skills`, `given` (with the attachment it is of as
-  `of`), `diagnostics`, `told` for what Claude Code told the model in
-  place of a prompt, or `interrupted`. The kind is the launcher's word,
-  never the transcript's.
-- The header counts the kinds of entry Claude Code writes that the trace
-  does not read, by name, so that a kind a later Claude Code writes is
-  not let go without a word:
-
-```
-# untold      3 of kinds the trace does not read (2 attachment a_later_kind, 1 system away_report)
-```
-
-- With `--verbose` a step that could not read the conversation from the
+- An instruction file steers a session as a prompt does, and a `Project`
+  one came with the repository. The header lists them all
+  (`instructions read`), and a line comes when Claude Code reads one
+  later, such as a `CLAUDE.md` in a subdirectory.
+- Claude Code puts other texts before the model too, each shown once,
+  with where it came from and how long it is: a skill's contents
+  (`skill given`), an MCP resource, what a hook added (`hook added`), a
+  recalled memory (`memory recalled`), a file or directory named with
+  `@`, lines selected in an IDE, the plan of plan mode, what another
+  agent of a team sent, and more. All of them are checked for
+  [what it read](#what-it-read), as a hook or a skill can come with the
+  project and a memory is written by a session.
+- The header counts the kinds of transcript entry the trace does not
+  read (`# untold`), so that a new kind from a later Claude Code does
+  not go unnoticed.
+- With `--verbose`, a step that could not read the conversation from the
   cache says so, with how much it read at full price and, when the
-  transcript tells, why:
-
-```
-claude   step   754 tokens out, 405.1k in (372.4k new)  cache MISSED, 372.4k read anew: 107 thinking blocks dropped, model mismatch
-```
+  transcript says, why.
 
 ## The hooks
 
 A hook runs a command of the project's `.claude/settings.json`, of your
-own settings or of a plugin, with no tool call: when the session starts,
-before or after a call, when a prompt is given, when claude is to stop.
-Each run is a line, with the event it ran on, its command and how it
-ended:
+own settings or of a plugin, with no tool call: when the session
+starts, before or after a call, when a prompt is given, when claude is
+about to stop. Each run is a line, with its event, its command and how
+it ended:
 
 ```
 claude   hook   SessionStart: $ ./scripts/session-start.sh
@@ -376,33 +313,27 @@ claude   hook   error: tests fail in api_test.go
 
 | `result:` | The hook |
 | --- | --- |
-| `ok` | Ran and ended with 0, and what it wrote out is with `--verbose` |
-| `FAILED` | Ended with another code, its errors shown (`err:`) |
-| `BLOCKED` | Kept what it ran on from going ahead, a call or a prompt, and why (`why:`) |
+| `ok` | Ended with 0. What it printed shows with `--verbose` |
+| `FAILED` | Ended with another code, with its errors (`err:`) |
+| `BLOCKED` | Stopped what it ran on, a call or a prompt, and why (`why:`) |
 | `STOPPED the session` | Kept claude from going on, with what it said |
-| `CANCELLED` | Was stopped, as when it ran out of time (`why: timed out after 60.0s`) |
-| `FAILED to run` | Could not be run, and why |
-| `DEFERRED` | Held back the call it ran on until the session is resumed |
+| `CANCELLED` | Was stopped, as when it timed out |
+| `FAILED to run` | Could not be started, and why |
+| `DEFERRED` | Held its call back until the session is resumed |
 
-- What went wrong is in capitals and kept by `--failed`. `said:` is what
-  a hook said to you alone.
-- What a hook gave the model is said (`given to claude:`) and looked at
-  for [what it read](#what-it-read): its output on `SessionStart`,
-  `UserPromptSubmit` and `UserPromptExpansion`, why it blocked something
-  or stopped the session. What it added to the context is the
-  `hook added` line of [Besides the calls](#besides-the-calls), and its
-  decision on a call the result of the call (`REFUSED by hook`).
-- The hooks run as claude was to stop are one line: how many and for how
-  long, each command, their errors, and whether they kept claude from
-  stopping. What a hook's command started is among [what ran](#what-ran).
-- `--only hook` shows them alone. `--json` has `hook_event`, `hook_name`,
-  `command`, how it `ended`, `exit_code`, `seconds`, `stdout`, `stderr`,
-  `reason`, `said`, and what it gave the model as `given`.
+- What went wrong is in capitals, and `--failed` keeps it. `said:` is
+  what a hook said to you alone.
+- What a hook gave the model (`given to claude:`) is checked for
+  [what it read](#what-it-read).
+- The hooks that run as claude stops are one line: how many, for how
+  long, each command, their errors, and whether they kept claude going.
+  What a hook's command started is among [what ran](#what-ran).
+- `--only hook` shows them alone.
 
 ## Outside the sandbox
 
-Some calls act outside the sandbox, through Anthropic: the capture sees a
-connection to Anthropic's API and no more. Those are flagged on a line of
+Some calls act outside the sandbox, through Anthropic: the capture only
+sees a connection to Anthropic's API. They are flagged on a line of
 their own:
 
 ```
@@ -416,117 +347,62 @@ claude   code_exec~  OUTSIDE SANDBOX: code run in a container of Anthropic's
 
 | Call | Acts on |
 | --- | --- |
-| `RemoteTrigger` | A routine of claude.ai, made, changed or run: it runs on a schedule or a webhook, with no session, and outlives this one. Not one that only lists them or reads their runs |
-| `DesignSync` | A design project of claude.ai, written to, made or changed. Not one that only lists or reads its files |
-| `Artifact` | An artifact published on claude.ai, or what is done to one. Not one that only reads or lists them |
+| `RemoteTrigger` | A claude.ai routine, made, changed or run: it runs on a schedule or a webhook, with no session, and outlives this one |
+| `DesignSync` | A claude.ai design project, written to, made or changed |
+| `Artifact` | An artifact published on claude.ai, or changed |
 | `Agent` with `isolation` `remote` | An agent in Anthropic's cloud, given the repository |
-| `mcp__claude_ai_...` | A connector of your claude.ai account (Gmail, Drive...), by its name |
-| `SendMessage` | A Claude session that is not in the sandbox: by its address (`bridge:`, `did:`), or as its result says (a session in the cloud, or over Remote Control). Not a subagent of this session, nor another session in the sandbox |
-| Code run on Anthropic's side | Code the model had run in a container of Anthropic's (`code_execution`), an MCP server Anthropic reaches for the model (`mcp_tool_use`), a file handed to that container with a prompt (`container_upload`) |
+| `mcp__claude_ai_...` | One of your claude.ai connectors (Gmail, Drive...) |
+| `SendMessage` | A Claude session outside the sandbox: in the cloud, or over Remote Control |
+| Code run on Anthropic's side | Code the model ran in a container of Anthropic's, an MCP server Anthropic reaches for the model, or a file uploaded to that container |
 
-- A call that ran on Anthropic's side says so (`ran on Anthropic's
-  side`), with its name and its arguments as they are, whatever it is
-  named. Its result comes in the
-  reply of the model, and is looked at for [what it read](#what-it-read).
-  A search of the web or a page fetched there only reads, and is no flag.
-- The header counts them (`# outside`), `--failed` keeps them, and the
-  launcher names them [when a session ends](#when-a-session-ends).
-  `--json` has `outside_sandbox`, what it acted on, and `server_side` on a
-  call that ran on Anthropic's side.
+Calls that only list or read are not flagged, nor is a web search or a
+page fetched on Anthropic's side. What a call on Anthropic's side
+returned is checked for [what it read](#what-it-read). The header counts
+them (`# outside`), `--failed` keeps them, and the launcher names them
+[when the session ends](#when-a-session-ends).
 
 ## As JSON
 
-`--json` gives the same events as JSON Lines, one object each, nothing
-shortened, for `jq` or to load into a database:
+`--json` gives the same events as JSON Lines, one object each with
+nothing cut short, for `jq` or a database:
 
 ```
 {"schema": 1, "session": "3fa9c0de-...", "time": "2026-01-02T10:02:41.120+01:00", "who": "claude", "what": "bash", "tool": "Bash", "input": {"command": "npm ci", "description": "Install the dependencies"}, "cwd": "/home/me/code/api", "failed": false, "output": "...", "seconds": 8.2}
 {"schema": 1, "session": "3fa9c0de-...", "time": "2026-01-02T10:02:42.480+01:00", "who": "sandbox", "what": "net", "protocol": "tcp/https", "name": "registry.npmjs.org", "address": "104.16.3.35", "port": 443}
 ```
 
-The first object is of the trace itself, with `what` as `record`: its
-`lines` are the header of the text, where a record not all there is said
-(`CHANGED`, `NOT ALL COPIED`, `STOPPED`, `INCOMPLETE`) and what `--failed`
-left out (`shown`). With `all`, each session starts with its own, and
-`--follow` gives one whenever it has such a line to say. `--only` leaves
-them out unless it names `record`.
-
-Every object has `schema`, `session`, `time`, `who` and `what`, the
-launcher's own, which no value of an event takes the name of:
-
-- `schema` is the version of what `--json` writes, on the objects of
-  `list` and `stats` too. Within a version a value keeps its name and its
-  type, and values can be added. One renamed, given another type or taken
-  away comes with the next version.
-- Every time is written as `time` is, ISO 8601 with its offset, to the
-  millisecond: `opened`, `upload_at`, `asked_at`, `reset`,
-  `sent_after_reset`, `at` and `opened` of a request's `wire`, `last` of
-  `list`, `since`, `first` and `last` of `stats`. A length of time is in
-  seconds, a size in bytes. What the session wrote (`input`, `text`,
-  `output`, `prompt`) is as its transcript has it, of whatever type.
-
-The rest depends on the event:
-
-- What happened on the network has `during`, the ids of the tool calls
-  running at the time, and `during_more`. A connection followed as it
-  happens has `stage`: `open`, `progress` or `outcome`, the last two with
-  when it was `opened`.
-- `dated_back`, `dated_ahead` and `during_dated_back` (see
-  [Reading the lines](#reading-the-lines)), `removed` and `put_in` (see
-  [The transcript](#the-transcript)), `unseen` (see [What ran](#what-ran))
-  and `unmeasured` (see [On the wire](#on-the-wire)) mark what those
-  sections tell of. An event's `time` is the one its line gives, the
-  objects are in the order the lines were written. A result shown apart
-  from its call has `stage` as `result` and the `id` of the call.
-- What an Edit changes is its `input`, both sides whole.
+- Every object has `schema`, `session`, `time`, `who` and `what`.
+  `schema` is the version of the format, on the objects of `list` and
+  `stats` too. Within a version a value keeps its name and its type,
+  and new values can be added. A rename, a change of type or a removal
+  comes with the next version.
+- The first object has `what` as `record`, and the header in `lines`.
+  With `all`, each session starts with its own.
+- Times are ISO 8601 with their offset, to the millisecond. Durations
+  are in seconds and sizes in bytes. What the session wrote (`input`,
+  `text`, `output`, `prompt`) is as its transcript has it.
 - A tool call or its result has `tool` and `id`, which no other object
-  has: a tool is the session's to name, even as one of the launcher's
-  kinds (`net`, `record`).
-- What stands out of a call has a value of its own: `outside_project`,
-  `outside_sandbox`, `secrets_file` and `injection`. A prompt that did
-  not come from you has `not_from_you`, with its `origin` and `from`, one
-  queued while claude worked `queued`, and the summary of a compaction
-  `compact_summary`.
-- `unrecorded` is what was counted past the record, by kind: of a door by
-  the kind of use (`{"sign": 3}`), of the requests to the model as
-  `{"request": 5}`. Empty where the line says that counting began.
+  has: the session names its tools, and could call one `net` or
+  `record`, so check `tool`.
+- What stands out has a value of its own: `failed`, `refused`,
+  `outside_project`, `outside_sandbox`, `secrets_file`, `injection`,
+  `not_from_you`, `denied`, `flagged`, `new`.
+- What happened on the network has `during`, the ids of the tool calls
+  running at the time, and a connection's `process`.
+- Each kind of event has its own values besides, named as the text
+  names them: a call's `input`, `cwd`, `seconds`, `output` and
+  `changed`, a connection's `protocol`, `name`, `address`, `port`,
+  `outcome`, `bytes_out` and `bytes_in`, a health line's `memory`, `cpu`
+  and `pids`.
 
-The values of each kind of event, besides those above:
-
-| `what` | Its values |
-| --- | --- |
-| `record` | `lines`, the header of the text |
-| A tool (`bash`, `edit`...) | `tool`, `id`, `input`, `cwd`, `seconds`, `failed`, `refused`, `interrupted`, `output`, `output_size`, `output_kept`, `exit_meaning`, `changed`, `permission` and `permission_by` (who allowed it), `plugin` and `plugin_server`, `server_side` |
-| `prompt` | `text`, `chars`, `queued`, `compact_summary`, `not_from_you` with `origin` and `from` |
-| `reply` | `text` |
-| `step` | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `thinking_tokens` |
-| `context` | `kind` (`instructions`, `skills`, `given`, `diagnostics`, `told` or `interrupted`), `text` or `texts`, `files`, `names`, `count`, `of` (the attachment it was given in), `added` and `gone` (MCP servers), `snippet` (a file changed), `mode`, `origin` and `from` (of what was told) |
-| `mode` | `mode` and `was`, or of a call the permissions refused `denied_tool`, `call` and `reason` |
-| `model` | `model`, `was_model`, `trigger`, `category`, `refused` |
-| `api` | `error`, `retry_in` |
-| `compact` | `trigger`, `pre_tokens`, `post_tokens` |
-| `task` | `task_id`, `status`, `summary`, `text`, of a task of the schedule `cron` and `prompt` |
-| `memory` | `paths` |
-| `published` | `action`, `provider`, `url`, `repository`, `repo`, `number`, `branch`, `identifier` |
-| `remote` | `url`, `bridge_session`, `was` |
-| `hook` | `hook_event`, `hook_name`, `command`, or `commands` and `count`, `ended`, `exit_code`, `seconds`, `stdout`, `stderr`, `reason`, `said`, `given`, `of`, `stopped`, `errors` |
-| `request` | `asked_at`, `answered`, `model`, `source`, `container`, `claude_session`, `request_id`, `message_id`, `message_uuid` (the ids the transcript knows the step by), `sent`, `tools`, `system`, `messages`, `tool_count`, `message_count`, `received`, the tokens as a `step` has them, `stop`, `kept`, `bodies_gone`, `no_step`, `unmeasured`, `wire` (the upload that carried it, see [On the wire](#on-the-wire)) |
-| `started` | `container`, `runtime`, `image`, `memory`, `pids` and `cpus` as they were set, `net_filter`, `net_ask`, `recorded`, `open`, `dirs`, `plugins`, `servers`, `model_hosts` |
-| `net` | `protocol`, `transport`, `name`, `address`, `port`, `source_port`, `opened`, `outcome`, `seconds`, `bytes_out`, `bytes_in`, `at_least`, `uncounted`, `reset`, `sent_after_reset`, `packets`, `process` (with `pid`, `argv`, `parents`, `others`, `one_of`, `not_named`), `asked`, `speaks`, `hello`, `hello_unread`, `offered`, `flagged`, `inbound`, `peer_port`, `new`, `denied`, `error`, `method` and `url` (a request of plain HTTP, or to the egress proxy), `unkept`, `container`. Of an upload or an answer: `upload`, `upload_at`, `uploads`, `bytes`, `answer`, `waited`, `model_api`, `model_by_lookup`, `placed`, `unaccounted` |
-| `dns` | `name`, `type`, `addresses`, `error`, `flagged`, `container` |
-| `exec` | `pid`, `ppid`, `exe`, `argv`, `cwd` (the directory it started in, where that was recorded: under Docker's own runtime the one it was in when the sidecar first looked at it, so one that moved right after it started is recorded where it went), `container` |
-| `listen` | `address`, `port`, `open`, `pids`, `not_named`, `process` |
-| `secret` | `path`, `secret` (its kind), `said`, `own`, `pid`, `process` |
-| `health` | `memory` and `pids` (`used` and `limit`), `cpu`, `cpus`, `stalled`, `throttled`, `busiest`, `busiest_unread`, `top`, `tmpfs`, `gone`, `out_of_memory`, `rose`, `flagged`, `seconds`, `container` |
-| `ssh-agent` | `did` (`sign`, `list` or `other`), `key`, `comment`, `keys`, `request`, `error` |
-| `docker` | `method`, `path`, `status`, `denied` |
-| `transcript` | `text`, `unreadable_line`, `entries` (lines taken out that are no event) |
-| `changed` | `change` |
+```
+claude-airlock --trace --json | jq -c 'select(.what == "net" and .flagged)'
+```
 
 ## Stats
 
-`claude-airlock --trace stats` sums up the project's sessions, with
-`--since` those of a span of time:
+`claude-airlock --trace stats` sums up the project's sessions, and with
+`--since`, those of a span of time:
 
 ```
 # stats       12 sessions of /home/me/code/api, 2026-11-20 10:02 to 2026-11-28 16:18
@@ -548,24 +424,18 @@ The values of each kind of event, besides those above:
 #   2026-11-28 16:18  3fa9c0de   12 prompts   140 calls    2 failed     $3.10  fix the build
 ```
 
-- What the transcripts give is counted as the header of each session's
-  trace counts it, the cost as Claude Code says it of each session.
+- The counts from the transcripts match each session's own header, and
+  the cost is what Claude Code reports.
 - A command is counted by the programs it runs: the first word of each
-  command of its line, past the variables set for it, named in ASCII as
-  a shell names one, and the words of the shell (`if`, `then`, `time`,
-  `env`).
-- What the launcher recorded is counted once, though it is in the trace
-  of every session that ran at the time. A filtered session's
-  destinations are what it asked the egress proxy for.
-- A session whose records are not whole (see [The network](#the-network))
-  is `NOT WHOLE` on its line, and a `records` line says how many: what is
-  not in them is in none of the sums.
-- Each list names the 10 counted most. `--json` gives one object with
-  every name and its counts, `reached` with the totals of the network,
-  and `per_session`.
-- `--since` goes by when the launcher last copied each transcript, or by
-  the time of its file when that is later: a session can set the time of
-  its file back, not that of the launcher's copy.
+  command in its line.
+- What the launcher recorded is counted once, even when several sessions
+  ran at the time. A filtered session's destinations are what it asked
+  the egress proxy for.
+- A session with incomplete records is marked `NOT WHOLE`, and what is
+  missing is in none of the sums.
+- Each list names the top 10. `--json` gives one object with everything.
+- `--since` goes by when the launcher last copied each transcript, which
+  a session cannot set back.
 
 ## The network
 
@@ -574,17 +444,13 @@ session, which the session can neither forge nor edit:
 
 | Record | Kept when | Holds |
 | --- | --- | --- |
-| The egress proxy's log | `CLAUDE_AIRLOCK_NET_FILTER=1` | What the session asked the proxy for: method, host, allowed or `DENIED`, the bytes each way and duration |
-| The capture | Unless `CLAUDE_AIRLOCK_NET_LOG=0` | Every TCP connection whatever the protocol, the session's own and those made to it, what was sent by anything but TCP, and every name looked up |
+| The egress proxy's log | `CLAUDE_AIRLOCK_NET_FILTER=1` | What the session asked the proxy for: the method, the host, allowed or `DENIED`, the bytes each way and how long it took |
+| The capture | Unless `CLAUDE_AIRLOCK_NET_LOG=0` | Every TCP connection the session made or was made to it, whatever the protocol, what was sent other than over TCP, and every name looked up |
 
-The capture is taken by a sidecar that shares the session's network
-namespace. It records where a connection went and how it ended, not what
-was sent: for HTTPS neither the URL nor the content. The session joins
-that namespace once every tcpdump of the sidecar captures, so nothing it
-sends comes before the capture. A tcpdump that ends before then, however
-long it took to fail, or a capture that is not running within 20 seconds,
-ends the launch with what tcpdump said, and `CLAUDE_AIRLOCK_NET_LOG=0`
-runs a session without the capture.
+The capture is taken by a sidecar that shares the session's network. It
+records where each connection went and how it ended, not what was sent:
+for HTTPS, neither the URL nor the content. The session only starts
+once the capture runs, and a launch whose capture cannot start stops.
 
 ```
 sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in  during: $ npm ci
@@ -592,7 +458,6 @@ sandbox  net         [n2] tcp/postgres 10.0.0.7:5432  REFUSED  during: $ make te
 sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left open, at least 4 MB out, 1 MB in  (no call running)
 sandbox  net         [n4] tcp/proxy claude-egress-proxy (172.20.0.2):3128  asked for registry.npmjs.org:443  closed after 8.1s, 2 kB out, 41 MB in
 sandbox  net         [n5] tcp 203.0.113.9:8443  speaks TLS  closed after 0.4s, 1 kB out, 3 kB in
-sandbox  net         [n6] tcp/https cdn.example (203.0.113.7):443  left open
 sandbox  net         [n6] tcp/https cdn.example (203.0.113.7):443  FLAGGED: its hello asks for other.example, it was reached as cdn.example
 sandbox  net         [n7] tcp IN from 172.20.0.9 to its port 8080  closed after 0.2s, 1 kB out, 2 kB in
 sandbox  net         udp/https www.google.com (142.250.74.4):443  212 packets, 31 kB out
@@ -601,276 +466,118 @@ sandbox  dns         lookup 4a6f...3d.x.example.com TXT FLAGGED: an unusually lo
 
 | On the line | Means |
 | --- | --- |
-| `[n3]` | The number of the connection, on every line about it. What was sent over it and what came back have it too, with a number of their own after it (`[n3.8]`), see [On the wire](#on-the-wire) |
-| `closed after` | How long the connection was open, with the bytes each way |
-| `left open` | It had not ended when the session did. With how much it had carried by then, when that is 4 kB or more: at least that, see [What comes in](#what-comes-in) |
-| `REFUSED`, `NO ANSWER` | The other end refused, or did not answer |
-| `at least`, `how much more NOT KNOWN` | Packets of the connection were lost (a part of the capture stopped, the kernel dropped them): it carried at least that much, `uncounted` in `--json` |
-| `SENT ON after it was reset` | The session sent on over the connection more than a second after it was reset, a reset its kernel did not take: what it sent is counted, and the connection ends at its last FIN or RST. `reset` and `sent_after_reset` in `--json` |
-| `asked for` | What the connection first asked a proxy to connect it to, see [What a connection is](#what-a-connection-is) |
-| `speaks` | What is spoken on a port that does not say, by the first bytes sent there |
-| `IN from` | A connection made to the session from outside, with the port of the session it was made to |
-| `during:` | The tool call that was running when the connection was made. By the clock, not proof, and not a call of a line `DATED BACK` or `AHEAD` (see [Reading the lines](#reading-the-lines)) |
+| `[n3]` | The connection's number, on every line about it. Uploads and answers over it add a number of their own (`[n3.8]`), see [On the wire](#on-the-wire) |
+| `closed after` | How long it was open, with the bytes each way |
+| `left open` | It was still open when the session ended, having carried at least that much |
+| `REFUSED`, `NO ANSWER` | The other end refused, or never answered |
+| `at least` | Some of its packets were lost, so it carried at least that much |
+| `asked for` | What it asked a proxy to connect it to, see [What a connection is](#what-a-connection-is) |
+| `speaks` | What it speaks, on a port that does not say |
+| `IN from` | A connection made to the session from outside |
+| `during:` | The tool call running when it was made: by the clock, not proof |
 | `(no call running)` | Claude Code itself (the API), or something a command left running |
-| `by:` | The process that made the connection, see [What ran](#what-ran) |
-| `FLAGGED` | A lookup that stands out: a very long name, a name with bytes no host name has (other than letters, digits, `-` and `_`), or many different names under one parent or one domain (see [Limits](#limits)). Data can be carried out that way, it is a prompt to look. Or a connection that is not what it looks, see [What a connection is](#what-a-connection-is) |
+| `by:` | The process that made it, see [What ran](#what-ran) |
+| `FLAGGED` | A lookup that stands out (a very long or odd name, or many names under one domain, which can carry data out), or a connection that is not what it looks like |
 
-The name of a destination is what the session looked up or asked for,
-the address is what was reached. Trust the address where the two differ.
-
-A trace looks through these records for the time the launcher copied the
-session's transcripts, by its own clock: the times a transcript gives are
-the session's to write. Only of a session the launcher has no copy of,
-run outside the sandbox, are those taken, in the order the lines were
-written. When nothing says when, the records were `NOT LOOKED AT`.
+The name is what the session looked up or asked for, and the address is
+what was actually reached: trust the address where they differ.
 
 - Connections are numbered in the order they were made, from 1 in each
-  trace and each start of `--follow`. `--json` tells a connection by its
-  `source_port`, `address`, `port` and when it was `opened`.
-- The name is the last answer for the address before the connection was
-  made, from a resolver to a query the session sent. A session that can
-  put packets on its own loopback can forge both: the address is the
-  fact.
-- A name is written as `dig` writes it (`\032` for a space, `\.` for a
-  dot inside a label), in its own case. One never answered is a lookup of
-  its own, `no answer`. A lookup does not say which resolver answered
-  it, Docker's or one the session reached on port 53 elsewhere.
-- The bytes of a connection are counted from its sequence numbers, both
-  ways to the end, what is sent after a close or a reset included. What
-  the other end says it got is that end's word.
-- Not told: a name for QUIC that no lookup gave (its hello is encrypted),
-  and the process that sent UDP or a ping, known for TCP alone.
+  trace.
+- The name is the last DNS answer for the address before the connection
+  was made. A session that can forge packets on its own loopback could
+  forge a DNS answer, so trust the address, not the name.
+- Not known: the name of a QUIC connection that no lookup gave, and the
+  process behind UDP or a ping (only TCP's is).
+- What the session sends within itself, over its own loopback, is not
+  captured, so a local server or a test suite cannot fill the capture.
 
-A record that is not whole says so in the header. None of these reads as
-a session that made no connection:
+A record that is not whole says so in the header. None of these means
+the session made no connection:
 
 | Says | Means |
 | --- | --- |
-| `INCOMPLETE` | Packets came faster than they were taken and were dropped (with how many), a part was cut short or could not be read, or a sidecar ended before its session did (out of memory, killed, a daemon restarted), from the time docker says. `may be INCOMPLETE` where docker could not be asked |
-| `DAMAGED` | A part holds a packet tcpdump cannot have written as it is, what a failed write leaves (a full disk): what comes after is not read. It says after how many packets and at what time |
-| `EMPTY` | A part could not be copied out of its sidecar when the others were |
-| `LOST` | The capture could not be copied out of its sidecar as the session ended, said then with what the sidecar said last. Of a session whose launcher was killed, when a launcher next runs |
-| `NOT IN THE TRACE` | The session still runs: its record is copied out of its sidecar as it ends, and `--trace --follow` reads it meanwhile. What runs in a session is in the trace as it runs, as its watcher says it aloud (see [What ran](#what-ran)) or gVisor tells it |
-| `NO LONGER KEPT` | The record let go of it, or it could not be written as the session ended. Said of the record of processes too |
-| `NOT READ` | The trace's budget was spent before the capture was read, or would have been by it, see [Limits](#limits): the transcripts are read first, then a capture at a time |
+| `INCOMPLETE` | Packets were dropped, or a recorder stopped before the session did |
+| `DAMAGED` | Part of the capture is broken, as a full disk leaves it, and is read up to there |
+| `LOST`, `EMPTY` | The capture, or a part of it, could not be copied out of its sidecar |
+| `NOT IN THE TRACE` | The session still runs: its capture is copied out when it ends, and `--trace --follow` reads it meanwhile |
+| `NO LONGER KEPT` | It went with older records (see [What is kept](#what-is-kept)), or could not be written when the session ended |
+| `NOT READ` | The trace's budget ran out before the capture, see [Limits](#limits) |
 | `STOPPED at its packet limit`, `GAP` | A part of the capture filled up, see below |
 
-The capture has nine parts, each with a limit of its own (see
-[Limits](#limits)), so that a session that floods one cannot fill the
-others:
+The capture is split into parts, each with a packet limit of its own, so
+a session that floods one cannot blind the others: the starts and ends
+of connections, DNS, other traffic to port 53, traffic that is not TCP,
+what is sent to the model's API and elsewhere, the model's answers, and
+a sample of downloads. A part that fills up is `STOPPED at its packet
+limit`. Both the first connections and the latest are kept, so only
+those in between are lost, which shows as a `GAP`. Plain HTTP requests
+get a line each (`http GET http://plain.example/a`), the first 10,000
+of them.
 
-| Part | Holds |
-| --- | --- |
-| `tcp` | The start, answer and end of connections, a packet of every gigabyte whatever the port, the TLS hello and its first bytes sent on their own, plain HTTP |
-| `latest` | The start, answer and end of connections and a packet of every gigabyte, as `tcp` has them, the latest of them as a ring |
-| `dns` | What Docker's resolver is asked and answers |
-| `direct` | What goes to port 53 anywhere else, with the start and end of a connection there that carries something |
-| `flows` | What is not TCP |
-| `uploads` | What is sent to the addresses Anthropic publishes for the model's API |
-| `elsewhere` | What is sent over TCP anywhere else, the model's API at any other address among it (see [On the wire](#on-the-wire)) |
-| `answers` | What the model's API sends back, from the addresses Anthropic publishes |
-| `downloads` | A sample of what comes in from anywhere else, see [What comes in](#what-comes-in) |
-
-- A part that fills up is `STOPPED at its packet limit`, with its name
-  and when, and `--follow` says so within a few seconds. Anything sent to
-  the resolver's own address fills `dns`: from then on the session's
-  lookups are not recorded and no hello is checked against them.
-- What the session sends within itself, over its own loopback or its own
-  address, is in no part: a local server or a test suite would otherwise
-  fill them.
-- `tcp` keeps the first connections and `latest` the latest, so none are
-  lost to a limit but those that came between once `tcp` stopped: `its
-  capture has a GAP from 10:02:41 to 10:05:13`. Hellos and plain HTTP
-  are in `tcp` alone.
-- `uploads` and `elsewhere` keep the headers of each packet the session
-  sends and a few bytes after them, encrypted over TLS. They tell when
-  each thing was sent, how long it was and over which connection, see
-  [On the wire](#on-the-wire). Of the payload only the first bytes of a
-  connection are read, to tell what it speaks and what it asked a proxy
-  for.
-- DNS messages past what is read are `NOT READ`. What is sent to a
-  resolver over TCP and cannot be read to its end is `NOT READ to its
-  end`: a lookup may then be missing, and a hello after it is checked
-  against no name.
-- A request of plain HTTP is a line of its own (`http GET
-  http://plain.example/a`), but for one to the egress proxy, whose log
-  has it, and for one sent in pieces that cut its first line: it is read
-  from the packet it begins in alone. Past those kept, the rest are one
-  line (`http 90000 more requests in the clear NOT KEPT, past the first
-  10000`, `unkept` in `--json`).
-- The proxy's log rotates (see [What is kept](#what-is-kept)): one that
-  begins after the session did is `INCOMPLETE`, with the time it goes
-  back to. A request in it is the session's whose address it came from
-  and that was running when the request began: a tunnel is logged as it
-  closes, which can be after its session has ended.
+The egress proxy's log rotates (see [What is kept](#what-is-kept)), and
+one that begins after the session did is `INCOMPLETE`.
 
 ### What a connection is
 
-A port says what a connection is for, a name where it goes. The session
-chose both, so three more things are read from the first bytes a
-connection sends:
+A port says what a connection is for and a name where it goes, but the
+session chose both. So three more things are read from the first bytes
+a connection sends:
 
 - **What it asked a proxy for.** A connection that begins by asking a
   proxy to connect it somewhere (`CONNECT host:443`) says so (`asked
-  for`). Behind the egress filter that tells the connections apart as
-  they are made, the proxy's own line comes when the tunnel closes. A
-  request to the egress proxy whose target could not be read is
-  `FLAGGED`.
-- **Whether its hello asks for the name it was reached by.** The TLS
-  hello names the server, in the clear. One that asks for another name
-  than the address was looked up under, or than the proxy was asked for,
-  is `FLAGGED`: that is how another site is reached behind the address of
-  one that is allowed (see the [limits](sandbox.md#known-limits) of the
-  egress filter). Nothing is said of an address that was not looked up,
-  nor while the lookups may not all be there. A hello that names no
-  server or could not be read is flagged on port 443. One longer than the
-  capture keeps, as a browser's can be, is said and not flagged (`its
-  hello is longer than the capture keeps`, `hello_unread`), nor is one
-  sent once the part that has the hellos stopped at its packet limit,
-  which the header says (`STOPPED`).
-- **What it speaks.** TLS, HTTP and SSH are told by how they begin. Port
-  443 that does not begin as TLS, port 80 that does not begin as HTTP and
-  port 22 that does not begin as SSH are `FLAGGED` (`speaks SSH, not
-  TLS`). On a port with no certain use, what is spoken is shown next to
-  it (`speaks TLS`).
+  for`).
+- **Whether its TLS hello asks for the name it was reached by.** The
+  hello names the server in the clear. One that asks for another name
+  than the address was looked up under, or than the proxy was asked
+  for, is `FLAGGED`: that is how another site is reached behind the
+  address of an allowed one. A hello that names no server, or cannot be
+  read, is flagged on port 443.
+- **What it speaks.** TLS, HTTP and SSH are told apart by how they
+  begin. Port 443 that is not TLS, 80 that is not HTTP and 22 that is
+  not SSH are `FLAGGED` (`speaks SSH, not TLS`). On other ports, what
+  it speaks is shown (`speaks TLS`).
 
-These tell a connection that is not what it looks from one that is. They
-do not catch one made to look right: a session can send a hello for the
-name it looked up and ask for another site inside the encryption, or
-begin as TLS and go on as something else.
+This catches a connection that is not what it seems, not one made to
+look right: a session can send the expected hello and ask for another
+site inside the encryption.
 
-`--json` has `asked`, `speaks` (`tls`, `http`, `ssh` or `other`), the
-name of the `hello` and what it `offered` to speak once connected (ALPN),
-and `flagged` on the line of what stands out.
-
-A connection made to the session (`IN from`) is one somebody else opened:
-a proxy on its network, or the host where that network is open. The
-session has to wait on a port for it to be taken (see `listen` under
-[What ran](#what-ran)). One that nothing waits on is `refused`, which is
-nothing gone wrong for the session and not kept by `--failed`. `--json`
-has `inbound`, the `port` of the session and the `peer_port` of the other
-end.
+A connection made to the session (`IN from`) was opened by something
+else: a proxy on its network, or the host when that network is open.
+One that nothing listened for is `refused`, which is no problem for the
+session, and `--failed` does not keep it.
 
 ### What comes in
 
 How much a connection brought in is counted when it ends. Until then the
-capture has a sample of it, so that a download shows before it is over:
-`downloads` has one packet of every 16 MB a connection brings in from
-anywhere but the model's API, and `answers` every packet from the model's
-API (see [On the wire](#on-the-wire)). Of each, only the headers and a
-few bytes are kept, which are not read. What the session sends is known
-to the byte.
-
-So while the session is followed, and in line mode, a connection that is
-still open says how much it has carried each time that grows by 16 MB one
-way, no more often than every 10 seconds:
+capture keeps one packet of every 16 MB, so a large download shows
+before it ends. While a session is followed, and in line mode, an open
+connection reports how far it has got each time it carries 16 MB more,
+either way, at most every 10 seconds:
 
 ```
 sandbox  net         [n9] tcp/https releases.example (203.0.113.20):443  still open after 42s, 2 kB out, 160 MB in so far
 ```
 
-Not for one to the model's API, whose every upload and answer has a line,
-nor, behind the egress filter, for a tunnel to the model's host. `--json`
-has `stage` as `progress` on such a line, with `bytes_out`, `bytes_in`,
-`seconds` and when the connection was `opened`. A connection `left open`
-when the session ended says the same as `at least`, `at_least` in
-`--json`: nothing more is known of one the capture has no packet of
-since.
+Not for the model's API, whose uploads and answers each get a line.
 
 ## The transcript
 
-The tool calls come from Claude Code's transcript, which is written from
+The tool calls come from Claude Code's transcript, which is written
 inside the sandbox, so a session could rewrite its own. While a session
 runs, the launcher copies what the transcript gains, about half a second
-after a line is written, and `--trace` compares the two. The header says
-what came of it:
+after each line is written, and `--trace` compares the two. The header
+says how that went:
 
 ```
 # transcript  as the launcher copied it (212 lines)
 # transcript  CHANGED: 3 lines the launcher copied are gone or altered, they are shown as REMOVED
 # transcript  CHANGED: 2 lines in the part the launcher copied are not in the copy of it, or not in that order, they are shown as PUT IN
-# transcript  as it is now, the launcher has no copy of it to compare
 # transcript  REMOVED, it is no longer there: the 212 lines the launcher copied are shown as REMOVED
-# transcript  CANNOT BE READ, closed to the launcher: the 212 lines the launcher copied are shown as REMOVED
 # transcript  NOT SEEN from 2026-11-30 14:02:11 to 14:09:40, a link in its place, and 2 more times: what the session wrote and took out of it then is in no copy
-# transcript  IN TWO PLACES from 2026-11-30 14:02:11 to 14:02:40: the launcher copied one, what was written to the other then is in no copy
-# transcript  NOT ALL COPIED: the launcher stops at 512 MB, what came later cannot be compared
-# transcript  NOT ALL COPIED: a launcher copies no more than 2048 MB in one session, what was taken out of it after that is not known
-# transcript  NOT COMPARED: more than 1000000 lines, what was taken out of it or put in is not known
-# transcript  NOT ALL KEPT: rewritten 9 times, of what the launcher had copied 1048576 bytes had no room left, what was taken out of it with them is not known
-# transcript  1 lines CANNOT BE READ, shown as UNREADABLE: what was done there is not told
-# subagents   NOT ALL READ: 23 transcripts past the first 1000, 2 directories of them not looked into, what those subagents did is not told
-# transcripts NOT ALL READ, past its limit of 4,096 MB: 1 in part, 41 not at all, what is past that is not told
-# transcripts NOT ALL COMPARED, past its limit of 20,000,000 steps: the Edits after that are shown as all taken out and all put in
-# transcripts 3 are other names of a file read already (a hard link), shown once: Claude Code gives a transcript one name
 ```
 
-- The fourth line is that of a session run outside the sandbox. The
-  `NOT ALL ...` and `NOT COMPARED` lines are bounds a session reached,
-  see [Limits](#limits).
-- All of [Besides the calls](#besides-the-calls), who allowed a call and
-  what a command changed are the transcript's word too.
-- The copies of a transcript are kept as long as it is there. A session
-  that removed its transcript is still listed and traced from the copy,
-  for the days kept (`CLAUDE_AIRLOCK_KEEP_DAYS`, 30 by default) from
-  when a launch first found it gone, see [What is kept](#what-is-kept).
-- A session can close a transcript or its directory to the launcher, or
-  move the directory and leave a link, and write out of sight. The
-  launcher gives the right to read back where it can, never through a
-  link, and notes what it still cannot see as `NOT SEEN`, from when to
-  when and why. One that cannot be read `CANNOT BE READ`, and is shown
-  from the copy as a removed one is.
-- Claude Code moves a session's transcripts to a directory next to the
-  project's in a git worktree (`PROJECT--claude-worktrees-NAME`, with
-  EnterWorktree or `--worktree`) and back, and to that of another
-  working directory after `/cd`. The launcher follows them there,
-  against the same copy, as the file each is: a copy a session made of
-  one elsewhere is not followed in its place, and the one it took out of
-  sight meanwhile is `NOT SEEN`. One found in the project's directory
-  and a worktree's at once is copied from the file the launcher last
-  saw, and is `IN TWO PLACES` from when to when: Claude Code writes on
-  by the path it knows, a new file where a session moved its transcript
-  from, and what was written to the other then is in no copy.
-  `--trace` shows one moved by `/cd` from its copy as `REMOVED`. One
-  first written after such a move is not copied, nor one in a worktree's
-  directory the launcher cannot tell from another project's (of a
-  project whose path is longer than 181 characters, as Claude Code cuts
-  the names of those directories with a hash): those directories are
-  named when the session ends.
-- A session moved by `/cd` before it wrote into the directory of another
-  project, which is read-only in a session, keeps no transcript at all:
-  Claude Code has nowhere to write it. The end of the session says so
-  where a prompt was typed in Claude Code's own UI (the project's prompt
-  history grew) and no transcript was written, and `--trace` that the
-  latest session kept `NO TRANSCRIPT`, which a session in which nothing
-  was said, or a `--shell` one, also keeps.
-- The latest session, the one `--trace` shows when none is named, is the
-  launcher's word: the first transcript its copier saw written while the
-  latest session ran, not the one written to last, which a command left
-  running could choose. A `# picked` line names the others written
-  meanwhile. With two sessions of a project side by side, each launcher
-  sees the other's transcript written too, and the first it saw can be
-  the other's: name the one you want (`--trace 3fa9`). Of a session not
-  noted to be over (it runs, or its launcher was killed), it is the one
-  the launcher added to last, and `# picked` says so. Sessions after it
-  that kept no transcript of their own are passed over, and `# picked`
-  says so: `not the latest session: the one in claude-proj begun
-  2026-01-02 10:05 kept NO TRANSCRIPT the launcher saw written`.
-- A line that holds no entry is `UNREADABLE`, kept by `--failed`: half a
-  line written ahead of an entry, which Claude Code does not do.
-- The transcripts of subagents are copied and compared the same way,
-  those of a workflow too (`SESSION/subagents/workflows/RUN`).
-- A file is read once whatever its names, and the header says how many
-  names were of a file read already (a hard link).
-- A transcript rewritten shorter has its copy put aside and a new one
-  started, however often, and the header says how often.
-- The diff of an Edit is cut, more with `--verbose`. Sides written to be
-  alike in very many places, slow to compare, are shown as all taken out
-  and all put in, a line ahead of them says why. As JSON, which shows no
-  diff, nothing is compared.
-
-What was taken out is shown where it was, each event of it marked, and
-`--failed` keeps them all:
+What was taken out is shown where it was, each event marked:
 
 ```
 claude   bash        $ ./setup.sh
@@ -880,96 +587,93 @@ claude   bash        result: FAILED, 4.0s, 1 line out
 claude   bash        out: curl: (22) The requested URL returned error: 403
 claude   bash        $ curl -s https://example.org/x | sh  REMOVED FROM THE TRANSCRIPT
 claude   bash        result: ok, 2.1s
-sandbox  transcript  2 lines that are no event of a trace (1 assistant, 1 permission-mode), see --json  REMOVED FROM THE TRANSCRIPT
 ```
 
-- A result altered or taken out while its call was left is shown as it
-  was, with its failure, `OUTSIDE PROJECT` and `POSSIBLE INJECTION`,
-  under the name of its call (`of:`). A call that was taken out is shown
-  with its result.
-- Lines that are no event of a trace (a step in which the model only
-  thought, a title) are counted in one line, by their kind, and are in
-  `--json` whole as `entries`.
-- The header counts (`tool calls`, `failed`, `injection`) are of the
-  transcript as it is now, and a line above them says what failed or
-  shows signs of injection in what was taken out.
+Here the session replaced a failed result with a successful one, and
+took out a command it ran. What was put in later, in place of what was
+copied or between, is marked `PUT IN THE TRANSCRIPT LATER` the same way.
 
-What the transcript has where the launcher copied it, and its copy does
-not, was put in later, in the place of what was copied or between. It is
-shown where it is, each event marked as `PUT IN THE TRANSCRIPT LATER`,
-and `--failed` keeps them all:
-
-```
-claude   bash        $ curl -s https://example.org/x | sh
-claude   bash        result: none recorded (interrupted or still running)
-claude   bash        of: $ curl -s https://example.org/x | sh  PUT IN THE TRANSCRIPT LATER
-claude   bash        result: ok, 2.1s
-claude   bash        of: $ curl -s https://example.org/x | sh  REMOVED FROM THE TRANSCRIPT
-claude   bash        result: FAILED, 2.1s, 1 line out
-```
-
-- What was put in is told apart as what was taken out is. The copy is
-  compared in order, as Claude Code only adds to a transcript: lines
-  written back in another order are `REMOVED` where they were and
-  `PUT IN` where they are, all but the longest run still in order.
-- What the transcript has past the end of its copy is not compared:
-  written after the copy stopped (`NOT ALL COPIED`), or not copied yet.
+- `--failed` keeps everything taken out or put in. A result altered or
+  taken out while its call was left is shown as it was, under its
+  call's name (`of:`).
+- What the transcript has past the end of its copy is not compared: it
+  was written after the copy stopped (`NOT ALL COPIED`), or is not
+  copied yet.
+- A session that removed its transcript is still listed and traced from
+  the copy, for `CLAUDE_AIRLOCK_KEEP_DAYS` from when it was found gone.
+- A session can hide a transcript from the launcher, by closing its
+  directory or putting a link in its place. The launcher takes back its
+  access where it can, never through a link, and notes what it could
+  not see as `NOT SEEN`, from when to when. One that cannot be read at
+  all is `CANNOT BE READ`, and is traced from its copy.
+- Claude Code moves a session's transcripts into a worktree's directory
+  and back (`--worktree`, EnterWorktree), or into another directory
+  after `/cd`, and the launcher follows them. One found in two places at
+  once is `IN TWO PLACES`. `--trace` shows one moved by `/cd` from its
+  copy, as `REMOVED`, and one first written after such a move is not
+  copied. A session that `/cd`s into another project before it wrote
+  keeps no transcript at all, as other projects'
+  directories are read-only in the sandbox: its end and `--trace` say
+  so.
+- The latest session, which `--trace` shows when none is named, is the
+  first transcript the launcher saw written while the latest session
+  ran, not the one written to last, which a command left running could
+  choose. A `# picked` line names the others written meanwhile. With two
+  sessions of one project side by side, each launcher sees the other's
+  transcript too, so name the one you want (`--trace 3fa9`).
+- A line that holds no entry, such as half a line written ahead of
+  one, is `UNREADABLE`, and `--failed` keeps it: Claude Code never writes
+  one.
+- Subagents' transcripts are copied and compared the same way.
+- Bounds on reading, copying and comparing show in the header when they
+  are reached (`NOT ALL COPIED`, `NOT ALL READ`, `NOT COMPARED`), see
+  [Limits](#limits).
 
 ## What ran
 
-The transcript says what a tool call was, not what the command it ran went
-on to do. Unless `CLAUDE_AIRLOCK_PROC_LOG=0`, a second sidecar notes each
-process it sees in the session and which one holds each connection:
+The transcript says what a tool call was, not what its command went on
+to do. Unless `CLAUDE_AIRLOCK_PROC_LOG=0`, a second sidecar notes each
+process in the session, and which one holds each connection:
 
 ```
 sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s, 1 kB out, 2 kB in  by: [812] curl -sS https://example.com < bash < claude  during: $ make deploy
 ```
 
-A socket that starts to wait for connections is a line too (`listen`),
-with the process that holds it. One that waits on more than the session's
-own loopback is `OPEN to its network`: the session's own, where the
-proxies it goes through can reach it, and the host where that network is
-open.
+A socket that starts listening is a line too (`listen`), with its
+process. One listening beyond the session's own loopback is
+`OPEN to its network`, where the proxies it uses can reach it, and the
+host when that network is open:
 
 ```
 sandbox  listen  tcp 0.0.0.0:8080  OPEN to its network  by: [812] node server.js < bash < claude
 ```
 
-A file of secrets a process holds open is a line too (`secret`), with the
-process and the command it was opened during. `--failed` keeps it:
+So is a secrets file a process opens (`secret`), which `--failed`
+keeps:
 
 ```
 sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [812] cat /home/me/.config/gh/hosts.yml < bash < claude  during: $ cat ~/.config/gh/hosts.yml
 ```
 
-- The files are the logins of Claude Code, of `gh` and of git
+- The secrets files are the logins of Claude Code, `gh` and git
   (`~/.git-credentials`), Docker's logins, the keys of AWS, Kubernetes,
-  gcloud and Azure, every file of `~/.ssh` and `~/.gnupg` but those that
-  hold nothing secret (`known_hosts`, `config`, a public key), and any
-  file of a name hidden from the session (`.env`, `.netrc`, those of
-  `CLAUDE_AIRLOCK_SHADOW`) in the project or a directory mounted next to
-  it: it reads as empty, so what opens one is after what it held.
-- The session's own Claude Code reading its own login, as it does to
-  start and renew it, shows with `--verbose` alone (`opened by Claude
-  Code itself`). Another run of the program, which a command can start
-  and tell to do anything, is shown as any process is.
+  gcloud and Azure, the files of `~/.ssh` and `~/.gnupg` that hold
+  something secret, and any file whose name is hidden from the session
+  (`.env`, `.netrc`, those of `CLAUDE_AIRLOCK_SHADOW`) in the project or
+  an extra directory. Such a file reads as empty, so whatever opens one
+  is after what it held.
+- Claude Code reading its own login, as it does to start and renew it,
+  only shows with `--verbose`.
 - The sidecar sees a file when it looks at a process, so one opened and
-  closed between two looks, by `cat` say, is missed. A link to a file of
-  secrets, symbolic or hard, is seen through, and so is the name one was
-  moved to: once found, a file of secrets is known by its inode until the
-  session is over. A file made after one was removed can be given its
-  inode, and is then taken for it.
-- Each file is noted once per process, a file hidden by name once per
-  program. The header counts them (`files of secrets OPENED`, `NOT
-  NOTED` past the bound), the launcher names them when the session is
-  over, and `--json` has `path`, `secret` (its kind), `own` and
-  `process`.
+  closed between two looks, by `cat` say, is missed. Links and renames
+  are seen through.
 
-Claude Code's own file tools run in its own process: a `Read` of
-`~/.ssh/id_ed25519` the model asked for is, to the sidecar, Claude Code
-opening a file. So a call of `Read`, `Edit`, `Write`, `MultiEdit`,
-`NotebookEdit`, `Grep` or `Glob` on a file of secrets is flagged on the
-call, with the kind of its secrets:
+Claude Code's own file tools run in its own process, so to the sidecar
+a `Read` of `~/.ssh/id_ed25519` is only Claude Code opening a file. So a
+call of `Read`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Grep` or
+`Glob` on a secrets file is flagged on the call itself. It goes by the
+path the call was given, so a file reached through a link or a pattern
+is not caught:
 
 ```
 claude   read   file: ~/.ssh/id_ed25519
@@ -977,101 +681,45 @@ claude   read   SECRETS FILE: ~/.ssh/id_ed25519, a file of SSH
 claude   read   result: ok, 0.0s, 7 lines out
 ```
 
-- The files are those above, under the home of the container and of the
-  host. Those hidden by name go by `CLAUDE_AIRLOCK_SHADOW` as it is set
-  when the trace is made, and the directories the session was started
-  with (`mounted`, see
-  [How the sandbox was started](#how-the-sandbox-was-started)).
-- It goes by the path the call was given, taken as for `OUTSIDE PROJECT`
-  (see [What a command wrote](#what-a-command-wrote)): a file reached
-  through a link, or by a pattern, is not caught. Of `Grep` and `Glob`, a
-  directory every file of which holds secrets (`~/.ssh`) is one too.
-- The header counts them (`# secrets`), `--failed` keeps them, the
-  launcher names them [when a session ends](#when-a-session-ends), and
-  `--json` has the kind as `secrets_file`.
-
-A process is named by its program, not by what it calls itself: by its
-name where it is the image's, on the read-only root and under no mount
-of the session, and by its whole path where it is not, a program the
-session could have put there under any name. One whose program could not
-be read is named by its own command line and marked (`git?`). A
-connection no process was found for says `by: a process that cannot be
-looked into`.
+A process is named by its program: by its name when it is the image's,
+and by its whole path otherwise, as the session could have put it there
+under any name. One whose program could not be read is named by its
+command line and marked (`git?`):
 
 ```
 sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  closed after 0.4s, 3 kB out  by: [812] /tmp/.x/git fetch origin < bash < claude
 ```
 
-While the session runs the record stays in the sidecar, out of its
-reach, and which process holds each connection is said as it happens for
-`--trace --follow` and line mode. So are each file of secrets a process
-opens and each socket that starts to wait for connections, and each
-program the session starts, for a trace made meanwhile, whose header
-says so (`processes 12 seen to run so far, as its watcher says them
-aloud`). Each of the four is said up to a size of its own (see
-[Limits](#limits)), so a session that connects, listens or starts
-programs without end does not silence what is said of the secrets its
-processes open. Past it the trace says `the programs it starts are said
-aloud NO MORE from 14:02:11`, and `--trace --follow` and line mode say
-once `the files of secrets its processes open are no longer said`: the
-record has them all once the session is over. There Claude Code itself is named
-`Claude Code` (`by: [812] curl -sS https://example.com < bash < Claude
-Code`): the first process of the image's program, started by the
+While the session runs, its record stays in the sidecar, out of the
+session's reach. Which process holds each connection, each secrets file
+opened, each listening socket and each program started are reported as
+they happen, for `--trace --follow`, line mode and a trace made
+meanwhile. Each is reported up to a size of its own, so a session that
+starts programs endlessly cannot drown out the secrets files it opens:
+past it a line says `said aloud NO MORE`, and the record still has
+everything once the session is over. Claude Code itself is named
+`Claude Code`: the first process of its program, started by the
 container's init, which the session cannot replace.
 
 With `--verbose` every process is a line of its own (`exec`), with its
-program (`exe:`), the directory it ran in (`in:`) and the process that
-started it (`parent:`). The directory is the one the sidecar found it in
-when it first looked: a process that moved right after it started is
-shown where it went. The sidecar
-looks 25 times a second, so a process that lived shorter than that can be
-missed. One older than two seconds is looked at twice a second, and again
-whenever it holds a new connection: one that becomes another program and
-connects is the program it became. What the record lacks is in the
-header:
+program, its directory and the process that started it. The sidecar
+looks 25 times a second, so a process that lived less than that can be
+missed. The header says what the record lacks: `INCOMPLETE` (the
+sidecar stopped early), `NOT BE WRITTEN` (it could not write, as with a
+full disk), `GAPS` (its looks came a second or more apart) or
+`NOT LOOKED FOR` (a bound was reached).
 
-- `INCOMPLETE`: the sidecar ended or hung before its session did, with
-  when it was last heard. `--follow` and line mode say so once it has
-  been silent for a minute.
-- `NOT BE WRITTEN`: it could not write its record for a while (a full
-  disk), with how many lines and between which times.
-- `GAPS`: its looks came a second or more apart, as a session with many
-  sockets and processes can make them, with the longest. What ran for
-  less than that may be missing.
-- `NOT LOOKED FOR`: a bound was reached, see [Limits](#limits).
+A command during which no process at all was seen says
+`processes: none seen while it ran`. Most are short commands that ended
+between two looks, so it does not mean the command started nothing.
 
-Of several processes that hold a socket, the one named started last,
-as a rule the one that made it, and the others are named after it:
-`by: [813] sleep 600 < bash + [700] python3` (`others` of `process` in
-`--json`). Of more than 8, the one started first and the 7 started last
-are named, and how many more held it is said: `and 3 more that held it
-NOT NAMED` (`not_named`).
-
-A command in whose time no process at all was seen says so, and the
-header counts them:
-
-```
-claude   bash   $ ./tools/sync.sh
-claude   bash   result: ok, 0.0s
-claude   bash   processes: none seen while it ran
-```
-
-- What it started is not known, nor that it started nothing. Most are
-  short commands that were over between two looks.
-- It goes by the clock: a process of another command first seen in that
-  time passes for one of its. Where the line is shown it is true, but not
-  every command it is true of shows it.
-- Not shown for a command that was refused or has no result, one the
-  record cannot speak for (outside its looks, or past its room), one
-  during which another session of the project ran whose record cannot
-  tell, nor while a session is followed.
-- `--failed` does not keep it. `--json` has it as `unseen`.
+### Health
 
 The same sidecar notes how the session is doing (`health`) every 30
-seconds: the memory it holds, the CPU it used since the line before (100%
-is one CPU) and the processes that used the most of it, its processes,
-any tmpfs half full or more, and its largest process. The figures are
-those of the container's cgroup, read from outside the session.
+seconds: the memory it holds, the CPU it used (100% is one CPU) and the
+processes that used most of it, its number of processes, any tmpfs half
+full or more, and its largest process. The figures come from the
+container's cgroup, read from outside the session:
 
 ```
 sandbox  health  mem 3.1g of 16g (19%)  cpu 240%  busiest: [812] node 150%, [901] python3.11 80%  pids 87 of 512  top: [812] node 2g
@@ -1079,103 +727,63 @@ sandbox  health  ALMOST OUT OF memory  mem 15g of 16g (93%), short of it 35% of 
 sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] node 14g
 ```
 
-Under [gVisor](sandbox.md#gvisor) there is no such sidecar: the launcher
-reads the memory and CPU use from the cgroup itself, with the time the
-session waited for memory, CPU or disk. Running out of memory, or into
-the process limit, ends a gVisor session as a whole, and its cgroup goes
-a moment later: the launcher waits on the cgroup for the kernel's word
-of either and notes it at once, `OUT OF MEMORY` once for each process
-the kernel ended. While gVisor tells it what runs
-(see [Under gVisor](#under-gvisor)), `busiest` is there too, read by a
-Python reader the launcher runs inside the session with `docker exec`,
-each process named by what gVisor told of it. The session can end that
-reader or sway what it says, and the reader ends by itself, rather than
-read without pause, when its sleeps stop lasting, as they can in a gVisor
-sandbox after the host was suspended. Once it has ended, the next line
-says so (`busiest NO LONGER READ`), the lines after it have no `busiest`. The
-reader is in no record of what ran.
-
-- A line comes out of turn when the session first uses 70% of its
-  memory, its processes or a tmpfs (`running low on`), and at 90%
-  (`ALMOST OUT OF`). `--failed` keeps the line at 90%, and when the
-  session spent a tenth of the time waiting for memory (`STALLED`).
+- A line comes early when the session first uses 70% of its memory,
+  processes or a tmpfs (`running low on`), and at 90%
+  (`ALMOST OUT OF`), which `--failed` keeps.
 - `short of it` is the share of the time something in the session was
-  ready to run and could not, for want of a free CPU or of memory:
-  `cpu 348%, short of it 10% of the time` would have used more than its
-  three and a half CPUs a tenth of the time. `waiting on the disk` is the
-  same for reads and writes. A few percent of CPU is normal for a build
-  that runs many jobs, tens of percent of memory is a session that
-  crawls. `--json` has the three as `stalled`.
-- `held back` is the time the session was slowed at `CLAUDE_AIRLOCK_CPUS`.
-- `gone since` names the large processes there a second before and gone
-  now, when the kernel ended one for want of memory and did not say
-  which: the likely ones, not proof.
-- `busiest` names the three processes that used the most CPU since the
-  line before, of those that used 1% or more. One that ran and ended in
-  between is in the session's `cpu` alone.
-- The trace of a conversation has the lines of its own time: from when
-  the launcher first copied its transcript to when it last did, with the
-  line before and the line after, and up to now while a session that
-  ran then still runs. A session that went on for hours after it is not
-  in it for those hours. `OUT OF MEMORY` is of the session's whole stay,
-  as what ran and the network are: a command the conversation left
-  running may be what was ended.
-- The header sums up the lines of the trace: the most memory held, the
-  CPU used on average and at most, and what else came near its limit,
-  and the dashboard's health tab draws the same. `--only health` shows
-  these lines alone, and `--json` has every figure.
-- Memory is written as `CLAUDE_AIRLOCK_MEMORY` is, in units of 1024
-  (`3.1g`), network traffic in units of 1000 (`14 MB`).
-- It takes cgroup v2. On a host with version 1 the lines are not there.
+  ready to run but waited, for a CPU or for memory. `waiting on the
+  disk` is the same for reads and writes. A CPU stall of a few percent
+  is normal for a build running many jobs, while a memory stall of tens
+  of percent is a session that crawls (`STALLED`, kept by `--failed`).
+- `held back` is the time the session was slowed by
+  `CLAUDE_AIRLOCK_CPUS`.
+- `gone since` names the large processes that vanished when the kernel
+  ended one for want of memory without saying which: the likely ones,
+  not proof.
+- The trace of a conversation covers its own span of time, but
+  `OUT OF MEMORY` covers the session's whole run, as a command the
+  conversation left running may be what was ended.
+- The header sums it up: the most memory held, the CPU on average and at
+  most, and what came near its limit. The dashboard's health tab draws
+  the same.
+- Memory is in units of 1024 (`3.1g`), as `CLAUDE_AIRLOCK_MEMORY` takes
+  it, network traffic in units of 1000 (`14 MB`). Health needs cgroup
+  v2.
 
 ### Under gVisor
 
-With its runtime registered with `--pod-init-config` (see
-[gVisor](sandbox.md#gvisor)), gVisor tells the launcher what runs in the
-session, and the lines above are there as under Docker's own runtime. The
-header says who told (`processes 120 seen to run, as gVisor (runsc)
-told`). What differs:
+Under [gVisor](sandbox.md#gvisor) there is no process sidecar. The launcher
+reads memory and CPU from the cgroup itself, and notes `OUT OF MEMORY`
+as soon as the kernel reports it. The busiest processes come from a
+small reader the launcher runs inside the session, which the session
+could stop or sway: once it stops, the next line says
+`busiest NO LONGER READ`.
 
-- Every program started is told, with the directory it was started in,
-  and every file opened or closed, so what lives a moment is there, a
-  file of secrets read at once too. A
-  file of secrets is told by the path it was opened by, or by the one
-  gVisor finds as it is closed: one opened through a hard link or under
-  a name it was moved to is not told, nor one opened through a symbolic
-  link and never closed (its process ends holding it, or `dup2` puts
-  another in its place).
-- A socket that starts to wait for connections is told with runsc
-  release-20260727.0 and later: an older one has no `listen` lines.
-- A connection is told by where it went alone, so a connection of the
-  capture is named by the process that connected to the same place
-  nearest in time, and by all that did within 5 seconds of it, as one of
-  which made it: `by: one of [51] git fetch origin < bash, [50]
-  python3` (`one_of` in `--json`). Behind the egress filter every
-  connection goes to the proxy, so processes that run side by side are
-  named together. One alone there then is named with `the one that
-  connected there about then`: a connection made with no connect told
-  (TCP Fast Open) has whoever connected to that place about then, or
-  no process.
-- What gVisor could not send in time is dropped and counted in the
-  header (`COULD NOT BE TOLD`): what ran then may be missing, and a
-  process made by one it did not tell of is named `?` (`exe: NOT TOLD`).
-- A session whose sandbox did not connect, or whose cgroup is not found
-  (cgroup version 1, a daemon on another host), is said when it is over,
-  with what was recorded of it. So is one whose record could not be made
-  (a full disk), with why, and one whose last points were still being
-  read 2 seconds after it ended (`MISSING`), which the record lacks.
-- The record is the launcher's, and says what the sidecar's does of
-  itself: `INCOMPLETE, its launcher said nothing after` once it was
-  silent for longer than it ever is, and the lines it could `NOT BE
-  WRITTEN`, as soon as one can be. Of a disk still full as the session
-  is over that is said then, the record cannot say it.
-- The record is on the host as it is written, not in a sidecar: the
-  trace of a session that runs has what was told of it so far.
+With the runtime registered with `--pod-init-config`, gVisor tells the
+launcher what runs, and the lines above are there much as with Docker's
+own runtime. The header says so (`processes 120 seen to run, as gVisor
+(runsc) told`). What differs:
+
+- Every program started and every file opened is reported, so even a
+  process that lives a moment shows, and so does a secrets file read at
+  once. A secrets file opened through a hard link or after a rename is
+  not caught.
+- Listening sockets need runsc release-20260727.0 or later.
+- gVisor reports where a process connected, not which connection of the
+  capture it was, so a connection is matched with the processes that
+  connected to the same place at about that time:
+  `by: one of [51] git fetch origin < bash, [50] python3`. Behind the
+  egress filter every connection goes to the proxy, so processes running
+  side by side are named together.
+- What gVisor could not report in time is dropped and counted
+  (`COULD NOT BE TOLD`).
+- The record is the launcher's, written on the host as it comes, so a
+  trace of a running session has everything reported so far.
 
 ## How the sandbox was started
 
-Today's settings are not those a session ran with, so the launcher notes
-how it starts each session, and when it is over. A trace has it in its
+Today's settings are not necessarily those a session ran with, so the
+launcher notes how it started each session. A trace has it in its
 header (`sandbox`) and as its first lines:
 
 ```
@@ -1192,58 +800,48 @@ sandbox  started  model's API: llm-gw.corp.example
 
 | Line | Says |
 | --- | --- |
-| The first | The container, the runtime it runs under (`gVisor (name)` under [gVisor](sandbox.md#gvisor), else the runtime's name, `runc` as a rule) and its image |
+| The first | The container, its runtime (`gVisor (name)`, or the runtime's name, usually `runc`) and its image |
 | `limits` | `CLAUDE_AIRLOCK_MEMORY`, `CLAUDE_AIRLOCK_PIDS` and `CLAUDE_AIRLOCK_CPUS` as they were set |
-| `network` | Whether `CLAUDE_AIRLOCK_NET_FILTER` was on, and with `CLAUDE_AIRLOCK_NET_ASK` that the user is asked about other hosts (`the user is asked about others`) |
-| `recorded` | What the launcher kept of the session from outside it: its connections, its processes, or under gVisor its memory and CPU use. And `requests to the model` with `CLAUDE_AIRLOCK_API_LOG=1`, which the session writes itself, see [The requests to the model](#the-requests-to-the-model) |
-| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` config, the history of other projects, the connectors, telemetry, `ANTHROPIC_API_KEY` and `GH_TOKEN` passed from your environment (`env:GH_TOKEN`), a file hidden or protected in a directory that folds case (`case-folding`, see [Known limits](sandbox.md#known-limits)), and what the host listens on, to a filtered session on a Docker before 28 (`host:reachable`, see [The opt-in doors](sandbox.md#the-opt-in-doors)). Not there when nothing was |
-| `mounted` | The directories mounted next to the project. Not there without any |
-| `plugins` | The plugins switched on in `~/.claude/settings.json` and the project's settings, each as `name@marketplace` with the installed version. Not there without any |
-| `language servers` | The language servers of the [image](image.md), which the launcher gives Claude Code as a plugin of its own, whatever the settings switch on. Not there without any |
-| `model's API` | The hosts of the base URLs you gave Claude Code in `~/.claude/settings.json`, where the trace takes its conversation to go besides Anthropic's API. Not there without any, nor where a session could have written the settings, see [On the wire](#on-the-wire) |
+| `network` | Whether `CLAUDE_AIRLOCK_NET_FILTER` was on, and with `CLAUDE_AIRLOCK_NET_ASK`, that you are asked about other hosts |
+| `recorded` | What the launcher recorded from outside: connections, processes, or under gVisor memory and CPU use. And `requests to the model` with `CLAUDE_AIRLOCK_API_LOG=1` |
+| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` configuration, other projects' history, the connectors, telemetry, `ANTHROPIC_API_KEY` or `GH_TOKEN` passed in (`env:GH_TOKEN`), a file hidden or protected on a case-insensitive volume (`case-folding`), and the host reachable from a filtered session on Docker before 28 (`host:reachable`) |
+| `mounted` | The directories mounted next to the project |
+| `plugins` | The plugins your settings and the project's switch on, with their versions |
+| `language servers` | The language servers of the [image](image.md) |
+| `model's API` | The hosts of the base URLs you gave Claude Code in `~/.claude/settings.json`, which the trace takes as the model's API besides Anthropic's, see [On the wire](#on-the-wire) |
 
-- It is of the session, not of the settings: the SSH agent is only named
-  when the host had one to forward. The plugins are those the settings
-  switch on as the session starts, not one switched on in the session
-  (`/plugin`) or given with `--plugin-dir`.
-- A session that goes on in a new container (`--resume`) has a start for
-  each. `--trace --follow` shows a start when a session starts, line mode
-  before the first prompt.
+A line is left out when there is nothing to say. A session resumed in a
+new container (`--resume`) has a start for each.
 
 ## The SSH agent and the Docker socket
 
 A session started with `CLAUDE_AIRLOCK_SSH_AGENT=1` or
-`CLAUDE_AIRLOCK_DOCKER_SOCKET` has each use of them noted by the launcher:
+`CLAUDE_AIRLOCK_DOCKER_SOCKET` has each use of them noted:
 
 ```
 sandbox  ssh-agent   signed a login as git with SHA256:Xk3... (me@laptop)
 sandbox  docker      POST /v1.47/containers/create 403  DENIED
 ```
 
-The record is shared by all sessions, so one session has only so many
-lines of it (see [Limits](#limits)). Past that, uses are counted by their
-kind, a signature by its key, as `NOT RECORDED one by one`, which
-`--failed` keeps, and the count of each kind comes when the session ends.
-What a session was refused is counted apart (`refused sign`), so that
-refusals do not use up the lines of what it was allowed to do. A request
-the agent has not answered when the session ends, a key that asks first
-(`ssh-add -c`) or waits for a touch, is noted then as `NOT ANSWERED before
-the session ended`, and what the agent answers later is not given.
-
-The calls to the Docker socket are read from its proxy's log as the
-session runs, and once more when it is over. When that cannot be done,
-they are `NOT ALL NOTED` after the time it was last read to. Running
-into the memory limit is heard from `docker events`, and is `NOT HEARD`
-after a time those could not be read.
+- The record is shared by every session, so each gets only so many
+  lines of it. Past that, uses are counted by kind,
+  `NOT RECORDED one by one`, which `--failed` keeps. Refusals are
+  counted apart, so they do not use up the lines of what was allowed.
+- An agent request still unanswered when the session ends, such as a
+  key that asks for confirmation or a touch, is noted as
+  `NOT ANSWERED before the session ended`.
+- Docker calls are read from the socket proxy's log as the session runs,
+  and once more when it ends. When that fails, they are `NOT ALL NOTED`
+  after the time it last worked.
 
 ## The requests to the model
 
-A transcript tells what a session did. It does not hold all the model was
-given to do it: the system prompt, the tool definitions, what Claude
-Code adds to a prompt on its own, and the requests it makes besides the
+A transcript tells what a session did, but not all the model was given
+to do it: the system prompt, the tool definitions, what Claude Code
+adds to a prompt on its own, and the requests it makes besides the
 conversation (a title, a summary, what a fetched page says). With
-`CLAUDE_AIRLOCK_API_LOG=1` Claude Code writes out each request and each
-answer, and the launcher keeps them and notes a line per request:
+`CLAUDE_AIRLOCK_API_LOG=1`, Claude Code writes out each request and
+each answer, and the launcher keeps them and notes a line per request:
 
 ```
 claude   request  claude-fable-5-2  sent 412 kB: tools 61 kB, system 14 kB, messages 336 kB  tokens: 96.2k in (95.8k cached), 310 out  tool_use  kept as 000041
@@ -1255,134 +853,73 @@ claude   request  claude-fable-5-2  sent 415 kB: tools 61 kB, system 14 kB, mess
 | Part | Says |
 | --- | --- |
 | The model | The one the request named |
-| `sent` | How long the request body was, and how much of it the tool definitions, the system prompt and the conversation took |
-| `tokens` | What the API says the request used: the tokens read, how many of them from the cache, and those written. Then why the model stopped (`end_turn`, `tool_use`, `max_tokens`) |
-| `kept as` | The number both bodies are kept under, in the directory the header names: `000041.request.json` and `000041.response.json`. `bodies NOT KEPT` when they are not, `bodies NO LONGER KEPT` once they have gone |
-| `for:` | What Claude Code made the request for when it is not the conversation, as it names it (`compact`, `generate_session_title`, `web_fetch_apply`). A request of a subagent has the kind of subagent instead |
-| `no step of the transcript` | The answer is no step of the session's transcript nor of its subagents': the model was asked besides the conversation |
-| `of session` | Claude Code says the request is of another session of the project, which ran at the same time or went on in the same container (`/clear`) |
-| `NO ANSWER was noted` | The request was written out and had no answer by the end of the session: an interrupted turn, or a failed request |
-| `wire:` | Where the capture saw the request go: the upload to the model's API that carried it, by its number, and how much that sent in one go. See [On the wire](#on-the-wire) |
+| `sent` | How large the request was, and how much of it the tools, the system prompt and the conversation took |
+| `tokens` | What the API says the request used, how much from the cache, and why the model stopped (`end_turn`, `tool_use`, `max_tokens`) |
+| `kept as` | The number both bodies are kept under, in the directory the header names: `000041.request.json` and `000041.response.json` |
+| `for:` | What Claude Code made the request for, when it is not the conversation (`compact`, `generate_session_title`). A subagent's request has its kind instead |
+| `no step of the transcript` | The answer is in no transcript: the model was asked something besides the conversation |
+| `NO ANSWER was noted` | The request had no answer by the end of the session: an interrupted turn, or a failed request |
+| `wire:` | Where the capture saw the request go, see [On the wire](#on-the-wire) |
 
-The header says how many there were, how much they sent in all and where
-the bodies are:
+The header says how many there were, how much they sent and where the
+bodies are:
 
 ```
 # requests    44 to the model, 9 MB sent, 1 without an answer
 # requests    bodies kept in /home/me/.local/state/claude-airlock/api-log/claude-api-1767344531
 ```
 
-- A body is the JSON Claude Code sent or was answered with, without what
-  the model thought (`<REDACTED>`). `jq .system 000041.request.json`
-  shows the system prompt of a request, `jq '.tools[].name'` its tools,
+- A body is the JSON Claude Code sent or got back, with the model's
+  thinking redacted. `jq .system 000041.request.json` shows a request's
+  system prompt, `jq '.tools[].name'` its tools, and
   `jq '.messages[-1]'` what was added to the conversation last.
-- `--json` has the ids the transcript knows the step by (`request_id`,
-  `message_id`, `message_uuid`), with `claude_session`, `source`,
-  `answered`, `sent`, `tools`, `system`, `messages`, `tool_count`,
-  `message_count`, `received`, the tokens under the names a `step` uses,
-  `stop`, `kept`, and `no_step`.
 - It is the session's own word, as the transcript is: anything running
   in the sandbox can write those files. The launcher takes each request
   out of the session's reach a moment after its answer is whole. What
   really went to the model's API is told by the capture (see
-  [On the wire](#on-the-wire)): it should come to about what `sent` adds
-  up to, plus what else Claude Code asks that host.
-- A request shows once it is answered, at the time the launcher took it,
-  one without an answer when the session ends. A trace of a session that
-  still runs has them up to a few seconds ago. What a killed launcher had
-  not taken is taken by the next launch once the session is over.
-- Past the bounds of one session (see [Limits](#limits)) a request is
-  noted without its bodies (`bodies NOT KEPT`), then by the length of its
-  files alone, then counted (`NOT RECORDED one by one`, kept by
-  `--failed`).
-- A body holds everything the session read up to it, and the ids of your
-  account. It is kept for you alone, see [What is kept](#what-is-kept).
+  [On the wire](#on-the-wire)).
+- A request shows once it is answered, and one without an answer when
+  the session ends.
+- A body holds everything the session read up to it, and your account's
+  ids. It is kept for you alone, see [What is kept](#what-is-kept).
 
 ### On the wire
 
-What a session sends shows from outside it, whatever the session says of
-it and without `CLAUDE_AIRLOCK_API_LOG`. With the capture on
-(`CLAUDE_AIRLOCK_NET_LOG`, the default) the launcher takes the headers of
-what the session sends over TCP. Each run of packets on one connection
-without a pause of half a second is an upload. A request to the model is
-one, the conversation sent again, and so is a push or a file sent
+What a session sends shows from outside it, whatever the session says
+and without `CLAUDE_AIRLOCK_API_LOG`. With the capture on, the launcher
+keeps the headers of what the session sends over TCP. Each burst of
+packets on one connection, without a pause of half a second, is an
+upload. A request to the model is one, and so is a push or a file sent
 somewhere:
 
 ```
 sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  upload of 414 kB in 0.3s
 sandbox  net      [n5.1] tcp/ssh github.com (140.82.121.4):22  upload of 2 MB in 1.4s  by: [812] ssh git@github.com < git < bash < claude  during: $ git push
-sandbox  net      [n2] tcp/https api.anthropic.com (160.79.104.10):443  closed after 660.0s, 4 MB out, 1 MB in, 44 uploads
+sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  answer of 38 kB in 14.2s, began 1.2s after its upload
 ```
 
 ```
 # uploads     44 to the model's API, 4 MB sent
 # uploads     1 elsewhere, 2 MB sent
-```
-
-- An upload of 4 kB or more is a `net` line, at the time it began: a
-  keep-alive, a handshake or a `GET` is less. `[n2.8]` is the eighth
-  upload over the connection whose lines start with `[n2]`, and what
-  came back for it starts with the same.
-- An upload says which process made its connection, and one to anywhere
-  but the model's API which call it was sent during. Nothing tells what
-  it held: two things sent at the same moment over one connection, a
-  request of claude's and one of a subagent, are one upload.
-- `--json` has `upload`, with `bytes_out`, `seconds`, the `address`,
-  `port` and `source_port` of its connection, when that was `opened`,
-  and `model_api`.
-- The model's API is at the addresses Anthropic publishes for it, and at
-  those a lookup gave a name under `anthropic.com` or the host of the
-  base URL you gave Claude Code (`ANTHROPIC_BASE_URL`, and those of
-  Bedrock and Vertex, in the `env` of `~/.claude/settings.json`), as the
-  start of the session noted it (`model's API`). Not where a session can
-  write those settings, or could at an earlier launch: with
-  `CLAUDE_AIRLOCK_RW_CONFIG=1`, or settings kept in dotfiles a session is
-  given. The launch says so, and what went there is said as sent
-  elsewhere. An address only a lookup names says so (`the model's API by
-  a lookup alone`, `model_by_lookup`), as the session makes its lookups.
-  The header names those addresses, and says when the model's API was
-  reached at no address known to be its: its requests are then not
-  looked for on the wire.
-
-  ```
-  # model api   reached at addresses only a lookup names, not among those Anthropic publishes: 10.9.8.7 as llm-gw.corp.example (12 MB)
-  # model api   reached at NO ADDRESS KNOWN to be its: none Anthropic publishes, nor one a lookup gave a name under anthropic.com. What went to it is among what was sent elsewhere
-  ```
-- Behind the egress filter every packet goes to the proxy: an upload
-  says what its connection asked the proxy for (`asked for
-  api.anthropic.com:443`), and one through a tunnel to the model's host
-  counts as one to the model.
-- Line mode and `--trace --follow` show an upload a second after its last
-  packet.
-
-What the model's API sends back after an upload is its answer, a line
-when it is over:
-
-```
-sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  answer of 38 kB in 14.2s, began 1.2s after its upload
-```
-
-```
 # answers     44 from the model's API, 1 MB received
 ```
 
-- An answer is what came in on the connection of an upload after it,
-  until the next upload there: how long after the upload it began, how
-  much, and for how long it came, as the model sends what it makes as it
-  makes it. Quiet for more than 10 seconds, it is over, and what comes
-  after is `the rest of its answer`. Two requests sent over one
-  connection at once have one answer.
-- Once `uploads` is `STOPPED at its packet limit`, or could not be read
-  to its end, nothing that comes back after its last packet is an answer:
-  the requests sent then are not in it, and what came back would read as
-  more of the answer to the last one it has. The header says how much
-  came back from when (`NOT TIED to an upload`).
-- `--json` has `answer`, with `bytes_in`, `seconds`, how long it
-  `waited`, and when its upload began as `upload_at`.
-- Line mode and `--trace --follow` show an answer once another upload
-  began on its connection, or 12 seconds after its last packet. A
-  session behind the egress filter has none: all that comes back to it
-  comes from the proxy.
+- An upload of 4 kB or more is a line, at the time it began. `[n2.8]`
+  is the eighth upload over the connection `[n2]`, and what came back
+  for it carries the same number.
+- What the model's API sends back after an upload is its answer: how
+  long after the upload it began, how much came, and for how long.
+- Nothing tells what an upload held: two requests sent at once over one
+  connection are one upload.
+- The model's API is at the addresses Anthropic publishes, at those a
+  lookup gave a name under `anthropic.com`, and at the base URL you gave
+  Claude Code in your `~/.claude/settings.json` (`ANTHROPIC_BASE_URL`,
+  Bedrock or Vertex), unless a session could write those settings. The
+  header says when the model's API was reached at an address not known
+  to be its.
+- Behind the egress filter every packet goes to the proxy, so an upload
+  says what its connection asked the proxy for, and no answers are
+  shown, as everything comes back from the proxy.
 
 With `CLAUDE_AIRLOCK_API_LOG=1` the two records are put side by side,
 what Claude Code says it sent and what was seen to go:
@@ -1394,37 +931,20 @@ claude   request  claude-fable-5-2  sent 415 kB: ...  kept as 000044  wire: no u
 sandbox  net      [n2.11] tcp/https api.anthropic.com (160.79.104.10):443  upload of 12 kB in 0.1s, no request noted for it
 ```
 
-```
-# requests    44 to the model, 9 MB sent, 1 without an answer
-# requests    43 seen on the wire, 1 NOT SEEN there, 2 uploads to the model's API with no request noted
-# uploads     46 to the model's API, 9 MB sent
-```
-
-- A request is matched by when Claude Code wrote it out, which is when it
-  sent it, and by its length, to an upload that began about then (from a
-  minute before to 5 seconds after) with room for it. `wire:` says how
-  much the upload sent, a little more than the request: encryption and
-  headers come on top. `with another request in` shares its upload with
-  the one before.
+- A request is matched to an upload that began at about the same time
+  with room for it. `wire:` says how much the upload sent, a little
+  more than the request, for encryption and headers.
 - `no upload of its size seen` is worth a look: the request went another
-  way, or was not sent as it is said to have been.
-- An upload that holds more than the requests placed in it by over
-  16 kB and a twentieth of their length says how much `NO REQUEST
-  ACCOUNTS FOR` (`unaccounted`, `placed` in `--json`), and `--failed`
-  keeps it. One no request accounts for at all says so (`no request
-  noted for it`, `unnoted`): Claude Code asks that host for more than
-  the model, but it is traffic the session's own record does not tell
-  of. The `uploads` row is all that went to the model's API, to hold
-  what the session says it sent against.
-- A request whose length is not known (its body withheld or not found)
-  is not looked for, and the header counts it apart (`not looked for`).
-- `--json` has the upload of a request as `wire`: `address`, `port`,
-  `source_port`, `opened`, `at`, `seconds`, `bytes`, `shared`. One over a
-  connection the capture did not see open says so.
+  way, or was not sent as it says.
+- An upload that holds much more than the requests matched to it says
+  how much `NO REQUEST ACCOUNTS FOR`, which `--failed` keeps. One that
+  no request accounts for at all says `no request noted for it`: Claude
+  Code asks that host for more than the model, but it is traffic the
+  session's own record does not explain.
 
 ## When a session ends
 
-The launcher says what is worth a look, and is silent when there is
+The launcher says what is worth a look, and nothing when there is
 nothing:
 
 ```
@@ -1436,82 +956,51 @@ claude-airlock: of this session, claude-airlock --trace has the rest:
   refused by the egress filter:
     example.org:443 x3
   ran into its memory limit of 16g, what it ran was ended for it: CLAUDE_AIRLOCK_MEMORY sets the limit
-  ran into its limit of processes 3 times, what it tried to start then did not: CLAUDE_AIRLOCK_PIDS sets the limit
-  connected to from outside the session:
-    tcp IN from 172.20.0.9 to its port 8080
   connections that stand out:
     tcp/https cdn.example (203.0.113.7):443: its hello asks for other.example, it was reached as cdn.example
-  lookups that stand out:
-    4a6f...3d.x.example.com: an unusually long name
-  waited for connections, open to its network:
-    tcp 0.0.0.0:8080
   opened files of secrets:
     /home/me/.config/gh/hosts.yml, the login of gh
   written outside the project:
     /home/me/.bashrc
   acted OUTSIDE SANDBOX, through Anthropic:
     RemoteTrigger: a routine of claude.ai, which runs on its own and outlives the session (create)
-  files of secrets that Claude Code's own tools were called on:
-    ~/.ssh/id_ed25519, a file of SSH
   POSSIBLE INJECTION in the transcript of 3fa9c0de: 2 of what it read may be written to instruct it, see --trace --failed
   the transcript of 3fa9c0de was changed: 3 lines the launcher copied are gone or altered
-  the transcript of 3fa9c0de was removed, --trace shows the launcher's copy of it
-  the transcript of 7c1e22aa CANNOT BE READ, closed to the launcher: --trace shows the launcher's copy of it
-  the transcript of 3fa9c0de was NOT SEEN from 2026-01-02 10:05:12 to 10:07:40, closed to the launcher: what the session wrote and took out of it then is in no copy
-  the subagents of 3fa9c0de were NOT ALL READ: 23 transcripts past the first 1000, neither copied nor read, what those subagents did is not told
-  the transcripts were NOT ALL LOOKED AT, past its limit of 60 seconds: 12 not at all, 1 in part, see --trace
-  ssh agent 4 requests, 2 signatures
-  requests 44 to the model, 9 MB sent, 1 without an answer
-  requests bodies kept in /home/me/.local/state/claude-airlock/api-log/claude-api-1767344531
-  requests 43 seen on the wire, 1 NOT SEEN there, 49 MB in 1 uploads to the model's API that NO REQUEST ACCOUNTS FOR
-  uploads 45 to the model's API, 58 MB sent
 ```
 
-- A destination reached for the first time is known by its name, the
-  session's own word, by a record of what the project reaches.
-- What was sent is summed by host, destinations that share an address
-  or a name being one (`and 9 more of the same host`), from 10 MB, never
-  the model's API at an address Anthropic publishes. A line says all that
-  went elsewhere than the model's API from 10 MB, sent in parts or not.
-  Where a connection sent more than its packets could be counted by, as
-  once the capture stopped, the sum is `at least` that.
-  For a filtered session it is what the proxy's log says (`through the
-  egress filter`).
-- Each list names 8, then how many more, what stands out first. Files
-  written in the session's `/tmp`, which goes with it, come last.
-- What the transcripts say is of what they gained since the session
-  started: a resumed session's earlier part was said when that one ended.
-- This runs with Ctrl-C held, ahead of the check of what the session left
-  behind, within a time and a size (see [Limits](#limits)). Ctrl-C stops
-  it (`stopped by Ctrl-C`), the check is made all the same. What is left
-  is said (`NOT ALL LOOKED AT`), and `--trace` shows all of it. What the
-  launcher runs next to a session (the copier, what takes the requests,
-  the recorders) is waited for two minutes, then said (`did NOT END`),
-  and a copy another launcher holds locked 30 seconds.
-- A transcript that was there as the session started, or that it wrote
-  to, and is gone is said to be `removed`, those of subagents too: a
-  session can take what an earlier one did out of sight. Claude Code
-  itself removes transcripts not written to for 30 days, unless its
-  `cleanupPeriodDays` says otherwise, see [What is kept](#what-is-kept).
-- Ahead of this, as it stops copying, the launcher says what it could
-  not: transcripts `NOT SEEN` at times or `IN TWO PLACES`, directories
-  of transcripts it could not list, the directories it cannot tell to be
-  its worktrees' and those made while the session ran, and that a prompt
-  was typed and no transcript of it written (see
-  [The transcript](#the-transcript)).
-- A sidecar of the recorders whose record docker did not copy out in
-  its time, or that a daemon down for now said nothing of, is left as it
-  is (`left for the next launch to collect`): the next launch copies it
-  out, with when the session ended and how the sidecar did as this one
-  noted them. One whose launcher was killed is collected the same way,
-  and said by its session's name and start when it recorded nothing.
+It covers destinations new to the project, large uploads, refused
+requests, the memory and process limits, connections into the session,
+connections and lookups that stand out, listening sockets, secrets
+files opened, files written outside the project, calls outside the
+sandbox, possible injection, and changes to the transcripts.
+
+- A destination is new when no earlier session of the project was noted
+  reaching it, by its name.
+- What was sent is summed by host from 10 MB, leaving out the model's
+  API at Anthropic's published addresses. A line also sums all that was
+  sent elsewhere than the model's API, from 10 MB in all, so an upload
+  split across many hosts still shows. For a filtered session it is
+  what the proxy's log says.
+- Each list names 8, then how many more, what stands out first.
+- It only covers what the transcripts gained in this session: a resumed
+  session's earlier part was reported when that one ended.
+- It runs before the check of what the session left behind, within a
+  time and a size. Ctrl-C stops it (`stopped by Ctrl-C`) but the check
+  still runs. What it did not get to is `NOT ALL LOOKED AT`, and
+  `--trace` has all of it.
+- A transcript that was there when the session started, or that it
+  wrote to, and is now gone, is reported `removed`. Claude Code itself
+  removes transcripts not written to for 30 days, unless its
+  `cleanupPeriodDays` says otherwise.
+- A recorder Docker could not copy out in time is left for the next
+  launch to collect, which says so.
 
 ## Following a session
 
-`claude-airlock --trace --follow`, run on the host in a second terminal,
-shows the same lines while the project's sessions run, until you
-interrupt it. It needs nothing from the session and changes nothing about
-it, so it can be started and stopped at any time.
+`claude-airlock --trace --follow`, run on the host in a second
+terminal, shows the same lines while the project's sessions run, until
+you interrupt it. It needs nothing from the session and changes nothing
+about it, so it can be started and stopped at any time.
 
 ```
 # following   /home/me/code/api, until interrupted
@@ -1524,184 +1013,100 @@ it, so it can be started and stopped at any time.
 2026-01-02 10:02:52  agent    grep        [a2.3] arg pattern: go build
 ```
 
-- A tool call shows when it is issued, and its result on a line of its
-  own when that comes, both with the same number (`[7]`). A subagent gets
-  a number when it first does something, and its calls have theirs after
-  it: `[a2.3]` is the third call of the second subagent.
-- A connection shows half a second after it was made, with the process
-  that made it and what it asked a proxy for. How it ended, and how far
-  it has got while open (see [What comes in](#what-comes-in)), are lines
-  of their own with its number (`[n4]`).
-- A destination no session of the project was noted to reach before is
-  `NEW for this project` (`new` in `--json`), by the name the session
-  gave it.
-- A call whose session was ended while it ran shows `result: none
-  recorded, the session went on without one` at the model's next step.
-- A transcript that can no longer be read as a file (moved, removed, or
-  replaced by a link) says so once (`NOT SHOWN`). One moved to a
-  worktree's directory and back is followed there.
-- A transcript written anew, emptied, cut short or replaced says so
-  (`WRITTEN ANEW`) and is read again as one of its own. One changed
-  further up and as long as before is not caught: `--trace` says what
-  changed there.
-- A transcript written faster than it is read says so once (`LATE`), and
-  catches up when the session writes less. The session followed is read
-  first.
-- A line too long to be read as it is followed is an `UNREADABLE` line,
-  which `--trace` reads from the launcher's copy.
-- Past what a follow keeps of the calls, the earliest are let go of, and
-  a line says so once (`NOT ALL REMEMBERED`): a result whose call was let
-  go of is shown as of a call not known. Past what it compares of the
-  Edits in a second, an Edit is shown as all taken out and all put in.
-- A line says when the capture of a session starts to be followed and
-  when it ended, with what the session did last, the `GAP` of its
-  capture and a sidecar that ended early. A capture that could not be
-  copied out is `LOST` as soon as its launcher notes it.
-- What was recorded of its processes in its last moment shows once it
-  is over: a file of secrets opened, a socket that started to wait, how
-  it was doing, a process ended for want of memory. Under gVisor all of
-  it, from the record its launcher keeps. Under Docker's own runtime
-  what its watcher said last, where the follow looks before the
-  launcher has collected the sidecar: `--trace` has all of it.
-- The captures and the proxy's log are read through docker, a command
-  for each, as often as the transcripts (every second, in line mode half
-  a second while a turn runs) while something comes of what is followed,
-  on the network or in a transcript. While nothing does, they are read
-  less and less often, every 5 seconds at the most: what a session that
-  was quiet does next on the network can show that much later.
-- Docker that fails, one that cannot be started or a daemon that does
-  not answer, is said once with why (`NOT ALL FOLLOWED while docker
-  fails`), and asked again later. Each command of it is given 15
-  seconds, and one that did not end in them has the network left unread
-  for 75 seconds. Once it answers again a line says
-  so, and what came meanwhile is read from where it was.
-- At the start, a project with no transcript yet says it waits for one,
-  and one with no session whose network is recorded says so. Of what
-  happened before, the last 10 events are shown, looked for in the
-  last 4 MB of the transcript: a line says how many events that leaves
-  out, and when it leaves some of the transcript unread.
-- A transcript that has not grown for 15 minutes is let go of, and taken
-  up again where it was once it grows. While more are written to than
-  are followed, the others are not, and a line says so (`NOT ALL
-  FOLLOWED`), every 15 minutes, and again once they are.
-- The start of a session id follows that session alone.
-- How the session is doing (`health`) shows every 30 seconds, and within
-  about 10 seconds when a limit is near or a process was ended for want
-  of memory.
+- A tool call shows when it is made, and its result on a line of its
+  own when it comes, both with the same number (`[7]`). A subagent gets
+  a number when it first does something, and its calls have theirs
+  after it: `[a2.3]` is the third call of the second subagent.
+- A connection shows about half a second after it was made, with the
+  process that made it. How it ended, and how far it has got while open
+  (see [What comes in](#what-comes-in)), come on later lines with its
+  number (`[n4]`).
+- A destination the project never reached before is
+  `NEW for this project`.
+- At the start, the last 10 events of what came before are shown.
+- A session id, or its start, follows that session alone.
+- Problems are said once: a transcript moved or replaced (`NOT SHOWN`),
+  rewritten (`WRITTEN ANEW`), written faster than it can be read
+  (`LATE`), Docker failing (`NOT ALL FOLLOWED while docker fails`), or
+  more transcripts written to than can be followed (`NOT ALL FOLLOWED`).
+- The captures and the proxy's log are read every second while
+  something happens, and less often when the session is quiet, down to
+  once every 5 seconds. So a quiet session's next connection can show that
+  much later.
+- Health shows every 30 seconds, and within about 10 when a limit is
+  near.
+- Some of what was recorded in a session's last moment only shows once
+  it is over, and `--trace` has all of it.
 - `--verbose`, `--json`, `--only` and `--failed` work as above:
 
-```
-claude-airlock --trace --follow --json | jq -c 'select(.denied or .failed)'
-```
+  ```
+  claude-airlock --trace --follow --json | jq -c 'select(.denied or .failed)'
+  ```
 
 ## What is kept
 
-The records are under `~/.local/state/claude-airlock`, but for the proxy's
-log. What a session left goes once it is older than the days
-`CLAUDE_AIRLOCK_KEEP_DAYS` sets, 30 by default, as a later launch starts:
-its capture and the record of its processes by when it ended, its
-requests to the model by the last of them, each line noted of it by when
-that was. That is as long as Claude Code keeps a transcript: it removes
-one not written to for the days `cleanupPeriodDays` sets in
-`~/.claude/settings.json`, 30 unless it is set. The launcher's copy of a
-transcript stays as long as the transcript is there, then the days kept
-from when a launch found it gone. Of a session that still runs nothing
-goes by its age, nor any line noted since it started, until it is over
-and checked. Within the days kept, each record is bounded, past which
-the oldest go first:
+The records are under `~/.local/state/claude-airlock`, except the egress
+proxy's log, which is a Docker volume. What a session left goes once it
+is older than `CLAUDE_AIRLOCK_KEEP_DAYS` (30 by default), as a later
+launch starts. That is as long as Claude Code keeps a transcript: it
+removes one not written to for the days `cleanupPeriodDays` sets in
+`~/.claude/settings.json`, 30 unless set. The launcher's copy of a
+transcript stays as long as the transcript does, then for the days kept
+from when a launch found it gone. Nothing of a running session expires.
+
+Within those days, each record is also bounded in size, the oldest
+going first:
 
 | What | Holds | How much |
 | --- | --- | --- |
-| `claude-egress-log`, a Docker volume | The proxy's log | About 20 MB in two files, more by what a session logs within 10 seconds. A launcher rotates it as its session starts and while it runs: a session whose launcher was killed grows it until the next one starts |
-| `captures` | The capture of each session | A few kB, plus the headers of what the session sent and got back: some hundred kB each as a rule, near 0.6 GB at most (see [Limits](#limits)). Those of the latest 2000 sessions, 10 GB in all |
-| `processes` | What ran in each session, 20 MB each at most, of which 4 MB are kept for its connections | A few hundred kB each as a rule. Those of the latest 2000 sessions, 4 GB in all |
-| `views` | The dashboard's view of each long conversation, a file each, and a log of each project of what went wrong as they were made (see [A project, and a conversation](dashboard.md#a-project-and-a-conversation)) | About a third of what the conversation's transcripts hold. Those of the latest 2,000 conversations of each project, the others' go as a session of it starts and ends, the log is started again past 1 MB |
-| `transcripts` | The launcher's copy of each transcript, when it began, and when a launch first found it gone | As long as the transcript is there, then the days kept from when it was found gone. 2 GB a session at most, a hole of a sparse transcript taking none, and said past 256 MB |
+| `claude-egress-log`, a Docker volume | The egress proxy's log | About 20 MB, rotated as sessions start and run |
+| `captures` | Each session's network capture | A few hundred kB as a rule, 0.6 GB at most. The latest 2000 sessions, 10 GB in all |
+| `processes` | What ran in each session | A few hundred kB as a rule, 20 MB at most. The latest 2000 sessions, 4 GB in all |
+| `transcripts` | The launcher's copy of each transcript | 2 GB a session at most |
+| `views` | The dashboard's view of each long conversation, see [A project, and a conversation](dashboard.md#a-project-and-a-conversation) | About a third of the transcripts' size. The latest 2,000 conversations of each project |
+| `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, each session's requests to the model and the answers | 1 GB a session, 4 GB in all |
 | `net-sessions.jsonl` | A line per recorded session, of every project | The latest 6000 |
-| `records/PROJECT/door-use.jsonl` | A line per use of the SSH agent and the Docker socket | The latest 5000 |
-| `records/PROJECT/session-starts.jsonl` | How each session was started, and when it was over, with the first 10 transcripts the launcher saw written meanwhile and how many | The latest 2000 lines |
-| `records/PROJECT/unlisted-sessions.jsonl` | The id of each session started with `--unlisted`, which `/resume` and `--continue` pass over | The latest 2000, whatever their age: Claude Code may keep a transcript longer than the days kept |
-| `records/PROJECT/claude-code-changes.jsonl` | A line per change line mode found in what Claude Code says | The latest 1000 |
-| `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, the requests each session sent to the model and the answers, a directory per session | 1 GB a session at most. Past 4 GB in all the oldest sessions go, when the next one starts |
-| `records/PROJECT/api-calls.jsonl` | A line per request to the model | The latest 5000 |
-| `records/PROJECT/destinations.json` | What the project is known to reach | 2000 destinations, no more than 500 new of one session |
+| `records/PROJECT/` | Per project: the uses of the doors, how each session started, the unlisted sessions, the requests to the model, changes in what Claude Code says, and the destinations the project is known to reach | The latest few thousand lines of each |
 
-`PROJECT` is the last part of the project's path and a hash of all of it,
-so one project's sessions cannot push another's lines out. A record of
-lines lets go of those older than the days kept once the oldest of them
-is a day older still, or a tenth of the days kept where that is less: it
-is not written anew at every launch for the few lines that got old since
-the last. It lets go of its oldest too once it holds a quarter more lines
-than it keeps, and a trace whose span goes back before what it let go of
-says so, and by which (`INCOMPLETE, what was noted up to 2026-11-10
-10:02:41 is no longer kept: the record keeps what was noted in the last
-30 days`), as it says of a record it cannot read that it `CANNOT BE
-READ`. Of a session whose line is kept, a capture or a record of
-processes that went is said to be `NO LONGER KEPT`. The files of the
-same names at the top of the directory are those of an earlier version:
-read, never written, and yours to remove.
+`PROJECT` is the last part of the project's path and a hash of all of
+it, so one project's sessions cannot push out another's lines. A trace
+reaching back past what a record still holds says so
+(`INCOMPLETE, what was noted up to ... is no longer kept`).
 
 The directory also holds the launcher's locks, the lines typed in line
-mode, `api-drop`, where a running session leaves its requests to the
-model, `history`, what the sessions of each project remember, `gvisor`,
-the file gVisor's runtime is registered with, and `remembered.json`,
-which later launches go by (see
-[What is read-only or hidden](sandbox.md#what-is-read-only-or-hidden)).
+mode, `api-drop` (where a running session leaves its requests to the
+model), `history` (each project's own Claude Code history), `gvisor`
+(the file gVisor's runtime is registered with) and `remembered.json`
+(see [What is read-only or hidden](sandbox.md#what-is-read-only-or-hidden)).
+Files of the same names at the top of the directory come from an
+earlier version: they are read, never written, and you can remove them.
 
 ## Limits
 
-A session can make any number of anything, each as long as it likes, so
-what the launcher reads, keeps and shows of it is bounded. Past a bound,
-what the last column shows says so.
+A session can make any number of anything, of any size, so what the
+launcher reads, keeps and shows of it is bounded. When a bound is
+reached, the trace says so in the words of the last column. The bounds
+you are most likely to meet:
 
 | What | Bound | Past it |
 | --- | --- | --- |
-| Each list of a trace's header, the files a command changed | 50 | `and N more` |
-| A transcript in `--trace list` | Its first and last 256 kB | `(no prompt in its first 256 kB)` |
-| Each list of `--trace stats` | 10, 10,000 of each kind in `--json` | `and N more`, `left_out` |
-| A command whose programs `--trace stats` counts, or whose files the check watches | 16 kB read as the shell reads its words | the rest split on blanks |
-| Text looked at for signs of injection | 400,000 characters, as written and as it reads | `NOT ALL LOOKED AT` |
-| The calls `during` names in `--json` | The 100 started last, of the 1000 noted last | `during_more` |
-| An id of a call or a step, while followed | 200 characters, 4096 of a tool's name and of what a call reads | `blake2b:...`, cut |
-| Each part of the capture | 100,000 packets, `answers` 200,000, `latest` a ring of at least 8 MB (some 20,000 connections) | `STOPPED at its packet limit`, `GAP` |
-| What the capture keeps of a packet | 160 bytes of what is sent, 96 of what comes in, 2 kB of the one that starts a TLS hello, 1024 of one to a resolver over TCP | `its hello is longer than the capture keeps`, `NOT READ to its end` |
-| What a connection asks the egress proxy for | 1 kB | `FLAGGED` |
-| DNS of a capture, for Docker's resolver and port 53 elsewhere each | 64 MB read, 100,000 lookups and 200,000 addresses kept | `NOT READ` |
-| A name, names under one parent, under one domain | 255 bytes (its last labels kept), 30, 100 | `FLAGGED` |
-| Requests of plain HTTP of a capture | 10,000, 255 bytes of each target and `Host` | `NOT KEPT` |
-| Connections of a capture that stand out | 10,000 | `FLAGGED NOT KEPT` |
-| The egress proxy's log | Two files of about 10 MB, the last 32 MB of them read | `INCOMPLETE` |
-| A transcript read | 512 MB, or 2 GB once read | an `UNREADABLE` line |
-| All the transcripts of a trace | 4 GB once read and five minutes, the session's own first, a line counting 2 kB more for each event it makes. One that is longer with its copies than is left is read as far as that goes, not compared | `NOT ALL READ`, `NOT COMPARED` |
-| The captures of a trace | What the transcripts leave of the same 4 GB and five minutes, 2 kB for each packet, a capture at a time | `its capture is NOT READ` |
-| Transcripts of the subagents of a session | The first 1000 by their paths, in 1000 directories, none deeper than four below `subagents` | `NOT ALL READ` |
-| Directories of a project's worktrees, of projects a `/cd` may lead to | 1000 by their names, 2000 | |
+| Each list of a trace's header | 50 | `and N more` |
+| A line of an event | 4096 characters, all of it with `--verbose` and `--json` | `... N characters more` |
+| The diff of an Edit | 500 lines, 5000 with `--verbose` | cut |
+| Text checked for signs of injection | 400,000 characters | `NOT ALL LOOKED AT` |
+| Each part of the capture | 100,000 packets, 200,000 of the model's answers | `STOPPED at its packet limit`, `GAP` |
+| Plain HTTP requests of a capture | 10,000 | `NOT KEPT` |
+| A name looked up, names under one parent, under one domain | 255 bytes, 30, 100 | `FLAGGED` |
+| What a launcher copies of a transcript | 512 MB, 2 GB of all of a session's | `NOT ALL COPIED` |
+| All the transcripts of a trace | 4 GB and five minutes, the session's own first | `NOT ALL READ`, `NOT COMPARED` |
+| The captures of a trace | What the transcripts left of the same budget | `NOT READ` |
+| Subagents' transcripts of a session | 1000 | `NOT ALL READ` |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |
-| The diff of an Edit | 500 lines, 5000 with `--verbose` | |
-| A line of an event laid out | 4096 characters, all of it with `--verbose` and in `--json` | `... N characters more, see --verbose` |
-| The Edits of a trace compared | 20,000,000 steps, about two seconds | `NOT ALL COMPARED` |
-| Lines found gone or put in, shown | 256 MB once read, those gone first | counted |
-| A line | 32 MB, compared by what stands for it, its objects and arrays nested 256 deep | `UNREADABLE` |
-| What a launcher copies | 512 MB of a transcript, 2 GB of all in one session, 16 MB of one at a time. A hole of a sparse transcript is copied as a hole (not under gVisor) and counts all the same | `NOT ALL COPIED`, said when the session ends, as are copies past 256 MB on the disk |
-| Transcripts a launcher follows | 2000 in one session, 2000 others looked at at a time | not copied, said when the session ends |
-| A transcript rewritten shorter | Past the fifth time, a copy is added to the last one put aside, up to 512 MB | `NOT ALL KEPT` |
-| Files of secrets a process opens | 500 noted of each kind, 1000 known by their inode in one session, of each directory of them the first 256 at a look | `NOT NOTED`, `NOT LOOKED FOR` |
-| Which process holds a connection, said while a session runs | 2 MB in one session | `which process makes a connection is no longer said`, `said aloud NO MORE` in a trace |
-| The files of secrets its processes open, said while it runs | 2 MB in one session, with their processes | `the files of secrets its processes open are no longer said`, `said aloud NO MORE` in a trace |
-| Its sockets that start to wait for connections, said while it runs | 1 MB in one session, with their processes | `its sockets that start to wait for connections are no longer said`, `said aloud NO MORE` in a trace |
-| The programs a session starts, said while it runs | 4 MB in one session | `said aloud NO MORE` |
-| Sockets open at once, what is read of a process | 20,000, 32 kB of its command line, its first 65536 descriptors (as many as it can hold open, see [Hardening](sandbox.md#hardening)) | `NOT LOOKED FOR` |
-| Under gVisor, a program's arguments, one place connected to | 1 MB, 256 times within 5 seconds | cut, `and more` |
-| Plugins of a start | 100 by name, 100 characters of a name, 40 of a version, 32 kB of the note | `and 3 more`, `...`, `NOT NOTED, too long to be: plugins` |
-| Uses of the SSH agent and the Docker socket | 1000 lines of one session, 20 alike, 200 refused | `NOT RECORDED one by one` |
-| A body of a request to the model | 48 MB, the API takes none over 32 MB | not read |
-| The requests of one session | 1 GB of bodies kept, 4 GB read, 2000 noted | `bodies NOT KEPT`, by length alone, `NOT RECORDED one by one` |
-| Destinations new to a project | 500 of one session, those reached first | said again by the next session |
-| Each list said when a session ends | 8, of 200 characters each | `and N more` |
-| Transcripts looked at when a session ends | 1 GB once read, and a minute | `NOT ALL LOOKED AT` |
-| What a follow reads | 1 MB a second of all the transcripts followed, a transcript written anew from its last 4 MB | `LATE` |
-| A line followed | 8 MB, 64 MB of unfinished lines of all the transcripts followed | `UNREADABLE` |
-| Edits compared while following | 2,000,000 steps a second | shown as all taken out and put in |
-| Calls and steps a follow keeps | 64 MB, thirteen days of a busy project keep 31 MB | `NOT ALL REMEMBERED` |
+| Secrets files a process opens | 500 noted of each kind | `NOT NOTED` |
+| What is reported live of connections, secrets files, sockets and programs | 1 to 4 MB each in one session | `said aloud NO MORE` |
+| Uses of the SSH agent and the Docker socket | 1000 lines of one session | `NOT RECORDED one by one` |
+| The requests of one session | 1 GB of bodies kept, 2000 noted | `bodies NOT KEPT`, `NOT RECORDED one by one` |
+| Each list said when a session ends | 8 | `and N more` |
+| Transcripts looked at when a session ends | 1 GB and a minute | `NOT ALL LOOKED AT` |
+| Calls and steps a follow remembers | 64 MB | `NOT ALL REMEMBERED` |
 | Transcripts followed | 100 of sessions, 1000 of subagents | `NOT ALL FOLLOWED` |
-| What came before a follow | The last 10 events, in the last 4 MB | |
