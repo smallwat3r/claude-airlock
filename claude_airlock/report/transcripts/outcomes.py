@@ -47,6 +47,11 @@ OUTSIDE_SANDBOX_FLAG = "OUTSIDE SANDBOX"
 SEND_MESSAGE = "SendMessage"
 SENT_OUTSIDE = ("a Claude session running in the cloud", "over Remote Control")
 SENT_SAID = "a Claude session that is not in the sandbox"
+# The value of a result that names the subagent it is of (see
+# Outcome.subagent), and the most length of the id: the name of a file,
+# which its transcript is named by, holds no more
+SUBAGENT_ID_FIELD = "subagent_id"
+SUBAGENT_ID_WIDTH = 255
 # The blocks of a result of a call that ran on Anthropic's side, in the
 # reply of the model next to its call, see server_output
 SERVER_RESULTS = frozenset(
@@ -360,6 +365,10 @@ class Outcome:
     # What it reached outside the sandbox, through Anthropic, as its
     # output says, see sent_outside. Empty when it says nothing of it.
     outside_sandbox: str = ""
+    # The id of the subagent the call started or spoke to, as Claude Code
+    # notes it with the result, which its transcript is named by (see
+    # subagent_id). Empty for a call of no subagent.
+    subagent: str = ""
 
     @property
     def refused(self) -> bool:
@@ -404,6 +413,8 @@ class Outcome:
             fields["outside_project"] = self.outside_project
         if self.outside_sandbox:
             fields["outside_sandbox"] = self.outside_sandbox
+        if self.subagent:
+            fields[SUBAGENT_ID_FIELD] = self.subagent
         return {**fields, **flagged(self.planted)}
 
 
@@ -499,4 +510,14 @@ def outcome(
         changed=tuple(changed),
         planted=result_planted(tool, output, source),
         outside_sandbox=sent_outside(tool, output),
+        subagent=_subagent_of(noted),
     )
+
+
+def _subagent_of(noted: dict) -> str:
+    """The id of the subagent a result names, see Outcome.subagent:
+    empty where it names none, or what no transcript is named by."""
+    said = noted.get("agentId")
+    if not isinstance(said, str) or len(said) > SUBAGENT_ID_WIDTH:
+        return ""
+    return said

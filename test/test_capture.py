@@ -3216,7 +3216,8 @@ class CaptureSessionTest(LauncherTest):
 
     def test_a_connection_says_how_it_went_and_during_which_call(self):
         stdout = self.detailed("--verbose")
-        during = "  during: $ curl plain.test/a\n"
+        # The call by its number, as its own line has it
+        during = "  during: [1] $ curl plain.test/a\n"
         for expected in (
             # Each connection by its number, in the order they were made
             "[n1] tcp/http 198.51.100.7:80  closed after 1.0s, 2 kB out, 20 kB in"

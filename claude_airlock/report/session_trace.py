@@ -2,9 +2,11 @@
 up: the events of its transcript and of those of its subagents, with
 those of what was taken out of them and put in them, and what the
 launcher recorded of the sandboxes while it ran, in the order they
-happened, under a header that says what to know of it before reading
-on. With what the header was made of that the events do not hold, for
-what is made of traces: the stats of several sessions, see stats.py.
+happened, each of a transcript tied to the others as following the
+session ties them (see numbers.py), under a header that says what to
+know of it before reading on. With what the header was made of that the
+events do not hold, for what is made of traces: the stats of several
+sessions, see stats.py.
 
 How it is shown is trace.py's, the reading of a transcript is
 transcript.py's and the network's side of a trace net_events.py's."""
@@ -29,6 +31,7 @@ from ..projects import (
     Unread,
     project_root,
     subagent_files,
+    subagent_id,
     subagents_unread,
 )
 from ..recording.proc.secrets import session_secrets
@@ -53,6 +56,7 @@ from .transcripts.entries import (
     title,
     written_order,
 )
+from .transcripts.numbers import Subagent, numbered
 from .transcripts.planted import (
     INJECTION,
     Planted,
@@ -550,6 +554,15 @@ def _traced(
     # comparing the sides of Edits, or while they were compared
     spent = budget.spent
     sides = [_transcript_side(read, project_dir, walked) for read in (own, *subagents)]
+    # Before they are placed: a connection names the call it was made
+    # during by its number
+    numbered(
+        sides[0].events,
+        [
+            Subagent(subagent_id(read.path), side.events)
+            for read, side in zip(subagents, sides[1:], strict=True)
+        ],
+    )
     compared_short = lines and spent is None and budget.spent is not None
     told = [event for side in sides for event in side.events]
     # Counted from the events: what was read and called is looked

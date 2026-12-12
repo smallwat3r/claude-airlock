@@ -289,7 +289,7 @@ did, in order: what it ran and why, what it wrote, and what it reached
 on the network.
 
 ```
-2026-01-02 10:02:41  claude   bash        $ npm ci
+2026-01-02 10:02:41  claude   bash        [1] $ npm ci
 2026-01-02 10:02:41  claude   bash        why: Install the dependencies
 2026-01-02 10:02:41  claude   bash        result: ok, 8.2s, 14 lines out
 2026-01-02 10:02:42  sandbox  net         [n1..n4] tcp/https registry.npmjs.org (104.16.3.35):443  x4

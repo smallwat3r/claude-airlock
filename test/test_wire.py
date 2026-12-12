@@ -718,7 +718,7 @@ class WireTest(LauncherTest):
             # what goes to the model, which no call makes
             # The second connection that was made, and the first thing
             # sent over it
-            f"[n2.1] tcp/ssh {there}:22  upload of 50 kB in 0.0s  during: $ git push\n",
+            f"[n2.1] tcp/ssh {there}:22  upload of 50 kB in 0.0s  during: [1] $ git push\n",
             f"[n1.1] tcp/https {API}:443  upload of 80 kB in 0.0s\n",
         ):
             assert expected in stdout, stdout

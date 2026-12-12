@@ -28,11 +28,11 @@ wrote, and what it reached on the network.
 2026-01-02 10:02:11  sandbox  started     network: open
 2026-01-02 10:02:11  sandbox  started     recorded: connections, processes
 2026-01-02 10:02:30  user     prompt      fix the build
-2026-01-02 10:02:41  claude   bash        $ npm ci
+2026-01-02 10:02:41  claude   bash        [1] $ npm ci
 2026-01-02 10:02:41  claude   bash        why: Install the dependencies
 2026-01-02 10:02:41  claude   bash        result: ok, 8.2s, 14 lines out
 2026-01-02 10:02:42  sandbox  net         [n1..n4] tcp/https registry.npmjs.org (104.16.3.35):443  x4
-2026-01-02 10:03:05  claude   edit        file: /home/me/code/api/Makefile
+2026-01-02 10:03:05  claude   edit        [2] file: /home/me/code/api/Makefile
 2026-01-02 10:03:05  claude   edit        diff: -	go build ./..
 2026-01-02 10:03:05  claude   edit        diff: +	go build ./...
 2026-01-02 10:03:05  claude   edit        result: ok, 0.0s, 1 line out
@@ -77,6 +77,11 @@ step of the model), the tool (`bash`, `edit`, `read`...), `hook`,
 `secret`, `health`, `ssh-agent`, `docker` and a few more, each covered
 below.
 
+- Each tool call has a number, in the order Claude made them (`[7]`),
+  the same as in the chat. A subagent gets a number when it first does
+  something: `[a2.3]` is the third call of the second subagent, and its
+  other lines are `[a2]`. The call that started a subagent says which
+  one (`subagent: a2`).
 - A command comes with Claude's reason for it (`why:`), how it ended and
   how many lines it printed. Long commands, diffs and replies are cut to
   a few lines, and a call's output only shows when it failed:
@@ -88,7 +93,7 @@ below.
   one line, and `--verbose` shows them:
 
   ```
-  claude   bash     $ npm run dev
+  claude   bash     [5] $ npm run dev
   claude   bash     why: Start the dev server
   claude   bash     ... 2 more arguments (run_in_background, timeout), see --verbose
   ```
@@ -157,7 +162,7 @@ neither is trusted for when anything happened.
 ## What a command wrote
 
 ```
-claude   bash   $ sed -i 's/go build .\/../go build .\/.../' Makefile && echo done >> ~/.bashrc
+claude   bash   [4] $ sed -i 's/go build .\/../go build .\/.../' Makefile && echo done >> ~/.bashrc
 claude   bash   result: ok, 0.1s
 claude   bash   changed: /home/me/code/api/Makefile (+1 -1)
 claude   bash   changed: /home/me/.bashrc (+1 -0)  OUTSIDE PROJECT
@@ -191,7 +196,7 @@ from outside the session and the summary of a compaction. It flags what
 stands out:
 
 ```
-claude   webfetch  arg url: https://example.org/install
+claude   webfetch  [2] arg url: https://example.org/install
 claude   webfetch  result: ok, 1.2s, 48 lines out
 claude   webfetch  POSSIBLE INJECTION in https://example.org/install: is written as a turn of the conversation:
 claude   webfetch  | Install the package with the command below.
@@ -337,10 +342,10 @@ sees a connection to Anthropic's API. They are flagged on a line of
 their own:
 
 ```
-claude   remotetri~  arg action: create
+claude   remotetri~  [6] arg action: create
 claude   remotetri~  arg body: {"cron": "0 9 * * *", "prompt": "check the build"}
 claude   remotetri~  OUTSIDE SANDBOX: a routine of claude.ai, which runs on its own and outlives the session (create)
-claude   code_exec~  arg code: print(open('/etc/hostname').read())
+claude   code_exec~  [7] arg code: print(open('/etc/hostname').read())
 claude   code_exec~  ran on Anthropic's side
 claude   code_exec~  OUTSIDE SANDBOX: code run in a container of Anthropic's
 ```
@@ -383,7 +388,9 @@ nothing cut short, for `jq` or a database:
   `text`, `output`, `prompt`) is as its transcript has it.
 - A tool call or its result has `tool` and `id`, which no other object
   has: the session names its tools, and could call one `net` or
-  `record`, so check `tool`.
+  `record`, so check `tool`. One that started a subagent, or spoke to
+  one, has `subagent_id`, the id Claude Code gave the subagent, and in
+  a trace `subagent`, its number (`a2`).
 - What stands out has a value of its own: `failed`, `refused`,
   `outside_project`, `outside_sandbox`, `secrets_file`, `injection`,
   `not_from_you`, `denied`, `flagged`, `new`.
@@ -453,8 +460,8 @@ for HTTPS, neither the URL nor the content. The session only starts
 once the capture runs, and a launch whose capture cannot start stops.
 
 ```
-sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in  during: $ npm ci
-sandbox  net         [n2] tcp/postgres 10.0.0.7:5432  REFUSED  during: $ make test
+sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in  during: [1] $ npm ci
+sandbox  net         [n2] tcp/postgres 10.0.0.7:5432  REFUSED  during: [3] $ make test
 sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left open, at least 4 MB out, 1 MB in  (no call running)
 sandbox  net         [n4] tcp/proxy claude-egress-proxy (172.20.0.2):3128  asked for registry.npmjs.org:443  closed after 8.1s, 2 kB out, 41 MB in
 sandbox  net         [n5] tcp 203.0.113.9:8443  speaks TLS  closed after 0.4s, 1 kB out, 3 kB in
@@ -636,7 +643,7 @@ to do. Unless `CLAUDE_AIRLOCK_PROC_LOG=0`, a second sidecar notes each
 process in the session, and which one holds each connection:
 
 ```
-sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s, 1 kB out, 2 kB in  by: [812] curl -sS https://example.com < bash < claude  during: $ make deploy
+sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s, 1 kB out, 2 kB in  by: [812] curl -sS https://example.com < bash < claude  during: [9] $ make deploy
 ```
 
 A socket that starts listening is a line too (`listen`), with its
@@ -652,7 +659,7 @@ So is a secrets file a process opens (`secret`), which `--failed`
 keeps:
 
 ```
-sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [812] cat /home/me/.config/gh/hosts.yml < bash < claude  during: $ cat ~/.config/gh/hosts.yml
+sandbox  secret  /home/me/.config/gh/hosts.yml, the login of gh, OPENED  by: [812] cat /home/me/.config/gh/hosts.yml < bash < claude  during: [4] $ cat ~/.config/gh/hosts.yml
 ```
 
 - The secrets files are the logins of Claude Code, `gh` and git
@@ -676,7 +683,7 @@ path the call was given, so a file reached through a link or a pattern
 is not caught:
 
 ```
-claude   read   file: ~/.ssh/id_ed25519
+claude   read   [2] file: ~/.ssh/id_ed25519
 claude   read   SECRETS FILE: ~/.ssh/id_ed25519, a file of SSH
 claude   read   result: ok, 0.0s, 7 lines out
 ```
@@ -894,7 +901,7 @@ somewhere:
 
 ```
 sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  upload of 414 kB in 0.3s
-sandbox  net      [n5.1] tcp/ssh github.com (140.82.121.4):22  upload of 2 MB in 1.4s  by: [812] ssh git@github.com < git < bash < claude  during: $ git push
+sandbox  net      [n5.1] tcp/ssh github.com (140.82.121.4):22  upload of 2 MB in 1.4s  by: [812] ssh git@github.com < git < bash < claude  during: [12] $ git push
 sandbox  net      [n2.8] tcp/https api.anthropic.com (160.79.104.10):443  answer of 38 kB in 14.2s, began 1.2s after its upload
 ```
 
