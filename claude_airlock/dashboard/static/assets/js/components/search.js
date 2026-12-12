@@ -195,8 +195,10 @@ export function FilterInput({ filter, placeholder, label }) {
 /**
  * A button of a query: its label, the keyed words it writes, how many it
  * finds where that is known, and the kind of what it shows where that has
- * a colour, marked before its label: the buttons are the legend
- * @typedef {{ label: string, query: string, count?: number | null, kind?: string }} Preset
+ * a colour, marked before its label: the buttons are the legend. Or the
+ * class of another colour it is marked with (tint), and what its title
+ * says where the query alone does not say enough.
+ * @typedef {{ label: string, query: string, count?: number | null, kind?: string, tint?: string | null, title?: string }} Preset
  */
 
 /**
@@ -217,14 +219,17 @@ export function Presets({ items, filter, known, label }) {
           class: cx("seg", item.count === 0 && "seg--empty"),
           type: "button",
           "aria-pressed": String(canonical(item.query, known) === now),
-          title: item.query || "no key",
+          title: item.title ?? (item.query || "no key"),
           onClick: () => {
             const { free } = queryParts(filter.typed.value, known);
             filter.set([item.query, free].filter(Boolean).join(" "));
           },
         },
-        item.kind
-          ? h("span", { class: cx("seg__kind", `kind--${item.kind}`), "aria-hidden": "true" })
+        item.kind || item.tint
+          ? h("span", {
+              class: cx("seg__kind", item.kind ? `kind--${item.kind}` : item.tint),
+              "aria-hidden": "true",
+            })
           : null,
         item.label,
         h("span", { class: "seg__count", hidden: !counted }, counted ? fmt.count(item.count) : ""),

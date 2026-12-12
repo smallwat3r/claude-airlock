@@ -135,8 +135,12 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   - `delta`, or `d`, adds the time since the previous event. Gaps of 10
     seconds or more are brighter.
   - Tool calls carry the same numbers as in the chat (`7`), and a
-    subagent's lines its own (`a1`, its calls `a1.3`). The call that
-    started a subagent says which one.
+    subagent's lines its own (`a1`, its calls `a1.3`), in a colour for
+    each subagent. The call that started a subagent says which one.
+    Click a number to show everything that goes with it.
+  - When the conversation used subagents, a button for each sits above
+    the events, with its type and how many calls it made. It shows
+    everything that subagent did. Past 6, `+N more` shows the rest.
   - `f`, or a row's follow button, narrows the list to what goes with
     an event: its tool call, the programs started while it ran and
     everything they started, and their connections. On a subagent's
@@ -151,6 +155,11 @@ three connections to a database it was refused](img/dashboard-conversation.png)
 - **tools**: the tool calls by tool, the programs run, secrets files
   opened, sockets listened on, and each use of the SSH agent or the
   Docker socket.
+- **agents**: only when the conversation used subagents, one row for
+  each: its number, its type, what it was asked to do, when it started,
+  how long it ran, its calls, how many failed and its tokens out. A row
+  opens on the call that started it and what its steps used, and a
+  click shows everything it did in the events.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. Git and `gh`
   commands worth a look are flagged: those that send something out (a

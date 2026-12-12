@@ -332,3 +332,31 @@ export function unseenShown(text) {
     ).join(""),
   );
 }
+
+// How many tints the subagents are told apart by, each after the one
+// before, the first again after the last
+const AGENT_TINTS = 6;
+// A link of a subagent's, its own (a3) or one of its calls' (a3.7)
+const OF_AGENT = /^a([0-9]{1,12})(?:\.[0-9]{1,12})?$/;
+
+/**
+ * The subagent a link is of (a3 of a3 and of a3.7), none for a link of
+ * no subagent
+ * @param {string} link
+ */
+export function agentOf(link) {
+  const found = OF_AGENT.exec(link);
+  return found ? `a${found[1]}` : null;
+}
+
+/**
+ * The class of the tint a subagent is told apart by, by a link of its
+ * (a3, a3.7): the same for all of them, none for a link of no subagent.
+ * Its number says which it is, the tint is never all there is to it.
+ * @param {string} link
+ */
+export function agentTint(link) {
+  const found = OF_AGENT.exec(link);
+  if (!found) return null;
+  return `agent-tint--${((Math.max(1, Number(found[1])) - 1) % AGENT_TINTS) + 1}`;
+}

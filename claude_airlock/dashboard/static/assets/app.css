@@ -1479,17 +1479,28 @@ svg {
   contain-intrinsic-size: auto var(--size-event);
 }
 
-/* What follows an event to what is tied to it, at the end of its head,
-   which leaves it room: shown as the row is pointed at or holds the
-   focus, f from the row */
-.ev--follows .ev__head {
-  padding-right: var(--size-follow);
+/* What ties an event to others, at the end of its head, which leaves it
+   room: its link, which shows what is tied to it, and what follows it,
+   shown as the row is pointed at or holds the focus, f from the row */
+.ev--tied .ev__head {
+  padding-right: calc(var(--size-link-max) + var(--space-2));
 }
 
-.ev__follow {
+.ev--follows .ev__head {
+  padding-right: calc(var(--size-link-max) + var(--size-follow) + var(--space-2));
+}
+
+.ev__ties {
   position: absolute;
   top: var(--space-0);
   right: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(var(--size-target) - 2 * var(--space-0));
+}
+
+.ev__follow {
   opacity: 0;
 }
 
@@ -1644,10 +1655,61 @@ button.ev__head:hover {
 
 .ev__link {
   max-width: var(--size-link-max);
-  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+button.ev__link {
+  padding: 0 var(--space-1);
+  background: transparent;
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-1);
+  cursor: pointer;
+}
+
+button.ev__link:hover {
+  border-color: currentColor;
+}
+
+/* The tints the subagents are told apart by, each by its number (see
+   agentTint of format.js): a link of one's in its tint, and the mark of
+   the button that shows all it did */
+.agent-tint--1 {
+  color: var(--color-agent-1);
+}
+
+.agent-tint--2 {
+  color: var(--color-agent-2);
+}
+
+.agent-tint--3 {
+  color: var(--color-agent-3);
+}
+
+.agent-tint--4 {
+  color: var(--color-agent-4);
+}
+
+.agent-tint--5 {
+  color: var(--color-agent-5);
+}
+
+.agent-tint--6 {
+  color: var(--color-agent-6);
+}
+
+/* The subagents of a conversation over its events */
+.agent-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.agent-strip__label {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
 }

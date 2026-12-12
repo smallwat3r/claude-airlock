@@ -52,6 +52,13 @@ SENT_SAID = "a Claude session that is not in the sandbox"
 # which its transcript is named by, holds no more
 SUBAGENT_ID_FIELD = "subagent_id"
 SUBAGENT_ID_WIDTH = 255
+# The tools that start an agent, the second the name it had before
+AGENT_TOOLS = frozenset({"Agent", "Task"})
+# A line of the result of one that names the subagent it started, as
+# Claude Code writes it after what the subagent answered
+_AGENT_ID_SAID = re.compile(
+    rf"^agentId: ([0-9A-Za-z_-]{{1,{SUBAGENT_ID_WIDTH}}})\b", re.MULTILINE
+)
 # The blocks of a result of a call that ran on Anthropic's side, in the
 # reply of the model next to its call, see server_output
 SERVER_RESULTS = frozenset(
@@ -79,7 +86,7 @@ SERVER_DEPTH = 8
 # read is looked at in its own transcript, and Claude Code adds words of
 # its own to its result that read as a sign.
 NOT_READ = frozenset(
-    {*FILE_TOOLS, "TodoWrite", "AskUserQuestion", "ExitPlanMode", "Agent", "Task"}
+    {*FILE_TOOLS, "TodoWrite", "AskUserQuestion", "ExitPlanMode", *AGENT_TOOLS}
 )
 # What a call names what it reads by, when it reads one thing: the same
 # file read from another line on is the same source
@@ -510,14 +517,21 @@ def outcome(
         changed=tuple(changed),
         planted=result_planted(tool, output, source),
         outside_sandbox=sent_outside(tool, output),
-        subagent=_subagent_of(noted),
+        subagent=_subagent_of(tool, noted, output),
     )
 
 
-def _subagent_of(noted: dict) -> str:
+def _subagent_of(tool: str, noted: dict, output: str) -> str:
     """The id of the subagent a result names, see Outcome.subagent:
-    empty where it names none, or what no transcript is named by."""
+    empty where it names none, or what no transcript is named by. Where
+    Claude Code notes none with the result of a call that started one, as
+    in the transcript of a subagent, of one that subagent started, the
+    last line of the result that says it, the subagent's answer before
+    it."""
     said = noted.get("agentId")
+    if said is None and tool in AGENT_TOOLS:
+        lines = _AGENT_ID_SAID.findall(output)
+        said = lines[-1] if lines else None
     if not isinstance(said, str) or len(said) > SUBAGENT_ID_WIDTH:
         return ""
     return said

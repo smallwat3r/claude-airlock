@@ -222,7 +222,7 @@ export interface TraceEvent {
   /** Whether it is the call of a tool. */
   call: boolean;
   wrong: Wrong;
-  /** What ties it to the events of the same call or connection, empty for none. */
+  /** What ties it to the events of the same call, connection or subagent (7, a3.7, a3, n2, n2.8), empty for none. */
   link: string;
   /** What a filter follows it by (link:VALUE), the call it is or ran under or its connection, empty for none. Of a trace's list alone. */
   follow?: string;
@@ -488,6 +488,28 @@ export interface TraceFigures extends Figures {
   };
 }
 
+/** A subagent of a trace, as its events tell it. */
+export interface TraceAgent {
+  /** The number the trace gives it, a3, which its events are tied by. */
+  link: string;
+  /** The number of the call that started it, or spoke to it first, empty for none, and the place of that call's event. */
+  call: string;
+  i: number | null;
+  /** The kind of agent that call asked for, empty where it named none. */
+  kind: string;
+  /** What that call said it was for. */
+  description: string;
+  /** When it did something first and last. */
+  first: number | null;
+  last: number | null;
+  events: number;
+  calls: number;
+  failed: number;
+  /** Its events that tell of something wrong. */
+  wrong: number;
+  tokens: { out: number; in: number; steps: number };
+}
+
 /** How many calls of a trace were flagged. */
 export interface TraceFlagged {
   /** What it read that shows signs of being planted. */
@@ -688,6 +710,8 @@ export interface TraceRead {
   /** How many events it has. */
   events: number;
   tally: Tally;
+  /** Its subagents, in the order of their numbers. */
+  agents: TraceAgent[];
   commands: CommandCounts;
   why: "";
 }
@@ -702,6 +726,7 @@ export interface TraceUnread {
   flagged: Empty;
   events: 0;
   tally: Empty;
+  agents: [];
   commands: { all: 0; kept: 0; git: 0; flagged: 0 };
   why: string;
 }

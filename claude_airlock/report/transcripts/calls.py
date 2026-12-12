@@ -39,6 +39,7 @@ from .entries import (
 )
 from .heredocs import without_heredocs
 from .outcomes import (
+    AGENT_TOOLS,
     FILE_TOOLS,
     OUTSIDE_FLAG,
     OUTSIDE_SANDBOX_FLAG,
@@ -121,8 +122,6 @@ SERVER_REACHED = "the MCP server {}, which Anthropic reaches"
 UPLOADED = "a file handed to a container of Anthropic's"
 CONNECTOR = "the {} connector of the claude.ai account"
 REMOTE_AGENT = "an agent in Anthropic's cloud, given the repository"
-# The tools that start an agent, the second the name it had before
-AGENT_TOOLS = frozenset({"Agent", "Task"})
 # What the address of SendMessage starts with when it reaches a session
 # of claude.ai or one over Remote Control, or a peer named by a DID, none
 # of which is in the sandbox

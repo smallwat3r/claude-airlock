@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 from ..events import Event, Kind, Stage, Who, connection_number
 from ..report.stream import MOST_DURING, MOST_LOOKED_AT
-from ..report.transcripts.numbers import SUBAGENT_FIELD
+from ..report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 
 # Of the digest of a call's id, how many hexadecimal digits tell it: two
 # calls of a trace told alike by chance are one in some 10**14
@@ -47,10 +47,9 @@ FOLLOWED = re.compile(
     rf"(?:{CALL_START}[0-9a-f]{{{CALL_DIGITS}}}|n[0-9]{{1,12}}"
     r"|a[0-9]{1,12}(?:\.[0-9]{1,12})?|[0-9]{1,12})"
 )
-# The number of a call as the trace gives it, of one of a subagent, and
-# that of a subagent, see numbers.py
+# The number of a call as the trace gives it, of one of a subagent too,
+# and that of a subagent, see numbers.py
 _CALL_NUMBER = re.compile(r"(?:a[0-9]{1,12}\.)?[0-9]{1,12}")
-_AGENT_CALL = re.compile(r"a[0-9]{1,12}\.[0-9]{1,12}")
 _AGENT = re.compile(r"a[0-9]{1,12}")
 # What the result of a call of a shell says first of how it ended, of one
 # that failed, as Claude Code writes it: the exit code, where it is said
@@ -66,7 +65,7 @@ def call_value(said: str) -> str:
 def _with_agents(calls: tuple[str, ...]) -> tuple[str, ...]:
     """What calls are followed by, with after them the subagents those
     of a subagent are of, each once."""
-    agents = (call.partition(".")[0] for call in calls if _AGENT_CALL.fullmatch(call))
+    agents = (agent for call in calls if (agent := agent_of(call)))
     return tuple(dict.fromkeys((*calls, *agents)))
 
 

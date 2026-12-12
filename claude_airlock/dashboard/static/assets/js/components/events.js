@@ -19,7 +19,8 @@ import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } fro
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
-/** @import { EventAnswer, EventsPage, RanUnder, TraceEvent, TraceRead } from "../types" */
+/** @import { EventAnswer, EventsPage, RanUnder, TraceAgent, TraceEvent, TraceRead } from "../types" */
+/** @import { Filter } from "./search.js" */
 
 const PAGE = 200;
 // The most events asked for at once, as a list is read again from its
@@ -301,14 +302,94 @@ export function outcomeOf(call) {
  */
 export const followQuery = (value) => `link:${value}`;
 
+// What a filter follows (see FOLLOWED of ties.py): a call by its number
+// (7, a3.7) or its digest, a connection (n2) or a subagent (a3)
+const FOLLOWED = /^(?:c[0-9a-f]{12}|n[0-9]{1,12}|a[0-9]{1,12}(?:\.[0-9]{1,12})?|[0-9]{1,12})$/;
+
+/**
+ * What a filter follows an event's link by: the link, of a thing sent
+ * over a connection (n2.8) the connection's, none for a link no filter
+ * follows
+ * @param {string} link
+ */
+export function linkValue(link) {
+  const value = /^n[0-9]{1,12}\./.test(link) ? link.slice(0, link.indexOf(".")) : link;
+  return FOLLOWED.test(value) ? value : null;
+}
+
+// How many subagents the strip over the events shows, the first by
+// their numbers, until the reader asks for them all: as many as there
+// are tints, each in its own, on one line however long their kinds
+export const AGENTS_SHOWN = 6;
+
+/**
+ * The subagents a strip shows: all once the reader asks, else the first
+ * so many and those the filter follows, that the button pressed is there
+ * @param {readonly TraceAgent[]} agents
+ * @param {string} query
+ * @param {boolean} whole
+ */
+export function agentsShown(agents, query, whole) {
+  if (whole || agents.length <= AGENTS_SHOWN) return agents;
+  const followed = new Set((parseQuery(query, KEYS).terms.link ?? []).map(fmt.agentOf));
+  return agents.filter((one, at) => at < AGENTS_SHOWN || followed.has(one.link));
+}
+
+/**
+ * The subagents of a trace as buttons over its events, each of which
+ * shows all that subagent did, marked by its tint, with how many calls it
+ * made, what it was asked for in its title. Of many, the first few, and
+ * a button for the rest.
+ * @param {{ agents: readonly TraceAgent[], filter: Filter }} props
+ */
+function AgentStrip({ agents, filter }) {
+  const [whole, setWhole] = useState(false);
+  const shown = agentsShown(agents, filter.text, whole);
+  const hidden = agents.length - shown.length;
+  return h(
+    "div",
+    { class: "agent-strip" },
+    h("span", { class: "agent-strip__label", "aria-hidden": "true" }, "agents"),
+    h(Presets, {
+      items: shown.map((one) => ({
+        label: [one.link, one.kind].filter(Boolean).join(" "),
+        query: followQuery(one.link),
+        count: one.calls,
+        tint: fmt.agentTint(one.link),
+        title: `${one.description || one.kind || "a subagent"}: all it did, ${followQuery(one.link)}`,
+      })),
+      filter,
+      known: KEYS,
+      label: "Show all a subagent did",
+    }),
+    hidden || whole
+      ? h(
+          "button",
+          {
+            class: "btn btn--sm agent-strip__more",
+            type: "button",
+            "aria-expanded": whole ? "true" : "false",
+            "aria-label": whole
+              ? `Show the first ${AGENTS_SHOWN} subagents only`
+              : `Show ${fmt.plural(hidden, "more subagent")}`,
+            onClick: () => setWhole((was) => !was),
+          },
+          whole ? "fewer" : `+${fmt.count(hidden)} more`,
+        )
+      : null,
+  );
+}
+
 /**
  * An event of the log. whole: how all of it is read, for one that opens.
  * gap: the time since the event before, none where there is none to tell,
  * undefined while the reader has not asked for it. follow: what follows
- * it to what is tied to it, none where the list does not.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void }} props
+ * it to what is tied to it, none where the list does not. tied: what
+ * shows the events tied to its link, by what a filter follows, none
+ * where the list does not.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string) => void }} props
  */
-function EventRow({ event, words, whole, gap, follow }) {
+function EventRow({ event, words, whole, gap, follow, tied }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -361,10 +442,53 @@ function EventRow({ event, words, whole, gap, follow }) {
           event.wrong > 1 ? "failed" : "flagged",
         )
       : null,
-    event.link
-      ? h("span", { class: "ev__link", title: "what ties it to other events" }, event.link)
-      : null,
   ];
+  const value = linkValue(event.link);
+  const following = Boolean(follow && event.follow);
+  // Its link, which shows what is tied to it, and what follows it, at
+  // the end of its head: not in it, a button holds no other
+  const ties =
+    event.link || following
+      ? h(
+          "div",
+          { class: "ev__ties" },
+          !event.link
+            ? null
+            : value && tied
+              ? h(
+                  "button",
+                  {
+                    class: cx("ev__link", fmt.agentTint(event.link)),
+                    type: "button",
+                    "data-link": value,
+                    title: `Show what is tied to it: ${followQuery(value)}`,
+                    onClick: () => tied(value),
+                  },
+                  event.link,
+                )
+              : h(
+                  "span",
+                  {
+                    class: cx("ev__link", fmt.agentTint(event.link)),
+                    title: "what ties it to other events",
+                  },
+                  event.link,
+                ),
+          following && follow
+            ? h(
+                "button",
+                {
+                  class: "btn btn--sm ev__follow",
+                  type: "button",
+                  "data-follow": event.follow,
+                  title: `Show what is tied to it: ${followQuery(event.follow ?? "")} (f)`,
+                  onClick: () => follow(event),
+                },
+                "follow",
+              )
+            : null,
+        )
+      : null;
   return h(
     "li",
     {
@@ -374,7 +498,8 @@ function EventRow({ event, words, whole, gap, follow }) {
         wrong && "ev--wrong",
         event.call && "ev--call",
         open && "ev--open",
-        follow && event.follow && "ev--follows",
+        following && "ev--follows",
+        ties && "ev--tied",
       ),
       "data-row": "",
       "data-event": event.i,
@@ -394,19 +519,7 @@ function EventRow({ event, words, whole, gap, follow }) {
           head,
         )
       : h("div", { class: "ev__head" }, head),
-    follow && event.follow
-      ? h(
-          "button",
-          {
-            class: "btn btn--sm ev__follow",
-            type: "button",
-            "data-follow": event.follow,
-            title: `Show what is tied to it: ${followQuery(event.follow)} (f)`,
-            onClick: () => follow(event),
-          },
-          "follow",
-        )
-      : null,
+    ties,
     h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
     event.more_lines
       ? h("p", { class: "ev__more" }, `+${fmt.plural(event.more_lines, "line")}`)
@@ -635,6 +748,12 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   };
 
   /**
+   * Show the events tied to a link, by what a filter follows it by
+   * @param {string} value
+   */
+  const tied = (value) => filter.set(followQuery(value));
+
+  /**
    * A page of the list as the query shown asks for it
    * @param {AbortSignal} signal
    * @returns {(offset: number, limit: number) => Promise<EventsPage>}
@@ -801,6 +920,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
           : null,
       ),
     ),
+    trace.agents?.length ? h(AgentStrip, { agents: trace.agents, filter }) : null,
     h(
       "ol",
       {
@@ -819,6 +939,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
               whole,
               gap: gaps ? row.gap : undefined,
               follow,
+              tied,
             }),
       ),
       state === "read" && !total

@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { query } from "/assets/js/api.js";
 import {
+  AGENTS_SHOWN,
+  agentsShown,
   askOf,
   dayStarts,
   eventKeys,
@@ -16,6 +18,7 @@ import {
   fromStart,
   gapsOf,
   kindOf,
+  linkValue,
   listRows,
   outcomeOf,
   PRESETS,
@@ -237,6 +240,33 @@ test("what an event is followed by is a term of the filter, sent as link", () =>
   assert.equal(query(askOf("link:n2,n3 make").ask), "?link=n2&link=n3&q=make");
 });
 
+test("a link is followed by itself, a thing sent over a connection by the connection", () => {
+  for (const link of ["7", "a3", "a3.7", "n2", "c3f9a1b2c4d5e"]) {
+    assert.equal(linkValue(link), link, link);
+  }
+  assert.equal(linkValue("n2.8"), "n2");
+  // What no filter follows shows no button
+  for (const link of ["", "a3.", "c3f9", "make it so", "7.2"]) {
+    assert.equal(linkValue(link), null, link);
+  }
+  const { ask } = askOf(followQuery(linkValue("a3.7") ?? ""));
+  assert.deepEqual(ask.link, ["a3.7"]);
+});
+
+test("of many subagents the strip shows the first few, and the one the filter follows", () => {
+  const agents = Array.from({ length: 25 }, (_, at) => ({ link: `a${at + 1}` }));
+  const links = (shown) => shown.map((one) => one.link);
+  assert.equal(AGENTS_SHOWN, 6);
+  assert.deepEqual(links(agentsShown(agents, "", false)), links(agents.slice(0, 6)));
+  assert.equal(agentsShown(agents, "", true).length, 25);
+  // Followed by itself or by one of its calls, with other words
+  for (const query of ["link:a20", "link:a20.3 make", "who:agent link:a20"]) {
+    assert.deepEqual(links(agentsShown(agents, query, false)).slice(6), ["a20"], query);
+  }
+  // A few are all shown, whatever is asked
+  assert.equal(agentsShown(agents.slice(0, 6), "", false).length, 6);
+});
+
 test("a kind named with a comma is chosen whole in quotes, a parameter of its own", () => {
   const { ask } = askOf('what:"exfil,data",bash -what:"a,b"');
   assert.deepEqual(ask.what, ["exfil,data"]);
@@ -453,6 +483,24 @@ test("each kind tints its rows, and what went wrong takes the place of that tint
   }
   // What is of no kind has no tint
   assert.ok(!STYLES.includes(".ev--other"));
+});
+
+test("each subagent's tint has its colour in every theme, and a rule that draws in it", () => {
+  const themes = [":root {", ':root:where(:not([data-theme="dark"]))', ':root[data-theme="light"]'];
+  for (const start of themes) {
+    const theme = themeOf(start);
+    for (let tint = 1; tint <= 6; tint += 1) {
+      assert.match(theme, new RegExp(`--color-agent-${tint}: #[0-9a-f]{6};`), `${start} ${tint}`);
+    }
+  }
+  for (let tint = 1; tint <= 6; tint += 1) {
+    const rule = STYLES.indexOf(`.agent-tint--${tint} {`);
+    assert.ok(rule >= 0, `app.css draws no tint ${tint}`);
+    assert.match(
+      STYLES.slice(rule, STYLES.indexOf("}", rule)),
+      new RegExp(`color: var\\(--color-agent-${tint}\\);`),
+    );
+  }
 });
 
 test("a word found reads the same on whatever row it is found, in the primary text on an opaque mark", () => {

@@ -17,6 +17,7 @@ the connections are, see links.py."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -28,6 +29,16 @@ from .outcomes import SUBAGENT_ID_FIELD
 # by its number (a3), and what its first line says it with
 SUBAGENT_FIELD = "subagent"
 SUBAGENT_NOTE = "subagent: "
+# A link of a subagent's, its own (a3) or one of its calls' (a3.7), with
+# that of the subagent first
+_OF_AGENT = re.compile(r"(a[0-9]{1,12})(?:\.[0-9]{1,12})?")
+
+
+def agent_of(link: str) -> str:
+    """The subagent a link is of (a3 of a3 and of a3.7), empty for a
+    link of none."""
+    found = _OF_AGENT.fullmatch(link)
+    return found[1] if found else ""
 
 
 @dataclass(frozen=True)

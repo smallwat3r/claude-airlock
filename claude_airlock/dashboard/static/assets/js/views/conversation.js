@@ -34,6 +34,7 @@ import {
 import { NotFound } from "./locked.js";
 import {
   Failed,
+  FailedCount,
   healthMissing,
   placeGravity,
   samplesSaid,
@@ -47,7 +48,7 @@ import {
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // How often a live conversation is read again, when asked to
 const REFRESH_EVERY = 15000;
@@ -1100,6 +1101,157 @@ function RecordTab({ trace, records, runs, slug }) {
 }
 
 /**
+ * How long a subagent ran, from its first event to the end of its last,
+ * none where it has no time
+ * @param {TraceAgent} one
+ */
+const agentSpan = (one) =>
+  fmt.isNumber(one.first) && fmt.isNumber(one.last) ? one.last - one.first : null;
+
+/**
+ * The number of a subagent, which its link says (a3), for the subagents
+ * to sort by it and not as text
+ * @param {TraceAgent} one
+ */
+const agentNumber = (one) => Number(one.link.slice(1)) || 0;
+
+/**
+ * The link of a subagent, in its tint, to all it did in the events
+ * @param {{ one: TraceAgent, slug: string, id: string }} props
+ */
+function AgentLink({ one, slug, id }) {
+  return h(
+    "a",
+    {
+      class: cx("link", "agent-link", fmt.agentTint(one.link)),
+      href: link.conversation(slug, id, followQuery(one.link), "events"),
+      title: `All it did, in the events: ${followQuery(one.link)}`,
+    },
+    one.link,
+  );
+}
+
+/**
+ * All a subagent holds, as its row opens: what it was for, the call that
+ * started it, when it ran, what it did and what its steps used, and the
+ * way to all it did
+ * @param {{ one: TraceAgent, slug: string, id: string }} props
+ */
+function AgentDetail({ one, slug, id }) {
+  const span = agentSpan(one);
+  const { tokens } = one;
+  return h(Facts, {
+    rows: [
+      ["agent", [h(AgentLink, { one, slug, id }), one.kind ? ` ${one.kind}` : null]],
+      one.description ? ["for", one.description] : null,
+      [
+        "started by",
+        one.call
+          ? h(
+              "a",
+              {
+                class: "link",
+                href: link.conversation(slug, id, followQuery(one.call), "events"),
+                title: `The call that started it, in the events: ${followQuery(one.call)}`,
+              },
+              `call ${one.call}`,
+            )
+          : h("span", { class: "text-quiet" }, "no call read of it"),
+      ],
+      ["ran", `${fmt.fullTime(one.first)}${span === null ? "" : `, for ${fmt.gap(span)}`}`],
+      [
+        "did",
+        [
+          `${fmt.plural(one.events, "event")}, ${fmt.plural(one.calls, "call")}`,
+          one.failed
+            ? h("span", { class: "text-critical" }, `, ${fmt.count(one.failed)} failed`)
+            : null,
+          one.wrong
+            ? h("span", { class: "text-critical" }, `, ${fmt.count(one.wrong)} wrong`)
+            : null,
+        ],
+      ],
+      tokens.steps
+        ? [
+            "steps",
+            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.in)} in, ${fmt.tokens(tokens.out)} out`,
+          ]
+        : null,
+    ],
+  });
+}
+
+/**
+ * The columns of the subagents, each row leading to all its subagent did
+ * in the events
+ * @type {Column<TraceAgent>[]}
+ */
+const AGENT_COLUMNS = [
+  {
+    id: "agent",
+    label: "agent",
+    data: true,
+    link: true,
+    sort: agentNumber,
+    cell: (one) => h("span", { class: fmt.agentTint(one.link) }, one.link),
+  },
+  { id: "kind", label: "kind", text: true, cell: (one) => one.kind || fmt.NONE },
+  {
+    id: "description",
+    label: "for",
+    text: true,
+    cell: (one) =>
+      one.description
+        ? h("span", { class: "cell-name", title: one.description }, one.description)
+        : fmt.NONE,
+  },
+  { id: "first", label: "started", data: true, cell: (one) => fmt.time(one.first) },
+  {
+    id: "took",
+    label: "took",
+    numeric: true,
+    sort: agentSpan,
+    cell: (one) => fmt.gap(agentSpan(one)),
+  },
+  { id: "calls", label: "calls", numeric: true, cell: (one) => fmt.count(one.calls) },
+  {
+    id: "failed",
+    label: "fail",
+    numeric: true,
+    cell: (one) => h(FailedCount, { value: one.failed }),
+  },
+  {
+    id: "out",
+    label: "out",
+    numeric: true,
+    sort: (one) => one.tokens.out,
+    cell: (one) => fmt.tokens(one.tokens.out),
+  },
+];
+
+/**
+ * The subagents of a conversation, a row each in the order of their
+ * numbers, which opens on all it holds and leads to all it did in the
+ * events
+ * @param {{ slug: string, id: string, trace: TraceRead }} props
+ */
+function AgentsTab({ slug, id, trace }) {
+  return dataTable({
+    caption: "Subagents",
+    rows: trace.agents,
+    rowKey: (one) => one.link,
+    sortBy: "agent",
+    descending: false,
+    columns: AGENT_COLUMNS,
+    rowHref: (one) => link.conversation(slug, id, followQuery(one.link), "events"),
+    rowClass: (one) => wrongRow(one.failed ? "critical" : null),
+    detail: (one) => h(AgentDetail, { one, slug, id }),
+    empty: "no subagent",
+    compact: true,
+  });
+}
+
+/**
  * What the card of a tab says of its panel, and in what tone
  * @typedef {{ count?: number | null, detail: string, tone?: Tone | null }} Card
  */
@@ -1108,10 +1260,18 @@ function RecordTab({ trace, records, runs, slug }) {
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "network" | "tools" | "commands" | "files" | "health" | "record", Card>}
+ * @returns {Record<"events" | "network" | "tools" | "agents" | "commands" | "files" | "health" | "record", Card>}
  */
 function tabCards(trace, live) {
-  const { tally, figures, commands } = trace;
+  const { tally, figures, commands, agents } = trace;
+  const agentsFailed = agents.reduce((sum, one) => sum + one.failed, 0);
+  /** @type {Record<string, number>} */
+  const kinds = {};
+  for (const { kind } of agents) kinds[kind || "agent"] = (kinds[kind || "agent"] ?? 0) + 1;
+  const topKinds = ranked(kinds)
+    .slice(0, 2)
+    .map(({ name, count }) => `${name} ${fmt.count(count)}`)
+    .join(", ");
   const { network, health } = tally;
   const failedNet = network.refused + network.unanswered;
   const secrets = tally.counted.secrets.count;
@@ -1146,6 +1306,9 @@ function tabCards(trace, live) {
     tools: secrets
       ? { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" }
       : { detail: topTools || "no call" },
+    agents: agentsFailed
+      ? { detail: `${fmt.plural(agentsFailed, "call")} failed`, tone: "serious" }
+      : { detail: topKinds || "none" },
     commands: commands.flagged
       ? { count: commands.all, detail: `${fmt.count(commands.flagged)} flagged`, tone: "serious" }
       : commands.all
@@ -1291,6 +1454,14 @@ function TraceShown({
       count: trace.figures.calls,
       render: () => h(ToolsTab, { trace, live, opened }),
     },
+    trace.agents.length
+      ? {
+          id: "agents",
+          label: "agents",
+          count: trace.agents.length,
+          render: () => h(AgentsTab, { slug, id, trace }),
+        }
+      : null,
     {
       id: "commands",
       label: "commands",
@@ -1309,7 +1480,9 @@ function TraceShown({
       label: "record",
       render: () => h(RecordTab, { trace, records, runs, slug }),
     },
-  ].map((item) => ({ ...item, ...cards[/** @type {keyof typeof cards} */ (item.id)] }));
+  ]
+    .filter((item) => item !== null)
+    .map((item) => ({ ...item, ...cards[/** @type {keyof typeof cards} */ (item.id)] }));
 
   return [
     // Alone on its page, the tabs' boxes come under a heading of their

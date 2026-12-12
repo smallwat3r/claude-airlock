@@ -56,6 +56,7 @@ from ..report.session_trace import (
 from ..report.unicode_known import known_lower
 from ..report.worked import Worked
 from ..settings import Host
+from .agents import Agents
 from .commands import (
     Command,
     CommandIs,
@@ -421,6 +422,7 @@ class TraceView:
             "flagged": self._about.get("flagged", {}),
             "events": self.count,
             "tally": self._about.get("tally", {}),
+            "agents": self._about.get("agents", []),
             "commands": self._about.get("commands", {}),
             "why": self.why,
         }
@@ -574,12 +576,14 @@ def made_view(
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
+    agents = Agents()
     ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
         for place, event in enumerate(traced.events):
             tally.add(event)
+            agents.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             row = _event_row(place, shown_of(event), ties.ties[place], whole, deflated)
@@ -601,6 +605,7 @@ def made_view(
         "flagged": flagged_said(traced.planted, traced.flagged),
         "events": len(traced.events),
         "tally": tally.said(),
+        "agents": agents.said(),
         "commands": commands.said(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),

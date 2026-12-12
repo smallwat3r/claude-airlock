@@ -209,6 +209,16 @@
   --color-kind-proc-tint: rgba(138, 149, 0, 0.13);
   --color-kind-health-tint: rgba(255, 29, 154, 0.13);
   --color-kind-doors-tint: rgba(255, 87, 49, 0.13);
+  /* The subagents, each told apart by one of these after its number: its
+     links in it, at 4.5:1 or more on every surface a row is on, its kind's
+     tint, a trouble tint and the pointer over them too, its number said
+     with it always */
+  --color-agent-1: #f5b041;
+  --color-agent-2: #5ec8f2;
+  --color-agent-3: #a6e05a;
+  --color-agent-4: #ff8fbf;
+  --color-agent-5: #b49cff;
+  --color-agent-6: #3fd9c4;
 
   /* Data: one series per chart, its limit, and the chrome */
   --color-series-1: #5cc8e0;
@@ -268,6 +278,12 @@
     --color-kind-proc-tint: rgba(208, 184, 14, 0.07);
     --color-kind-health-tint: rgba(219, 71, 154, 0.07);
     --color-kind-doors-tint: rgba(228, 125, 109, 0.07);
+    --color-agent-1: #8f5600;
+    --color-agent-2: #0a6a94;
+    --color-agent-3: #3f6a0a;
+    --color-agent-4: #a82e63;
+    --color-agent-5: #5b3fc4;
+    --color-agent-6: #0c6e66;
     --color-series-1: #0b6a80;
     --color-series-2: #f47230;
     --color-series-3: #00b894;
@@ -324,6 +340,12 @@
   --color-kind-proc-tint: rgba(208, 184, 14, 0.07);
   --color-kind-health-tint: rgba(219, 71, 154, 0.07);
   --color-kind-doors-tint: rgba(228, 125, 109, 0.07);
+  --color-agent-1: #8f5600;
+  --color-agent-2: #0a6a94;
+  --color-agent-3: #3f6a0a;
+  --color-agent-4: #a82e63;
+  --color-agent-5: #5b3fc4;
+  --color-agent-6: #0c6e66;
   --color-series-1: #0b6a80;
   --color-series-2: #f47230;
   --color-series-3: #00b894;

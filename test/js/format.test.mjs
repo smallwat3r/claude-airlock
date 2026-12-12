@@ -268,3 +268,20 @@ test("times of one day are written by their time of day, of several days with th
   assert.ok(!fmt.sameDay(evening, next));
   assert.equal(fmt.timeAmong(null, morning, next), fmt.NONE);
 });
+
+test("a subagent is told apart by the tint of its number, its calls in the same, the first again after the last", () => {
+  assert.equal(fmt.agentTint("a1"), "agent-tint--1");
+  assert.equal(fmt.agentTint("a3"), "agent-tint--3");
+  assert.equal(fmt.agentTint("a3.7"), "agent-tint--3");
+  assert.equal(fmt.agentTint("a6.1"), "agent-tint--6");
+  assert.equal(fmt.agentTint("a7"), "agent-tint--1");
+  assert.equal(fmt.agentTint("a12.4"), "agent-tint--6");
+  // What is of no subagent has no tint: the session's own calls, its
+  // connections and the digests of the calls of a live trace
+  for (const link of ["", "7", "n2", "n2.8", "c3f9a1b2c4d5e", "a", "a3.", "xa3"]) {
+    assert.equal(fmt.agentTint(link), null, link);
+    assert.equal(fmt.agentOf(link), null, link);
+  }
+  assert.equal(fmt.agentOf("a3"), "a3");
+  assert.equal(fmt.agentOf("a12.4"), "a12");
+});
