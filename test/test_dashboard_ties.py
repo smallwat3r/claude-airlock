@@ -8,11 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from claude_airlock.dashboard.api import choice_of
-from claude_airlock.dashboard.commands import made_commands
+from claude_airlock.dashboard.commands import CommandQuery, made_commands
 from claude_airlock.dashboard.ties import CALL_DIGITS, FOLLOWED, call_value, tied
 from claude_airlock.dashboard.traces import Choice
 from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
+from claude_airlock.report.brief import PREVIEW_WIDTH
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
@@ -98,8 +99,42 @@ def test_a_command_says_the_call_it_ran_under_and_how_that_ended():
         "meaning": "",
         "seconds": 10.0,
         "interrupted": False,
+        "why": "",
         "programs": 3,
     }
+
+
+def test_a_command_says_why_the_call_it_ran_under_was_made_and_is_found_by_it():
+    asked = call(1.0, "t")
+    asked.fields["input"]["description"] = f"Build\nthe  app {ESCAPES}"
+    events = [
+        asked,
+        ran(2.0, 9, 1, "bash", "-c", "make"),
+        ran(30.0, 10, 1, "sh", "hook.sh"),
+    ]
+    shell, hook = made_commands(events).kept
+    # As the trace's why: says it, on one line, what is not shown dropped
+    why = shell.said()["call"]["why"]
+    assert why.startswith("Build\\nthe  app ")
+    assert "\x1b" not in why
+    assert "\n" not in why
+    assert hook.said()["call"] is None
+    # A search looks through it, of the commands under the call alone
+    view = a_view(*events)
+    found = view.commands(CommandQuery(texts=("app",)), 0, 10)[1]
+    assert [one["pid"] for one in found] == [9]
+    # Each command says it again: one a session made long is cut
+    asked.fields["input"]["description"] = "x" * 100_000
+    (shell,) = made_commands(events[:2]).kept
+    assert shell.said()["call"]["why"] == "x" * PREVIEW_WIDTH + "..."
+    # A call whose input says no reason, or none that is text, has none
+    for described in ({}, {"description": 3}, None):
+        odd = call(1.0, "t")
+        odd.fields["input"] = (
+            described if described is None else {"command": "make", **described}
+        )
+        (make,) = made_commands([odd, events[1]]).kept
+        assert make.said()["call"]["why"] == ""
 
 
 def test_a_failed_call_says_its_exit_code_where_its_result_does():

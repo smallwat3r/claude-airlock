@@ -177,9 +177,10 @@ refused](img/dashboard-conversation.png)
   author). Filter on them with `is:out`, `is:rewrite`, `is:trust` or
   `is:reached`, and use a minus for the opposite (`-is:git`). This goes
   by the command line, so a program named `git` could be anything, and
-  aliases are not followed. Each command shows how its tool call ended
-  (`ok`, `failed`, `exit 2`, `running`), how long it took and the call's
-  output, with a link to the call in the events.
+  aliases are not followed. Each command shows why Claude ran its tool
+  call, in its own words, how that call ended (`ok`, `failed`, `exit 2`,
+  `running`), how long it took and the call's output, with a link to the
+  call in the events. The words you type also look through the why.
 - **files**: the files written, by full path, those outside the project
   apart, and the pages fetched, by host.
 - **health**: memory, CPU and processes over the conversation's own

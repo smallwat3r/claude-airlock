@@ -32,7 +32,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Stage, Who, connection_number
+from ..events import Event, Kind, Stage, Who, connection_number, flat
+from ..report.brief import shortened
 from ..report.stream import MOST_DURING, MOST_LOOKED_AT
 from ..report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 
@@ -75,6 +76,16 @@ def _number(value: object) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+def _why(event: Event) -> str:
+    """The reason Claude gave for a call, as the trace says it after why:
+    (see calls.py), on one line and cut to the width of a preview: each
+    command the call ran says it again, the call's event whole. Empty
+    where it gave none."""
+    asked = event.fields.get("input")
+    said = asked.get("description") if isinstance(asked, dict) else None
+    return shortened(flat(said)) if isinstance(said, str) else ""
+
+
 @dataclass
 class Ran:
     """A call of a tool as what ran under it is tied to it: what follows
@@ -82,7 +93,8 @@ class Ran:
     read whole, else its result's), when it started and ended (never,
     while its result has not come), its tool, how it ended once it has
     (failed, with its exit code where the result says it, and what that
-    code means where it is no failure), and how long it took."""
+    code means where it is no failure), how long it took, and why Claude
+    made it."""
 
     value: str
     place: int
@@ -94,13 +106,14 @@ class Ran:
     meaning: str = ""
     seconds: float | None = None
     interrupted: bool = False
+    why: str = ""
 
     @classmethod
     def of(cls, value: str, place: int, event: Event) -> Ran:
         """A call as its event tells it: of a trace read whole, with how
         it ended, and as having run for as long as its result says, or
         not at all where it says nothing (see Timeline of stream.py)."""
-        ran = cls(value, place, event.when, event.when, event.what)
+        ran = cls(value, place, event.when, event.when, event.what, why=_why(event))
         if event.fields.get("stage") == Stage.CALL:
             ran.ended = math.inf
         else:
@@ -136,6 +149,7 @@ class Ran:
             "meaning": self.meaning,
             "seconds": self.seconds,
             "interrupted": self.interrupted,
+            "why": self.why,
         }
 
 

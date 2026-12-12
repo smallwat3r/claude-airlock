@@ -708,8 +708,8 @@ function RanUnderSaid({ call, slug, id }) {
 /**
  * All a command holds, as its row opens: its whole command line, its
  * program where the line names another, where it started and from what,
- * the call it ran under with how that ended and its output, each flag
- * with all of why, and every place it reached
+ * the call it ran under with why it was made, how that ended and its
+ * output, each flag with all of why, and every place it reached
  * @param {{ one: Command, slug: string, id: string, made: number | null }} props
  */
 function CommandDetail({ one, slug, id, made }) {
@@ -720,6 +720,7 @@ function CommandDetail({ one, slug, id, made }) {
     rows: [
       ["command", h("pre", { class: "command-line" }, line)],
       ["ran under", h(RanUnderSaid, { call, slug, id })],
+      call?.why ? ["why", call.why] : null,
       call && fmt.isNumber(call.seconds) ? ["took", fmt.gap(call.seconds)] : null,
       call?.done ? ["output", h(CallOutput, { call, slug, id, made })] : null,
       one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
@@ -778,14 +779,26 @@ function CommandDetail({ one, slug, id, made }) {
 }
 
 /**
- * The columns of the commands, the outcome a link to the call in the
- * events of the conversation
+ * The columns of the commands: why the call each ran under was made, as
+ * Claude said it, then its outcome, a link to the call in the events of
+ * the conversation
  * @param {string} slug
  * @param {string} id
  * @returns {Column<Command>[]}
  */
 const commandColumns = (slug, id) => [
   ...COMMAND_COLUMNS.slice(0, 2),
+  {
+    id: "why",
+    label: "why",
+    sortable: false,
+    className: "cell-why",
+    cell: (one) => {
+      const why = one.call?.why;
+      if (!why) return h("span", { class: "text-quiet" }, fmt.NONE);
+      return h("span", { class: "cell-name", title: why }, why);
+    },
+  },
   {
     id: "outcome",
     label: "outcome",

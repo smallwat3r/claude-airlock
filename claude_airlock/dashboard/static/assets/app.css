@@ -1049,6 +1049,14 @@ svg {
   min-width: var(--size-cell-min);
 }
 
+/* Why a command's call was made: a few words, cut short past a third of
+   the width its command line is given */
+.table .cell-why {
+  width: 50%;
+  max-width: 0;
+  min-width: var(--size-cell-min);
+}
+
 /* The sessions running share what is left between their name and the
    latest thing they did, which gives way first, as the last column of
    top does, and goes below the width of a tablet, the log under them

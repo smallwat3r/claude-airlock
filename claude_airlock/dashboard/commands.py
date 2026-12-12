@@ -91,10 +91,12 @@ class Command:
 
     @cached_property
     def text(self) -> str:
-        """What a search looks in: its command line and its directory as
-        a page is given them, in small letters as every Python the views
-        are made by has them (see known_lower)."""
-        return known_lower(" ".join(map(flat, (*self.argv, self.cwd))))
+        """What a search looks in: its command line, its directory and why
+        the call it ran under was made, as a page is given them, in small
+        letters as every Python the views are made by has them (see
+        known_lower)."""
+        why = self.under.get("why", "") if self.under is not None else ""
+        return known_lower(" ".join(map(flat, (*self.argv, self.cwd, why))))
 
     def said(self) -> dict:
         ranked = sorted(self.reached, key=Destination.rank, reverse=True)
@@ -182,11 +184,11 @@ class CommandSort(enum.StrEnum):
 class CommandQuery:
     """What a list of the commands of a conversation takes: those that
     are each of is (see CommandIs), those not of each, and with every text
-    in their command line or their directory (see Command.text). In the
-    order of sort, see CommandSort, the order they ran in by default.
-    Those the order does not tell apart in the order they ran, and those
-    without what it is by last, whichever way, as ordered of queries.py
-    puts them."""
+    in their command line, their directory or their why (see Command.text).
+    In the order of sort, see CommandSort, the order they ran in by
+    default. Those the order does not tell apart in the order they ran,
+    and those without what it is by last, whichever way, as ordered of
+    queries.py puts them."""
 
     is_: frozenset[str] = frozenset()
     not_is: frozenset[str] = frozenset()

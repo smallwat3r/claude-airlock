@@ -694,6 +694,8 @@ export interface RanUnder {
   /** How long it took, null where its result does not say. */
   seconds: number | null;
   interrupted: boolean;
+  /** Why Claude made it, as it said (the description of a Bash call), empty where it said nothing. */
+  why: string;
   /** How many of the commands listed ran under it, each of which its output is of. */
   programs: number;
 }
