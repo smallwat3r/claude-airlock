@@ -12,10 +12,16 @@ the call of a tool it ran under (see commands.py):
   - A connection and all that is told of it, as the trace ties them (see
     Event.link): when it opened, what became of it, what was sent over
     it. And the calls its opening was made during, as the trace says.
+  - A subagent and all it did: its events, as the trace ties them (see
+    numbers.py), what ran under its calls and the connections made
+    during them, and the call that started it or spoke to it, which is
+    followed to the subagent first.
 
 Each is told by a short value a filter can be given (link:VALUE): a call
-by c and the start of a digest of its id, which the session wrote and
-may be of any length and hold anything, a connection by its link."""
+by its number as the trace gives it (7, a3.7), and by c and the start of
+a digest of its id where it has none, which the session wrote and may be
+of any length and hold anything. A connection and a subagent by their
+links (n2, a3)."""
 
 from __future__ import annotations
 
@@ -28,14 +34,24 @@ from dataclasses import dataclass, field
 
 from ..events import Event, Kind, Stage, Who, connection_number
 from ..report.stream import MOST_DURING, MOST_LOOKED_AT
+from ..report.transcripts.numbers import SUBAGENT_FIELD
 
 # Of the digest of a call's id, how many hexadecimal digits tell it: two
 # calls of a trace told alike by chance are one in some 10**14
 CALL_DIGITS = 12
 CALL_START = "c"
-# What a value a filter follows is made of, and its most length: a call's
-# or a connection's (n and its number)
-FOLLOWED = re.compile(rf"(?:{CALL_START}[0-9a-f]{{{CALL_DIGITS}}}|n[0-9]{{1,12}})")
+# What a value a filter follows is made of, and its most length: a call's,
+# by its number (7, a3.7) or its digest, a connection's (n and its
+# number) or a subagent's (a and its number)
+FOLLOWED = re.compile(
+    rf"(?:{CALL_START}[0-9a-f]{{{CALL_DIGITS}}}|n[0-9]{{1,12}}"
+    r"|a[0-9]{1,12}(?:\.[0-9]{1,12})?|[0-9]{1,12})"
+)
+# The number of a call as the trace gives it, of one of a subagent, and
+# that of a subagent, see numbers.py
+_CALL_NUMBER = re.compile(r"(?:a[0-9]{1,12}\.)?[0-9]{1,12}")
+_AGENT_CALL = re.compile(r"a[0-9]{1,12}\.[0-9]{1,12}")
+_AGENT = re.compile(r"a[0-9]{1,12}")
 # What the result of a call of a shell says first of how it ended, of one
 # that failed, as Claude Code writes it: the exit code, where it is said
 _EXIT = re.compile(r"\A(?:Error: )?Exit code (-?[0-9]{1,9})\b")
@@ -45,6 +61,13 @@ def call_value(said: str) -> str:
     """What a call is followed by, see the module."""
     digest = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
     return CALL_START + digest[:CALL_DIGITS]
+
+
+def _with_agents(calls: tuple[str, ...]) -> tuple[str, ...]:
+    """What calls are followed by, with after them the subagents those
+    of a subagent are of, each once."""
+    agents = (call.partition(".")[0] for call in calls if _AGENT_CALL.fullmatch(call))
+    return tuple(dict.fromkeys((*calls, *agents)))
 
 
 def _number(value: object) -> float | None:
@@ -162,18 +185,22 @@ class Tied:
 @dataclass
 class _Tying:
     """The ties of the events of a trace as they are gone through, see
-    tied: the calls running, the calls each process runs under by its
-    id, and the calls each connection was opened during by its link."""
+    tied: the calls running, what each call is followed by by its id,
+    the calls each process runs under by its id, and the calls each
+    connection was opened during by its link."""
 
     tied: Tied = field(default_factory=Tied)
     running: _Running = field(default_factory=_Running)
+    values: dict[str, str] = field(default_factory=dict)
     of_pid: dict[int, tuple[str, ...]] = field(default_factory=dict)
     of_connection: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def take(self, place: int, event: Event) -> tuple[str, ...]:
         said = event.fields.get("id")
         if event.call and isinstance(said, str):
-            return self._call(place, event, call_value(said))
+            return self._call(place, event, self._value(said, event.link))
+        if _AGENT.fullmatch(event.link):
+            return (event.link,)
         if event.who is not Who.SANDBOX:
             return ()
         if event.kind is Kind.EXEC:
@@ -182,7 +209,20 @@ class _Tying:
             return self._connected(event)
         return ()
 
+    def _value(self, said: str, link: str) -> str:
+        """What a call is followed by, by its id and its link: its number
+        where the trace gave it one, that of the call of its id before
+        where not (a result told apart from it), else its digest."""
+        if _CALL_NUMBER.fullmatch(link):
+            value = link
+        else:
+            value = self.values.get(said) or call_value(said)
+        self.values[said] = value
+        return value
+
     def _call(self, place: int, event: Event, value: str) -> tuple[str, ...]:
+        """A call or its result, followed to the subagent it started or
+        spoke to first, and to the one it is of after it."""
         calls = self.tied.calls
         found = calls.get(value)
         if event.fields.get("stage") == Stage.RESULT and found is not None:
@@ -190,7 +230,9 @@ class _Tying:
         else:
             found = calls[value] = Ran.of(value, place, event)
             self.running.add(found)
-        return (value,)
+        agent = event.fields.get(SUBAGENT_FIELD)
+        started = (agent,) if isinstance(agent, str) and _AGENT.fullmatch(agent) else ()
+        return tuple(dict.fromkeys((*started, *_with_agents((value,)))))
 
     def _started(self, place: int, event: Event) -> tuple[str, ...]:
         """A program runs under what the process that started it runs
@@ -200,7 +242,7 @@ class _Tying:
         under = self.of_pid.get(_pid(values.get("ppid"))) or self.running.at(event.when)
         self.of_pid[_pid(values.get("pid"))] = under
         self.tied.under[place] = under
-        return under
+        return _with_agents(under)
 
     def _connected(self, event: Event) -> tuple[str, ...]:
         """A connection, as all that is told of it is tied, and the calls
@@ -210,7 +252,7 @@ class _Tying:
         own = () if number is None else (event.link.partition(".")[0],)
         said = event.fields.get("during")
         during = tuple(
-            call_value(one)
+            self.values.get(one) or call_value(one)
             for one in (said if isinstance(said, list) else ())
             if isinstance(one, str)
         )[:MOST_DURING]
@@ -226,7 +268,7 @@ class _Tying:
             self.of_connection[own[0]] = during
         elif own:
             during = self.of_connection.get(own[0], ())
-        return (*during, *own)
+        return (*_with_agents(during), *own)
 
 
 def _pid(value: object) -> int:

@@ -150,7 +150,7 @@ const HELP = [
     "the events",
     [
       [["d"], "the time since the one before each, or not"],
-      [["f"], "follow the row: its call, what ran under it and its connections"],
+      [["f"], "follow the row: its call, what ran under it and its connections, or its subagent"],
     ],
   ],
   [
@@ -158,7 +158,10 @@ const HELP = [
     [
       [["status:running"], "a key and its value, a list after a comma: what:bash,read"],
       [["-is:call"], "a minus for the opposite"],
-      [["link:c3f9a1b2c4d5e"], "the events tied to a call or a connection (n2), as f puts it"],
+      [
+        ["link:a1.3"],
+        "the events tied to a call (7), a subagent (a1) or a connection (n2), as f puts it",
+      ],
       [['"two words"'], "words kept together, every word must be found"],
     ],
   ],

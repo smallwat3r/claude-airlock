@@ -133,10 +133,15 @@ three connections to a database it was refused](img/dashboard-conversation.png)
   buttons double as the legend.
   - `delta`, or `d`, adds the time since the previous event. Gaps of 10
     seconds or more are brighter.
+  - Tool calls carry the same numbers as in the chat (`7`), and a
+    subagent's lines its own (`a1`, its calls `a1.3`). The call that
+    started a subagent says which one.
   - `f`, or a row's follow button, narrows the list to what goes with
     an event: its tool call, the programs started while it ran and
-    everything they started, and their connections. The filter shows it
-    as a `link:` term, so more words narrow it further.
+    everything they started, and their connections. On a subagent's
+    row, or the call that started it, it shows everything that subagent
+    did. The filter shows it as a `link:` term, so more words narrow it
+    further.
 - **net**: where the session connected. Each destination with its port,
   protocol, connections and bytes each way, in red those denied,
   refused or unanswered, and hosts no earlier session reached marked
@@ -230,8 +235,8 @@ A query takes words, all of which must match, and keys with values:
   `session`, `conversation` or `command` in Ctrl-K.
 - `project`, `reached` and `proto` match part of a name: `proto:https`
   finds `tcp/https`.
-- `link` takes what `f` puts there: a call (`c` and twelve hexadecimal
-  digits) or a connection (`n` and its number, `link:n2`).
+- `link` takes what `f` puts there: a call by its number (`link:7`,
+  `link:a1.3`), a subagent (`link:a1`) or a connection (`link:n2`).
 
 ## Keys
 

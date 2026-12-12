@@ -1,6 +1,7 @@
 """What ties the events of a trace to one another (see dashboard/ties.py):
-a call, what ran under it and what that connected to, as a page follows
-an event (link:VALUE) and as each command says the call it ran under."""
+a call, what ran under it and what that connected to, and a subagent with
+all it did, as a page follows an event (link:VALUE) and as each command
+says the call it ran under."""
 
 from __future__ import annotations
 
@@ -179,3 +180,59 @@ def test_a_value_that_ties_nothing_takes_nothing():
         assert view.chosen(choice) == [], asked
     choice = choice_of((), (), "", "", (), links=["n1", "nothing"])
     assert view.chosen(choice) == [4, 5]
+
+
+def numbered(event: Event, link: str, who: Who = Who.CLAUDE, **more: object) -> Event:
+    """An event as the trace numbered it, see numbers.py."""
+    event.link, event.who = link, who
+    event.fields |= more
+    return event
+
+
+# A session whose trace numbered its calls: claude's first started the
+# subagent a1, whose first call ran a build that connected somewhere,
+# while the call that started it still ran
+SUBAGENT = (
+    ran(1.0, 7, 1, "claude"),
+    numbered(call(10.0, "toolu_1", seconds=60.0), "1", subagent="a1"),
+    numbered(call(12.0, "toolu_2"), "a1.1", Who.AGENT),
+    ran(13.0, 20, 7, "bash", "-c", "make"),
+    connected(14.0, "n1", "toolu_2"),
+    connected(15.0, "n1.1"),
+    Event(20.0, Who.AGENT, "reply", ["built"], {}, "a1"),
+    Event(80.0, Who.CLAUDE, "reply", ["the subagent built it"], {}),
+)
+
+
+def test_a_subagent_is_followed_to_all_it_did_and_the_call_that_started_it():
+    view = a_view(*SUBAGENT)
+    assert followed(view, "a1") == [1, 2, 3, 4, 5, 6]
+    assert followed(view, "a1.1") == [2, 3, 4, 5]
+    # What ran under both calls is of each
+    assert followed(view, "1") == [1, 3]
+    _, listed = view.events(Choice(), 0, 20)
+    follows = [one["follow"] for one in listed]
+    assert follows == ["", "a1", "a1.1", "a1.1", "a1.1", "a1.1", "a1", ""]
+    # A command says the call it ran under by its number
+    _, build = made_commands(list(SUBAGENT)).kept
+    assert build.said()["call"]["follow"] == "a1.1"
+
+
+def test_a_result_told_apart_is_followed_by_the_number_of_its_call():
+    issued = numbered(call(1.0, "t", seconds=None), "2", stage=Stage.CALL)
+    result = Event(
+        5.0,
+        Who.CLAUDE,
+        "bash",
+        ["of: $ make"],
+        {"stage": Stage.RESULT, "tool": "Bash", "id": "t", "failed": False},
+        call=True,
+    )
+    assert tied([issued, result]).ties == [("2",), ("2",)]
+
+
+def test_the_numbers_of_calls_and_subagents_are_followed_and_nothing_like_them():
+    for value in ("7", "a1", "a1.12", "n2", "c" + "0" * CALL_DIGITS):
+        assert FOLLOWED.fullmatch(value), value
+    for value in ("a", "a1.", "7.3", ".7", "a1.2.3", "n2.8", "1" * 13, "A1"):
+        assert not FOLLOWED.fullmatch(value), value
