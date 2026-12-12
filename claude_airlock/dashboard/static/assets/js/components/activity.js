@@ -75,7 +75,13 @@ function LogLine({ item, names, words, named, open, onToggle }) {
       ? h(
           "div",
           { class: "logline__detail", "data-detail": "" },
-          h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
+          h(Lines, {
+            lines: event.lines,
+            alerts: event.alerts,
+            wrong: event.wrong,
+            words,
+            who: event.who,
+          }),
           event.more_lines
             ? h(
                 "p",

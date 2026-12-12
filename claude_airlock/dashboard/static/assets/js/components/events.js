@@ -19,10 +19,14 @@ import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } fro
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
-/** @import { EventAnswer, EventsPage, RanUnder, TraceAgent, TraceEvent, TraceRead } from "../types" */
+/** @import { EventAnswer, EventsPage, RanUnder, TraceAgent, TraceEvent, TraceRead, Who } from "../types" */
 /** @import { Filter } from "./search.js" */
 
 const PAGE = 200;
+// The label of the line of a call that says why Claude made it, as the
+// trace writes it (see calls.py), and who makes calls
+const WHY = "why: ";
+const CALLERS = new Set(["claude", "agent"]);
 // The most events asked for at once, as a list is read again from its
 // start: within what the API gives (see MOST_PAGE_EVENTS of api.py)
 const MOST_PAGE = 500;
@@ -184,22 +188,50 @@ export function askOf(text) {
 }
 
 /**
- * The lines of an event, those that tell of something wrong marked and
- * the words looked for marked in each
- * @param {{ lines: readonly string[], alerts: readonly number[], wrong: number, words: readonly string[] }} props
+ * Of a line of an event, the reason Claude gave for its call, as the
+ * trace says it after why:, null for a line that says none: of a call
+ * of Claude's or of a subagent's alone, a prompt is the user's to write
+ * @param {string} line
+ * @param {Who} who
  */
-export function Lines({ lines, alerts, wrong, words }) {
+export const whyOf = (line, who) =>
+  CALLERS.has(who) && line.startsWith(WHY) ? line.slice(WHY.length) : null;
+
+/**
+ * Why Claude made a call, in its words, set apart from what the call did:
+ * its label as the trace writes it, for a copy of the lines to read so
+ * @param {{ why: string, words: readonly string[] }} props
+ */
+function Why({ why, words }) {
+  return h(
+    "span",
+    { class: "why" },
+    h("span", { class: "why__label" }, "why:"),
+    " ",
+    highlighted(why, words),
+  );
+}
+
+/**
+ * The lines of an event, those that tell of something wrong marked, the
+ * reason of a call set apart, and the words looked for marked in each.
+ * who: who did it, which tells a call's reason from a line alike.
+ * @param {{ lines: readonly string[], alerts: readonly number[], wrong: number, words: readonly string[], who: Who }} props
+ */
+export function Lines({ lines, alerts, wrong, words, who }) {
   return h(
     "pre",
     { class: "ev__lines" },
-    lines.map((line, at) =>
-      h(
+    lines.map((line, at) => {
+      const bad = wrong > 1 || alerts.includes(at);
+      const why = bad ? null : whyOf(line, who);
+      return h(
         "span",
-        { class: cx("ev__line", (wrong > 1 || alerts.includes(at)) && "ev__line--wrong") },
-        highlighted(line, words),
+        { class: cx("ev__line", bad && "ev__line--wrong") },
+        why === null ? highlighted(line, words) : h(Why, { why, words }),
         "\n",
-      ),
-    ),
+      );
+    }),
   );
 }
 
@@ -219,7 +251,13 @@ function Whole({ event, answer, words }) {
     whole.lines.length > event.lines.length
       ? [
           h("p", { class: "ev__label" }, whole.more_lines ? "its first lines" : "all lines"),
-          h(Lines, { lines: whole.lines, alerts: whole.alerts, wrong: whole.wrong, words }),
+          h(Lines, {
+            lines: whole.lines,
+            alerts: whole.alerts,
+            wrong: whole.wrong,
+            words,
+            who: event.who,
+          }),
         ]
       : null,
     whole.more_lines
@@ -523,7 +561,13 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
         )
       : h("div", { class: "ev__head" }, head),
     ties,
-    h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words }),
+    h(Lines, {
+      lines: event.lines,
+      alerts: event.alerts,
+      wrong: event.wrong,
+      words,
+      who: event.who,
+    }),
     event.more_lines
       ? h("p", { class: "ev__more" }, `+${fmt.plural(event.more_lines, "line")}`)
       : null,

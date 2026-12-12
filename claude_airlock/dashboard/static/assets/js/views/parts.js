@@ -416,7 +416,13 @@ function LatestEvent({ event }) {
       `${fmt.time(event.t)} ${event.who} `,
       h("span", { class: "latest__what" }, event.what),
     ),
-    h(Lines, { lines: event.lines, alerts: event.alerts, wrong: event.wrong, words: [] }),
+    h(Lines, {
+      lines: event.lines,
+      alerts: event.alerts,
+      wrong: event.wrong,
+      words: [],
+      who: event.who,
+    }),
   ];
 }
 

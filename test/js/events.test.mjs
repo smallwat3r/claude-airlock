@@ -22,6 +22,7 @@ import {
   listRows,
   outcomeOf,
   PRESETS,
+  whyOf,
   withPage,
 } from "/assets/js/components/events.js";
 
@@ -530,4 +531,16 @@ test("a command says how the call it ran under ended, in a word", () => {
   assert.equal(outcomeOf({ ...call, failed: true }), "failed");
   assert.equal(outcomeOf({ ...call, interrupted: true, failed: true }), "interrupted");
   assert.equal(outcomeOf({ ...call, done: false, failed: null }), "running");
+});
+
+test("the reason of a call is its line after why:, of Claude's calls and its subagents' alone", () => {
+  assert.equal(whyOf("why: Build the app", "claude"), "Build the app");
+  assert.equal(whyOf("why: Time the endpoint", "agent"), "Time the endpoint");
+  // What a user wrote or the sandbox did is never a call's reason
+  assert.equal(whyOf("why: is it slow?", "user"), null);
+  assert.equal(whyOf("why: x", "sandbox"), null);
+  // Nor another line of a call
+  for (const line of ["$ npm run build", "out: why: no", "why:no space", " why: indented"]) {
+    assert.equal(whyOf(line, "claude"), null, line);
+  }
 });

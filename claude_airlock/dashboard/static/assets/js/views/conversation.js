@@ -668,11 +668,11 @@ function CallOutput({ call, slug, id, made }) {
   }, [slug, id, call.i, made]);
   if (read.problem) return h(ErrorState, { problem: read.problem });
   if (!read.answer) return h(Loading, { label: "reading its output" });
-  const { lines, alerts, wrong, more_lines: more } = read.answer.event;
+  const { lines, alerts, wrong, more_lines: more, who } = read.answer.event;
   return h(
     "div",
     { class: "call-output" },
-    h(Lines, { lines, alerts, wrong, words: [] }),
+    h(Lines, { lines, alerts, wrong, words: [], who }),
     more ? h("p", { class: "ev__more" }, `+${fmt.plural(more, "line")}`) : null,
   );
 }
@@ -720,7 +720,7 @@ function CommandDetail({ one, slug, id, made }) {
     rows: [
       ["command", h("pre", { class: "command-line" }, line)],
       ["ran under", h(RanUnderSaid, { call, slug, id })],
-      call?.why ? ["why", call.why] : null,
+      call?.why ? ["why", h("span", { class: "why" }, call.why)] : null,
       call && fmt.isNumber(call.seconds) ? ["took", fmt.gap(call.seconds)] : null,
       call?.done ? ["output", h(CallOutput, { call, slug, id, made })] : null,
       one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
@@ -796,7 +796,7 @@ const commandColumns = (slug, id) => [
     cell: (one) => {
       const why = one.call?.why;
       if (!why) return h("span", { class: "text-quiet" }, fmt.NONE);
-      return h("span", { class: "cell-name", title: why }, why);
+      return h("span", { class: "cell-name why", title: why }, why);
     },
   },
   {

@@ -1748,6 +1748,16 @@ button.ev__link:hover {
   color: var(--color-critical);
 }
 
+/* Why Claude made a call, in its words: in the colour of its calls, its
+   label bold, apart from what the call did */
+.why {
+  color: var(--color-kind-tools);
+}
+
+.why__label {
+  font-weight: 600;
+}
+
 .ev__more {
   padding-bottom: var(--space-1);
   font-size: var(--text-xs);
