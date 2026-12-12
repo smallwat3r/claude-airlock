@@ -104,6 +104,10 @@ class Library(abc.ABC):
     # its line mode, and leaves it so while the line is still read, see
     # Console.signalled
     cooks_on_signal: ClassVar[bool] = False
+    # Whether its handler of a resize lays the line out again then and
+    # there, which no handler of a signal can do safely: the signal is
+    # kept from it then, see resizing.py
+    lays_out_on_resize: ClassVar[bool] = False
 
     @abc.abstractmethod
     def bindings(self) -> list[str]:
@@ -224,6 +228,8 @@ class Editline(Library):
     # handler, which leaves the line be: it reads on, in a terminal that
     # holds each key until Enter and shows it as typed
     cooks_on_signal: ClassVar[bool] = True
+    # It takes and frees memory in its handler of a resize, and draws
+    lays_out_on_resize: ClassVar[bool] = True
 
     def bindings(self) -> list[str]:
         # Told its keys in a way of its own

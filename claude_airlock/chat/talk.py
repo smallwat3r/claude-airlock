@@ -322,9 +322,10 @@ class Chat:
 
     def run(self) -> int:
         """Run the session and talk to it until the user leaves or it
-        ends. Returns how docker ended. A resize of the terminal is for
-        the thread that reads alone meanwhile, see resizing.py, and a
-        crash of the interpreter is said, see crashes_said."""
+        ends. Returns how docker ended. A resize of the terminal is kept
+        from its threads meanwhile, but for the one that reads, as it
+        reads, where readline can take it, see resizing.py, and a crash
+        of the interpreter is said, see crashes_said."""
         with kept_from_threads(), crashes_said():
             return self._run()
 

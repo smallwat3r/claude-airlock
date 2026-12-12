@@ -647,12 +647,12 @@ class Console:
         KeyboardInterrupt, see interrupt. A line readline ended for one
         (see _end_for_interrupt) is no line: dropped, as one that Ctrl-C
         ends while it waits. A resize of the terminal is taken here
-        alone, see resizing.py."""
+        alone, by a readline that can, see resizing.py."""
         try:
             self._waiting = True
             if self._interrupted:
                 raise KeyboardInterrupt
-            with taken_while_reading():
+            with taken_while_reading(self._library):
                 line = input(prompt)
             if self._ended_for_interrupt:
                 self._forget(line)

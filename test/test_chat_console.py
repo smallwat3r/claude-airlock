@@ -448,23 +448,29 @@ class ConsoleTest(LauncherTest):
     def test_the_signal_of_a_resize_is_taken_while_a_line_is_read_alone(self):
         # Kept from the thread that reads for the time of a chat, and from
         # each thread it starts (see resizing.py): that thread takes it
-        # while it reads, for readline to lay the line out again
-        screen = console.Console(str(self.project))
+        # while it reads, for GNU readline to lay the line out again. Not
+        # for editline, whose handler of it frees memory as it draws
         masks: list[set[int | signal.Signals]] = []
 
         def typed(_prompt: str) -> str:
             masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))
             return "hello"
 
-        was = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
-        try:
-            with written(), unittest.mock.patch("builtins.input", typed):
-                assert screen.read("> ") == "hello"
-            after = signal.pthread_sigmask(signal.SIG_BLOCK, ())
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, was)
-        assert signal.SIGWINCH not in masks[0]
-        assert signal.SIGWINCH in after
+        for library, taken in (
+            (libraries.GnuReadline(), True),
+            (libraries.Editline(), False),
+        ):
+            screen = console.Console(str(self.project))
+            screen._library = library
+            was = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGWINCH})
+            try:
+                with written(), unittest.mock.patch("builtins.input", typed):
+                    assert screen.read("> ") == "hello"
+                after = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, was)
+            assert (signal.SIGWINCH not in masks[-1]) is taken, library
+            assert signal.SIGWINCH in after
 
     def test_ctrl_c_ahead_of_the_wait_for_a_line_is_raised_once_there(self):
         screen = console.Console(str(self.project))

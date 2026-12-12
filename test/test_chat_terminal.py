@@ -20,6 +20,7 @@ from chat_harness import (
     SESSION,
     LineModeTest,
     Paused,
+    Resizable,
     editline,
     turns,
 )
@@ -802,6 +803,23 @@ input("first> ")
 threading.Thread(target=look, daemon=True).start()
 input("second> ")
 """
+# Reads lines at a terminal as a chat reads them, the signal of a resize
+# kept from it as a chat keeps it (see resizing.py), each after a prompt
+# that says how many came before it
+DRAGGED = r"""
+import itertools
+from claude_airlock.chat.terminal import libraries, resizing
+
+library = libraries.this_library()
+with resizing.kept_from_threads():
+    for number in itertools.count():
+        with resizing.taken_while_reading(library):
+            input(f"{number}> ")
+"""
+# How many lines are entered while the window is dragged, each wider than
+# the narrowest of its sizes
+DRAGGED_LINES = 80
+WIDE = " " * 60
 
 
 @pytest.mark.skipif(not console.readline, reason="this Python has no readline")
@@ -828,6 +846,21 @@ class ReadlineTest:
             # In bytes from the start of the line, where it can be read.
             # Editline leaves it where it was, the console does not ask
             assert point == 2, f"with {library}"
+
+    def test_a_window_dragged_as_wide_lines_are_read_ends_no_reading(self):
+        # Editline lays the line out again within its handler of the
+        # signal, taking and freeing memory: one that came to the thread
+        # that reads as it drew a line corrupted its memory, and the chat
+        # ended without a word. Lines wider than the narrowest window,
+        # read as a chat reads them, each typed once its prompt is there,
+        # while the window is dragged on without a pause
+        environment = {**os.environ, "TERM": "xterm", "PYTHONPATH": str(ROOT)}
+        reader = Resizable([sys.executable, "-c", DRAGGED], environment, PATIENCE)
+        with contextlib.closing(reader) as window:
+            place = window.dragged_until("0> ")
+            for number in range(1, DRAGGED_LINES + 1):
+                window.type(WIDE + "\r")
+                place = window.dragged_until(f"{number}> ", place)
 
 
 def _screen(written: str) -> list[str]:

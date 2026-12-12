@@ -54,6 +54,9 @@ RESIZE_GAP = 0.01
 # console waits for the rest of a paste, a line entered sooner after the
 # last would be pasted with it
 ENTERED_GAP = 2 * console.PASTE_WAIT
+# Seconds between two resizes of a window dragged on without a pause, see
+# Resizable.dragged_until: less than readline takes to start reading a line
+DRAG_STEP = 0.0005
 
 
 # Plays claude in its print mode: for each prompt it says which session it
@@ -449,6 +452,19 @@ class Resizable(Terminal):
     def resize(self, columns: int, rows: int) -> None:
         size = struct.pack("HHHH", rows, columns, 0, 0)
         fcntl.ioctl(self._terminal, termios.TIOCSWINSZ, size)
+
+    def dragged_until(self, wanted: str, start: int = 0) -> int:
+        """Read until something is written after a place, as read_until
+        does, the window made larger and smaller meanwhile without a
+        pause, through the SIZES, as one that is dragged on (see
+        DRAG_STEP)."""
+        at = 0
+        while (found := self.seen.find(wanted.encode(), start)) < 0:
+            self.resize(*SIZES[at % len(SIZES)])
+            at += 1
+            if not self._read(DRAG_STEP):
+                raise AssertionError(f"never wrote {wanted!r}: {self.seen!r}")
+        return found + len(wanted)
 
 
 class Paused(str):

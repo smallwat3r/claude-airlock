@@ -275,7 +275,16 @@ class Terminal:
         return self.seen.decode(errors="replace").replace("\r\n", "\n")
 
     def type(self, text: str) -> None:
-        os.write(self._terminal, text.encode())
+        """Type text at the terminal. A command that has left it takes
+        none, which fails the write on macOS: what it wrote by then is
+        said instead, as read_until says it, for why it left."""
+        try:
+            os.write(self._terminal, text.encode())
+        except OSError as problem:
+            self.read_to_the_end()
+            raise AssertionError(
+                f"left before {text!r} was typed: {self.seen!r}"
+            ) from problem
 
     def read_until(self, wanted: str | tuple[str, ...], start: int = 0) -> int:
         """Read until something is written after a place, the first of

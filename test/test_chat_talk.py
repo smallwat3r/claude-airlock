@@ -58,7 +58,7 @@ class TalkTest(LauncherTest):
     def test_a_chat_keeps_the_signal_of_a_resize_from_the_threads_it_starts(self):
         # Editline's handler of it lays the line out on the thread it comes
         # to, two at once crashed the chat: the thread that reads alone
-        # takes it, while it reads, see resizing.py
+        # takes it, while it reads, of a readline that can, see resizing.py
         chat = a_chat(self.host)
         masks: list[set[int | signal.Signals]] = []
 
