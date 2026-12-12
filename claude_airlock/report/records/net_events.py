@@ -8,6 +8,7 @@ themselves are the launcher's own."""
 
 from __future__ import annotations
 
+import enum
 import math
 import os
 from collections import Counter, OrderedDict
@@ -189,6 +190,67 @@ def taken_connection(event: Event) -> bool:
     return event.kind is Kind.NET and event.fields.get("inbound") is True
 
 
+# What the line of a connection as it opened says, where the line of what
+# became of it says that
+OPENED = "opened"
+
+
+class Part(enum.StrEnum):
+    """Which part of a connection a line is, as a page tags it, see
+    part_of."""
+
+    OPEN = "open"
+    CLOSE = "close"
+    LEFT_OPEN = "left open"
+    # As it is followed, what became of one that never opened
+    REFUSED = "refused"
+    NO_ANSWER = "no answer"
+    SO_FAR = "so far"
+    UPLOAD = "upload"
+    ANSWER = "answer"
+
+
+# The part of the line of what became of a connection, by its outcome
+_PART_OF_OUTCOME: dict[object, Part] = {
+    Went.CLOSED: Part.CLOSE,
+    Went.OPEN: Part.LEFT_OPEN,
+    Went.REFUSED: Part.REFUSED,
+    Went.NO_ANSWER: Part.NO_ANSWER,
+}
+
+
+def part_of(event: Event) -> Part | None:
+    """Which part of a connection a line of the sandbox is: its opening,
+    what became of it, how far it got while open, or something sent
+    over it or an answer of the model. None for any other line, that of
+    a connection that never opened among them: its one line says how it
+    went."""
+    if event.who is not Who.SANDBOX or event.kind is not Kind.NET:
+        return None
+    values = event.fields
+    stage = values.get("stage")
+    if stage == Stage.OPEN:
+        return Part.OPEN
+    if stage == Stage.OUTCOME:
+        return _PART_OF_OUTCOME.get(values.get("outcome"))
+    if stage == Stage.PROGRESS:
+        return Part.SO_FAR
+    if values.get("upload") is True:
+        return Part.UPLOAD
+    if values.get("answer") is True:
+        return Part.ANSWER
+    return None
+
+
+def opens_connection(event: Event) -> bool:
+    """Whether an event of a connection is the one it is counted by: the
+    line that says it opened, or the one line of one that never opened
+    (see _connection_events). Not the line of what became of it, which
+    alone says what it carried and how it went, nor one of how far it
+    got while open."""
+    return event.fields.get("stage") not in (Stage.OUTCOME, Stage.PROGRESS)
+
+
 def proxy_request(event: Event) -> bool:
     """Whether an event is of a request to the egress proxy, see
     proxy_event."""
@@ -278,8 +340,8 @@ def _how_it_went(connection: Connection, outcome: Went) -> str:
     made to the session that it did not take is nothing gone wrong for
     it, and is said in small letters."""
     if not outcome:
-        # Nor of a followed one as it opens, the line of its outcome says
-        # what it carried
+        # Nor of one as it opens, the line of its outcome says what it
+        # carried
         return ""
     if outcome == Went.OPEN:
         ways = zip(connection.so_far, ("out", "in"), strict=True)
@@ -351,18 +413,45 @@ def _uploads_on(capture: Capture, connection: Connection) -> int:
     )
 
 
+def _connection_events(
+    capture: Capture, connection: Connection, links: Links, live: bool
+) -> list[Event]:
+    """A connection as the events of its start: live, the line that says
+    it opened, what becomes of it comes later (see capture_events). Of a
+    capture that is all there, of one that was answered, the line that
+    says it opened and the line of what became of it, at the time it
+    closed, or of one left open at the end of the capture. Of one that
+    never opened, the one line of how it was tried: refused, never
+    answered, given up on, or of which the capture does not tell."""
+    if live:
+        return [_connection_event(capture, connection, links, Stage.OPEN)]
+    outcome = connection.outcome
+    if not connection.answered or outcome not in (Went.CLOSED, Went.OPEN):
+        return [_connection_event(capture, connection, links)]
+    ended = connection.ended
+    if ended is None:
+        # Left open, as far as the capture went
+        ended = max([connection.when, *capture.part_last.values()])
+    return [
+        _connection_event(capture, connection, links, Stage.OPEN),
+        _connection_event(capture, connection, links, Stage.OUTCOME, (ended, outcome)),
+    ]
+
+
 def _connection_event(
     capture: Capture,
     connection: Connection,
     links: Links,
-    live: bool = False,
+    stage: Stage | None = None,
     ending: tuple[float, Went] | None = None,
 ) -> Event:
-    """A connection as an event. Of a capture that is all there it says
-    how the connection went. Live there are two or more: one as it opens,
-    and one for each thing that became of it, ending being when and what
-    (no answer, refused or closed). Each is tied to the others, and to
-    what went over the connection, by its number, see links.py."""
+    """A connection as an event of a stage of it: as it opened (OPEN),
+    what became of it (OUTCOME, ending being when and what: no answer,
+    refused, closed or left open), or of none, the one line of one that
+    never opened, which says how it went. Each is tied to the others,
+    and to what went over the connection, by its number, see links.py.
+    Only a line of what became of it says what it carried, and that it
+    went wrong."""
     address, port = connection.address, connection.port
     fields: dict = {
         "protocol": "tcp" if connection.inbound else over("tcp", port),
@@ -372,18 +461,20 @@ def _connection_event(
         "port": port,
         **_told_of(connection),
     }
+    opening = stage is Stage.OPEN
     when, outcome = ending or (
         connection.when,
-        Went.UNKNOWN if live else connection.outcome,
+        Went.UNKNOWN if opening else connection.outcome,
     )
-    if live:
-        fields["stage"] = Stage.OUTCOME if ending else Stage.OPEN
+    if stage is not None:
+        fields["stage"] = stage
     if ending:
         # What it is the outcome of, with the port it is from
         fields["opened"] = connection.when
     if outcome:
         fields["outcome"] = outcome
-    if outcome == Went.CLOSED or connection.sent_after_reset is not None:
+    reset_after = None if opening else connection.sent_after_reset
+    if outcome == Went.CLOSED or reset_after is not None:
         fields.update(
             seconds=connection.seconds,
             bytes_out=connection.sent,
@@ -402,16 +493,14 @@ def _connection_event(
     uncounted = [
         way
         for way, more in zip(("out", "in"), connection.uncounted, strict=True)
-        if more
+        if more and not opening
     ]
     if uncounted:
         fields["uncounted"] = uncounted
-    if connection.sent_after_reset is not None:
-        fields.update(
-            reset=connection.reset, sent_after_reset=connection.sent_after_reset
-        )
-    went = _how_it_went(connection, outcome)
-    uploads = _uploads_on(capture, connection) if went else 0
+    if reset_after is not None:
+        fields.update(reset=connection.reset, sent_after_reset=reset_after)
+    went = OPENED if opening else _how_it_went(connection, outcome)
+    uploads = _uploads_on(capture, connection) if went and not opening else 0
     if uploads:
         # When the capture took what is sent over it
         went += f", {uploads} uploads"
@@ -433,9 +522,7 @@ def _connection_event(
     ]
     detail = "  ".join(filter(None, [detail, *said]))
     # Sent on after a reset stands out, as a connection that failed does
-    failed = (outcome.wrong and not connection.inbound) or (
-        connection.sent_after_reset is not None
-    )
+    failed = (outcome.wrong and not connection.inbound) or reset_after is not None
     wrong = Wrong.THROUGHOUT if failed else Wrong.NO
     tied = links.of(connection)
     return Event(when, Who.SANDBOX, Kind.NET, [detail], fields, tied, wrong=wrong)
@@ -658,17 +745,18 @@ def capture_events(
     upto: Marks | None = None,
     links: Links | None = None,
 ) -> list[Event]:
-    """One event per connection, made by the session or to it, per place
-    something was sent to by another protocol, per plain HTTP request,
-    per lookup that stands out and per connection that does, with
-    --verbose also per answer of the resolver. Of a capture that is all
-    there, a connection says how it went. Of one read as it grows, past
-    being its marks at the last reading, only what came since: a
-    connection when it starts, and what became of it as an event of its
-    own. No further than upto, when what is shown of a capture is held
-    back, see CaptureTail of tails.py. With links, the numbers the
-    connections are told by, see links_of: given in the order they were
-    made, those made to the session among the others."""
+    """The events of each connection, made by the session or to it (see
+    _connection_events), one per place something was sent to by another
+    protocol, per plain HTTP request, per lookup that stands out and per
+    connection that does, with --verbose also per answer of the resolver.
+    Of a capture that is all there, a connection that opened has a line
+    for that and one for what became of it. Of one read as it grows,
+    past being its marks at the last reading, only what came since: a
+    connection when it starts, and each thing that became of it as an
+    event of its own. No further than upto, when what is shown of a
+    capture is held back, see CaptureTail of tails.py. With links, the
+    numbers the connections are told by, see links_of: given in the
+    order they were made, those made to the session among the others."""
     live = past is not None
     tied = links_of(links)
     was, now = past or Marks(), upto or capture.marks()
@@ -677,11 +765,13 @@ def capture_events(
     for connection in sorted(started, key=lambda made: made.when):
         tied.of(connection)
     events = [
-        _connection_event(capture, connection, tied, live) for connection in started
+        event
+        for connection in started
+        for event in _connection_events(capture, connection, tied, live)
     ]
     if live:
         events += [
-            _connection_event(capture, connection, tied, live, (when, what))
+            _connection_event(capture, connection, tied, Stage.OUTCOME, (when, what))
             for when, what, connection in capture.endings[was.endings : now.endings]
         ]
     events += [

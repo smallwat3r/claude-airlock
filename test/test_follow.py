@@ -928,7 +928,7 @@ class FollowNetworkTest(LauncherTest):
                 pcap_file([(time.time(), tcp("198.51.100.7", 443), True)])[24:]
             )
         shown = following.until("198.51.100.7")
-        assert "198.51.100.7:443  during: [1] $ curl good.test\n" in shown
+        assert "198.51.100.7:443  opened  during: [1] $ curl good.test\n" in shown
 
     def test_a_call_from_before_the_session_was_started_is_not_running_in_it(self):
         # Left without a result by a session that was ended while it ran,
@@ -943,7 +943,7 @@ class FollowNetworkTest(LauncherTest):
                 pcap_file([(time.time(), tcp("198.51.100.7", 443), True)])[24:]
             )
         shown = following.until("198.51.100.7")
-        assert "198.51.100.7:443  (no call running)\n" in shown
+        assert "198.51.100.7:443  opened  (no call running)\n" in shown
 
     def test_verbose_adds_the_lookups(self):
         captured = self.work / "capture.pcap"
@@ -1166,7 +1166,7 @@ class FollowNetworkTest(LauncherTest):
         add(self.file, self.last)
         shown = following.until(DONE)
         who = "by: [812] curl -sS https://good.test < bash"
-        assert f"tcp/https 198.51.100.7:443  {who}" in shown
+        assert f"tcp/https 198.51.100.7:443  opened  {who}" in shown
         assert f"listen      tcp 0.0.0.0:8080  OPEN to its network  {who}" in shown
         # Nothing is run next to the session for it, the watcher is heard
         assert [
@@ -1250,11 +1250,11 @@ class FollowNetworkTest(LauncherTest):
         add(self.file, self.last)
         shown = following.until(DONE)
         # Up to the session's Claude Code
-        assert f"[n1] tcp/https 198.51.100.7:443  {curl} < Claude Code" in shown
+        assert f"[n1] tcp/https 198.51.100.7:443  opened  {curl} < Claude Code" in shown
         (closed,) = [line for line in shown.splitlines() if "closed after" in line]
         assert "by: " not in closed
-        assert f"[n2] tcp 198.51.100.8:{UNNAMED}  by: [2] Claude Code" in shown
-        assert f"[n3] tcp 198.51.100.9:{UNNAMED}  {nested}" in shown
+        assert f"[n2] tcp 198.51.100.8:{UNNAMED}  opened  by: [2] Claude Code" in shown
+        assert f"[n3] tcp 198.51.100.9:{UNNAMED}  opened  {nested}" in shown
         # Verbose, all of it is said
         verbose = Following(
             self, "--verbose", FAKE_PS=both, FAKE_CAPTURE=str(captured)
@@ -1446,7 +1446,7 @@ class FollowNetworkTest(LauncherTest):
         following = Following(self, FAKE_PS=self.ps, FAKE_CAPTURE=str(captured))
         add(self.file, self.last)
         shown = following.until(DONE)
-        assert "tcp/postgres 10.0.0.7:5432  NEW for this project" in shown
+        assert "tcp/postgres 10.0.0.7:5432  opened  NEW for this project" in shown
         assert shown.count("NEW for this project") == 2
         known_ones = [line for line in shown.splitlines() if "good.test" in line]
         assert known_ones
@@ -1794,7 +1794,9 @@ class CaptureTailTest:
         (opened,) = self.fed(
             tail, [(now + 0.01, tcp(proxy, 3128, 0x18, asked, sequence=101), True)]
         )
-        assert opened.details == ["tcp/proxy 172.20.0.2:3128  asked for good.test:443"]
+        assert opened.details == [
+            "tcp/proxy 172.20.0.2:3128  asked for good.test:443  opened"
+        ]
 
     def test_a_connection_that_is_still_open_says_how_far_it_has_got(self):
         tail = self.tail()

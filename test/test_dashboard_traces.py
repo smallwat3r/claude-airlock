@@ -203,7 +203,13 @@ class TallyTest:
             ]
         )
         events = capture_events(capture, True)
-        assert sum(event.kind is Kind.NET for event in events) == 4
+        # Each connection a line as it opened and one as it closed, which a
+        # list tags so: what else a trace tells of one is no part of it
+        assert [
+            shown_of(event).listed(0)["part"]
+            for event in events
+            if event.kind is Kind.NET
+        ] == ["open", "close", "open", "close", "", ""]
         stats = Network()
         tally = Tally()
         for event in events:

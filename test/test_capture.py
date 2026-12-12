@@ -690,15 +690,20 @@ class ToldOfConnectionsTest:
                 (20.0, taken_up("172.20.0.77", 9000, 0x14), True),
             ]
         )
-        taken, refused = net_events.capture_events(capture, verbose=False)
-        assert taken.details == [
-            "tcp IN from other.test (172.20.0.9) to its port 8080  left open"
-        ]
+        opened, taken, refused = net_events.capture_events(capture, verbose=False)
+        # Taken, it opened, and was still open as the capture ended
+        made = "tcp IN from other.test (172.20.0.9) to its port 8080"
+        assert opened.details == [f"{made}  opened"]
+        assert (opened.when, net_events.part_of(opened)) == (10.0, "open")
+        assert taken.details == [f"{made}  left open"]
+        assert (taken.when, net_events.part_of(taken)) == (20.0, "left open")
         assert taken.fields["inbound"] is True
         assert (taken.fields["port"], taken.fields["peer_port"]) == (8080, 50000)
-        # Nothing went wrong for the session when it took none
+        # Nothing went wrong for the session when it took none, which is
+        # one line: it never opened
         assert refused.details == ["tcp IN from 172.20.0.77 to its port 9000  refused"]
         assert not layout.went_wrong(refused)
+        assert net_events.part_of(refused) is None
         said = net_events.capture_summary(capture, verbose=False)
         assert "  tcp IN from other.test (172.20.0.9) to its port 8080 x1" in said
         # The process that took it is the one that holds its socket
@@ -708,8 +713,26 @@ class ToldOfConnectionsTest:
             {"t": 10.0, "port": 8080, "to": them, "to_port": 50000, "pids": [812]},
         ):
             record.take(json.dumps(line))
-        net_events.name_processes([taken], record)
-        assert taken.notes == ["by: [812] node"]
+        net_events.name_processes([opened, taken], record)
+        assert opened.notes == taken.notes == ["by: [812] node"]
+
+    def test_a_connection_never_answered_is_one_line_however_it_ended(self):
+        # Given up on by the session, which ends it unanswered: it never
+        # opened, its one line says how it went
+        there = self.THERE
+        capture = read_parts(
+            [
+                (2.0, tcp(there, 443, sequence=100), True),
+                (23.0, tcp(there, 443, 0x04, sequence=101), True),
+            ]
+        )
+        (given_up,) = capture.connections
+        assert (given_up.outcome, given_up.answered) == ("closed", False)
+        (event,) = net_events.capture_events(capture, verbose=False)
+        assert "stage" not in event.fields
+        assert "closed after 21.0s" in event.details[0]
+        assert "opened" not in event.details[0]
+        assert net_events.part_of(event) is None
 
     def connected(self, *sent: bytes, port: int = 443, to: str = "") -> list:
         """A connection to a port and what the session then sent on it,
@@ -756,7 +779,7 @@ class ToldOfConnectionsTest:
             (60.0, tcp(there, 443, 0x11, b"", (101 + 2 * giga) % space, 501), True),
         ]
         capture = read_parts([*self.connected(), reset, *after])
-        (event,) = net_events.capture_events(capture, verbose=False)
+        opened, event = net_events.capture_events(capture, verbose=False)
         at = datetime.fromtimestamp(3.0)
         assert event.details[0].endswith(
             f"closed after 58.0s, 2.1 GB out, 9 kB in,"
@@ -764,14 +787,16 @@ class ToldOfConnectionsTest:
         )
         assert event.fields["sent_after_reset"] == 10.0
         assert event.wrong
-        # Followed, the line of it as it opens says none of that, the line
-        # of its outcome does
-        opened, ended = net_events.capture_events(capture, False, pcap.Marks())
-        assert opened.details[0] == f"tcp/https {there}:443"
-        assert ended.details[0] == event.details[0]
+        # The line of it as it opened says none of that, the line of what
+        # became of it does, as they are followed
+        assert opened.details[0] == f"tcp/https {there}:443  opened"
+        assert not opened.wrong
+        assert "sent_after_reset" not in opened.fields
+        followed = net_events.capture_events(capture, False, pcap.Marks())
+        assert [one.details for one in followed] == [opened.details, event.details]
         lost = (60.0, tcp(there, 443, 0x11, b"", 101 + 3 * giga, 501), True)
         capture = read_parts([*self.connected(), lost])
-        (event,) = net_events.capture_events(capture, verbose=False)
+        _, event = net_events.capture_events(capture, verbose=False)
         assert event.details[0].endswith(
             "closed after 58.0s, at least 0 B out, 0 B in, how much more NOT KNOWN"
         )
@@ -795,10 +820,11 @@ class ToldOfConnectionsTest:
         (tunnel,) = capture.connections
         assert (tunnel.asked, tunnel.speaks) == ("good.test:443", "http")
         assert capture.noticed == []
-        (event,) = net_events.capture_events(capture, verbose=False)
+        opened, event = net_events.capture_events(capture, verbose=False)
         where = "tcp/proxy claude-egress-proxy (172.20.0.2):3128"
+        assert opened.details == [f"{where}  asked for good.test:443  opened"]
         assert event.details == [f"{where}  asked for good.test:443  left open"]
-        assert event.fields["asked"] == "good.test:443"
+        assert opened.fields["asked"] == event.fields["asked"] == "good.test:443"
 
     def test_a_hello_for_another_name_than_the_proxy_was_asked_for_is_noted(self):
         asked = b"CONNECT good.test:443 HTTP/1.1\r\n\r\n"
@@ -808,7 +834,7 @@ class ToldOfConnectionsTest:
         ((when, what, tunnel),) = capture.noticed
         assert what == "its hello asks for evil.test, it was reached as good.test"
         assert (when, tunnel.asked) == (2.2, "good.test:443")
-        _, flagged = net_events.capture_events(capture, verbose=False)
+        _, _, flagged = net_events.capture_events(capture, verbose=False)
         assert flagged.details == [f"tcp/proxy 172.20.0.2:3128  FLAGGED: {what}"]
         assert layout.went_wrong(flagged)
         assert flagged.fields["opened"] == 2.0
@@ -1010,10 +1036,10 @@ class ToldOfConnectionsTest:
         assert capture.noticed == []
         (connection,) = capture.connections
         assert connection.hello_unread == "cdn.test"
-        (event,) = net_events.capture_events(capture, verbose=False)
-        assert "its hello is longer than the capture keeps" in event.details[0]
-        assert not layout.went_wrong(event)
-        assert event.fields["hello_unread"] is True
+        for event in net_events.capture_events(capture, verbose=False):
+            assert "its hello is longer than the capture keeps" in event.details[0]
+            assert not layout.went_wrong(event)
+            assert event.fields["hello_unread"] is True
         # One of a few bytes at a time is flagged, however long it is
         pieces = [hello[:5], *(hello[at : at + 7] for at in range(5, len(hello), 7))]
         sent = self.connected(*pieces)
@@ -1135,9 +1161,12 @@ class ToldOfConnectionsTest:
         assert payloads.tls_hello(b"GET / HTTP/1.1") is None
         assert payloads.tls_hello(client_hello("sni.test")[:30]) is None
         capture = read_parts(self.connected(client_hello("a.test", ("h2",))))
-        (event,) = net_events.capture_events(capture, verbose=False)
-        assert (event.fields["hello"], event.fields["offered"]) == ("a.test", ["h2"])
-        assert event.fields["speaks"] == "tls"
+        for event in net_events.capture_events(capture, verbose=False):
+            assert (event.fields["hello"], event.fields["offered"]) == (
+                "a.test",
+                ["h2"],
+            )
+            assert event.fields["speaks"] == "tls"
 
     def test_what_the_first_bytes_of_a_connection_speak_is_told(self):
         for sent, speaks in (
@@ -1180,14 +1209,14 @@ class ToldOfConnectionsTest:
     def test_what_is_spoken_is_said_where_the_port_does_not(self):
         port = UNNAMED
         capture = read_parts(self.connected(client_hello("a.test"), port=port))
-        (event,) = net_events.capture_events(capture, verbose=False)
-        assert event.details[0].startswith(
-            f"tcp a.test (198.51.100.7):{port}  speaks TLS  left open"
-        )
+        opened, event = net_events.capture_events(capture, verbose=False)
+        where = f"tcp a.test (198.51.100.7):{port}  speaks TLS"
+        assert opened.details == [f"{where}  opened"]
+        assert event.details[0].startswith(f"{where}  left open")
         # Not where the port says it
         usual = read_parts(self.connected(client_hello("a.test")))
-        (event,) = net_events.capture_events(usual, verbose=False)
-        assert "speaks" not in event.details[0]
+        for event in net_events.capture_events(usual, verbose=False):
+            assert "speaks" not in event.details[0]
 
     def test_a_connection_left_open_says_how_much_it_carried_at_least(self):
         there = self.THERE
@@ -1205,9 +1234,13 @@ class ToldOfConnectionsTest:
         capture = read_parts(self.connected(), elsewhere=sent, downloads=came)
         (left,) = capture.connections
         assert left.so_far == (5000, (1 << 24) + 400)
-        (event, _) = net_events.capture_events(capture, verbose=False)
+        opened, event, _ = net_events.capture_events(capture, verbose=False)
         said = "tcp/https 198.51.100.7:443  left open, at least 5 kB out, 17 MB in"
         assert event.details == [f"{said}, 1 uploads"]
+        # As it opened it had carried nothing, nor sent anything
+        assert opened.details == ["tcp/https 198.51.100.7:443  opened"]
+        assert "bytes_out" not in opened.fields
+        assert "uploads" not in opened.fields
         assert capture.carried() == (5000, (1 << 24) + 400)
         # What ended it says how much it carried, the packets before do not
         ended = [
@@ -1535,7 +1568,7 @@ class ToldOfConnectionsTest:
         (taken,) = capture.inbound
         assert taken.so_far == (5000, 0)
         assert capture.carried() == (5000, 0)
-        (event,) = net_events.capture_events(capture, verbose=False)
+        _, event = net_events.capture_events(capture, verbose=False)
         made = "tcp IN from 172.20.0.9 to its port 8080"
         assert event.details == [f"{made}  left open, at least 5 kB out, 1 uploads"]
         # What is spoken is told of the connections the session makes
@@ -3219,9 +3252,10 @@ class CaptureSessionTest(LauncherTest):
         # The call by its number, as its own line has it
         during = "  during: [1] $ curl plain.test/a\n"
         for expected in (
-            # Each connection by its number, in the order they were made
-            "[n1] tcp/http 198.51.100.7:80  closed after 1.0s, 2 kB out, 20 kB in"
-            + during,
+            # Each connection by its number, in the order they were made:
+            # one that opened as it did, during the call, then as it closed
+            "[n1] tcp/http 198.51.100.7:80  opened" + during,
+            "[n1] tcp/http 198.51.100.7:80  closed after 1.0s, 2 kB out, 20 kB in\n",
             "net         http GET http://plain.test/a" + during,
             "[n2] tcp/https 198.51.100.8:443  REFUSED" + during,
             "[n3] tcp/ssh 198.51.100.7:22  (no call running)\n",
@@ -3241,10 +3275,18 @@ class CaptureSessionTest(LauncherTest):
 
     def test_json_has_how_a_connection_went(self):
         events = [json.loads(line) for line in self.detailed("--json").splitlines()]
-        closed, asked, refused, left = (e for e in events if e["what"] == "net")
+        opened, asked, closed, refused, left = (e for e in events if e["what"] == "net")
+        # One that opened has a line for that and one for how it went
+        assert (opened["stage"], closed["stage"]) == ("open", "outcome")
+        assert closed["opened"] == opened["time"]
+        assert "outcome" not in opened
+        assert "bytes_out" not in opened
         assert (closed["outcome"], closed["seconds"]) == ("closed", 1.0)
         assert (closed["bytes_out"], closed["bytes_in"]) == (1500, 20000)
-        assert (closed["during"], left["during"]) == (["t1"], [])
+        # The calls it was made during are those of its opening
+        assert (opened["during"], left["during"]) == (["t1"], [])
+        assert "during" not in closed
+        assert "stage" not in refused
         assert (asked["method"], asked["url"]) == ("GET", "http://plain.test/a")
         assert (refused["outcome"], left.get("outcome")) == ("refused", None)
         (call,) = (e for e in events if e.get("tool") == "Bash")
@@ -3254,7 +3296,11 @@ class CaptureSessionTest(LauncherTest):
 
     def test_json_has_connections_and_lookups(self):
         events = [json.loads(line) for line in self.trace("--json").splitlines()]
-        reached = [e for e in events if e["what"] == "net"]
+        # Each connection by its line as it opened, or the one line of one
+        # that never did
+        reached = [
+            e for e in events if e["what"] == "net" and e.get("stage") != "outcome"
+        ]
         assert [
             (e["protocol"], e["name"], e["address"], e["port"]) for e in reached
         ] == [

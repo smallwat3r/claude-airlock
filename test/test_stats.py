@@ -259,7 +259,7 @@ class TallyTest:
         capture = read_parts(
             [(now, tcp(there, 443), True), (now, answer(there, 443), False), *sent]
         )
-        (event,) = [
+        opened, event = [
             event
             for event in net_events.capture_events(capture, verbose=False)
             if made_connection(event)
@@ -269,8 +269,12 @@ class TallyTest:
             300_001_000,
             True,
         )
+        # Counted once, by the line of it as it opened, and what it
+        # carried by the line of what became of it
         network = stats.Network()
+        network.add(opened)
         network.add(event)
+        assert network.destinations.totals["connections"] == 1
         assert network.destinations.totals["bytes_out"] == 300_001_000
         assert stats_shown._reached_said(network.destinations) == (
             "1 connections to 1 destinations, 300 MB out, 1 left open, counted as"

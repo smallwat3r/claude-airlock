@@ -119,13 +119,14 @@ conversations, and says how many more there are.
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration), what `--trace` flagged in it, and its tabs. Here, the events
 filtered with `what:bash,net`: each command, then the connections it
-made, with the process behind each.
+made, each as it opened and as it closed, with the process behind it.
 
 ![A conversation's commands and their connections, under a button for
 each of its two subagents: a package install reaching pypi.org and
-files.pythonhosted.org, each connection under the process that made it,
-then a test run that fails, in red, with the three connections to a
-database it was refused](img/dashboard-conversation.png)
+files.pythonhosted.org, each connection on an open line and a close
+line under the process that made it, then a test run that fails, in
+red, with the three connections to a database it was
+refused](img/dashboard-conversation.png)
 
 - **events**: the trace's events, oldest or newest first, each opening
   in full on a click (its first 200 lines, `--trace --verbose` has the
@@ -139,6 +140,10 @@ database it was refused](img/dashboard-conversation.png)
     subagent's lines its own (`a1`, its calls `a1.3`), in a colour for
     each subagent. The call that started a subagent says which one.
     Click a number to show everything that goes with it.
+  - A connection's lines are tagged with what they are: `open`, then
+    `close` or `left open`, and `upload` or `answer` for what went to
+    the model and came back over it. They share its number (`n2`, and
+    `n2.3` for an upload and its answer).
   - When the conversation used subagents, a button for each sits above
     the events, with its type and how many calls it made. It shows
     everything that subagent did. Past 6, `+N more` shows the rest.

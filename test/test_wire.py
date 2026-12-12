@@ -30,7 +30,7 @@ from packets import (
 )
 
 from claude_airlock.budget import Budget
-from claude_airlock.events import Event, Kind
+from claude_airlock.events import Event, Kind, Stage
 from claude_airlock.recording import api_calls, old_records, records
 from claude_airlock.recording.net import answers, model_api, pcap, uploads
 from claude_airlock.recording.net import capture as capture_module
@@ -40,7 +40,7 @@ from claude_airlock.report import digest, follow, tails
 from claude_airlock.report.layout import Layout, json_time
 from claude_airlock.report.records import api_events, net_events, wire
 from claude_airlock.report.records.links import Links
-from claude_airlock.report.records.net_events import capture_events
+from claude_airlock.report.records.net_events import capture_events, part_of
 from claude_airlock.report.records.noted import noted_events
 from claude_airlock.report.records.recorded import Recorded
 
@@ -391,9 +391,11 @@ class WireTest(LauncherTest):
         ]
         ended = (now + 20, tcp(API, 443, 0x11, sequence=121_031), True)
         capture = self.captured([*opened(now - 30), ended], frames)
-        (event,) = capture_events(capture, verbose=False)
+        began, event = capture_events(capture, verbose=False)
         assert event.details[0].endswith(", 2 uploads")
         assert event.fields["uploads"] == 2
+        # As it opened nothing was sent over it yet
+        assert "uploads" not in began.fields
         # Of one left open, those sent over it from when it was opened,
         # and none of another sent in that time
         frames = sorted(
@@ -408,12 +410,13 @@ class WireTest(LauncherTest):
         left = {
             event.fields["port"]: (event.fields["outcome"], event.fields.get("uploads"))
             for event in capture_events(capture, verbose=False)
+            if event.fields["stage"] == Stage.OUTCOME
         }
         assert left == {443: ("open", 2), 8443: ("open", 1)}
         # Nothing of one that nothing was sent over
-        (quiet,) = capture_events(self.captured(opened(now), []), verbose=False)
-        assert "uploads" not in quiet.details[0]
-        assert "uploads" not in quiet.fields
+        for quiet in capture_events(self.captured(opened(now), []), verbose=False):
+            assert "uploads" not in quiet.details[0]
+            assert "uploads" not in quiet.fields
 
     def traced(
         self,
@@ -479,9 +482,10 @@ class WireTest(LauncherTest):
                 f"sandbox  net         [n1.2] tcp/https {API}:443  upload of 12 kB"
                 " in 0.0s, no request noted for it\n"
             ),
+            f"sandbox  net         [n1] tcp/https {API}:443  opened  (no call running)\n",
             (
                 f"sandbox  net         [n1] tcp/https {API}:443  left open, at least"
-                " 92 kB out, 2 uploads  (no call running)\n"
+                " 92 kB out, 2 uploads\n"
             ),
         ):
             assert expected in stdout, stdout
@@ -658,9 +662,10 @@ class WireTest(LauncherTest):
             "# uploads     2 to the model's API, 92 kB sent\n",
             f"sandbox  net         [n1.1] tcp/https {API}:443  upload of 80 kB in 0.0s\n",
             f"sandbox  net         [n1.2] tcp/https {API}:443  upload of 12 kB in 0.0s\n",
+            f"sandbox  net         [n1] tcp/https {API}:443  opened  (no call running)\n",
             (
                 f"sandbox  net         [n1] tcp/https {API}:443  left open, at least"
-                " 92 kB out, 2 uploads  (no call running)\n"
+                " 92 kB out, 2 uploads\n"
             ),
         ):
             assert expected in stdout, stdout
@@ -690,7 +695,11 @@ class WireTest(LauncherTest):
         assert [upload.sent for upload in capture.uploads.all] == [80_000]
         assert [upload.sent for upload in capture.elsewhere.all] == [50_000, 200]
         # A connection says how many, whichever part has them
-        ssh = capture_events(capture, verbose=False)[1]
+        _, ssh = [
+            event
+            for event in capture_events(capture, verbose=False)
+            if event.fields["port"] == 22
+        ]
         assert ssh.details == [
             f"tcp/ssh {there}:22  left open, at least 50 kB out, 1 uploads"
         ]
@@ -784,7 +793,8 @@ class WireTest(LauncherTest):
         )
         links = Links()
         made = capture_events(capture, verbose=False, links=links)
-        assert [event.link for event in made] == ["n1", "n2"]
+        # Each as it opened and as it was left open
+        assert [event.link for event in made] == ["n1", "n1", "n2", "n2"]
         went = [
             wire.upload_event(capture, upload, True, links=links)
             for upload in capture.uploads.all
@@ -793,7 +803,16 @@ class WireTest(LauncherTest):
         # number of its connection alone
         assert [event.link for event in went] == ["n1.1", "n1", "n1.2", "n2.1"]
         (came_then,) = capture.answers.all
-        assert wire.answer_event(capture, came_then, links).link == "n1.1"
+        answered = wire.answer_event(capture, came_then, links)
+        assert answered.link == "n1.1"
+        # Each says which part of its connection it is
+        assert [part_of(event) for event in made] == [
+            "open",
+            "left open",
+            "open",
+            "left open",
+        ]
+        assert (part_of(went[0]), part_of(answered)) == ("upload", "answer")
         (line,) = Layout().events(went[:1])
         assert line.endswith(
             f"  sandbox  net         [n1.1] tcp/https {API}:443  upload of 80 kB in 0.0s"

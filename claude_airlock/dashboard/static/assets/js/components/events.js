@@ -434,6 +434,9 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
     gap === undefined ? null : h(Gap, { seconds: gap }),
     h("span", { class: cx("ev__who", `ev__who--${event.who}`) }, event.who),
     h("span", { class: cx("ev__what", `kind--${kind}`) }, event.what),
+    // Which part of a connection it is: its opening, what became of it,
+    // an upload or an answer, which its lines say further on
+    event.part ? h("span", { class: "ev__part" }, event.part) : null,
     wrong
       ? h(
           "span",

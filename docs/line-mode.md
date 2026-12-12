@@ -8,9 +8,10 @@ It is the default. It is the same session in the same sandbox, recorded
 and checked the same way, and `claude-airlock` takes the same arguments.
 
 ![Two turns in line mode at a terminal. First, dimmed, how the sandbox
-was started. Under each command, in cyan, the connections it made: an
-install reaching the package registry and a second host, then a test
-run that fails because a database refuses the connection, in red. Then
+was started. Under each command, in cyan, the connections it made,
+each as it opened and as it closed: an install reaching the package
+registry and a second host, then a test run that fails because a
+database refuses the connection, in red. Then
 the files a command changed, an edit with its diff in red and green,
 what each step of the model used, and after each turn what it changed
 and did on the network](img/line-mode.png)

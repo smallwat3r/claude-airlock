@@ -226,6 +226,8 @@ export interface TraceEvent {
   link: string;
   /** What a filter follows it by (link:VALUE), the call it is or ran under or its connection, empty for none. Of a trace's list alone. */
   follow?: string;
+  /** Which part of a connection it is (open, close, left open, so far, upload, answer, or refused and no answer as it is followed), empty for none. */
+  part: string;
   lines: string[];
   /** How many lines it has past those given, those the dashboard does not keep among them. */
   more_lines: number;

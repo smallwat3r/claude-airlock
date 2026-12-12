@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ..events import Event
 from ..recording.net.connection import Went
-from ..report.records.net_events import proxy_request
+from ..report.records.net_events import opens_connection, proxy_request
 from ..report.records.reached import Place, Tells, place_of, told_of
 
 
@@ -223,21 +223,26 @@ class Destination:
     traffic: Traffic | None = None
 
     def add(self, event: Event) -> None:
+        """Add a connection or a request: counted by the line that says it
+        opened, what it carried and how it went by the line of what
+        became of it, one line of one that never opened being both (see
+        opens_connection)."""
         values = event.fields
-        self.count += 1
+        opens = opens_connection(event)
+        self.count += opens
         sent = _count(values.get("bytes_out"))
         self.bytes_out += sent
         # What came back of a request to the egress proxy is its size
         back = values.get("bytes") if proxy_request(event) else values.get("bytes_in")
         self.bytes_in += _count(back)
         if self.traffic is not None:
-            self.traffic.add(event.when, 1, sent + _count(back))
+            self.traffic.add(event.when, int(opens), sent + _count(back))
         self.denied += bool(values.get("denied"))
         if not values.get("inbound"):
             outcome = values.get("outcome")
             self.refused += outcome == Went.REFUSED
             self.unanswered += outcome == Went.NO_ANSWER
-        self.inbound += bool(values.get("inbound"))
+        self.inbound += opens and bool(values.get("inbound"))
         self.new = self.new or bool(values.get("new"))
         self._seen(event.when)
 

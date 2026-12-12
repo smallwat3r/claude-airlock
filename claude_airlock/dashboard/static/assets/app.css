@@ -57,6 +57,7 @@ td.num,
 .ev__json,
 .ev__lines,
 .ev__link,
+.ev__part,
 .ev__time,
 .ev__what,
 .ev__who,
@@ -1616,6 +1617,12 @@ button.ev__head:hover {
 .ev__flag {
   color: var(--color-critical);
   font-weight: var(--weight-bold);
+}
+
+/* Which part of a connection a line is, next to its kind: quiet, its
+   lines say the rest */
+.ev__part {
+  color: var(--color-text-secondary);
 }
 
 /* The kinds of event in their colours: the what word of an event, in the

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..events import Event, Kind, Who, Wrong, flat
-from ..report.records.net_events import stands_out
+from ..report.records.net_events import part_of, stands_out
 from ..report.records.reached import Place
 from ..report.transcripts.summary import Figures, Flagged
 from ..report.unicode_known import known_lower
@@ -73,6 +73,8 @@ class Shown:
     text: str
     # How many lines it has past those kept: --trace has them
     more: int = 0
+    # Which part of a connection it is, see part_of: empty for none
+    part: str = ""
 
     def listed(self, index: int) -> dict:
         """The event as a list of them gives it, its first lines alone,
@@ -86,6 +88,7 @@ class Shown:
             "call": self.call,
             "wrong": self.wrong,
             "link": self.link,
+            "part": self.part,
             "lines": lines,
             "more_lines": max(0, len(self.lines) - LINES_LISTED) + self.more,
             "alerts": [at for at in self.alerts if at < LINES_LISTED],
@@ -121,6 +124,7 @@ def shown_of(event: Event) -> Shown:
         tuple(sorted(at for at in event.alerts if at < LINES_KEPT)),
         _searched(lines),
         max(0, len(lines) - LINES_KEPT),
+        part_of(event) or "",
     )
 
 

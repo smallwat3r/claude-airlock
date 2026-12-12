@@ -32,6 +32,7 @@ from .records.net_events import (
     asked_for,
     made_connection,
     opened_secret,
+    opens_connection,
     proxied_containers,
     proxy_request,
     stands_out,
@@ -234,7 +235,7 @@ class Network:
                 bytes_in=_count(values.get("bytes")),
             )
         elif taken_connection(event):
-            self.inbound += 1
+            self.inbound += opens_connection(event)
         elif seen_on_the_wire(event):
             self.model_requests += 1
         elif is_upload(event):
@@ -248,8 +249,11 @@ class Network:
 
     def _add_connection(self, event: Event, proxied: AbstractSet[object]) -> None:
         """A connection, or what was sent another way than over TCP, to
-        where it went, see add. One left open by what was known of it by
-        the end, as its line says, which is the least it carried."""
+        where it went, see add: counted by the line that says it opened,
+        what it carried and whether it failed by the line of what became
+        of it (see opens_connection), one line of a connection that never
+        opened being both. One left open by what was known of it by the
+        end, as its line says, which is the least it carried."""
         if to_the_proxy(event, proxied):
             return
         values = event.fields
@@ -259,7 +263,7 @@ class Network:
         open_ = values.get("at_least") is True and bool(out or back)
         self.destinations.add(
             _destination(values),
-            connections=1,
+            connections=opens_connection(event),
             failed=event.wrong is not Wrong.NO,
             bytes_out=out,
             bytes_in=back,

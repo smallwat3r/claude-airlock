@@ -401,6 +401,9 @@ nothing cut short, for `jq` or a database:
   `changed`, a connection's `protocol`, `name`, `address`, `port`,
   `outcome`, `bytes_out` and `bytes_in`, a health line's `memory`, `cpu`
   and `pids`.
+- The two lines of a connection that opened have `stage`: `open` for
+  the first, `outcome` for the one that says how it went, which alone
+  has `outcome` and the bytes, and `opened`, when it was made.
 
 ```
 claude-airlock --trace --json | jq -c 'select(.what == "net" and .flagged)'
@@ -460,28 +463,31 @@ for HTTPS, neither the URL nor the content. The session only starts
 once the capture runs, and a launch whose capture cannot start stops.
 
 ```
-sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in  during: [1] $ npm ci
+sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  opened  during: [1] $ npm ci
+sandbox  net         [n1] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in
 sandbox  net         [n2] tcp/postgres 10.0.0.7:5432  REFUSED  during: [3] $ make test
-sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left open, at least 4 MB out, 1 MB in  (no call running)
-sandbox  net         [n4] tcp/proxy claude-egress-proxy (172.20.0.2):3128  asked for registry.npmjs.org:443  closed after 8.1s, 2 kB out, 41 MB in
-sandbox  net         [n5] tcp 203.0.113.9:8443  speaks TLS  closed after 0.4s, 1 kB out, 3 kB in
+sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  opened  (no call running)
+sandbox  net         [n4] tcp/proxy claude-egress-proxy (172.20.0.2):3128  asked for registry.npmjs.org:443  opened
+sandbox  net         [n5] tcp 203.0.113.9:8443  speaks TLS  opened
 sandbox  net         [n6] tcp/https cdn.example (203.0.113.7):443  FLAGGED: its hello asks for other.example, it was reached as cdn.example
-sandbox  net         [n7] tcp IN from 172.20.0.9 to its port 8080  closed after 0.2s, 1 kB out, 2 kB in
+sandbox  net         [n7] tcp IN from 172.20.0.9 to its port 8080  opened
 sandbox  net         udp/https www.google.com (142.250.74.4):443  212 packets, 31 kB out
 sandbox  dns         lookup 4a6f...3d.x.example.com TXT FLAGGED: an unusually long name
+sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left open, at least 4 MB out, 1 MB in
 ```
 
 | On the line | Means |
 | --- | --- |
 | `[n3]` | The connection's number, on every line about it. Uploads and answers over it add a number of their own (`[n3.8]`), see [On the wire](#on-the-wire) |
-| `closed after` | How long it was open, with the bytes each way |
-| `left open` | It was still open when the session ended, having carried at least that much |
+| `opened` | When it was made. How it went is on a later line with its number |
+| `closed after` | When it closed: how long it was open, with the bytes each way |
+| `left open` | It was still open when the capture ended, having carried at least that much |
 | `REFUSED`, `NO ANSWER` | The other end refused, or never answered |
 | `at least` | Some of its packets were lost, so it carried at least that much |
 | `asked for` | What it asked a proxy to connect it to, see [What a connection is](#what-a-connection-is) |
 | `speaks` | What it speaks, on a port that does not say |
 | `IN from` | A connection made to the session from outside |
-| `during:` | The tool call running when it was made: by the clock, not proof |
+| `during:` | The tool call running when it was made, on the line where it opened: by the clock, not proof |
 | `(no call running)` | Claude Code itself (the API), or something a command left running |
 | `by:` | The process that made it, see [What ran](#what-ran) |
 | `FLAGGED` | A lookup that stands out (a very long or odd name, or many names under one domain, which can carry data out), or a connection that is not what it looks like |
@@ -491,6 +497,10 @@ what was actually reached: trust the address where they differ.
 
 - Connections are numbered in the order they were made, from 1 in each
   trace.
+- A connection that was answered has two lines: one when it opened, and
+  one when it closed, or at the end of the capture if it was still
+  open. One that never opened (`REFUSED`, `NO ANSWER`) has a single
+  line.
 - The name is the last DNS answer for the address before the connection
   was made. A session that can forge packets on its own loopback could
   forge a DNS answer, so trust the address, not the name.
@@ -643,7 +653,8 @@ to do. Unless `CLAUDE_AIRLOCK_PROC_LOG=0`, a second sidecar notes each
 process in the session, and which one holds each connection:
 
 ```
-sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s, 1 kB out, 2 kB in  by: [812] curl -sS https://example.com < bash < claude  during: [9] $ make deploy
+sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  opened  by: [812] curl -sS https://example.com < bash < claude  during: [9] $ make deploy
+sandbox  net   [n5] tcp/https example.com (93.184.215.14):443  closed after 0.2s, 1 kB out, 2 kB in  by: [812] curl -sS https://example.com < bash < claude
 ```
 
 A socket that starts listening is a line too (`listen`), with its
@@ -694,7 +705,7 @@ under any name. One whose program could not be read is named by its
 command line and marked (`git?`):
 
 ```
-sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  closed after 0.4s, 3 kB out  by: [812] /tmp/.x/git fetch origin < bash < claude
+sandbox  net   [n7] tcp/https example.com (93.184.215.14):443  opened  by: [812] /tmp/.x/git fetch origin < bash < claude
 ```
 
 While the session runs, its record stays in the sidecar, out of the
@@ -1014,7 +1025,7 @@ about it, so it can be started and stopped at any time.
 # session     3fa9c0de-...  Fix the build
 2026-01-02 10:02:41  claude   bash        [7] $ npm ci
 2026-01-02 10:02:41  claude   bash        why: Install the dependencies
-2026-01-02 10:02:42  sandbox  net         [n4] tcp/https registry.npmjs.org (104.16.3.35):443  during: [7] $ npm ci
+2026-01-02 10:02:42  sandbox  net         [n4] tcp/https registry.npmjs.org (104.16.3.35):443  opened  during: [7] $ npm ci
 2026-01-02 10:02:49  claude   bash        [7] result: ok, 8.2s, 14 lines out
 2026-01-02 10:02:50  sandbox  net         [n4] tcp/https registry.npmjs.org (104.16.3.35):443  closed after 8.1s, 2 kB out, 41 MB in
 2026-01-02 10:02:52  agent    grep        [a2.3] arg pattern: go build
