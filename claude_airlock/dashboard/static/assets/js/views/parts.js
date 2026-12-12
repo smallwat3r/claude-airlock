@@ -296,6 +296,15 @@ export function FailedCount({ value }) {
     : h("span", { class: "text-quiet" }, "0");
 }
 
+/**
+ * How many subagents did something, quiet when none did
+ * @param {{ value: number | null | undefined }} props
+ */
+export function AgentCount({ value }) {
+  if (!fmt.isNumber(value)) return fmt.NONE;
+  return value ? fmt.count(value) : h("span", { class: "text-quiet" }, "0");
+}
+
 /** @param {{ run: Run }} props */
 function NetCell({ run }) {
   const net = netOf(run);
@@ -310,7 +319,7 @@ function SessionCell({ run }) {
 
 /**
  * The columns every list of runs has, by name
- * @type {Record<"status" | "project" | "title" | "start" | "length" | "network" | "prompts" | "calls" | "failed" | "cost", Column<Run>>}
+ * @type {Record<"status" | "project" | "title" | "start" | "length" | "network" | "prompts" | "calls" | "failed" | "agents" | "cost", Column<Run>>}
  */
 export const RUN_COLUMNS = {
   status: {
@@ -377,6 +386,13 @@ export const RUN_COLUMNS = {
     numeric: true,
     sort: (run) => run.figures?.failed,
     cell: (run) => h(FailedCount, { value: run.figures?.failed }),
+  },
+  agents: {
+    id: "agents",
+    label: "agents",
+    numeric: true,
+    sort: (run) => run.figures?.agents,
+    cell: (run) => h(AgentCount, { value: run.figures?.agents }),
   },
   cost: {
     id: "cost",

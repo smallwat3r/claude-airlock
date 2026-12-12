@@ -28,6 +28,7 @@ import {
 import {
   Ago,
   Failed,
+  AgentCount,
   FailedCount,
   healthMissing,
   latestHealth,
@@ -121,6 +122,7 @@ const RUNNING_HEAD = /** @type {const} */ ([
   ["pids", "num"],
   ["calls", "num"],
   ["fail", "num"],
+  ["agents", "num"],
   ["cost", "num"],
   ["net", null],
   ["latest", null],
@@ -174,6 +176,7 @@ function runningCells(run) {
         : fmt.count(point.pids),
     fmt.count(figures?.calls),
     h(FailedCount, { value: figures?.failed }),
+    h(AgentCount, { value: figures?.agents }),
     fmt.cost(figures?.cost),
     [
       h("span", { class: cx("net", `net--${net}`) }, net === "unknown" ? fmt.NONE : net),
@@ -267,14 +270,14 @@ function RunningTable({ running }) {
 
 /** @param {{ runs: readonly Run[] }} props */
 function RecentTable({ runs }) {
-  const { status, project, title, start, length, calls, failed, cost } = RUN_COLUMNS;
+  const { status, project, title, start, length, calls, failed, agents, cost } = RUN_COLUMNS;
   return dataTable({
     caption: "Latest sessions that ended",
     rows: runs,
     rowKey: (run) => run.id,
     sortBy: "start",
     // The latest, by when each started: too few to sort otherwise
-    columns: [status, project, title, start, length, calls, failed, cost].map((column) => ({
+    columns: [status, project, title, start, length, calls, failed, agents, cost].map((column) => ({
       ...column,
       sortable: false,
     })),

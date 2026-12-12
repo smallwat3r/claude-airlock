@@ -382,6 +382,7 @@ def figures_said(figures: Figures) -> dict:
             "steps": tokens.steps,
         },
         "cost": figures.cost,
+        "agents": figures.subagents,
         "written": _largest(written.counts),
         "written_outside": [
             flat(path) for path in sorted(written.outside)[:MOST_LISTED]

@@ -309,8 +309,9 @@ class Figures:
     by where from (see told_from_outside), the calls of each tool and how
     they ended, what the steps of the model used, what Claude Code says
     the session cost, the files it wrote and the hosts it fetched pages
-    from. What the header of its trace says of it (see summary) and what
-    --trace stats sums of it (see Stats.add), which then agree."""
+    from, and how many subagents did something. What the header of its
+    trace says of it (see summary) and what --trace stats sums of it (see
+    Stats.add), which then agree."""
 
     first: datetime | None
     last: datetime | None
@@ -322,6 +323,22 @@ class Figures:
     cost: float | None
     written: Written
     pages: Counter[str]
+    subagents: int = 0
+
+
+def subagents_counted(entries: list[dict]) -> int:
+    """How many subagents wrote among the entries of a session's
+    transcripts, by the id Claude Code names each of their entries by (see
+    subagent_id)."""
+    return len(
+        {
+            said
+            for entry in entries
+            if entry.get("isSidechain")
+            and isinstance(said := entry.get("agentId"), str)
+            and said
+        }
+    )
 
 
 def session_figures(entries: list[dict], project_dir: str) -> Figures:
@@ -341,6 +358,7 @@ def session_figures(entries: list[dict], project_dir: str) -> Figures:
         session_cost(entries),
         files_written(entries, project_dir),
         pages_fetched(entries),
+        subagents_counted(entries),
     )
 
 

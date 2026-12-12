@@ -139,6 +139,8 @@ export interface Figures {
   tokens: Tokens;
   /** In dollars, null when Claude Code does not say. */
   cost: number | null;
+  /** How many subagents did something. */
+  agents: number;
   /** When its transcript was last written, null when no entry says. */
   last: number | null;
 }

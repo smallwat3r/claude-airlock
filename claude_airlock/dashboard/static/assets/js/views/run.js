@@ -30,6 +30,7 @@ import {
 import { ConversationPanel } from "./conversation.js";
 import { NotFound } from "./locked.js";
 import {
+  AgentCount,
   Ago,
   ConversationRowDetail,
   conversationName,
@@ -218,6 +219,13 @@ function ConversationsTable({ run }) {
         cell: (one) => fmt.count(one.figures?.calls),
       },
       {
+        id: "agents",
+        label: "agents",
+        numeric: true,
+        sort: (one) => one.figures?.agents,
+        cell: (one) => h(AgentCount, { value: one.figures?.agents }),
+      },
+      {
         id: "cost",
         label: "cost",
         numeric: true,
@@ -253,6 +261,7 @@ function RunHeader({ run }) {
       figures?.failed
         ? h("span", { class: "text-critical" }, `${fmt.count(figures.failed)} failed`)
         : null,
+      figures?.agents ? h("span", null, fmt.plural(figures.agents, "agent")) : null,
       figures ? h("span", null, fmt.cost(figures.cost)) : null,
     ),
   });

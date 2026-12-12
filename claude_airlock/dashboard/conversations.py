@@ -243,6 +243,7 @@ def figures_brief(figures: Figures, cut: bool = False) -> dict:
             "steps": tokens.steps,
         },
         "cost": figures.cost,
+        "agents": figures.subagents,
         "last": figures.last.timestamp() if figures.last else None,
         "cut": cut,
     }

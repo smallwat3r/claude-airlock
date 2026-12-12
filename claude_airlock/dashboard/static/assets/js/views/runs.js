@@ -65,7 +65,7 @@ export function Runs({ q }) {
   // when what runs changes
   const reloads = useRunReloads();
   const filtered = filter.text.trim() !== "";
-  const { status, project, title, start, length, network, prompts, calls, failed, cost } =
+  const { status, project, title, start, length, network, prompts, calls, failed, agents, cost } =
     RUN_COLUMNS;
 
   return [
@@ -115,7 +115,19 @@ export function Runs({ q }) {
       reloads,
       caption: "Sessions",
       sortBy: "start",
-      columns: [status, project, title, start, length, network, prompts, calls, failed, cost],
+      columns: [
+        status,
+        project,
+        title,
+        start,
+        length,
+        network,
+        prompts,
+        calls,
+        failed,
+        agents,
+        cost,
+      ],
       rowHref: (run) => link.run(run.id),
       rowClass: runRowClass,
       detail: (run) => h(RunRowDetail, { run }),

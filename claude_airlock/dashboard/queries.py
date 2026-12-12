@@ -154,6 +154,7 @@ RUN_SORTS: dict[str, Callable[[RunFacts], object]] = {
     "prompts": _figure("prompts"),
     "calls": _figure("calls"),
     "failed": _figure("failed"),
+    "agents": _figure("agents"),
     "cost": _figure("cost"),
 }
 
@@ -286,10 +287,11 @@ CONVERSATION_SORTS: dict[str, Callable[[ConversationFacts], object]] = {
     "prompts": _conversation_figure("prompts"),
     "calls": _conversation_figure("calls"),
     "failed": _conversation_figure("failed"),
+    "agents": _conversation_figure("agents"),
     "cost": _conversation_figure("cost"),
     "bytes": lambda facts: facts.row.bytes,
 }
-FIGURE_SORTS = frozenset({"prompts", "calls", "failed", "cost"})
+FIGURE_SORTS = frozenset({"prompts", "calls", "failed", "agents", "cost"})
 CONVERSATION_ORDERS = frozenset({LISTED, *CONVERSATION_SORTS})
 
 

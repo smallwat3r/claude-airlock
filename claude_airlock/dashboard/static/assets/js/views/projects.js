@@ -28,6 +28,7 @@ import {
   ConversationRowDetail,
   conversationName,
   Failed,
+  AgentCount,
   FailedCount,
   ProjectNav,
   RUN_COLUMNS,
@@ -290,7 +291,7 @@ export function ProjectPage({ project: slug, q }) {
   const counted = (set) => (answer, shown) => set({ total: answer.total, all: answer.all, shown });
   const countOf = (/** @type {Shown | null} */ shown) =>
     h("span", null, shown ? shownOf(shown.shown, shown.total, shown.all) : null);
-  const { status, title, start, length, network, calls, failed, cost } = RUN_COLUMNS;
+  const { status, title, start, length, network, calls, failed, agents, cost } = RUN_COLUMNS;
 
   return [
     h(ProjectHeader, { project: said.project, current: "sessions" }),
@@ -323,7 +324,7 @@ export function ProjectPage({ project: slug, q }) {
         reloads: pendingReloads + runReloads,
         caption: "Sessions of this project",
         sortBy: "start",
-        columns: [status, title, start, length, network, calls, failed, cost],
+        columns: [status, title, start, length, network, calls, failed, agents, cost],
         rowHref: (run) => link.run(run.id),
         rowClass: runRowClass,
         detail: (run) => h(RunRowDetail, { run }),
@@ -397,6 +398,12 @@ export function ProjectPage({ project: slug, q }) {
             label: "fail",
             numeric: true,
             cell: (each) => h(FailedCount, { value: each.figures?.failed }),
+          },
+          {
+            id: "agents",
+            label: "agents",
+            numeric: true,
+            cell: (each) => h(AgentCount, { value: each.figures?.agents }),
           },
           {
             id: "cost",

@@ -71,8 +71,8 @@ missed.
 ### The overview
 
 The running sessions, with their uptime, memory, CPU, processes, tool
-calls, failed calls, cost, network (open or filtered, and the doors
-opened) and the latest thing they did. Below them, the sessions that
+calls, failed calls, subagents, cost, network (open or filtered, and the
+doors opened) and the latest thing they did. Below them, the sessions that
 ended, latest first. A session that ended without its launcher, killed,
 is marked cut short.
 
@@ -113,7 +113,7 @@ Its filter and sort cover every session, not only those loaded:
 
 `projects` lists every directory a session ran in. A project's page
 lists its sessions and conversations, with their branch, calls,
-failures and cost, and its network. It lists the latest 2,000
+failures, subagents and cost, and its network. It lists the latest 2,000
 conversations, and says how many more there are.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
