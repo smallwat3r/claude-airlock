@@ -121,10 +121,11 @@ duration), what `--trace` flagged in it, and its tabs. Here, the events
 filtered with `what:bash,net`: each command, then the connections it
 made, with the process behind each.
 
-![A conversation's commands and their connections: a package install
-reaching pypi.org and files.pythonhosted.org, each connection under the
-process that made it, then a test run that fails, in red, with the
-three connections to a database it was refused](img/dashboard-conversation.png)
+![A conversation's commands and their connections, under a button for
+each of its two subagents: a package install reaching pypi.org and
+files.pythonhosted.org, each connection under the process that made it,
+then a test run that fails, in red, with the three connections to a
+database it was refused](img/dashboard-conversation.png)
 
 - **events**: the trace's events, oldest or newest first, each opening
   in full on a click (its first 200 lines, `--trace --verbose` has the
