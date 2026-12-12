@@ -2042,6 +2042,17 @@ button.ev__head:hover {
   margin-bottom: var(--space-1);
 }
 
+/* The button under a shelf that shows the records it keeps back */
+.records__shelf {
+  display: flex;
+  flex-direction: column;
+}
+
+.records__more {
+  align-self: flex-start;
+  margin: var(--space-2) var(--space-3) 0;
+}
+
 /* The columns of every shelf as wide as those of the others, the path
    given what they leave, the note a part of it */
 .records .table {
@@ -2160,8 +2171,13 @@ button.ev__head:hover {
   color: var(--color-text-tertiary);
 }
 
-.table-wrap + .unlisted {
+.table-wrap + .unlisted,
+.records__more + .unlisted {
   padding: 0 var(--space-3);
+}
+
+.records__more + .unlisted {
+  margin-top: var(--space-1);
 }
 
 .paged + .unlisted {

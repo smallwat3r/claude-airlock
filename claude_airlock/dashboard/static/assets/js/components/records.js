@@ -7,6 +7,7 @@
 // is.
 
 import { h } from "preact";
+import { useState } from "preact/hooks";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
@@ -37,6 +38,8 @@ const FOUND = {
 };
 // Of a record that is not there, its path is where it would be
 const ABSENT = new Set(["missing", "unseen"]);
+// How many records a shelf shows until the reader asks for them all
+export const FIRST_SHOWN = 3;
 
 /**
  * Whether a record is not there to be looked at
@@ -259,19 +262,44 @@ function ShelfTitle({ shelf, slug }) {
 }
 
 /**
- * One shelf of records, a table of them
+ * The button under a shelf that shows the records it keeps back, or keeps
+ * them back again
+ * @param {{ hidden: number, whole: boolean, onToggle: () => void, caption: string }} props
+ */
+function ShelfMore({ hidden, whole, onToggle, caption }) {
+  return h(
+    "button",
+    {
+      class: "btn btn--sm records__more",
+      type: "button",
+      "aria-expanded": whole ? "true" : "false",
+      "aria-label": whole
+        ? `${caption}: show the first ${FIRST_SHOWN} only`
+        : `${caption}: show ${fmt.plural(hidden, "more record")}`,
+      onClick: onToggle,
+    },
+    whole ? "fewer" : `+${fmt.count(hidden)} more`,
+  );
+}
+
+/**
+ * One shelf of records, a table of them: its first few, then all of them
+ * once the reader asks, in the order they chose
  * @param {{ shelf: RecordShelf, slug: string }} props
  */
 function Shelf({ shelf, slug }) {
+  const [whole, setWhole] = useState(false);
   const rows = shelf.records.map((one, at) => ({ ...one, at }));
   const lined = rows.some((one) => fmt.isNumber(one.lines));
+  const hidden = Math.max(0, rows.length - FIRST_SHOWN);
+  const caption = shelf.title || `Conversation ${shelf.conversation}`;
   return h(
     "section",
     { class: "records__shelf" },
     shelf.title || shelf.conversation ? h(ShelfTitle, { shelf, slug }) : null,
     rows.length
       ? dataTable({
-          caption: shelf.title || `Conversation ${shelf.conversation}`,
+          caption,
           rows,
           rowKey: (one) => `${one.at} ${one.path}`,
           sortBy: "what",
@@ -279,7 +307,11 @@ function Shelf({ shelf, slug }) {
           columns: lined ? [...COLUMNS.slice(0, 4), LINES, ...COLUMNS.slice(4)] : COLUMNS,
           detail: (one) => h(RecordDetail, { one }),
           compact: true,
+          most: whole ? undefined : FIRST_SHOWN,
         })
+      : null,
+    hidden
+      ? h(ShelfMore, { hidden, whole, caption, onToggle: () => setWhole((was) => !was) })
       : null,
     h(Unlisted, { shelf }),
   );

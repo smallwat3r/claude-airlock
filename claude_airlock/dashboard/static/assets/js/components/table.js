@@ -8,7 +8,8 @@
 // PagedTable). With detail, each row has a chevron that opens it on all it
 // holds, in a row of its own under it, as wide as the table: what its
 // cells cut short or count, whole and wrapped. A row that leads nowhere
-// opens on a click anywhere on it too.
+// opens on a click anywhere on it too. With most, only so many of the
+// rows are shown, the first in the order chosen.
 
 import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -56,6 +57,8 @@ import { RowToggle, useOpenRows } from "./ui.js";
  * @property {(key: string, descending: boolean) => void} [onSort]
  * @property {(row: R) => ComponentChildren} [detail] All a row holds, shown
  *   under it once opened
+ * @property {number} [most] How many rows are shown, the first in the order
+ *   chosen, all by default
  */
 
 /** @typedef {string | number | boolean | null | undefined} SortValue */
@@ -141,6 +144,7 @@ export function DataTable({
   compact = false,
   onSort,
   detail,
+  most,
 }) {
   const opened = useOpenRows();
   const [order, setOrder] = useState({ key: sortBy ?? columns[0]?.id ?? "", down: descending });
@@ -150,7 +154,7 @@ export function DataTable({
     columns.findIndex((column) => column.link),
   );
 
-  const shown = useMemo(() => {
+  const sorted = useMemo(() => {
     if (onSort) return rows;
     const column = columns.find((each) => each.id === order.key) ?? columns[0];
     if (!column) return rows;
@@ -162,6 +166,7 @@ export function DataTable({
       .sort(([left], [right]) => compare(left, right, order.down))
       .map(([, row]) => row);
   }, [rows, columns, order, onSort]);
+  const shown = most === undefined ? sorted : sorted.slice(0, Math.max(0, most));
 
   // The row the reader was on, moved or made again, keeps the focus
   const wasFocused = focusedRow(body.current);
