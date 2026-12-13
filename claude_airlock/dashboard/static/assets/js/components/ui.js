@@ -98,6 +98,24 @@ export function RowToggle({ open, onToggle, label = "details" }) {
 }
 
 /**
+ * The button under a list cut to its first few, that shows all of it, or
+ * that few again
+ * @param {{ all: boolean, first: number, total: number, onToggle: () => void, className?: string }} props
+ */
+export function ShowAll({ all, first, total, onToggle, className }) {
+  return h(
+    "button",
+    {
+      type: "button",
+      class: cx("btn btn--sm", className),
+      "aria-expanded": String(all),
+      onClick: onToggle,
+    },
+    all ? `show the first ${fmt.count(first)}` : `show all ${fmt.count(total)}`,
+  );
+}
+
+/**
  * Which rows of a list are open, by their keys: a key stays open as the
  * list is read again, sorted or filtered, its row with it
  */

@@ -1380,7 +1380,6 @@ svg {
 }
 
 /* The slowest calls of a turn, each with why it was made under it */
-
 .turn-calls {
   display: grid;
   gap: var(--space-1);
@@ -1395,6 +1394,17 @@ svg {
 
 .turn-calls__why {
   display: block;
+}
+
+/* The slowest calls, the button that shows them all under the first */
+.slowest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.slowest > .btn {
+  align-self: flex-start;
 }
 
 .spark {

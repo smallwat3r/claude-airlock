@@ -215,8 +215,9 @@ The boxes:
   click shows everything it did in the events.
 - **tools**: the time each tool's calls took: how many there were, how
   many failed, their total, the average and the longest, each row
-  showing that tool's calls in the events. Then the slowest calls of the
-  conversation, with why they were made, and the programs run.
+  showing that tool's calls in the events. Then the three slowest calls
+  of the conversation, with why they were made and a button for the
+  rest, and the programs run.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and

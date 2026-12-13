@@ -14,9 +14,8 @@
 import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { cx, rowTarget } from "../dom.js";
-import * as fmt from "../format.js";
 import { go } from "../router.js";
-import { RowToggle, useOpenRows } from "./ui.js";
+import { RowToggle, ShowAll, useOpenRows } from "./ui.js";
 
 /** @import { ComponentChildren, FunctionComponent } from "preact" */
 
@@ -329,16 +328,13 @@ function FirstRows({ table, first }) {
   return [
     dataTable({ ...table, most: cut && !all ? first : undefined }),
     cut
-      ? h(
-          "button",
-          {
-            type: "button",
-            class: "btn btn--sm paged__more",
-            "aria-expanded": String(all),
-            onClick: () => setAll(!all),
-          },
-          all ? `show the first ${fmt.count(first)}` : `show all ${fmt.count(table.rows.length)}`,
-        )
+      ? h(ShowAll, {
+          all,
+          first,
+          total: table.rows.length,
+          onToggle: () => setAll(!all),
+          className: "paged__more",
+        })
       : null,
   ];
 }

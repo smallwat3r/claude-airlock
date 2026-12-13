@@ -8,7 +8,7 @@
 // Dashboard.turns of api.py), each row leads to the turn's events.
 
 import { h } from "preact";
-import { useMemo } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { api } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer } from "../hooks.js";
@@ -16,7 +16,7 @@ import { link } from "../router.js";
 import { LineChart } from "../components/chart.js";
 import { followQuery, turnQuery } from "../components/events.js";
 import { firstRows, wrongRow } from "../components/table.js";
-import { Empty, Facts, Loading, Tag } from "../components/ui.js";
+import { Empty, Facts, Loading, ShowAll, Tag } from "../components/ui.js";
 import { Failed, FailedCount } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
@@ -136,16 +136,23 @@ function TurnTags({ turn }) {
 export const lineShown = (call) =>
   Boolean(call.line) && !(call.why && call.line.includes(call.why));
 
+// How many of the slowest calls show before the button that shows them all
+const SLOWEST_FIRST = 3;
+
 /**
- * The slowest calls of a turn, each leading to all of it in the events,
- * with why Claude made it
+ * The slowest calls of a turn, or of a whole conversation, each leading
+ * to all of it in the events, with why Claude made it: the first
+ * SLOWEST_FIRST, under a button that shows them all
  * @param {{ calls: readonly SlowCall[], slug: string, id: string }} props
  */
 export function SlowestCalls({ calls, slug, id }) {
-  return h(
+  const [all, setAll] = useState(false);
+  const cut = calls.length > SLOWEST_FIRST;
+  const shown = cut && !all ? calls.slice(0, SLOWEST_FIRST) : calls;
+  const list = h(
     "ol",
     { class: "turn-calls" },
-    calls.map((call) =>
+    shown.map((call) =>
       h(
         "li",
         { key: call.link },
@@ -170,6 +177,18 @@ export function SlowestCalls({ calls, slug, id }) {
           : null,
       ),
     ),
+  );
+  if (!cut) return list;
+  return h(
+    "div",
+    { class: "slowest" },
+    list,
+    h(ShowAll, {
+      all,
+      first: SLOWEST_FIRST,
+      total: calls.length,
+      onToggle: () => setAll(!all),
+    }),
   );
 }
 
