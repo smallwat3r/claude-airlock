@@ -144,7 +144,9 @@ export function TroublesBox({ slug, id, trace, first }) {
         },
         more
           ? `${fmt.plural(more, "event")} more, all in the events`
-          : `all ${fmt.plural(trace.tally.wrong, "event")} in the events`,
+          : trace.tally.wrong > 1
+            ? `all ${fmt.plural(trace.tally.wrong, "event")} in the events`
+            : "in the events",
       ),
     ),
   );
