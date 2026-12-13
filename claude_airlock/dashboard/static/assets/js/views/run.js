@@ -49,6 +49,10 @@ import {
 /** @import { ComponentChildren } from "preact" */
 /** @import { Run, RunDetail } from "../types" */
 
+// What the log of a running session leaves out as the page opens: the
+// samples of its health, drawn under it
+const QUIET_HEALTH = "-what:health";
+
 /** @param {{ values: readonly string[] }} props */
 function Words({ values }) {
   if (!values.length) return h("span", { class: "text-quiet" }, "none");
@@ -385,6 +389,10 @@ export function RunPage({ run: id }) {
       running
         ? h(ActivityLog, {
             of: (item) => item.run === id,
+            // Its health is drawn below, a sample every few seconds that
+            // would bury what it does: left out in the filter, to bring
+            // back by clearing it
+            q: QUIET_HEALTH,
             named: false,
             kept: false,
             label: "Latest events of this session",

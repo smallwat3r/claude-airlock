@@ -102,8 +102,10 @@ the host, and the start of its conversation](img/dashboard-session.png)
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened), its memory,
 processes and CPU, live while it runs, a log of what it does, and its
-conversation. At the top is the `--trace` command that shows the same
-in a terminal, to copy.
+conversation. The log starts filtered with `-what:health`, as the
+health samples are drawn just below it. Clear the filter to see them.
+At the top is the `--trace` command that shows the same in a terminal,
+to copy.
 
 Its records, folded to one line until you open them, list what the
 session left on the host and where: its
