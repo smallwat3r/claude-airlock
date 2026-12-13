@@ -12,6 +12,7 @@ import {
   goLocked,
   keepQuery,
   keepTab,
+  leaveQuery,
   leaveLocked,
   link,
   route,
@@ -77,10 +78,17 @@ test("a page loaded locked, or left once already, goes to the overview", () => {
   assert.deepEqual(went.splice(0), ["#/", "#/"]);
 });
 
-// The address as the page rewrites it without going anywhere
+// The address as the page rewrites it without going anywhere, and the
+// entries it keeps for Back
+/** @type {string[]} */
+const entries = [];
 globalThis.history = {
   state: null,
   replaceState: (_state, _title, next) => (location.hash = next),
+  pushState: (_state, _title, next) => {
+    entries.push(next);
+    location.hash = next;
+  },
 };
 
 test("a link says the query of its page and the tab chosen on it", () => {
@@ -104,6 +112,19 @@ test("a tab chosen is kept in the address with the query, and a query typed with
   // The first tab is the one a link without a tab opens on
   keepTab("");
   assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a");
+});
+
+test("a query that takes the reader elsewhere keeps the page as it was for Back", () => {
+  visit("#/projects/web-1/conversations/70c0f35a?q=is%3Awrong&tab=events");
+  leaveQuery("near:78");
+  keepQuery("near:78");
+  assert.deepEqual(entries.splice(0), [
+    "#/projects/web-1/conversations/70c0f35a?q=is%3Awrong&tab=events",
+  ]);
+  assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a?q=near%3A78&tab=events");
+  // The query it has already is no other place
+  leaveQuery("near:78 ");
+  assert.deepEqual(entries, []);
 });
 
 test("a tab of a link is cut to what a name of one can be", () => {

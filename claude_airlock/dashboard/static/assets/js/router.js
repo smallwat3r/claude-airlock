@@ -225,6 +225,19 @@ function keep(changed) {
 export const keepQuery = (q) => keep({ q });
 
 /**
+ * Keep the link of the page as it is in the history, for Back to come
+ * back to it, before a query that takes the reader elsewhere on the page
+ * (showing what is tied to an event, or the event in context): the query
+ * kept after it (see keep) takes the place of the copy. Back reads the
+ * page anew at the link it comes to. Nothing for the query it has.
+ * @param {string} q
+ */
+export function leaveQuery(q) {
+  if (q.trim() === currentQuery().trim()) return;
+  history.pushState(history.state, "", location.hash || "#/");
+}
+
+/**
  * The tab chosen on the page kept in its link, see keep: none for its
  * first tab, which a link without one opens on
  * @param {string} tab

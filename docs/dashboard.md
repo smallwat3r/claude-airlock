@@ -269,6 +269,7 @@ The other tabs:
     event among the 50 before and the 50 after it, all of them, marked
     and in the middle of the view: what led to a failure and what came
     of it. The filter shows it as a `near:` term.
+  - After `f` or `c`, the browser's Back returns to the list as it was.
   - `]` and `[` move to the next and the previous row that went wrong.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. For a git or `gh`

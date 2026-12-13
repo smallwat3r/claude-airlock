@@ -13,7 +13,7 @@ import { cx, keep, kept, scrollerOf, viewOf } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
-import { goLocked } from "../router.js";
+import { goLocked, leaveQuery } from "../router.js";
 import * as store from "../store.js";
 import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
@@ -993,20 +993,29 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   const follow = (event) => {
     if (!event.follow) return;
     followed.current = event.i;
-    filter.set(followQuery(event.follow));
+    goQuery(followQuery(event.follow));
+  };
+
+  /**
+   * Show what a query takes, the list as it was kept for Back
+   * @param {string} query
+   */
+  const goQuery = (query) => {
+    leaveQuery(query);
+    filter.set(query);
   };
 
   /**
    * Show the events tied to a link, by what a filter follows it by
    * @param {string} value
    */
-  const tied = (value) => filter.set(followQuery(value));
+  const tied = (value) => goQuery(followQuery(value));
 
   /**
    * Show an event among those around it, the filter let go of
    * @param {TraceEvent} event
    */
-  const inContext = (event) => filter.set(nearQuery(event.i));
+  const inContext = (event) => goQuery(nearQuery(event.i));
 
   /**
    * A page of the list as the query shown asks for it
