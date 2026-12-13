@@ -1,6 +1,7 @@
 // Tabs, as the ARIA pattern has them: arrows move between them, the panel
 // follows the selection. cards: each tab a card that says what its panel
-// holds, an item's detail under its label and count, in its tone. pinned:
+// holds, an item's detail under its label and count, in its tone, those
+// that open a group of them set apart from those before. pinned:
 // the tabs stay under the bar at the top as the page scrolls past them, on
 // one line, and the keys 1 to 9 and 0 choose them (see pressTab).
 
@@ -22,6 +23,7 @@ import * as fmt from "../format.js";
  * @property {string} [detail]
  * @property {Tone | null} [tone]
  * @property {boolean} [keep]
+ * @property {boolean} [opensGroup] Set apart from the tab before it
  * @property {() => ComponentChildren} render
  */
 
@@ -191,7 +193,7 @@ export function Tabs({ items, label, cards = false, pinned = false, initial, onS
     // where those of the others do
     return h(
       "span",
-      { class: "tab__count", hidden: !known && !cards },
+      { class: cx("tab__count", !known && "tab__count--none"), hidden: !known && !cards },
       known ? fmt.count(item.count) : cards ? "\u00a0" : "",
     );
   };
@@ -241,7 +243,7 @@ export function Tabs({ items, label, cards = false, pinned = false, initial, onS
             ref: (/** @type {HTMLButtonElement | null} */ element) => {
               heads.current[at] = element;
             },
-            class: "tab",
+            class: cx("tab", item.opensGroup && at > 0 && "tab--group"),
             role: "tab",
             type: "button",
             id: tabId(at),

@@ -543,7 +543,6 @@ const ranked = (counts) =>
 /** @param {{ trace: TraceRead, live: boolean, opened: Opened }} props */
 function ToolsTab({ trace, live, opened }) {
   const { tally } = trace;
-  const { counted, doors } = tally;
   // Of a session whose programs show as it runs, none so far
   const yet = programsLive(trace.id, live);
   return h(
@@ -560,9 +559,25 @@ function ToolsTab({ trace, live, opened }) {
       title: "programs run",
       items: tally.programs,
       opened,
-      all: counted.programs.all,
+      all: tally.counted.programs.all,
       empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
     }),
+  );
+}
+
+/**
+ * What the sandbox reached past the work it was given: the files of
+ * secrets its processes opened, the sockets it waited on, and its uses of
+ * the doors out of it
+ * @param {{ trace: TraceRead, live: boolean, opened: Opened }} props
+ */
+function AccessTab({ trace, live, opened }) {
+  const { tally } = trace;
+  const { counted, doors } = tally;
+  const yet = programsLive(trace.id, live);
+  return h(
+    "div",
+    { class: "boxes" },
     h(ListBox, {
       title: "files of secrets opened",
       items: tally.secrets,
@@ -1358,10 +1373,38 @@ function AgentsTab({ slug, id, trace }) {
  */
 
 /**
+ * The card of the access tab: the gravest of what it lists, files of
+ * secrets opened first, then the doors denied and used, then the sockets
+ * waited on
+ * @param {TraceRead["tally"]} tally
+ * @returns {Card}
+ */
+function accessCard(tally) {
+  const secrets = tally.counted.secrets.count;
+  const { uses, denied } = tally.doors;
+  const used = Object.values(uses).reduce((sum, number) => sum + number, 0);
+  const listening = tally.counted.listening.all;
+  if (secrets) return { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" };
+  if (denied)
+    return {
+      detail: `${fmt.count(denied)} door ${denied === 1 ? "use" : "uses"} denied`,
+      tone: "critical",
+    };
+  if (used) {
+    const doors = ranked(uses)
+      .map(({ name, count }) => `${name} ${fmt.count(count)}`)
+      .join(", ");
+    return { detail: doors, tone: "warning" };
+  }
+  if (listening) return { detail: `listened on ${fmt.count(listening)}` };
+  return { detail: "nothing past its work" };
+}
+
+/**
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "turns" | "network" | "tools" | "agents" | "commands" | "files" | "health" | "record", Card>}
+ * @returns {Record<"events" | "turns" | "network" | "tools" | "access" | "agents" | "commands" | "files" | "health" | "record", Card>}
  */
 function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
@@ -1375,7 +1418,6 @@ function tabCards(trace, live) {
     .join(", ");
   const { network, health } = tally;
   const failedNet = network.refused + network.unanswered;
-  const secrets = tally.counted.secrets.count;
   const topTools = ranked(figures.by_tool)
     .slice(0, 2)
     .map(({ name, count }) => `${name} ${fmt.count(count)}`)
@@ -1405,9 +1447,8 @@ function tabCards(trace, live) {
           tone: failedNet || network.denied ? "critical" : null,
         }
       : { ...unknown, detail: filteredRun(trace.id, live) ? "live" : once },
-    tools: secrets
-      ? { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" }
-      : { detail: topTools || "no call" },
+    tools: { detail: topTools || "no call" },
+    access: accessCard(tally),
     agents: agentsFailed
       ? { detail: `${fmt.plural(agentsFailed, "call")} failed`, tone: "serious" }
       : { detail: topKinds || "none" },
@@ -1565,6 +1606,7 @@ function TraceShown({
   const cards = tabCards(trace, live);
   /** @type {TabItem[]} */
   const items = [
+    // What happened, as it came
     { id: "events", label: "events", count: trace.events, keep: true, render: () => timeline },
     trace.turns.all
       ? {
@@ -1573,6 +1615,27 @@ function TraceShown({
           render: () => h(TurnsTab, { slug, id, trace }),
         }
       : null,
+    trace.agents.length
+      ? {
+          id: "agents",
+          label: "agents",
+          count: trace.agents.length,
+          render: () => h(AgentsTab, { slug, id, trace }),
+        }
+      : null,
+    // What it ran and touched
+    {
+      id: "commands",
+      label: "commands",
+      keep: true,
+      opensGroup: true,
+      render: () => h(CommandsTab, { slug, id, trace, live }),
+    },
+    {
+      id: "files",
+      label: "files",
+      render: () => h(FilesTab, { slug, id, trace, opened }),
+    },
     {
       id: "network",
       label: "net",
@@ -1585,29 +1648,17 @@ function TraceShown({
       count: trace.figures.calls,
       render: () => h(ToolsTab, { trace, live, opened }),
     },
-    trace.agents.length
-      ? {
-          id: "agents",
-          label: "agents",
-          count: trace.agents.length,
-          render: () => h(AgentsTab, { slug, id, trace }),
-        }
-      : null,
     {
-      id: "commands",
-      label: "commands",
-      keep: true,
-      render: () => h(CommandsTab, { slug, id, trace, live }),
+      id: "access",
+      label: "access",
+      render: () => h(AccessTab, { trace, live, opened }),
     },
-    {
-      id: "files",
-      label: "files",
-      render: () => h(FilesTab, { slug, id, trace, opened }),
-    },
+    // The sandbox it ran in, and where it is kept
     {
       id: "health",
       label: "health",
       count: trace.tally.health.samples,
+      opensGroup: true,
       render: () => h(HealthTab, { trace, live }),
     },
     {

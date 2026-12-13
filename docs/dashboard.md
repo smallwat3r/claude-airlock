@@ -127,7 +127,10 @@ failures, subagents and cost, and its network. It lists the latest 2,000
 conversations, and says how many more there are.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-duration), what `--trace` flagged in it, and its tabs. Once you scroll
+duration), what `--trace` flagged in it, and its tabs, in three groups:
+what happened (events, turns, agents), what it ran and touched
+(commands, files, net, tools, access), and its sandbox (health,
+record). Once you scroll
 past them, the tabs stay at the top of the page on one line, with a `!`
 where one has something wrong. The keys `1` to `9` and `0` open them in
 order, from anywhere on the page. Here, the events filtered with
@@ -180,19 +183,6 @@ refused](img/dashboard-conversation.png)
   that came from the cache. Lines mark where each turn started, where
   the conversation was compacted and where the cache was missed, and
   pointing at a step says which of those came just before it.
-- **net**: where the session connected. Each destination with its port,
-  protocol, connections and bytes each way, in red those denied,
-  refused or unanswered, and hosts no earlier session reached marked
-  new. Also its DNS lookups, and a small chart of its traffic over the
-  conversation. When the egress proxy denied requests, a box lists the
-  hosts it would let through once allowed, with a button that copies
-  them one per line, for those you trust to go in
-  `docker/allowed-domains.txt` of your checkout before
-  `claude-airlock --net-reload`. Requests to another port or to an
-  address are counted apart: the allowlist cannot let them through.
-- **tools**: the tool calls by tool, the programs run, secrets files
-  opened, sockets listened on, and each use of the SSH agent or the
-  Docker socket.
 - **agents**: only when the conversation used subagents, one row for
   each: its number, its type, what it was asked to do, when it started,
   how long it ran, its calls, how many failed and its tokens out. A row
@@ -221,6 +211,20 @@ refused](img/dashboard-conversation.png)
   file. Below, the files written outside the project, and the pages
   fetched, by host. In the events too, the lines a diff adds and
   removes are in green and red.
+- **net**: where the session connected. Each destination with its port,
+  protocol, connections and bytes each way, in red those denied,
+  refused or unanswered, and hosts no earlier session reached marked
+  new. Also its DNS lookups, and a small chart of its traffic over the
+  conversation. When the egress proxy denied requests, a box lists the
+  hosts it would let through once allowed, with a button that copies
+  them one per line, for those you trust to go in
+  `docker/allowed-domains.txt` of your checkout before
+  `claude-airlock --net-reload`. Requests to another port or to an
+  address are counted apart: the allowlist cannot let them through.
+- **tools**: the tool calls by tool, and the programs run.
+- **access**: what the sandbox reached past its work: the files of
+  secrets its processes opened, the sockets it listened on, and each use
+  of the SSH agent or the Docker socket.
 - **health**: memory, CPU and processes over the conversation's own
   span, as charts or a table. Processes killed for want of memory cover
   the session's whole run, as a command the conversation left running

@@ -2422,9 +2422,9 @@ button.ev__link:hover {
    did is worth seeing before a tab is opened. Tabs all the same, not
    boxes of figures: a strip on the rule its panel starts at, the others
    set back behind it and the open one open into the panel, on the page
-   as the panel is, with no rule under it. On one line, all of it as wide
-   as a tablet, which scrolls where it is narrower, the tab cut at the edge
-   saying there are more */
+   as the panel is, with no rule under it. Each as wide as what it says,
+   within bounds, a detail too long cut. On one line, which scrolls where
+   it is narrower, the tab cut at the edge saying there are more */
 .tabs--cards {
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -2440,7 +2440,9 @@ button.ev__link:hover {
 }
 
 .tabs--cards .tab {
-  flex: 1 0 6.5rem;
+  flex: 1 0 auto;
+  min-width: 6.5rem;
+  max-width: 18rem;
   flex-direction: column;
   align-items: stretch;
   gap: var(--space-0);
@@ -2479,6 +2481,12 @@ button.ev__link:hover {
   color: var(--color-text-primary);
 }
 
+/* A card that opens a group of them, set apart from the one before */
+.tabs--cards .tab--group {
+  margin-left: var(--space-2);
+  border-left-width: var(--size-hairline);
+}
+
 .tab__head {
   display: flex;
   flex-wrap: wrap;
@@ -2498,9 +2506,11 @@ button.ev__link:hover {
 }
 
 .tab__detail {
+  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .tab__detail--warning {
@@ -2597,7 +2607,8 @@ button.ev__link:hover {
   color: var(--color-text-tertiary);
 }
 
-.tabs--stuck .tab__detail {
+.tabs--stuck .tab__detail,
+.tabs--stuck .tab__count--none {
   display: none;
 }
 
