@@ -14,6 +14,7 @@ import {
   healthWithin,
   LABEL,
   lanesOf,
+  modelNameOf,
   pointedAt,
   pointedHref,
   pointedSaid,
@@ -30,9 +31,10 @@ const NOTHING = {
   end: 2000,
   calls: [],
   steps: [],
+  models: [],
   net: [],
   marks: [],
-  counted: { calls: 0, steps: 0, net: 0, marks: 0 },
+  counted: { calls: 0, steps: 0, models: 0, net: 0, marks: 0 },
   turns: [],
 };
 
@@ -263,6 +265,41 @@ test("the tooltip says a call's tool, its subagent, when it started, how long it
     1100,
   );
   assert.equal(running.rows[1]?.[0], "running for");
+});
+
+test("a step says the model that took it, a run of a model when it ran and for how many steps", () => {
+  const step = pointedSaid(
+    /** @type {never} */ ({ kind: "step", of: { t: 1000, model: "claude-opus-5-5" } }),
+    1000,
+    1100,
+  );
+  assert.deepEqual(step.rows[1], ["model", "claude-opus-5-5"]);
+  const unnamed = pointedSaid(/** @type {never} */ ({ kind: "step", of: { t: 1000 } }), 1000, 1100);
+  assert.equal(unnamed.rows.length, 1);
+  const run = pointedSaid(
+    /** @type {never} */ ({
+      kind: "model",
+      of: {
+        lane: "",
+        model: "claude-sonnet-5-5",
+        start: 1000,
+        end: 1060,
+        steps: 1200,
+        after: true,
+      },
+    }),
+    1000,
+    1100,
+  );
+  assert.equal(run.title, "claude-sonnet-5-5");
+  assert.deepEqual(
+    run.rows.map(([name]) => name),
+    ["from", "to", "steps"],
+  );
+  assert.equal(run.rows[2]?.[1], "1,200");
+  // A run is named short on its band: every model is of the one family
+  assert.equal(modelNameOf("claude-opus-5-5"), "opus-5-5");
+  assert.equal(modelNameOf("gpt-x"), "gpt-x");
 });
 
 test("a long conversation's timeline says the first of what it draws, of each kind cut", () => {

@@ -294,6 +294,13 @@ claude   remote   REMOTE CONTROL is on, the session can be driven from claude.ai
 - With `--verbose`, a step that could not read the conversation from the
   cache says so, with how much it read at full price and, when the
   transcript says, why.
+- The header's `model` line says which model took the steps. Where
+  another took over, it says each in turn, from when to when and over
+  how many steps:
+  `claude-opus-5-5 10:14 to 10:40 (34 steps), then claude-sonnet-5-5 10:40 to 10:52 (12 steps)`.
+  With `--verbose`, a step names its model where it is another than the
+  step before, the first included, and `--json` gives every step its
+  `model`.
 
 ## The hooks
 

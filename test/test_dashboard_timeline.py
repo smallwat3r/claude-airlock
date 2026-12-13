@@ -87,7 +87,44 @@ def test_a_subagent_s_calls_and_steps_are_on_its_lane():
         Event(4.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
     ).said()
     assert [one["lane"] for one in said["calls"]] == ["a3"]
-    assert said["steps"] == [{"t": 3.0, "lane": "a3"}, {"t": 4.0, "lane": ""}]
+    assert said["steps"] == [
+        {"t": 3.0, "lane": "a3", "model": None},
+        {"t": 4.0, "lane": "", "model": None},
+    ]
+
+
+def test_the_runs_of_each_model_are_said_by_lane_with_their_steps():
+    def step(when: float, model: str, who: Who = Who.CLAUDE, link: str = "") -> Event:
+        return Event(when, who, Kind.STEP, ["step"], {"model": model}, link)
+
+    said = made(
+        step(1.0, "claude-opus-5-5"),
+        step(2.0, "claude-opus-5-5"),
+        step(2.5, "claude-haiku-5-5", Who.AGENT, "a3"),
+        step(3.0, "claude-sonnet-5-5"),
+        step(4.0, "claude-opus-5-5"),
+        Event(5.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
+    ).said()
+    assert said["models"] == [
+        {"lane": "", "model": "claude-opus-5-5", "start": 1.0, "end": 2.0, "steps": 2},
+        {
+            "lane": "a3",
+            "model": "claude-haiku-5-5",
+            "start": 2.5,
+            "end": 2.5,
+            "steps": 1,
+        },
+        {
+            "lane": "",
+            "model": "claude-sonnet-5-5",
+            "start": 3.0,
+            "end": 3.0,
+            "steps": 1,
+        },
+        {"lane": "", "model": "claude-opus-5-5", "start": 4.0, "end": 4.0, "steps": 1},
+    ]
+    assert [one["model"] for one in said["steps"]][-2:] == ["claude-opus-5-5", None]
+    assert said["counted"]["models"] == 4
 
 
 def test_the_connections_opened_or_refused_and_not_what_became_of_them():
@@ -172,7 +209,13 @@ def test_the_first_of_each_are_said_and_all_counted(monkeypatch):
     ).said()
     assert [one["t"] for one in said["calls"]] == [0.0, 1.0]
     assert len(said["steps"]) == 1
-    assert said["counted"] == {"calls": 4, "steps": 2, "net": 0, "marks": 0}
+    assert said["counted"] == {
+        "calls": 4,
+        "steps": 2,
+        "models": 0,
+        "net": 0,
+        "marks": 0,
+    }
 
 
 def test_what_the_session_wrote_is_said_on_one_line():

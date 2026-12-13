@@ -934,6 +934,21 @@ def title(entries: list[dict]) -> str:
     return lines[0][:TITLE_WIDTH]
 
 
+# What Claude Code names the model of a message it wrote itself, an error
+# of the API say, no model's answer
+SYNTHETIC = "<synthetic>"
+
+
+def model_of(entry: dict) -> str | None:
+    """The model that wrote an entry of Claude's, as the entry names it,
+    none for one that names none or that Claude Code wrote itself."""
+    message = entry.get("message")
+    if entry.get("type") != "assistant" or not isinstance(message, dict):
+        return None
+    model = message.get("model")
+    return model if isinstance(model, str) and model and model != SYNTHETIC else None
+
+
 def step_of(entry: dict) -> str | None:
     """The step of the model an entry of Claude's is part of, by its id,
     none for an entry that names none. A step is one answer of the

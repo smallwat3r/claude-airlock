@@ -3205,6 +3205,32 @@ button.ev__link[aria-pressed="true"] {
   stroke-width: var(--size-hairline);
 }
 
+/* The model that took the steps under them, an edge where another took
+   over, and its name on a ground of its own over the steps */
+.timeline__model {
+  fill: var(--color-kind-chat-tint);
+}
+
+.timeline__model-edge {
+  stroke: var(--color-kind-chat);
+  stroke-width: var(--size-stroke);
+}
+
+.timeline__model-chip {
+  pointer-events: none;
+}
+
+.timeline__model-chip rect {
+  fill: var(--color-surface-panel);
+  stroke: var(--color-kind-chat);
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__model-chip text {
+  fill: var(--color-kind-chat);
+  font-size: var(--text-xs);
+}
+
 .timeline__call {
   fill: var(--color-kind-tools);
 }
@@ -4245,6 +4271,20 @@ button.ev__link[aria-pressed="true"] {
   .timeline__turn {
     fill: CanvasText;
     stroke: CanvasText;
+  }
+
+  .timeline__model {
+    fill: transparent;
+  }
+
+  .timeline__model-edge,
+  .timeline__model-chip rect {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .timeline__model-chip text {
+    fill: CanvasText;
   }
 
   .timeline__call--failed,

@@ -1126,6 +1126,18 @@ export interface TimelineCall {
 export interface TimelineStep {
   t: number;
   lane: string;
+  /** The model that took it, null where its entry names none. */
+  model: string | null;
+}
+
+/** Steps one after another of one model, on a lane: Claude's own (empty) or a subagent's. */
+export interface TimelineModel {
+  lane: string;
+  model: string;
+  /** When its first and last steps came. */
+  start: number;
+  end: number;
+  steps: number;
 }
 
 /** A connection opened, or refused, as the timeline draws it. */
@@ -1163,9 +1175,11 @@ export interface TimelineAnswer {
   end: number | null;
   calls: TimelineCall[];
   steps: TimelineStep[];
+  /** The runs of each model, the first MOST_TICKS. */
+  models: TimelineModel[];
   net: TimelineConnection[];
   marks: TimelineMark[];
-  counted: { calls: number; steps: number; net: number; marks: number };
+  counted: { calls: number; steps: number; models: number; net: number; marks: number };
   turns: TimelineTurn[];
 }
 

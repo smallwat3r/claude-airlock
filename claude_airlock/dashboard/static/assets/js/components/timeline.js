@@ -24,7 +24,7 @@ import { go, link } from "../router.js";
 import { areaPath, LegendItem, placeIn, Tooltip } from "./chart.js";
 import { followQuery, turnQuery } from "../filters.js";
 
-/** @import { HealthPoint, TimelineAnswer, TimelineCall, TimelineConnection, TimelineMark, TimelineTurn, TraceAgent } from "../types" */
+/** @import { HealthPoint, TimelineAnswer, TimelineCall, TimelineConnection, TimelineMark, TimelineModel, TimelineTurn, TraceAgent } from "../types" */
 
 // The folding of the pauses: one longer than after seconds is folded to
 // width pixels, all of them taking share of the drawing's width at most
@@ -110,7 +110,7 @@ const LANES = Object.freeze({
   model: /** @type {Lane} */ ({
     key: "model",
     name: "model",
-    title: "each step of the model's, as its answer came",
+    title: "each step of the model's, as its answer came, over the model that took it",
     kind: "model",
   }),
   net: /** @type {Lane} */ ({
@@ -152,7 +152,8 @@ const LANES = Object.freeze({
  *   | { kind: "net", of: TimelineConnection }
  *   | { kind: "turn", of: TimelineTurn }
  *   | { kind: "mark", of: TimelineMark }
- *   | { kind: "step", of: { t: number } }
+ *   | { kind: "step", of: { t: number, model?: string | null } }
+ *   | { kind: "model", of: TimelineModel & { after: boolean } }
  *   | { kind: "health", of: HealthPoint })} Pointed
  */
 
@@ -519,7 +520,24 @@ export function pointedSaid(pointed, first, last) {
     case "mark":
       return { title: MARK_SAID[pointed.of.kind], rows: [["at", at(pointed.of.t)]] };
     case "step":
-      return { title: "step of the model", rows: [["at", at(pointed.of.t)]] };
+      return {
+        title: "step of the model",
+        rows: [
+          ["at", at(pointed.of.t)],
+          ...(pointed.of.model
+            ? [/** @type {[string, string]} */ (["model", pointed.of.model])]
+            : []),
+        ],
+      };
+    case "model":
+      return {
+        title: pointed.of.model,
+        rows: [
+          ["from", at(pointed.of.start)],
+          ["to", at(pointed.of.end)],
+          ["steps", fmt.count(pointed.of.steps)],
+        ],
+      };
     case "health":
       return {
         title: at(pointed.of.t),
@@ -614,6 +632,16 @@ function drawnOf(answer, lanes, laneOf, health, axis) {
   }
   const model = index.get("model");
   if (model !== undefined) {
+    // Each model from its first step to the first of the next, the last
+    // to its own last step
+    const runs = (answer.models ?? []).filter((run) => !run.lane);
+    runs.forEach((run, place) => {
+      const until = runs[place + 1]?.start ?? run.end;
+      if (!crosses(run.start, until)) return;
+      const at = span(run.start, until - run.start);
+      const of = { ...run, after: place > 0 };
+      drawn.push({ key: `model-${place}`, lane: model, ...at, kind: "model", of });
+    });
     answer.steps.forEach((step, place) => {
       if (step.lane || !inside(step.t)) return;
       const at = moment("step", step.t);
@@ -645,6 +673,32 @@ function drawnOf(answer, lanes, laneOf, health, axis) {
   drawn.sort((a, b) => a.t - b.t);
   return drawn;
 }
+
+/**
+ * The name of a model over its band, where the band is wide enough: on a
+ * ground of its own, over the steps it took
+ * @param {Pointed & { kind: "model" }} one
+ * @param {readonly number[]} tops
+ */
+function modelName(one, tops) {
+  const name = modelNameOf(one.of.model);
+  const width = name.length * LABEL.letter + 8;
+  if (one.x1 - one.x0 < width + 4) return null;
+  const top = tops[one.lane] ?? 0;
+  return h(
+    "g",
+    { key: `${one.key}-name`, class: "timeline__model-chip" },
+    h("rect", { x: one.x0 + 2, y: top + 3, width, height: SIZE.lane - 6 }),
+    h("text", { x: one.x0 + 6, y: top + SIZE.lane / 2, "dominant-baseline": "middle" }, name),
+  );
+}
+
+/**
+ * A model as a band of the timeline names it, short: without the name of
+ * the family every one of them has
+ * @param {string} model
+ */
+export const modelNameOf = (model) => model.replace(/^claude-/, "");
 
 /**
  * What a pointer at a place of a lane points: of what is drawn there or
@@ -929,7 +983,8 @@ export function Timeline({ answer, agents, health, slug, id }) {
   // What the keys go through: what a click leads somewhere from, in time
   // order
   const steppable = useMemo(
-    () => drawn.filter((one) => one.kind !== "step" && one.kind !== "health"),
+    () =>
+      drawn.filter((one) => one.kind !== "step" && one.kind !== "health" && one.kind !== "model"),
     [drawn],
   );
   // What is drawn the same as the pointer moves, made again only when
@@ -940,6 +995,7 @@ export function Timeline({ answer, agents, health, slug, id }) {
         "g",
         null,
         drawn.map((one) => drawnShape(one, tops)),
+        drawn.map((one) => (one.kind === "model" ? modelName(one, tops) : null)),
       ),
     [drawn, tops],
   );
@@ -1186,6 +1242,27 @@ function drawnShape(one, tops) {
         class: `timeline__glyph--${one.of.kind}`,
         d: `M${centre.toFixed(1)},${top + 2}l4,7l-4,7l-4,-7z`,
       });
+    case "model":
+      return h(
+        "g",
+        { key: one.key },
+        h("rect", {
+          class: "timeline__model",
+          x: one.x0,
+          y: top + 2,
+          width: one.x1 - one.x0,
+          height: SIZE.lane - 4,
+        }),
+        one.of.after
+          ? h("line", {
+              class: "timeline__model-edge",
+              x1: one.x0,
+              x2: one.x0,
+              y1: top + 2,
+              y2: top + SIZE.lane - 2,
+            })
+          : null,
+      );
     case "step":
       return h("line", {
         key: one.key,

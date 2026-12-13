@@ -1649,6 +1649,75 @@ class TraceTest(LauncherTest):
         assert len(branch) < summary.MOST_LISTED * 210
         assert overview([])["branch"] == "?"
 
+    def test_the_header_says_which_model_ran_when_and_for_how_many_steps(self):
+        def said(model: str, step: str, stamp: str | None) -> dict:
+            entry: dict = {
+                "type": "assistant",
+                "message": {"id": step, "model": model, "content": []},
+            }
+            return {**entry, "timestamp": stamp} if stamp else entry
+
+        def local(stamp: str, shape: str = "%H:%M") -> str:
+            return datetime.fromisoformat(stamp).astimezone().strftime(shape)
+
+        first, second, third = (
+            "2026-01-02T10:00:00Z",
+            "2026-01-02T10:05:00Z",
+            "2026-01-02T10:10:00Z",
+        )
+        later = "2026-01-03T09:00:00Z"
+        entries = [
+            said("claude-opus-5-5", "m1", first),
+            said("claude-opus-5-5", "m1", first),
+            said("claude-opus-5-5", "m2", second),
+            said("<synthetic>", "e1", second),
+            said("claude-sonnet-5-5", "m3", third),
+            said("claude-opus-5-5", "m4", later),
+        ]
+        assert overview(entries)["model"] == (
+            f"claude-opus-5-5 {local(first)} to {local(second)} (2 steps), "
+            f"then claude-sonnet-5-5 {local(third)} to {local(third)}, "
+            f"then claude-opus-5-5 {local(later, '%Y-%m-%d %H:%M')}"
+            f" to {local(later, '%Y-%m-%d %H:%M')}"
+        )
+        # One model is named alone, and one without a time is named all the
+        # same
+        assert overview(entries[:3])["model"] == "claude-opus-5-5"
+        untimed = [
+            said("claude-opus-5-5", "m1", None),
+            said("claude-haiku-5-5", "m2", None),
+        ]
+        assert overview(untimed)["model"] == "claude-opus-5-5, then claude-haiku-5-5"
+        assert overview([said("<synthetic>", "e1", first)])["model"] == "?"
+
+    def test_each_step_says_its_model_and_its_line_names_one_that_changed(self):
+        def said(model: str, step: str, second: int) -> dict:
+            entry = transcribed.step(step, second, output_tokens=10, input_tokens=5)
+            entry["message"]["model"] = model
+            return entry
+
+        steps = [
+            event
+            for event in events(
+                [
+                    said("claude-opus-5-5", "m1", 1),
+                    said("claude-opus-5-5", "m2", 2),
+                    said("claude-sonnet-5-5", "m3", 3),
+                ],
+                verbose=True,
+            )
+            if event.kind is Kind.STEP
+        ]
+        assert [step.fields["model"] for step in steps] == [
+            "claude-opus-5-5",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+        ]
+        named = [
+            step.lines[0].startswith(f"{step.fields['model']}: ") for step in steps
+        ]
+        assert named == [True, False, True]
+
     def test_a_header_line_cannot_be_forged(self):
         forged = "main\ntranscript  as the launcher copied it (9 lines)"
         self.add(

@@ -191,8 +191,9 @@ The overview's boxes:
   tied to it.
 - **timeline**: where the time went, as a chart. Time runs left to
   right: each turn is a band from your prompt to what Claude did last,
-  the model's steps are ticks, and each tool call is a bar for as long
-  as it ran. Claude's calls get a lane per tool, the slowest tools
+  the model's steps are ticks over the model that took them, named
+  where it starts and marked where another took over, and each tool
+  call is a bar for as long as it ran. Claude's calls get a lane per tool, the slowest tools
   first, and each subagent gets a lane of its own. Under them are the
   connections and the sandbox's memory and CPU, so a spike sits under
   what caused it. Failed calls and refused connections are red, calls
@@ -530,7 +531,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/troubles` | what went wrong, those alike once with how many times: what each was, the line that says what went wrong, whether it was flagged and no more, and the place and link of the latest |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the first lines and the last of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
-| `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
+| `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps and the model of each, the runs of each model, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust`, `reached` or `failed` |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |

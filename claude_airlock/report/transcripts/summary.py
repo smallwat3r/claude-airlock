@@ -12,7 +12,7 @@ from __future__ import annotations
 import operator
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, field
 from datetime import datetime
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -28,7 +28,9 @@ from .entries import (
     entry_times,
     every,
     every_result,
+    local_time,
     measured,
+    model_of,
     prompts,
     step_tokens,
     step_usage,
@@ -65,6 +67,68 @@ from .transcript import kinds_counted, untold_kinds
 # tools, the files and the hosts it names, as many as a list of the
 # transcript is read to (MOST_NAMED), then how many more there are.
 MOST_LISTED = 5
+
+
+@dataclass
+class ModelRun:
+    """Steps of the model that ran one after another under one model:
+    which, when the first and the last of them were written, none where
+    no entry of them says, and how many steps they were."""
+
+    model: str
+    first: datetime | None = None
+    last: datetime | None = None
+    steps: set[str] = field(default_factory=set)
+
+    def took(self, when: datetime | None, step: object) -> None:
+        """A step of it, written then."""
+        if when is not None:
+            self.first = when if self.first is None else min(self.first, when)
+            self.last = when if self.last is None else max(self.last, when)
+        if isinstance(step, str):
+            self.steps.add(step)
+
+
+def model_runs(entries: list[dict]) -> list[ModelRun]:
+    """Which model the steps of the entries ran under, and when: a run
+    for each change of model, in the order the steps were written, each
+    step counted once whatever number of entries it took."""
+    runs: list[ModelRun] = []
+    for entry in entries:
+        model = model_of(entry)
+        if model is None:
+            continue
+        model = flat(model[:PREVIEW_WIDTH])
+        if not runs or runs[-1].model != model:
+            runs.append(ModelRun(model))
+        runs[-1].took(
+            local_time(entry), entry["message"].get("id") or entry.get("requestId")
+        )
+    return runs
+
+
+def models_said(runs: Sequence[ModelRun]) -> str:
+    """Which models the steps ran under: the one, or each run of them in
+    order, from when to when where that is known, with how many steps, no
+    more than MOST_LISTED of those then how many more. The day with the
+    time of a run of another day than the first."""
+    if not runs:
+        return "?"
+    if len({run.model for run in runs}) == 1:
+        return runs[0].model
+    day = next((run.first.date() for run in runs if run.first is not None), None)
+
+    def at(when: datetime) -> str:
+        return f"{when:%H:%M}" if when.date() == day else f"{when:%Y-%m-%d %H:%M}"
+
+    def said(run: ModelRun) -> str:
+        when = f" {at(run.first)} to {at(run.last)}" if run.first and run.last else ""
+        steps = f" ({len(run.steps)} steps)" if len(run.steps) > 1 else ""
+        return f"{run.model}{when}{steps}"
+
+    listed = ", then ".join(said(run) for run in runs[:MOST_LISTED])
+    more = len(runs) - MOST_LISTED
+    return listed + (f", and {more} more changes" if more > 0 else "")
 
 
 def _results_planted(entries: list[dict]) -> int:
@@ -379,15 +443,10 @@ def overview(
     def seen(key: str) -> str:
         return _listed(e.get(key) for e in entries)
 
-    models = [
-        e["message"].get("model")
-        for e in entries
-        if e.get("type") == "assistant" and isinstance(e.get("message"), dict)
-    ]
     rows = [
         ("branch", seen("gitBranch")),
         ("claude", seen("version")),
-        ("model", _listed(model for model in models if model != "<synthetic>")),
+        ("model", models_said(model_runs(entries))),
         ("permissions", seen("permissionMode")),
     ]
     first, last_time = figures.first, figures.last

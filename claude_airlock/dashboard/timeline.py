@@ -1,7 +1,8 @@
 """The timeline of a conversation as its view says it (see views.py),
 worked out of the events of its trace as they are gone through once: when
 each call ran and for how long, Claude's own and each subagent's, when
-the model's steps came, when connections were opened, and the moments
+the model's steps came and which model took them, a run of steps for each
+change of model, when connections were opened, and the moments
 marked across it (the prompts, compactions, errors of the API and the
 user stopping Claude). And what the calls of each tool took in all: how
 many there were, how many failed, their time and the longest, with the
@@ -10,8 +11,9 @@ slowest calls of all (see Timeline.timed).
 A page asks for the timeline apart from the trace (see Dashboard.section
 of api.py), and finds what each tool took in the trace's summary. Of a
 long conversation, the timeline says the first MOST_SPANS calls and the
-first MOST_TICKS steps, connections and marks, the others counted: what
-each tool took counts every call."""
+first MOST_TICKS steps, runs of a model, connections and marks, the
+others counted: what each tool took counts every call, and a run of a
+model every step of it."""
 
 from __future__ import annotations
 
@@ -69,11 +71,15 @@ class Timeline:
     last: float | None = None
     calls: Capped[dict] = field(default_factory=lambda: Capped(MOST_SPANS))
     steps: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
+    models: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
     net: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
     marks: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
     tools: dict[str, _Tool] = field(default_factory=dict)
     slowest: list[Slow] = field(default_factory=list)
     running: Calls = field(default_factory=Calls)
+    # The run of a model each lane is in, Claude's own and each
+    # subagent's, which a step of that model goes on
+    in_run: dict[str | None, dict] = field(default_factory=dict)
 
     def add(self, place: int, event: Event) -> None:
         """One of the trace's events, at its place in it."""
@@ -87,9 +93,25 @@ class Timeline:
         if event.call:
             self._call(place, event)
         elif event.kind is Kind.STEP:
-            self.steps.add({"t": when, "lane": agent_of(event.link)})
+            lane = agent_of(event.link)
+            model = one_line(event.fields.get("model")) or None
+            self.steps.add({"t": when, "lane": lane, "model": model})
+            if model is not None:
+                self._model(lane, when, model)
         elif (mark := _mark_of(event)) is not None:
             self.marks.add({"t": when, "kind": mark.value, "i": place})
+
+    def _model(self, lane: str | None, when: float, model: str) -> None:
+        """A step of a model on a lane: of the run of that model it is
+        in, or of a new one, where the step before was of another."""
+        run = self.in_run.get(lane)
+        if run is not None and run["model"] == model:
+            run["end"] = max(run["end"], when)
+            run["steps"] += 1
+            return
+        run = {"lane": lane, "model": model, "start": when, "end": when, "steps": 1}
+        self.in_run[lane] = run
+        self.models.add(run)
 
     def _connection(self, place: int, event: Event) -> None:
         values = event.fields
@@ -165,11 +187,13 @@ class Timeline:
             "end": self.last,
             "calls": self.calls.items,
             "steps": self.steps.items,
+            "models": self.models.items,
             "net": self.net.items,
             "marks": self.marks.items,
             "counted": {
                 "calls": self.calls.count,
                 "steps": self.steps.count,
+                "models": self.models.count,
                 "net": self.net.count,
                 "marks": self.marks.count,
             },

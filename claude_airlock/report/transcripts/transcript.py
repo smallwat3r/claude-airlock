@@ -50,6 +50,7 @@ from .entries import (
     kept,
     local_time,
     message_content,
+    model_of,
     origin_of,
     step_of,
     step_tokens,
@@ -477,11 +478,13 @@ def _read_anew(used: dict[str, int], before: int) -> int:
     return sum(used[kind] for kind in INPUT_TOKENS) - used["cache_read_input_tokens"]
 
 
-def _step_event(when: float, who: Who, usage: dict) -> Event | None:
+def _step_event(
+    when: float, who: Who, usage: dict, model: str | None = None
+) -> Event | None:
     """What a step of the model used, none when that is nothing: the
     tokens it wrote, and the ones it read with how many of them are new
     since the step before, which is what the results it was given and the
-    prompt took."""
+    prompt took. With the model that took it, where its entry names one."""
     used = step_tokens(usage)
     read = sum(used[kind] for kind in INPUT_TOKENS)
     if not read and not used["output_tokens"]:
@@ -493,7 +496,8 @@ def _step_event(when: float, who: Who, usage: dict) -> Event | None:
         + (f" ({amount(thinking)} thinking)" if thinking else "")
         + f", {amount(read)} in ({amount(new)} new)"
     )
-    return Event(when, who, Kind.STEP, [detail], used)
+    fields: dict = {**used, "model": model} if model is not None else dict(used)
+    return Event(when, who, Kind.STEP, [detail], fields)
 
 
 @dataclass
@@ -827,6 +831,9 @@ class Walk:
         # How much the last step of each read, which the next one of
         # theirs finds in the cache or has missed
         self._read: dict[Who, int] = {}
+        # The model of the last step of each, the next step's said where
+        # it is another
+        self._models: dict[Who, str] = {}
         self._asides = Asides(options.verbose, options.live)
         self._secrets = options.secrets
         # Of the entry walked last, the result told first, which the
@@ -1038,13 +1045,17 @@ class Walk:
         if not step or said in self._steps:
             return []
         self._keep(self._steps, said, None, _cost(said))
-        used = _step_event(self._when, who, self._usage.get(*step))
+        model = model_of(entry)
+        used = _step_event(self._when, who, self._usage.get(*step), model)
         # Said with the step it is about, or not at all
         why = self._asides.dropped()
         if not used:
             return []
         anew = _read_anew(used.fields, self._read.get(who, 0))
         self._read[who] = sum(used.fields[kind] for kind in INPUT_TOKENS)
+        if model is not None and self._models.get(who) != model:
+            self._models[who] = model
+            used.details[0] = f"{shortened(flat(model))}: {used.details[0]}"
         if anew:
             said = f"cache MISSED, {amount(anew)} read anew"
             used.notes.append(said + (f": {why}" if why else ""))
