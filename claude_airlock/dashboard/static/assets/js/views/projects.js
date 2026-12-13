@@ -10,7 +10,7 @@ import { useAnswer, useTitle } from "../hooks.js";
 import { conversationHref, link } from "../router.js";
 import * as store from "../store.js";
 import { RankedBars } from "../components/chart.js";
-import { pagedTable, shownOf } from "../components/paged.js";
+import { listCount, pagedTable } from "../components/paged.js";
 import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { dataTable } from "../components/table.js";
 import {
@@ -49,7 +49,7 @@ import {
 // how many times
 const PENDING_EVERY = 2500;
 const PENDING_TRIES = 12;
-// The rows of each list of a project's page, more on a click
+// The rows of a page of each list of a project's page
 const PAGE = 25;
 const TYPING_MS = 220;
 // The bars each box of what a project's conversations did shows, the
@@ -342,8 +342,8 @@ function ProjectStatsPanel({ slug, root, reloads }) {
 }
 
 /**
- * How many rows a list of a project shows, of how many
- * @typedef {{ total: number, all: number, shown: number }} Shown
+ * How many rows a list of a project has, of how many
+ * @typedef {{ total: number, all: number }} Shown
  */
 
 /** @param {{ project: string, q: string }} props */
@@ -394,11 +394,11 @@ export function ProjectPage({ project: slug, q }) {
 
   /**
    * @param {(shown: Shown) => void} set
-   * @returns {(answer: RunsPage | ConversationsPage, shown: number) => void}
+   * @returns {(answer: RunsPage | ConversationsPage) => void}
    */
-  const counted = (set) => (answer, shown) => set({ total: answer.total, all: answer.all, shown });
+  const counted = (set) => (answer) => set({ total: answer.total, all: answer.all });
   const countOf = (/** @type {Shown | null} */ shown) =>
-    h("span", null, shown ? shownOf(shown.shown, shown.total, shown.all) : null);
+    h("span", null, shown ? listCount(shown.total, shown.all) : null);
   const { status, title, start, length, network, calls, failed, agents, cost } = RUN_COLUMNS;
 
   return [
@@ -429,6 +429,7 @@ export function ProjectPage({ project: slug, q }) {
         rowKey: (run) => run.id,
         onAnswer: counted(setRunsShown),
         page: PAGE,
+        pageKey: "sessions-page",
         reloads: pendingReloads + runReloads,
         caption: "Sessions of this project",
         sortBy: "start",
@@ -450,6 +451,7 @@ export function ProjectPage({ project: slug, q }) {
         rowKey: (each) => each.id,
         onAnswer: counted(setConversationsShown),
         page: PAGE,
+        pageKey: "conversations-page",
         reloads: pendingReloads,
         caption: "Conversations of this project",
         sortBy: "last",

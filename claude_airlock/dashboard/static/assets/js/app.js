@@ -150,6 +150,7 @@ const HELP = [
       [["j"], "next row, or ↓"],
       [["k"], "previous row, or ↑"],
       [["]", "["], "next or previous row that went wrong"],
+      [["n", "p"], "next or previous page"],
       [["enter"], "open it"],
       [["o"], "show all the row holds, or less again"],
       [["esc"], "leave the filter"],
@@ -583,6 +584,19 @@ const toggleRow = pressInRow("button[data-toggle], button[aria-expanded]");
 const followRow = pressInRow("[data-follow]");
 const placeRow = pressInRow("[data-context]");
 
+/**
+ * Turn the page of the list of the focus, or of the first list shown that
+ * has pages, by its button (see Pager), where there is one to turn to
+ * @param {HTMLElement} main
+ * @param {"next" | "previous"} way
+ */
+function turnPage(main, way) {
+  const list = document.activeElement?.closest("[data-paged]");
+  const within = list instanceof HTMLElement && main.contains(list) ? list : main;
+  const button = Array.from(within.querySelectorAll(`[data-turn="${way}"]`)).find(isShown);
+  if (button instanceof HTMLButtonElement && !button.disabled) button.click();
+}
+
 // The arrows that move through the rows, and which way, see keysOf
 /** @type {Record<string, number>} */
 const ARROWS = { ArrowDown: 1, ArrowUp: -1 };
@@ -650,6 +664,8 @@ function keysOf(main) {
       c: placeRow,
       "]": () => moveWrong(main, 1),
       "[": () => moveWrong(main, -1),
+      n: () => turnPage(main, "next"),
+      p: () => turnPage(main, "previous"),
     };
     const action = actions[event.key];
     if (action) {

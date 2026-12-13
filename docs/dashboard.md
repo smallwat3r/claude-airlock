@@ -121,11 +121,12 @@ conversations are one table, a line each with the size of its
 transcript, copy and view, that opens on their paths. Each list shows
 its first 3 lines, and `+N more` shows the rest.
 
-`sessions` lists them all, latest first, loading more as you scroll.
+`sessions` lists them all, latest first, 50 to a page, with the pages
+under the list. A link or a reload opens the page you were on.
 A row of a session or of a conversation opens on more of it, with links
 to each box and tab of its conversation's page, and to what went wrong
 where calls failed.
-Its filter and sort cover every session, not only those loaded:
+Its filter and sort cover every session, not only those on the page:
 `reached:pypi.org` lists the sessions that reached a host.
 
 ### A project, and a conversation
@@ -428,6 +429,7 @@ A query takes words, all of which must match, and keys with values:
 | `/` | filter this page, or search |
 | `j` or ↓, `k` or ↑ | next row, previous row. On a page without rows, the arrows scroll |
 | `]`, `[` | next row that went wrong, previous one |
+| `n`, `p` | next page of the list, previous one |
 | Enter | open the row |
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |

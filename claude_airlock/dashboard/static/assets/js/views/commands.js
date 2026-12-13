@@ -14,7 +14,7 @@ import * as fmt from "../format.js";
 import { link } from "../router.js";
 import { followQuery } from "../filters.js";
 import { Lines, outcomeOf } from "../components/events.js";
-import { pagedTable, shownOf } from "../components/paged.js";
+import { listCount, pagedTable } from "../components/paged.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { wrongRow } from "../components/table.js";
 import { Empty, ErrorState, Facts, Loading, Tag } from "../components/ui.js";
@@ -27,8 +27,6 @@ import { CutShort, EventsLink, eventsTitle, shellQuoted } from "./parts.js";
 /** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, RanUnder, TraceRead } from "../types" */
 
 const TYPING_MS = 220;
-// The commands asked for at once
-const COMMANDS_PAGE = 100;
 // The key of the query of the commands, and the choices its presets
 // write, each with how many it finds as the trace counts them
 const COMMAND_KEYS = ["is"];
@@ -482,9 +480,7 @@ function useReadsSince(made) {
  */
 export function CommandsTab({ slug, id, trace, live }) {
   const filter = useFilter("", { delay: TYPING_MS, kept: false });
-  const [said, setSaid] = useState(
-    /** @type {{ answer: CommandsPage, shown: number } | null} */ (null),
-  );
+  const [said, setSaid] = useState(/** @type {{ answer: CommandsPage } | null} */ (null));
   const reloads = useReadsSince(trace.made);
   const { commands } = trace;
   if (!commands.all)
@@ -519,7 +515,7 @@ export function CommandsTab({ slug, id, trace, live }) {
         h(
           "span",
           { class: "log-status", role: "status" },
-          said ? shownOf(said.shown, said.answer.total, said.answer.all, "command") : null,
+          said ? listCount(said.answer.total, said.answer.all, "command") : null,
         ),
       ),
     ),
@@ -528,7 +524,6 @@ export function CommandsTab({ slug, id, trace, live }) {
       ask: commandsAsked(filter.text),
       rowsOf: (page) => page.commands,
       rowKey: (one) => String(one.i),
-      page: COMMANDS_PAGE,
       reloads,
       caption: "The programs the sandbox started",
       sortBy: "when",
@@ -538,7 +533,7 @@ export function CommandsTab({ slug, id, trace, live }) {
       detail: (one) => h(CommandDetail, { one, slug, id, made: said?.answer.made ?? null }),
       empty: "no command matches",
       compact: true,
-      onAnswer: (page, shown) => setSaid({ answer: page, shown }),
+      onAnswer: (page) => setSaid({ answer: page }),
     }),
     h(CutShort, { listed: commands.kept, more: commands.all - commands.kept }),
   ];

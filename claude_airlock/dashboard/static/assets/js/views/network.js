@@ -12,7 +12,7 @@ import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
-import { pagedTable, shownOf } from "../components/paged.js";
+import { listCount, pagedTable } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
@@ -25,7 +25,6 @@ import { ProjectHeader } from "./projects.js";
 /** @import { Column } from "../components/table.js" */
 /** @import { Place, PlacesPage, PlacesSessions } from "../types" */
 
-const PAGE = 100;
 const TYPING_MS = 220;
 // How many times a query is read again while some captures are still
 // being read
@@ -323,7 +322,7 @@ const placeClass = (one) => wrongRow(placeGravity(one));
 function Places({ slug, q }) {
   const filter = useFilter(q, { delay: TYPING_MS });
   const [said, setSaid] = useState(
-    /** @type {{ answer: PlacesPage, shown: number, reading: boolean } | null} */ (null),
+    /** @type {{ answer: PlacesPage, reading: boolean } | null} */ (null),
   );
   const answer = said?.answer ?? null;
   const reading = said?.reading ?? false;
@@ -347,7 +346,7 @@ function Places({ slug, q }) {
           "span",
           { class: "log-status", role: "status" },
           said && !(reading && !said.answer.total)
-            ? shownOf(said.shown, said.answer.total, said.answer.all, "place")
+            ? listCount(said.answer.total, said.answer.all, "place")
             : null,
         ),
       ),
@@ -368,8 +367,6 @@ function Places({ slug, q }) {
       ask: { ...askOf(filter.text), slug },
       rowsOf: (page) => page.places,
       rowKey: placeKey,
-      page: PAGE,
-      endless: true,
       caption: "Where the sessions reached",
       sortBy: "last",
       rowClass: placeClass,
@@ -381,7 +378,7 @@ function Places({ slug, q }) {
         tries: PENDING_TRIES,
         label: "reading the captures",
       },
-      onAnswer: (page, shown, still) => setSaid({ answer: page, shown, reading: still }),
+      onAnswer: (page, still) => setSaid({ answer: page, reading: still }),
     }),
   ];
 }

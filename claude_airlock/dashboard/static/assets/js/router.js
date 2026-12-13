@@ -1,8 +1,8 @@
 // The pages, each at a route of the hash: #/runs/ID is a run's page, and
 // what follows a ? its query (#/runs?q=status:running), which a page
-// keeps in step with its filter so a search can be linked to, and the tab
-// chosen of a page that has tabs (&tab=commands), so a link or a reload
-// opens the page as it was. What a
+// keeps in step with its filter so a search can be linked to, the tab
+// chosen of a page that has tabs (&tab=commands), and the page of a list
+// shown (&page=3), so a link or a reload opens the page as it was. What a
 // route takes from the hash is decoded and checked against what an id can
 // be, anything else is the page that says there is no such page.
 
@@ -46,6 +46,11 @@ const ROUTES = [
 // a tab
 const MOST_QUERY = 400;
 const MOST_TAB = 40;
+// The longest a value of the link is kept, of those it names
+/** @type {Readonly<Record<string, number>>} */
+const MOST_KEPT = { q: MOST_QUERY, tab: MOST_TAB };
+// A page of a list, as a link says it
+const PAGE_SAID = /^[1-9][0-9]{0,5}$/;
 
 /** @param {string} part */
 function decoded(part) {
@@ -216,18 +221,32 @@ export function currentTab() {
   return resolve(location.hash, visits).tab;
 }
 
+// The page of a list its link says, by the name the list keeps it under:
+// the first where it says none
+/** @param {string} key */
+export function currentPage(key) {
+  const said = new URLSearchParams(parts(location.hash)[1]).get(key) ?? "";
+  return PAGE_SAID.test(said) ? Number(said) : 1;
+}
+
 /**
- * The link of the page with another query or another tab, set without
- * going anywhere: the history keeps one entry for the page, whatever was
- * typed or chosen on it, or, with push, a new one, for Back to come back
- * to the page as it was. Nothing where the link is the same.
- * @param {{ q?: string, tab?: string }} changed
+ * The link of the page with what changed of what follows its ?, set
+ * without going anywhere: the history keeps one entry for the page,
+ * whatever was typed or chosen on it, or, with push, a new one, for Back
+ * to come back to the page as it was. What is not changed is kept, an
+ * empty value takes its name away. Nothing where the link is the same.
+ * @param {Record<string, string>} changed
  * @param {boolean} [push]
  */
 function keep(changed, push = false) {
-  const [path] = parts(location.hash);
-  const { q, tab } = { ...resolve(location.hash, visits), ...changed };
-  const next = withQuery(path || "/", q.trim(), tab);
+  const [path, rawQuery] = parts(location.hash);
+  const asked = new URLSearchParams(rawQuery);
+  for (const [key, value] of Object.entries(changed)) {
+    const kept = value.trim().slice(0, MOST_KEPT[key]);
+    if (kept) asked.set(key, kept);
+    else asked.delete(key);
+  }
+  const next = asked.size ? `#${path || "/"}?${asked}` : `#${path || "/"}`;
   if (next === (location.hash || "#/")) return;
   if (push) history.pushState(history.state, "", next);
   else history.replaceState(history.state, "", next);
@@ -253,3 +272,11 @@ export const pushQuery = (q) => keep({ q }, true);
  * @param {string} tab
  */
 export const keepTab = (tab) => keep({ tab });
+
+/**
+ * The page of a list shown kept in its link under the name the list
+ * keeps it by, see keep: none for its first
+ * @param {string} key
+ * @param {number} page
+ */
+export const keepPage = (key, page) => keep({ [key]: page > 1 ? String(page) : "" });

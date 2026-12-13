@@ -151,6 +151,8 @@
   --duration-pulse: 1600ms;
   --duration-scan: 900ms;
   --duration-toast: 400ms;
+  /* How long a wait goes unsaid, too short to be noticed */
+  --duration-late: 300ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Layers */

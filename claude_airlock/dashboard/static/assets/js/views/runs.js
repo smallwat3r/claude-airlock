@@ -9,7 +9,7 @@ import { api } from "../api.js";
 import * as fmt from "../format.js";
 import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
-import { pagedTable, shownOf } from "../components/paged.js";
+import { listCount, pagedTable } from "../components/paged.js";
 import { FilterInput, Presets, useFilter } from "../components/search.js";
 import { PageHeader, Scanner } from "../components/ui.js";
 import {
@@ -23,7 +23,6 @@ import {
 
 /** @import { RunsPage } from "../types" */
 
-const PAGE = 100;
 const TYPING_MS = 220;
 // How many times a query is read again while what the sessions reached
 // is still being read
@@ -60,7 +59,7 @@ export function Runs({ q }) {
   useTitle("sessions");
   const filter = useFilter(q, { delay: TYPING_MS });
   const [said, setSaid] = useState(
-    /** @type {{ answer: RunsPage, shown: number, reading: boolean } | null} */ (null),
+    /** @type {{ answer: RunsPage, reading: boolean } | null} */ (null),
   );
   // The running ones change as the stream says, the list is read again
   // when what runs changes
@@ -96,7 +95,7 @@ export function Runs({ q }) {
           "span",
           { class: "log-status", role: "status" },
           said && !(said.reading && !said.answer.total)
-            ? shownOf(said.shown, said.answer.total, said.answer.all, "session")
+            ? listCount(said.answer.total, said.answer.all, "session")
             : null,
         ),
       ),
@@ -112,8 +111,6 @@ export function Runs({ q }) {
       ask: runAsk(filter.text),
       rowsOf: (answer) => answer.runs,
       rowKey: (run) => run.id,
-      page: PAGE,
-      endless: true,
       reloads,
       caption: "Sessions",
       sortBy: "start",
@@ -139,7 +136,7 @@ export function Runs({ q }) {
         tries: PENDING_TRIES,
         label: "reading where the sessions reached",
       },
-      onAnswer: (answer, shown, reading) => setSaid({ answer, shown, reading }),
+      onAnswer: (answer, reading) => setSaid({ answer, reading }),
     }),
   ];
 }

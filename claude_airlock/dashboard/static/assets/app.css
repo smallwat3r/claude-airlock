@@ -2765,7 +2765,8 @@ button.ev__link[aria-pressed="true"] {
   border-bottom-color: var(--color-accent);
 }
 
-/* A list read a page at a time, and what is said under its toolbar */
+/* A list read a page at a time, and what is said under its toolbar. Under
+   its last row, what is still read on the left, the pages on the right */
 .paged {
   display: flex;
   flex-direction: column;
@@ -2778,6 +2779,65 @@ button.ev__link[aria-pressed="true"] {
 
 .paged__problem:empty {
   display: none;
+}
+
+.paged__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.paged__reading {
+  display: inline-flex;
+  align-items: center;
+  margin: var(--space-2) var(--space-3);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.paged__reading:empty {
+  display: none;
+}
+
+/* A page turned to is said once it takes long enough to be noticed */
+.paged__reading--late {
+  animation: late 0s var(--duration-late) both;
+}
+
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
+}
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-2) var(--space-3) var(--space-2) auto;
+}
+
+.pager .seg {
+  justify-content: center;
+  min-width: calc(3ch + 2 * var(--space-2));
+  height: calc(var(--size-control-sm) - 2 * var(--size-hairline));
+  padding: 0 var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.pager .seg[aria-current="page"] {
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+}
+
+.pager .seg:disabled,
+.pager .pager__gap {
+  color: var(--color-text-tertiary);
+  background: transparent;
+  cursor: default;
 }
 
 .list-note {

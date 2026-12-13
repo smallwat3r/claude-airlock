@@ -1,15 +1,17 @@
 // The links of the pages (router.js): each part encoded, and none to a
 // conversation no page opens. Where the reader is taken back to from the
 // page that says the dashboard is locked, and what an address keeps of a
-// page: its query and the tab chosen on it.
+// page: its query, the tab chosen on it and the page of each of its lists.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   conversationHref,
+  currentPage,
   currentTab,
   followHash,
   goLocked,
+  keepPage,
   keepQuery,
   pushQuery,
   keepTab,
@@ -133,6 +135,36 @@ test("a query that takes the reader elsewhere keeps the page as it was for Back"
   keepQuery("near:78");
   pushQuery("near:78 ");
   assert.deepEqual(entries, []);
+});
+
+test("the page of a list is kept in the address under its name, with the rest", () => {
+  visit("#/projects/web-1?q=status%3Arunning");
+  assert.equal(currentPage("sessions-page"), 1);
+  keepPage("sessions-page", 3);
+  keepPage("conversations-page", 2);
+  assert.equal(
+    location.hash,
+    "#/projects/web-1?q=status%3Arunning&sessions-page=3&conversations-page=2",
+  );
+  assert.equal(currentPage("sessions-page"), 3);
+  assert.equal(currentPage("conversations-page"), 2);
+  // A query typed keeps the pages, which the lists turn back to their first
+  keepQuery("is:wrong");
+  assert.equal(currentPage("sessions-page"), 3);
+  // Their first is the page a link without one opens on
+  keepPage("sessions-page", 1);
+  keepPage("conversations-page", 1);
+  assert.equal(location.hash, "#/projects/web-1?q=is%3Awrong");
+  assert.deepEqual(entries, []);
+});
+
+test("a page of a link that is no page is the first", () => {
+  for (const said of ["0", "-2", "2.5", "x", "", "1e3", "9999999", "03"]) {
+    visit(`#/network?page=${said}`);
+    assert.equal(currentPage("page"), 1, said);
+  }
+  visit("#/network?page=12");
+  assert.equal(currentPage("page"), 12);
 });
 
 test("a tab of a link is cut to what a name of one can be", () => {
