@@ -1,9 +1,10 @@
-// What went wrong in a conversation, first in its overview: each failed
-// call, refused connection, failed hook, error of the API and what else
-// was flagged, those alike once with how many there were, read apart from
-// its trace (see troubles.py). Each says what it was and the line that
-// says what went wrong, and leads to its latest event among those around
-// it, and to what is tied to it.
+// What went wrong in a conversation, first in its overview: what --trace
+// flagged in it, each with how many and leading to its events, then each
+// failed call, refused connection, failed hook, error of the API and what
+// else was flagged, those alike once with how many there were, read apart
+// from its trace (see troubles.py). Each says what it was and the line
+// that says what went wrong, and leads to its latest event among those
+// around it, and to what is tied to it.
 
 import { h } from "preact";
 import { api } from "../api.js";
@@ -15,7 +16,7 @@ import { wrongRow } from "../components/table.js";
 import { Empty, useFirst } from "../components/ui.js";
 import { EventsLink, PartPending, useTracePart } from "./parts.js";
 
-/** @import { TraceRead, Trouble } from "../types" */
+/** @import { TraceFlagged, TraceRead, Trouble } from "../types" */
 
 // What each kind of trouble is called, before what it was
 /** @type {Record<Trouble["kind"], string>} */
@@ -28,11 +29,55 @@ const KIND_SAID = {
 };
 
 /**
+ * What --trace flags of one kind: its count among the trace's, what one
+ * and many of it are said as, and the events that find it by what the
+ * line of each says (see EVENT_QUERY)
+ * @typedef {{ key: keyof TraceFlagged, one: string, many: string, query: string }} Flag
+ */
+
+/** @type {readonly Flag[]} */
+const FLAGS = Object.freeze([
+  {
+    key: "injection",
+    one: "read that looks like planted instructions",
+    many: "reads that look like planted instructions",
+    query: EVENT_QUERY.planted,
+  },
+  {
+    key: "outside_sandbox",
+    one: "call acted outside the sandbox, through Anthropic",
+    many: "calls acted outside the sandbox, through Anthropic",
+    query: EVENT_QUERY.outsideSandbox,
+  },
+  {
+    key: "secrets",
+    one: "call of Claude's file tools on a file of secrets",
+    many: "calls of Claude's file tools on files of secrets",
+    query: EVENT_QUERY.secrets,
+  },
+  {
+    key: "removed",
+    one: "entry taken out of the transcript after the launcher copied it",
+    many: "entries taken out of the transcript after the launcher copied it",
+    query: EVENT_QUERY.removed,
+  },
+  {
+    key: "put_in",
+    one: "entry put in the transcript after the launcher copied it",
+    many: "entries put in the transcript after the launcher copied it",
+    query: EVENT_QUERY.putIn,
+  },
+]);
+
+// How gravely what was flagged went wrong: nothing it stopped
+const FLAGGED_GRAVITY = "serious";
+
+/**
  * How gravely a trouble went wrong: all but what was flagged and no more
  * stopped something
  * @param {Trouble} one
  */
-const troubleGravity = (one) => (one.kind === "other" ? "serious" : "critical");
+const troubleGravity = (one) => (one.kind === "other" ? FLAGGED_GRAVITY : "critical");
 
 /**
  * One trouble: how many times, of what kind, what it was, leading to its
@@ -96,9 +141,30 @@ function TroubleRow({ one, slug, id }) {
 }
 
 /**
+ * What was flagged of one kind, with how many, leading to its events
+ * @param {{ flag: Flag, count: number, slug: string, id: string }} props
+ */
+function FlaggedRow({ flag, count, slug, id }) {
+  return h(
+    "li",
+    { class: cx("trouble", wrongRow(FLAGGED_GRAVITY)), "data-row": "" },
+    h(
+      "div",
+      { class: "trouble__head" },
+      h("span", { class: "trouble__kind" }, KIND_SAID.other),
+      h(
+        EventsLink,
+        { slug, id, q: flag.query, title: "Its events", className: "trouble__what" },
+        fmt.plural(count, flag.one, flag.many),
+      ),
+    ),
+  );
+}
+
+/**
  * What went wrong in a conversation, read apart and again as its trace
- * is: the first so many troubles, then all on a click, and the way to
- * every event that went wrong
+ * is: what was flagged first, then the first so many troubles, all on a
+ * click, and the way to every event that went wrong
  * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
  */
 export function TroublesSection({ slug, id, trace, first }) {
@@ -113,6 +179,9 @@ export function TroublesSection({ slug, id, trace, first }) {
     h(
       "ol",
       { class: "troubles__list", "aria-label": "What went wrong" },
+      FLAGS.filter((flag) => trace.flagged[flag.key] > 0).map((flag) =>
+        h(FlaggedRow, { key: flag.key, flag, count: trace.flagged[flag.key], slug, id }),
+      ),
       troubles.slice(0, most).map((one) => h(TroubleRow, { key: `${one.i}`, one, slug, id })),
     ),
     h(

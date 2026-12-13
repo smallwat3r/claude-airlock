@@ -1,9 +1,9 @@
-// A conversation as --trace tells of it: its figures, what was flagged,
-// and its tabs, each a card that says what it holds: its overview (see
-// sections.js), its events, the commands the sandbox ran, what Claude
-// was told, the files and pages it touched, where it connected, what it
-// reached past its work, the health of the sandbox and where it is kept.
-// Shown on its own page and on the page of the run it belongs to.
+// A conversation as --trace tells of it: its figures and its tabs, each
+// a card that says what it holds: its overview (see sections.js), its
+// events, the commands the sandbox ran, what Claude was told, the files
+// and pages it touched, where it connected, what it reached past its
+// work, the health of the sandbox and where it is kept. Shown on its own
+// page and on the page of the run it belongs to.
 
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -38,7 +38,6 @@ import { NotFound } from "./locked.js";
 import { NetworkTab } from "./net.js";
 import { sectionsOf, TABS, tabOpened } from "./outline.js";
 import {
-  EventsLink,
   eventsTitle,
   Failed,
   healthMissing,
@@ -64,7 +63,7 @@ import { TurnsSection } from "./turns.js";
 /** @import { Has, PartId, SectionId, TabId } from "./outline.js" */
 /** @import { Opened } from "./parts.js" */
 /** @import { Card } from "./sections.js" */
-/** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RecordShelf, RunRef, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RecordShelf, RunRef, TraceAnswer, TraceRead } from "../types" */
 
 // The rows each section of the overview shows of its tables and lists at
 // first, the rest on a click
@@ -85,65 +84,6 @@ const FIRST_FILES = 40;
  * @returns {answer is ReadAnswer}
  */
 const isRead = (answer) => !answer.trace.why;
-
-/**
- * What was flagged in a conversation, each kind on a line that leads to
- * its events, found by what the line of each says (see EVENT_QUERY)
- * @param {{ flagged: TraceFlagged, slug: string, id: string }} props
- */
-function FlaggedBox({ flagged, slug, id }) {
-  /** @type {{ count: number, one: string, many: string, query: string }[]} */
-  const all = [
-    {
-      count: flagged.injection,
-      one: "read that looks like planted instructions",
-      many: "reads that look like planted instructions",
-      query: EVENT_QUERY.planted,
-    },
-    {
-      count: flagged.outside_sandbox,
-      one: "call acted outside the sandbox, through Anthropic",
-      many: "calls acted outside the sandbox, through Anthropic",
-      query: EVENT_QUERY.outsideSandbox,
-    },
-    {
-      count: flagged.secrets,
-      one: "call of Claude's file tools on a file of secrets",
-      many: "calls of Claude's file tools on files of secrets",
-      query: EVENT_QUERY.secrets,
-    },
-    {
-      count: flagged.removed,
-      one: "entry taken out of the transcript after the launcher copied it",
-      many: "entries taken out of the transcript after the launcher copied it",
-      query: EVENT_QUERY.removed,
-    },
-    {
-      count: flagged.put_in,
-      one: "entry put in the transcript after the launcher copied it",
-      many: "entries put in the transcript after the launcher copied it",
-      query: EVENT_QUERY.putIn,
-    },
-  ];
-  const shown = all.filter((each) => each.count > 0);
-  if (!shown.length) return null;
-  return h(
-    "div",
-    { class: "alert alert--serious", role: "note" },
-    h("p", { class: "alert__title" }, h("span", { "aria-hidden": "true" }, "! "), "flagged"),
-    h(
-      "ul",
-      { class: "alert__list" },
-      shown.map(({ count, one, many, query }) =>
-        h(
-          "li",
-          { key: query },
-          h(EventsLink, { slug, id, q: query }, fmt.plural(count, one, many)),
-        ),
-      ),
-    ),
-  );
-}
 
 /**
  * Where a figure leads, and what its link says
@@ -744,7 +684,6 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
       // The tab chosen is kept in the page's link, which opens on it again
       onSelect: keepTab,
     },
-    h(FlaggedBox, { flagged: trace.flagged, slug, id }),
     h(FigureStats, { slug, id, trace, embedded }),
     live
       ? h(LiveBar, {

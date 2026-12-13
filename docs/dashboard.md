@@ -141,9 +141,8 @@ its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration), each a link to what makes it up (the calls that failed, the
-events that went wrong, its turns), and what `--trace` flagged in it,
-each line a link to those events, then its tabs in a bar, each with its count and a line on what
-it holds, in three groups: what happened (overview, events, commands),
+events that went wrong, its turns), then its tabs in a bar, each with
+its count and a line on what it holds, in three groups: what happened (overview, events, commands),
 what Claude was told and what it touched (context, files, net, access),
 and its sandbox (health, record). The page opens on the overview: what
 went wrong and where its time went, one box above another, the
@@ -178,7 +177,9 @@ database it was refused](img/dashboard-conversation.png)
 
 The overview's boxes:
 
-- **went wrong**: only when something did, first. One row for each
+- **went wrong**: only when something did, first. At its top what
+  `--trace` flagged, such as reads that look like planted instructions,
+  each with how many and a link to those events. Then one row for each
   failed call, refused or denied connection, failed hook, error of the
   API and anything else flagged, with what it was and the line that
   says what went wrong: the last line of the output that names an

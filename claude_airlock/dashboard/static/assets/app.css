@@ -2159,12 +2159,6 @@ button.ev__link[aria-pressed="true"] {
   font-weight: var(--weight-bold);
 }
 
-.alert__list {
-  margin: var(--space-1) 0 0;
-  padding-left: var(--space-5);
-  color: var(--color-text-primary);
-}
-
 .conversation {
   display: flex;
   flex-direction: column;
