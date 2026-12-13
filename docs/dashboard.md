@@ -227,9 +227,10 @@ refused](img/dashboard-conversation.png)
   when it was last changed, files outside the project marked. A row
   opens on its calls, each with its time, its turn and why it was made
   when Claude said, and the diff of an edit or what a write put in the
-  file. Below, the files written outside the project, and the pages
-  fetched, by host. In the events too, the lines a diff adds and
-  removes are in green and red.
+  file. Below, the files written outside the project, the files Claude
+  read and the searches it made with Grep and Glob, those outside the
+  project first and marked, and the pages fetched, by host. In the
+  events too, the lines a diff adds and removes are in green and red.
 - **net**: where the session connected. Each destination with its port,
   protocol, connections and bytes each way, in red those denied,
   refused or unanswered, and hosts no earlier session reached marked

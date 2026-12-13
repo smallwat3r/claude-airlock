@@ -210,6 +210,17 @@ def _largest(counts: Counter[str], most: int = MOST_LISTED) -> list[dict]:
     ]
 
 
+def _outside_first(counts: Counter[str], outside: set[str]) -> list[dict]:
+    """The names counted, those outside the project first, then the most
+    counted, each marked whether it is outside and said as _largest says
+    it: no more than MOST_LISTED, those outside not lost past them."""
+    ranked = sorted(counts.items(), key=lambda item: (item[0] not in outside, -item[1]))
+    return [
+        {"name": flat(name), "count": count, "outside": name in outside}
+        for name, count in ranked[:MOST_LISTED]
+    ]
+
+
 def _most(counts: Counter[str], most: int = MOST_LISTED) -> dict[str, int]:
     """The names counted most with the count of each, the largest first,
     for what a page looks up by its name: a session names as many tools
@@ -390,7 +401,7 @@ class Tally:
 def figures_said(figures: Figures) -> dict:
     """The figures of a session's transcripts, see Figures, as values."""
     tokens = figures.tokens
-    written = figures.written
+    written, read = figures.written, figures.read
     return {
         "first": _epoch(figures.first),
         "last": _epoch(figures.last),
@@ -413,11 +424,17 @@ def figures_said(figures: Figures) -> dict:
             flat(path) for path in sorted(written.outside)[:MOST_LISTED]
         ],
         "pages": _largest(figures.pages),
+        "read": _outside_first(read.files, read.files_outside),
+        "searched": _outside_first(read.searches, read.searches_outside),
         "counted": {
             "by_tool": _counted(figures.calls),
             "written": _counted(written.counts),
             "written_outside": _counted(Counter(written.outside)),
             "pages": _counted(figures.pages),
+            "read": _counted(read.files),
+            "read_outside": _counted(Counter(read.files_outside)),
+            "searched": _counted(read.searches),
+            "searched_outside": _counted(Counter(read.searches_outside)),
         },
     }
 

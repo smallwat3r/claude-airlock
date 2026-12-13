@@ -22,6 +22,7 @@ from packets import (
     read_parts,
     tcp,
 )
+from transcribed import PROJECT, call
 
 from claude_airlock.dashboard import reach as reach_module
 from claude_airlock.dashboard.catalogue import Project, Run, Status
@@ -66,6 +67,7 @@ from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Network
 from claude_airlock.report.transcripts.summary import (
     Flagged,
+    Read,
     Written,
     session_figures,
 )
@@ -484,7 +486,63 @@ class CountedTest:
             "written": {"all": MOST_LISTED + 2, "count": MOST_LISTED + 2},
             "written_outside": {"all": MOST_LISTED + 1, "count": MOST_LISTED + 1},
             "pages": {"all": 2, "count": 4},
+            "read": {"all": 0, "count": 0},
+            "read_outside": {"all": 0, "count": 0},
+            "searched": {"all": 0, "count": 0},
+            "searched_outside": {"all": 0, "count": 0},
         }
+
+    def test_what_was_read_and_searched_is_outside_by_where_it_looked(self):
+        entries = [
+            call("r1", "Read", file_path="/etc/hosts"),
+            call("r2", "Read", file_path="src/a.py"),
+            call("r3", "Read", file_path="src/a.py"),
+            call("g1", "Grep", pattern="TODO"),
+            call("g2", "Grep", pattern="key", path="/home/me/.ssh"),
+            call("g3", "Glob", pattern="/etc/**/*.conf"),
+            call("g4", "Glob", pattern="**/*.py", path="../other"),
+            call("g5", "Grep", pattern=["not", "a", "pattern"]),
+            # A command reads what it likes: the commands tab has it
+            call("b1", "Bash", command="cat /etc/passwd"),
+        ]
+        read = session_figures(entries, PROJECT).read
+        assert read.files == Counter({"/etc/hosts": 1, "src/a.py": 2})
+        assert read.files_outside == {"/etc/hosts"}
+        assert set(read.searches) == {
+            "Grep TODO",
+            "Grep key in /home/me/.ssh",
+            "Glob /etc/**/*.conf",
+            "Glob **/*.py in ../other",
+        }
+        assert read.searches_outside == {
+            "Grep key in /home/me/.ssh",
+            "Glob /etc/**/*.conf",
+            "Glob **/*.py in ../other",
+        }
+
+    def test_the_files_read_outside_the_project_first_never_lost_past_the_most(self):
+        inside = Counter({f"/project/f{at}": 9 for at in range(MOST_LISTED)})
+        read = Read(
+            inside + Counter({"/etc/hosts": 1}),
+            {"/etc/hosts"},
+            Counter({"Grep TODO": 4, "Grep key in /home/me/.ssh": 1}),
+            {"Grep key in /home/me/.ssh"},
+        )
+        said = figures_said(
+            dataclasses.replace(session_figures([], "/project"), read=read)
+        )
+        assert len(said["read"]) == MOST_LISTED
+        assert said["read"][0] == {"name": "/etc/hosts", "count": 1, "outside": True}
+        assert not said["read"][1]["outside"]
+        assert said["searched"] == [
+            {"name": "Grep key in /home/me/.ssh", "count": 1, "outside": True},
+            {"name": "Grep TODO", "count": 4, "outside": False},
+        ]
+        assert said["counted"]["read"] == {
+            "all": MOST_LISTED + 1,
+            "count": 9 * MOST_LISTED + 1,
+        }
+        assert said["counted"]["read_outside"] == {"all": 1, "count": 1}
 
 
 def a_run(

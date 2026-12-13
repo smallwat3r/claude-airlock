@@ -54,7 +54,7 @@ import { TurnsTab, turnsCard } from "./turns.js";
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, OutsideCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
@@ -569,6 +569,18 @@ const ranked = (counts) =>
   Object.entries(counts)
     .map(([name, count]) => ({ name, count }))
     .sort((left, right) => right.count - left.count);
+
+/**
+ * Names and their counts, those outside the project marked as a row
+ * written outside it is
+ * @param {readonly OutsideCount[]} items
+ */
+const outsideMarked = (items) =>
+  items.map(({ name, count, outside }) => ({
+    name,
+    count,
+    wrong: outside ? { gravity: /** @type {const} */ ("warning"), tag: "outside" } : undefined,
+  }));
 
 /** @param {{ trace: TraceRead, live: boolean, opened: Opened }} props */
 function ToolsTab({ trace, live, opened }) {
@@ -1136,8 +1148,9 @@ function CommandsTab({ slug, id, trace, live }) {
 
 /**
  * The files the conversation changed, each opening on the calls that did
- * and what they changed, then those written outside the project and the
- * pages it fetched
+ * and what they changed, then those written outside the project, the
+ * files it read and the searches it made, those outside the project
+ * first, and the pages it fetched
  * @param {{ slug: string, id: string, trace: TraceRead, opened: Opened }} props
  */
 function FilesTab({ slug, id, trace, opened }) {
@@ -1173,6 +1186,22 @@ function FilesTab({ slug, id, trace, opened }) {
           : h("p", { class: "text-quiet" }, "nothing"),
         h(Unlisted, { all: counted.written_outside.all, listed: outside }),
       ),
+      h(ListBox, {
+        title: "files read",
+        items: outsideMarked(figures.read),
+        opened,
+        all: counted.read.all,
+        empty: "no file was read with Read",
+        most: MOST_FILES,
+      }),
+      h(ListBox, {
+        title: "searched, with Grep and Glob",
+        items: outsideMarked(figures.searched),
+        opened,
+        all: counted.searched.all,
+        empty: "no search",
+        most: MOST_FILES,
+      }),
       h(ListBox, {
         title: "pages fetched, by host",
         items: figures.pages,
@@ -1500,6 +1529,8 @@ function tabCards(trace, live) {
   const outside = figures.counted.written_outside.all;
   const pages = figures.counted.pages.count;
   const fetched = pages ? `${fmt.plural(pages, "page")} fetched` : null;
+  const reads = figures.counted.read.all;
+  const read = reads ? `${fmt.plural(reads, "file")} read` : null;
   const peak = Math.max(0, ...health.points.map((point) => point.memory).filter(fmt.isNumber));
   const once = live ? "once over" : "none recorded";
   // Of a live session, no count until it is over: not one of nothing
@@ -1540,7 +1571,7 @@ function tabCards(trace, live) {
           count: written,
           detail: trace.changes.changes
             ? `${linesSaid(trace.changes)} lines`
-            : (fetched ?? "none written"),
+            : (read ?? fetched ?? "none written"),
         },
     health: health.samples
       ? health.out_of_memory

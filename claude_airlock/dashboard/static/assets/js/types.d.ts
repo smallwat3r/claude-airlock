@@ -484,12 +484,25 @@ export interface TraceFigures extends Figures {
   written_outside: string[];
   /** The hosts it fetched pages from. */
   pages: NamedCount[];
+  /** The files it read with Claude Code's Read, those outside the project first, then the most read. */
+  read: OutsideCount[];
+  /** Its searches with Grep and Glob, by pattern and where, those that looked outside the project first. */
+  searched: OutsideCount[];
   counted: {
     by_tool: Counted;
     written: Counted;
     written_outside: Counted;
     pages: Counted;
+    read: Counted;
+    read_outside: Counted;
+    searched: Counted;
+    searched_outside: Counted;
   };
+}
+
+/** A name and its count, marked when it is outside the project. */
+export interface OutsideCount extends NamedCount {
+  outside: boolean;
 }
 
 /** A subagent of a trace, as its events tell it. */

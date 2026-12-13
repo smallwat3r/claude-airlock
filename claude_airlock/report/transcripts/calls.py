@@ -9,6 +9,7 @@ the session's to write: nothing of them is trusted, see events.py."""
 from __future__ import annotations
 
 import difflib
+import os
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
@@ -41,10 +42,12 @@ from .heredocs import without_heredocs
 from .outcomes import (
     AGENT_TOOLS,
     FILE_TOOLS,
+    GLOB,
     OUTSIDE_FLAG,
     OUTSIDE_SANDBOX_FLAG,
     OWN_FILE_TOOLS,
     PATH_KEYS,
+    READ_TOOL,
     SEARCH_TOOLS,
     SECRETS_FLAG,
     SEND_MESSAGE,
@@ -924,3 +927,34 @@ def written_paths(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
         if entry.get("type") == "user":
             for file in files_changed(entry, ""):
                 yield file.path, entry_cwd(entry)
+
+
+def read_paths(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
+    """The path of each file the session read with Claude Code's Read,
+    once for every call that did, with the directory the session was in
+    then, see written_paths."""
+    for entry, block in tool_calls(entries):
+        if block.get("name") == READ_TOOL:
+            path = file_path(call_input(block))
+            if path is not None:
+                yield path, entry_cwd(entry)
+
+
+def searches_made(entries: list[dict]) -> Iterator[tuple[str, str, str | None]]:
+    """Each search the session made with a tool of Claude Code's (see
+    SEARCH_TOOLS), once for every call: as it is told, by the tool, its
+    pattern and where it looked where it says, then where it looked, and
+    the directory the session was in then, see written_paths. A search
+    that says no place looks where the session was, but a Glob whose
+    pattern starts at the root, which looks there."""
+    for entry, block in tool_calls(entries):
+        name = block.get("name")
+        given = call_input(block)
+        pattern = given.get("pattern")
+        if name not in SEARCH_TOOLS or not isinstance(pattern, str):
+            continue
+        path = given.get("path")
+        where = path if isinstance(path, str) else ""
+        said = f"{name} {pattern} in {where}" if where else f"{name} {pattern}"
+        rooted = name == GLOB and os.path.isabs(pattern)
+        yield said, where or (pattern if rooted else "."), entry_cwd(entry)

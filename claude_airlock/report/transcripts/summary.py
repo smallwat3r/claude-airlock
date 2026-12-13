@@ -12,14 +12,14 @@ from __future__ import annotations
 import operator
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, field
 from datetime import datetime
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from ...events import Event, Kind, flat, labelled
 from ..brief import PREVIEW_WIDTH, amount, shortened
-from .calls import written_paths
+from .calls import read_paths, searches_made, written_paths
 from .entries import (
     INPUT_TOKENS,
     block_text,
@@ -311,7 +311,8 @@ class Figures:
     the session cost, the files it wrote and the hosts it fetched pages
     from, and how many subagents did something. What the header of its
     trace says of it (see summary) and what --trace stats sums of it (see
-    Stats.add), which then agree."""
+    Stats.add), which then agree. And what it read and searched with
+    Claude Code's tools, which the dashboard shows."""
 
     first: datetime | None
     last: datetime | None
@@ -324,6 +325,7 @@ class Figures:
     written: Written
     pages: Counter[str]
     subagents: int = 0
+    read: Read = field(default_factory=lambda: Read(Counter(), set(), Counter(), set()))
 
 
 def subagents_counted(entries: list[dict]) -> int:
@@ -359,6 +361,7 @@ def session_figures(entries: list[dict], project_dir: str) -> Figures:
         files_written(entries, project_dir),
         pages_fetched(entries),
         subagents_counted(entries),
+        reads_of(entries, project_dir),
     )
 
 
@@ -452,6 +455,31 @@ class Written(NamedTuple):
 
     counts: Counter[str]
     outside: set[str]
+
+
+class Read(NamedTuple):
+    """Each file a session read with Claude Code's Read and each search
+    it made with one of its tools, with how often, and of each the ones
+    outside the project: a file by its path, a search by where it looked,
+    see searches_made."""
+
+    files: Counter[str]
+    files_outside: set[str]
+    searches: Counter[str]
+    searches_outside: set[str]
+
+
+def reads_of(entries: list[dict], project_dir: str) -> Read:
+    """What the session read and searched, see Read: outside the project
+    as a file written is, see files_written."""
+    files = list(read_paths(entries))
+    searches = list(searches_made(entries))
+    return Read(
+        Counter(path for path, _ in files),
+        {path for path, cwd in files if outside(path, project_dir, cwd)},
+        Counter(said for said, _, _ in searches),
+        {said for said, where, cwd in searches if outside(where, project_dir, cwd)},
+    )
 
 
 def files_written(entries: list[dict], project_dir: str) -> Written:
