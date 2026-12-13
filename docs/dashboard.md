@@ -192,7 +192,8 @@ The overview's boxes:
   still running are dashed. A pause of over a minute, such as Claude
   waiting for your next prompt, is folded to a narrow grey gap that
   says how long it was where there is room. Drag across the chart, or click a turn, to zoom
-  in, and `zoom out` or `Escape` to see it all again. Pointing at a bar
+  in, then a link shows the events of the turns in view, and `zoom out`
+  or `Escape` shows it all again. Pointing at a bar
   says what it was, and a click shows it in the events. With the chart
   focused, the arrow keys step from one call or connection to the next
   and `Enter` opens it.

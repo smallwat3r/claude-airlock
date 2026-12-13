@@ -8,8 +8,9 @@
 // hatched. A pause longer than FOLD_AFTER, as between turns, is folded to
 // a narrow gap that says how long it was.
 //
-// Dragging across it, or a click on a turn, zooms in on that time, a
-// pointer over a bar says what it is and a click leads to its event. With the focus on it, the
+// Dragging across it, or a click on a turn, zooms in on that time, with
+// a link to the events of the turns it shows. A pointer over a bar says
+// what it is and a click leads to its event. With the focus on it, the
 // arrow keys go from one call or connection to the next and Enter opens
 // it, Escape lets go of it, then zooms out.
 
@@ -423,6 +424,14 @@ const laneHeight = (lane) => (lane.kind === "memory" || lane.kind === "cpu" ? HE
  * @param {number} t
  */
 const turnAt = (turns, t) => turns.filter((turn) => turn.start <= t).at(-1);
+
+/**
+ * The numbers of the turns a zoom shows some of
+ * @param {readonly TimelineTurn[]} turns
+ * @param {readonly [number, number]} zoom
+ */
+export const turnsIn = (turns, [from, to]) =>
+  turns.filter((turn) => turn.start <= to && turn.start + turn.took >= from).map((turn) => turn.n);
 
 /**
  * The time a turn is zoomed in on: all of it, with a little room on
@@ -853,6 +862,9 @@ export function Timeline({ answer, agents, health, slug, id }) {
     : 0;
   const failed = answer.calls.some((call) => call.failed) || answer.net.some((one) => one.failed);
   const running = answer.calls.some((call) => call.running);
+  // The turns zoomed in on, whose events a link shows
+  const zoomed = zoom ? turnsIn(answer.turns, zoom) : [];
+  const zoomedQuery = zoomed.length ? `turn:${zoomed.join(",")}` : "";
   const cut = answer.counted.calls > answer.calls.length || answer.counted.net > answer.net.length;
 
   return h(
@@ -874,6 +886,17 @@ export function Timeline({ answer, agents, health, slug, id }) {
         answer.net.length ? h(LegendItem, { which: "net", label: "connection" }) : null,
         axis.folds.length ? h(LegendItem, { which: "fold", label: "pause folded" }) : null,
       ),
+      zoomedQuery
+        ? h(
+            "a",
+            {
+              class: "link timeline__events",
+              href: link.conversation(slug, id, zoomedQuery, "events"),
+              title: `What happened in them, in the events: ${zoomedQuery}`,
+            },
+            `events of ${zoomed.length > 1 ? "turns" : "turn"} ${zoomed.join(", ")}`,
+          )
+        : null,
       zoom
         ? h(
             "button",

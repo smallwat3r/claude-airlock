@@ -3048,6 +3048,10 @@ button.ev__link:hover {
   padding-block: var(--space-1);
 }
 
+.timeline__events {
+  font-size: var(--text-xs);
+}
+
 .timeline__body {
   position: relative;
 }

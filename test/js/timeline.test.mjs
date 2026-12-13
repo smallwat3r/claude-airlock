@@ -16,6 +16,7 @@ import {
   timelineSaid,
   timeTicks,
   turnZoom,
+  turnsIn,
 } from "/assets/js/components/timeline.js";
 
 const NOTHING = {
@@ -207,6 +208,17 @@ test("a call leads to it in the events, a mark to those of its kind in its turn,
     "#/projects/api/conversations/c1?q=turn%3A2+what%3Aapi&tab=events",
   );
   assert.equal(href({ kind: "step", of: { t: 1 } }), null);
+});
+
+test("a zoom links to the events of the turns it shows some of", () => {
+  const turns = [
+    { n: 1, start: 1000, took: 100, prompt: "", first: 0 },
+    { n: 2, start: 2000, took: 50, prompt: "", first: 9 },
+    { n: 3, start: 3000, took: 10, prompt: "", first: 20 },
+  ];
+  assert.deepEqual(turnsIn(turns, turnZoom(turns[0])), [1]);
+  assert.deepEqual(turnsIn(turns, [1050, 2010]), [1, 2]);
+  assert.deepEqual(turnsIn(turns, [1200, 1900]), []);
 });
 
 test("the tooltip says a call's tool, its subagent, when it started, how long it ran and its line", () => {
