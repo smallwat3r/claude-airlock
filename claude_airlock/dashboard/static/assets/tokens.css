@@ -92,9 +92,7 @@
   --size-event: 2.75rem;
   --size-topbar: 2.25rem;
   --size-statusline: 1.5rem;
-  /* The rail of a conversation's tabs, and the least a tab takes of a
-     line where they are a grid */
-  --size-rail: 14rem;
+  /* The least a conversation's tab takes of the line of them */
   --size-tab-min: 9rem;
   --size-page: 120rem;
   --size-feed: 32rem;

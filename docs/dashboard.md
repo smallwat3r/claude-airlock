@@ -147,14 +147,14 @@ the tools and the commands. A click on a box's title folds it, and the
 page remembers that for the next conversation. Long lists show their
 first 10 rows, with a button for the rest.
 
-Below the boxes, its tabs down the left, each with its count and a line
-on what it holds, in three groups: what happened and what Claude was
+Below the boxes, its tabs in a bar, each with its count and a line on
+what it holds, in three groups: what happened and what Claude was
 told (events, context), what it touched (files, net, access), and its
 sandbox (health, record). On a wide screen the tabs and a tab's
 contents are a box as high as the window: with the pointer over the
 contents they scroll on their own, each tab keeping its place, and over
-the tabs the page scrolls. On a narrow screen the tabs wrap above the
-contents and the page scrolls. The keys `1` to `7` open the tabs in
+the tabs the page scrolls. On a narrow screen the tabs wrap onto more
+lines and the page scrolls. The keys `1` to `7` open the tabs in
 order, from anywhere on the page, and `Ctrl-K` offers the tabs and the
 boxes alike. While a long conversation is read, which takes a few
 seconds, the page already shows its title, figures, tools and files,

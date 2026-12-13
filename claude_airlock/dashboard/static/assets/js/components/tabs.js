@@ -1,13 +1,12 @@
 // Tabs, as the ARIA pattern has them: arrows move between them, the panel
-// follows the selection. A rail down the left of the panel, each tab
-// saying what its panel holds: its key, its label and count, and a detail
-// in its tone. The keys 1 to 9 and 0 choose them (see pressTab). On a
-// screen wide and tall enough, the rail and the panel are a box as high
-// as the window, and the panel scrolls what it holds under the pointer,
-// as each tab was left: what a tab holds can be long, a conversation's
-// events. Over the rail the page scrolls. On a narrow screen the tabs are
-// a grid over the panel, wrapped, never one line to scroll along, and the
-// page scrolls.
+// follows the selection. A bar over the panel, each tab saying what its
+// panel holds: its key, its label and count, and a detail in its tone,
+// wrapped onto more lines on a narrow screen, never one line to scroll
+// along. The keys 1 to 9 and 0 choose them (see pressTab). On a screen
+// wide and tall enough, the bar and the panel are a box as high as the
+// window, and the panel scrolls what it holds under the pointer, as each
+// tab was left: what a tab holds can be long, a conversation's events.
+// Over the bar the page scrolls. On a narrow screen the page scrolls.
 
 import { h } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -31,9 +30,8 @@ import * as fmt from "../format.js";
  * @property {() => ComponentChildren} render
  */
 
-// The keys that move between the tabs, by how far: down the rail, and
-// along the grid it is on a narrow screen
-const MOVES = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 };
+// The keys that move between the tabs, by how far along the bar
+const MOVES = { ArrowRight: 1, ArrowLeft: -1 };
 // The keys that choose a tab, the first tab's first
 export const TAB_KEYS = /** @type {const} */ (["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
 // How far down the window tabs a key chose may be without being brought
@@ -168,7 +166,7 @@ export function Tabs({ items, label, initial, onSelect }) {
         class: "tabs",
         role: "tablist",
         "aria-label": label,
-        "aria-orientation": "vertical",
+        "aria-orientation": "horizontal",
         "data-tabs": "",
       },
       items.map((item, at) => {
