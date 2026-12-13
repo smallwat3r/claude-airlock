@@ -385,7 +385,7 @@ class WatcherTest(LauncherTest):
         self, proc: Path, out: io.StringIO, aloud: io.StringIO | None = None
     ) -> watcher.Watch:
         def read(pid: int) -> procwatch.ProcessRead:
-            return "100", 7, "/usr/bin/cat", ["cat", "x"]
+            return "100", 7, "/usr/bin/cat", ["cat", "x"], False
 
         return watcher.Watch(
             out,
@@ -422,7 +422,7 @@ class WatcherTest(LauncherTest):
         self.cleanup.callback(aloud.close)
         watch = watcher.Watch(
             io.StringIO(),
-            read_process=lambda pid: ("100", 7, "/usr/bin/cat", ["cat", "x"]),
+            read_process=lambda pid: ("100", 7, "/usr/bin/cat", ["cat", "x"], False),
             secrets=session_secrets(),
             proc=str(proc),
             aloud=aloud,
@@ -445,7 +445,10 @@ class WatcherTest(LauncherTest):
         proc = self.holding(812, key)
         out = io.StringIO()
         programs = iter(
-            [("100", 7, "/bin/bash", ["bash"]), ("100", 7, "/usr/bin/scp", ["scp"])]
+            [
+                ("100", 7, "/bin/bash", ["bash"], False),
+                ("100", 7, "/usr/bin/scp", ["scp"], False),
+            ]
         )
         watch = watcher.Watch(
             out,
@@ -672,7 +675,7 @@ class WatcherTest(LauncherTest):
         out = io.StringIO()
         watch = watcher.Watch(
             out,
-            read_process=lambda pid: ("1", 7, "/bin/cat", ["cat"]),
+            read_process=lambda pid: ("1", 7, "/bin/cat", ["cat"], False),
             proc=str(proc),
             aloud=io.StringIO(),
         )

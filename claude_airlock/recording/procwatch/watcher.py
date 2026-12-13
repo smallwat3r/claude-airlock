@@ -582,12 +582,18 @@ class Watch:
 
     def _look_at_process(self, pid: int, now: float) -> None:
         """Note a process when it is new, or has become another program
-        since it was last looked at."""
+        since it was last looked at. One that exits becomes no other:
+        what it ran is what it was last seen to run, its program and
+        command line going as it exits do not make it a program of its
+        own, whose exit would then be all the record tells."""
         known = self._processes.get(pid)
         found = self._process_of(pid)
         if found is None:
             return
-        started, parent, program, argv = found
+        started, parent, program, argv, exiting = found
+        if known and exiting and known[0][0] == started:
+            self._processes[pid] = (known[0], known[1], now)
+            return
         # A process is another one when it started at another time,
         # and another program when it runs something else
         what = (started, program, argv)

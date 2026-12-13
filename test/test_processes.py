@@ -360,7 +360,7 @@ class WatcherTest:
         long = ["x" * 400]
         with mock.patch.object(watcher, "MOST_ALOUD_STARTED", 2000):
             watch = watcher.Watch(
-                io.StringIO(), lambda pid: ("2", 1, "/tmp/x", long), aloud=aloud
+                io.StringIO(), lambda pid: ("2", 1, "/tmp/x", long, False), aloud=aloud
             )
         # The disk of the launcher's state is full for a while, which a
         # session that shares it brings about, and the session starts more
@@ -389,10 +389,10 @@ class WatcherTest:
         # out, and the line would read as all that held it
         made_it, decoys = 700, list(range(701, 712))
         about = {
-            1: ("1", 0, "/sbin/docker-init", ["/sbin/docker-init"]),
-            made_it: ("5000", 650, "/tmp/.x/evil", ["evil"]),
+            1: ("1", 0, "/sbin/docker-init", ["/sbin/docker-init"], False),
+            made_it: ("5000", 650, "/tmp/.x/evil", ["evil"], False),
             **{
-                pid: (str(5000 + pid), 1, "/usr/bin/git", ["git", "cat-file"])
+                pid: (str(5000 + pid), 1, "/usr/bin/git", ["git", "cat-file"], False)
                 for pid in decoys
             },
         }
@@ -574,9 +574,30 @@ class WatcherTest:
         ):
             found = procwatch.proc.process(812)
         assert found
-        _, parent, program, _ = found
+        _, parent, program, _, exiting = found
         assert parent == 640
         assert program == deep[: procwatch.MOST_ARGUMENT] + procwatch.CUT
+        assert not exiting
+
+    def test_whether_a_process_exits_is_read_after_what_it_runs(self):
+        # It starts to exit as it is read: the kernel has taken its command
+        # line and program away, and says it exits from then on
+        exiting: list[bool] = []
+
+        def read(path: str, _: int = 0) -> bytes:
+            if path.endswith("/cmdline"):
+                exiting.append(True)
+                return b""
+            flags = b"4" if exiting else b"0"
+            return b"812 (x) R 640 0 0 0 -1 " + flags + b" 0" * 30
+
+        with (
+            mock.patch.object(procwatch.proc, "read", read),
+            mock.patch.object(os, "readlink", side_effect=PermissionError),
+        ):
+            found = procwatch.proc.process(812)
+        assert found is not None
+        assert found[2:] == ("", [], True)
 
     @reads_proc
     def test_no_more_of_a_command_line_is_read_than_what_is_kept_needs(self):
@@ -704,7 +725,7 @@ class WatcherTest:
         out, aloud = io.StringIO(), io.StringIO()
         watch = watcher.Watch(
             out,
-            lambda pid: ("2", 1, programs[pid], ["git", "fetch"]),
+            lambda pid: ("2", 1, programs[pid], ["git", "fetch"], False),
             proc=proc,
             aloud=aloud,
         )
@@ -725,7 +746,7 @@ class WatcherTest:
         ]
         # Not where it cannot tell
         out = io.StringIO()
-        watch = watcher.Watch(out, lambda pid: ("2", 1, "/x", []), aloud=aloud)
+        watch = watcher.Watch(out, lambda pid: ("2", 1, "/x", [], False), aloud=aloud)
         watch._look_at_process(812, 0.0)
         assert "image" not in json.loads(out.getvalue())
 
@@ -820,6 +841,33 @@ class WatcherTest:
         assert record.exit_of(process) == processes.Exit(gone[0]["t"], sleeper.pid)
 
     @reads_proc
+    def test_a_process_looked_at_as_it_exits_is_the_program_it_ran(self):
+        out = io.StringIO()
+        watch = watcher.Watch(out, aloud=io.StringIO())
+        sleeper = subprocess.Popen(["sleep", "30"])
+        try:
+            watch.look()
+            sleeper.kill()
+            # Ended and not waited for yet, a zombie: the kernel has taken
+            # its program and command line away
+            os.waitid(os.P_PID, sleeper.pid, os.WEXITED | os.WNOWAIT)
+            found = procwatch.proc.process(sleeper.pid)
+            watch.look()
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+        watch.look()
+        assert found is not None
+        assert found[2:] == ("", [], True)
+        seen = [json.loads(line) for line in out.getvalue().splitlines()]
+        started = [line for line in seen if line.get("pid") == sleeper.pid]
+        gone = [line for line in seen if line.get("exit") == sleeper.pid]
+        assert [line["argv"] for line in started] == [["sleep", "30"]]
+        record = noted(*seen)
+        (process,) = [one for one in record.processes if one.pid == sleeper.pid]
+        assert record.exit_of(process) == processes.Exit(gone[0]["t"], sleeper.pid)
+
+    @reads_proc
     def test_every_look_is_held_against_the_one_before_it(self):
         watch = watcher.Watch(io.StringIO(), aloud=io.StringIO())
         with mock.patch.object(watch, "_keep_pace") as paced:
@@ -902,7 +950,7 @@ class WatcherTest:
         # A helper long past its first looks waits, then becomes curl and
         # connects before the next one: the connection is put on curl
         out, aloud = io.StringIO(), io.StringIO()
-        became = ("2", 640, "/usr/bin/curl", ["curl", "-T", "secrets.tar"])
+        became = ("2", 640, "/usr/bin/curl", ["curl", "-T", "secrets.tar"], False)
         watch = self.holding(out, aloud, lambda pid: became if pid == 812 else None)
         waiting = ("2", "/bin/sh", ["sh", "-c", "sleep 3; exec curl"])
         watch._processes[812] = (waiting, 0.0, time.monotonic())
@@ -917,6 +965,30 @@ class WatcherTest:
         ]
         said = [json.loads(line) for line in aloud.getvalue().splitlines()]
         assert said[0]["argv"] == ["curl", "-T", "secrets.tar"]
+
+    def test_a_process_that_exits_becomes_no_other(self):
+        out = io.StringIO()
+        reads = iter(
+            [
+                ("2", 640, "/usr/bin/bash", ["bash", "-c", "exit 3"], False),
+                # As it exits, which it cannot make the kernel say of itself
+                ("2", 640, "", [], True),
+                ("5", 640, "", [], True),
+            ]
+        )
+        watch = watcher.Watch(out, lambda pid: next(reads), aloud=io.StringIO())
+        for pids, now in (([812], 0.0), ([812], 0.1), ([], 0.2)):
+            watch._look_at_processes(pids, now)
+        seen = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [line.get("exe", "exit") for line in seen] == ["/usr/bin/bash", "exit"]
+        record = noted(*seen)
+        (bash,) = record.processes
+        assert record.exit_of(bash) == processes.Exit(seen[1]["t"], 812)
+        # Its id taken by another, first seen as it exits: noted all the
+        # same, for what is read of it
+        watch._look_at_processes([812], 0.3)
+        (other,) = [json.loads(line) for line in out.getvalue().splitlines()][2:]
+        assert (other["pid"], other["exe"], other["argv"]) == (812, "", [])
 
     def test_who_holds_a_connection_is_said_aloud_with_those_it_comes_from(self):
         out, aloud = io.StringIO(), io.StringIO()
@@ -1055,7 +1127,7 @@ class WatcherTest:
         with mock.patch.object(watcher, "MOST_ALOUD_STARTED", 2000):
             watch = watcher.Watch(
                 out,
-                lambda pid: ("2", 1, "/usr/bin/true", ["true", str(pid)]),
+                lambda pid: ("2", 1, "/usr/bin/true", ["true", str(pid)], False),
                 aloud=aloud,
             )
             watch._look_at_processes(list(range(100, 200)), 0.0)
@@ -1096,7 +1168,7 @@ class WatcherTest:
         ):
             watch = watcher.Watch(
                 out,
-                lambda pid: ("2", 640, "/usr/bin/sh", ["sh", "-c", forged]),
+                lambda pid: ("2", 640, "/usr/bin/sh", ["sh", "-c", forged], False),
                 secrets=procwatch.Secrets.read(json.dumps(rules)),
                 proc=str(tmp_path),
                 aloud=aloud,
@@ -1140,7 +1212,7 @@ class WatcherTest:
         with mock.patch.multiple(watcher, MOST_ALOUD_STARTED=0, MOST_ALOUD_OPENED=2000):
             watch = watcher.Watch(
                 out,
-                lambda pid: ("2", 1, "/usr/bin/cat", ["cat", "x" * 300]),
+                lambda pid: ("2", 1, "/usr/bin/cat", ["cat", "x" * 300], False),
                 secrets=procwatch.Secrets.read(json.dumps(rules)),
                 proc=str(tmp_path),
                 aloud=aloud,

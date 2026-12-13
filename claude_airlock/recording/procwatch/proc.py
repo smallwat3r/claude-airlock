@@ -1,5 +1,6 @@
 """What /proc says of a process, as it is kept: when it started, its parent,
-its program and its command line, each as long as the record keeps it.
+its program and its command line, each as long as the record keeps it, and
+whether it exits.
 The program and the command line are the session's to make as long as it
 likes, gVisor tells them as they are, see gvisor.py. What is read of a
 process is bounded too, its command line and its descriptors are as long
@@ -25,8 +26,14 @@ CUT = "..."
 # cut to so many characters
 NAME_LENGTH = 64
 # What a process is as it is read, see process: when it started, its
-# parent, its program and its command line
-ProcessRead = tuple[str, int, str, list[str]]
+# parent, its program, its command line and whether it exits
+ProcessRead = tuple[str, int, str, list[str], bool]
+# How the kernel says a process exits, which it cannot say of itself: by
+# the flag set as it starts to (PF_EXITING, in the flags of its stat),
+# and by its state once it has, a zombie its parent has not waited for
+# or one on its way out
+EXITING = 0x4
+EXITED = (b"Z", b"X")
 
 
 # The most that is read of a file of /proc: what the kernel writes there of
@@ -60,24 +67,31 @@ def read(path: str, most: int = MOST_READ) -> bytes:
 
 def process(pid: int) -> ProcessRead | None:
     """When a process started (in ticks, only good to compare), its
-    parent, its program and its command line, none for one that is gone.
-    No more of the command line is read than MOST_COMMAND_READ, what is
-    past that is cut."""
+    parent, its program, its command line and whether it exits, none for
+    one that is gone. No more of the command line is read than
+    MOST_COMMAND_READ, what is past that is cut. As it exits, the kernel
+    takes its program and command line away, they read empty then: whether
+    it exits is read after them, and once the kernel says so it always
+    does, so they are of a process that was not exiting unless it says."""
     try:
-        # After the name of the command, which can hold anything
-        stat = read(f"/proc/{pid}/stat").rsplit(b")", 1)[1].split()
-        started, parent = stat[19].decode(), int(stat[1])
         raw = read(f"/proc/{pid}/cmdline", MOST_COMMAND_READ + 1)
-    except (OSError, IndexError, ValueError):
+    except OSError:
         return None
     try:
         program = os.readlink(f"/proc/{pid}/exe")
     except OSError:
         # A kernel thread, or one that is not the user's to look into
         program = ""
+    try:
+        # After the name of the command, which can hold anything
+        stat = read(f"/proc/{pid}/stat").rsplit(b")", 1)[1].split()
+        started, parent = stat[19].decode(), int(stat[1])
+        exiting = stat[0] in EXITED or bool(int(stat[6]) & EXITING)
+    except (OSError, IndexError, ValueError):
+        return None
     cut = len(raw) > MOST_COMMAND_READ
     argv = command_line(raw[:MOST_COMMAND_READ], cut)
-    return started, parent, kept_path(program), argv
+    return started, parent, kept_path(program), argv, exiting
 
 
 def working_directory(proc: str, pid: int) -> str:
