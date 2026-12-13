@@ -203,6 +203,13 @@ refused](img/dashboard-conversation.png)
   says what it was, and a click shows it in the events. With the chart focused, the
   arrow keys step from one call or connection to the next and `Enter`
   opens it.
+
+  ![The timeline of a conversation of two turns: under the turns and the
+  model's steps, a lane for each tool with a long Agent call, a failed
+  Bash run of the tests in red, a lane for each of two subagents, the
+  connections with one refused in red, and the sandbox's memory and
+  CPU rising under the test runs](img/dashboard-timeline.png)
+
 - **turns**: one row for each of your prompts, from it to the next. How
   long Claude worked on it, and a bar of where that time went: the
   model's thinking and writing, then its tool calls (calls that ran side
