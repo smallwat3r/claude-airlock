@@ -6,7 +6,8 @@ session's user: the time of the copy is then when it last looked. And
 that it told curl, of the image's read-only root, for the image's. Of
 gVisor's, that the launcher's reader of the CPU used is not among them,
 and that a process made after the first thread of the one that made it
-ended is told as the program it is.
+ended is told as the program it is. Of either, that a program that ran a
+while and failed is noted as gone after it, and of gVisor's, how.
 
 Usage: processes.py RECORD_PREFIX CAPTURE_PREFIX"""
 
@@ -42,6 +43,15 @@ if not record.outside:
     # By the mounts of the session's init and the device of its root
     curls = [process for process in record.processes if process.name == "curl"]
     require(all(process.image for process in curls), curls)
+# The program that fails (inside/capture.sh), as it was once it ran
+failing = [
+    process for process in record.processes if process.argv[-1:] == ("smoke-exits",)
+]
+require(failing, names)
+gone = record.exit_of(failing[-1])
+require(gone is not None and gone.when - failing[-1].when >= 1.0, gone)
+if record.outside:
+    require(gone is not None and gone.code == 3, gone)
 holders = [
     record.holder(made.source_port, made.address, made.port, made.when)
     for made in read_capture(only_file(sys.argv[2], ".pcap")).connections

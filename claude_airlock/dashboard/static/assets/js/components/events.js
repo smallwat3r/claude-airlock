@@ -35,8 +35,9 @@ const MOST_PAGE = 500;
 // list was read again for it
 const START_TRIES = 3;
 const STALE_TRIES = 2;
-// The keys of the filter: link: is what ties events, see follow
-const KEYS = ["who", "what", "is", "link"];
+// The keys of the filter: link: is what ties events, see follow, turn:
+// the turns of the conversation by their numbers
+const KEYS = ["who", "what", "is", "link", "turn"];
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
@@ -178,6 +179,7 @@ export function askOf(text) {
     what: names(terms.what),
     not_what: names(against.what),
     link: names(terms.link),
+    turn: names(terms.turn),
     q: free.slice(0, MOST_TEXTS),
   };
   if (is.includes("call")) ask.call = "1";
@@ -197,6 +199,27 @@ export function askOf(text) {
 export const whyOf = (line, who) =>
   CALLERS.has(who) && line.startsWith(WHY) ? line.slice(WHY.length) : null;
 
+// What the lines of a call's diff start with, as the trace writes them
+const DIFF = "diff: ";
+
+/**
+ * Of a line of an edit's diff, what it is: a hunk's head, a line added or
+ * one removed, null for any other line
+ * @param {string} line
+ * @returns {"hunk" | "added" | "removed" | null}
+ */
+export function diffKind(line) {
+  if (!line.startsWith(DIFF)) return null;
+  const text = line.slice(DIFF.length);
+  return text.startsWith("@@")
+    ? "hunk"
+    : text.startsWith("+")
+      ? "added"
+      : text.startsWith("-")
+        ? "removed"
+        : null;
+}
+
 /**
  * Why Claude made a call, in its words, set apart from what the call did:
  * its label as the trace writes it, for a copy of the lines to read so
@@ -214,7 +237,8 @@ function Why({ why, words }) {
 
 /**
  * The lines of an event, those that tell of something wrong marked, the
- * reason of a call set apart, and the words looked for marked in each.
+ * reason of a call set apart, the lines of its diff in their colours, and
+ * the words looked for marked in each.
  * who: who did it, which tells a call's reason from a line alike.
  * @param {{ lines: readonly string[], alerts: readonly number[], wrong: number, words: readonly string[], who: Who }} props
  */
@@ -225,9 +249,10 @@ export function Lines({ lines, alerts, wrong, words, who }) {
     lines.map((line, at) => {
       const bad = wrong > 1 || alerts.includes(at);
       const why = bad ? null : whyOf(line, who);
+      const diff = bad || !CALLERS.has(who) ? null : diffKind(line);
       return h(
         "span",
-        { class: cx("ev__line", bad && "ev__line--wrong") },
+        { class: cx("ev__line", bad && "ev__line--wrong", diff && `ev__line--${diff}`) },
         why === null ? highlighted(line, words) : h(Why, { why, words }),
         "\n",
       );
@@ -339,6 +364,12 @@ export function outcomeOf(call) {
  * @param {string} value
  */
 export const followQuery = (value) => `link:${value}`;
+
+/**
+ * The filter of the events of a turn, by its number (see turns.py)
+ * @param {number} number
+ */
+export const turnQuery = (number) => `turn:${number}`;
 
 // What a filter follows (see FOLLOWED of ties.py): a call by its number
 // (7, a3.7) or its digest, a connection (n2) or a subagent (a3)
@@ -926,7 +957,7 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
         filter,
         placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
         label:
-          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, a minus for the opposite, and words",
+          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for a turn by its number, a minus for the opposite, and words",
       }),
       h(
         "div",

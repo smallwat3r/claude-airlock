@@ -76,7 +76,7 @@ def _number(value: object) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def _why(event: Event) -> str:
+def why_of(event: Event) -> str:
     """The reason Claude gave for a call, as the trace says it after why:
     (see calls.py), on one line and cut to the width of a preview: each
     command the call ran says it again, the call's event whole. Empty
@@ -113,7 +113,7 @@ class Ran:
         """A call as its event tells it: of a trace read whole, with how
         it ended, and as having run for as long as its result says, or
         not at all where it says nothing (see Timeline of stream.py)."""
-        ran = cls(value, place, event.when, event.when, event.what, why=_why(event))
+        ran = cls(value, place, event.when, event.when, event.what, why=why_of(event))
         if event.fields.get("stage") == Stage.CALL:
             ran.ended = math.inf
         else:

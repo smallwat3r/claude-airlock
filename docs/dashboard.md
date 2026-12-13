@@ -68,6 +68,14 @@ dashboard reads. A tab in the background stops following, and when
 shown again it picks the log up from then, with a note of the gap it
 missed.
 
+Whatever the page, a few things a running session does pop up in a
+corner as they happen: a request the egress proxy denied, a secrets
+file opened, and a session almost out of memory or processes. Each links
+to its session. At most three show in ten seconds, then a note says how
+many more came, and the same one shows again only after a minute.
+`alerts on` in the bottom bar, or `a`, mutes them, and the choice is
+kept.
+
 ### The overview
 
 The running sessions, with their uptime, memory, CPU, processes, tool
@@ -155,11 +163,29 @@ refused](img/dashboard-conversation.png)
     row, or the call that started it, it shows everything that subagent
     did. The filter shows it as a `link:` term, so more words narrow it
     further.
+- **turns**: one row for each of your prompts, from it to the next. How
+  long Claude worked on it, and a bar of where that time went: the
+  model's thinking and writing, then its tool calls (calls that ran side
+  by side count once). Also its calls and failures, its tokens out, the
+  largest its context got and how long the next prompt was waited for.
+  A row opens on the time each tool took, its slowest calls with why
+  they were made, what its steps used, the files it changed and the
+  hosts its calls reached. A click shows its events, as a `turn:` term.
+  Above the turns, a chart of the context: how much each of Claude's
+  steps read, which is the whole conversation so far, and how much of
+  that came from the cache. Lines mark where each turn started, where
+  the conversation was compacted and where the cache was missed, and
+  pointing at a step says which of those came just before it.
 - **net**: where the session connected. Each destination with its port,
   protocol, connections and bytes each way, in red those denied,
   refused or unanswered, and hosts no earlier session reached marked
   new. Also its DNS lookups, and a small chart of its traffic over the
-  conversation.
+  conversation. When the egress proxy denied requests, a box lists the
+  hosts it would let through once allowed, with a button that copies
+  them one per line, for those you trust to go in
+  `docker/allowed-domains.txt` of your checkout before
+  `claude-airlock --net-reload`. Requests to another port or to an
+  address are counted apart: the allowlist cannot let them through.
 - **tools**: the tool calls by tool, the programs run, secrets files
   opened, sockets listened on, and each use of the SSH agent or the
   Docker socket.
@@ -181,8 +207,16 @@ refused](img/dashboard-conversation.png)
   call, in its own words, how that call ended (`ok`, `failed`, `exit 2`,
   `running`), how long it took and the call's output, with a link to the
   call in the events. The words you type also look through the why.
-- **files**: the files written, by full path, those outside the project
-  apart, and the pages fetched, by host.
+  The `ran` column says how long the program itself ran, and under
+  gVisor, in red, how it ended when that was not `exit 0`.
+- **files**: the files changed, one row each with how many calls
+  changed it, the lines they added and removed, how many failed and
+  when it was last changed, files outside the project marked. A row
+  opens on its calls, each with its time, its turn and why it was made
+  when Claude said, and the diff of an edit or what a write put in the
+  file. Below, the files written outside the project, and the pages
+  fetched, by host. In the events too, the lines a diff adds and
+  removes are in green and red.
 - **health**: memory, CPU and processes over the conversation's own
   span, as charts or a table. Processes killed for want of memory cover
   the session's whole run, as a command the conversation left running
@@ -242,7 +276,7 @@ A query takes words, all of which must match, and keys with values:
 | The sessions, and a project's | `status`, `net`, `project`, `reached` | `status:running reached:pypi.org` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
-| The events | `who`, `what`, `is`, `link` | `who:claude what:bash,read -is:call is:wrong` |
+| The events | `who`, `what`, `is`, `link`, `turn` | `who:claude what:bash,read -is:call is:wrong` |
 
 - Commas separate several values: `what:bash,read`.
 - A minus before a key gives the opposite: `-is:call`.
@@ -256,6 +290,7 @@ A query takes words, all of which must match, and keys with values:
   finds `tcp/https`.
 - `link` takes what `f` puts there: a call by its number (`link:7`,
   `link:a1.3`), a subagent (`link:a1`) or a connection (`link:n2`).
+- `turn` takes the number of a turn: `turn:3`.
 
 ## Keys
 
@@ -271,6 +306,7 @@ A query takes words, all of which must match, and keys with values:
 | `d` | show or hide the time since the previous event |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
 | `t` | switch the theme: the system's, light or dark |
+| `a` | mute the alerts of the running sessions, or show them again |
 | `?` | list the keys |
 
 ## The key, and what it reaches
@@ -350,8 +386,10 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, records and the sessions it was written in |
-| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`) |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`) |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
+| `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
+| `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `flagged`, `out`, `rewrite`, `trust` or `reached` |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 

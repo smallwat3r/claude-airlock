@@ -1,5 +1,6 @@
 """A conversation of a project: its trace, its events and the commands it
-ran a page at a time, and one of its events whole.
+ran a page at a time, its turns, the files it changed, and one of its
+events whole.
 
 Each needs the trace of the conversation, which is made as it is first
 asked for, on a thread of the dashboard's own, and can take a minute
@@ -95,6 +96,32 @@ async def events(
             asked.latest_first,
             TRACE_WAIT_SECONDS,
         )
+
+    return await answered(ask, limiter)
+
+
+@router.get("/turns")
+async def turns(
+    project: Segment,
+    conversation: Segment,
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
+) -> Json:
+    def ask() -> dict:
+        return dashboard.turns(project, conversation, TRACE_WAIT_SECONDS)
+
+    return await answered(ask, limiter)
+
+
+@router.get("/changes")
+async def changes(
+    project: Segment,
+    conversation: Segment,
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
+) -> Json:
+    def ask() -> dict:
+        return dashboard.changes(project, conversation, TRACE_WAIT_SECONDS)
 
     return await answered(ask, limiter)
 

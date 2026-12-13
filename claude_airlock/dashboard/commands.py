@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import math
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from ..events import Event, Kind, Who, flat
+from ..report.records.net_events import exit_said
 from ..report.records.reached import Place
 from ..report.unicode_known import known_lower
 from .destinations import Destination, add_told
@@ -57,8 +59,9 @@ class Command:
     command line, the directory it started in, empty where that was not
     recorded, what it does of git or gh, the name of the program that
     started it, empty where not known, where it and what it started
-    connected, and the call of a tool it ran under, as its result tells
-    how it ended, none for one that ran under none (see ties.py)."""
+    connected, the call of a tool it ran under, as its result tells how
+    it ended, none for one that ran under none (see ties.py), and when its
+    process was gone and how it ended, where the record says."""
 
     place: int
     when: float
@@ -71,6 +74,17 @@ class Command:
     parent: str = ""
     reached: tuple[Destination, ...] = ()
     under: dict | None = None
+    # When its process was gone, none where it ran on to the end of the
+    # record, and how it ended, where the runtime told it, see exit_of of
+    # processes.py
+    ended: float | None = None
+    code: int | None = None
+    signal: int | None = None
+
+    @property
+    def ran(self) -> float | None:
+        """How long it ran, none where its end is not known."""
+        return None if self.ended is None else max(0.0, self.ended - self.when)
 
     @property
     def name(self) -> str:
@@ -115,6 +129,9 @@ class Command:
             "reached": [place.said() for place in ranked[:MOST_PLACES]],
             "more_reached": max(0, len(ranked) - MOST_PLACES),
             "call": self.under,
+            "ran": self.ran,
+            "code": self.code,
+            "exit": exit_said(self.code, self.signal),
         }
 
 
@@ -135,7 +152,22 @@ def _started(place: int, event: Event) -> Command:
         argv,
         cwd,
         git_op(program, argv, cwd),
+        ended=_time(values.get("ended")),
+        code=_known(values.get("code")),
+        signal=_known(values.get("signal")),
     )
+
+
+def _time(value: object) -> float | None:
+    """A time, none of what is no finite number, or is a bool."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _known(value: object) -> int | None:
+    """A code or a signal, none of what is no whole number."""
+    return value if type(value) is int else None
 
 
 @dataclass(frozen=True)
@@ -171,13 +203,14 @@ class CommandIs(enum.StrEnum):
 
 class CommandSort(enum.StrEnum):
     """What a list of commands can be put in order by: when each ran, its
-    name and then its arguments, the directory it started in, and what
-    it and what it started sent."""
+    name and then its arguments, the directory it started in, what it and
+    what it started sent, and how long it ran."""
 
     WHEN = "when"
     COMMAND = "command"
     CWD = "cwd"
     SENT = "sent"
+    RAN = "ran"
 
 
 @dataclass(frozen=True)

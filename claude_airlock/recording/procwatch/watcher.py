@@ -480,11 +480,16 @@ class Watch:
             self._late_said = now
 
     def _look_at_processes(self, pids: list[int], now: float) -> None:
-        for pid in set(self._processes).difference(pids):
+        # Those gone since the look before, in the order they were first
+        # seen: each noted as gone, for how long it ran to be known to
+        # within a look
+        gone = sorted(set(self._processes).difference(pids), key=self._first_seen)
+        for pid in gone:
             del self._processes[pid]
             self._parents.pop(pid, None)
             self._said.pop(pid, None)
             self._images.pop(pid, None)
+            self.note(exit=pid)
         for pid in pids:
             known = self._processes.get(pid)
             if known:
@@ -612,6 +617,10 @@ class Watch:
             self._opened.forget((pid, started))
         self._processes[pid] = (what, known[1], now)
         self._parents[pid] = parent
+
+    def _first_seen(self, pid: int) -> float:
+        """When a process was first seen, by the watcher's clock."""
+        return self._processes[pid][1]
 
     def _looked_at_again(self, held_by: list[int]) -> None:
         """Look again at the processes that hold a socket, before it is

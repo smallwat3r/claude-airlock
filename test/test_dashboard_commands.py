@@ -1,10 +1,16 @@
 """The commands of a session as the dashboard lists them (see
-dashboard/commands.py): what a search looks through."""
+dashboard/commands.py): what a search looks through, and how long each
+ran and how it ended."""
 
 from __future__ import annotations
 
-from claude_airlock.dashboard.commands import made_commands
+from pathlib import Path
+
+from claude_airlock.dashboard.commands import CommandQuery, made_commands
+from claude_airlock.dashboard.views import made_view
 from claude_airlock.events import Event, Kind, Who
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
 
 def ran(pid: int, ppid: int, *argv: str, when: float = 1.0, **fields: object) -> Event:
@@ -19,3 +25,40 @@ def test_a_search_looks_through_small_letters_every_python_has_alike():
     # searched alike
     (echo,) = made_commands([ran(10, 1, "echo", "ꟋAΑΣ")]).kept
     assert echo.text.split() == ["echo", "Ɤaας"]
+
+
+def test_a_command_says_how_long_it_ran_and_how_it_ended_where_known():
+    events = [
+        ran(10, 1, "make", "test", ended=4.5, code=2),
+        ran(11, 1, "sleep", "9", when=2.0, ended=3.0, signal=9),
+        ran(12, 1, "node", "server.js", when=3.0),
+        # What is no time, code or signal is none
+        ran(13, 1, "true", when=4.0, ended="5", code=True, signal=1.5),
+        ran(14, 1, "ls", when=5.0, ended=5.5),
+        ran(15, 1, "yes", when=6.0, ended=float("nan")),
+        ran(16, 1, "yes", when=6.0, ended=float("inf")),
+    ]
+    made, slept, served, true, listed, *unended = made_commands(events).kept
+    assert [one.ran for one in unended] == [None, None]
+    assert (made.ran, made.said()["code"], made.said()["exit"]) == (3.5, 2, "exit 2")
+    assert (slept.ran, slept.said()["exit"]) == (1.0, "killed by SIGKILL")
+    assert (served.ran, served.said()["exit"]) == (None, "")
+    assert (true.ran, true.code, true.signal) == (None, None, None)
+    assert (listed.said()["ran"], listed.said()["exit"]) == (0.5, "")
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    view = made_view(Path("c.jsonl"), trace, 9.0)
+
+    def chosen(query: CommandQuery) -> list[int]:
+        return [one["pid"] for one in view.commands(query, 0, 100)[1]]
+
+    # The longest first, those whose end is not known last either way
+    assert chosen(CommandQuery(sort="ran", descending=True)) == [
+        10,
+        11,
+        14,
+        12,
+        13,
+        15,
+        16,
+    ]
+    assert chosen(CommandQuery(sort="ran")) == [14, 11, 10, 12, 13, 15, 16]

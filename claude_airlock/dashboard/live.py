@@ -14,7 +14,8 @@ What a page is told:
             something else than it did (see LiveFeed.payload)
   activity  each event of a running session, as a list of events gives
             it (see Shown.listed of traces.py), with its project, its
-            conversation and its run where known. One of a transcript no
+            conversation and its run where known, and what of it calls
+            for a look at once (see alerts.py). One of a transcript no
             later than now, whatever time its line gives, see
             LiveFeed._dated
   note      what the following says of itself (NOT ALL FOLLOWED, LATE),
@@ -40,6 +41,7 @@ from ..events import Event, Kind
 from ..report.follow import INTERVAL, Follower
 from ..report.stream import DATED_AHEAD
 from ..report.transcripts.entries import DATED_AHEAD_WITHIN, short_id
+from .alerts import alert_of
 from .catalogue import Catalogue, Project, Run, Snapshot
 from .traces import health_point, shown_of
 
@@ -400,6 +402,7 @@ class LiveFeed:
             "conversation": path.stem if path is not None else None,
             "run": run.id if run else None,
             "event": listed,
+            "alert": alert_of(event),
         }
         if run is not None:
             self._note(run, event, listed)

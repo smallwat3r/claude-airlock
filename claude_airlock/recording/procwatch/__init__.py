@@ -20,6 +20,7 @@ of the launcher.
     {"t": 4.0, "oom": 1, "gone": [[812, 9876543210, "node"]]}
     {"t": 5.0, "slow": {"looks": 12, "seconds": 2.6, "longest": 0.31}}
     {"t": 6.0, "opened": "/home/me/.config/gh/hosts.yml", "secret": "gh", "pids": [812]}
+    {"t": 7.0, "exit": 812}
     {"t": 9.0, "note": "..."}
 
 The first when a process is first seen or has become another program,
@@ -60,7 +61,9 @@ session, and no more than so many of each kind (see OpenedOnce there),
 and said aloud with the process as a connection is, no more of it than
 MOST_ALOUD_OPENED: by its name, or by what the kernel knows it by, held
 under another name (see linked.py). A file a process opened and closed again between two looks is
-not seen. The last, a note of the watcher's own: among them that it
+not seen. The ninth when a process seen is gone, by the look after it
+ended: how it ended is its parent's to know, not the watcher's. The
+last, a note of the watcher's own: among them that it
 started, with how often it says it is still there, and how often at most
 its looks touch the record, whose time then tells when it last looked
 (see TOUCH_EVERY of watcher.py)."""

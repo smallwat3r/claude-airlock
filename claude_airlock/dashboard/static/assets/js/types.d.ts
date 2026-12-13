@@ -575,6 +575,10 @@ export interface NetworkTally {
   bytes_out: number;
   bytes_in: number;
   listed: Destination[];
+  /** Of the requests the egress proxy denied, the hosts adding to its allowlist would let through, at most 50, in order. */
+  allowable: string[];
+  /** The requests it denied that adding to it would not let through: to another port, or to an address. */
+  unlistable: number;
 }
 
 /** What the events of a trace come to. */
@@ -673,6 +677,12 @@ export interface Command {
   more_reached: number;
   /** The call of a tool it ran under, the one started last of those that ran then, null for none (a hook, what claude started itself). */
   call: RanUnder | null;
+  /** How long its process ran, to within a look of the watcher's, null where its end is not known. */
+  ran: number | null;
+  /** The code it exited with, where the runtime told it (gVisor), null else. */
+  code: number | null;
+  /** How it ended in words, exit 2 or killed by SIGKILL, empty where not known. */
+  exit: string;
 }
 
 /** The call of a tool a command ran under, and how it ended. */
@@ -716,6 +726,8 @@ export interface TraceRead {
   tally: Tally;
   /** Its subagents, in the order of their numbers. */
   agents: TraceAgent[];
+  turns: TurnsCounted;
+  changes: ChangesCounted;
   commands: CommandCounts;
   why: "";
 }
@@ -731,6 +743,8 @@ export interface TraceUnread {
   events: 0;
   tally: Empty;
   agents: [];
+  turns: TurnsCounted;
+  changes: ChangesCounted;
   commands: { all: 0; kept: 0; git: 0; flagged: 0 };
   why: string;
 }
@@ -759,6 +773,169 @@ export interface EventsPage {
   all: number;
   offset: number;
   events: TraceEvent[];
+}
+
+/** Where the time of turns went, in seconds: Claude working, of that its own calls running and the rest the model's, and waiting for the next prompt. */
+export interface TurnsTime {
+  took: number;
+  tools: number;
+  model: number;
+  waited: number;
+}
+
+/** What a trace's summary says of its turns, which GET .../turns gives. */
+export interface TurnsCounted extends TurnsTime {
+  /** Those not said too. */
+  all: number;
+  /** How long the longest worked, in seconds. */
+  longest: number;
+  /** How many the user stopped. */
+  interrupted: number;
+}
+
+/** A call among the slowest of a turn. */
+export interface SlowCall {
+  seconds: number;
+  /** Its number, which the events follow it by. */
+  link: string;
+  /** The place of its event. */
+  i: number;
+  tool: string;
+  /** Its first line, as the events show it. */
+  line: string;
+  /** Why Claude made it, as it said, empty where it said nothing. */
+  why: string;
+  failed: boolean;
+}
+
+/** A turn: from a prompt to the next. */
+export interface Turn {
+  /** Its number, which turn:N chooses its events by. */
+  n: number;
+  /** The places of its prompt's event and of the first event past it. */
+  first: number;
+  end: number;
+  start: number;
+  /** The first line of its prompt. */
+  prompt: string;
+  /** Whether its prompt came from outside the session, not from the user. */
+  outside: boolean;
+  /** How long Claude worked, from the prompt to what it did last, in seconds. */
+  took: number;
+  /** Of that, how long its own calls ran, side by side once, and the rest, the model's. */
+  tools: number;
+  model: number;
+  /** How long the next prompt was waited for, null of the last. */
+  waited: number | null;
+  /** Whether a call of it has no result yet. */
+  running: boolean;
+  /** Whether the user stopped it. */
+  interrupted: boolean;
+  calls: number;
+  failed: number;
+  /** How many subagents it started. */
+  agents: number;
+  /** The time each tool's calls took, the longest first, a few of them. */
+  by_tool: Record<string, number>;
+  slowest: SlowCall[];
+  tokens: { out: number; in: number; new: number; steps: number; context: number };
+  compactions: number;
+  wrong: number;
+  /** The files its calls changed, a few of them, more_files the others. */
+  files: string[];
+  more_files: number;
+  /** The connections its calls made, and a few of the hosts. */
+  connections: number;
+  hosts: string[];
+}
+
+/** A compaction of the conversation: the tokens it held before and after, where said. */
+export interface Compaction {
+  t: number;
+  before: number | null;
+  after: number | null;
+  /** What started it, auto or manual, empty where not said. */
+  trigger: string;
+}
+
+/** A step the cache missed for: how much it read anew at full price, and why where it is known. */
+export interface CacheMiss {
+  t: number;
+  read: number;
+  why: string;
+}
+
+/** The context of a conversation over its time: what each step of Claude's own read, and how much of it was cached. */
+export interface TurnsContext {
+  /** How many steps, of which points says a few where there were many, the peak of each run. */
+  steps: number;
+  /** Of each step said: when, what it read, and how much of that came from the cache. */
+  points: [number, number, number][];
+  /** The most a step read. */
+  peak: number;
+  compactions: Compaction[];
+  misses: CacheMiss[];
+  /** The compactions and misses past the first MOST_MARKS, counted. */
+  marks_more: number;
+}
+
+/** GET .../turns: the turns of a conversation, the first MOST_TURNS, more the others, and its context over them. */
+export interface TurnsAnswer extends TurnsTime {
+  schema: Schema;
+  /** When the trace they are of was made. */
+  made: number;
+  turns: Turn[];
+  more: number;
+  context: TurnsContext;
+}
+
+/** What the files a conversation changed come to: the calls on those not listed, and of all the calls and the lines they added and removed. */
+export interface ChangesCounted {
+  files: number;
+  unlisted: number;
+  changes: number;
+  added: number;
+  removed: number;
+}
+
+/** A call that changed a file. */
+export interface FileChange {
+  /** The place of its event, which holds its diff or what it put in the file. */
+  i: number;
+  /** Its number, which the events follow it by. */
+  link: string;
+  t: number;
+  /** The turn it came in, 0 for none. */
+  turn: number;
+  tool: string;
+  /** Why Claude made it, as it said, empty where it said nothing. */
+  why: string;
+  added: number;
+  /** Of a call that wrote the file whole, what it took away is not known: 0. */
+  removed: number;
+  /** null while its result has not come. */
+  failed: boolean | null;
+}
+
+/** A file a conversation changed, with the calls that did, the first MOST_CHANGES, more the others. */
+export interface ChangedFile {
+  path: string;
+  /** Whether it is outside the project. */
+  outside: boolean;
+  changes: FileChange[];
+  more: number;
+  added: number;
+  removed: number;
+  failed: number;
+  first: number | null;
+  last: number;
+}
+
+/** GET .../changes: the files a conversation changed, in the order they were first changed, the first MOST_FILES. */
+export interface ChangesAnswer extends Omit<ChangesCounted, "files"> {
+  schema: Schema;
+  made: number;
+  files: ChangedFile[];
 }
 
 /** GET .../commands: those a choice takes, a page at a time. all counts those not kept too. */
@@ -888,6 +1065,17 @@ export interface ActivityItem {
   run: string | null;
   /** Its i is always -1. */
   event: TraceEvent;
+  /** What of it calls for a look at once, null for most. */
+  alert: LiveAlert | null;
+}
+
+/** What of an event of a running session calls for a look at once. */
+export interface LiveAlert {
+  kind: "denied" | "secret" | "health";
+  /** One line, cut short. */
+  text: string;
+  /** Of a denial, the host adding to the allowlist would let through, where it would. */
+  host?: string;
 }
 
 /** The data of the stream's note event: what the following says of itself. */

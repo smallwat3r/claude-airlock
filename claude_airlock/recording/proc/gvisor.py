@@ -8,8 +8,9 @@ behind a header, over a Unix socket of kind SOCK_SEQPACKET it connects to
 as a sandbox starts. The launcher listens on one for each session, and
 writes what it is told in the lines of procwatch, to the record of
 host_health.py: each program a process becomes and each process made,
-each connection, each socket of TCP that starts to wait for them, and
-each file of secrets opened (see secrets.py). Every start of a program
+each process gone with how it ended, each connection, each socket of TCP
+that starts to wait for them, and each file of secrets opened (see
+secrets.py). Every start of a program
 is told, not looked for, so what lives a moment is not missed, and every
 file opened, which a look at what a process holds misses unless it is
 still open then.
@@ -145,6 +146,9 @@ RESTARTS = range(512, 517)
 CONNECT_BEGUN = frozenset((0, EINPROGRESS, EINTR, EALREADY, EISCONN, *RESTARTS))
 AF_INET, AF_INET6 = 2, 10
 SOCK_STREAM = 1
+# Of the status a process ended with, the bits of the signal that ended
+# it, none where it exited, as wait has it
+WAIT_SIGNAL = 0x7F
 
 # The messages read, by their type (MessageType of gVisor's common.proto)
 CONTAINER_START = 1
@@ -512,12 +516,14 @@ class Told:
             )
         ]
 
-    def _exited(self, _message: Message, context: Context) -> list[Line]:
+    def _exited(self, message: Message, context: Context) -> list[Line]:
         """A task ended: a process is let go of with the last of its
-        tasks, see _Tasks."""
-        if self._tasks.ended(context.process, context.thread):
-            self._known.pop(context.process, None)
-        return []
+        tasks (see _Tasks), and noted as gone then, with how it ended."""
+        if not self._tasks.ended(context.process, context.thread):
+            return []
+        self._known.pop(context.process, None)
+        said = {"exit": context.process, **ended_with(message.number(2))}
+        return [(context.when, False, said)]
 
     def _process(
         self,
@@ -636,6 +642,14 @@ class Told:
         SYSCALL_CONNECT: _connected,
         SYSCALL_LISTEN: _listened,
     }
+
+
+def ended_with(status: int) -> dict[str, int]:
+    """How a process ended, by the status gVisor tells with the last of
+    its tasks, which is the one wait gives its parent: the signal that
+    ended it, else the code it exited with."""
+    signal = status & WAIT_SIGNAL
+    return {"signal": signal} if signal else {"code": (status >> 8) & 0xFF}
 
 
 def pod_init_config(endpoint: str) -> dict:

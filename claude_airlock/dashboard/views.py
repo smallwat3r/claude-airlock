@@ -3,7 +3,8 @@ traces.py and commands.py make of the events of a trace, in a SQLite
 database that a page asks a part of at a time.
 
   about     what is said of the trace whole: its header, title and
-            figures, what its events come to (see Tally), what its
+            figures, what its events come to (see Tally), its turns (see
+            turns.py), the files it changed (see changes.py), what its
             commands do, when it was made, and what whoever saves it
             notes of it (see TraceView.save)
   events    each event, in the order they happened: what a list gives
@@ -36,7 +37,7 @@ import threading
 import time
 import urllib.parse
 import zlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,6 +58,7 @@ from ..report.unicode_known import known_lower
 from ..report.worked import Worked
 from ..settings import Host
 from .agents import Agents
+from .changes import Changes
 from .commands import (
     Command,
     CommandIs,
@@ -66,6 +68,7 @@ from .commands import (
 )
 from .ties import tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
+from .turns import Turns
 
 # What the transcripts of one conversation, then its captures, may take
 # as they are read for its trace, where --trace has TRACE_BYTES of
@@ -128,7 +131,7 @@ SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
 # What adds an event and a command to a view
 EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
 CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -151,6 +154,7 @@ CREATE TABLE commands (
     argv BLOB NOT NULL,
     cwd BLOB,
     sent INTEGER,
+    ran REAL,
     git INTEGER NOT NULL,
     flags TEXT NOT NULL,
     reached INTEGER NOT NULL,
@@ -174,6 +178,7 @@ _COMMAND_ORDERS: dict[str, tuple[str, ...]] = {
     CommandSort.COMMAND: ("name", "argv"),
     CommandSort.CWD: ("cwd",),
     CommandSort.SENT: ("sent",),
+    CommandSort.RAN: ("ran",),
 }
 
 
@@ -239,6 +244,7 @@ def _command_row(place: int, command: Command) -> tuple[object, ...]:
         _held("\0".join(command.argv)),
         _held(command.cwd) if command.cwd else None,
         command.sent or None,
+        command.ran,
         int(command.git is not None),
         f"{flags}," if flags else "",
         int(bool(command.reached)),
@@ -257,14 +263,24 @@ def _select(what: str, table: str, where: str, tail: str = "") -> str:
     return f"SELECT {what} FROM {table} {where} {tail}"  # noqa: S608, see above
 
 
-def _chosen(choice: Choice) -> tuple[str, list[object]]:
+def _chosen(
+    choice: Choice, turns: Sequence[tuple[int, int]] = ()
+) -> tuple[str, list[object]]:
     """What a choice takes of the events, as the clause of a query and
     what it is given: of whom and of what it asks for, of none of whom
     and of what it leaves out, the calls or the rest, those that tell of
     something wrong or the rest, those whose text holds each of its
-    texts, and those tied to any of its values."""
+    texts, those tied to any of its values, and those of any of its
+    turns, by the places each of the turns given spans, from its first
+    up to its end: a number of none takes nothing."""
     clauses: list[str] = []
     given: list[object] = []
+    if choice.turns:
+        spans = [turns[n - 1] for n in sorted(choice.turns) if 0 < n <= len(turns)]
+        clauses.append(
+            f"({' OR '.join(['(place >= ? AND place < ?)'] * len(spans)) or '0'})"
+        )
+        given += [place for span in spans for place in span]
     for column, names, among in (
         ("who", choice.who, "IN"),
         ("what", choice.what, "IN"),
@@ -423,14 +439,31 @@ class TraceView:
             "events": self.count,
             "tally": self._about.get("tally", {}),
             "agents": self._about.get("agents", []),
+            "turns": _turns_counted(self.turns),
+            "changes": _changes_counted(self.changes),
             "commands": self._about.get("commands", {}),
             "why": self.why,
         }
 
+    @property
+    def changes(self) -> dict[str, Any]:
+        """The files it changed and the calls that did, see changes.py."""
+        return dict(self._about.get("changes") or Changes().said())
+
+    @property
+    def turns(self) -> dict[str, Any]:
+        """Its turns and what they come to, see turns.py."""
+        return dict(self._about.get("turns") or Turns().said(0))
+
+    def _spans(self) -> list[tuple[int, int]]:
+        """The places each of its turns spans, from its first up to its
+        end, the first turn's first."""
+        return [(turn["first"], turn["end"]) for turn in self.turns["turns"]]
+
     def chosen(self, choice: Choice) -> list[int]:
         """The places of the events a choice takes, in the order they
         happened."""
-        where, given = _chosen(choice)
+        where, given = _chosen(choice, self._spans())
         with self._lock:
             rows = self._db.execute(
                 _select("place", "events", where, "ORDER BY place"), given
@@ -443,7 +476,7 @@ class TraceView:
         """How many events a choice takes, and as a list gives them, limit
         of them from the one at offset, in the order they happened or the
         latest first: past the last, none."""
-        where, given = _chosen(choice)
+        where, given = _chosen(choice, self._spans())
         way = "DESC" if latest_first else "ASC"
         with self._lock:
             (total,) = self._db.execute(
@@ -577,6 +610,8 @@ def made_view(
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
     agents = Agents()
+    turns = Turns()
+    changes = Changes()
     ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
@@ -584,6 +619,8 @@ def made_view(
         for place, event in enumerate(traced.events):
             tally.add(event)
             agents.add(place, event)
+            turns.add(place, event)
+            changes.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             row = _event_row(place, shown_of(event), ties.ties[place], whole, deflated)
@@ -606,6 +643,8 @@ def made_view(
         "events": len(traced.events),
         "tally": tally.said(),
         "agents": agents.said(),
+        "turns": turns.said(len(traced.events)),
+        "changes": changes.said(),
         "commands": commands.said(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
@@ -613,6 +652,30 @@ def made_view(
         "why": "",
     }
     return _finished(path, db, about)
+
+
+def _changes_counted(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """What a trace's summary says of the files it changed, which a page
+    asks for apart: how many, and the calls and lines of all of them."""
+    return {
+        "files": len(changes.get("files", [])),
+        **{
+            key: changes.get(key, 0)
+            for key in ("unlisted", "changes", "added", "removed")
+        },
+    }
+
+
+def _turns_counted(turns: Mapping[str, Any]) -> dict[str, Any]:
+    """What a trace's summary says of its turns, which a page asks for
+    apart: how many, the longest, and where all their time went."""
+    listed = turns.get("turns", [])
+    return {
+        "all": len(listed) + int(turns.get("more", 0)),
+        "longest": max((turn["took"] for turn in listed), default=0.0),
+        "interrupted": sum(bool(turn["interrupted"]) for turn in listed),
+        **{key: turns.get(key, 0.0) for key in ("took", "tools", "model", "waited")},
+    }
 
 
 def unmade_view(path: Path, made: float, why: str, spent: Spent | None) -> TraceView:

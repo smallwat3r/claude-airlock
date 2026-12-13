@@ -21,6 +21,8 @@ import { dataTable, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import {
+  Command as ShellCommand,
+  CopyButton,
   Empty,
   ErrorState,
   Facts,
@@ -41,6 +43,8 @@ import {
   useLiveHealth,
   useProjectName,
 } from "./parts.js";
+import { ChangesTable, linesSaid } from "./changes.js";
+import { TurnsTab, turnsCard } from "./turns.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Query } from "../api.js" */
@@ -48,7 +52,7 @@ import {
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // How often a live conversation is read again, when asked to
 const REFRESH_EVERY = 15000;
@@ -74,9 +78,6 @@ const FLAG_TONES = { out: "warning", rewrite: "critical", trust: "serious" };
 const GRAVEST_FIRST = ["critical", "serious", "warning"];
 // The most places a command's cell names, the others counted after them
 const MOST_PLACES_NAMED = 2;
-// How a file written outside the project is marked among those written
-/** @type {RankedItem["wrong"]} */
-const OUTSIDE_THE_PROJECT = { gravity: "warning", tag: "outside" };
 
 // What a session's capture holds shows once it is over, as its launcher
 // copies it out of its sidecar and notes it: none of it while it runs,
@@ -292,6 +293,59 @@ function DestinationDetail({ one }) {
   });
 }
 
+// The file a host is allowed in, of the checkout the launcher runs from,
+// and what makes the egress proxy read it again
+const ALLOWLIST = "docker/allowed-domains.txt";
+const RELOAD = "claude-airlock --net-reload";
+
+/**
+ * Of the requests the egress proxy denied, the hosts adding to its
+ * allowlist would let through, with a button that copies them a line
+ * each, and how many it would not
+ * @param {{ network: NetworkTally }} props
+ */
+export function AllowHint({ network }) {
+  const { allowable, unlistable } = network;
+  if (!allowable.length && !unlistable) return null;
+  const other = unlistable
+    ? `${fmt.plural(unlistable, "request")} denied that it would not let through: to another port, or to an address`
+    : null;
+  return h(
+    "div",
+    { class: "alert alert--serious allow", role: "note" },
+    h(
+      "p",
+      { class: "alert__title" },
+      h("span", { "aria-hidden": "true" }, "! "),
+      allowable.length
+        ? `denied by the egress proxy, ${fmt.plural(allowable.length, "host")} its allowlist would let through`
+        : "denied by the egress proxy",
+    ),
+    allowable.length
+      ? [
+          h(
+            "div",
+            { class: "allow__hosts" },
+            h("pre", { class: "allow__list" }, allowable.join("\n")),
+            h(CopyButton, {
+              text: `${allowable.join("\n")}\n`,
+              label: "Copy the hosts, a line each",
+            }),
+          ),
+          h(
+            "p",
+            { class: "allow__how" },
+            "add those you trust to ",
+            h("code", null, ALLOWLIST),
+            " of the claude-airlock checkout, a leading dot for the names under one too, then",
+          ),
+          h(ShellCommand, { text: RELOAD }),
+        ]
+      : null,
+    other ? h("p", { class: "allow__how" }, other) : null,
+  );
+}
+
 /** @param {{ trace: TraceRead, live: boolean }} props */
 function NetworkTab({ trace, live }) {
   const { network, dns } = trace.tally;
@@ -366,6 +420,7 @@ function NetworkTab({ trace, live }) {
         },
       ],
     }),
+    h(AllowHint, { network }),
     dataTable({
       caption: "Where the session connected",
       rows: network.listed,
@@ -678,6 +733,26 @@ function CallOutput({ call, slug, id, made }) {
 }
 
 /**
+ * Whether a command ended in a way that calls for a look: an exit code
+ * other than 0, or a signal
+ * @param {Command} one
+ */
+const endedBadly = (one) => Boolean(one.exit) && one.code !== 0;
+
+/**
+ * How long a command's process ran, and how it ended where that went
+ * wrong, in red
+ * @param {{ one: Command }} props
+ */
+function CommandRan({ one }) {
+  if (!fmt.isNumber(one.ran)) return h("span", { class: "text-quiet" }, fmt.NONE);
+  return [
+    fmt.gap(one.ran),
+    endedBadly(one) ? h("span", { class: "text-critical" }, ` ${one.exit}`) : null,
+  ];
+}
+
+/**
  * What is said of the call a command ran under, as its row opens: how it
  * ended, how long it took, that its output is the call's, and a link to
  * it in the events
@@ -722,6 +797,17 @@ function CommandDetail({ one, slug, id, made }) {
       ["ran under", h(RanUnderSaid, { call, slug, id })],
       call?.why ? ["why", h("span", { class: "why" }, call.why)] : null,
       call && fmt.isNumber(call.seconds) ? ["took", fmt.gap(call.seconds)] : null,
+      fmt.isNumber(one.ran)
+        ? [
+            "ran",
+            [
+              fmt.gap(one.ran),
+              one.exit
+                ? h("span", { class: endedBadly(one) ? "text-critical" : null }, `, ${one.exit}`)
+                : null,
+            ],
+          ]
+        : null,
       call?.done ? ["output", h(CallOutput, { call, slug, id, made })] : null,
       one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
       ["started", fmt.fullTime(one.t)],
@@ -865,6 +951,12 @@ const COMMAND_COLUMNS = [
     numeric: true,
     cell: (one) => (one.reached.length ? fmt.bytes(one.bytes_out) : fmt.NONE),
   },
+  {
+    id: "ran",
+    label: "ran",
+    numeric: true,
+    cell: (one) => h(CommandRan, { one }),
+  },
 ];
 
 /**
@@ -954,58 +1046,55 @@ function CommandsTab({ slug, id, trace, live }) {
   ];
 }
 
-/** @param {{ trace: TraceRead, opened: Opened }} props */
-function FilesTab({ trace, opened }) {
+/**
+ * The files the conversation changed, each opening on the calls that did
+ * and what they changed, then those written outside the project and the
+ * pages it fetched
+ * @param {{ slug: string, id: string, trace: TraceRead, opened: Opened }} props
+ */
+function FilesTab({ slug, id, trace, opened }) {
   const { figures } = trace;
   const { counted } = figures;
   const outside = figures.written_outside;
-  const apart = new Set(outside);
-  return h(
-    "div",
-    { class: "boxes boxes--wide" },
-    h(ListBox, {
-      title: "files written",
-      items: figures.written.map((item) =>
-        apart.has(item.name) ? { ...item, wrong: OUTSIDE_THE_PROJECT } : item,
-      ),
-      opened,
-      all: counted.written.all,
-      empty: "no file was written",
-      most: MOST_FILES,
-    }),
+  return [
+    h(ChangesTable, { slug, id, trace }),
     h(
-      "section",
-      { class: "box" },
+      "div",
+      { class: "boxes boxes--wide files-boxes" },
       h(
-        "h3",
-        { class: "box__title" },
-        "written outside the project",
+        "section",
+        { class: "box" },
+        h(
+          "h3",
+          { class: "box__title" },
+          "written outside the project",
+          outside.length
+            ? h(
+                "span",
+                { class: "box__count" },
+                listedCount(outside.length, counted.written_outside.all),
+              )
+            : null,
+        ),
         outside.length
           ? h(
-              "span",
-              { class: "box__count" },
-              listedCount(outside.length, counted.written_outside.all),
+              "ul",
+              { class: "plain" },
+              outside.map((name) => h("li", null, name)),
             )
-          : null,
+          : h("p", { class: "text-quiet" }, "nothing"),
+        h(Unlisted, { all: counted.written_outside.all, listed: outside }),
       ),
-      outside.length
-        ? h(
-            "ul",
-            { class: "plain" },
-            outside.map((name) => h("li", null, name)),
-          )
-        : h("p", { class: "text-quiet" }, "nothing"),
-      h(Unlisted, { all: counted.written_outside.all, listed: outside }),
+      h(ListBox, {
+        title: "pages fetched, by host",
+        items: figures.pages,
+        opened,
+        all: counted.pages.all,
+        empty: "no page was fetched",
+        most: MOST_FILES,
+      }),
     ),
-    h(ListBox, {
-      title: "pages fetched, by host",
-      items: figures.pages,
-      opened,
-      all: counted.pages.all,
-      empty: "no page was fetched",
-      most: MOST_FILES,
-    }),
-  );
+  ];
 }
 
 /**
@@ -1273,7 +1362,7 @@ function AgentsTab({ slug, id, trace }) {
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "network" | "tools" | "agents" | "commands" | "files" | "health" | "record", Card>}
+ * @returns {Record<"events" | "turns" | "network" | "tools" | "agents" | "commands" | "files" | "health" | "record", Card>}
  */
 function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
@@ -1304,6 +1393,7 @@ function tabCards(trace, live) {
     events: tally.wrong
       ? { detail: `${fmt.count(tally.wrong)} wrong`, tone: "serious" }
       : { detail: fmt.plural(figures.prompts, "prompt") },
+    turns: turnsCard(trace.turns),
     network: network.connections
       ? {
           detail: [
@@ -1333,7 +1423,9 @@ function tabCards(trace, live) {
       ? { count: written, detail: `${fmt.count(outside)} outside the project`, tone: "warning" }
       : {
           count: written,
-          detail: written ? (fetched ?? "in the project") : (fetched ?? "none written"),
+          detail: trace.changes.changes
+            ? `${linesSaid(trace.changes)} lines`
+            : (fetched ?? "none written"),
         },
     health: health.samples
       ? health.out_of_memory
@@ -1455,6 +1547,13 @@ function TraceShown({
   /** @type {TabItem[]} */
   const items = [
     { id: "events", label: "events", count: trace.events, keep: true, render: () => timeline },
+    trace.turns.all
+      ? {
+          id: "turns",
+          label: "turns",
+          render: () => h(TurnsTab, { slug, id, trace }),
+        }
+      : null,
     {
       id: "network",
       label: "net",
@@ -1481,7 +1580,11 @@ function TraceShown({
       keep: true,
       render: () => h(CommandsTab, { slug, id, trace, live }),
     },
-    { id: "files", label: "files", render: () => h(FilesTab, { trace, opened }) },
+    {
+      id: "files",
+      label: "files",
+      render: () => h(FilesTab, { slug, id, trace, opened }),
+    },
     {
       id: "health",
       label: "health",

@@ -14,6 +14,7 @@ import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
 import * as store from "./store.js";
+import { alertsOn, sayAlert, switchAlerts } from "./components/alerts.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
 import { Toasts } from "./components/toasts.js";
@@ -109,6 +110,11 @@ const COMMANDS = [
   { title: "log of what went wrong", run: () => go(link.overview("is:wrong")) },
   { title: "switch the theme", keys: "t", run: cycleTheme },
   {
+    title: "mute the alerts of the running sessions, or show them again",
+    keys: "a",
+    run: switchAlerts,
+  },
+  {
     title: "the time since the event before each, or not",
     keys: "d",
     run: store.switchGaps,
@@ -125,6 +131,7 @@ const HELP = [
       [["/"], "filter this page, or search"],
       [["?"], "these keys"],
       [["t"], "switch the theme"],
+      [["a"], "mute the alerts of the running sessions, or show them again"],
     ],
   ],
   [
@@ -259,6 +266,7 @@ function Statusline() {
       host
         ? h(Segment, { tone: "quiet", title: "The state directory it reads" }, host.state_dir)
         : null,
+      h(AlertsButton, null),
       // The keys, a button for a reader with a pointer alone
       h(
         "button",
@@ -273,6 +281,25 @@ function Statusline() {
       ),
       host ? h(Segment, { tone: "quiet", title: "claude-airlock" }, `v${host.version}`) : null,
     ),
+  );
+}
+
+// Whether what calls for a look is said as it comes, a button that
+// switches it
+function AlertsButton() {
+  const on = alertsOn.value;
+  return h(
+    "button",
+    {
+      class: cx("sl__seg sl__button", on ? "sl__seg--quiet" : "sl__seg--warning"),
+      type: "button",
+      "aria-keyshortcuts": "a",
+      title: on
+        ? "Denials, secrets files opened and low health pop up as they come, mute them (a)"
+        : "Muted, show denials, secrets files opened and low health as they come (a)",
+      onClick: switchAlerts,
+    },
+    on ? "alerts on" : "alerts muted",
   );
 }
 
@@ -343,10 +370,14 @@ function Topbar({ name }) {
   );
 }
 
-// The stream of what the running sessions do, told to the store
+// The stream of what the running sessions do, told to the store, and
+// what of it calls for a look said as it comes
 const stream = new Stream({
   onRuns: store.setRuns,
-  onActivity: store.addActivity,
+  onActivity: (item) => {
+    store.addActivity(item);
+    sayAlert(item);
+  },
   onNote: store.addNote,
   onConnection: (state) => {
     store.connection.value = state;
@@ -537,6 +568,7 @@ function keysOf(main) {
       },
       "?": () => open("help"),
       t: cycleTheme,
+      a: switchAlerts,
       d: store.switchGaps,
       j: () => moveRow(main, 1),
       k: () => moveRow(main, -1),

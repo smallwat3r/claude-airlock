@@ -38,6 +38,7 @@ from ...recording.net.uploads import LEAST
 from ...recording.proc.health import health_summary
 from ...recording.proc.processes import (
     SHOWN_PARENTS,
+    Exit,
     Opened,
     Process,
     ProcessRecord,
@@ -966,11 +967,53 @@ def _process_fields(
     return fields
 
 
+# The signals that end a process, by their numbers on Linux, where every
+# session runs, whatever the host that reads its record
+SIGNALS = {
+    1: "HUP",
+    2: "INT",
+    3: "QUIT",
+    4: "ILL",
+    5: "TRAP",
+    6: "ABRT",
+    7: "BUS",
+    8: "FPE",
+    9: "KILL",
+    10: "USR1",
+    11: "SEGV",
+    12: "USR2",
+    13: "PIPE",
+    14: "ALRM",
+    15: "TERM",
+}
+
+
+def exit_said(code: int | None, signal: int | None) -> str:
+    """How a process ended, where the runtime told it: the code it exited
+    with, or the signal that ended it, by its name where it has one. Empty
+    where neither is known."""
+    if code is not None:
+        return f"exit {code}"
+    if signal is not None:
+        name = SIGNALS.get(signal)
+        return f"killed by SIG{name}" if name else f"killed by signal {signal}"
+    return ""
+
+
+def ended_said(ended: Exit, started: float) -> str:
+    """How long a process ran, to within a look of the watcher's, and how
+    it ended, see exit_said."""
+    said = f"ended: after {max(0.0, ended.when - started):.1f}s"
+    how = exit_said(ended.code, ended.signal)
+    return f"{said}, {how}" if how else said
+
+
 def _process_events(record: ProcessRecord) -> list[Event]:
     """One event per process that was seen to run, or to become another
     program, with the directory it ran in where the record has it (see
-    Process). What a process says it is, is its own to choose, and so is
-    the name of a directory."""
+    Process), and when it was gone and how it ended, where the record
+    says (see exit_of). What a process says it is, is its own to choose,
+    and so is the name of a directory."""
     events = []
     for process in record.processes:
         parent = record.process(process.parent, process.when)
@@ -988,6 +1031,15 @@ def _process_events(record: ProcessRecord) -> list[Event]:
         }
         if process.cwd:
             fields["cwd"] = process.cwd
+        ended = record.exit_of(process)
+        if ended is not None:
+            details.append(ended_said(ended, process.when))
+            fields["ended"] = ended.when
+            fields |= {
+                key: value
+                for key, value in (("code", ended.code), ("signal", ended.signal))
+                if value is not None
+            }
         events.append(Event(process.when, Who.SANDBOX, Kind.EXEC, details, fields))
     return events
 

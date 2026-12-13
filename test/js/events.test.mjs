@@ -22,6 +22,7 @@ import {
   listRows,
   outcomeOf,
   PRESETS,
+  turnQuery,
   whyOf,
   withPage,
 } from "/assets/js/components/events.js";
@@ -214,6 +215,7 @@ test("a minus on who or what is asked of the server, not made into a list of all
     what: [],
     not_what: ["health"],
     link: [],
+    turn: [],
     q: [],
   });
   assert.equal(query(askOf("-what:health,net").ask), "?not_what=health&not_what=net");
@@ -227,6 +229,7 @@ test("what is asked for and what is left out are sent side by side", () => {
     what: ["bash"],
     not_what: ["read"],
     link: [],
+    turn: [],
     q: ["two", "words"],
     call: "1",
     wrong: "0",
@@ -239,6 +242,13 @@ test("what an event is followed by is a term of the filter, sent as link", () =>
   assert.deepEqual(ask.link, ["c3f9a1b2c4d5e"]);
   assert.deepEqual(free, []);
   assert.equal(query(askOf("link:n2,n3 make").ask), "?link=n2&link=n3&q=make");
+});
+
+test("the events of a turn are a term of the filter, sent as turn", () => {
+  const { ask, free } = askOf(`${turnQuery(3)} make`);
+  assert.deepEqual(ask.turn, ["3"]);
+  assert.deepEqual(free, ["make"]);
+  assert.equal(query(askOf("turn:2,5").ask), "?turn=2&turn=5");
 });
 
 test("a link is followed by itself, a thing sent over a connection by the connection", () => {

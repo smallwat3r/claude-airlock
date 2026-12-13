@@ -1,0 +1,452 @@
+// The turns of a conversation, each from a prompt to the next: how long
+// Claude worked on it and where that time went, the model's or its calls',
+// what it called, used, changed and reached, and how long the next prompt
+// was waited for. Over them, a chart of the context as each step read it,
+// how much of it was cached, and where it was compacted or the cache
+// missed. Read apart from the trace, again as it is (see Dashboard.turns
+// of api.py), each row leads to the turn's events.
+
+import { h } from "preact";
+import { useMemo } from "preact/hooks";
+import { api } from "../api.js";
+import * as fmt from "../format.js";
+import { useAnswer } from "../hooks.js";
+import { link } from "../router.js";
+import { LineChart } from "../components/chart.js";
+import { followQuery, turnQuery } from "../components/events.js";
+import { dataTable, wrongRow } from "../components/table.js";
+import { Empty, Facts, Loading, Tag } from "../components/ui.js";
+import { Failed, FailedCount } from "./parts.js";
+
+/** @import { ComponentChildren } from "preact" */
+/** @import { Mark, MarkKind, Series } from "../components/chart.js" */
+/** @import { Column } from "../components/table.js" */
+/** @import { CacheMiss, Compaction, SlowCall, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../types" */
+
+/**
+ * A part of a whole, as a share of it, none of no whole
+ * @param {number} part
+ * @param {number} whole
+ */
+export const shareOf = (part, whole) => (whole > 0 ? fmt.percent((part / whole) * 100) : fmt.NONE);
+
+/**
+ * A turn's bar: how much of its track it takes, as long as the longest
+ * turn's the whole track, and how much of it is the model's, the rest
+ * its calls', in percent
+ * @param {{ took: number, model: number }} turn
+ * @param {number} longest
+ */
+export function splitOf(turn, longest) {
+  const width = longest > 0 ? Math.min(100, (turn.took / longest) * 100) : 0;
+  const model = turn.took > 0 ? (turn.model / turn.took) * 100 : 0;
+  return { width, model };
+}
+
+/**
+ * Where the time of turns went, in a line: worked, of that the model's
+ * and the calls', then waited for the next prompts
+ * @param {TurnsTime} time
+ */
+export function timeSaid(time) {
+  const worked = `worked ${fmt.gap(time.took)}`;
+  if (!(time.took > 0)) return worked;
+  const model = `the model ${fmt.gap(time.model)} (${shareOf(time.model, time.took)})`;
+  const tools = `its calls ${fmt.gap(time.tools)} (${shareOf(time.tools, time.took)})`;
+  const waited = time.waited > 0 ? `, waited ${fmt.gap(time.waited)} for prompts` : "";
+  return `${worked}: ${model}, ${tools}${waited}`;
+}
+
+/**
+ * The time each tool's calls took, the longest first
+ * @param {Record<string, number>} byTool
+ */
+export const byToolSaid = (byTool) =>
+  Object.entries(byTool)
+    .map(([tool, seconds]) => `${tool} ${fmt.gap(seconds)}`)
+    .join(", ");
+
+/**
+ * What the card of the turns tab says: the longest, and how many the
+ * user stopped
+ * @param {TurnsCounted} counted
+ */
+export function turnsCard(counted) {
+  if (!counted.all) return { count: 0, detail: "no prompt" };
+  const stopped = counted.interrupted ? `, ${fmt.count(counted.interrupted)} stopped` : "";
+  return { count: counted.all, detail: `longest ${fmt.gap(counted.longest)}${stopped}` };
+}
+
+/**
+ * Of the time a turn worked, the share its calls ran, to sort by
+ * @param {Turn} turn
+ */
+const toolsShare = (turn) => (turn.took > 0 ? turn.tools / turn.took : 0);
+
+/**
+ * A turn's time as a bar, as long against the longest turn's: the
+ * model's, then its calls'
+ * @param {{ turn: Turn, longest: number }} props
+ */
+function TimeSplit({ turn, longest }) {
+  const { width, model } = splitOf(turn, longest);
+  const text = `the model ${fmt.gap(turn.model)}, its calls ${fmt.gap(turn.tools)}`;
+  return h(
+    "span",
+    { class: "time-split", role: "img", "aria-label": text, title: text },
+    h(
+      "span",
+      { class: "time-split__track" },
+      h("span", {
+        class: "time-split__fill",
+        style: { width: `${width.toFixed(1)}%`, "--model": `${model.toFixed(1)}%` },
+      }),
+    ),
+  );
+}
+
+/**
+ * What a turn's prompt is said with: that it came from outside, that the
+ * user stopped it, that a call of it runs still
+ * @param {{ turn: Turn }} props
+ */
+function TurnTags({ turn }) {
+  return [
+    turn.outside
+      ? h(Tag, { title: "Its prompt came from outside the session, not from you" }, "outside")
+      : null,
+    turn.interrupted ? h(Tag, { tone: "warning", title: "You stopped it" }, "stopped") : null,
+    turn.running
+      ? h(Tag, { tone: "accent", title: "A call of it has no result yet" }, "running")
+      : null,
+  ];
+}
+
+/**
+ * Whether the first line of a slow call is shown: not where it says no
+ * more than why it was made, as an Agent call's does
+ * @param {SlowCall} call
+ */
+export const lineShown = (call) =>
+  Boolean(call.line) && !(call.why && call.line.includes(call.why));
+
+/**
+ * The slowest calls of a turn, each leading to all of it in the events,
+ * with why Claude made it
+ * @param {{ calls: readonly SlowCall[], slug: string, id: string }} props
+ */
+function SlowestCalls({ calls, slug, id }) {
+  return h(
+    "ol",
+    { class: "turn-calls" },
+    calls.map((call) =>
+      h(
+        "li",
+        { key: call.link },
+        h(
+          "a",
+          {
+            class: "link",
+            href: link.conversation(slug, id, followQuery(call.link), "events"),
+            title: `The call, in the events: ${followQuery(call.link)}`,
+          },
+          `${call.tool} ${fmt.gap(call.seconds)}`,
+        ),
+        call.failed ? h("span", { class: "text-critical" }, " failed") : null,
+        lineShown(call) ? [" ", h("span", { class: "text-quiet" }, call.line)] : null,
+        call.why
+          ? h(
+              "span",
+              { class: "turn-calls__why why" },
+              h("span", { class: "why__label" }, "why "),
+              call.why,
+            )
+          : null,
+      ),
+    ),
+  );
+}
+
+/**
+ * What a list cut short names, and how many more it had
+ * @param {readonly string[]} names
+ * @param {number} more
+ */
+const namesSaid = (names, more) =>
+  [names.join(", "), more ? `${fmt.count(more)} more` : ""].filter(Boolean).join(", and ");
+
+/**
+ * All a turn holds, as its row opens: its prompt, when it ran, where its
+ * time went, its slowest calls, what it did and used, what it changed and
+ * reached, and the way to its events
+ * @param {{ turn: Turn, slug: string, id: string }} props
+ */
+function TurnDetail({ turn, slug, id }) {
+  const { tokens } = turn;
+  /** @type {ComponentChildren[]} */
+  const did = [
+    fmt.plural(turn.calls, "call"),
+    turn.agents ? fmt.plural(turn.agents, "subagent") : null,
+    turn.compactions ? fmt.plural(turn.compactions, "compaction") : null,
+  ].filter(Boolean);
+  return h(Facts, {
+    rows: [
+      [
+        "prompt",
+        [
+          turn.prompt || h("span", { class: "text-quiet" }, "none said"),
+          " ",
+          h(TurnTags, { turn }),
+        ],
+      ],
+      [
+        "events",
+        h(
+          "a",
+          {
+            class: "link",
+            href: link.conversation(slug, id, turnQuery(turn.n), "events"),
+            title: `All of it, in the events: ${turnQuery(turn.n)}`,
+          },
+          turnQuery(turn.n),
+        ),
+      ],
+      ["started", fmt.fullTime(turn.start)],
+      ["time", timeSaid({ ...turn, waited: turn.waited ?? 0 })],
+      Object.keys(turn.by_tool).length ? ["by tool", byToolSaid(turn.by_tool)] : null,
+      turn.slowest.length ? ["slowest", h(SlowestCalls, { calls: turn.slowest, slug, id })] : null,
+      [
+        "did",
+        [
+          did.join(", "),
+          turn.failed
+            ? h("span", { class: "text-critical" }, `, ${fmt.count(turn.failed)} failed`)
+            : null,
+          turn.wrong
+            ? h("span", { class: "text-critical" }, `, ${fmt.count(turn.wrong)} wrong`)
+            : null,
+        ],
+      ],
+      tokens.steps
+        ? [
+            "steps",
+            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.out)} out, ${fmt.tokens(tokens.in)} in of which ${fmt.tokens(tokens.new)} not cached`,
+          ]
+        : null,
+      tokens.context ? ["context", `at most ${fmt.tokens(tokens.context)}`] : null,
+      turn.files.length ? ["changed", namesSaid(turn.files, turn.more_files)] : null,
+      turn.connections
+        ? [
+            "reached",
+            [
+              namesSaid(turn.hosts, 0),
+              h("span", { class: "text-quiet" }, `, ${fmt.plural(turn.connections, "connection")}`),
+            ],
+          ]
+        : null,
+    ],
+  });
+}
+
+/**
+ * The columns of the turns, each row leading to its events
+ * @param {number} longest
+ * @returns {Column<Turn>[]}
+ */
+const turnColumns = (longest) => [
+  {
+    id: "n",
+    label: "turn",
+    data: true,
+    link: true,
+    cell: (turn) => String(turn.n),
+  },
+  { id: "start", label: "started", data: true, cell: (turn) => fmt.time(turn.start) },
+  {
+    id: "prompt",
+    label: "prompt",
+    text: true,
+    className: "cell-prompt",
+    cell: (turn) =>
+      h(
+        "span",
+        { class: "cell-line" },
+        h("span", { class: "cell-name", title: turn.prompt }, turn.prompt || fmt.NONE),
+        h(TurnTags, { turn }),
+      ),
+  },
+  { id: "took", label: "worked", numeric: true, cell: (turn) => fmt.gap(turn.took) },
+  {
+    id: "split",
+    label: "model · calls",
+    numeric: true,
+    sort: toolsShare,
+    cell: (turn) => h(TimeSplit, { turn, longest }),
+  },
+  { id: "calls", label: "calls", numeric: true, cell: (turn) => fmt.count(turn.calls) },
+  {
+    id: "failed",
+    label: "fail",
+    numeric: true,
+    cell: (turn) => h(FailedCount, { value: turn.failed }),
+  },
+  {
+    id: "out",
+    label: "out",
+    numeric: true,
+    sort: (turn) => turn.tokens.out,
+    cell: (turn) => fmt.tokens(turn.tokens.out),
+  },
+  {
+    id: "context",
+    label: "context",
+    numeric: true,
+    sort: (turn) => turn.tokens.context,
+    cell: (turn) => fmt.tokens(turn.tokens.context),
+  },
+  {
+    id: "waited",
+    label: "waited",
+    numeric: true,
+    cell: (turn) => (turn.waited === null ? fmt.NONE : fmt.gap(turn.waited)),
+  },
+];
+
+/** @type {readonly MarkKind[]} */
+const CONTEXT_MARKS = [
+  { kind: "turn", label: "turn" },
+  { kind: "compaction", label: "compaction" },
+  { kind: "miss", label: "cache miss" },
+];
+
+/**
+ * What the chart says of a compaction: what started it, and how many
+ * tokens the context held before and after, what is said of them
+ * @param {Compaction} one
+ */
+export function compactionSaid(one) {
+  const trigger = one.trigger ? ` (${one.trigger})` : "";
+  const before = fmt.isNumber(one.before) ? `, ${fmt.tokens(one.before)}` : "";
+  const after = before && fmt.isNumber(one.after) ? ` to ${fmt.tokens(one.after)}` : "";
+  return `compacted${trigger}${before}${after}`;
+}
+
+/**
+ * What the chart says of a step the cache missed for
+ * @param {CacheMiss} one
+ */
+export const missSaid = (one) =>
+  `cache missed, ${fmt.tokens(one.read)} read anew${one.why ? `: ${one.why}` : ""}`;
+
+/**
+ * The moments the context's chart marks, in the order they came: where
+ * each turn started, the compactions and the misses of the cache
+ * @param {TurnsContext} context
+ * @param {readonly Turn[]} turns
+ * @returns {Mark[]}
+ */
+export function contextMarks(context, turns) {
+  return [
+    ...turns.map((turn) => ({ t: turn.start, kind: "turn", label: `turn ${turn.n}` })),
+    ...context.compactions.map((one) => ({
+      t: one.t,
+      kind: "compaction",
+      label: compactionSaid(one),
+    })),
+    ...context.misses.map((one) => ({ t: one.t, kind: "miss", label: missSaid(one) })),
+  ].sort((one, other) => one.t - other.t);
+}
+
+/** @param {number | undefined} value */
+const tokensOf = (value) => fmt.tokens(value);
+
+/**
+ * The context over the conversation: what each step of Claude's read and
+ * how much of that was cached, with the turns, compactions and misses of
+ * the cache marked across it
+ * @param {{ context: TurnsContext, turns: readonly Turn[] }} props
+ */
+function ContextChart({ context, turns }) {
+  const series = useMemo(
+    () =>
+      /** @type {Series[]} */ ([
+        { name: "context", values: context.points.map(([t, read]) => [t, read]) },
+        { name: "cached", values: context.points.map(([t, , cached]) => [t, cached]) },
+      ]),
+    [context],
+  );
+  const marks = useMemo(() => contextMarks(context, turns), [context, turns]);
+  const most = `at most ${fmt.tokens(context.peak)} over ${fmt.plural(context.steps, "step")}`;
+  return h(LineChart, {
+    title: `context, ${most}`,
+    series,
+    format: tokensOf,
+    marks,
+    markKinds: CONTEXT_MARKS,
+    empty: "no step read",
+  });
+}
+
+/**
+ * The turns of a conversation, read apart and again as its trace is, a
+ * row each in their order, which opens on where its time went and leads
+ * to its events
+ * @param {{ slug: string, id: string, trace: TraceRead }} props
+ */
+export function TurnsTab({ slug, id, trace }) {
+  const reading = useAnswer((signal) => api.turns(slug, id, signal), [slug, id, trace.made]);
+  const { answer, problem, reload } = reading;
+  if (!answer) {
+    return problem
+      ? h(Failed, { problem, retry: reload })
+      : h(Loading, { label: "reading the turns" });
+  }
+  if (!answer.turns.length)
+    return h(Empty, { text: "no prompt", hint: "a turn starts at a prompt of yours" });
+  const longest = Math.max(...answer.turns.map((turn) => turn.took));
+  const { context } = answer;
+  return [
+    context.steps ? h(ContextChart, { context, turns: answer.turns }) : null,
+    h(
+      "p",
+      { class: "turns-time" },
+      h("span", null, `Claude ${timeSaid(answer)}`),
+      h(
+        "span",
+        { class: "turns-time__legend", "aria-hidden": "true" },
+        h(
+          "span",
+          { class: "legend-item" },
+          h("span", { class: "legend-swatch legend-swatch--model" }),
+          "model",
+        ),
+        h(
+          "span",
+          { class: "legend-item" },
+          h("span", { class: "legend-swatch legend-swatch--calls" }),
+          "calls",
+        ),
+      ),
+    ),
+    dataTable({
+      caption: "Turns",
+      rows: answer.turns,
+      rowKey: (turn) => String(turn.n),
+      sortBy: "n",
+      descending: false,
+      columns: turnColumns(longest),
+      rowHref: (turn) => link.conversation(slug, id, turnQuery(turn.n), "events"),
+      rowClass: (turn) => wrongRow(turn.failed ? "critical" : turn.wrong ? "serious" : null),
+      detail: (turn) => h(TurnDetail, { turn, slug, id }),
+      empty: "no turn",
+      compact: true,
+    }),
+    answer.more
+      ? h(
+          "p",
+          { class: "unlisted" },
+          `the first ${fmt.count(answer.turns.length)} are listed, ${fmt.count(answer.more)} after them are not`,
+        )
+      : null,
+  ];
+}

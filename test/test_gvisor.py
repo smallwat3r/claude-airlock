@@ -89,10 +89,10 @@ def cloned(parent: int, made: int, thread: int = 0, by: int | None = None) -> by
     return message(context(parent, thread=by), field(3, thread or made), field(4, made))
 
 
-def task_exit(pid: int, thread: int | None = None) -> bytes:
+def task_exit(pid: int, thread: int | None = None, status: int = 0) -> bytes:
     """TaskExit of sentry.proto: a task of a process ended, its first
-    unless thread says which."""
-    return message(context(pid, thread=thread), field(2, 0))
+    unless thread says which, with the status wait gives."""
+    return message(context(pid, thread=thread), field(2, status))
 
 
 def opened(
@@ -285,6 +285,29 @@ class ToldTest:
         sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, thread=51))
         assert sandbox.name_of(50) == "?"
         assert sandbox.name_of(60) == "python3"
+
+    def test_a_process_is_noted_as_gone_with_how_it_ended(self):
+        sandbox = self.told()
+        for pid in (50, 60, 70):
+            sandbox.take(told.SENTRY_EXEC, execed(pid, "/usr/bin/make", "make"))
+        sandbox.take(told.SENTRY_CLONE, cloned(50, 50, thread=51))
+        # Not with a thread of it, with the last
+        assert sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50, status=2 << 8)) == []
+        lines = sandbox.take(
+            told.SENTRY_TASK_EXIT, task_exit(50, thread=51, status=2 << 8)
+        )
+        lines += sandbox.take(told.SENTRY_TASK_EXIT, task_exit(60, status=9))
+        # Dumped its core
+        lines += sandbox.take(told.SENTRY_TASK_EXIT, task_exit(70, status=0x80 | 11))
+        assert said(lines) == [
+            {"exit": 50, "code": 2},
+            {"exit": 60, "signal": 9},
+            {"exit": 70, "signal": 11},
+        ]
+        assert [reserved for _, reserved, _ in lines] == [False] * 3
+        # One not kept track of, or already gone, is not noted again
+        assert sandbox.take(told.SENTRY_TASK_EXIT, task_exit(50)) == []
+        assert sandbox.take(told.SENTRY_TASK_EXIT, task_exit(80)) == []
 
     def test_a_process_that_became_another_program_has_one_task_left(self):
         sandbox = self.told()

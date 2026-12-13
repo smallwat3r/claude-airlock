@@ -119,6 +119,8 @@ MOST_INDEXED_CONVERSATIONS = 2000
 # What a value of links that ties no event is taken as: none is tied to
 # it, an event's ties hold no empty value (see _chosen of views.py)
 NO_LINK = ""
+# The number of a turn, as turn:N gives it
+TURN_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 
 
 class NotFound(Exception):
@@ -734,6 +736,18 @@ class Dashboard:
             "events": listed,
         }
 
+    def turns(self, slug: str, conversation: str, wait: float | None = None) -> dict:
+        """The turns of a conversation, each from a prompt to the next,
+        and what they come to, see turns.py."""
+        view, _ = self._trace(slug, conversation, wait)
+        return {"schema": SCHEMA, "made": view.made, **view.turns}
+
+    def changes(self, slug: str, conversation: str, wait: float | None = None) -> dict:
+        """The files a conversation changed, each with the calls that
+        changed it, see changes.py."""
+        view, _ = self._trace(slug, conversation, wait)
+        return {"schema": SCHEMA, "made": view.made, **view.changes}
+
     def commands(
         self,
         slug: str,
@@ -794,14 +808,16 @@ def choice_of(
     not_who: Iterable[str] = (),
     not_what: Iterable[str] = (),
     links: Iterable[str] = (),
+    turns: Iterable[str] = (),
 ) -> Choice:
     """The events of a trace a page chooses, by the values of its query:
     who and what as lists of names, call 1 for those of a call and 0 for
     the others (anything else for both), wrong 1 for those that tell of
     something wrong and 0 for the others, texts they hold every one of,
     see searched, not_who and not_what as lists of names, for those of
-    none of them, and links as values of what ties events (see ties.py),
-    for those tied to any: a value that is none takes nothing, as it is
+    none of them, links as values of what ties events (see ties.py), for
+    those tied to any, and turns as the numbers of turns (see turns.py),
+    for those of any: a value that is none takes nothing, as it is
     typed."""
     return Choice(
         who=names(who),
@@ -814,7 +830,14 @@ def choice_of(
         links=frozenset(
             value if FOLLOWED.fullmatch(value) else NO_LINK for value in links
         ),
+        turns=frozenset(_turn_number(value) for value in names(turns)),
     )
+
+
+def _turn_number(value: str) -> int:
+    """The number of a turn as a query gives it, 0 for what is none,
+    which takes nothing: no turn is 0."""
+    return int(value) if TURN_NUMBER.fullmatch(value) else 0
 
 
 @dataclass(frozen=True)

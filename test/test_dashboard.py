@@ -305,7 +305,13 @@ class LiveFeedTest(LauncherTest):
             Who.SANDBOX,
             Kind.NET,
             ["evil.test:443 DENIED"],
-            {"container": "claude-proj"},
+            {
+                "container": "claude-proj",
+                "method": "CONNECT",
+                "url": "evil.test:443",
+                "port": 443,
+                "denied": True,
+            },
         )
         denied.went_wrong(Wrong.THROUGHOUT)
         health = Event(
@@ -330,8 +336,15 @@ class LiveFeedTest(LauncherTest):
         feed.step()
         (run,) = self.listed.snapshot().running
         slug = run.project.slug
-        assert self.told(page, "note") == [
+        messages = [(one.kind, json.loads(one.data)) for one in page.take(0) or []]
+        assert [said for kind, said in messages if kind == "note"] == [
             {"project": slug, "text": "network     LATE"}
+        ]
+        # What of them calls for a look at once, the denial alone
+        assert [said["alert"] for kind, said in messages if kind == "activity"] == [
+            None,
+            {"kind": "denied", "text": "denied: evil.test", "host": "evil.test"},
+            None,
         ]
         # A page that reads later is told the same: read again for the
         # events

@@ -797,6 +797,29 @@ class WatcherTest:
         ]
 
     @reads_proc
+    def test_a_process_seen_is_noted_as_gone_by_the_look_after_it_ended(self):
+        out = io.StringIO()
+        watch = watcher.Watch(out, aloud=io.StringIO())
+        sleeper = subprocess.Popen(["sleep", "30"])
+        try:
+            watch.look()
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+        watch.look()
+        watch.look()
+        seen = [json.loads(line) for line in out.getvalue().splitlines()]
+        started = [line for line in seen if line.get("pid") == sleeper.pid]
+        gone = [line for line in seen if line.get("exit") == sleeper.pid]
+        # Once, and how it ended is not the watcher's to know
+        assert len(started) == 1
+        assert gone == [{"t": gone[0]["t"], "exit": sleeper.pid}]
+        assert gone[0]["t"] >= started[0]["t"]
+        record = noted(*seen)
+        (process,) = [one for one in record.processes if one.pid == sleeper.pid]
+        assert record.exit_of(process) == processes.Exit(gone[0]["t"], sleeper.pid)
+
+    @reads_proc
     def test_every_look_is_held_against_the_one_before_it(self):
         watch = watcher.Watch(io.StringIO(), aloud=io.StringIO())
         with mock.patch.object(watch, "_keep_pace") as paced:
@@ -883,7 +906,8 @@ class WatcherTest:
         watch = self.holding(out, aloud, lambda pid: became if pid == 812 else None)
         waiting = ("2", "/bin/sh", ["sh", "-c", "sleep 3; exec curl"])
         watch._processes[812] = (waiting, 0.0, time.monotonic())
-        watch._look_at_processes([812], time.monotonic())
+        # The shell that started it runs on, nothing of it said again
+        watch._look_at_processes([640, 812], time.monotonic())
         assert out.getvalue() == ""
         watch._look_at_connections({(40212, "203.0.113.9", 443): "7"}, [812])
         noted = [json.loads(line) for line in out.getvalue().splitlines()]
@@ -1299,6 +1323,48 @@ class RecordTest:
             None,
             None,
         ]
+
+    def test_a_process_ends_when_its_id_is_gone_and_not_as_it_execs(self):
+        record = noted(
+            ran(1.0, 640, 7, "bash", "-c", "curl https://a.test"),
+            ran(1.2, 640, 7, "curl", "https://a.test"),
+            {"t": 4.0, "exit": 640, "code": 6},
+            ran(2.0, 700, 7, "sleep", "1"),
+            {"t": 3.1, "exit": 700},
+            # Its id taken again, by a process that runs on to the end
+            ran(5.0, 700, 7, "node", "server.js"),
+            ran(6.0, 701, 7, "kill", "-9", "702"),
+            {"t": 6.5, "exit": 701, "signal": 9},
+            # What is no code or signal is not said to be one
+            ran(7.0, 703, 7, "true"),
+            {"t": 7.1, "exit": 703, "code": "0", "signal": True},
+        )
+        bash, curl, sleep, node, kill, true = record.processes
+        # The shell became curl: it ended no process
+        assert record.exit_of(bash) is None
+        assert record.exit_of(curl) == processes.Exit(4.0, 640, code=6)
+        assert record.exit_of(sleep) == processes.Exit(3.1, 700)
+        assert record.exit_of(node) is None
+        assert record.exit_of(kill) == processes.Exit(6.5, 701, signal=9)
+        assert record.exit_of(true) == processes.Exit(7.1, 703)
+        events = net_events._process_events(record)
+        ended = [
+            [line for line in event.details if line.startswith("ended:")]
+            for event in events
+        ]
+        assert ended == [
+            [],
+            ["ended: after 2.8s, exit 6"],
+            ["ended: after 1.1s"],
+            [],
+            ["ended: after 0.5s, killed by SIGKILL"],
+            ["ended: after 0.1s"],
+        ]
+        assert {
+            key: events[1].fields.get(key) for key in ("ended", "code", "signal")
+        } == {"ended": 4.0, "code": 6, "signal": None}
+        assert "ended" not in events[3].fields
+        assert net_events.exit_said(None, 64) == "killed by signal 64"
 
     def test_a_program_the_session_could_have_put_there_is_named_by_its_path(self):
         init = {"pid": 1, "ppid": 0, "exe": "/sbin/docker-init", "argv": ["init"]}

@@ -45,14 +45,19 @@ body {
 .data,
 td.num,
 .ago,
+.allow__how code,
+.allow__list,
 .box__count,
 .brand,
+.change__lines,
+.change__time,
 .chart__tick,
 .cmd__prompt,
 .cmd__text,
 .code-block,
 .command-line,
 .cpu,
+.diff,
 .ev__gap,
 .ev__json,
 .ev__lines,
@@ -1057,6 +1062,13 @@ svg {
   min-width: var(--size-cell-min);
 }
 
+/* The prompt of a turn, cut to the width its column is given */
+.table .cell-prompt {
+  width: 40%;
+  max-width: 0;
+  min-width: var(--size-cell-min);
+}
+
 /* The sessions running share what is left between their name and the
    latest thing they did, which gives way first, as the last column of
    top does, and goes below the width of a tablet, the log under them
@@ -1276,6 +1288,61 @@ svg {
 .hbar--wide .hbar__track {
   flex: 1;
   width: auto;
+}
+
+/* The time of a turn, as long against the longest turn's: the model's,
+   then its calls', in cells as a bar of top is */
+
+.time-split {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.time-split__track {
+  position: relative;
+  display: inline-block;
+  width: var(--size-bar-width);
+  height: var(--size-bar);
+  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+}
+
+.time-split__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, var(--color-kind-chat) 0 var(--model), var(--color-kind-tools) var(--model) 100%);
+  mask-image: repeating-linear-gradient(90deg, #000 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+}
+
+.turns-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.turns-time__legend {
+  display: inline-flex;
+  gap: var(--space-3);
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+/* The slowest calls of a turn, each with why it was made under it */
+
+.turn-calls {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-calls__why {
+  display: block;
 }
 
 .spark {
@@ -1746,6 +1813,23 @@ button.ev__link:hover {
 
 .ev__line--wrong {
   color: var(--color-critical);
+}
+
+/* The lines of an edit's diff: what it added, what it removed, and the
+   head of each hunk, quieter */
+.ev__line--added,
+.diff__line--added {
+  color: var(--color-good);
+}
+
+.ev__line--removed,
+.diff__line--removed {
+  color: var(--color-critical);
+}
+
+.ev__line--hunk,
+.diff__line--hunk {
+  color: var(--color-text-tertiary);
 }
 
 /* Why Claude made a call, in its words: in the colour of its calls, its
@@ -2575,6 +2659,26 @@ button.ev__link:hover {
   background: var(--color-series-3);
 }
 
+.legend-swatch--model {
+  background: var(--color-kind-chat);
+}
+
+.legend-swatch--calls {
+  background: var(--color-kind-tools);
+}
+
+.legend-swatch--turn {
+  background: var(--color-limit);
+}
+
+.legend-swatch--compaction {
+  background: var(--color-warning);
+}
+
+.legend-swatch--miss {
+  background: var(--color-critical);
+}
+
 .legend-swatch--limit {
   height: 0;
   background: transparent;
@@ -2618,6 +2722,27 @@ button.ev__link:hover {
 .chart__limit {
   stroke: var(--color-limit);
   stroke-width: var(--size-hairline);
+  stroke-dasharray: var(--space-1) var(--space-1);
+}
+
+/* The moments marked across a chart: where a turn started, a faint
+   dotted line, a compaction and a miss of the cache, bolder */
+.chart__mark {
+  stroke-width: var(--size-hairline);
+}
+
+.chart__mark--turn {
+  stroke: var(--color-limit);
+  stroke-dasharray: 1 3;
+}
+
+.chart__mark--compaction {
+  stroke: var(--color-warning);
+  stroke-width: var(--size-stroke);
+}
+
+.chart__mark--miss {
+  stroke: var(--color-critical);
   stroke-dasharray: var(--space-1) var(--space-1);
 }
 
@@ -3038,6 +3163,38 @@ button.ev__link:hover {
   color: var(--color-text-tertiary);
 }
 
+.toast--serious .toast__glyph::before,
+.toast--critical .toast__glyph::before {
+  content: "!";
+}
+
+.toast--serious .toast__glyph::before {
+  color: var(--color-serious);
+}
+
+.toast--critical .toast__glyph::before {
+  color: var(--color-critical);
+}
+
+.toast__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast__close {
+  padding: 0 var(--space-1);
+  color: var(--color-text-tertiary);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.toast__close:hover {
+  color: var(--color-text-primary);
+}
+
 /* The page for a reader the dashboard does not know */
 
 .locked {
@@ -3226,8 +3383,102 @@ button.ev__link:hover {
   overflow: auto;
 }
 
+/* The calls that changed a file, each a line that opens on what it
+   changed: the diff of an edit, what a write put in the file */
+.changes {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A list item, for the marker that says it opens */
+.change__head {
+  display: list-item;
+  cursor: pointer;
+}
+
+.change__head > * + * {
+  margin-left: var(--space-3);
+}
+
+.change__time,
+.change__lines {
+  font-size: var(--text-sm);
+}
+
+.change__time {
+  color: var(--color-text-tertiary);
+}
+
+.change__head > .change__why {
+  display: block;
+  margin-left: 0;
+  padding-left: var(--space-5);
+}
+
+.diff {
+  max-height: var(--size-json);
+  margin: var(--space-1) 0 var(--space-2) var(--space-5);
+  padding: var(--space-1) var(--space-2);
+  overflow: auto;
+  font-size: var(--text-sm);
+  line-height: var(--leading-row);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: var(--size-indicator) solid var(--color-border-subtle);
+}
+
+.files-boxes {
+  margin-top: var(--space-4);
+}
+
+.table .cell-path {
+  width: 60%;
+  max-width: 0;
+  min-width: var(--size-cell-min);
+}
+
 /* The outcome of a call that failed, a link to it in red as what went
    wrong is */
 .link.outcome--failed {
   color: var(--color-critical);
+}
+
+/* The hosts the egress proxy denied, to add to its allowlist */
+
+.allow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.allow__hosts {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.allow__list {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(10lh + 2 * var(--space-1));
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: auto;
+  color: var(--color-text-primary);
+  background: var(--color-surface-sunken);
+  border: var(--size-hairline) solid var(--color-border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.allow__how {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.allow__how code {
+  color: var(--color-text-primary);
 }

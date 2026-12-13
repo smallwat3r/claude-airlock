@@ -61,6 +61,23 @@ function niceTicks(top, ticks = 4, unit = 1) {
 /** @typedef {{ name: string, values: readonly [number, number | null][] }} Series */
 
 /**
+ * A moment marked across a chart: when, its kind, which its colour is
+ * of, and what the tooltip says of it
+ * @typedef {{ t: number, kind: string, label: string }} Mark
+ */
+
+/**
+ * A kind of mark as the legend names it, and a few of them as the
+ * tooltip of a time says them
+ * @typedef {{ kind: string, label: string }} MarkKind
+ */
+
+// The most marks the tooltip of a time says, the others counted
+const MARKS_TOLD = 4;
+/** @type {readonly never[]} */
+const NO_MARKS = [];
+
+/**
  * What a chart draws: the series with a value, every time any has one,
  * the value of each at each, and the ticks of its axis up to the limit
  * where it is above every value
@@ -93,8 +110,8 @@ function measure(series, limit, unit) {
 /** @typedef {NonNullable<ReturnType<typeof measure>>} Measured */
 
 /**
- * The swatch of a series, or of the limit
- * @param {{ which: number | "limit" }} props
+ * The swatch of a series, of the limit, or of a kind of mark
+ * @param {{ which: number | string }} props
  */
 const Swatch = ({ which }) =>
   h("span", { class: cx("legend-swatch", `legend-swatch--${which}`), "aria-hidden": "true" });
@@ -140,10 +157,24 @@ function ChartTable({ title, data, format }) {
 }
 
 /**
- * The plot of a chart, its crosshair on the time pointed, null for none
- * @param {{ title: string, data: Measured, width: number, limitLabel: string, format: (value: number | undefined) => string, pointed: number | null, point: (time: number | null) => void }} props
+ * The marks the tooltip of a time says: those since the time before it,
+ * of the first time those up to it
+ * @param {readonly Mark[]} marks
+ * @param {readonly number[]} times
+ * @param {number} index
  */
-function Plot({ title, data, width, limitLabel, format, pointed, point }) {
+export function marksAt(marks, times, index) {
+  const at = times[index];
+  if (at === undefined) return [];
+  const before = index > 0 ? (times[index - 1] ?? -Infinity) : -Infinity;
+  return marks.filter((mark) => mark.t > before && mark.t <= at);
+}
+
+/**
+ * The plot of a chart, its crosshair on the time pointed, null for none
+ * @param {{ title: string, data: Measured, width: number, limitLabel: string, format: (value: number | undefined) => string, pointed: number | null, point: (time: number | null) => void, marks: readonly Mark[] }} props
+ */
+function Plot({ title, data, width, limitLabel, format, pointed, point, marks }) {
   const { shown, times, valueAt, ticks, yMax, limit } = data;
   const plotWidth = Math.max(10, width - MARGIN.left - MARGIN.right);
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
@@ -180,6 +211,8 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
     one.values.filter(/** @returns {pair is [number, number]} */ (pair) => fmt.isNumber(pair[1])),
   );
   const labels = span > 1 ? [first, first + span / 2, last] : [first];
+  const drawn = marks.filter((mark) => mark.t >= first && mark.t <= last);
+  const told = index < 0 ? [] : marksAt(marks, times, index);
 
   return [
     h(
@@ -231,6 +264,15 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
           },
           fmt.timeAmong(t, first, last),
         ),
+      ),
+      drawn.map((mark) =>
+        h("line", {
+          class: cx("chart__mark", `chart__mark--${mark.kind}`),
+          x1: x(mark.t),
+          x2: x(mark.t),
+          y1: MARGIN.top,
+          y2: MARGIN.top + plotHeight,
+        }),
       ),
       fmt.isNumber(limit)
         ? h("line", {
@@ -327,6 +369,23 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
                   h("span", { class: "tooltip__value" }, format(limit)),
                 )
               : null,
+            told
+              .slice(0, MARKS_TOLD)
+              .map((mark) =>
+                h(
+                  "div",
+                  { class: "tooltip__row" },
+                  h(Swatch, { which: mark.kind }),
+                  h("span", { class: "tooltip__name" }, mark.label),
+                ),
+              ),
+            told.length > MARKS_TOLD
+              ? h(
+                  "div",
+                  { class: "tooltip__row tooltip__row--muted" },
+                  `${fmt.count(told.length - MARKS_TOLD)} more`,
+                )
+              : null,
           ],
     ),
   ];
@@ -335,11 +394,13 @@ function Plot({ title, data, width, limitLabel, format, pointed, point }) {
 /**
  * A line chart of one measure. series: up to three, coloured in the fixed
  * order; limit: a value drawn as a dashed line and named; format: how a
- * value of the measure is written. What the reader chose (the table, the
- * sample the crosshair is on) and the focus stay as new samples come.
- * @param {{ title: string, series: readonly Series[], limit?: number, limitLabel?: string, format?: (value: number | undefined) => string, empty?: string, unit?: (top: number) => number }} props
+ * value of the measure is written; marks: moments drawn across it, which
+ * the tooltip of the time after each says, and markKinds those the legend
+ * names. What the reader chose (the table, the sample the crosshair is
+ * on) and the focus stay as new samples come.
+ * @param {{ title: string, series: readonly Series[], limit?: number, limitLabel?: string, format?: (value: number | undefined) => string, empty?: string, unit?: (top: number) => number, marks?: readonly Mark[], markKinds?: readonly MarkKind[] }} props
  */
-function LineChart({
+export function LineChart({
   title,
   series,
   limit,
@@ -347,6 +408,8 @@ function LineChart({
   format = fmt.count,
   empty = "no samples yet",
   unit,
+  marks = NO_MARKS,
+  markKinds = NO_MARKS,
 }) {
   const id = useId();
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -407,6 +470,13 @@ function LineChart({
           `${limitLabel} ${format(data.limit)}`,
         )
       : null,
+    data
+      ? markKinds
+          .filter(({ kind }) => marks.some((mark) => mark.kind === kind))
+          .map(({ kind, label }) =>
+            h("span", { class: "legend-item" }, h(Swatch, { which: kind }), label),
+          )
+      : null,
   ];
 
   return h(
@@ -455,6 +525,7 @@ function LineChart({
                 format,
                 pointed,
                 point: setPointed,
+                marks,
               }),
             ),
     ),

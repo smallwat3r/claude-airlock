@@ -720,9 +720,17 @@ everything once the session is over. Claude Code itself is named
 container's init, which the session cannot replace.
 
 With `--verbose` every process is a line of its own (`exec`), with its
-program, its directory and the process that started it. The sidecar
-looks 25 times a second, so a process that lived less than that can be
-missed. The header says what the record lacks: `INCOMPLETE` (the
+program, its directory, the process that started it, and how long it
+ran once it ended. Under gVisor it also says how it ended:
+
+```
+sandbox  exec  [812] make test
+sandbox  exec  exe: /usr/bin/make
+sandbox  exec  ended: after 42.3s, exit 2
+```
+
+The sidecar looks 25 times a second, so a process that lived less than
+that can be missed, and how long one ran is right to within a look. The header says what the record lacks: `INCOMPLETE` (the
 sidecar stopped early), `NOT BE WRITTEN` (it could not write, as with a
 full disk), `GAPS` (its looks came a second or more apart) or
 `NOT LOOKED FOR` (a bound was reached).

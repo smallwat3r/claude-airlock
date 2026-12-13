@@ -59,7 +59,7 @@ class TraceRoutesTest(RecordedTest):
 
         monkeypatch.setattr(conversations, "made_trace", slow)
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)
-        for route in ("", "/events", "/commands", "/events/0"):
+        for route in ("", "/events", "/commands", "/turns", "/changes", "/events/0"):
             answer = self.with_token(f"/api/v1{self.of_conversation}{route}")
             assert answer.status == 503, route
             assert answer.json() == {
@@ -207,6 +207,15 @@ class ListRoutesTest(RecordedTest):
         )
         assert (commands["total"], commands["all"], commands["commands"]) == (0, 0, [])
         assert commands["made"] == trace["made"]
+        turns = self.said(f"{self.of_conversation}/turns")
+        assert [turn["prompt"] for turn in turns["turns"]] == ["fix the build"]
+        assert (turns["made"], turns["more"]) == (trace["made"], 0)
+        assert trace["turns"]["all"] == 1
+        changes = self.said(f"{self.of_conversation}/changes")
+        assert (changes["made"], changes["files"]) == (trace["made"], [])
+        assert trace["changes"]["files"] == 0
+        events = self.said(f"{self.of_conversation}/events?turn=1&turn=x")
+        assert events["total"] == 4
         first = self.said(f"{self.of_conversation}/events/0")
         assert (first["event"]["i"], first["event"]["what"]) == (0, "prompt")
         assert first["event"]["lines"] == ["fix the build"]
@@ -218,6 +227,8 @@ class ListRoutesTest(RecordedTest):
                 "no such conversation",
             ),
             ("/projects/nope/conversations/nope/commands", "no such project"),
+            ("/projects/nope/conversations/nope/turns", "no such project"),
+            ("/projects/nope/conversations/nope/changes", "no such project"),
             ("/runs/nothing~here~1", "no such run"),
         ):
             answer = self.with_token(f"/api/v1{missing}")

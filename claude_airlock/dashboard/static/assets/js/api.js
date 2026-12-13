@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, CommandsPage, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, RunAnswer, RunsPage, RunsPayload, TraceAnswer } from "./types" */
+/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, RunAnswer, RunsPage, RunsPayload, TraceAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -281,6 +281,20 @@ export const api = {
     /** @type {Promise<CommandsPage>} */ (
       get(`${conversationPath(slug, id)}/commands${query(asked)}`, signal)
     ),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  turns: (slug, id, signal) =>
+    /** @type {Promise<TurnsAnswer>} */ (get(`${conversationPath(slug, id)}/turns`, signal)),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  changes: (slug, id, signal) =>
+    /** @type {Promise<ChangesAnswer>} */ (get(`${conversationPath(slug, id)}/changes`, signal)),
   /**
    * The event at a place of the trace made then, as the list it was
    * taken from said: refused as stale (see isStale) once the trace was

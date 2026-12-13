@@ -28,6 +28,7 @@ from ..report.records.net_events import part_of, stands_out
 from ..report.records.reached import Place
 from ..report.transcripts.summary import Figures, Flagged
 from ..report.unicode_known import known_lower
+from .alerts import listable_host
 from .destinations import Destination, add_told
 
 # Of each event, the lines kept and how long each is kept, as --trace
@@ -47,6 +48,8 @@ LINE_LISTED = 1200
 # points of a series of health
 MOST_LISTED = 200
 MOST_POINTS = 720
+# The most hosts said that adding to the allowlist would let through
+MOST_ALLOWABLE = 50
 
 
 def _cut(text: str, most: int) -> str:
@@ -132,12 +135,13 @@ def shown_of(event: Event) -> Shown:
 class Choice:
     """The events a page asks for: of whom, of what, the calls alone or
     the rest alone, those that tell of something wrong alone or the rest
-    alone, those whose lines hold every one of some texts (see Shown), and
-    those tied to any of some values (see ties.py). Each empty or none
-    for any. And those of none of some who, nor of
-    some what: a page that wants all kinds but one names that one, not
-    every other, of which a session makes as many as it names tools. A
-    view takes them so, see _chosen of views.py."""
+    alone, those whose lines hold every one of some texts (see Shown),
+    those tied to any of some values (see ties.py), and those of any of
+    some turns, by their numbers (see turns.py). Each empty or none for
+    any. And those of none of some who, nor of some what: a page that
+    wants all kinds but one names that one, not every other, of which a
+    session makes as many as it names tools. A view takes them so, see
+    _chosen of views.py."""
 
     who: frozenset[str] = frozenset()
     what: frozenset[str] = frozenset()
@@ -147,6 +151,7 @@ class Choice:
     not_who: frozenset[str] = frozenset()
     not_what: frozenset[str] = frozenset()
     links: frozenset[str] = frozenset()
+    turns: frozenset[int] = frozenset()
 
 
 def _number(value: object) -> float | None:
@@ -249,6 +254,11 @@ class Tally:
     who: Counter[str] = field(default_factory=Counter)
     wrong: int = 0
     destinations: dict[Place, Destination] = field(default_factory=dict)
+    # Of the requests the egress proxy denied, the hosts adding to its
+    # allowlist would let through, a few of them, and how many it would
+    # not (see listable_host)
+    allowable: dict[str, None] = field(default_factory=dict)
+    unlistable: int = 0
     lookups: int = 0
     lookups_failed: int = 0
     names: set[str] = field(default_factory=set)
@@ -279,6 +289,8 @@ class Tally:
         name a tool after its kinds and pass for one here."""
         values = event.fields
         kind = event.kind
+        if kind is Kind.NET and values.get("denied") is True:
+            self._add_denied(values)
         if add_told(self.destinations, event, self.proxied):
             return
         if kind is Kind.DNS:
@@ -299,6 +311,13 @@ class Tally:
         elif event.what in ("ssh-agent", "docker"):
             self.doors[event.what] += 1
             self.doors_denied += bool(values.get("denied"))
+
+    def _add_denied(self, values: dict) -> None:
+        host = listable_host(values)
+        if host is None:
+            self.unlistable += 1
+        elif len(self.allowable) < MOST_ALLOWABLE:
+            self.allowable[host] = None
 
     def _add_lookup(self, event: Event) -> None:
         """A lookup, by its answer. What stands out of one is an event of
@@ -333,6 +352,8 @@ class Tally:
                 "connections": sum(one.count for one in destinations),
                 "destinations": len(destinations),
                 "denied": sum(one.denied for one in destinations),
+                "allowable": sorted(self.allowable),
+                "unlistable": self.unlistable,
                 "refused": sum(one.refused for one in destinations),
                 "unanswered": sum(one.unanswered for one in destinations),
                 "new": sum(one.new for one in destinations),

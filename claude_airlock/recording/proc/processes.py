@@ -563,6 +563,19 @@ _held_when = operator.itemgetter(0)
 
 
 @dataclass(frozen=True)
+class Exit:
+    """A process gone, as the record says: when it was seen to be, and
+    how it ended where the runtime told it (see gvisor.py), the code it
+    exited with or the signal that ended it. A watcher sees a process
+    gone, not how it ended, which is its parent's to know: neither."""
+
+    when: float
+    pid: int
+    code: int | None = None
+    signal: int | None = None
+
+
+@dataclass(frozen=True)
 class Listener:
     """A socket that was noted to wait for connections: when, on which
     port and address, the processes that held it, and how many more did
@@ -767,6 +780,8 @@ class ProcessRecord:
     monitored_from: float | None = None
     dropped: int = 0
     _by_pid: dict[int, list[Process]] = field(default_factory=dict, repr=False)
+    # Each time a process was gone, by its id, the earliest first
+    _exits: dict[int, list[Exit]] = field(default_factory=dict, repr=False)
     # When each process was noted, the earliest first: the lines of a
     # record come in that order but for a clock that was set back
     _noted_at: list[float] = field(default_factory=list, repr=False)
@@ -940,6 +955,16 @@ class ProcessRecord:
         bisect.insort(self._by_pid.setdefault(found.pid, []), found, key=_noted_when)
         bisect.insort(self._noted_at, when)
 
+    def _exited(self, when: float, said: dict) -> None:
+        code, signal = said.get("code"), said.get("signal")
+        gone = Exit(
+            when,
+            int(said["exit"]),
+            code if type(code) is int else None,
+            signal if type(signal) is int else None,
+        )
+        bisect.insort(self._exits.setdefault(gone.pid, []), gone, key=_noted_when)
+
     # What a line of the record tells of, by the key only such a line
     # has, in the order they are looked for. A line with none of them is
     # a process. See procwatch for the lines.
@@ -955,6 +980,7 @@ class ProcessRecord:
         ("opened", _opened),
         ("dropped", _dropped),
         ("port", _connection),
+        ("exit", _exited),
     )
 
     def process(self, pid: int, when: float) -> Process | None:
@@ -965,6 +991,24 @@ class ProcessRecord:
             return None
         at = bisect.bisect_right(known, when, key=_noted_when)
         return known[at - 1] if at else known[0]
+
+    def exit_of(self, process: Process) -> Exit | None:
+        """When a process was gone and how it ended, as far as the record
+        says: none where it ran on to the end of the record, or became
+        another program, which ends no process. The first time its id was
+        gone after it was noted."""
+        gone = self._exits.get(process.pid)
+        if not gone:
+            return None
+        at = bisect.bisect_left(gone, process.when, key=_noted_when)
+        if at == len(gone):
+            return None
+        found = gone[at]
+        noted = self._by_pid.get(process.pid, [])
+        after = bisect.bisect_right(noted, process.when, key=_noted_when)
+        if after < len(noted) and noted[after].when <= found.when:
+            return None
+        return found
 
     def lineage(self, pid: int, when: float) -> list[Process]:
         """A process and those it comes from, itself first."""
