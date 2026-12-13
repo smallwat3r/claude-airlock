@@ -974,6 +974,17 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   // The filter whose event near: names was last put in the view, once
   // for each, not again as more is read
   const placed = useRef(/** @type {string | null} */ (null));
+  // The bar of the filter, which stays at the top of the panel the list
+  // scrolls in, and how high it is: a row put in view comes under it
+  const bar = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const [barHeight, setBarHeight] = useState(0);
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (!element) return undefined;
+    const observer = new ResizeObserver(() => setBarHeight(Math.ceil(element.offsetHeight)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   /**
    * Show what is tied to an event, by the term the filter shows
@@ -1176,10 +1187,10 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
 
   return h(
     "section",
-    { class: "log", "aria-label": "Events" },
+    { class: "log", "aria-label": "Events", style: { "--log-bar": `${barHeight}px` } },
     h(
       "div",
-      { class: "toolbar" },
+      { class: "toolbar log__bar", ref: bar },
       h(Presets, {
         items: PRESETS.map((preset) => ({ ...preset, count: presetCount(preset, trace, live) })),
         filter,

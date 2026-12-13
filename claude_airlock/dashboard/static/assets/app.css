@@ -2684,6 +2684,25 @@ button.ev__link:hover {
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
+
+  /* The bar of the events' filter stays at the top of the panel as they
+     scroll under it, for what is shown to be in view whatever row is: a
+     row put in view comes under it, as high as it is (--log-bar) */
+  .log__bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-pinned);
+    padding-block: var(--space-1);
+    background: var(--color-surface-page);
+  }
+
+  .panel .log__bar {
+    background: var(--color-surface-panel);
+  }
+
+  .log .ev {
+    scroll-margin-top: var(--log-bar, 0);
+  }
 }
 
 /* Over the tabs of a live conversation: when it was read, and reading it
