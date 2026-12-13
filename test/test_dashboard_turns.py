@@ -8,7 +8,7 @@ from pathlib import Path
 
 from claude_airlock.dashboard.api import choice_of
 from claude_airlock.dashboard.traces import Choice
-from claude_airlock.dashboard.turns import MOST_TURNS, Turns, covered
+from claude_airlock.dashboard.turns import MOST_TURNS, SAID_WIDTH, Turns, covered
 from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.session_trace import SessionTrace
@@ -223,7 +223,7 @@ def reply(when: float, text: object, who: Who = Who.CLAUDE) -> Event:
 
 
 def test_a_turn_says_the_start_of_what_claude_answered_last():
-    lines = "\n".join(f"line {at}\n" for at in range(6))
+    lines = "\n".join(f"line {at}\n" for at in range(7))
     first, second, third = turns_of(
         prompt(0.0, "go"),
         reply(1.0, "Looking at it first"),
@@ -236,19 +236,28 @@ def test_a_turn_says_the_start_of_what_claude_answered_last():
         prompt(20.0, "stop"),
         reply(21.0, " \n\n "),
     )
-    # Its lines that say something, the first few, and where all of it is
+    # Its first lines that say something and its last, how many between
+    # them are left out, and where all of it is
     assert first["answer"] == {
         "lines": ["line 0", "line 1", "line 2"],
         "more": 3,
+        "last": "line 6",
         "i": 3,
     }
     (said,) = second["answer"]["lines"]
+    assert second["answer"]["last"] is None
     assert "\x1b" not in said
-    assert said.endswith("x" * 100 + "...")
-    assert len(said) <= 203
+    assert said.endswith("x" * 300)
     # Of what says nothing, none
     assert third["answer"] is None
     assert turns_of(prompt(0.0, "go"))[0]["answer"] is None
+
+
+def test_what_was_said_is_cut_to_its_width_and_its_last_line_said_apart():
+    long = "y" * (SAID_WIDTH + 50)
+    (turn,) = turns_of(prompt(0.0, "go"), reply(1.0, f"a\nb\nc\n{long}"))
+    assert turn["answer"]["last"] == "y" * SAID_WIDTH + "..."
+    assert turn["answer"]["more"] == 0
 
 
 def test_a_prompt_of_a_subagent_or_a_summary_starts_no_turn():

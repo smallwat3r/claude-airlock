@@ -25,7 +25,7 @@ import math
 from dataclasses import dataclass, field
 
 from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
-from ..report.brief import PREVIEW_WIDTH, TALK_LINES, shortened
+from ..report.brief import PREVIEW_WIDTH, TALK_LINES
 from ..report.records.net_events import opens_connection
 from ..report.transcripts.calls import file_path
 from ..report.transcripts.entries import INPUT_TOKENS
@@ -45,6 +45,10 @@ SLOWEST = 3
 MOST_TOOLS = 6
 MOST_FILES = 10
 MOST_HOSTS = 6
+# Of what Claude or a subagent said, the most of a line shown: a
+# subagent's answer is often one paragraph, which the width of a preview
+# cuts to a sentence
+SAID_WIDTH = 600
 
 
 @dataclass(frozen=True)
@@ -90,19 +94,26 @@ def line_of(value: object) -> str:
     return flat(value)[:PREVIEW_WIDTH] if isinstance(value, str) else ""
 
 
+def _said_line(line: str) -> str:
+    return line if len(line) <= SAID_WIDTH else line[:SAID_WIDTH] + "..."
+
+
 def excerpt(text: object, place: int) -> dict | None:
-    """The start of what Claude or a subagent said: its first lines that
-    say something, each cut to the width of a preview, how many more it
-    has, and the place of its event, where all of it is. None of what
-    says nothing."""
+    """What Claude or a subagent said, in short: its first lines that say
+    something, and its last where there are more, where an answer most
+    often ends on what was left undone, each cut to SAID_WIDTH, how many
+    between them are left out, and the place of its event, where all of
+    it is. None of what says nothing."""
     if not isinstance(text, str):
         return None
     lines = [line.strip() for line in clean(text).splitlines() if line.strip()]
     if not lines:
         return None
+    first, rest = lines[:TALK_LINES], lines[TALK_LINES:]
     return {
-        "lines": [shortened(line) for line in lines[:TALK_LINES]],
-        "more": max(0, len(lines) - TALK_LINES),
+        "lines": [_said_line(line) for line in first],
+        "more": max(0, len(rest) - 1),
+        "last": _said_line(rest[-1]) if rest else None,
         "i": place,
     }
 

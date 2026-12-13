@@ -206,6 +206,7 @@ class AgentsTest:
         assert said["answer"] == {
             "lines": ["Found it in a.py", "two"],
             "more": 0,
+            "last": None,
             "i": 0,
         }
         # A message sent to it is answered by its being sent, a call that
@@ -213,7 +214,12 @@ class AgentsTest:
         started(2, "Message sent", "SendMessage")
         assert agents.said()[0]["answer"]["i"] == 0
         started(3, f"Done\n{named}")
-        assert agents.said()[0]["answer"] == {"lines": ["Done"], "more": 0, "i": 3}
+        assert agents.said()[0]["answer"] == {
+            "lines": ["Done"],
+            "more": 0,
+            "last": None,
+            "i": 3,
+        }
         # Of two lines that name it, the last ends what it answered
         started(4, "agentId: abc\nthen this\nagentId: abc")
         assert agents.said()[0]["answer"]["lines"] == ["agentId: abc", "then this"]

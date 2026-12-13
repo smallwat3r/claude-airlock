@@ -170,8 +170,9 @@ export function traceCommand(path, id, options = "") {
 }
 
 /**
- * The start of what Claude or a subagent said, its first lines, and the
- * way to all of it: its event among those around it
+ * What Claude or a subagent said, in short: its first lines, how many
+ * are left out, its last, and the way to all of it, its event among
+ * those around it
  * @param {{ said: Said, slug: string, id: string }} props
  */
 export function SaidStart({ said, slug, id }) {
@@ -183,6 +184,8 @@ export function SaidStart({ said, slug, id }) {
       "div",
       { class: "said__lines" },
       said.lines.map((line, at) => h("p", { key: at }, line)),
+      said.more ? h("p", { class: "said__gap" }, `${fmt.plural(said.more, "line")} more`) : null,
+      said.last === null ? null : h("p", null, said.last),
     ),
     h(
       "a",
@@ -191,7 +194,7 @@ export function SaidStart({ said, slug, id }) {
         href: link.conversation(slug, id, all, "events"),
         title: `All of it, among the events around it: ${all}`,
       },
-      said.more ? `+${fmt.plural(said.more, "line")}, in the events` : "in the events",
+      "all of it in the events",
     ),
   );
 }

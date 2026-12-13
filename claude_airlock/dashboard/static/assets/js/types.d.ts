@@ -554,12 +554,14 @@ export interface TraceAgent {
   answer: Said | null;
 }
 
-/** The start of what Claude or a subagent said, all of it in the event at i. */
+/** What Claude or a subagent said, in short, all of it in the event at i. */
 export interface Said {
-  /** Its first lines that say something, each cut to the width of a preview. */
+  /** Its first lines that say something, each cut to SAID_WIDTH. */
   lines: string[];
-  /** How many more it has. */
+  /** How many lines between them and the last are left out. */
   more: number;
+  /** Its last line, where it has more than those first, null otherwise. */
+  last: string | null;
   i: number;
 }
 
