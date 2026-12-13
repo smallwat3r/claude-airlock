@@ -100,8 +100,11 @@ class NewNotes:
         self._project = project
         self._session = session
         # The time of the note given last, and how many of that very time
-        # were given, several can be noted in one moment
-        self._since = time.time()
+        # were given, several can be noted in one moment. From now as a
+        # note is stamped (see stamped): one added later in the same
+        # millisecond is stamped before now, and would be read again at
+        # every look as if it were new
+        self._since = stamped(time.time())
         self._given = 0
         # The stamp of the file as it was last read, none before that and
         # while it changed too lately for the stamp to tell it from what

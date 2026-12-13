@@ -1175,6 +1175,19 @@ class FollowedTest(LauncherTest):
         for who, what in ((Who.CLAUDE, "command"), (Who.AGENT, "reply")):
             assert not told(Event(now.when, who, what, [], {}), began)
 
+    def test_what_a_chat_notes_as_it_starts_is_not_said_again(self):
+        # Its notes are stamped down to the millisecond: a change found in
+        # the one the chat started in is no history of the session
+        moment = 1_765_590_434.1234567
+        with (
+            unittest.mock.patch.object(time, "time", return_value=moment),
+            written() as lines,
+        ):
+            chat = a_chat(self.host)
+            chat._listener.heard(system("init", session_id=SESSION))
+            chat._parts.followed.show(now=True)
+        assert sum("CHANGED in what" in line for line in lines) == 1
+
     def test_what_claude_says_of_the_session_live_is_not_said_again(self):
         began = time.time()
         told = following.told_over_the_pipe

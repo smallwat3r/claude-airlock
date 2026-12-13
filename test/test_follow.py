@@ -640,6 +640,19 @@ class FollowTest(LauncherTest):
             assert new.poll() == []
             assert read.call_count == 5
 
+    def test_a_note_of_the_millisecond_it_is_followed_from_is_given_once(self):
+        # Stamped down to the millisecond, a note added right after the
+        # record is followed is stamped before that
+        moment = 1_765_590_434.1234567
+        with mock.patch.object(time, "time", return_value=moment):
+            new = noted.NewlyNoted(self.host)
+            changes.note_change(self.host, "claude-proj", "the model is another")
+        # Read again at every look until the record settles
+        with mock.patch.object(notes, "stamp_settled", return_value=False):
+            (first,) = new.poll()
+            assert first.fields["change"] == "the model is another"
+            assert new.poll() == []
+
     def test_without_into_sidecars_nothing_is_read_out_of_one(self):
         # As the dashboard follows, through a proxy that lets it list the
         # containers alone: a session's capture is not read while it runs

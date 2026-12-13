@@ -14,6 +14,7 @@ from ..projects import sandboxed_root
 from ..report.follow import Follower
 from ..report.layout import Shown
 from ..settings import Host
+from ..state import stamped
 from .commands.whole import SeenCalls, pointed_to_show
 from .edited import FilesChanged
 from .reply import said_whole
@@ -118,9 +119,11 @@ class Followed:
         self._reply = reply
         self._follower: Follower | None = None
         # When what is followed was last looked at, and when the chat
-        # started: what the transcript has of before is its history
+        # started: what the transcript has of before is its history. As
+        # a note is stamped (see stamped), a change the chat notes in the
+        # millisecond it started in is not of before it
         self._looked = 0.0
-        self._started = time.time()
+        self._started = stamped(time.time())
         self._changed = FilesChanged(sandboxed_root(host))
 
     def follow(self, session: str) -> None:
