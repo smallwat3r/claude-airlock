@@ -235,6 +235,8 @@ export interface TraceEvent {
   more_lines: number;
   /** The places in lines of those that tell of something wrong. */
   alerts: number[];
+  /** True where what it is of failed, a call or the run of a hook, absent otherwise. */
+  failed?: boolean;
 }
 
 /** What the live feed saw of a running run. */

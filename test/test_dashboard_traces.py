@@ -376,6 +376,31 @@ class ShownTest:
         nothing = Choice(not_what=frozenset({"nothing"}))
         assert view.chosen(nothing) == [0, 1, 2, 3, 4]
 
+    def test_a_list_says_of_a_call_or_a_hook_that_failed_that_it_did(self):
+        def listed(event: Event) -> dict:
+            return shown_of(event).listed(0)
+
+        lines = ["$ make", "result: FAILED"]
+        failed = Event(1.0, Who.CLAUDE, "bash", lines, {"failed": True}, call=True)
+        failed.wrong = Wrong.PART
+        assert listed(failed)["failed"] is True
+        # A call flagged for what it read, not for how it ended, did not
+        flagged = Event(
+            1.0, Who.CLAUDE, "webfetch", ["x"], {"failed": False}, call=True
+        )
+        flagged.wrong = Wrong.PART
+        assert "failed" not in listed(flagged)
+        for ended, said in (
+            ("failed", True),
+            ("failed to run", True),
+            ("blocked", False),
+        ):
+            hook = Event(1.0, Who.CLAUDE, Kind.HOOK, ["h"], {"ended": ended})
+            assert listed(hook).get("failed", False) is said, ended
+        # A tool named as the kind is no hook
+        named = Event(1.0, Who.CLAUDE, "hook", ["h"], {"ended": "failed"}, call=True)
+        assert "failed" not in listed(named)
+
     def test_a_choice_takes_the_events_around_one_by_its_place(self):
         events = [
             Event(float(at), Who.CLAUDE, "bash", [f"step {at}"], {}, call=True)

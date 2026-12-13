@@ -25,6 +25,7 @@ import {
   nearPlaces,
   nearQuery,
   outcomeOf,
+  wrongSaid,
   PRESETS,
   turnQuery,
   whyOf,
@@ -557,6 +558,12 @@ test("a command says how the call it ran under ended, in a word", () => {
   assert.equal(outcomeOf({ ...call, failed: true }), "failed");
   assert.equal(outcomeOf({ ...call, interrupted: true, failed: true }), "interrupted");
   assert.equal(outcomeOf({ ...call, done: false, failed: null }), "running");
+});
+
+test("an event that went wrong says it failed where what it is of did, or all of it tells so", () => {
+  assert.equal(wrongSaid({ wrong: 1, failed: true }), "failed");
+  assert.equal(wrongSaid({ wrong: 2 }), "failed");
+  assert.equal(wrongSaid({ wrong: 1 }), "flagged");
 });
 
 test("the reason of a call is its line after why:, of Claude's calls and its subagents' alone", () => {

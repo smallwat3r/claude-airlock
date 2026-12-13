@@ -374,6 +374,14 @@ export function outcomeOf(call) {
 }
 
 /**
+ * What an event that went wrong is said to be: failed where what it is
+ * of failed, a call or a hook, or where all of it tells of something
+ * wrong, a connection refused, flagged where some of it does
+ * @param {Pick<TraceEvent, "wrong" | "failed">} event
+ */
+export const wrongSaid = (event) => (event.failed || event.wrong > 1 ? "failed" : "flagged");
+
+/**
  * The filter that follows an event to what is tied to it (see ties.py)
  * @param {string} value
  */
@@ -545,7 +553,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false 
           "span",
           { class: "ev__flag" },
           h("span", { "aria-hidden": "true" }, "! "),
-          event.wrong > 1 ? "failed" : "flagged",
+          wrongSaid(event),
         )
       : null,
   ];

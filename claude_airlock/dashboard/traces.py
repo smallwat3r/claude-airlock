@@ -78,11 +78,15 @@ class Shown:
     more: int = 0
     # Which part of a connection it is, see part_of: empty for none
     part: str = ""
+    # Whether what it is of failed, see failed
+    failed: bool = False
 
     def listed(self, index: int) -> dict:
         """The event as a list of them gives it, its first lines alone,
-        with how many more it has."""
+        with how many more it has, and that it failed, said of those that
+        did."""
         lines = [_cut(line, LINE_LISTED) for line in self.lines[:LINES_LISTED]]
+        failed = {"failed": True} if self.failed else {}
         return {
             "i": index,
             "t": self.when,
@@ -95,6 +99,7 @@ class Shown:
             "lines": lines,
             "more_lines": max(0, len(self.lines) - LINES_LISTED) + self.more,
             "alerts": [at for at in self.alerts if at < LINES_LISTED],
+            **failed,
         }
 
 
@@ -113,6 +118,17 @@ def _searched(lines: Sequence[str]) -> str:
     return known_lower("\n".join(taken))
 
 
+def failed(event: Event) -> bool:
+    """Whether an event is of something that failed, which a list says
+    apart from what is flagged alone: a call, as its result says, or the
+    run of a hook, that failed or failed to run."""
+    values = event.fields
+    if event.call:
+        return values.get("failed") is True
+    ended = values.get("ended") if event.kind is Kind.HOOK else None
+    return isinstance(ended, str) and ended.startswith("failed")
+
+
 def shown_of(event: Event) -> Shown:
     lines = event.lines
     kept = tuple(_cut(line, LINE_KEPT) for line in lines[:LINES_KEPT])
@@ -128,6 +144,7 @@ def shown_of(event: Event) -> Shown:
         _searched(lines),
         max(0, len(lines) - LINES_KEPT),
         part_of(event) or "",
+        failed(event),
     )
 
 
