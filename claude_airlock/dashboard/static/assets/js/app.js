@@ -17,7 +17,7 @@ import * as store from "./store.js";
 import { alertsOn, sayAlert, switchAlerts } from "./components/alerts.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
-import { keyOfTab, pressTab, pressTabAt } from "./components/tabs.js";
+import { keyOfTab, pressTab, pressTabAt, showInPanel } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
 import { Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
@@ -154,7 +154,7 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  ["a conversation", [[["1-7"], "its tabs in order"]]],
+  ["a conversation", [[["1-9"], "its tabs in order, the overview first"]]],
   [
     "the events",
     [
@@ -221,9 +221,16 @@ function sectionCommands(main) {
       ?.textContent?.trim();
     if (!label) return [];
     const run = () => {
+      // In a tab's panel kept out of sight, its tab chosen first
+      const panel = section.closest('[role="tabpanel"]');
+      if (panel instanceof HTMLElement && panel.hidden) {
+        document.getElementById(panel.getAttribute("aria-labelledby") ?? "")?.click();
+      }
       if (fold.getAttribute("aria-expanded") === "false") fold.click();
-      section.scrollIntoView({ block: "start" });
-      fold.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        showInPanel(section);
+        fold.focus({ preventScroll: true });
+      });
     };
     return [{ title: `the ${label} of this conversation`, run }];
   });

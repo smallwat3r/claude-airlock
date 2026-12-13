@@ -52,7 +52,8 @@ export function switchAlerts() {
  * @param {ActivityItem} item
  */
 export function alertHref(item) {
-  if (item.conversation) return link.conversation(item.project, item.conversation, "is:wrong");
+  if (item.conversation)
+    return link.conversation(item.project, item.conversation, "is:wrong", "events");
   if (item.run) return link.run(item.run);
   return link.project(item.project);
 }

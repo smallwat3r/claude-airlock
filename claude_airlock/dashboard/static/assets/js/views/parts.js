@@ -468,10 +468,11 @@ function LatestEvent({ event }) {
 }
 
 // The sections and tabs a row of a conversation links its page open on,
-// by their labels and ids, the first opening on none: a section's goes to
-// it, over the tabs
+// by their labels and ids, the first opening on none, its overview: a
+// section's goes to it, in the overview
 const TAB_LINKS = /** @type {const} */ ([
-  ["events", ""],
+  ["overview", ""],
+  ["events", "events"],
   ["timeline", "timeline"],
   ["turns", "turns"],
   ["tools", "tools"],
@@ -500,7 +501,7 @@ export function TabLinks({ slug, conversation, figures }) {
     failed
       ? h(
           "a",
-          { class: "link text-critical", href: link.conversation(slug, id, "is:wrong") },
+          { class: "link text-critical", href: link.conversation(slug, id, "is:wrong", "events") },
           `${fmt.count(failed)} failed`,
         )
       : null,

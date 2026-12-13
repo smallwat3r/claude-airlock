@@ -140,35 +140,37 @@ its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration) and what `--trace` flagged in it, each line a link to those
-events. Under them, where its time went and what it ran, one box above
-another: the timeline, the turns, the agents when it used subagents,
-the tools and the commands. A click on a box's title folds it, and the
-page remembers that for the next conversation. Long lists show their
-first 5 rows, the commands their first 10, with a button for the rest.
+events, then its tabs in a bar, each with its count and a line on what
+it holds, in three groups: what happened (overview, events, commands),
+what Claude was told and what it touched (context, files, net, access),
+and its sandbox (health, record). The page opens on the overview: where
+its time went, one box above another, the timeline, the turns, the
+agents when it used subagents, and the tools. A click on a box's title
+folds it, and the page remembers that for the next conversation. Long
+lists show their first 5 rows, with a button for the rest. A click in
+the overview that shows events, such as a call on the timeline or a
+turn, opens the events tab with the filter that finds them, in place.
 
-Below the boxes, its tabs in a bar, each with its count and a line on
-what it holds, in three groups: what happened and what Claude was
-told (events, context), what it touched (files, net, access), and its
-sandbox (health, record). On a wide screen the tabs and a tab's
-contents are a box as high as the window: with the pointer over the
-contents they scroll on their own, each tab keeping its place, and over
-the tabs the page scrolls. On a narrow screen the tabs wrap onto more
-lines and the page scrolls. The keys `1` to `7` open the tabs in
-order, from anywhere on the page, and `Ctrl-K` offers the tabs and the
-boxes alike. While a long conversation is read, which takes a few
-seconds, the page already shows its title, figures, tools and files,
-and the boxes and tabs to come. Here, with the boxes folded, the events
-filtered with `what:bash,net`: each command, then the connections it
-made, each as it opened and as it closed, with the process behind it.
+On a wide screen the tabs and a tab's contents are a box as high as the
+window: with the pointer over the contents they scroll on their own,
+each tab keeping its place, and over the tabs the page scrolls. On a
+narrow screen the tabs wrap onto more lines and the page scrolls. The
+keys `1` to `9` open the tabs in order, from anywhere on the page, and
+`Ctrl-K` offers the tabs and the overview's boxes alike. While a long
+conversation is read, which takes a few seconds, the page already shows
+its title, figures, tools and files, and the tabs to come. Here, the
+events filtered with `what:bash,net`: each command, then the
+connections it made, each as it opened and as it closed, with the
+process behind it.
 
-![A conversation's commands and their connections, under its boxes
-folded to their titles and a button for each of its two subagents: a
+![A conversation's commands and their connections, under a button for
+each of its two subagents: a
 package install reaching pypi.org and files.pythonhosted.org, each
 connection on an open line and a close line under the process that made
 it, then a test run that fails, in red, with the three connections to a
 database it was refused](img/dashboard-conversation.png)
 
-The boxes:
+The overview's boxes:
 
 - **timeline**: where the time went, as a chart. Time runs left to
   right: each turn is a band from your prompt to what Claude did last,
@@ -218,28 +220,8 @@ The boxes:
   showing that tool's calls in the events. Then the three slowest calls
   of the conversation, with why they were made and a button for the
   rest, and the programs run.
-- **commands**: every program the sandbox started, with its command
-  line, directory, parent, and where it connected. For a git or `gh`
-  command, the `git` column says what it does (`push`, `pr create`) and
-  marks those that reach a remote, which `is:remote` lists. Git and `gh`
-  commands worth a look are flagged: those that send something out (a
-  push, a new remote, a write on GitHub), rewrite history or throw work
-  away (a force push, `reset --hard`, `clean -f`, `branch -D`), or
-  change what is trusted (skipped hooks, a credential helper, another
-  author). Filter on them with `is:out`, `is:rewrite`, `is:trust` or
-  `is:reached`, and use a minus for the opposite (`-is:git`). This goes
-  by the command line, so a program named `git` could be anything, and
-  aliases are not followed. Each command shows why Claude ran its tool
-  call, in its own words, how that call ended (`ok`, `failed`, `exit 2`,
-  `running`), how long it took and the call's output, with a link to the
-  call in the events. The words you type also look through the why.
-  The `ran` column says how long the program itself ran, and under
-  gVisor, in red, how it ended when that was not `exit 0`. `failed`, or
-  `is:failed`, lists the commands that went wrong: those that did not
-  end with `exit 0` and, where how a program ended is not known, those
-  whose call failed.
 
-The tabs:
+The other tabs:
 
 - **events**: the trace's events, oldest or newest first, each opening
   in full on a click (its first 200 lines, `--trace --verbose` has the
@@ -267,6 +249,26 @@ The tabs:
     did. The filter shows it as a `link:` term, so more words narrow it
     further. A row tied to nothing else, such as a file read that ran
     no program, has no follow button.
+- **commands**: every program the sandbox started, with its command
+  line, directory, parent, and where it connected. For a git or `gh`
+  command, the `git` column says what it does (`push`, `pr create`) and
+  marks those that reach a remote, which `is:remote` lists. Git and `gh`
+  commands worth a look are flagged: those that send something out (a
+  push, a new remote, a write on GitHub), rewrite history or throw work
+  away (a force push, `reset --hard`, `clean -f`, `branch -D`), or
+  change what is trusted (skipped hooks, a credential helper, another
+  author). Filter on them with `is:out`, `is:rewrite`, `is:trust` or
+  `is:reached`, and use a minus for the opposite (`-is:git`). This goes
+  by the command line, so a program named `git` could be anything, and
+  aliases are not followed. Each command shows why Claude ran its tool
+  call, in its own words, how that call ended (`ok`, `failed`, `exit 2`,
+  `running`), how long it took and the call's output, with a link to the
+  call in the events. The words you type also look through the why.
+  The `ran` column says how long the program itself ran, and under
+  gVisor, in red, how it ended when that was not `exit 0`. `failed`, or
+  `is:failed`, lists the commands that went wrong: those that did not
+  end with `exit 0` and, where how a program ended is not known, those
+  whose call failed.
 - **context**: what Claude was told and how it was set. The files of
   instructions Claude Code read (each `CLAUDE.md`, its rules, its
   memory), and the texts it put before the model, such as an MCP
@@ -395,7 +397,7 @@ A query takes words, all of which must match, and keys with values:
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
-| `1` to `7` | open a conversation's tabs, in order |
+| `1` to `9` | open a conversation's tabs, in order, the overview first |
 | `d` | show or hide the time since the previous event |
 | ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |

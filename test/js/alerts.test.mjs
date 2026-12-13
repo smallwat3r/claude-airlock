@@ -85,7 +85,7 @@ test("each alert leads to its conversation, its run, or its project", () => {
   const item = told("x");
   assert.equal(
     alertHref({ ...item, conversation: "0a1b" }),
-    "#/projects/web-1/conversations/0a1b?q=is%3Awrong",
+    "#/projects/web-1/conversations/0a1b?q=is%3Awrong&tab=events",
   );
   assert.equal(alertHref(item), "#/runs/r1");
   assert.equal(alertHref({ ...item, run: null }), "#/projects/web-1");

@@ -93,6 +93,22 @@ export function pressTabAt(page, at) {
 }
 
 /**
+ * Bring a node within a tab's panel to the top of it, the tabs brought to
+ * the top of the window first where the panel scrolls within, the node
+ * to the top of the window where the page scrolls
+ * @param {Element} node
+ */
+export function showInPanel(node) {
+  const box = scrollerOf(node);
+  if (!box) {
+    node.scrollIntoView({ block: "start" });
+    return;
+  }
+  (box.closest(".tabs-root") ?? box).scrollIntoView({ block: "start" });
+  box.scrollTop += node.getBoundingClientRect().top - box.getBoundingClientRect().top;
+}
+
+/**
  * The tab named initial is selected at first, the first without one.
  * onSelect(id): told of each tab the reader chooses, the first as none.
  * @param {{ items: readonly TabItem[], label: string, initial?: string, onSelect?: (id: string) => void }} props

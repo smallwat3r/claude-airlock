@@ -4,7 +4,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { briefCards, timelineCard, tokensDetail } from "/assets/js/views/conversation.js";
+import {
+  briefCards,
+  tabOpened,
+  timelineCard,
+  tokensDetail,
+} from "/assets/js/views/conversation.js";
 
 const FIGURES = {
   prompts: 3,
@@ -91,4 +96,13 @@ test("the tokens are said by those written and the share read from the cache", (
     "27.5K out, 96% cached",
   );
   assert.equal(tokensDetail({ out: 12, in: 0, cached: 0, steps: 1 }), "12 out");
+});
+
+test("a page opens on the tab its link names, the overview for a box of it, the events for a query", () => {
+  assert.equal(tabOpened("", ""), "");
+  assert.equal(tabOpened("network", ""), "network");
+  assert.equal(tabOpened("turns", ""), "overview");
+  assert.equal(tabOpened("timeline", "link:7"), "overview");
+  assert.equal(tabOpened("", "is:wrong"), "events");
+  assert.equal(tabOpened("context", "is:wrong"), "context");
 });

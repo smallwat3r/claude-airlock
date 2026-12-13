@@ -19,7 +19,7 @@ import { pagedTable, shownOf } from "../components/paged.js";
 import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { dataTable, firstRows, wrongRow } from "../components/table.js";
-import { Tabs } from "../components/tabs.js";
+import { showInPanel, Tabs } from "../components/tabs.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import {
   Command as ShellCommand,
@@ -1227,7 +1227,6 @@ function CommandsTab({ slug, id, trace, live }) {
       rowsOf: (page) => page.commands,
       rowKey: (one) => String(one.i),
       page: COMMANDS_PAGE,
-      first: FIRST_COMMANDS,
       reloads,
       caption: "The programs the sandbox started",
       sortBy: "when",
@@ -1622,29 +1621,29 @@ function accessCard(tally) {
 }
 
 // The tabs of a conversation, in their order, in three groups: what
-// happened and what Claude was told, what it ran and touched, and the
-// sandbox it ran in and where it is kept
-// The parts of a conversation shown one above another, over its tabs, at
-// first sight: where its time went, its turns, its subagents, what its
-// tools took and the commands it ran, each in a box that folds
+// happened (its overview, its events and the commands it ran), what
+// Claude was told and what it touched, and the sandbox it ran in and
+// where it is kept. Its overview first, open at first.
+const TABS = /** @type {const} */ ([
+  { id: "overview", label: "overview" },
+  { id: "events", label: "events" },
+  { id: "commands", label: "commands" },
+  { id: "context", label: "context", opensGroup: true },
+  { id: "files", label: "files" },
+  { id: "network", label: "net" },
+  { id: "access", label: "access" },
+  { id: "health", label: "health", opensGroup: true },
+  { id: "record", label: "record" },
+]);
+
+// The parts of its overview, one above another, each in a box that
+// folds: where its time went, its turns, its subagents and what its
+// tools took
 const SECTIONS = /** @type {const} */ ([
   { id: "timeline", label: "timeline" },
   { id: "turns", label: "turns" },
   { id: "agents", label: "agents" },
   { id: "tools", label: "tools" },
-  { id: "commands", label: "commands" },
-]);
-
-// Its tabs under them: its events and what it was told, what it touched,
-// and its sandbox
-const TABS = /** @type {const} */ ([
-  { id: "events", label: "events" },
-  { id: "context", label: "context" },
-  { id: "files", label: "files", opensGroup: true },
-  { id: "network", label: "net" },
-  { id: "access", label: "access" },
-  { id: "health", label: "health", opensGroup: true },
-  { id: "record", label: "record" },
 ]);
 
 /** @typedef {(typeof TABS)[number]["id"]} TabId */
@@ -1663,9 +1662,13 @@ const sectionsOf = (has) =>
 // theme is: on every conversation's page after
 const FOLDED_KEY = "airlock-folded-sections";
 // The rows a section's table shows at first, and the programs run its
-// tools box lists, the commands more, read a page at a time
+// tools box lists
 const FIRST_ROWS = 5;
-const FIRST_COMMANDS = 10;
+
+// How long a section a link goes to is held at the top as what is above
+// it is read, and what the reader does that lets it go
+const HOLD_MS = 4000;
+const READER_MOVES = /** @type {const} */ (["wheel", "touchstart", "keydown", "pointerdown"]);
 
 /** The sections the reader folded */
 const foldedSections = () => new Set((kept(FOLDED_KEY) ?? "").split(",").filter(Boolean));
@@ -1706,17 +1709,30 @@ function CardSaid({ card }) {
 }
 
 /**
- * The sections of a conversation, one above another, each a box under a
- * title that says what it holds and folds it, as the reader last left
- * it. A link that names one (tab=turns, as it named a tab) goes to it,
- * open.
- * @param {{ items: readonly SectionItem[], embedded: boolean, tab: string }} props
+ * The sections of a conversation's overview, one above another, each a
+ * box under a title that says what it holds and folds it, as the reader
+ * last left it. A link that names one (tab=turns) goes to it, open.
+ * @param {{ items: readonly SectionItem[], tab: string }} props
  */
-function Sections({ items, embedded, tab }) {
+function Sections({ items, tab }) {
   const [folded] = useState(foldedSections);
   useEffect(() => {
-    if (items.some((one) => one.id === tab))
-      document.getElementById(sectionId(tab))?.scrollIntoView({ block: "start" });
+    const box = items.some((one) => one.id === tab) && document.getElementById(sectionId(tab));
+    if (!box) return undefined;
+    showInPanel(box);
+    // What is above it is read after it: brought back to the top each
+    // time that changes how high they are, until the reader moves or a
+    // few seconds pass
+    const held = new ResizeObserver(() => showInPanel(box));
+    if (box.parentElement) held.observe(box.parentElement);
+    const stop = () => {
+      held.disconnect();
+      clearTimeout(timer);
+      for (const kind of READER_MOVES) window.removeEventListener(kind, stop);
+    };
+    const timer = setTimeout(stop, HOLD_MS);
+    for (const kind of READER_MOVES) window.addEventListener(kind, stop, { passive: true });
+    return stop;
   }, []);
   return h(
     "div",
@@ -1731,7 +1747,7 @@ function Sections({ items, embedded, tab }) {
           count: h(CardSaid, { card: one }),
           folded: folded.has(one.id) && one.id !== tab,
           onFold: (open) => keepFolded(one.id, !open),
-          level: embedded ? 3 : 2,
+          level: 3,
           className: cx("section", `section--${one.id}`),
         },
         one.render(),
@@ -1745,6 +1761,31 @@ function Sections({ items, embedded, tab }) {
  * @param {string} id
  */
 const sectionId = (id) => `conversation-${id}`;
+
+/**
+ * The tab a conversation's page opens on: the one its link names, the
+ * overview for a section of it, and the events for a query of them
+ * @param {string} tab
+ * @param {string} q
+ * @returns {string}
+ */
+export function tabOpened(tab, q) {
+  if (SECTIONS.some((one) => one.id === tab)) return "overview";
+  if (!tab && q) return "events";
+  return tab;
+}
+
+/**
+ * What the card of the overview says: how many turns and subagents
+ * @param {number} turns
+ * @param {number} agents
+ * @returns {Card}
+ */
+const overviewCard = (turns, agents) => ({
+  detail: [fmt.plural(turns, "turn"), agents ? fmt.plural(agents, "subagent") : null]
+    .filter(Boolean)
+    .join(", "),
+});
 
 // What a tab says while the trace is read, of what is not known before
 const READING_CARD = { detail: "reading" };
@@ -1783,6 +1824,7 @@ export function briefCards({ figures, mix }) {
     };
   }
   return {
+    overview: figures ? overviewCard(figures.prompts, figures.agents) : READING_CARD,
     events: READING_CARD,
     timeline: READING_CARD,
     turns: figures ? { detail: fmt.plural(figures.prompts, "prompt") } : READING_CARD,
@@ -1818,9 +1860,9 @@ function BriefStats({ figures }) {
  * A conversation while its trace is read: what the dashboard knew of it
  * already, its figures and its tabs, each saying what is known of it, and
  * in the panel of each that the trace is being read
- * @param {{ brief: ConversationBrief, embedded: boolean, tab: string, onSelect: (id: string) => void }} props
+ * @param {{ brief: ConversationBrief, embedded: boolean, tab: string, q: string, onSelect: (id: string) => void }} props
  */
-function TraceReading({ brief, embedded, tab, onSelect }) {
+function TraceReading({ brief, embedded, tab, q, onSelect }) {
   const { figures } = brief;
   const cards = briefCards(brief);
   // Of a conversation whose figures are not made, each section it may have
@@ -1835,13 +1877,15 @@ function TraceReading({ brief, embedded, tab, onSelect }) {
   const items = TABS.map((one) => ({
     ...one,
     ...cards[one.id],
-    render: () => h(Loading, { label: READING_TRACE }),
+    render:
+      one.id === "overview"
+        ? () => h(Sections, { items: sections, tab })
+        : () => h(Loading, { label: READING_TRACE }),
   }));
   return [
     embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
     figures ? h(BriefStats, { figures }) : null,
-    h(Sections, { items: sections, embedded, tab }),
-    h(Tabs, { items, label: "What the conversation did", initial: tab, onSelect }),
+    h(Tabs, { items, label: "What the conversation did", initial: tabOpened(tab, q), onSelect }),
   ];
 }
 
@@ -1893,6 +1937,7 @@ function tabCards(trace, live) {
   // Of a live session, no count until it is over: not one of nothing
   const unknown = live ? { count: null } : {};
   return {
+    overview: overviewCard(trace.turns.all, agents.length),
     events: tally.wrong
       ? { detail: `${fmt.count(tally.wrong)} wrong`, tone: "serious" }
       : { detail: fmt.plural(figures.prompts, "prompt") },
@@ -1936,7 +1981,7 @@ function tabCards(trace, live) {
         ? { detail: "out of memory", tone: "critical" }
         : { detail: `peak ${fmt.memory(peak)}` }
       : { ...unknown, detail: live && runningOf(trace.id) ? "live" : once },
-    record: { detail: "its files, header and JSON" },
+    record: { detail: "where it is kept" },
   };
 }
 
@@ -2078,9 +2123,8 @@ function TraceShown({
     agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
     tools: {
       count: trace.figures.calls,
-      render: () => h(ToolsTab, { slug, id, trace, live, opened, level: embedded ? 4 : 3 }),
+      render: () => h(ToolsTab, { slug, id, trace, live, opened, level: 4 }),
     },
-    commands: { render: () => h(CommandsTab, { slug, id, trace, live }) },
   };
   const sections = sectionsOf({
     turns: trace.turns.all > 0,
@@ -2088,7 +2132,9 @@ function TraceShown({
   }).map((one) => ({ ...one, ...bodies[one.id], ...cards[one.id] }));
   /** @type {Record<TabId, Omit<TabItem, "id" | "label">>} */
   const panels = {
+    overview: { keep: true, render: () => h(Sections, { items: sections, tab }) },
     events: { count: trace.events, keep: true, render: () => timeline },
+    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
     files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
     network: {
@@ -2108,12 +2154,11 @@ function TraceShown({
     h(FlaggedBox, { flagged: trace.flagged, slug, id }),
     h(FigureStats, { trace, embedded }),
     live ? h(LiveBar, { trace, problem, tagged: embedded, following, onFollow, onRefresh }) : null,
-    h(Sections, { items: sections, embedded, tab }),
     // The tab chosen is kept in the page's link, which opens on it again
     h(Tabs, {
       items,
       label: "What the conversation did",
-      initial: tab,
+      initial: tabOpened(tab, q),
       onSelect: keepTab,
     }),
   ];
@@ -2142,7 +2187,7 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       : problem
         ? h(Failed, { problem, retry: reload })
         : brief
-          ? h(TraceReading, { brief, embedded, tab: chosen, onSelect: choose })
+          ? h(TraceReading, { brief, embedded, tab: chosen, q, onSelect: choose })
           : h(Loading, { label: READING_TRACE });
   } else if (!isRead(answer.trace)) {
     shown = h(Empty, { text: "the trace could not be read", hint: answer.trace.why });
