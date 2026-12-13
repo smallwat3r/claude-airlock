@@ -138,6 +138,7 @@
   --size-follow: 5rem;
   --size-context: 6.5rem;
   --size-trouble-kind: 7rem;
+  --size-access-what: 11rem;
   /* The cells of a scanner's track, and of the run that sweeps along it */
   --size-scan-cells: 12;
   --size-scan-run: 3;

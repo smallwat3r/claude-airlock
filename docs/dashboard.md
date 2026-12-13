@@ -327,9 +327,13 @@ The other tabs:
   `docker/allowed-domains.txt` of your checkout before
   `claude-airlock --net-reload`. Requests to another port or to an
   address are counted apart: the allowlist cannot let them through.
-- **access**: what the sandbox reached past its work: the files of
-  secrets its processes opened, the sockets it listened on, and each use
-  of the SSH agent or the Docker socket.
+- **access**: what the sandbox reached past its work, a row for each
+  thing looked for, saying what it means: the files of secrets its
+  processes opened and the calls of Claude's file tools on them, each
+  use of the SSH agent or the Docker socket and those denied, the
+  sockets it listened on, and the calls that acted outside the sandbox.
+  A row that found something says it in the colour of its gravity, with
+  a link to its events.
 - **health**: memory, CPU and processes over the conversation's own
   span, as charts or a table. Once the sandbox had to wait for memory,
   a fourth chart says for how much of the time it did, which shows a

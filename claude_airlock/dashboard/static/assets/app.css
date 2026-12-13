@@ -87,6 +87,7 @@ td.num,
 .ranked__name,
 .ranked__value,
 .search-trigger__prompt,
+.access__name,
 .seg__count,
 .stat__detail,
 .st__glyph,
@@ -1104,17 +1105,20 @@ svg {
 .logline--wrong,
 .ranked__item.row--wrong.row--critical,
 .trouble.row--wrong.row--critical,
+.access__row.row--wrong.row--critical,
 .row--wrong.row--critical:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-critical-tint), var(--color-critical-tint));
 }
 
 .ranked__item.row--wrong.row--serious,
 .trouble.row--wrong.row--serious,
+.access__row.row--wrong.row--serious,
 .row--wrong.row--serious:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-serious-tint), var(--color-serious-tint));
 }
 
 .ranked__item.row--wrong.row--warning,
+.access__row.row--wrong.row--warning,
 .row--wrong.row--warning:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-warning-tint), var(--color-warning-tint));
 }
@@ -2348,15 +2352,15 @@ button.ev__link[aria-pressed="true"] {
   padding-inline: var(--space-3);
 }
 
-:is(.ranked__item, .trouble).row--critical {
+:is(.ranked__item, .trouble, .access__row).row--critical {
   box-shadow: inset var(--size-indicator) 0 var(--color-critical);
 }
 
-:is(.ranked__item, .trouble).row--serious {
+:is(.ranked__item, .trouble, .access__row).row--serious {
   box-shadow: inset var(--size-indicator) 0 var(--color-serious);
 }
 
-.ranked__item.row--warning {
+:is(.ranked__item, .access__row).row--warning {
   box-shadow: inset var(--size-indicator) 0 var(--color-warning);
 }
 
@@ -3969,6 +3973,112 @@ button.ev__link[aria-pressed="true"] {
 /* Of what was flagged and stopped nothing, in the colour of its row */
 .trouble.row--serious .trouble__cause {
   color: var(--color-serious);
+}
+
+/* What the sandbox reached past its work, a row for each thing looked
+   for: what it is, what came of it and the way to its events on a line,
+   what it found under them, and what it means, quietly, under all */
+.access {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--size-hairline) solid var(--color-border);
+  background: var(--color-surface-panel);
+}
+
+.access__row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-access-what)) minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.access__row:last-child {
+  border-bottom: 0;
+}
+
+.access__row:has(:focus-visible) {
+  background-color: var(--color-surface-cursor);
+  background-image: none;
+}
+
+.access__what {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.access__came {
+  font-size: var(--text-sm);
+}
+
+.access__came--critical {
+  color: var(--color-critical);
+}
+
+.access__came--serious {
+  color: var(--color-serious);
+}
+
+.access__came--warning {
+  color: var(--color-warning);
+}
+
+.access__events {
+  font-size: var(--text-xs);
+}
+
+.access__items,
+.access__means {
+  grid-column: 2 / -1;
+}
+
+.access__items {
+  display: grid;
+  gap: var(--space-0);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.access__items > li {
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.access__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.access__times {
+  color: var(--color-text-tertiary);
+}
+
+.access__means {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+/* A narrow screen has no room for the column of what it is */
+@media (max-width: 48rem) {
+  .access__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .access__what {
+    grid-column: 1 / -1;
+  }
+
+  .access__items,
+  .access__means {
+    grid-column: 1 / -1;
+  }
 }
 
 .troubles__end {

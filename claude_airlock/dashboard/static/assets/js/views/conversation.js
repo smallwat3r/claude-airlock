@@ -30,6 +30,7 @@ import {
   Status,
   Tag,
 } from "../components/ui.js";
+import { AccessChecks } from "./access.js";
 import { AgentsSection } from "./agents.js";
 import { ChangesTable } from "./changes.js";
 import { CommandsTab } from "./commands.js";
@@ -43,7 +44,6 @@ import {
   healthMissing,
   ListBox,
   outsideMarked,
-  ranked,
   samplesSaid,
   traceCommand,
   Unlisted,
@@ -193,46 +193,6 @@ function spentItems(figures, leads = {}) {
       detail: fmt.isNumber(tokens.steps) ? fmt.plural(tokens.steps, "step") : null,
     },
   ];
-}
-
-/**
- * What the sandbox reached past the work it was given: the files of
- * secrets its processes opened, the sockets it waited on, and its uses of
- * the doors out of it
- * @param {{ trace: TraceRead, live: boolean, opened: Opened }} props
- */
-function AccessTab({ trace, live, opened }) {
-  const { tally } = trace;
-  const { counted, doors } = tally;
-  const yet = programsLive(trace.id, live);
-  return h(
-    "div",
-    { class: "boxes" },
-    h(ListBox, {
-      title: "files of secrets opened",
-      items: tally.secrets,
-      opened,
-      all: counted.secrets.all,
-      tone: "critical",
-      empty: yet ? "none yet" : "none",
-    }),
-    h(ListBox, {
-      title: "listening",
-      items: tally.listening,
-      opened,
-      all: counted.listening.all,
-      empty: yet ? "nothing yet" : "nothing listened",
-    }),
-    h(ListBox, {
-      title: "doors out of the sandbox",
-      items: ranked(doors.uses),
-      opened,
-      tone: "warning",
-      empty: doors.denied
-        ? `${fmt.count(doors.denied)} denied`
-        : "no use of the SSH agent or the Docker socket",
-    }),
-  );
 }
 
 /**
@@ -661,7 +621,9 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),
     },
-    access: { render: () => h(AccessTab, { trace, live, opened }) },
+    access: {
+      render: () => h(AccessChecks, { trace, slug, id, yet: programsLive(trace.id, live) }),
+    },
     health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
     record: {
       render: () => h(RecordTab, { trace, project, records: shelves, runs, slug, live }),

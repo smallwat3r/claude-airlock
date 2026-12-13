@@ -104,22 +104,30 @@ export function Sections({ items, tab }) {
 }
 
 /**
- * The card of the access tab: the gravest of what it lists, files of
- * secrets opened first, then the doors denied and used, then the sockets
- * waited on
- * @param {TraceRead["tally"]} tally
+ * The card of the access tab: the gravest of what it looks for, files of
+ * secrets opened and door uses denied first, then the calls flagged, on
+ * files of secrets and outside the sandbox, then the doors used, then the
+ * sockets listened on (see checksOf)
+ * @param {TraceRead} trace
  * @returns {Card}
  */
-function accessCard(tally) {
-  const secrets = tally.counted.secrets.count;
+function accessCard({ tally, flagged }) {
+  const secrets = tally.counted.secrets.all;
   const { uses, denied } = tally.doors;
   const doors = ranked(uses);
   const listening = tally.counted.listening.all;
-  if (secrets) return { detail: `${fmt.plural(secrets, "secret")} opened`, tone: "critical" };
+  if (secrets) return { detail: `${fmt.plural(secrets, "secrets file")} opened`, tone: "critical" };
   if (denied)
     return {
       detail: `${fmt.count(denied)} door ${denied === 1 ? "use" : "uses"} denied`,
       tone: "critical",
+    };
+  if (flagged.secrets)
+    return { detail: `${fmt.plural(flagged.secrets, "call")} on secrets`, tone: "serious" };
+  if (flagged.outside_sandbox)
+    return {
+      detail: `${fmt.plural(flagged.outside_sandbox, "call")} outside`,
+      tone: "serious",
     };
   if (doors.some((one) => one.count > 0))
     return { detail: fmt.topSaid(doors, doors.length), tone: "warning" };
@@ -252,7 +260,7 @@ export function tabCards(trace, live) {
       : { ...unknown, detail: filteredRun(trace.id, live) ? "live" : once },
     tools: { detail: topTools || "no call" },
     wrong: { detail: fmt.plural(tally.wrong, "event"), tone: "critical" },
-    access: accessCard(tally),
+    access: accessCard(trace),
     context: toldCard(trace.told),
     agents: agentsFailed
       ? { detail: `${fmt.plural(agentsFailed, "call")} failed`, tone: "serious" }
