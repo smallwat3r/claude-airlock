@@ -33,7 +33,7 @@ import * as fmt from "../format.js";
 // The keys that move between the tabs, by how far along the bar
 const MOVES = { ArrowRight: 1, ArrowLeft: -1 };
 // The keys that choose a tab, the first tab's first
-export const TAB_KEYS = /** @type {const} */ (["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
+const TAB_KEYS = /** @type {const} */ (["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
 // How far down the window tabs a key chose may be without being brought
 // up to the top, of its height
 const IN_REACH = 0.6;
@@ -200,6 +200,7 @@ export function Tabs({ items, label, initial, onSelect }) {
             role: "tab",
             type: "button",
             id: tabId(at),
+            "data-label": item.label,
             "aria-selected": on ? "true" : "false",
             "aria-controls": on ? `${tabId(at)}-panel` : undefined,
             "aria-keyshortcuts": key ?? undefined,
@@ -221,7 +222,7 @@ export function Tabs({ items, label, initial, onSelect }) {
           item.detail
             ? h(
                 "span",
-                { class: cx("tab__detail", item.tone && `tab__detail--${item.tone}`) },
+                { class: cx("tab__detail", item.tone ? `text-${item.tone}` : "text-quiet") },
                 item.detail,
               )
             : null,

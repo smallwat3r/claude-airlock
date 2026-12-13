@@ -9,28 +9,26 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { query } from "/assets/js/api.js";
 import {
+  askedBy,
   AGENTS_SHOWN,
   agentsShown,
   askOf,
   caughtUp,
   dayStarts,
   eventKeys,
-  followQuery,
   fromStart,
   gapsOf,
   joined,
   kindOf,
   linkValue,
   listRows,
-  nearPlaces,
-  nearQuery,
   outcomeOf,
   wrongSaid,
   PRESETS,
-  turnQuery,
   whyOf,
   withPage,
 } from "/assets/js/components/events.js";
+import { followQuery, nearQuery, turnQuery, whatQuery } from "/assets/js/filters.js";
 
 const event = (i) => ({
   i,
@@ -256,6 +254,14 @@ test("the events of a turn are a term of the filter, sent as turn", () => {
   assert.deepEqual(ask.turn, ["3"]);
   assert.deepEqual(free, ["make"]);
   assert.equal(query(askOf("turn:2,5").ask), "?turn=2&turn=5");
+  // Several turns in one term, as one turn's query takes them
+  assert.equal(turnQuery(2, 5), "turn:2,5");
+  assert.deepEqual(askOf(turnQuery(2, 5)).ask.turn, ["2", "5"]);
+});
+
+test("the events of what they are are a term of the filter, several in one", () => {
+  assert.equal(whatQuery("hook"), "what:hook");
+  assert.deepEqual(askOf(whatQuery("mode", "model")).ask.what, ["mode", "model"]);
 });
 
 test("the events around one are a term of the filter, sent as near, its place marked", () => {
@@ -263,9 +269,22 @@ test("the events around one are a term of the filter, sent as near, its place ma
   assert.deepEqual(ask.near, ["120"]);
   assert.deepEqual(free, ["make"]);
   assert.equal(query(askOf("near:0,9").ask), "?near=0&near=9");
-  assert.deepEqual(nearPlaces("near:0,9 is:wrong near:31"), [0, 9, 31]);
+  assert.deepEqual(askedBy("near:0,9 is:wrong near:31").near, [0, 9, 31]);
   // What is no place marks nothing, as the server takes nothing by it
-  assert.deepEqual(nearPlaces("near:x,-1,01,1.5 -near:4 near"), []);
+  assert.deepEqual(askedBy("near:x,-1,01,1.5 -near:4 near").near, []);
+});
+
+test("a filter of the events around some alone is their context, of a link alone it follows it", () => {
+  assert.equal(askedBy("near:3 near:9").nearOnly, true);
+  assert.equal(askedBy("near:3 make").nearOnly, false);
+  assert.equal(askedBy("near:3 is:wrong").nearOnly, false);
+  assert.equal(askedBy("link:a1").followed, "a1");
+  // The words aside, as a preset's button shows pressed
+  assert.equal(askedBy("link:A1.3 make").followed, "a1.3");
+  assert.equal(askedBy("link:a1,a2").followed, null);
+  assert.equal(askedBy("link:a1 is:wrong").followed, null);
+  assert.equal(askedBy("link:a1 -is:call").followed, null);
+  assert.equal(askedBy("make").followed, null);
 });
 
 test("a link is followed by itself, a thing sent over a connection by the connection", () => {

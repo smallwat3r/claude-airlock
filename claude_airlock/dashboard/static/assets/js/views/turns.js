@@ -5,19 +5,25 @@
 // context as each step read it, how much of it was cached, and where it
 // was compacted, the cache missed, the mode or the model was switched or
 // the API failed. Read apart from the trace, again as it is (see
-// Dashboard.turns of api.py), each row leads to the turn's events.
+// Dashboard.section of api.py), each row leads to the turn's events.
 
 import { h } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useMemo } from "preact/hooks";
 import { api } from "../api.js";
 import * as fmt from "../format.js";
-import { useAnswer } from "../hooks.js";
 import { link } from "../router.js";
 import { LineChart } from "../components/chart.js";
-import { followQuery, turnQuery } from "../components/events.js";
+import { followQuery, turnQuery } from "../filters.js";
 import { firstRows, wrongRow } from "../components/table.js";
-import { Empty, Facts, Loading, ShowAll, Tag } from "../components/ui.js";
-import { Failed, FailedCount, SaidStart } from "./parts.js";
+import { Empty, Facts, Tag, useFirst } from "../components/ui.js";
+import {
+  CutShort,
+  EventsLink,
+  FailedCount,
+  PartPending,
+  SaidStart,
+  useTracePart,
+} from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Mark, MarkKind, Series } from "../components/chart.js" */
@@ -146,9 +152,8 @@ const SLOWEST_FIRST = 3;
  * @param {{ calls: readonly SlowCall[], slug: string, id: string }} props
  */
 export function SlowestCalls({ calls, slug, id }) {
-  const [all, setAll] = useState(false);
-  const cut = calls.length > SLOWEST_FIRST;
-  const shown = cut && !all ? calls.slice(0, SLOWEST_FIRST) : calls;
+  const { most, more } = useFirst(calls.length, SLOWEST_FIRST);
+  const shown = calls.slice(0, most);
   const list = h(
     "ol",
     { class: "turn-calls" },
@@ -157,12 +162,8 @@ export function SlowestCalls({ calls, slug, id }) {
         "li",
         { key: call.link },
         h(
-          "a",
-          {
-            class: "link",
-            href: link.conversation(slug, id, followQuery(call.link), "events"),
-            title: `The call, in the events: ${followQuery(call.link)}`,
-          },
+          EventsLink,
+          { slug, id, q: followQuery(call.link), title: "The call" },
           `${call.tool} ${fmt.gap(call.seconds)}`,
         ),
         call.failed ? h("span", { class: "text-critical" }, " failed") : null,
@@ -178,18 +179,7 @@ export function SlowestCalls({ calls, slug, id }) {
       ),
     ),
   );
-  if (!cut) return list;
-  return h(
-    "div",
-    { class: "slowest" },
-    list,
-    h(ShowAll, {
-      all,
-      first: SLOWEST_FIRST,
-      total: calls.length,
-      onToggle: () => setAll(!all),
-    }),
-  );
+  return more ? h("div", { class: "slowest" }, list, more) : list;
 }
 
 /**
@@ -227,15 +217,7 @@ function TurnDetail({ turn, slug, id }) {
       turn.answer ? ["answer", h(SaidStart, { said: turn.answer, slug, id })] : null,
       [
         "events",
-        h(
-          "a",
-          {
-            class: "link",
-            href: link.conversation(slug, id, turnQuery(turn.n), "events"),
-            title: `All of it, in the events: ${turnQuery(turn.n)}`,
-          },
-          turnQuery(turn.n),
-        ),
+        h(EventsLink, { slug, id, q: turnQuery(turn.n), title: "All of it" }, turnQuery(turn.n)),
       ],
       ["started", fmt.fullTime(turn.start)],
       ["time", timeSaid({ ...turn, waited: turn.waited ?? 0 })],
@@ -458,14 +440,10 @@ function ContextChart({ context, turns, told }) {
  * to its events: the first so many of them, then all on a click
  * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
  */
-export function TurnsTab({ slug, id, trace, first }) {
-  const reading = useAnswer((signal) => api.turns(slug, id, signal), [slug, id, trace.made]);
-  const { answer, problem, reload } = reading;
-  if (!answer) {
-    return problem
-      ? h(Failed, { problem, retry: reload })
-      : h(Loading, { label: "reading the turns" });
-  }
+export function TurnsSection({ slug, id, trace, first }) {
+  const reading = useTracePart(api.turns, slug, id, trace);
+  const { answer } = reading;
+  if (!answer) return h(PartPending, { reading, label: "reading the turns" });
   if (!answer.turns.length)
     return h(Empty, { text: "no prompt", hint: "a turn starts at a prompt of yours" });
   const longest = Math.max(...answer.turns.map((turn) => turn.took));
@@ -501,7 +479,7 @@ export function TurnsTab({ slug, id, trace, first }) {
         sortBy: "n",
         descending: false,
         columns: turnColumns(longest),
-        rowHref: (turn) => link.conversation(slug, id, turnQuery(turn.n), "events"),
+        rowHref: (turn) => link.events(slug, id, turnQuery(turn.n)),
         rowClass: (turn) => wrongRow(turn.failed ? "critical" : turn.wrong ? "serious" : null),
         detail: (turn) => h(TurnDetail, { turn, slug, id }),
         empty: "no turn",
@@ -509,12 +487,6 @@ export function TurnsTab({ slug, id, trace, first }) {
       },
       first,
     ),
-    answer.more
-      ? h(
-          "p",
-          { class: "unlisted" },
-          `the first ${fmt.count(answer.turns.length)} are listed, ${fmt.count(answer.more)} after them are not`,
-        )
-      : null,
+    h(CutShort, { listed: answer.turns.length, more: answer.more }),
   ];
 }

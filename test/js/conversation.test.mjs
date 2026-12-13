@@ -1,15 +1,15 @@
-// What the tabs of a conversation say while its trace is read (briefCards
-// of views/conversation.js): what the figures the dashboard already made
-// say, that each of the others is being read.
+// A conversation's page: what its tabs say while its trace is read
+// (briefCards of views/sections.js), what the figures the dashboard
+// already made say, that each of the others is being read; what the card
+// of its timeline says; how its tokens are said (views/conversation.js);
+// the sections of its overview it has and the tab a link opens it on
+// (views/outline.js).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  briefCards,
-  tabOpened,
-  timelineCard,
-  tokensDetail,
-} from "/assets/js/views/conversation.js";
+import { tokensDetail } from "/assets/js/views/conversation.js";
+import { sectionsOf, tabOpened } from "/assets/js/views/outline.js";
+import { briefCards, timelineCard } from "/assets/js/views/sections.js";
 
 const FIGURES = {
   prompts: 3,
@@ -23,13 +23,12 @@ const FIGURES = {
   cut: false,
 };
 const COUNTED = {
-  calls: 21,
-  tools: 3,
-  written: 4,
-  written_outside: 0,
-  read: 7,
-  read_outside: 1,
-  pages: 2,
+  by_tool: { all: 3, count: 21 },
+  written: { all: 4, count: 9 },
+  written_outside: { all: 0, count: 0 },
+  read: { all: 7, count: 12 },
+  read_outside: { all: 1, count: 1 },
+  pages: { all: 1, count: 2 },
 };
 
 /**
@@ -65,7 +64,7 @@ test("the tools, files, turns and subagents say what the figures made already do
 });
 
 test("the files written outside the project come first, in a warning", () => {
-  const cards = briefCards(brief(FIGURES, { ...COUNTED, written_outside: 1 }));
+  const cards = briefCards(brief(FIGURES, { ...COUNTED, written_outside: { all: 1, count: 2 } }));
   assert.deepEqual(cards.files, {
     count: 4,
     detail: "1 outside the project",
@@ -109,4 +108,16 @@ test("a page opens on the tab its link names, the overview for a box of it, the 
   assert.equal(tabOpened("timeline", "link:7"), "overview");
   assert.equal(tabOpened("", "is:wrong"), "events");
   assert.equal(tabOpened("context", "is:wrong"), "context");
+});
+
+test("the overview has what went wrong, the turns and the subagents only where there are any", () => {
+  const ids = (has) => sectionsOf(has).map((one) => one.id);
+  assert.deepEqual(ids({ wrong: true, turns: true, agents: true }), [
+    "wrong",
+    "timeline",
+    "turns",
+    "agents",
+    "tools",
+  ]);
+  assert.deepEqual(ids({ wrong: false, turns: false, agents: false }), ["timeline", "tools"]);
 });

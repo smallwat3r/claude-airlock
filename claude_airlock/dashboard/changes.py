@@ -3,7 +3,7 @@ worked out of the events of its trace as they are gone through once: each
 file with the calls that changed it, in the order they came, and each call
 by the place of its event, its number, when it came and in which turn, its
 tool, why Claude made it, how many lines it added and removed, and whether
-it failed. A page asks for them apart from the trace (see Dashboard.changes
+it failed. A page asks for them apart from the trace (see Dashboard.section
 of api.py), and for what one changed by its event, whose lines hold the
 diff of an edit, or what a write put in the file (see calls.py)."""
 

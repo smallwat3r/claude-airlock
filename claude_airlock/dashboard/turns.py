@@ -12,28 +12,27 @@ from a prompt to the next one, and is said by:
     share of what the session cost, its compactions, what went wrong,
     and whether the user stopped it
   - the files it changed and the hosts its calls reached
-  - what Claude answered last, the start of it (see excerpt)
+  - what Claude answered last, the start of it (see excerpt of values.py)
 
-A page asks for them apart from the trace (see Dashboard.turns of api.py),
+A page asks for them apart from the trace (see Dashboard.section of api.py),
 with the context over them all (see context.py), and for the events of
 one by turn:N, which its places say (see first and end)."""
 
 from __future__ import annotations
 
-import heapq
 import math
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
-from ..report.brief import PREVIEW_WIDTH, TALK_LINES
+from ..events import Event, Kind, Stage, Who, Wrong
 from ..report.records.net_events import opens_connection
 from ..report.transcripts.calls import file_path
 from ..report.transcripts.entries import INPUT_TOKENS
 from ..report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 from ..report.transcripts.outcomes import FILE_TOOLS
 from ..report.transcripts.told import INTERRUPTED
+from .calls import Calls, Slow, keep_slowest
 from .context import Context
-from .ties import why_of
+from .values import count_of, excerpt, one_line
 
 # The most turns said, the first ones: a conversation can have any number
 # of prompts, and each is said whole
@@ -45,10 +44,6 @@ SLOWEST = 3
 MOST_TOOLS = 6
 MOST_FILES = 10
 MOST_HOSTS = 6
-# Of what Claude or a subagent said, the most of a line shown: a
-# subagent's answer is often one paragraph, which the width of a preview
-# cuts to a sentence
-SAID_WIDTH = 600
 
 
 @dataclass(frozen=True)
@@ -65,57 +60,14 @@ class Prices:
     def of(self, used: dict) -> float:
         """What the tokens a step used cost, in tokens read anew."""
         return (
-            _count(used.get("input_tokens"))
-            + self.cached * _count(used.get("cache_creation_input_tokens"))
-            + self.from_cache * _count(used.get("cache_read_input_tokens"))
-            + self.out * _count(used.get("output_tokens"))
+            count_of(used.get("input_tokens"))
+            + self.cached * count_of(used.get("cache_creation_input_tokens"))
+            + self.from_cache * count_of(used.get("cache_read_input_tokens"))
+            + self.out * count_of(used.get("output_tokens"))
         )
 
 
 PRICES = Prices()
-
-
-def _count(value: object) -> int:
-    """A count a step says, none of what is no count."""
-    return value if type(value) is int and value >= 0 else 0
-
-
-def took_of(value: object) -> float:
-    """How long a call took, as its result says, nothing of what is no
-    time."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    return float(value) if math.isfinite(value) and value > 0 else 0.0
-
-
-def line_of(value: object) -> str:
-    """Text the session gave, on one line and cut to the width of a
-    preview."""
-    return flat(value)[:PREVIEW_WIDTH] if isinstance(value, str) else ""
-
-
-def _said_line(line: str) -> str:
-    return line if len(line) <= SAID_WIDTH else line[:SAID_WIDTH] + "..."
-
-
-def excerpt(text: object, place: int) -> dict | None:
-    """What Claude or a subagent said, in short: its first lines that say
-    something, and its last where there are more, where an answer most
-    often ends on what was left undone, each cut to SAID_WIDTH, how many
-    between them are left out, and the place of its event, where all of
-    it is. None of what says nothing."""
-    if not isinstance(text, str):
-        return None
-    lines = [line.strip() for line in clean(text).splitlines() if line.strip()]
-    if not lines:
-        return None
-    first, rest = lines[:TALK_LINES], lines[TALK_LINES:]
-    return {
-        "lines": [_said_line(line) for line in first],
-        "more": max(0, len(rest) - 1),
-        "last": _said_line(rest[-1]) if rest else None,
-        "i": place,
-    }
 
 
 def covered(spans: list[tuple[float, float]]) -> float:
@@ -129,32 +81,6 @@ def covered(spans: list[tuple[float, float]]) -> float:
         total += stop - max(start, end)
         end = stop
     return total
-
-
-@dataclass(order=True, frozen=True)
-class Slow:
-    """A call among the slowest of a turn: how long it took, its number
-    and the place of its event, its tool, its first line, why Claude made
-    it, and whether it failed."""
-
-    seconds: float
-    link: str = field(compare=False)
-    place: int = field(compare=False)
-    tool: str = field(compare=False)
-    line: str = field(compare=False)
-    why: str = field(compare=False)
-    failed: bool = field(compare=False)
-
-    def said(self) -> dict:
-        return {
-            "seconds": self.seconds,
-            "link": self.link,
-            "i": self.place,
-            "tool": self.tool,
-            "line": self.line,
-            "why": self.why,
-            "failed": self.failed,
-        }
 
 
 @dataclass
@@ -186,10 +112,10 @@ class Turn:
     wrong: int = 0
     interrupted: bool = False
     # The spans of time Claude's own calls ran, each tool's time, and the
-    # calls whose result has not come, by their number, from when
+    # calls whose result has not come
     spans: list[tuple[float, float]] = field(default_factory=list)
     tools: dict[str, float] = field(default_factory=dict)
-    running: dict[str, float] = field(default_factory=dict)
+    running: Calls = field(default_factory=Calls)
     slowest: list[Slow] = field(default_factory=list)
     files: dict[str, None] = field(default_factory=dict)
     connections: int = 0
@@ -233,58 +159,42 @@ class Turn:
         self.connections += 1
         name = values.get("name") or values.get("address")
         if isinstance(name, str) and len(self.hosts) < MOST_HOSTS:
-            self.hosts[line_of(name)] = None
+            self.hosts[one_line(name)] = None
 
     def _step(self, event: Event) -> None:
         values = event.fields
-        read = sum(_count(values.get(key)) for key in INPUT_TOKENS)
+        read = sum(count_of(values.get(key)) for key in INPUT_TOKENS)
         self.steps += 1
-        self.tokens_out += _count(values.get("output_tokens"))
+        self.tokens_out += count_of(values.get("output_tokens"))
         self.tokens_in += read
-        self.tokens_new += max(0, read - _count(values.get("cache_read_input_tokens")))
-        self.thinking += _count(values.get("thinking_tokens"))
+        self.tokens_new += max(
+            0, read - count_of(values.get("cache_read_input_tokens"))
+        )
+        self.thinking += count_of(values.get("thinking_tokens"))
         self.priced += PRICES.of(values)
         if event.who is Who.CLAUDE:
             self.context = max(self.context, read)
 
     def _call(self, place: int, event: Event) -> None:
         """A call, or the result of one told apart from it: counted once,
-        its time Claude's own where it is not a subagent's."""
+        its time Claude's own where it is not a subagent's, see calls.py."""
         values = event.fields
-        stage = values.get("stage")
-        if stage != Stage.RESULT:
+        if values.get("stage") != Stage.RESULT:
             self.calls += 1
             started = values.get(SUBAGENT_FIELD)
             if isinstance(started, str) and agent_of(started) == started:
                 self.agents.add(started)
             self._changed(values)
         self.failed += values.get("failed") is True
-        if stage == Stage.CALL:
-            self.running[event.link] = event.when
+        ran = self.running.add(place, event)
+        if ran is None:
             return
-        seconds = took_of(values.get("seconds"))
-        began = self.running.pop(event.link, event.when)
-        if stage == Stage.RESULT:
-            seconds = seconds or max(0.0, event.when - began)
-        ended = began + seconds
-        self.worked = max(self.worked, ended)
-        tool = line_of(values.get("tool")) or event.what
+        self.worked = max(self.worked, ran.ended)
         if event.who is Who.CLAUDE:
-            self.spans.append((began, ended))
-            self.tools[tool] = self.tools.get(tool, 0.0) + seconds
-        slow = Slow(
-            seconds,
-            event.link,
-            place,
-            tool,
-            line_of(event.lines[0] if event.lines else ""),
-            why_of(event),
-            values.get("failed") is True,
-        )
-        if len(self.slowest) < SLOWEST:
-            heapq.heappush(self.slowest, slow)
-        else:
-            heapq.heappushpop(self.slowest, slow)
+            self.spans.append((ran.started.began, ran.ended))
+            tool = ran.started.tool
+            self.tools[tool] = self.tools.get(tool, 0.0) + ran.seconds
+        keep_slowest(self.slowest, ran.slow(), SLOWEST)
 
     def _changed(self, values: dict) -> None:
         asked = values.get("input")
@@ -292,16 +202,16 @@ class Turn:
             return
         path = file_path(asked)
         if path is not None:
-            self.files[line_of(path)] = None
+            self.files[one_line(path)] = None
 
     def ended(self, end: int, until: float | None) -> None:
         """Its events end before the place given. A call whose result has
         not come ran until the last of the trace, until."""
         self.end = end
         last = max(self.worked, until if until is not None else self.worked)
-        for link, began in self.running.items():
-            if not agent_of(link):
-                self.spans.append((began, last))
+        for ran in self.running.left(last):
+            if not agent_of(ran.link):
+                self.spans.append((ran.started.began, last))
             self.worked = last
 
     def said(self, next_start: float | None, per_priced: float | None) -> dict:
@@ -362,11 +272,15 @@ def starts_turn(event: Event) -> bool:
 @dataclass
 class Turns:
     """The turns of a trace, as its events are gone through in the order
-    they happened, see add."""
+    they happened, see add: each with its share of what the session cost,
+    where that is known, see said."""
 
+    cost: float | None = None
     turns: list[Turn] = field(default_factory=list)
     more: int = 0
+    # When the last event added happened, and the place past it
     last: float | None = None
+    end: int = 0
     # When the first turn not said started, which the last said waited for
     cut: float | None = None
     context: Context = field(default_factory=Context)
@@ -374,18 +288,23 @@ class Turns:
     # the first prompt and of the turns past MOST_TURNS
     priced_else: float = 0.0
 
+    @property
+    def current(self) -> Turn | None:
+        """The turn the events go in, none before the first prompt and
+        past MOST_TURNS."""
+        return self.turns[-1] if self.turns and not self.more else None
+
     def add(self, place: int, event: Event) -> None:
         """An event at its place in the trace: one that starts a turn, or
         one of the turn it is in. Those before the first prompt are of
         none."""
         self.last = event.when if self.last is None else max(self.last, event.when)
+        self.end = place + 1
         self.context.add(event)
-        said = bool(self.turns) and not self.more
-        if event.kind is Kind.STEP and not said and not starts_turn(event):
-            self.priced_else += PRICES.of(event.fields)
+        current = self.current
         if starts_turn(event):
-            if self.turns and not self.more:
-                self.turns[-1].ended(place, None)
+            if current is not None:
+                current.ended(place, None)
             if len(self.turns) >= MOST_TURNS:
                 self.cut = event.when if self.cut is None else self.cut
                 self.more += 1
@@ -394,23 +313,30 @@ class Turns:
             outside = event.fields.get("not_from_you") is True
             self.turns.append(
                 Turn(
-                    len(self.turns) + 1, place, event.when, line_of(first_line), outside
+                    len(self.turns) + 1,
+                    place,
+                    event.when,
+                    one_line(first_line),
+                    outside,
                 )
             )
-            return
-        if self.turns and not self.more:
-            self.turns[-1].add(place, event)
+        elif current is not None:
+            current.add(place, event)
+        elif event.kind is Kind.STEP:
+            self.priced_else += PRICES.of(event.fields)
 
-    def said(self, events: int, cost: float | None = None) -> dict:
+    def said(self) -> dict:
         """The turns, the last ending with the trace's events, how many
         more there were, and what they all come to. Each with its share
         of what the session cost, where that is known, by what its steps
         used, see Prices."""
-        if self.turns and not self.more:
-            self.turns[-1].ended(events, self.last)
+        current = self.current
+        if current is not None:
+            current.ended(self.end, self.last)
         following = [turn.start for turn in self.turns[1:]]
         nexts: list[float | None] = [*following, self.cut] if self.turns else []
         priced = self.priced_else + sum(turn.priced for turn in self.turns)
+        cost = self.cost
         per_priced = cost / priced if cost is not None and priced > 0 else None
         said = [
             turn.said(after, per_priced)

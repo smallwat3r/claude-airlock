@@ -419,13 +419,13 @@ export interface ProjectStats {
   written: OutsideCount[];
   read_outside: NamedCount[];
   pages: NamedCount[];
-  /** How many names each list summed. */
+  /** How many names each list summed, and what their counts came to. */
   counted: {
-    by_tool: number;
-    written: number;
-    written_outside: number;
-    read_outside: number;
-    pages: number;
+    by_tool: Counted;
+    written: Counted;
+    written_outside: Counted;
+    read_outside: Counted;
+    pages: Counted;
   };
   left_out: number;
   /** Listed conversations whose figures are not made yet, left out of the sums. */
@@ -880,11 +880,7 @@ export interface Told {
   /** The latest run first. */
   hooks: ToldHook[];
   switches: ToldSwitch[];
-  /** How many switches in all. */
-  switched: number;
   api_errors: ToldApiError[];
-  /** How many errors of the API in all. */
-  api_failed: number;
   /** Each file of the memory, by how many times it was written. */
   memory: NamedCount[];
   published: ToldPublished[];
@@ -892,12 +888,16 @@ export interface Told {
   remote: { t: number; line: string }[];
   /** The most first. */
   planted: ToldPlanted[];
+  /** How many of each list in all, past those said. */
   counted: {
     instructions: number;
     given: number;
     hooks: number;
+    switches: number;
+    api_errors: number;
     memory: number;
     published: number;
+    remote: number;
     planted: number;
   };
 }
@@ -943,14 +943,14 @@ export interface TraceAnswer {
 /** What a conversation's figures say of what it called and touched: the tools it called most, and how many of each it had. */
 export interface BriefMix {
   by_tool: NamedCount[];
+  /** Of each list, how many names and what their counts came to: by_tool's count the calls. */
   counted: {
-    calls: number;
-    tools: number;
-    written: number;
-    written_outside: number;
-    read: number;
-    read_outside: number;
-    pages: number;
+    by_tool: Counted;
+    written: Counted;
+    written_outside: Counted;
+    read: Counted;
+    read_outside: Counted;
+    pages: Counted;
   };
 }
 
@@ -1150,8 +1150,6 @@ export interface TimelineTurn {
   start: number;
   took: number;
   prompt: string;
-  /** The place of its prompt's event. */
-  first: number;
 }
 
 /** GET .../timeline: when the calls of a conversation ran, its steps came and its connections were opened, the first of each said and all of them counted. */

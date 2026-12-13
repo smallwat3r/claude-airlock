@@ -1,7 +1,7 @@
 """A conversation of a project: its trace, its events and the commands it
-ran a page at a time, its turns, its timeline, the files it changed, and
-one of its events whole. And what is known of it before its trace is
-read (see brief), which waits for nothing.
+ran a page at a time, the sections of its trace a page asks for apart
+(see SECTIONS), and one of its events whole. And what is known of it
+before its trace is read (see brief), which waits for nothing.
 
 Each needs the trace of the conversation, which is made as it is first
 asked for, on a thread of the dashboard's own, and can take a minute
@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 
 from ...api import Stale
 from ...conversations import BeingRead
+from ...views import Section
 from ..dependencies import DashboardDep, Segment
 from ..params import CommandsAsked, EventAsked, EventsAsked
 from ..responses import Json, being_read
@@ -36,6 +37,8 @@ RETRY_SECONDS = 2
 # a request waits its turn, on no thread
 MOST_READERS = 8
 READERS = "trace_readers"
+# The sections of a trace a page asks for apart, each at .../NAME
+SECTIONS = (Section.TURNS, Section.TIMELINE, Section.TROUBLES, Section.CHANGES)
 
 router = APIRouter(prefix="/projects/{project}/conversations/{conversation}")
 
@@ -107,56 +110,26 @@ async def events(
     return await answered(ask, limiter)
 
 
-@router.get("/turns")
-async def turns(
-    project: Segment,
-    conversation: Segment,
-    dashboard: DashboardDep,
-    limiter: ReadersDep,
-) -> Json:
-    def ask() -> dict:
-        return dashboard.turns(project, conversation, TRACE_WAIT_SECONDS)
+def _section_route(name: Section) -> None:
+    """The route of a section of a trace, at .../NAME, see
+    Dashboard.section."""
 
-    return await answered(ask, limiter)
+    async def section(
+        project: Segment,
+        conversation: Segment,
+        dashboard: DashboardDep,
+        limiter: ReadersDep,
+    ) -> Json:
+        def ask() -> dict:
+            return dashboard.section(project, conversation, name, TRACE_WAIT_SECONDS)
 
+        return await answered(ask, limiter)
 
-@router.get("/timeline")
-async def timeline(
-    project: Segment,
-    conversation: Segment,
-    dashboard: DashboardDep,
-    limiter: ReadersDep,
-) -> Json:
-    def ask() -> dict:
-        return dashboard.timeline(project, conversation, TRACE_WAIT_SECONDS)
-
-    return await answered(ask, limiter)
+    router.add_api_route(f"/{name}", section, methods=["GET"], name=name.value)
 
 
-@router.get("/troubles")
-async def troubles(
-    project: Segment,
-    conversation: Segment,
-    dashboard: DashboardDep,
-    limiter: ReadersDep,
-) -> Json:
-    def ask() -> dict:
-        return dashboard.troubles(project, conversation, TRACE_WAIT_SECONDS)
-
-    return await answered(ask, limiter)
-
-
-@router.get("/changes")
-async def changes(
-    project: Segment,
-    conversation: Segment,
-    dashboard: DashboardDep,
-    limiter: ReadersDep,
-) -> Json:
-    def ask() -> dict:
-        return dashboard.changes(project, conversation, TRACE_WAIT_SECONDS)
-
-    return await answered(ask, limiter)
+for _name in SECTIONS:
+    _section_route(_name)
 
 
 @router.get("/commands")

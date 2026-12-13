@@ -13,9 +13,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Who, flat
-from ..report.brief import PREVIEW_WIDTH
+from ..events import Event, Kind, Who
 from ..report.transcripts.entries import INPUT_TOKENS
+from .values import count_of, one_line
 
 MOST_POINTS = 2000
 # The most compactions and cache misses said, the first ones: either is
@@ -23,19 +23,8 @@ MOST_POINTS = 2000
 MOST_MARKS = 200
 
 
-def _count(value: object) -> int:
-    """A count an event says, none of what is no count."""
-    return value if type(value) is int and value >= 0 else 0
-
-
 def _known(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
-
-
-def _line(value: object) -> str:
-    """Text the session gave, on one line and cut to the width of a
-    preview."""
-    return flat(value)[:PREVIEW_WIDTH] if isinstance(value, str) else ""
 
 
 def thinned(
@@ -70,17 +59,17 @@ class Context:
             return
         values = event.fields
         if event.kind is Kind.STEP and event.who is Who.CLAUDE:
-            read = sum(_count(values.get(key)) for key in INPUT_TOKENS)
-            cached = min(read, _count(values.get("cache_read_input_tokens")))
+            read = sum(count_of(values.get(key)) for key in INPUT_TOKENS)
+            cached = min(read, count_of(values.get("cache_read_input_tokens")))
             self.points.append((event.when, read, cached))
-            missed = _count(values.get("cache_missed"))
+            missed = count_of(values.get("cache_missed"))
             if missed:
                 self._mark(
                     self.misses,
                     {
                         "t": event.when,
                         "read": missed,
-                        "why": _line(values.get("cache_missed_why")),
+                        "why": one_line(values.get("cache_missed_why")),
                     },
                 )
         elif event.kind is Kind.COMPACT:
@@ -90,7 +79,7 @@ class Context:
                     "t": event.when,
                     "before": _known(values.get("pre_tokens")),
                     "after": _known(values.get("post_tokens")),
-                    "trigger": _line(values.get("trigger")),
+                    "trigger": one_line(values.get("trigger")),
                 },
             )
 

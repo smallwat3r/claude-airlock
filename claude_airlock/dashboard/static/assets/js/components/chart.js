@@ -4,12 +4,14 @@
 // is one click away as a table.
 
 import { h } from "preact";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { cx } from "../dom.js";
+import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
+import { useWidth } from "../hooks.js";
 import { wrongRow } from "./table.js";
 import { Tag } from "./ui.js";
 
+/** @import { ComponentChildren } from "preact" */
 /** @import { HealthPoint } from "../types" */
 /** @import { Gravity } from "./table.js" */
 /** @import { Tone } from "./ui.js" */
@@ -27,6 +29,9 @@ const TABLE_ROWS = 200;
 // The width a chart is drawn at before it is measured, as when it is
 // shown again from its table
 const FIRST_WIDTH = 600;
+// Past this share of the width of a drawing, its tooltip opens to the
+// left of what it says
+const FLIP_AT = 0.6;
 
 /**
  * Round steps for an axis, so its ticks read as numbers people use
@@ -110,11 +115,81 @@ function measure(series, limit, unit) {
 /** @typedef {NonNullable<ReturnType<typeof measure>>} Measured */
 
 /**
- * The swatch of a series, of the limit, or of a kind of mark
- * @param {{ which: number | string }} props
+ * The swatch of a series, of the limit, or of a kind of mark, of the
+ * family of swatches its drawing has
+ * @param {{ which: number | string, family?: string }} props
  */
-const Swatch = ({ which }) =>
-  h("span", { class: cx("legend-swatch", `legend-swatch--${which}`), "aria-hidden": "true" });
+export const Swatch = ({ which, family = "legend-swatch" }) =>
+  h("span", { class: cx(family, `${family}--${which}`), "aria-hidden": "true" });
+
+/**
+ * An item of a legend: its swatch and what it names
+ * @param {{ which: number | string, label: string, family?: string }} props
+ */
+export const LegendItem = ({ which, label, family }) =>
+  h("span", { class: "legend-item" }, h(Swatch, { which, family }), label);
+
+/**
+ * The tooltip of a drawing, beside the place x of it, to its left past
+ * FLIP_AT of its width, at top where given. Hidden where x is none.
+ * @param {{ x: number | null, width: number, top?: number, className?: string, children?: ComponentChildren }} props
+ */
+export function Tooltip({ x, width, top, className, children }) {
+  return h(
+    "div",
+    {
+      class: cx("tooltip", className, x !== null && x > width * FLIP_AT && "tooltip--left"),
+      role: "status",
+      "aria-live": "polite",
+      hidden: x === null,
+      style:
+        x === null
+          ? undefined
+          : { "--tip-x": `${x}px`, ...(top === undefined ? {} : { top: `${top}px` }) },
+    },
+    x === null ? null : children,
+  );
+}
+
+/**
+ * Where a pointer is on a drawing of one width, in the drawing's own
+ * units however wide it is shown
+ * @param {SVGSVGElement | null} svg
+ * @param {{ clientX: number, clientY: number }} event
+ * @param {number} width
+ */
+export function placeIn(svg, event, width) {
+  const box = svg?.getBoundingClientRect();
+  if (!box) return { x: 0, y: 0 };
+  const scale = width / (box.width || width);
+  return { x: (event.clientX - box.left) * scale, y: (event.clientY - box.top) * scale };
+}
+
+/**
+ * The path of a line through points, each [t, v] drawn at x(t), y(v)
+ * @param {readonly (readonly [number, number])[]} points
+ * @param {(t: number) => number} x
+ * @param {(v: number) => number} y
+ */
+export const linePath = (points, x, y) =>
+  points
+    .map(([t, v], place) => `${place ? "L" : "M"}${x(t).toFixed(1)},${y(v).toFixed(1)}`)
+    .join("");
+
+/**
+ * The path of the area under a line through points, down to its foot:
+ * none for fewer than two
+ * @param {readonly (readonly [number, number])[]} points
+ * @param {(t: number) => number} x
+ * @param {(v: number) => number} y
+ * @param {number} foot
+ */
+export function areaPath(points, x, y, foot) {
+  const first = points[0];
+  const last = points.at(-1);
+  if (!first || !last || points.length < 2) return "";
+  return `${linePath(points, x, y)}L${x(last[0]).toFixed(1)},${foot}L${x(first[0]).toFixed(1)},${foot}Z`;
+}
 
 /**
  * The values of a chart as a table, the latest first
@@ -192,12 +267,9 @@ function Plot({ title, data, width, limitLabel, format, pointed, point, marks })
   const index = pointed === null ? -1 : found < 0 ? times.length - 1 : found;
   const at = times[index];
 
-  /** @param {number} clientX */
-  const nearest = (clientX) => {
-    const box = svg.current?.getBoundingClientRect();
-    if (!box) return first;
-    const t =
-      first + (((clientX - box.left) * (width / box.width) - MARGIN.left) / plotWidth) * span;
+  /** @param {PointerEvent} event */
+  const nearest = (event) => {
+    const t = first + ((placeIn(svg.current, event, width).x - MARGIN.left) / plotWidth) * span;
     let best = first;
     for (const one of times) if (Math.abs(one - t) < Math.abs(best - t)) best = one;
     return best;
@@ -284,19 +356,15 @@ function Plot({ title, data, width, limitLabel, format, pointed, point, marks })
           })
         : null,
       points.map((line, which) => {
-        const d = line
-          .map(([t, v], place) => `${place ? "L" : "M"}${x(t).toFixed(1)},${y(v).toFixed(1)}`)
-          .join("");
         const end = line.at(-1);
-        const start = line[0];
         return [
-          which === 0 && shown.length === 1 && end && start && line.length > 1
-            ? h("path", {
-                class: "chart__area",
-                d: `${d}L${x(end[0]).toFixed(1)},${y(0)}L${x(start[0]).toFixed(1)},${y(0)}Z`,
-              })
+          which === 0 && shown.length === 1
+            ? h("path", { class: "chart__area", d: areaPath(line, x, y, y(0)) })
             : null,
-          h("path", { class: cx("chart__line", `chart__line--${which + 1}`), d }),
+          h("path", {
+            class: cx("chart__line", `chart__line--${which + 1}`),
+            d: linePath(line, x, y),
+          }),
           end
             ? h("circle", {
                 class: cx("chart__end", `chart__end--${which + 1}`),
@@ -334,19 +402,13 @@ function Plot({ title, data, width, limitLabel, format, pointed, point, marks })
         y: MARGIN.top,
         width: plotWidth,
         height: plotHeight,
-        onPointerMove: (/** @type {PointerEvent} */ event) => point(nearest(event.clientX)),
+        onPointerMove: (/** @type {PointerEvent} */ event) => point(nearest(event)),
         onPointerLeave: () => point(null),
       }),
     ),
     h(
-      "div",
-      {
-        class: cx("tooltip", at !== undefined && x(at) > width * 0.6 && "tooltip--left"),
-        role: "status",
-        "aria-live": "polite",
-        hidden: at === undefined,
-        style: at === undefined ? undefined : { "--tip-x": `${x(at)}px` },
-      },
+      Tooltip,
+      { x: at === undefined ? null : x(at), width },
       at === undefined
         ? null
         : [
@@ -414,20 +476,10 @@ export function LineChart({
   const id = useId();
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
   const [asTable, setAsTable] = useState(false);
-  const [width, setWidth] = useState(0);
+  const width = useWidth(body);
   const [pointed, setPointed] = useState(/** @type {number | null} */ (null));
   const data = useMemo(() => measure(series, limit, unit), [series, limit, unit]);
 
-  useLayoutEffect(() => {
-    const element = body.current;
-    if (!element) return undefined;
-    const observer = new ResizeObserver((entries) => {
-      const next = Math.floor(entries[0]?.contentRect.width ?? 0);
-      if (next > 0) setWidth(next);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   useEffect(() => {
     if (!data) setPointed(null);
   }, [data]);
@@ -440,42 +492,26 @@ export function LineChart({
       setPointed(null);
       return;
     }
-    const moves = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity };
-    if (!(event.key in moves)) return;
+    const step = keyStep(event.key);
+    if (step === null) return;
     event.preventDefault();
-    const step = moves[/** @type {keyof typeof moves} */ (event.key)];
     const found = pointed === null ? -1 : times.findIndex((t) => t >= pointed);
     const index = pointed === null ? -1 : found < 0 ? times.length - 1 : found;
-    const next = Number.isFinite(step)
-      ? index < 0
-        ? times.length - 1
-        : index + step
-      : step < 0
-        ? 0
-        : times.length - 1;
-    setPointed(times[Math.max(0, Math.min(times.length - 1, next))] ?? null);
+    // From none, either arrow goes to the latest: from past it
+    setPointed(times[stepped(times.length, index < 0 ? times.length : index, step)] ?? null);
   };
 
   const legend = [
     data && data.shown.length > 1
-      ? data.shown.map((one, at) =>
-          h("span", { class: "legend-item" }, h(Swatch, { which: at + 1 }), one.name),
-        )
+      ? data.shown.map((one, at) => h(LegendItem, { which: at + 1, label: one.name }))
       : null,
     data && fmt.isNumber(data.limit)
-      ? h(
-          "span",
-          { class: "legend-item" },
-          h(Swatch, { which: "limit" }),
-          `${limitLabel} ${format(data.limit)}`,
-        )
+      ? h(LegendItem, { which: "limit", label: `${limitLabel} ${format(data.limit)}` })
       : null,
     data
       ? markKinds
           .filter(({ kind }) => marks.some((mark) => mark.kind === kind))
-          .map(({ kind, label }) =>
-            h("span", { class: "legend-item" }, h(Swatch, { which: kind }), label),
-          )
+          .map(({ kind, label }) => h(LegendItem, { which: kind, label }))
       : null,
   ];
 

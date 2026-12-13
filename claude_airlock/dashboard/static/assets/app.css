@@ -17,7 +17,7 @@ html {
   text-size-adjust: 100%;
   scrollbar-color: var(--color-border-strong) transparent;
   /* What takes the focus or is scrolled to stays clear of the two bars */
-  scroll-padding-block: calc(var(--size-topbar) + var(--space-2)) calc(var(--size-statusline) + var(--space-2));
+  scroll-padding-block: var(--inset-top) calc(var(--size-statusline) + var(--space-2));
 }
 
 body {
@@ -188,6 +188,10 @@ svg {
   color: var(--color-good);
 }
 
+.text-warning {
+  color: var(--color-warning);
+}
+
 .text-serious {
   color: var(--color-serious);
 }
@@ -311,7 +315,7 @@ svg {
   width: 100%;
   max-width: var(--size-page);
   margin-inline: auto;
-  padding: var(--space-4) var(--space-5) var(--space-6);
+  padding: var(--space-4) var(--space-5) var(--page-end);
 }
 
 .page:focus {
@@ -453,8 +457,6 @@ svg {
   padding: 0 var(--space-1);
   background: transparent;
   border: 0;
-  font: inherit;
-  color: inherit;
   cursor: pointer;
 }
 
@@ -475,18 +477,6 @@ svg {
    as the card of a tab does, in its tone */
 .panel__detail {
   margin-left: var(--space-2);
-}
-
-.panel__detail--warning {
-  color: var(--color-warning);
-}
-
-.panel__detail--serious {
-  color: var(--color-serious);
-}
-
-.panel__detail--critical {
-  color: var(--color-critical);
 }
 
 .panel__actions {
@@ -1666,21 +1656,17 @@ svg {
    what shows it in context, those two shown as the row is pointed at or
    holds the focus, f and c from the row */
 .ev--tied .ev__head {
-  padding-right: calc(var(--size-link-max) + var(--space-2));
-}
-
-.ev--follows .ev__head {
-  padding-right: calc(var(--size-link-max) + var(--size-follow) + var(--space-2));
-}
-
-.ev--placing .ev__head {
-  padding-right: calc(var(--size-link-max) + var(--size-context) + var(--space-2));
-}
-
-.ev--follows.ev--placing .ev__head {
   padding-right: calc(
-    var(--size-link-max) + var(--size-follow) + var(--size-context) + var(--space-2)
+    var(--size-link-max) + var(--ev-follow, 0rem) + var(--ev-context, 0rem) + var(--space-2)
   );
+}
+
+.ev--follows {
+  --ev-follow: var(--size-follow);
+}
+
+.ev--placing {
+  --ev-context: var(--size-context);
 }
 
 .ev__ties {
@@ -2298,7 +2284,6 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .told__names {
-  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -2348,11 +2333,11 @@ button.ev__link[aria-pressed="true"] {
   padding-inline: var(--space-3);
 }
 
-.ranked__item.row--critical {
+:is(.ranked__item, .trouble).row--critical {
   box-shadow: inset var(--size-indicator) 0 var(--color-critical);
 }
 
-.ranked__item.row--serious {
+:is(.ranked__item, .trouble).row--serious {
   box-shadow: inset var(--size-indicator) 0 var(--color-serious);
 }
 
@@ -2634,25 +2619,17 @@ button.ev__link[aria-pressed="true"] {
   color: var(--color-text-primary);
 }
 
+/* In the colour of its tone, quiet without one (see Tabs) */
 .tab__detail {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
   overflow-wrap: anywhere;
 }
 
-.tab__detail--warning {
-  color: var(--color-warning);
-}
-
-.tab__detail--serious {
-  color: var(--color-serious);
-}
-
-.tab__detail--critical {
-  color: var(--color-critical);
-}
-
-.tab-panel {
+/* A tab's panel, and the sections of a conversation over its tabs, one
+   above another, each a box whose body holds what a tab held */
+.tab-panel,
+.sections,
+.section > .panel__body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -2674,13 +2651,13 @@ button.ev__link[aria-pressed="true"] {
      padding of the page and the status line */
   .tabs-root {
     grid-template-rows: auto minmax(0, 1fr);
-    height: calc(100dvh - var(--size-topbar) - var(--space-2) - var(--space-3) - var(--space-6) - var(--size-statusline) - 2 * var(--size-hairline));
+    height: calc(100dvh - var(--inset-top) - var(--space-3) - var(--page-end) - var(--size-statusline) - 2 * var(--size-hairline));
   }
 
   /* Alone on its page, the last of it: over the padding of the page and
      the status line */
   .conversation-page .tabs-root {
-    height: calc(100dvh - var(--size-topbar) - var(--space-2) - var(--space-6) - var(--size-statusline) - var(--size-hairline));
+    height: calc(100dvh - var(--inset-top) - var(--page-end) - var(--size-statusline) - var(--size-hairline));
   }
 
   .tab-panels {
@@ -3288,25 +3265,11 @@ button.ev__link[aria-pressed="true"] {
   text-align: left;
 }
 
-/* The sections of a conversation, one above another over its tabs, each
-   a box whose body holds what a tab held */
-.sections {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.section > .panel__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
 /* The time each tool took, its share of the longest's as a bar, where
    there is room beside the slowest calls over the programs run */
 .tool-share {
   display: block;
-  min-width: var(--size-tab-min);
+  min-width: var(--size-tool-share);
 }
 
 .tools-grid {
@@ -3840,40 +3803,6 @@ button.ev__link[aria-pressed="true"] {
   }
 }
 
-@media (forced-colors: active) {
-  .hbar__fill,
-  .ranked__fill {
-    background: CanvasText;
-  }
-
-  .hbar__track,
-  .ranked__track {
-    border: var(--size-hairline) solid CanvasText;
-  }
-
-  .nav__link[aria-current="page"] {
-    border-bottom-color: Highlight;
-  }
-
-  .tab[aria-selected="true"] {
-    border-bottom-color: Highlight;
-  }
-
-  .timeline__call,
-  .timeline__net,
-  .timeline__step,
-  .timeline__turn {
-    fill: CanvasText;
-    stroke: CanvasText;
-  }
-
-  .timeline__call--failed,
-  .timeline__net--failed {
-    fill: Mark;
-    stroke: CanvasText;
-  }
-}
-
 /* What went wrong, first in a conversation's overview: a row each, its
    bar and its tint as wide as its box, what it was on one line and what
    went wrong under it */
@@ -3894,14 +3823,6 @@ button.ev__link[aria-pressed="true"] {
   gap: var(--space-0);
   padding: var(--space-1) var(--space-3);
   border-bottom: var(--size-hairline) solid var(--color-border-subtle);
-}
-
-.trouble.row--critical {
-  box-shadow: inset var(--size-indicator) 0 var(--color-critical);
-}
-
-.trouble.row--serious {
-  box-shadow: inset var(--size-indicator) 0 var(--color-serious);
 }
 
 .trouble:has(:focus-visible) {
@@ -3933,7 +3854,7 @@ button.ev__link[aria-pressed="true"] {
 
 .trouble__count {
   flex: none;
-  font-weight: 600;
+  font-weight: var(--weight-bold);
   color: var(--color-critical);
 }
 
@@ -3950,7 +3871,6 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .trouble__cause {
-  margin: 0;
   padding-left: calc(var(--size-trouble-kind) + var(--space-3));
   font-size: var(--text-xs);
   color: var(--color-critical);
@@ -3980,7 +3900,6 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .said__lines > p {
-  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -4098,4 +4017,35 @@ button.ev__link[aria-pressed="true"] {
 
 .allow__how code {
   color: var(--color-text-primary);
+}
+
+@media (forced-colors: active) {
+  .hbar__fill,
+  .ranked__fill {
+    background: CanvasText;
+  }
+
+  .hbar__track,
+  .ranked__track {
+    border: var(--size-hairline) solid CanvasText;
+  }
+
+  .nav__link[aria-current="page"],
+  .tab[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+
+  .timeline__call,
+  .timeline__net,
+  .timeline__step,
+  .timeline__turn {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+
+  .timeline__call--failed,
+  .timeline__net--failed {
+    fill: Mark;
+    stroke: CanvasText;
+  }
 }

@@ -38,6 +38,9 @@ route reads, none changes anything.
                                              the programs it started,
                                              those chosen, a page at a
                                              time
+  GET .../ID/turns, timeline, troubles, changes
+                                             a section of its trace,
+                                             see Section of views.py
   GET /api/v1/stream                         what the running sessions
                                              do, see live.py
 
@@ -84,13 +87,12 @@ from .queries import (
     PlaceQuery,
     RunFacts,
     RunQuery,
-    searched,
 )
 from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
 from .records import conversation_records, run_records
 from .ties import FOLLOWED
 from .traces import Choice
-from .views import TraceView
+from .views import Section, TraceView
 
 API = "/api/v1"
 # The version of what the API answers: within it a value keeps its name
@@ -121,9 +123,12 @@ MOST_INDEXED_CONVERSATIONS = 2000
 # it, an event's ties hold no empty value (see _chosen of views.py)
 NO_LINK = ""
 # The number of a turn, as turn:N gives it, and the place of an event,
-# as near:N does
+# as near:N does, and what a value that is none of either is taken as: no
+# turn is 0, no event is at -1
 TURN_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 PLACE = re.compile(r"0|[1-9][0-9]{0,11}")
+NO_TURN = 0
+NO_PLACE = -1
 
 
 class NotFound(Exception):
@@ -442,9 +447,7 @@ class Dashboard:
             runs = snapshot.runs_of(project)
             said.append(
                 {
-                    "slug": project.slug,
-                    "name": project.name,
-                    "path": project.path,
+                    **_project_ref(project),
                     "runs": len(runs),
                     "running": sum(run.running for run in runs),
                     "last": max(
@@ -708,16 +711,17 @@ class Dashboard:
         wait seconds while it is made, as long as it takes without,
         BeingRead of conversations.py past it."""
         host = project.host(self.catalogue.base)
-        live = self._written_live(snapshot, project, path)
+        live = self._written_live(snapshot, project, host, path)
         ongoing = self._ongoing(snapshot, project) if live else NOTHING_ONGOING
         return self.conversations.trace(host, path, live, wait, ongoing), live
 
-    def _written_live(self, snapshot: Snapshot, project: Project, path: Path) -> bool:
-        """Whether a running session of a project may still write to a
-        transcript of it: one runs, and the transcript was written since
-        it started."""
+    def _written_live(
+        self, snapshot: Snapshot, project: Project, host: Host, path: Path
+    ) -> bool:
+        """Whether a running session of a project, of the host given, may
+        still write to a transcript of it: one runs, and the transcript
+        was written since it started."""
         running = self._running_since(snapshot, project)
-        host = project.host(self.catalogue.base)
         return running is not None and last_written(host, path) >= running
 
     def _ongoing(self, snapshot: Snapshot, project: Project) -> Ongoing:
@@ -774,14 +778,14 @@ class Dashboard:
         whether a running session may still write to it."""
         snapshot, project, path = self._found(slug, conversation)
         host = project.host(self.catalogue.base)
-        live = self._written_live(snapshot, project, path)
-        mix = self.conversations.mix(host, path, live)
+        live = self._written_live(snapshot, project, host, path)
+        made = self.conversations.made(host, path, live)
         return {
             "schema": SCHEMA,
             "project": _project_ref(project),
             "conversation": _row_said(self.conversations.row(host, path)),
-            "figures": self.conversations.figures(host, path, live),
-            "mix": None if mix is None else mix.brief(),
+            "figures": None if made is None else made.brief,
+            "mix": None if made is None else made.mix.brief(),
             "live": live,
         }
 
@@ -809,34 +813,28 @@ class Dashboard:
             "events": listed,
         }
 
-    def turns(self, slug: str, conversation: str, wait: float | None = None) -> dict:
-        """The turns of a conversation, each from a prompt to the next,
-        and what they come to, see turns.py."""
+    def section(
+        self,
+        slug: str,
+        conversation: str,
+        name: Section,
+        wait: float | None = None,
+    ) -> dict:
+        """A section of the trace of a conversation, see Section: such as
+        its turns, each from a prompt to the next (see turns.py), what
+        went wrong in it, those alike once (see troubles.py), or the
+        files it changed, each with the calls that changed it (see
+        changes.py). Of its timeline, when its calls ran, its steps came
+        and its connections were opened (see timeline.py), with the span
+        of each of its turns."""
         view, _ = self._trace(slug, conversation, wait)
-        return {"schema": SCHEMA, "made": view.made, **view.turns}
-
-    def timeline(self, slug: str, conversation: str, wait: float | None = None) -> dict:
-        """When the calls of a conversation ran, its steps came and its
-        connections were opened, see timeline.py, over the span of each
-        of its turns."""
-        view, _ = self._trace(slug, conversation, wait)
-        turns = [
-            {key: turn[key] for key in ("n", "start", "took", "prompt", "first")}
-            for turn in view.turns["turns"]
-        ]
-        return {"schema": SCHEMA, "made": view.made, **view.timeline, "turns": turns}
-
-    def troubles(self, slug: str, conversation: str, wait: float | None = None) -> dict:
-        """What went wrong in a conversation, those alike once, see
-        troubles.py."""
-        view, _ = self._trace(slug, conversation, wait)
-        return {"schema": SCHEMA, "made": view.made, **view.troubles}
-
-    def changes(self, slug: str, conversation: str, wait: float | None = None) -> dict:
-        """The files a conversation changed, each with the calls that
-        changed it, see changes.py."""
-        view, _ = self._trace(slug, conversation, wait)
-        return {"schema": SCHEMA, "made": view.made, **view.changes}
+        said = {"schema": SCHEMA, "made": view.made, **view.section(name)}
+        if name is Section.TIMELINE:
+            said["turns"] = [
+                {key: turn[key] for key in ("n", "start", "took", "prompt")}
+                for turn in view.section(Section.TURNS)["turns"]
+            ]
+        return said
 
     def commands(
         self,
@@ -889,53 +887,26 @@ class Dashboard:
         }
 
 
-def choice_of(
-    who: Iterable[str],
-    what: Iterable[str],
-    call: str,
-    wrong: str,
-    texts: Iterable[str],
-    not_who: Iterable[str] = (),
-    not_what: Iterable[str] = (),
-    links: Iterable[str] = (),
-    turns: Iterable[str] = (),
-) -> Choice:
-    """The events of a trace a page chooses, by the values of its query:
-    who and what as lists of names, call 1 for those of a call and 0 for
-    the others (anything else for both), wrong 1 for those that tell of
-    something wrong and 0 for the others, texts they hold every one of,
-    see searched, not_who and not_what as lists of names, for those of
-    none of them, links as values of what ties events (see ties.py), for
-    those tied to any, and turns as the numbers of turns (see turns.py),
-    for those of any: a value that is none takes nothing, as it is typed.
-    Those around some events are chosen apart, see near_of."""
-    return Choice(
-        who=names(who),
-        what=names(what),
-        call=None if call not in ("0", "1") else call == "1",
-        wrong=None if wrong not in ("0", "1") else wrong == "1",
-        texts=searched(texts),
-        not_who=names(not_who),
-        not_what=names(not_what),
-        links=frozenset(
-            value if FOLLOWED.fullmatch(value) else NO_LINK for value in links
-        ),
-        turns=frozenset(_turn_number(value) for value in names(turns)),
-    )
+def switch_of(value: str | None) -> bool | None:
+    """A choice between some events and the others, as a query gives it:
+    1 for the ones, 0 for the others, anything else for both."""
+    return None if value not in ("0", "1") else value == "1"
 
 
-def _turn_number(value: str) -> int:
-    """The number of a turn as a query gives it, 0 for what is none,
-    which takes nothing: no turn is 0."""
-    return int(value) if TURN_NUMBER.fullmatch(value) else 0
+def links_of(given: Iterable[str]) -> frozenset[str]:
+    """The values of what ties events (see ties.py) a query gives: one
+    that is none takes nothing, as it is typed, see NO_LINK."""
+    return frozenset(value if FOLLOWED.fullmatch(value) else NO_LINK for value in given)
 
 
-def near_of(given: Iterable[str]) -> frozenset[int]:
-    """The places of the events a page asks for those around, as a query
-    gives them, see names: -1 for a value that is none, which takes
-    nothing, as it is typed: no event is at -1."""
+def numbers_of(
+    given: Iterable[str], pattern: re.Pattern[str], none: int
+) -> frozenset[int]:
+    """The numbers a query gives as lists of them (see names), each as a
+    pattern takes it, the turns or the places of events: a value it does
+    not take is none, which takes nothing, as it is typed."""
     return frozenset(
-        int(value) if PLACE.fullmatch(value) else -1 for value in names(given)
+        int(value) if pattern.fullmatch(value) else none for value in names(given)
     )
 
 

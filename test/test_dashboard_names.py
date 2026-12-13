@@ -21,7 +21,7 @@ from claude_airlock.events import Event, Kind, Who, holds_unseen
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.transcripts.copies import copy_path
-from claude_airlock.report.transcripts.summary import Read, Written, session_figures
+from claude_airlock.report.transcripts.summary import Counted, session_figures
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.settings import Settings
 
@@ -155,14 +155,10 @@ class TraceNamesTest:
         inside, outside = f"/project/src/{ROUND}txt.exe", f"/etc/{ROUND}dwssap"
         figures = dataclasses.replace(
             session_figures([], "/project"),
-            written=Written(Counter([inside, outside]), {outside}),
+            written=Counted(Counter([inside, outside]), {outside}),
             pages=Counter({f"docs{UNSEEN}.test\nforged": 2}),
-            read=Read(
-                Counter([outside]),
-                {outside},
-                Counter([f"Grep x{UNSEEN}\nforged"]),
-                set(),
-            ),
+            read=Counted(Counter([outside]), {outside}),
+            searched=Counted(Counter([f"Grep x{UNSEEN}\nforged"]), set()),
         )
         said = figures_said(figures)
         assert unclean(said) == []

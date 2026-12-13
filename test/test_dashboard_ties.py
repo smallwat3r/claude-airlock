@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from claude_airlock.dashboard.api import choice_of
+from claude_airlock.dashboard.api import links_of
 from claude_airlock.dashboard.commands import CommandQuery, made_commands
 from claude_airlock.dashboard.ties import (
     CALL_DIGITS,
@@ -273,9 +273,9 @@ def test_an_id_a_session_wrote_is_followed_by_a_short_value():
 def test_a_value_that_ties_nothing_takes_nothing():
     view = a_view(*SESSION)
     for asked in (["nothing"], [",c,"], ["n1,n2"], [""], ["c" + "0" * 200]):
-        choice = choice_of((), (), "", "", (), links=asked)
+        choice = Choice(links=links_of(asked))
         assert view.chosen(choice) == [], asked
-    choice = choice_of((), (), "", "", (), links=["n1", "nothing"])
+    choice = Choice(links=links_of(["n1", "nothing"]))
     assert view.chosen(choice) == [4, 5]
 
 

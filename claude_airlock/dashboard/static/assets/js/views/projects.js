@@ -14,6 +14,7 @@ import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { dataTable } from "../components/table.js";
 import {
+  Box,
   Empty,
   Loading,
   PageHeader,
@@ -247,20 +248,10 @@ function ProjectFigures({ said, reading }) {
  * @param {{ title: string, items: readonly RankedItem[], all: number, empty: string }} props
  */
 function SumBox({ title, items, all, empty }) {
-  const count =
-    all > items.length ? `${fmt.count(items.length)} of ${fmt.count(all)}` : fmt.count(all);
   return h(
-    "section",
-    { class: "box" },
-    h(
-      "h3",
-      { class: "box__title" },
-      title,
-      items.length ? h("span", { class: "box__count" }, count) : null,
-    ),
-    items.length
-      ? h(RankedBars, { items, label: title, most: MOST_BARS, all })
-      : h("p", { class: "text-quiet" }, empty),
+    Box,
+    { title, listed: items.length, all, empty },
+    items.length ? h(RankedBars, { items, label: title, most: MOST_BARS, all }) : null,
   );
 }
 
@@ -317,7 +308,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
         h(SumBox, {
           title: "tool calls",
           items: answer.by_tool.map(({ name, count }) => ({ name, value: count })),
-          all: counted.by_tool,
+          all: counted.by_tool.all,
           empty: "no tool was called",
         }),
         h(SumBox, {
@@ -329,19 +320,19 @@ function ProjectStatsPanel({ slug, root, reloads }) {
               ? { gravity: /** @type {const} */ ("warning"), tag: "outside" }
               : undefined,
           })),
-          all: counted.written,
+          all: counted.written.all,
           empty: "no file was written",
         }),
         h(SumBox, {
           title: "files read outside the project",
           items: answer.read_outside.map(({ name, count }) => ({ name, value: count })),
-          all: counted.read_outside,
+          all: counted.read_outside.all,
           empty: "none",
         }),
         h(SumBox, {
           title: "pages fetched, by host",
           items: answer.pages.map(({ name, count }) => ({ name, value: count })),
-          all: counted.pages,
+          all: counted.pages.all,
           empty: "no page was fetched",
         }),
       ),

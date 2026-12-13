@@ -123,6 +123,14 @@ function withQuery(path, q, tab) {
   return asked.size ? `#${path}?${asked}` : `#${path}`;
 }
 
+/**
+ * The path of a conversation's page, each part of it encoded
+ * @param {string} slug
+ * @param {string} id
+ */
+const conversationPath = (slug, id) =>
+  `/projects/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(id)}`;
+
 // The link to each page, each part of it encoded
 export const link = {
   /** @param {string} [q] */
@@ -151,12 +159,15 @@ export const link = {
    * @param {string} [q]
    * @param {string} [tab]
    */
-  conversation: (slug, id, q, tab) =>
-    withQuery(
-      `/projects/${encodeURIComponent(slug)}/conversations/${encodeURIComponent(id)}`,
-      q,
-      tab,
-    ),
+  conversation: (slug, id, q, tab) => withQuery(conversationPath(slug, id), q, tab),
+  /**
+   * A conversation's page open on its events, those a query finds where
+   * one is given
+   * @param {string} slug
+   * @param {string} id
+   * @param {string} [q]
+   */
+  events: (slug, id, q) => withQuery(conversationPath(slug, id), q, "events"),
   locked: () => "#/locked",
 };
 
@@ -208,14 +219,18 @@ export function currentTab() {
 /**
  * The link of the page with another query or another tab, set without
  * going anywhere: the history keeps one entry for the page, whatever was
- * typed or chosen on it
+ * typed or chosen on it, or, with push, a new one, for Back to come back
+ * to the page as it was. Nothing where the link is the same.
  * @param {{ q?: string, tab?: string }} changed
+ * @param {boolean} [push]
  */
-function keep(changed) {
+function keep(changed, push = false) {
   const [path] = parts(location.hash);
   const { q, tab } = { ...resolve(location.hash, visits), ...changed };
   const next = withQuery(path || "/", q.trim(), tab);
-  if (next !== (location.hash || "#/")) history.replaceState(history.state, "", next);
+  if (next === (location.hash || "#/")) return;
+  if (push) history.pushState(history.state, "", next);
+  else history.replaceState(history.state, "", next);
 }
 
 /**
@@ -225,17 +240,12 @@ function keep(changed) {
 export const keepQuery = (q) => keep({ q });
 
 /**
- * Keep the link of the page as it is in the history, for Back to come
- * back to it, before a query that takes the reader elsewhere on the page
- * (showing what is tied to an event, or the event in context): the query
- * kept after it (see keep) takes the place of the copy. Back reads the
- * page anew at the link it comes to. Nothing for the query it has.
+ * A query that takes the reader elsewhere on the page, as showing what is
+ * tied to an event or the event in context, in a new entry of the
+ * history, see keep: Back comes back to the page as it was, read anew
  * @param {string} q
  */
-export function leaveQuery(q) {
-  if (q.trim() === currentQuery().trim()) return;
-  history.pushState(history.state, "", location.hash || "#/");
-}
+export const pushQuery = (q) => keep({ q }, true);
 
 /**
  * The tab chosen on the page kept in its link, see keep: none for its

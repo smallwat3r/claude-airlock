@@ -110,7 +110,7 @@ class TraceRoutesTest(RecordedTest):
             assert brief["live"] is False
             assert (brief["figures"]["prompts"], brief["figures"]["calls"]) == (1, 1)
             assert brief["mix"]["by_tool"] == [{"name": "Bash", "count": 1}]
-            assert brief["mix"]["counted"]["calls"] == 1
+            assert brief["mix"]["counted"]["by_tool"] == {"all": 1, "count": 1}
         finally:
             let.set()
         missing = self.with_token(
@@ -213,7 +213,8 @@ class ListRoutesTest(RecordedTest):
         project = self.said(f"/projects/{self.slug}")
         assert (project["conversations"], project["left_out"]) == (1, 0)
         stats = self.said(f"/projects/{self.slug}/stats")
-        assert (stats["left_out"], stats["counted"]["pages"]) == (0, 0)
+        assert stats["left_out"] == 0
+        assert stats["counted"]["pages"] == {"all": 0, "count": 0}
         listed = self.said(
             f"/projects/{self.slug}/conversations?q=build&sort=title&order=asc&limit=5"
         )

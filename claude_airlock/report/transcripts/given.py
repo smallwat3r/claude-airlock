@@ -163,12 +163,6 @@ ATTACHED = {
 GIVING = frozenset(ATTACHED)
 
 
-def shown_of(kind: str) -> str:
-    """How a kind of attachment of ATTACHED is told, empty for another."""
-    attached = ATTACHED.get(kind)
-    return attached.shown if attached is not None else ""
-
-
 def texts_read(given: dict) -> list[tuple[Given, str]]:
     """The texts an attachment put before the model, each as it is told
     without the signs it shows, and its text to look for them in: none

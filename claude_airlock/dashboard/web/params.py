@@ -12,7 +12,6 @@ rather than being refused: a page asks as its filter is typed."""
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import replace
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -20,11 +19,17 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from ..api import (
     MOST_PAGE,
     MOST_PAGE_EVENTS,
+    NO_PLACE,
+    NO_TURN,
     PAGE,
     PAGE_EVENTS,
+    PLACE,
     SEGMENT,
-    choice_of,
-    near_of,
+    TURN_NUMBER,
+    links_of,
+    names,
+    numbers_of,
+    switch_of,
 )
 from ..commands import CommandQuery, CommandSort
 from ..queries import (
@@ -192,8 +197,15 @@ class EventAsked(Asked):
 
 
 class EventsAsked(Asked):
-    """What GET .../events takes, see choice_of: in the order they
-    happened unless asked for the latest first."""
+    """What GET .../events takes, see Choice: who and what as lists of
+    names (see names), and not_who and not_what for those of none of
+    them, call 1 for the events of a call and 0 for the others, wrong 1
+    for those that tell of something wrong and 0 for the others (see
+    switch_of), the words they hold every one of (see searched), the
+    values of what ties them (see links_of), and the numbers of turns
+    and the places of events those around which are asked for (see
+    numbers_of). In the order they happened unless asked for the latest
+    first."""
 
     who: Names = []
     what: Names = []
@@ -214,15 +226,15 @@ class EventsAsked(Asked):
         return self.order == "desc"
 
     def choice(self) -> Choice:
-        chosen = choice_of(
-            self.who,
-            self.what,
-            self.call or "",
-            self.wrong or "",
-            self.q,
-            self.not_who,
-            self.not_what,
-            self.link,
-            self.turn,
+        return Choice(
+            who=names(self.who),
+            what=names(self.what),
+            call=switch_of(self.call),
+            wrong=switch_of(self.wrong),
+            texts=searched(self.q),
+            not_who=names(self.not_who),
+            not_what=names(self.not_what),
+            links=links_of(self.link),
+            turns=numbers_of(self.turn, TURN_NUMBER, NO_TURN),
+            near=numbers_of(self.near, PLACE, NO_PLACE),
         )
-        return replace(chosen, near=near_of(self.near))

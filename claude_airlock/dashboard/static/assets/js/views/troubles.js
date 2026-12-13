@@ -6,16 +6,14 @@
 // it, and to what is tied to it.
 
 import { h } from "preact";
-import { useState } from "preact/hooks";
 import { api } from "../api.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { useAnswer } from "../hooks.js";
-import { link } from "../router.js";
-import { followQuery, linkValue, nearQuery } from "../components/events.js";
+import { EVENT_QUERY, followQuery, nearQuery } from "../filters.js";
+import { linkValue } from "../components/events.js";
 import { wrongRow } from "../components/table.js";
-import { Empty, Loading, ShowAll } from "../components/ui.js";
-import { Failed } from "./parts.js";
+import { Empty, useFirst } from "../components/ui.js";
+import { EventsLink, PartPending, useTracePart } from "./parts.js";
 
 /** @import { TraceRead, Trouble } from "../types" */
 
@@ -29,15 +27,12 @@ const KIND_SAID = {
   other: "flagged",
 };
 
-// The filter of all that went wrong, in the events
-const ALL_WRONG = "is:wrong";
-
 /**
  * How gravely a trouble went wrong: all but what was flagged and no more
  * stopped something
  * @param {Trouble} one
  */
-export const troubleGravity = (one) => (one.kind === "other" ? "serious" : "critical");
+const troubleGravity = (one) => (one.kind === "other" ? "serious" : "critical");
 
 /**
  * One trouble: how many times, of what kind, what it was, leading to its
@@ -47,7 +42,6 @@ export const troubleGravity = (one) => (one.kind === "other" ? "serious" : "crit
  */
 function TroubleRow({ one, slug, id }) {
   const value = linkValue(one.link);
-  const near = nearQuery(one.i);
   return h(
     "li",
     { class: cx("trouble", wrongRow(troubleGravity(one))), "data-row": "" },
@@ -61,11 +55,13 @@ function TroubleRow({ one, slug, id }) {
         one.who === "agent" ? h("span", { class: "text-quiet" }, " of a subagent") : null,
       ),
       h(
-        "a",
+        EventsLink,
         {
-          class: "link trouble__what",
-          href: link.conversation(slug, id, near, "events"),
-          title: `${one.count > 1 ? "The latest, a" : "A"}mong the events around it: ${near}`,
+          slug,
+          id,
+          q: nearQuery(one.i),
+          title: one.count > 1 ? "The latest, among those around it" : "It, among those around it",
+          className: "trouble__what",
         },
         one.head || one.what,
       ),
@@ -83,11 +79,13 @@ function TroubleRow({ one, slug, id }) {
       ),
       value
         ? h(
-            "a",
+            EventsLink,
             {
-              class: cx("link", "trouble__follow", fmt.agentTint(value)),
-              href: link.conversation(slug, id, followQuery(value), "events"),
-              title: `What is tied to it, in the events: ${followQuery(value)}`,
+              slug,
+              id,
+              q: followQuery(value),
+              title: "What is tied to it",
+              className: cx("trouble__follow", fmt.agentTint(value)),
             },
             value,
           )
@@ -103,45 +101,27 @@ function TroubleRow({ one, slug, id }) {
  * every event that went wrong
  * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
  */
-export function TroublesBox({ slug, id, trace, first }) {
-  const reading = useAnswer((signal) => api.troubles(slug, id, signal), [slug, id, trace.made]);
-  const [all, setAll] = useState(false);
-  const { answer, problem, reload } = reading;
-  if (!answer) {
-    return problem
-      ? h(Failed, { problem, retry: reload })
-      : h(Loading, { label: "reading what went wrong" });
-  }
-  const { troubles, more } = answer;
+export function TroublesSection({ slug, id, trace, first }) {
+  const reading = useTracePart(api.troubles, slug, id, trace);
+  const { most, more: showAll } = useFirst(reading.answer?.troubles.length ?? 0, first);
+  if (!reading.answer) return h(PartPending, { reading, label: "reading what went wrong" });
+  const { troubles, more } = reading.answer;
   if (!troubles.length) return h(Empty, { text: "nothing went wrong" });
-  const cut = troubles.length > first;
-  const shown = cut && !all ? troubles.slice(0, first) : troubles;
   return h(
     "div",
     { class: "troubles" },
     h(
       "ol",
       { class: "troubles__list", "aria-label": "What went wrong" },
-      shown.map((one) => h(TroubleRow, { key: `${one.i}`, one, slug, id })),
+      troubles.slice(0, most).map((one) => h(TroubleRow, { key: `${one.i}`, one, slug, id })),
     ),
     h(
       "div",
       { class: "troubles__end" },
-      cut
-        ? h(ShowAll, {
-            all,
-            first,
-            total: troubles.length,
-            onToggle: () => setAll(!all),
-          })
-        : null,
+      showAll,
       h(
-        "a",
-        {
-          class: "link",
-          href: link.conversation(slug, id, ALL_WRONG, "events"),
-          title: `Every event that went wrong: ${ALL_WRONG}`,
-        },
+        EventsLink,
+        { slug, id, q: EVENT_QUERY.wrong, title: "Every event that went wrong" },
         more
           ? `${fmt.plural(more, "event")} more, all in the events`
           : trace.tally.wrong > 1

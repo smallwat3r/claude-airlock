@@ -9,8 +9,9 @@ of session_trace.py), for its view of it (see views.py):
     of something wrong are kept on their own.
   - What its events come to: where it connected and how much it carried,
     what it looked up, what it ran, the files of secrets its processes
-    opened, how it used its memory and CPU, its uses of the doors (see
-    Tally).
+    opened, how it used its memory and CPU, its uses of the doors, and
+    the entries of its transcripts taken out or put in after the launcher
+    copied them (see Tally).
   - The figures of its transcripts and what of them was flagged, as its
     header says them."""
 
@@ -30,6 +31,7 @@ from ..report.transcripts.summary import Figures, Flagged
 from ..report.unicode_known import known_lower
 from .alerts import listable_host
 from .destinations import Destination, add_told
+from .lists import counted_of, largest, most_of, outside_first
 
 # Of each event, the lines kept and how long each is kept, as --trace
 # cuts one without --verbose
@@ -44,7 +46,7 @@ MOST_SEARCHED = LINES_KEPT * LINE_KEPT
 LINES_LISTED = 14
 LINE_LISTED = 1200
 # How many of each list of what a trace comes to are given, the largest
-# first (with how many there are in all, see _counted), and the most
+# first (with how many there are in all, see counted_of), and the most
 # points of a series of health
 MOST_LISTED = 200
 MOST_POINTS = 720
@@ -121,12 +123,9 @@ def _searched(lines: Sequence[str]) -> str:
 def failed(event: Event) -> bool:
     """Whether an event is of something that failed, which a list says
     apart from what is flagged alone: a call, as its result says, or the
-    run of a hook, that failed or failed to run."""
-    values = event.fields
-    if event.call:
-        return values.get("failed") is True
-    ended = values.get("ended") if event.kind is Kind.HOOK else None
-    return isinstance(ended, str) and ended.startswith("failed")
+    run of a hook, that failed or failed to run (see Ending of
+    hooks.py)."""
+    return event.fields.get("failed") is True
 
 
 def shown_of(event: Event) -> Shown:
@@ -221,39 +220,14 @@ def thinned[Point](points: Sequence[Point], most: int = MOST_POINTS) -> list[Poi
     return [*kept, points[-1]]
 
 
-def _largest(counts: Counter[str], most: int = MOST_LISTED) -> list[dict]:
-    """The names counted most, each as a line of the trace shows it,
-    cleaned and on one line: a name is the session's to choose."""
-    return [
-        {"name": flat(name), "count": count} for name, count in counts.most_common(most)
-    ]
-
-
-def _outside_first(counts: Counter[str], outside: set[str]) -> list[dict]:
-    """The names counted, those outside the project first, then the most
-    counted, each marked whether it is outside and said as _largest says
-    it: no more than MOST_LISTED, those outside not lost past them."""
-    ranked = sorted(counts.items(), key=lambda item: (item[0] not in outside, -item[1]))
-    return [
-        {"name": flat(name), "count": count, "outside": name in outside}
-        for name, count in ranked[:MOST_LISTED]
-    ]
-
-
-def _most(counts: Counter[str], most: int = MOST_LISTED) -> dict[str, int]:
-    """The names counted most with the count of each, the largest first,
-    for what a page looks up by its name: a session names as many tools
-    as it likes."""
-    return dict(counts.most_common(most))
-
-
 def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
-    """How many events there are by what they are, of those there are most
-    of (see _most), a call by the name of its tool. Each kind (see Kind)
-    with the events of that kind alone, however few: a page counts the
-    choices it offers by them, and a session names its tools, one of an
-    MCP server as a kind, which is not of that kind (see Event.kind)."""
-    said = _most(whats)
+    """How many events there are by what they are, of the MOST_LISTED
+    there are most of, a call by the name of its tool: a session names as
+    many tools as it likes. Each kind (see Kind) with the events of that
+    kind alone, however few: a page counts the choices it offers by them,
+    and a session names its tools, one of an MCP server as a kind, which
+    is not of that kind (see Event.kind)."""
+    said = most_of(whats, MOST_LISTED)
     for kind in Kind:
         if kinds[kind]:
             said[kind.value] = kinds[kind]
@@ -262,19 +236,16 @@ def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
     return said
 
 
-def _counted(counts: Counter[str]) -> dict:
-    """How many names a list has in all and what their counts come to,
-    for a page to say what its MOST_LISTED leave out."""
-    return {"all": len(counts), "count": sum(counts.values())}
-
-
 @dataclass
 class Tally:
     """What the events of a trace come to, made as they are gone through
     once, see add. Its connections are those the trace takes for one,
     each where it went, see add_told. proxied: the containers that went
     out through the egress proxy, see proxied_containers, whose
-    connections to it are counted by what they asked it for."""
+    connections to it are counted by what they asked it for. And the
+    events of the entries of its transcripts taken out, and put in, after
+    the launcher copied them, which they are flagged by (see
+    removed_events of session_trace.py)."""
 
     proxied: AbstractSet[object] = frozenset()
     # The events by what they are, a call by the name of its tool, and by
@@ -301,8 +272,13 @@ class Tally:
     out_of_memory: int = 0
     first: float | None = None
     last: float | None = None
+    removed: int = 0
+    put_in: int = 0
 
     def add(self, event: Event) -> None:
+        values = event.fields
+        self.removed += values.get("removed") is True
+        self.put_in += values.get("put_in") is True
         self.whats[event.what] += 1
         kind = event.kind
         if kind is not None:
@@ -399,14 +375,14 @@ class Tally:
                 "failed": self.lookups_failed,
                 "names": len(self.names),
             },
-            "programs": _largest(self.programs),
-            "secrets": _largest(self.secrets),
-            "listening": _largest(self.listening),
+            "programs": largest(self.programs, MOST_LISTED),
+            "secrets": largest(self.secrets, MOST_LISTED),
+            "listening": largest(self.listening, MOST_LISTED),
             "counted": {
-                "kinds": _counted(self.whats),
-                "programs": _counted(self.programs),
-                "secrets": _counted(self.secrets),
-                "listening": _counted(self.listening),
+                "kinds": counted_of(self.whats),
+                "programs": counted_of(self.programs),
+                "secrets": counted_of(self.secrets),
+                "listening": counted_of(self.listening),
             },
             "doors": {"uses": dict(self.doors), "denied": self.doors_denied},
             "health": {
@@ -420,14 +396,14 @@ class Tally:
 def figures_said(figures: Figures) -> dict:
     """The figures of a session's transcripts, see Figures, as values."""
     tokens = figures.tokens
-    written, read = figures.written, figures.read
+    written, read, searched = figures.written, figures.read, figures.searched
     return {
         "first": _epoch(figures.first),
         "last": _epoch(figures.last),
         "prompts": figures.prompts,
         "from_outside": dict(figures.from_outside),
         "calls": sum(figures.calls.values()),
-        "by_tool": _most(figures.calls),
+        "by_tool": most_of(figures.calls, MOST_LISTED),
         "failed": figures.outcomes.failed,
         "refused": figures.outcomes.refused,
         "tokens": {
@@ -438,31 +414,36 @@ def figures_said(figures: Figures) -> dict:
         },
         "cost": figures.cost,
         "agents": figures.subagents,
-        "written": _largest(written.counts),
+        "written": largest(written.counts, MOST_LISTED),
         "written_outside": [
             flat(path) for path in sorted(written.outside)[:MOST_LISTED]
         ],
-        "pages": _largest(figures.pages),
-        "read": _outside_first(read.files, read.files_outside),
-        "searched": _outside_first(read.searches, read.searches_outside),
+        "pages": largest(figures.pages, MOST_LISTED),
+        "read": outside_first(read, MOST_LISTED),
+        "searched": outside_first(searched, MOST_LISTED),
         "counted": {
-            "by_tool": _counted(figures.calls),
-            "written": _counted(written.counts),
-            "written_outside": _counted(Counter(written.outside)),
-            "pages": _counted(figures.pages),
-            "read": _counted(read.files),
-            "read_outside": _counted(Counter(read.files_outside)),
-            "searched": _counted(read.searches),
-            "searched_outside": _counted(Counter(read.searches_outside)),
+            "by_tool": counted_of(figures.calls),
+            "written": counted_of(written.counts),
+            "written_outside": counted_of(written.outside_counts()),
+            "pages": counted_of(figures.pages),
+            "read": counted_of(read.counts),
+            "read_outside": counted_of(read.outside_counts()),
+            "searched": counted_of(searched.counts),
+            "searched_outside": counted_of(searched.outside_counts()),
         },
     }
 
 
-def flagged_said(planted: int, flagged: Flagged) -> dict:
+def flagged_said(planted: int, flagged: Flagged, tally: Tally) -> dict:
+    """What a trace's header says was flagged: what read as written to
+    instruct the session, the calls flagged (see Flagged), and the
+    entries of its transcripts taken out and put in (see Tally)."""
     return {
         "injection": planted,
         "outside_sandbox": flagged.outside,
         "secrets": flagged.secrets,
+        "removed": tally.removed,
+        "put_in": tally.put_in,
     }
 
 

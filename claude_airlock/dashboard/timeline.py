@@ -7,7 +7,7 @@ user stopping Claude). And what the calls of each tool took in all: how
 many there were, how many failed, their time and the longest, with the
 slowest calls of all (see Timeline.timed).
 
-A page asks for the timeline apart from the trace (see Dashboard.timeline
+A page asks for the timeline apart from the trace (see Dashboard.section
 of api.py), and finds what each tool took in the trace's summary. Of a
 long conversation, the timeline says the first MOST_SPANS calls and the
 first MOST_TICKS steps, connections and marks, the others counted: what
@@ -15,15 +15,17 @@ each tool took counts every call."""
 
 from __future__ import annotations
 
-import heapq
+import enum
 from dataclasses import dataclass, field
 
 from ..events import Event, Kind, Stage, Who, Wrong
 from ..report.records.net_events import asked_for, opens_connection, proxy_request
 from ..report.transcripts.numbers import agent_of
 from ..report.transcripts.told import INTERRUPTED
-from .ties import why_of
-from .turns import Slow, line_of, starts_turn, took_of
+from .calls import Calls, Ran, Slow, keep_slowest, tool_of
+from .lists import Capped
+from .turns import starts_turn
+from .values import one_line
 
 # The most calls the timeline says, and the most of its steps, its
 # connections and its marks: the first ones, the others counted
@@ -33,11 +35,16 @@ MOST_TICKS = 4000
 # the most of the slowest calls of all
 MOST_TOOLS = 40
 SLOWEST = 10
-# What a mark of the timeline is
-PROMPT = "prompt"
-COMPACT = "compact"
-API = "api"
-STOPPED = "stopped"
+
+
+class Mark(enum.StrEnum):
+    """What a moment marked across the timeline is: a prompt, a
+    compaction, an error of the API, or the user stopping Claude."""
+
+    PROMPT = "prompt"
+    COMPACT = "compact"
+    API = "api"
+    STOPPED = "stopped"
 
 
 @dataclass
@@ -53,18 +60,6 @@ class _Tool:
     longest: float = 0.0
 
 
-@dataclass(frozen=True)
-class _Started:
-    """A call whose result has not come yet: when it started, the place
-    of its event, its tool, its first line and why Claude made it."""
-
-    began: float
-    place: int
-    tool: str
-    line: str
-    why: str
-
-
 @dataclass
 class Timeline:
     """The timeline of a trace and what each tool took, see the module,
@@ -72,17 +67,13 @@ class Timeline:
 
     first: float | None = None
     last: float | None = None
-    calls: list[dict] = field(default_factory=list)
-    steps: list[dict] = field(default_factory=list)
-    net: list[dict] = field(default_factory=list)
-    marks: list[dict] = field(default_factory=list)
-    counted: dict[str, int] = field(
-        default_factory=lambda: {"calls": 0, "steps": 0, "net": 0, "marks": 0}
-    )
+    calls: Capped[dict] = field(default_factory=lambda: Capped(MOST_SPANS))
+    steps: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
+    net: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
+    marks: Capped[dict] = field(default_factory=lambda: Capped(MOST_TICKS))
     tools: dict[str, _Tool] = field(default_factory=dict)
     slowest: list[Slow] = field(default_factory=list)
-    # The calls whose result has not come, by their number
-    running: dict[str, _Started] = field(default_factory=dict)
+    running: Calls = field(default_factory=Calls)
 
     def add(self, place: int, event: Event) -> None:
         """One of the trace's events, at its place in it."""
@@ -96,28 +87,9 @@ class Timeline:
         if event.call:
             self._call(place, event)
         elif event.kind is Kind.STEP:
-            self._tick("steps", {"t": when, "lane": agent_of(event.link)})
-        elif starts_turn(event):
-            self._mark(place, event, PROMPT)
-        elif event.kind is Kind.COMPACT:
-            self._mark(place, event, COMPACT)
-        elif event.kind is Kind.API:
-            self._mark(place, event, API)
-        elif (
-            event.kind is Kind.CONTEXT
-            and event.who is Who.USER
-            and event.fields.get("kind") == INTERRUPTED
-        ):
-            self._mark(place, event, STOPPED)
-
-    def _tick(self, kind: str, said: dict) -> None:
-        self.counted[kind] += 1
-        listed = getattr(self, kind)
-        if len(listed) < MOST_TICKS:
-            listed.append(said)
-
-    def _mark(self, place: int, event: Event, kind: str) -> None:
-        self._tick("marks", {"t": event.when, "kind": kind, "i": place})
+            self.steps.add({"t": when, "lane": agent_of(event.link)})
+        elif (mark := _mark_of(event)) is not None:
+            self.marks.add({"t": when, "kind": mark.value, "i": place})
 
     def _connection(self, place: int, event: Event) -> None:
         values = event.fields
@@ -126,51 +98,24 @@ class Timeline:
             if proxy_request(event)
             else values.get("name") or values.get("address")
         )
-        self._tick(
-            "net",
+        self.net.add(
             {
                 "t": event.when,
-                "host": line_of(name),
+                "host": one_line(name),
                 "failed": event.wrong > Wrong.NO,
                 "i": place,
                 "link": event.link,
-            },
+            }
         )
 
     def _call(self, place: int, event: Event) -> None:
         """A call, or its result told apart from it: drawn once its
-        result comes, from when it started."""
-        values = event.fields
-        stage = values.get("stage")
-        tool = line_of(values.get("tool")) or event.what
-        if stage != Stage.RESULT:
-            self._tool(tool, event.what).calls += 1
-        if stage == Stage.CALL:
-            self.running[event.link] = _Started(
-                event.when,
-                place,
-                tool,
-                line_of(event.lines[0] if event.lines else ""),
-                why_of(event),
-            )
-            return
-        seconds = took_of(values.get("seconds"))
-        started = self.running.pop(event.link, None)
-        if started is not None:
-            seconds = seconds or max(0.0, event.when - started.began)
-        elif stage == Stage.RESULT:
-            # Of a result whose call is not in the trace, it ran up to it
-            started = _Started(event.when - seconds, place, tool, "", "")
-            self._tool(tool, event.what)
-        else:
-            started = _Started(
-                event.when,
-                place,
-                tool,
-                line_of(event.lines[0] if event.lines else ""),
-                why_of(event),
-            )
-        self._ran(event.link, started, seconds, values.get("failed") is True)
+        result comes, from when it started, see calls.py."""
+        if event.fields.get("stage") != Stage.RESULT:
+            self._tool(tool_of(event), event.what).calls += 1
+        ran = self.running.add(place, event)
+        if ran is not None:
+            self._ran(ran, event.what)
 
     def _tool(self, name: str, what: str) -> _Tool:
         found = self.tools.get(name)
@@ -178,79 +123,63 @@ class Timeline:
             found = self.tools[name] = _Tool(what)
         return found
 
-    def _ran(
-        self,
-        link: str,
-        started: _Started,
-        seconds: float,
-        failed: bool,
-        running: bool = False,
-    ) -> None:
-        """A call that ran so long from when it started, and how it ended."""
-        tool = self.tools[started.tool]
-        tool.failed += failed
-        tool.seconds += seconds
-        tool.longest = max(tool.longest, seconds)
-        if seconds > 0:
-            self._slow(
-                Slow(
-                    seconds,
-                    link,
-                    started.place,
-                    started.tool,
-                    started.line,
-                    started.why,
-                    failed,
-                )
-            )
-        self.counted["calls"] += 1
-        if len(self.calls) < MOST_SPANS:
-            self.calls.append(
-                {
-                    "t": started.began,
-                    "seconds": seconds,
-                    "tool": started.tool,
-                    "lane": agent_of(link),
-                    "failed": failed,
-                    "running": running,
-                    "i": started.place,
-                    "link": link,
-                    "line": started.line,
-                }
-            )
+    def _ran(self, ran: Ran, what: str = "") -> None:
+        """A call that ran so long from when it started, and how it ended:
+        of a result whose call is not in the trace, its tool is first
+        named here, with what its event is."""
+        started = ran.started
+        tool = self._tool(started.tool, what)
+        tool.failed += ran.failed
+        tool.seconds += ran.seconds
+        tool.longest = max(tool.longest, ran.seconds)
+        if ran.seconds > 0:
+            keep_slowest(self.slowest, ran.slow(), SLOWEST)
+        self.calls.add(
+            {
+                "t": started.began,
+                "seconds": ran.seconds,
+                "tool": started.tool,
+                "lane": agent_of(ran.link),
+                "failed": ran.failed,
+                "running": ran.running,
+                "i": started.place,
+                "link": ran.link,
+                "line": ran.line,
+            }
+        )
 
     def ended(self) -> None:
         """The trace's events have all been added: a call whose result
-        has not come ran until the last of them, and is said to run on."""
-        last = self.last if self.last is not None else 0.0
-        for link, started in self.running.items():
-            self._ran(link, started, max(0.0, last - started.began), False, True)
-        self.running.clear()
-        self.calls.sort(key=lambda call: call["t"])
-
-    def _slow(self, slow: Slow) -> None:
-        """A call that took some time, kept while among the slowest."""
-        if len(self.slowest) < SLOWEST:
-            heapq.heappush(self.slowest, slow)
-        else:
-            heapq.heappushpop(self.slowest, slow)
+        has not come ran until the last of them, and is said to run on.
+        Once: past it, nothing more is ended."""
+        for ran in self.running.left(self.last if self.last is not None else 0.0):
+            self._ran(ran)
+        self.running = Calls()
+        self.calls.items.sort(key=lambda call: call["t"])
 
     def said(self) -> dict:
-        """The timeline, see the module, once ended."""
+        """The timeline, see the module, ended first (see ended)."""
+        self.ended()
         return {
             "start": self.first,
             "end": self.last,
-            "calls": self.calls,
-            "steps": self.steps,
-            "net": self.net,
-            "marks": self.marks,
-            "counted": dict(self.counted),
+            "calls": self.calls.items,
+            "steps": self.steps.items,
+            "net": self.net.items,
+            "marks": self.marks.items,
+            "counted": {
+                "calls": self.calls.count,
+                "steps": self.steps.count,
+                "net": self.net.count,
+                "marks": self.marks.count,
+            },
         }
 
     def timed(self) -> dict:
         """What the calls of each tool took, those that took the longest
-        first, and the slowest calls of all, the slowest first, once
-        ended."""
+        first, and the slowest calls of all, the slowest first, ended
+        first (see ended)."""
+        self.ended()
         tools = sorted(self.tools.items(), key=lambda item: (-item[1].seconds, item[0]))
         return {
             "tools": [
@@ -267,3 +196,20 @@ class Timeline:
             "slowest": [one.said() for one in sorted(self.slowest, reverse=True)],
             "counted": {"tools": len(self.tools)},
         }
+
+
+def _mark_of(event: Event) -> Mark | None:
+    """What moment an event of the transcripts marks, none for another."""
+    if starts_turn(event):
+        return Mark.PROMPT
+    if event.kind is Kind.COMPACT:
+        return Mark.COMPACT
+    if event.kind is Kind.API:
+        return Mark.API
+    if (
+        event.kind is Kind.CONTEXT
+        and event.who is Who.USER
+        and event.fields.get("kind") == INTERRUPTED
+    ):
+        return Mark.STOPPED
+    return None

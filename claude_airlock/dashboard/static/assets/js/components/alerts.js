@@ -9,6 +9,7 @@
 import { signal } from "@preact/signals";
 import { serverNow } from "../clock.js";
 import { keep, kept } from "../dom.js";
+import { EVENT_QUERY } from "../filters.js";
 import * as fmt from "../format.js";
 import { link } from "../router.js";
 import { toast } from "./toasts.js";
@@ -52,8 +53,7 @@ export function switchAlerts() {
  * @param {ActivityItem} item
  */
 export function alertHref(item) {
-  if (item.conversation)
-    return link.conversation(item.project, item.conversation, "is:wrong", "events");
+  if (item.conversation) return link.events(item.project, item.conversation, EVENT_QUERY.wrong);
   if (item.run) return link.run(item.run);
   return link.project(item.project);
 }

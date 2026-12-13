@@ -97,16 +97,16 @@ export const asks = (text, query, known) => canonical(text, known) === canonical
 
 /**
  * What a button of a query writes over what was typed: its keyed words
- * in the place of those typed, the others kept, or, pressed already,
- * those others alone, for a click again to let go of what it asked
+ * in the place of those typed, the others kept, or, where what was typed
+ * asks what it does already, those others alone, for a click again to
+ * let go of what it asked
  * @param {string} query
  * @param {string} typed
  * @param {readonly string[]} known
- * @param {boolean} pressed
  */
-export function pressedQuery(query, typed, known, pressed) {
+export function toggledQuery(query, typed, known) {
   const { free } = queryParts(typed, known);
-  return [pressed ? "" : query, free].filter(Boolean).join(" ");
+  return [asks(typed, query, known) ? "" : query, free].filter(Boolean).join(" ");
 }
 
 /**
@@ -246,7 +246,7 @@ export function Presets({ items, filter, known, label }) {
           type: "button",
           "aria-pressed": String(pressed),
           title: pressed && item.query ? `${title}, a click again lets go of it` : title,
-          onClick: () => filter.set(pressedQuery(item.query, filter.typed.value, known, pressed)),
+          onClick: () => filter.set(toggledQuery(item.query, filter.typed.value, known)),
         },
         item.kind || item.tint
           ? h("span", {

@@ -19,9 +19,10 @@ VERBOSE_OUTPUT = (10, 10)
 SEE_VERBOSE = "see --verbose"
 
 
-def shortened(line: str) -> str:
-    """A line cut to the width of a preview."""
-    return line if len(line) <= PREVIEW_WIDTH else line[:PREVIEW_WIDTH] + "..."
+def shortened(line: str, width: int = PREVIEW_WIDTH) -> str:
+    """A line cut to a width, that of a preview unless told, marked where
+    it was cut."""
+    return line if len(line) <= width else line[:width] + "..."
 
 
 def clip(lines: list[str], verbose: bool, limit: int = PREVIEW_LINES) -> list[str]:

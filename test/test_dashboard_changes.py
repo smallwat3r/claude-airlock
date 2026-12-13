@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from claude_airlock.dashboard.changes import MOST_CHANGES, MOST_FILES, Changes
-from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.dashboard.views import Section, TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
@@ -155,4 +155,5 @@ def test_a_trace_s_summary_counts_its_changes_which_a_page_asks_for_apart():
         "added": 3,
         "removed": 1,
     }
-    assert [one["path"] for one in view.changes["files"]] == ["/p/a.py"]
+    changed = view.section(Section.CHANGES)["files"]
+    assert [one["path"] for one in changed] == ["/p/a.py"]

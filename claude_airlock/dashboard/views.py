@@ -3,10 +3,11 @@ traces.py and commands.py make of the events of a trace, in a SQLite
 database that a page asks a part of at a time.
 
   about     what is said of the trace whole: its header, title and
-            figures, what its events come to (see Tally), its turns (see
-            turns.py), its timeline and what each tool took (see
-            timeline.py), the files it changed (see changes.py), what its
-            commands do, when it was made, and what whoever saves it
+            figures, what its events come to (see Tally), a section made
+            by a collector of its own of each of its subagents, turns,
+            timeline, files changed, what it was told and what went wrong
+            (see Section), what each tool took (see timeline.py), what
+            its commands do, when it was made, and what whoever saves it
             notes of it (see TraceView.save)
   events    each event, in the order they happened: what a list gives
             of it (see Shown.listed), the lines kept of it, its values as
@@ -29,6 +30,7 @@ the texts do. What a page is given is JSON, escaped to ASCII."""
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import os
@@ -42,11 +44,11 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from ..budget import Budget, Spent
 from ..errors import Fatal
-from ..events import Wrong
+from ..events import Event, Wrong
 from ..report.layout import event_json
 from ..report.records.net_events import proxied_containers
 from ..report.session_trace import (
@@ -65,6 +67,7 @@ from .commands import (
     CommandIs,
     CommandQuery,
     CommandSort,
+    GitKind,
     made_commands,
 )
 from .ties import Tied, tied
@@ -133,8 +136,6 @@ WRONG_FROM = int(Wrong.NO)
 # Of the events around one, near:N, how many on each side of it: what led
 # to it and what came of it, a page of them
 NEAR_EVENTS = 50
-# What a command's row keeps of it being of git or gh, see _git_kind
-GIT_NONE, GIT_LOCAL, GIT_REMOTE = 0, 1, 2
 # What a view being saved is named until it is, see TraceView.save
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
@@ -176,8 +177,8 @@ CREATE TABLE commands (
 # What each kind of command a query can ask for is told by, of those that
 # are no kind of flag (see _command_is)
 _COMMAND_IS: dict[str, str] = {
-    CommandIs.GIT: f"git >= {GIT_LOCAL}",
-    CommandIs.REMOTE: f"git = {GIT_REMOTE}",
+    CommandIs.GIT: f"git >= {GitKind.LOCAL.value}",
+    CommandIs.REMOTE: f"git = {GitKind.REMOTE.value}",
     CommandIs.FLAGGED: "flags != ''",
     CommandIs.REACHED: "reached = 1",
     CommandIs.FAILED: "failed = 1",
@@ -192,6 +193,46 @@ _COMMAND_ORDERS: dict[str, tuple[str, ...]] = {
     CommandSort.SENT: ("sent",),
     CommandSort.RAN: ("ran",),
 }
+
+
+class Section(enum.StrEnum):
+    """A section of the about of a view made of the events of its trace by
+    a collector of its own (see collectors): its subagents, its turns, its
+    timeline, the files it changed, what it was told and what went wrong
+    in it. A page asks for some of them apart from the trace, each by its
+    name (see Dashboard.section of api.py)."""
+
+    AGENTS = "agents"
+    TURNS = "turns"
+    TIMELINE = "timeline"
+    CHANGES = "changes"
+    TOLD = "told"
+    TROUBLES = "troubles"
+
+
+class Collector(Protocol):
+    """What makes a section of a view: each event of its trace added at its
+    place, in the order they happened, then what they come to said."""
+
+    def add(self, place: int, event: Event) -> None: ...
+
+    def said(self) -> Any: ...
+
+
+def collectors(
+    cost: float | None = None, timeline: Timeline | None = None
+) -> dict[Section, Collector]:
+    """A collector of each section with nothing added yet: the turns with
+    what the session cost, see Turns, and the timeline the one given, for
+    what each tool took to be read of it too (see Timeline.timed)."""
+    return {
+        Section.AGENTS: Agents(),
+        Section.TURNS: Turns(cost=cost),
+        Section.TIMELINE: Timeline() if timeline is None else timeline,
+        Section.CHANGES: Changes(),
+        Section.TOLD: Told(),
+        Section.TROUBLES: Troubles(),
+    }
 
 
 def _held(text: str) -> bytes:
@@ -261,21 +302,13 @@ def _command_row(place: int, command: Command) -> tuple[object, ...]:
         _held(command.cwd) if command.cwd else None,
         command.sent or None,
         command.ran,
-        _git_kind(command),
+        command.git_kind.value,
         f"{flags}," if flags else "",
         int(bool(command.reached)),
         int(command.failed),
         _held(command.text),
         json.dumps(command.said()),
     )
-
-
-def _git_kind(command: Command) -> int:
-    """What a command is of git and gh, as its row of a view keeps it: none
-    of either, one that works where it is, one that reaches a remote."""
-    if command.git is None:
-        return GIT_NONE
-    return GIT_REMOTE if command.git.reaches else GIT_LOCAL
 
 
 def _marks(count: int) -> str:
@@ -477,40 +510,25 @@ class TraceView:
             "flagged": self._about.get("flagged", {}),
             "events": self.count,
             "tally": self._about.get("tally", {}),
-            "agents": self._about.get("agents", []),
-            "turns": _turns_counted(self.turns),
-            "changes": _changes_counted(self.changes),
+            "agents": self.section(Section.AGENTS),
+            "turns": _turns_counted(self.section(Section.TURNS)),
+            "changes": _changes_counted(self.section(Section.CHANGES)),
             "commands": self._about.get("commands", {}),
-            "told": self._about.get("told") or Told().said(),
+            "told": self.section(Section.TOLD),
             "timed": self._about.get("timed") or Timeline().timed(),
             "why": self.why,
         }
 
-    @property
-    def changes(self) -> dict[str, Any]:
-        """The files it changed and the calls that did, see changes.py."""
-        return dict(self._about.get("changes") or Changes().said())
-
-    @property
-    def turns(self) -> dict[str, Any]:
-        """Its turns and what they come to, see turns.py."""
-        return dict(self._about.get("turns") or Turns().said(0))
-
-    @property
-    def troubles(self) -> dict[str, Any]:
-        """What went wrong in it, those alike once, see troubles.py."""
-        return dict(self._about.get("troubles") or Troubles().said())
-
-    @property
-    def timeline(self) -> dict[str, Any]:
-        """When each of its calls ran, its steps came, its connections
-        were opened and what is marked across it, see timeline.py."""
-        return dict(self._about.get("timeline") or Timeline().said())
+    def section(self, name: Section) -> Any:
+        """A section of it, see Section: of a view that has none, one that
+        could not be made, what its collector says of no event."""
+        return self._about.get(name) or collectors()[name].said()
 
     def _spans(self) -> list[tuple[int, int]]:
         """The places each of its turns spans, from its first up to its
         end, the first turn's first."""
-        return [(turn["first"], turn["end"]) for turn in self.turns["turns"]]
+        turns = self.section(Section.TURNS)["turns"]
+        return [(turn["first"], turn["end"]) for turn in turns]
 
     def chosen(self, choice: Choice) -> list[int]:
         """The places of the events a choice takes, in the order they
@@ -654,31 +672,23 @@ def made_view(
     spent: Spent | None = None,
     deflated: Worked[bytes, bytes] | None = None,
 ) -> TraceView:
-    """The view of a trace, its events gone through once (see Tally), and
-    why its budget was spent, none where it was not. With deflated, the
-    texts of its rows as they were deflated for the last view made with
-    it, kept in it for the next."""
+    """The view of a trace, its events gone through once (see Tally and
+    Section), and why its budget was spent, none where it was not. With
+    deflated, the texts of its rows as they were deflated for the last
+    view made with it, kept in it for the next."""
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
-    agents = Agents()
-    turns = Turns()
     timeline = Timeline()
-    changes = Changes()
-    told = Told()
-    troubles = Troubles()
+    sections = collectors(traced.figures.cost, timeline)
     ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
         for place, event in enumerate(traced.events):
             tally.add(event)
-            agents.add(place, event)
-            turns.add(place, event)
-            timeline.add(place, event)
-            changes.add(place, event)
-            told.add(place, event)
-            troubles.add(place, event)
+            for collector in sections.values():
+                collector.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             row = _event_row(place, shown_of(event), ties, whole, deflated)
@@ -687,7 +697,6 @@ def made_view(
                 db.executemany(EVENT_ADDED, rows)
                 rows.clear()
     db.executemany(EVENT_ADDED, rows)
-    timeline.ended()
     commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,
@@ -698,17 +707,12 @@ def made_view(
         "header": list(traced.header),
         "title": traced.title,
         "figures": figures_said(traced.figures),
-        "flagged": {**flagged_said(traced.planted, traced.flagged), **told.tampered()},
+        "flagged": flagged_said(traced.planted, traced.flagged, tally),
         "events": len(traced.events),
         "tally": tally.said(),
-        "agents": agents.said(),
-        "turns": turns.said(len(traced.events), traced.figures.cost),
-        "timeline": timeline.said(),
+        **{name.value: collector.said() for name, collector in sections.items()},
         "timed": timeline.timed(),
-        "changes": changes.said(),
         "commands": commands.said(),
-        "told": told.said(),
-        "troubles": troubles.said(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,

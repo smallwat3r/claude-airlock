@@ -292,6 +292,27 @@ const and = new Intl.ListFormat("en-GB", { type: "conjunction" });
  */
 export const listed = (words) => and.format(words);
 
+/**
+ * How many a list holds, of how many there are where it holds fewer, as
+ * of a list the API gives cut: 12 of 40, or 12
+ * @param {number} shown
+ * @param {number} [all] None where the list is whole
+ */
+export const listedCount = (shown, all) =>
+  isNumber(all) && all > shown ? `${count(shown)} of ${count(all)}` : count(shown);
+
+/**
+ * The first few names of a list and their counts, as a line: Read 12,
+ * Bash 6. Empty for an empty list.
+ * @param {readonly { name: string, count: number }[]} items The largest first
+ * @param {number} [most]
+ */
+export const topSaid = (items, most = 2) =>
+  items
+    .slice(0, most)
+    .map(({ name, count: number }) => `${name} ${count(number)}`)
+    .join(", ");
+
 /** @param {unknown} id */
 export function shortId(id) {
   return typeof id === "string" ? id.slice(0, 8) : "";
@@ -347,6 +368,17 @@ const OF_AGENT = /^a([0-9]{1,12})(?:\.[0-9]{1,12})?$/;
 export function agentOf(link) {
   const found = OF_AGENT.exec(link);
   return found ? `a${found[1]}` : null;
+}
+
+/**
+ * The number of the subagent a link is of (12 of a12 and of a12.4), for
+ * subagents to be put in the order of their numbers and not as text: 0
+ * for a link of no subagent
+ * @param {string} link
+ */
+export function agentNumber(link) {
+  const found = OF_AGENT.exec(link);
+  return found ? Number(found[1]) : 0;
 }
 
 /**

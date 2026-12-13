@@ -9,9 +9,8 @@ from collections import Counter
 
 from claude_airlock.dashboard.mix import MOST_MIXED, MOST_SAID, Mixed, mix_of
 from claude_airlock.report.transcripts.summary import (
+    Counted,
     Figures,
-    Read,
-    Written,
     session_figures,
 )
 
@@ -20,8 +19,8 @@ ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"
 
 def figures(
     calls: Counter[str] | None = None,
-    written: Written | None = None,
-    read: Read | None = None,
+    written: Counted | None = None,
+    read: Counted | None = None,
     pages: Counter[str] | None = None,
 ) -> Figures:
     """The figures of a conversation of nothing but these."""
@@ -47,19 +46,17 @@ def test_a_conversation_keeps_its_most_of_each_list():
 def test_the_sums_put_what_was_written_outside_first_and_count_the_reads_outside():
     one = mix_of(
         figures(
-            written=Written(Counter({"/p/a.py": 5, "/etc/hosts": 1}), {"/etc/hosts"}),
-            read=Read(
+            written=Counted(Counter({"/p/a.py": 5, "/etc/hosts": 1}), {"/etc/hosts"}),
+            read=Counted(
                 Counter({"/p/a.py": 3, "/home/me/.ssh/config": 2}),
                 {"/home/me/.ssh/config"},
-                Counter(),
-                set(),
             ),
             pages=Counter({"docs.test": 2}),
         )
     )
     other = mix_of(
         figures(
-            written=Written(Counter({"/p/a.py": 2}), set()),
+            written=Counted(Counter({"/p/a.py": 2}), set()),
             pages=Counter({"docs.test": 1, "pypi.org": 4}),
         )
     )
@@ -78,22 +75,38 @@ def test_the_sums_put_what_was_written_outside_first_and_count_the_reads_outside
         {"name": "docs.test", "count": 3},
     ]
     assert said["counted"] == {
-        "by_tool": 0,
-        "written": 2,
-        "written_outside": 1,
-        "read_outside": 1,
-        "pages": 2,
+        "by_tool": {"all": 0, "count": 0},
+        "written": {"all": 2, "count": 8},
+        "written_outside": {"all": 1, "count": 1},
+        "read_outside": {"all": 1, "count": 2},
+        "pages": {"all": 2, "count": 7},
     }
+
+
+def test_a_file_written_outside_less_than_the_most_kept_is_not_lost():
+    written = Counter({f"/p/{at}.py": 5 for at in range(MOST_MIXED + 5)})
+    written["/etc/hosts"] = 1
+    mix = mix_of(figures(written=Counted(written, {"/etc/hosts"})))
+    assert len(mix.written.counts) == MOST_MIXED
+    assert mix.written.outside == {"/etc/hosts"}
+    mixed = Mixed()
+    mixed.add(mix)
+    said = mixed.said()
+    assert said["written"][0] == {"name": "/etc/hosts", "count": 1, "outside": True}
+    assert said["counted"]["written_outside"] == {"all": 1, "count": 1}
 
 
 def test_each_list_said_is_bounded_and_each_name_on_one_line():
     mixed = Mixed()
     for at in range(3):
         names = Counter({f"f{at}.{n}{ESCAPES}\nforged": 1 for n in range(MOST_MIXED)})
-        mixed.add(mix_of(figures(written=Written(names, set()), pages=names)))
+        mixed.add(mix_of(figures(written=Counted(names, set()), pages=names)))
     said = mixed.said()
     assert len(said["written"]) == len(said["pages"]) == MOST_SAID
-    assert said["counted"]["written"] == 3 * MOST_MIXED
+    assert said["counted"]["written"] == {
+        "all": 3 * MOST_MIXED,
+        "count": 3 * MOST_MIXED,
+    }
     for one in said["written"] + said["pages"]:
         assert not any(character in one["name"] for character in "\x1b\x07\n\u202e")
 
@@ -104,24 +117,18 @@ def test_a_conversation_says_its_tools_and_how_many_of_each_it_had_past_those_ke
     brief = mix_of(
         figures(
             calls=calls,
-            written=Written(written, {"/p/0.py"}),
-            read=Read(
-                Counter({"/p/a.py": 3, "/etc/hosts": 1}),
-                {"/etc/hosts"},
-                Counter(),
-                set(),
-            ),
+            written=Counted(written, {"/p/0.py"}),
+            read=Counted(Counter({"/p/a.py": 3, "/etc/hosts": 1}), {"/etc/hosts"}),
             pages=Counter({"docs.test": 2, "pypi.org": 1}),
         )
     ).brief()
     assert brief["counted"] == {
-        "calls": sum(calls.values()),
-        "tools": MOST_MIXED + 5,
-        "written": MOST_MIXED + 2,
-        "written_outside": 1,
-        "read": 2,
-        "read_outside": 1,
-        "pages": 3,
+        "by_tool": {"all": MOST_MIXED + 5, "count": sum(calls.values())},
+        "written": {"all": MOST_MIXED + 2, "count": MOST_MIXED + 2},
+        "written_outside": {"all": 1, "count": 1},
+        "read": {"all": 2, "count": 4},
+        "read_outside": {"all": 1, "count": 1},
+        "pages": {"all": 2, "count": 3},
     }
     # The tools it called most, each name on one line
     assert len(brief["by_tool"]) == MOST_SAID

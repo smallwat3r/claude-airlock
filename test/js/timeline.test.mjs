@@ -5,10 +5,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  across,
   activity,
   axisLabels,
+  cutSaid,
+  FOLD,
   foldedAxis,
   healthWithin,
+  LABEL,
   lanesOf,
   pointedAt,
   pointedHref,
@@ -55,7 +59,7 @@ const call = (t, seconds, tool, more = {}) => ({
 test("what happened is joined where it meets, a moment its own span", () => {
   const answer = {
     ...NOTHING,
-    turns: [{ n: 1, start: 1000, took: 100, prompt: "go", first: 0 }],
+    turns: [{ n: 1, start: 1000, took: 100, prompt: "go" }],
     calls: [call(1050, 80, "Bash"), call(1500, 5, "Read")],
     net: [{ t: 1600, host: "a", failed: false, i: 9, link: "n1" }],
   };
@@ -84,9 +88,9 @@ test("a pause past a minute is folded to a narrow gap, the runs as wide as they 
   assert.equal(axis.x(0), 10);
   assert.ok(Math.abs(axis.x(3900) - 1010) < 1e-9);
   // 300 seconds over the 1000 pixels less the fold's, 200 then 100
-  const scale = (1000 - 32) / 300;
+  const scale = (1000 - FOLD.width) / 300;
   assert.ok(Math.abs(axis.x(200) - (10 + 200 * scale)) < 1e-9);
-  assert.ok(Math.abs(axis.x(3800) - (10 + 200 * scale + 32)) < 1e-9);
+  assert.ok(Math.abs(axis.x(3800) - (10 + 200 * scale + FOLD.width)) < 1e-9);
   // A time in the fold is drawn across it, and the place is read back
   const middle = axis.x(2000);
   assert.ok(middle > axis.x(200) && middle < axis.x(3800));
@@ -105,6 +109,22 @@ test("a zoom runs edge to edge, the pauses within it folded still", () => {
   assert.equal(axis.folds.length, 1);
   assert.equal(axis.x(50), 0);
   assert.equal(axis.x(560), 500);
+});
+
+test("a line through knots gives the value between the two either side, none past its ends", () => {
+  const knots = /** @type {[number, number][]} */ ([
+    [0, 10],
+    [10, 20],
+    [10, 20],
+    [30, 0],
+  ]);
+  assert.equal(across(knots, 0), 10);
+  assert.equal(across(knots, 5), 15);
+  assert.equal(across(knots, 10), 20);
+  assert.equal(across(knots, 20), 10);
+  assert.equal(across(knots, -1), null);
+  assert.equal(across(knots, 31), null);
+  assert.equal(across([], 1), null);
 });
 
 test("a lone moment between pauses is drawn with some width", () => {
@@ -129,7 +149,7 @@ test("the axis names round times, as far apart as there is room for", () => {
   for (let place = 1; place < ticks.length; place += 1) {
     const at = /** @type {number} */ (ticks[place]);
     const before = /** @type {number} */ (ticks[place - 1]);
-    assert.ok(axis.x(at) - axis.x(before) >= 96);
+    assert.ok(axis.x(at) - axis.x(before) >= LABEL.room);
   }
 });
 
@@ -137,7 +157,7 @@ test("a tool Claude's calls took the longest in has a lane, the others share one
   const tools = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
   const answer = {
     ...NOTHING,
-    turns: [{ n: 1, start: 1000, took: 10, prompt: "go", first: 0 }],
+    turns: [{ n: 1, start: 1000, took: 10, prompt: "go" }],
     steps: [{ t: 1001, lane: "" }],
     calls: [
       ...tools.map((tool, place) => call(1000 + place, 10 - place, tool)),
@@ -188,8 +208,8 @@ test("a pointer points the nearest of what is drawn on its lane, the narrowest o
 
 test("a call leads to it in the events, a mark to those of its kind in its turn, a turn is zoomed in on", () => {
   const turns = [
-    { n: 1, start: 1000, took: 10, prompt: "go", first: 0 },
-    { n: 2, start: 2000, took: 10, prompt: "on", first: 9 },
+    { n: 1, start: 1000, took: 10, prompt: "go" },
+    { n: 2, start: 2000, took: 10, prompt: "on" },
   ];
   /** @param {object} pointed */
   const href = (pointed) => pointedHref(/** @type {never} */ (pointed), turns, "api", "c1");
@@ -202,7 +222,7 @@ test("a call leads to it in the events, a mark to those of its kind in its turn,
     "#/projects/api/conversations/c1?q=link%3An3&tab=events",
   );
   assert.equal(href({ kind: "turn", of: turns[1] }), null);
-  assert.deepEqual(turnZoom({ n: 1, start: 1000, took: 100, prompt: "", first: 0 }), [998, 1102]);
+  assert.deepEqual(turnZoom({ n: 1, start: 1000, took: 100, prompt: "" }), [998, 1102]);
   assert.equal(
     href({ kind: "mark", of: { t: 2005, kind: "api", i: 12 } }),
     "#/projects/api/conversations/c1?q=turn%3A2+what%3Aapi&tab=events",
@@ -212,9 +232,9 @@ test("a call leads to it in the events, a mark to those of its kind in its turn,
 
 test("a zoom links to the events of the turns it shows some of", () => {
   const turns = [
-    { n: 1, start: 1000, took: 100, prompt: "", first: 0 },
-    { n: 2, start: 2000, took: 50, prompt: "", first: 9 },
-    { n: 3, start: 3000, took: 10, prompt: "", first: 20 },
+    { n: 1, start: 1000, took: 100, prompt: "" },
+    { n: 2, start: 2000, took: 50, prompt: "" },
+    { n: 3, start: 3000, took: 10, prompt: "" },
   ];
   assert.deepEqual(turnsIn(turns, turnZoom(turns[0])), [1]);
   assert.deepEqual(turnsIn(turns, [1050, 2010]), [1, 2]);
@@ -243,6 +263,21 @@ test("the tooltip says a call's tool, its subagent, when it started, how long it
     1100,
   );
   assert.equal(running.rows[1]?.[0], "running for");
+});
+
+test("a long conversation's timeline says the first of what it draws, of each kind cut", () => {
+  const cut = {
+    ...NOTHING,
+    calls: [call(1000, 1, "Bash")],
+    net: [{ t: 1005, host: "a", failed: false, i: 3, link: "n1" }],
+    counted: { calls: 1, steps: 0, net: 4001, marks: 0 },
+  };
+  assert.equal(cutSaid(cut), "the first 1 of 4,001 connections are drawn");
+  assert.equal(
+    cutSaid({ ...cut, counted: { ...cut.counted, calls: 5000 } }),
+    "the first 1 of 5,000 calls and the first 1 of 4,001 connections are drawn",
+  );
+  assert.equal(cutSaid({ ...cut, counted: { calls: 1, steps: 0, net: 1, marks: 0 } }), "");
 });
 
 test("what the timeline holds is said in a line", () => {
@@ -298,9 +333,9 @@ test("the axis names no label over another or past its edges, the longest pauses
     ...folds.map(({ fold, said }) => [fold.x + fold.width / 2, said.length]),
     ...ticks.map(({ t, said }) => [axis.x(t), said.length]),
   ]
-    .map(([x, letters]) => [x - letters * 3.4, x + letters * 3.4])
+    .map(([x, letters]) => [x - (letters * LABEL.letter) / 2, x + (letters * LABEL.letter) / 2])
     .sort((one, other) => one[0] - other[0]);
   for (const [from, to] of boxes) assert.ok(from >= 0 && to <= 408);
   for (let place = 1; place < boxes.length; place += 1)
-    assert.ok(boxes[place][0] >= boxes[place - 1][1] + 12, String(place));
+    assert.ok(boxes[place][0] >= boxes[place - 1][1] + LABEL.gap, String(place));
 });

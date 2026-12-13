@@ -23,8 +23,9 @@ import enum
 import re
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Stage, Who, Wrong, clean
+from ..events import Event, Kind, Who, Wrong, clean
 from ..report.brief import shortened
+from .calls import Calls
 
 # The most troubles said, the first: the events of the others are counted
 MOST_TROUBLES = 50
@@ -61,7 +62,9 @@ class Trouble(enum.StrEnum):
 
 def _line(value: object) -> str:
     """A line as it is said: cleaned, its spaces one, cut to the width of
-    a preview, empty of what is no text."""
+    a preview and marked where it was, empty of what is no text. Not
+    one_line of values.py: troubles alike but for their spacing are
+    said once."""
     return shortened(" ".join(clean(value).split())) if isinstance(value, str) else ""
 
 
@@ -109,7 +112,8 @@ def _kind(event: Event) -> Trouble:
 
 @dataclass
 class _Said:
-    """Troubles alike: how many, and the latest of them."""
+    """Troubles alike, by what they are and the lines that say what went
+    wrong (see key): how many, and the latest of them."""
 
     kind: Trouble
     who: str
@@ -121,6 +125,10 @@ class _Said:
     last: float = 0.0
     place: int = 0
     link: str = ""
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        return (self.kind.value, self.who, self.what, self.head, self.cause)
 
     def add(self, place: int, event: Event) -> None:
         if not self.count:
@@ -150,32 +158,33 @@ class Troubles:
 
     alike: dict[tuple[str, ...], _Said] = field(default_factory=dict)
     more: int = 0
-    # The first line of each call whose result has not come, by its
-    # number: a result told apart from its call says how it ended, not
-    # what it was
-    running: dict[str, str] = field(default_factory=dict)
+    # The calls whose result has not come: a result told apart from its
+    # call says how it ended, the first line of its call what it was
+    running: Calls = field(default_factory=Calls)
 
     def add(self, place: int, event: Event) -> None:
-        """An event at its place in the trace, one of those that tell of
-        something wrong."""
-        values = event.fields
-        head = _line(event.lines[0]) if event.lines else ""
-        if event.call and values.get("stage") == Stage.CALL:
-            self.running[event.link] = head
-            return
-        if event.call and values.get("stage") == Stage.RESULT:
-            head = self.running.pop(event.link, head)
+        """An event at its place in the trace: of those that tell of
+        something wrong, one more trouble, see the module. Of a call, it
+        is paired with its result, see calls.py."""
+        line = event.lines[0] if event.lines else ""
+        if event.call:
+            ran = self.running.add(place, event)
+            if ran is None:
+                return
+            line = ran.started.line or line
         if event.wrong <= Wrong.NO:
             return
         kind = _kind(event)
-        head, cause = self._told(kind, event, head)
-        key = (kind.value, event.who.value, event.what, head, cause)
-        found = self.alike.get(key)
+        head, cause = self._told(kind, event, _line(line))
+        said = _Said(
+            kind=kind, who=event.who.value, what=event.what, head=head, cause=cause
+        )
+        found = self.alike.get(said.key)
         if found is None:
             if len(self.alike) >= MOST_TROUBLES:
                 self.more += 1
                 return
-            found = self.alike[key] = _Said(kind, *key[1:])
+            found = self.alike[said.key] = said
         found.add(place, event)
 
     @staticmethod

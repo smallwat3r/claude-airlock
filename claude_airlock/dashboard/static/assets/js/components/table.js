@@ -15,7 +15,7 @@ import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { cx, rowTarget } from "../dom.js";
 import { go } from "../router.js";
-import { RowToggle, ShowAll, useOpenRows } from "./ui.js";
+import { RowToggle, useFirst, useOpenRows } from "./ui.js";
 
 /** @import { ComponentChildren, FunctionComponent } from "preact" */
 
@@ -323,20 +323,8 @@ export function dataTable(props) {
  * @param {{ table: TableProps<R>, first: number }} props
  */
 function FirstRows({ table, first }) {
-  const [all, setAll] = useState(false);
-  const cut = table.rows.length > first;
-  return [
-    dataTable({ ...table, most: cut && !all ? first : undefined }),
-    cut
-      ? h(ShowAll, {
-          all,
-          first,
-          total: table.rows.length,
-          onToggle: () => setAll(!all),
-          className: "paged__more",
-        })
-      : null,
-  ];
+  const { most, more } = useFirst(table.rows.length, first, "paged__more");
+  return [dataTable({ ...table, most }), more];
 }
 
 /**

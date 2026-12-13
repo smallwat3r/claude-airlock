@@ -10,7 +10,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { openWhileShown, Stream } from "./api.js";
 import { serverNow, startClock } from "./clock.js";
-import { cx, isShown, keep, kept, nextFitting, rowTarget } from "./dom.js";
+import { cx, focusRow, isShown, keep, kept, nextFitting, rowTarget, stepped } from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
 import * as store from "./store.js";
@@ -200,8 +200,7 @@ function tabCommands(main) {
   const list = main?.querySelector("[data-tabs]");
   if (!main || !list) return [];
   return Array.from(list.querySelectorAll('[role="tab"]')).flatMap((tab, at) => {
-    // Its label, after the key shown before it
-    const label = tab.querySelector(".tab__label")?.lastChild?.textContent?.trim();
+    const label = tab.getAttribute("data-label");
     if (!label) return [];
     const title = `the ${label} tab of this conversation`;
     const run = () => pressTabAt(main, at);
@@ -221,10 +220,7 @@ function sectionCommands(main) {
   return Array.from(main.querySelectorAll(".sections > .section")).flatMap((section) => {
     const fold = section.querySelector(".panel__fold");
     if (!(fold instanceof HTMLElement)) return [];
-    // Its title, between the chevron and what it holds
-    const label = Array.from(fold.childNodes)
-      .find((node) => node.nodeType === Node.TEXT_NODE)
-      ?.textContent?.trim();
+    const label = fold.getAttribute("data-label");
     if (!label) return [];
     const run = () => {
       // In a tab's panel kept out of sight, its tab chosen first
@@ -528,6 +524,12 @@ function focusTitle(main) {
 }
 
 /**
+ * The rows of the page that are shown
+ * @param {HTMLElement} main
+ */
+const rowsOf = (main) => Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
+
+/**
  * The rows of the page j and k move through: those shown that lead
  * somewhere or open, each its link or button focused (see rowTarget).
  * Whether the page has any
@@ -536,24 +538,10 @@ function focusTitle(main) {
  * @returns {boolean}
  */
 function moveRow(main, step) {
-  const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
-  const targets = rows.flatMap((row) => {
-    const target = rowTarget(row);
-    return target ? [{ row, target }] : [];
-  });
-  if (!targets.length) return false;
-  const at = targets.findIndex(({ row }) => row.contains(document.activeElement));
-  const next =
-    at < 0
-      ? step > 0
-        ? 0
-        : targets.length - 1
-      : Math.max(0, Math.min(targets.length - 1, at + step));
-  const chosen = targets[next];
-  if (!chosen) return false;
-  chosen.target.focus({ preventScroll: true });
-  chosen.row.scrollIntoView({ block: "nearest" });
-  return true;
+  const rows = rowsOf(main).filter((row) => rowTarget(row));
+  const at = rows.findIndex((row) => row.contains(document.activeElement));
+  const row = rows[stepped(rows.length, at, step)];
+  return row ? focusRow(row) : false;
 }
 
 // What a row that went wrong is marked by: an event's, a line of a log's
@@ -568,51 +556,32 @@ const WRONG_ROW = ".ev--wrong, .logline--wrong, .row--wrong";
  * @param {1 | -1} step
  */
 function moveWrong(main, step) {
-  const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
+  const rows = rowsOf(main);
   const from = rows.findIndex((row) => row.contains(document.activeElement));
-  const at = nextFitting(rows.length, from, step, (index) => {
-    const row = rows[index];
+  const fits = (/** @type {number} */ at) => {
+    const row = rows[at];
     return Boolean(row?.matches(WRONG_ROW) && rowTarget(row));
-  });
-  const row = rows[at];
-  const target = row ? rowTarget(row) : null;
-  if (!row || !target) return false;
-  target.focus({ preventScroll: true });
-  row.scrollIntoView({ block: "nearest" });
-  return true;
+  };
+  const row = rows[nextFitting(rows.length, from, step, fits)];
+  return row ? focusRow(row) : false;
 }
 
 /**
- * Open the row of the focus on all it holds, or close it: by its arrow
- * (see RowToggle), or by its head where the row is an event that opens
+ * What presses a button of the row of the focus, where it has one
+ * @param {string} selector
  */
-function toggleRow() {
-  const row = document.activeElement?.closest("[data-row]");
-  const toggle = row?.querySelector(
-    /** @type {"button"} */ ("button[data-toggle], button[aria-expanded]"),
-  );
-  toggle?.click();
-}
+const pressInRow = (selector) => () => {
+  const button = document.activeElement?.closest("[data-row]")?.querySelector(selector);
+  if (button instanceof HTMLElement) button.click();
+};
 
-/**
- * Follow the row of the focus to what is tied to it, by its button (see
- * EventRow), where it has one
- */
-function followRow() {
-  const row = document.activeElement?.closest("[data-row]");
-  const follow = row?.querySelector(/** @type {"button"} */ ("[data-follow]"));
-  if (follow instanceof HTMLElement) follow.click();
-}
-
-/**
- * Show the event of the focus among those around it, by its button (see
- * EventRow), where a filtered list gives it one
- */
-function placeRow() {
-  const row = document.activeElement?.closest("[data-row]");
-  const context = row?.querySelector(/** @type {"button"} */ ("[data-context]"));
-  if (context instanceof HTMLElement) context.click();
-}
+// Open the row of the focus on all it holds, or close it: by its arrow
+// (see RowToggle), or by its head where the row is an event that opens
+const toggleRow = pressInRow("button[data-toggle], button[aria-expanded]");
+// Follow it to what is tied to it, and show its event among those around
+// it, by their buttons (see EventRow), where it has them
+const followRow = pressInRow("[data-follow]");
+const placeRow = pressInRow("[data-context]");
 
 // The arrows that move through the rows, and which way, see keysOf
 /** @type {Record<string, number>} */

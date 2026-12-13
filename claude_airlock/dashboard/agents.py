@@ -9,15 +9,14 @@ what it answered last, as the result of a call that started it says."""
 
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Stage, Wrong, flat
+from ..events import Event, Kind, Stage, Wrong
 from ..report.transcripts.entries import INPUT_TOKENS
 from ..report.transcripts.numbers import SUBAGENT_FIELD, agent_of
 from ..report.transcripts.outcomes import AGENT_TOOLS, subagent_answer
-from .turns import excerpt
+from .values import count_of, excerpt, one_line, took_of
 
 # Of what the call that started a subagent says of it, the most shown: a
 # kind of agent is a name, what it is for a line
@@ -25,24 +24,6 @@ KIND_WIDTH = 80
 DESCRIPTION_WIDTH = 200
 # The number of a subagent, which its agents are said in the order of
 _NUMBER = re.compile(r"a([0-9]{1,12})")
-
-
-def _count(value: object) -> int:
-    """A count a step says, none of what is no count."""
-    return value if type(value) is int and value >= 0 else 0
-
-
-def _took(value: object) -> float:
-    """How long a call took, as its result says, nothing of what is no
-    time."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 0.0
-    return float(value) if math.isfinite(value) and value > 0 else 0.0
-
-
-def _said(value: object, most: int) -> str:
-    """Text the session gave, on one line and cut to so much."""
-    return flat(value)[:most] if isinstance(value, str) else ""
 
 
 @dataclass
@@ -80,8 +61,8 @@ class Agent:
             self.call, self.place = event.link, place
         given = values.get("input")
         given = given if isinstance(given, dict) else {}
-        self.kind = self.kind or _said(given.get("subagent_type"), KIND_WIDTH)
-        self.description = self.description or _said(
+        self.kind = self.kind or one_line(given.get("subagent_type"), KIND_WIDTH)
+        self.description = self.description or one_line(
             given.get("description"), DESCRIPTION_WIDTH
         )
         output = values.get("output")
@@ -92,7 +73,7 @@ class Agent:
         """Count one of its own events, a call of a trace read whole as
         lasting until its result."""
         values = event.fields
-        ended = event.when + _took(values.get("seconds"))
+        ended = event.when + took_of(values.get("seconds"))
         self.events += 1
         self.first = event.when if self.first is None else min(self.first, event.when)
         self.last = ended if self.last is None else max(self.last, ended)
@@ -104,8 +85,8 @@ class Agent:
             self.failed += values.get("failed") is True
         elif event.kind is Kind.STEP:
             self.steps += 1
-            self.tokens_out += _count(values.get("output_tokens"))
-            self.tokens_in += sum(_count(values.get(key)) for key in INPUT_TOKENS)
+            self.tokens_out += count_of(values.get("output_tokens"))
+            self.tokens_in += sum(count_of(values.get(key)) for key in INPUT_TOKENS)
 
     def said(self) -> dict:
         return {

@@ -1,15 +1,19 @@
 """What a conversation was told and how it was set (see dashboard/told.py):
 the files of instructions and the texts put before the model, the skills
 listed, the hooks by how their runs ended, the switches of mode and model,
-the errors of the API, the memory, what was published, the signs of
-planted instructions by where each was read, and the entries of the
-transcript taken out or put in."""
+the errors of the API, the memory, what was published, and the signs of
+planted instructions by where each was read. And the entries of the
+transcript taken out or put in, as a trace's header flags them (see
+Tally)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from transcribed import at, events, system
+
 from claude_airlock.dashboard.told import MOST_TOLD, Told
+from claude_airlock.dashboard.traces import Tally
 from claude_airlock.dashboard.views import made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
@@ -158,7 +162,7 @@ def test_the_switches_of_mode_and_model_and_the_errors_of_the_api_in_order():
     assert said["api_errors"] == [
         {"i": 2, "t": 3.0, "error": "overloaded", "retry": 2, "retries": 10}
     ]
-    assert (said["switched"], said["api_failed"]) == (2, 1)
+    assert (said["counted"]["switches"], said["counted"]["api_errors"]) == (2, 1)
 
 
 def test_the_memory_what_was_published_and_the_remote_control():
@@ -178,7 +182,7 @@ def test_the_memory_what_was_published_and_the_remote_control():
             {
                 "url": "https://github.com/o/r/pull/3",
                 "action": "created",
-                "repo": "o/r",
+                "repository": "o/r",
             },
         ),
         Event(3.0, Who.CLAUDE, Kind.PUBLISHED, ["pr"], {"url": ""}),
@@ -189,15 +193,40 @@ def test_the_memory_what_was_published_and_the_remote_control():
         (one["url"], one["action"], one["repository"]) for one in said["published"]
     ] == [("https://github.com/o/r/pull/3", "created", "o/r")]
     assert said["remote"] == [{"t": 4.0, "line": "REMOTE CONTROL is on"}]
+    assert said["counted"]["remote"] == 1
+
+
+def test_a_change_published_and_a_pull_request_linked_say_its_number_alike():
+    published = system(
+        "code_change_published",
+        url="https://github.com/me/r/pull/12",
+        repo="me/r",
+        identifier="#12",
+        action="created",
+    )
+    linked = {
+        "type": "pr-link",
+        "sessionId": "s",
+        "prNumber": 13,
+        "prUrl": "https://github.com/me/r/pull/13",
+        "prRepository": "me/r",
+        "timestamp": at(5),
+    }
+    said = told(*events([published, linked]))
+    assert [
+        (one["url"], one["action"], one["repository"], one["identifier"])
+        for one in said["published"]
+    ] == [
+        ("https://github.com/me/r/pull/12", "created", "me/r", "#12"),
+        ("https://github.com/me/r/pull/13", "", "me/r", "#13"),
+    ]
 
 
 def test_what_was_taken_out_of_the_transcript_and_put_in_is_counted():
-    found = Told()
-    for place, fields in enumerate(
-        [{"removed": True}, {"put_in": True}, {"removed": 1}]
-    ):
-        found.add(place, Event(1.0, Who.CLAUDE, Kind.REPLY, ["x"], fields))
-    assert found.tampered() == {"removed": 1, "put_in": 1}
+    found = Tally()
+    for fields in [{"removed": True}, {"put_in": True}, {"removed": 1}]:
+        found.add(Event(1.0, Who.CLAUDE, Kind.REPLY, ["x"], fields))
+    assert (found.removed, found.put_in) == (1, 1)
 
 
 def test_what_the_session_wrote_is_said_on_one_line_and_each_list_bounded():
@@ -220,7 +249,9 @@ def test_what_the_session_wrote_is_said_on_one_line_and_each_list_bounded():
     assert len(said["hooks"]) == MOST_TOLD
     assert said["counted"]["hooks"] == MOST_TOLD + 5
     assert len(said["switches"]) == MOST_TOLD
-    assert said["switched"] == MOST_TOLD + 5
+    assert said["counted"]["switches"] == MOST_TOLD + 5
+    # The latest of them
+    assert said["switches"][-1]["to"].startswith(f"m{MOST_TOLD + 4}")
     for text in [one["command"] for one in said["hooks"]] + [
         one["to"] for one in said["switches"]
     ]:

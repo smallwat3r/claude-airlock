@@ -3,7 +3,9 @@
 // reach it from a terminal, what a filter of runs asks the API for, what
 // a row of a run or of a conversation opens on, with links to the
 // sections and tabs of its conversation, the start of what Claude or a
-// subagent said, and what a page says when it cannot be read.
+// subagent said, and what a page says when it cannot be read. And of a
+// conversation's page: the parts of its trace read apart, the links into
+// its events, and its lists, in boxes or cut short.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -12,16 +14,23 @@ import { api, Locked, MOST_NAMES, MOST_TEXTS } from "../api.js";
 import { now, serverNow } from "../clock.js";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { useThrottled } from "../hooks.js";
+import { useAnswer, useThrottled } from "../hooks.js";
 import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
-import { Lines, nearQuery } from "../components/events.js";
+import { RankedBars } from "../components/chart.js";
+import { EVENT_QUERY, nearQuery } from "../filters.js";
+import { Lines } from "../components/events.js";
 import { parseQuery, statusWord } from "../components/search.js";
-import { ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
+import { Box, ErrorState, Facts, Loading, Status, Tag, TRACE_ALONE } from "../components/ui.js";
+import { sectionsOf, TABS } from "./outline.js";
 
+/** @import { ComponentChildren } from "preact" */
+/** @import { RankedItem } from "../components/chart.js" */
 /** @import { Column, Gravity } from "../components/table.js" */
+/** @import { Tone } from "../components/ui.js" */
 /** @import { Query } from "../api.js" */
-/** @import { ConversationRef, HealthPoint, ListedFigures, Run, Said, Started, TraceEvent } from "../types" */
+/** @import { Reading } from "../hooks.js" */
+/** @import { ConversationRef, HealthPoint, ListedFigures, NamedCount, OutsideCount, Run, Said, Started, TraceEvent, TraceRead } from "../types" */
 
 /**
  * A run as several pages name it: its conversation, or when it started
@@ -170,13 +179,36 @@ export function traceCommand(path, id, options = "") {
 }
 
 /**
+ * What a link into a conversation's events says it leads to: what they
+ * are, then the filter that finds them, as the filter box shows it
+ * @param {string | undefined} what "The call", none to say the filter alone
+ * @param {string} [q]
+ */
+export function eventsTitle(what, q) {
+  const lead = what ? `${what}, in the events` : "In the events";
+  return q ? `${lead}: ${q}` : lead;
+}
+
+/**
+ * A link to a conversation's events, those a filter finds where one is
+ * given, its title saying what they are and the filter (see eventsTitle)
+ * @param {{ slug: string, id: string, q?: string, title?: string, className?: string | null, children?: ComponentChildren }} props
+ */
+export function EventsLink({ slug, id, q, title, className, children }) {
+  return h(
+    "a",
+    { class: cx("link", className), href: link.events(slug, id, q), title: eventsTitle(title, q) },
+    children,
+  );
+}
+
+/**
  * What Claude or a subagent said, in short: its first lines, how many
  * are left out, its last, and the way to all of it, its event among
  * those around it
  * @param {{ said: Said, slug: string, id: string }} props
  */
 export function SaidStart({ said, slug, id }) {
-  const all = nearQuery(said.i);
   return h(
     "div",
     { class: "said" },
@@ -188,11 +220,13 @@ export function SaidStart({ said, slug, id }) {
       said.last === null ? null : h("p", null, said.last),
     ),
     h(
-      "a",
+      EventsLink,
       {
-        class: "link said__all",
-        href: link.conversation(slug, id, all, "events"),
-        title: `All of it, among the events around it: ${all}`,
+        slug,
+        id,
+        q: nearQuery(said.i),
+        title: "All of it, among those around it",
+        className: "said__all",
       },
       "all of it in the events",
     ),
@@ -212,6 +246,128 @@ export function Failed({ problem, retry }) {
   if (locked) return null;
   return h(ErrorState, { problem, retry });
 }
+
+/**
+ * A part of a conversation's trace the API gives apart, such as its turns
+ * or what went wrong in it: read at once, and again each time the trace
+ * is, which made says
+ * @template T
+ * @param {(slug: string, id: string, signal: AbortSignal) => Promise<T>} read
+ * @param {string} slug
+ * @param {string} id
+ * @param {Pick<TraceRead, "made">} trace
+ * @returns {Reading<T>}
+ */
+export function useTracePart(read, slug, id, trace) {
+  return useAnswer((signal) => read(slug, id, signal), [slug, id, trace.made]);
+}
+
+/**
+ * What a part of a trace shows before it was first read: that it is
+ * being read, or what went wrong with a button that reads it again
+ * @param {{ reading: Pick<Reading<unknown>, "problem" | "reload">, label: string }} props
+ */
+export function PartPending({ reading, label }) {
+  const { problem, reload } = reading;
+  return problem ? h(Failed, { problem, retry: reload }) : h(Loading, { label });
+}
+
+/**
+ * What a list given cut leaves out, said under it, none of one given
+ * whole. one: what it lists, as one of them is called.
+ * @param {{ all: number | undefined, listed: readonly unknown[], one?: string }} props
+ */
+export function Unlisted({ all, listed, one }) {
+  const left = (all ?? 0) - listed.length;
+  if (left <= 0) return null;
+  return h(
+    "p",
+    { class: "unlisted" },
+    one ? `${fmt.plural(left, one)} not listed` : `${fmt.count(left)} not listed`,
+  );
+}
+
+/**
+ * What a list the API gives by its first few says under it: how many it
+ * lists, and how many came after them, none of a list given whole. what:
+ * what it lists, "calls", where the list does not say.
+ * @param {{ listed: number, more: number, what?: string }} props
+ */
+export function CutShort({ listed, more, what }) {
+  if (!(more > 0)) return null;
+  const which = what ? `${fmt.count(listed)} ${what}` : fmt.count(listed);
+  return h(
+    "p",
+    { class: "unlisted" },
+    `the first ${which} are listed, ${fmt.count(more)} after them are not`,
+  );
+}
+
+/**
+ * The titles of the boxes of lists whose whole list the reader opened:
+ * kept as the tabs are drawn again, read as a box is made
+ * @typedef {Set<string>} Opened
+ */
+
+// The items a box of a list shows at first, the rest on a click
+const FIRST_LISTED = 12;
+
+/**
+ * A box of a list, the largest first, its first few shown and the rest
+ * on a click, as the reader last left it (see Opened). all: how many
+ * there are, of a list the API gives cut. wrong: how an item went wrong,
+ * where it did. level: that of its title's heading, 3 unless within a
+ * box of level 3.
+ * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, first?: number, level?: 3 | 4 }} props
+ */
+export function ListBox({
+  title,
+  items,
+  opened,
+  all,
+  tone,
+  empty,
+  first = FIRST_LISTED,
+  level = 3,
+}) {
+  return h(
+    Box,
+    { title, listed: items.length, all, level, empty },
+    items.length
+      ? h(RankedBars, {
+          items: items.map((item) => ({ name: item.name, value: item.count, wrong: item.wrong })),
+          label: title,
+          tone,
+          most: first,
+          all,
+          open: opened.has(title),
+          onOpen: (open) => (open ? opened.add(title) : opened.delete(title)),
+        })
+      : null,
+  );
+}
+
+/**
+ * Names and their counts, the most first
+ * @param {Readonly<Record<string, number>>} counts
+ * @returns {NamedCount[]}
+ */
+export const ranked = (counts) =>
+  Object.entries(counts)
+    .map(([name, count]) => ({ name, count }))
+    .sort((left, right) => right.count - left.count);
+
+/**
+ * Names and their counts, those outside the project marked as a row
+ * written outside it is
+ * @param {readonly OutsideCount[]} items
+ */
+export const outsideMarked = (items) =>
+  items.map(({ name, count, outside }) => ({
+    name,
+    count,
+    wrong: outside ? { gravity: /** @type {const} */ ("warning"), tag: "outside" } : undefined,
+  }));
 
 /**
  * The name of a project, by its slug: as the store knows it, or once the
@@ -498,54 +654,55 @@ function LatestEvent({ event }) {
   ];
 }
 
-// The sections and tabs a row of a conversation links its page open on,
-// by their labels and ids, the first opening on none, its overview: a
-// section's goes to it, in the overview
-const TAB_LINKS = /** @type {const} */ ([
-  ["overview", ""],
-  ["events", "events"],
-  ["timeline", "timeline"],
-  ["turns", "turns"],
-  ["tools", "tools"],
-  ["commands", "commands"],
-  ["context", "context"],
-  ["files", "files"],
-  ["net", "network"],
-  ["access", "access"],
-  ["health", "health"],
-]);
+/**
+ * The tabs and sections a row of a conversation links its page open on,
+ * by their labels and the tab each names: its overview first, by none,
+ * then the sections of it, that of its subagents where it had any, then
+ * its other tabs. What went wrong is linked apart, to the calls that
+ * failed.
+ * @param {boolean} agents
+ * @returns {[string, string | undefined][]}
+ */
+const tabLinks = (agents) => {
+  const [overview, ...others] = TABS;
+  return [
+    [overview.label, undefined],
+    ...sectionsOf({ wrong: false, turns: true, agents }).map(
+      (one) => /** @type {[string, string]} */ ([one.label, one.id]),
+    ),
+    ...others.map((one) => /** @type {[string, string]} */ ([one.label, one.id])),
+  ];
+};
 
 /**
  * Links to a conversation's page open on each of its sections and tabs,
- * after one to what went wrong in it where calls failed, and to its
- * subagents where it had any. None for a conversation no page opens.
+ * after one to the calls that failed in it where any did. None for a
+ * conversation no page opens.
  * @param {{ slug: string, conversation: Pick<ConversationRef, "id" | "opens">, figures?: Pick<ListedFigures, "failed" | "agents"> | null }} props
  */
-export function TabLinks({ slug, conversation, figures }) {
+function TabLinks({ slug, conversation, figures }) {
   if (conversation.opens === false) return null;
   const { id } = conversation;
   const failed = figures?.failed ?? 0;
-  const agents = figures?.agents ?? 0;
   return h(
     "span",
     { class: "tab-links" },
     failed
       ? h(
-          "a",
-          { class: "link text-critical", href: link.conversation(slug, id, "is:wrong", "events") },
+          EventsLink,
+          {
+            slug,
+            id,
+            q: EVENT_QUERY.failedCalls,
+            title: "The calls that failed",
+            className: "text-critical",
+          },
           `${fmt.count(failed)} failed`,
         )
       : null,
-    TAB_LINKS.map(([label, tab]) =>
-      h(
-        "a",
-        { class: "link", href: link.conversation(slug, id, undefined, tab || undefined) },
-        label,
-      ),
+    tabLinks(Boolean(figures?.agents)).map(([label, tab]) =>
+      h("a", { class: "link", href: link.conversation(slug, id, undefined, tab) }, label),
     ),
-    agents
-      ? h("a", { class: "link", href: link.conversation(slug, id, undefined, "agents") }, "agents")
-      : null,
   );
 }
 

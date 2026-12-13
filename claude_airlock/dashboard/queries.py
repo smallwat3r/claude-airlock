@@ -23,7 +23,7 @@ from typing import Any
 from ..report.session_list import SessionRow
 from ..settings import Host
 from .catalogue import Run, Status
-from .conversations import Conversations
+from .conversations import Conversations, FiguresMade
 from .mix import Mix
 from .reach import Reach, Reached
 
@@ -273,12 +273,20 @@ class ConversationFacts:
         return self._conversations.row(self._host, self.path)
 
     @cached_property
-    def figures(self) -> dict | None:
-        return self._conversations.figures(self._host, self.path, self.live)
+    def made(self) -> FiguresMade | None:
+        """Its figures as last made, see FiguresMade: what a list says of
+        them and its mix of one making."""
+        return self._conversations.made(self._host, self.path, self.live)
 
-    @cached_property
+    @property
+    def figures(self) -> dict | None:
+        made = self.made
+        return None if made is None else made.brief
+
+    @property
     def mix(self) -> Mix | None:
-        return self._conversations.mix(self._host, self.path, self.live)
+        made = self.made
+        return None if made is None else made.mix
 
     @cached_property
     def hay(self) -> str:

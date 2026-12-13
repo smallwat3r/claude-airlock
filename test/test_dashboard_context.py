@@ -82,5 +82,5 @@ def test_the_turns_say_the_context_of_the_whole_conversation():
     # A step before any prompt is of no turn, but of the context
     for place, event in enumerate([step(0.0, 10, 0), step(1.0, 20, 0)]):
         made.add(place, event)
-    assert made.said(2)["context"]["steps"] == 2
-    assert Turns().said(0)["context"]["points"] == []
+    assert made.said()["context"]["steps"] == 2
+    assert Turns().said()["context"]["points"] == []

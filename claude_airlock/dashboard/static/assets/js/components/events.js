@@ -9,22 +9,14 @@
 import { h } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isStale, Latest, Locked, MOST_NAMES, MOST_TEXTS, Stale } from "../api.js";
-import { cx, keep, kept, scrollerOf, viewOf } from "../dom.js";
+import { cx, focusRow, keep, kept, scrollerOf, viewOf } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
-import { goLocked, leaveQuery } from "../router.js";
+import { EVENT_QUERY, followQuery, nearQuery, whatQuery } from "../filters.js";
+import { goLocked, pushQuery } from "../router.js";
 import * as store from "../store.js";
-import {
-  asks,
-  FilterInput,
-  highlighted,
-  isWrong,
-  parseQuery,
-  pressedQuery,
-  Presets,
-  useFilter,
-} from "./search.js";
+import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
@@ -58,8 +50,6 @@ const SETTLE_MS = 1000;
 // the turns of the conversation by their numbers, near: the events
 // around one by its place, see inContext
 const KEYS = ["who", "what", "is", "link", "turn", "near"];
-// A filter of near: alone
-const NEAR_ONLY = /^near:\S+(?:\s+near:\S+)*$/;
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
@@ -115,7 +105,7 @@ export const PRESETS = [
   {
     id: "net",
     label: "net",
-    query: `${OF_THE_SANDBOX} what:${RECORDED.net.join(",")}`,
+    query: `${OF_THE_SANDBOX} ${whatQuery(...RECORDED.net)}`,
     kind: "net",
     kinds: RECORDED.net,
     over: true,
@@ -123,7 +113,7 @@ export const PRESETS = [
   {
     id: "proc",
     label: "proc",
-    query: `${OF_THE_SANDBOX} what:${RECORDED.proc.join(",")}`,
+    query: `${OF_THE_SANDBOX} ${whatQuery(...RECORDED.proc)}`,
     kind: "proc",
     kinds: RECORDED.proc,
     over: true,
@@ -131,7 +121,7 @@ export const PRESETS = [
   {
     id: "health",
     label: "health",
-    query: `${OF_THE_SANDBOX} what:${RECORDED.health.join(",")}`,
+    query: `${OF_THE_SANDBOX} ${whatQuery(...RECORDED.health)}`,
     kind: "health",
     kinds: RECORDED.health,
     over: true,
@@ -139,11 +129,11 @@ export const PRESETS = [
   {
     id: "doors",
     label: "doors",
-    query: `${OF_THE_SANDBOX} what:${RECORDED.doors.join(",")}`,
+    query: `${OF_THE_SANDBOX} ${whatQuery(...RECORDED.doors)}`,
     kind: "doors",
     kinds: RECORDED.doors,
   },
-  { id: "wrong", label: "wrong", query: "is:wrong" },
+  { id: "wrong", label: "wrong", query: EVENT_QUERY.wrong },
 ];
 
 /**
@@ -390,34 +380,28 @@ export function outcomeOf(call) {
  */
 export const wrongSaid = (event) => (event.failed || event.wrong > 1 ? "failed" : "flagged");
 
-/**
- * The filter that follows an event to what is tied to it (see ties.py)
- * @param {string} value
- */
-export const followQuery = (value) => `link:${value}`;
+// A place of an event in the conversation, as near: names it
+const PLACE = /^(?:0|[1-9][0-9]{0,11})$/;
 
 /**
- * The filter of the events of a turn, by its number (see turns.py)
- * @param {number} number
- */
-export const turnQuery = (number) => `turn:${number}`;
-
-/**
- * The filter of the events around one, by its place (see NEAR_EVENTS of
- * views.py): what led to it and what came of it
- * @param {number} place
- */
-export const nearQuery = (place) => `near:${place}`;
-
-/**
- * The places of the events a filter shows the events around, which the
- * list shows in its view and marks: those near: names that are places
+ * What a filter of the events asks that the list shows apart: the places
+ * of the events it shows those around, which the list shows in its view
+ * and marks (those near: names that are places), whether it asks for
+ * those alone, and the link it follows where it follows one alone, the
+ * words aside, whose buttons show pressed
  * @param {string} text
- * @returns {number[]}
+ * @returns {{ near: number[], nearOnly: boolean, followed: string | null }}
  */
-export function nearPlaces(text) {
-  const { terms } = parseQuery(text, KEYS);
-  return (terms.near ?? []).filter((value) => /^(?:0|[1-9][0-9]{0,11})$/.test(value)).map(Number);
+export function askedBy(text) {
+  const { terms, against, free } = parseQuery(text, KEYS);
+  const keys = Object.keys(terms);
+  const alone = keys.length === 1 && !Object.keys(against).length;
+  const links = terms.link ?? [];
+  return {
+    near: (terms.near ?? []).filter((value) => PLACE.test(value)).map(Number),
+    nearOnly: alone && keys[0] === "near" && !free.length,
+    followed: alone && links.length === 1 ? (links[0] ?? null) : null,
+  };
 }
 
 // What a filter follows (see FOLLOWED of ties.py): a call by its number
@@ -499,19 +483,18 @@ function AgentStrip({ agents, filter }) {
 }
 
 /**
- * An event of the log. whole: how all of it is read, for one that opens.
- * gap: the time since the event before, none where there is none to tell,
- * undefined while the reader has not asked for it. follow: what follows
- * it to what is tied to it, none where the list does not. tied: what
- * shows the events tied to its link, by what a filter follows, none
- * where the list does not. context: what shows it among the events
- * around it, none where the list is not filtered. at: whether it is the
- * event the list shows those around, which it marks. asked: the query of
- * the list, which its link and follow buttons show pressed where it asks
- * what they do, a click again letting go of it.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string, event: TraceEvent) => void, context?: (event: TraceEvent) => void, at?: boolean, asked?: string }} props
+ * An event of the log, which opens on all of it. whole: how all of it is
+ * read. gap: the time since the event before, none where there is none
+ * to tell, undefined while the reader has not asked for it. onTie: what
+ * shows the events tied to a link of it, by what a filter follows, from
+ * its link and its follow button. onContext: what shows it among the
+ * events around it, none where the list is not filtered. focal: whether
+ * it is the event the list shows those around, which it marks. followed:
+ * the link the list follows alone, whose buttons show pressed, a click
+ * again showing all the events.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader, gap?: number | null, onTie: (value: string, event: TraceEvent) => void, onContext?: (event: TraceEvent) => void, focal: boolean, followed: string | null }} props
  */
-function EventRow({ event, words, whole, gap, follow, tied, context, at = false, asked = "" }) {
+function EventRow({ event, words, whole, gap, onTie, onContext, focal, followed }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -522,7 +505,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
   // How many times it asked again since the reader opened it
   const stales = useRef(0);
   useEffect(() => {
-    if (!open || !whole || read.answer) return undefined;
+    if (!open || read.answer) return undefined;
     const controller = new AbortController();
     setRead({ answer: null, problem: null });
     whole.read(event.i, controller.signal).then(
@@ -538,16 +521,12 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
       },
     );
     return () => controller.abort();
-  }, [open, whole?.listed]);
+  }, [open, whole.listed]);
 
   const wrong = event.wrong > 0;
   const kind = kindOf(event);
   const head = [
-    h(
-      "span",
-      { class: "ev__caret" },
-      whole ? h(Icon, { name: "chevron", className: "chevron" }) : null,
-    ),
+    h("span", { class: "ev__caret" }, h(Icon, { name: "chevron", className: "chevron" })),
     h(
       "time",
       { class: "ev__time", dateTime: fmt.isoTime(event.t), title: fmt.fullTime(event.t) },
@@ -569,11 +548,11 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
       : null,
   ];
   const value = linkValue(event.link);
-  const following = Boolean(follow && event.follow);
+  const following = Boolean(event.follow);
   // Whether the list shows what its link, and what its follow, show
-  const linkShown = Boolean(value) && asks(asked, followQuery(value ?? ""), KEYS);
-  const followShown = following && asks(asked, followQuery(event.follow ?? ""), KEYS);
-  const placing = Boolean(context) && !at;
+  const linkShown = value !== null && value === followed;
+  const followShown = following && event.follow === followed;
+  const placing = Boolean(onContext) && !focal;
   // Its link, which shows what is tied to it, what follows it, and what
   // shows it in context, at the end of its head: not in it, a button
   // holds no other
@@ -584,7 +563,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
           { class: "ev__ties" },
           !event.link
             ? null
-            : value && tied && !event.alone
+            : value && !event.alone
               ? h(
                   "button",
                   {
@@ -595,7 +574,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
                     title: linkShown
                       ? "Show all the events again"
                       : `Show what is tied to it: ${followQuery(value)}`,
-                    onClick: () => tied(value, event),
+                    onClick: () => onTie(value, event),
                   },
                   event.link,
                 )
@@ -607,7 +586,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
                   },
                   event.link,
                 ),
-          following && follow
+          event.follow
             ? h(
                 "button",
                 {
@@ -617,13 +596,13 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
                   "aria-pressed": String(followShown),
                   title: followShown
                     ? "Show all the events again (f)"
-                    : `Show what is tied to it: ${followQuery(event.follow ?? "")} (f)`,
-                  onClick: () => follow(event),
+                    : `Show what is tied to it: ${followQuery(event.follow)} (f)`,
+                  onClick: () => onTie(event.follow ?? "", event),
                 },
                 "follow",
               )
             : null,
-          placing && context
+          placing && onContext
             ? h(
                 "button",
                 {
@@ -631,7 +610,7 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
                   type: "button",
                   "data-context": event.i,
                   title: `Show it among the events around it: ${nearQuery(event.i)} (c)`,
-                  onClick: () => context(event),
+                  onClick: () => onContext(event),
                 },
                 "in context",
               )
@@ -650,26 +629,24 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false,
         following && "ev--follows",
         ties && "ev--tied",
         placing && "ev--placing",
-        at && "ev--at",
+        focal && "ev--at",
       ),
       "data-row": "",
       "data-event": event.i,
     },
-    whole
-      ? h(
-          "button",
-          {
-            class: "ev__head",
-            type: "button",
-            "aria-expanded": String(open),
-            onClick: () => {
-              stales.current = 0;
-              setOpen(!open);
-            },
-          },
-          head,
-        )
-      : h("div", { class: "ev__head" }, head),
+    h(
+      "button",
+      {
+        class: "ev__head",
+        type: "button",
+        "aria-expanded": String(open),
+        onClick: () => {
+          stales.current = 0;
+          setOpen(!open);
+        },
+      },
+      head,
+    ),
     ties,
     h(Lines, {
       lines: event.lines,
@@ -980,9 +957,9 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   // How many times the list was read again for an event opened of a
   // trace made again since
   const [rereads, setRereads] = useState(0);
-  // The event followed, whose row takes the focus back once the list
-  // of what is tied to it is drawn
-  const followed = useRef(/** @type {number | null} */ (null));
+  // The event a link was followed from, whose row takes the focus back
+  // once the list of what is tied to it, or of all of them, is drawn
+  const refocus = useRef(/** @type {number | null} */ (null));
   const list = useRef(/** @type {HTMLOListElement | null} */ (null));
   // Where the end of the list the trace grows at was in the view as the
   // events of a trace made again came, for it to stay there once they
@@ -995,32 +972,27 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   // for each, not again as more is read
   const placed = useRef(/** @type {string | null} */ (null));
   // The bar of the filter, which stays at the top of the panel the list
-  // scrolls in, and how high it is: a row put in view comes under it
+  // scrolls in, its height set on the list as it changes: a row put in
+  // view comes under it
+  const log = useRef(/** @type {HTMLElement | null} */ (null));
   const bar = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const [barHeight, setBarHeight] = useState(0);
   useLayoutEffect(() => {
     const element = bar.current;
     if (!element) return undefined;
-    const observer = new ResizeObserver(() => setBarHeight(Math.ceil(element.offsetHeight)));
+    const observer = new ResizeObserver(() =>
+      log.current?.style.setProperty("--log-bar", `${Math.ceil(element.offsetHeight)}px`),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-
-  /**
-   * Show what is tied to an event, by the term the filter shows
-   * @param {TraceEvent} event
-   */
-  const follow = (event) => {
-    if (!event.follow) return;
-    tied(event.follow, event);
-  };
+  const filterAsked = useMemo(() => askedBy(filter.text), [filter.text]);
 
   /**
    * Show what a query takes, the list as it was kept for Back
    * @param {string} query
    */
   const goQuery = (query) => {
-    leaveQuery(query);
+    pushQuery(query);
     filter.set(query);
   };
 
@@ -1032,10 +1004,8 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
    * @param {TraceEvent} event
    */
   const tied = (value, event) => {
-    const query = followQuery(value);
-    followed.current = event.i;
-    const shown = asks(filter.text, query, KEYS);
-    goQuery(shown ? pressedQuery(query, filter.text, KEYS, true) : query);
+    refocus.current = event.i;
+    goQuery(value === filterAsked.followed ? "" : followQuery(value));
   };
 
   /**
@@ -1174,8 +1144,8 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
 
   const filtered = filter.text.trim() !== "";
   // A list of the events around some alone is their context already
-  const placing = filtered && !NEAR_ONLY.test(filter.text.trim());
-  const near = useMemo(() => new Set(nearPlaces(filter.text)), [filter.text]);
+  const placing = filtered && !filterAsked.nearOnly;
+  const near = useMemo(() => new Set(filterAsked.near), [filterAsked]);
   const { events, total, all, state } = shown;
   const status =
     state === "reading"
@@ -1200,13 +1170,20 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   const rows = useMemo(() => listRows(events, shown.newest), [events, shown.newest]);
   const gaps = store.gaps.value;
 
+  /**
+   * Focus the row of an event, where it is drawn, and bring it into view
+   * @param {number} place
+   * @param {ScrollLogicalPosition} [block]
+   */
+  const focusEvent = (place, block) => {
+    const row = list.current?.querySelector(`[data-event="${place}"]`);
+    if (row) focusRow(row, block);
+  };
+
   useEffect(() => {
-    if (followed.current === null || state === "reading") return;
-    const row = list.current?.querySelector(`[data-event="${followed.current}"]`);
-    followed.current = null;
-    const head = row?.querySelector(".ev__head");
-    if (head instanceof HTMLElement) head.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
+    if (refocus.current === null || state === "reading") return;
+    focusEvent(refocus.current);
+    refocus.current = null;
   }, [shown]);
 
   // The event the list shows those around, in the middle of the view
@@ -1214,16 +1191,12 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   useEffect(() => {
     if (state !== "read" || !near.size || placed.current === filter.text) return;
     placed.current = filter.text;
-    const first = Math.min(...near);
-    const row = list.current?.querySelector(`[data-event="${first}"]`);
-    const head = row?.querySelector(".ev__head");
-    if (head instanceof HTMLElement) head.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "center" });
+    focusEvent(Math.min(...near), "center");
   }, [shown]);
 
   return h(
     "section",
-    { class: "log", "aria-label": "Events", style: { "--log-bar": `${barHeight}px` } },
+    { class: "log", "aria-label": "Events", ref: log },
     h(
       "div",
       { class: "toolbar log__bar", ref: bar },
@@ -1296,11 +1269,10 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
               words: shown.words,
               whole,
               gap: gaps ? row.gap : undefined,
-              follow,
-              tied,
-              context: placing ? inContext : undefined,
-              at: near.has(row.event.i),
-              asked: filter.text,
+              onTie: tied,
+              onContext: placing ? inContext : undefined,
+              focal: near.has(row.event.i),
+              followed: filterAsked.followed,
             }),
       ),
       state === "read" && !total

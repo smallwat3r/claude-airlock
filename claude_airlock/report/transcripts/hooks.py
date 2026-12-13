@@ -32,6 +32,9 @@ GIVES_OUTPUT = frozenset({"SessionStart", "UserPromptSubmit", "UserPromptExpansi
 # claude was to stop, and what that is of when it names no event
 STOP_SUMMARY = "stop_hook_summary"
 STOP_EVENT = "Stop"
+# How a hook that went as it should ended, in the words of the trace and
+# as the event of its run says it (ended)
+HOOK_OK = "ok"
 
 
 @dataclass(frozen=True)
@@ -139,26 +142,28 @@ def _answered(given: dict) -> Ran:
 @dataclass(frozen=True)
 class Ending:
     """How a hook ended, as an attachment of a kind says it: in the words
-    of the trace, whether that is something gone wrong, and what reads
-    the rest out of the attachment."""
+    of the trace, whether that is something gone wrong, what reads the
+    rest out of the attachment, and whether it failed or failed to run,
+    rather than went wrong otherwise (blocked something, was cancelled)."""
 
     said: str
     wrong: bool
     read: Callable[[dict], Ran]
+    failed: bool = False
 
 
 # Each kind of attachment that tells of a hook run, by its kind as Claude
 # Code names it. One more is one more here.
 ENDINGS = {
-    "hook_success": Ending("ok", False, _succeeded),
-    "hook_non_blocking_error": Ending("FAILED", True, _ran),
+    "hook_success": Ending(HOOK_OK, False, _succeeded),
+    "hook_non_blocking_error": Ending("FAILED", True, _ran, failed=True),
     "hook_blocking_error": Ending("BLOCKED", True, _blocked),
-    "hook_error_during_execution": Ending("FAILED to run", True, _errored),
+    "hook_error_during_execution": Ending("FAILED to run", True, _errored, failed=True),
     "hook_cancelled": Ending("CANCELLED", True, _cancelled),
     "hook_stopped_continuation": Ending("STOPPED the session", True, _stopped),
-    "hook_system_message": Ending("ok", False, _said),
+    "hook_system_message": Ending(HOOK_OK, False, _said),
     "hook_deferred_tool": Ending("DEFERRED", True, _deferred),
-    "async_hook_response": Ending("ok", False, _answered),
+    "async_hook_response": Ending(HOOK_OK, False, _answered),
 }
 # The kinds of attachment hook_event reads
 HOOK_RUNS = frozenset(ENDINGS)
@@ -224,17 +229,18 @@ def _notes(ran: Ran, said: str) -> list[str]:
 
 def hook_event(given: dict, when: float, who: Who, verbose: bool) -> Event | None:
     """The event of a hook that ran, none for an attachment that tells of
-    none: which hook on which event, its command, and how it ended,
-    flagged when it blocked or stopped something or failed. What it wrote
-    out with --verbose, and when it went wrong."""
+    none: which hook on which event, its command, and how it ended, in
+    words and whether it failed (see Ending), flagged when it blocked or
+    stopped something or failed. What it wrote out with --verbose, and
+    when it went wrong."""
     read = _read(given)
     if read is None:
         return None
     ending, ran = read
-    said, wrong = ending.said, ending.wrong
+    said, wrong, failed = ending.said, ending.wrong, ending.failed
     if not wrong and ran.exit_code not in (None, 0):
         # Of what ran, a code other than 0 is a failure
-        said, wrong = "FAILED", True
+        said, wrong, failed = "FAILED", True, True
     named = _named(ran)
     signs = planted(ran.given, named)
     event = Event(when, who, Kind.HOOK, _hook_lines(ran, named, verbose), {})
@@ -258,6 +264,7 @@ def hook_event(given: dict, when: float, who: Who, verbose: bool) -> Event | Non
         "hook_name": ran.name,
         "command": ran.command,
         "ended": said.lower(),
+        "failed": failed,
         "exit_code": ran.exit_code,
         "seconds": ran.seconds,
         "stdout": ran.stdout,

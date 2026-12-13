@@ -1,13 +1,16 @@
 // What several pages say of a run (views/parts.js): the command that
 // reaches its trace from a terminal, whose every part a session can name
-// is read whole by a shell, and how gravely a place it reached went wrong.
+// is read whole by a shell, how gravely a place it reached went wrong,
+// what a link into a conversation's events says, and lists ranked.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { wrongRow } from "/assets/js/components/table.js";
 import {
+  eventsTitle,
   placeGravity,
+  ranked,
   runAsk,
   shellQuoted,
   sinceOf,
@@ -149,4 +152,19 @@ test("since: of no time is none, and asks for nothing", () => {
   assert.equal(asked.since, null);
   assert.equal(asked.not_since, new Date(2026, 11, 1).getTime() / 1000);
   assert.deepEqual(asked.q, ["build"]);
+});
+
+test("a link into the events says what they are and the filter that finds them", () => {
+  assert.equal(eventsTitle("The call", "link:7"), "The call, in the events: link:7");
+  assert.equal(eventsTitle(undefined, "what:hook"), "In the events: what:hook");
+  assert.equal(eventsTitle("Its events"), "Its events, in the events");
+  assert.equal(eventsTitle(undefined), "In the events");
+});
+
+test("names and their counts are ranked the most first", () => {
+  assert.deepEqual(ranked({ docker: 2, "ssh-agent": 5 }), [
+    { name: "ssh-agent", count: 5 },
+    { name: "docker", count: 2 },
+  ]);
+  assert.deepEqual(ranked({}), []);
 });

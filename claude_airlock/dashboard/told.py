@@ -6,9 +6,9 @@ instructions, skills, what hooks added), the skills listed, the hooks that
 ran and how they ended, the switches of permission mode and of model, the
 errors of the API, what was written to the memory, what was published
 and whether the session could be driven from claude.ai.
-And the signs of planted instructions, by where each was read, and the
-entries of the transcript taken out or put in after the launcher copied
-it. Each list holds no more than MOST_TOLD, the latest said of each."""
+And the signs of planted instructions, by where each was read. Each list
+holds no more than MOST_TOLD, the latest said of each, with how many
+there were in all (counted)."""
 
 from __future__ import annotations
 
@@ -16,40 +16,42 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, flat
+from ..events import Event, Kind
 from ..report.transcripts.given import GIVEN, hook_named
+from ..report.transcripts.hooks import HOOK_OK
 from ..report.transcripts.planted import INJECTION
-from ..report.transcripts.told import INSTRUCTIONS, given_shown
+from ..report.transcripts.told import INSTRUCTIONS, SKILLS, given_shown
+from .lists import Latest
+from .values import count_of, one_line, took_of
 
 # The most of each list said: those past it are counted
 MOST_TOLD = 100
 # The most of a text said, as long as a path can be on Linux
 TEXT_WIDTH = 4096
-# What a hook's run ended as when it went as it should
-HOOK_OK = "ok"
-# What an event of the skills listed is, as told.py writes it
-SKILLS = "skills"
 
 
 def _text(value: object) -> str:
-    """A text of an event as it is said: on one line, cut short, empty of
-    what is no text."""
-    return flat(value)[:TEXT_WIDTH] if isinstance(value, str) else ""
+    """A text of an event as it is said, see TEXT_WIDTH."""
+    return one_line(value, TEXT_WIDTH)
 
 
-def _count(value: object) -> int:
-    """A count of an event, 0 of what is no whole number."""
-    return value if type(value) is int and value > 0 else 0
+def _joined(fields: dict, *names: str) -> str:
+    """The texts of an event under some names, those it has, between
+    spaces."""
+    return " ".join(filter(None, (_text(fields.get(name)) for name in names)))
 
 
-def _signs(fields: dict) -> list[dict]:
-    """The signs of planted instructions a set of values tells of."""
-    found = fields.get(INJECTION)
+def listed[Item](value: object, of: type[Item]) -> list[Item]:
+    """The values of a list of an event that are of a type."""
     return (
-        [sign for sign in found if isinstance(sign, dict)]
-        if isinstance(found, list)
-        else []
+        [one for one in value if isinstance(one, of)] if isinstance(value, list) else []
     )
+
+
+def _renew[Key](found: dict[Key, dict], key: Key, said: dict) -> None:
+    """Keep what is said of a key as the latest said, last of all."""
+    found.pop(key, None)
+    found[key] = said
 
 
 @dataclass
@@ -78,6 +80,10 @@ class _Hook:
         }
 
 
+def _latest_told() -> Latest[dict]:
+    return Latest(MOST_TOLD)
+
+
 @dataclass
 class Told:
     """What a trace was told, see the module, made as its events are gone
@@ -89,24 +95,17 @@ class Told:
     given: dict[tuple[str, str], dict] = field(default_factory=dict)
     skills: dict | None = None
     hooks: dict[tuple[str, str, str], _Hook] = field(default_factory=dict)
-    switches: list[dict] = field(default_factory=list)
-    switched: int = 0
-    api_errors: list[dict] = field(default_factory=list)
-    api_failed: int = 0
+    switches: Latest[dict] = field(default_factory=_latest_told)
+    api_errors: Latest[dict] = field(default_factory=_latest_told)
     memory: Counter[str] = field(default_factory=Counter)
     published: dict[str, dict] = field(default_factory=dict)
-    remote: list[dict] = field(default_factory=list)
+    remote: Latest[dict] = field(default_factory=_latest_told)
     # The signs of planted instructions by where each was read, and the
     # place of the first event that told of one there
     planted: Counter[str] = field(default_factory=Counter)
     planted_first: dict[str, int] = field(default_factory=dict)
-    removed: int = 0
-    put_in: int = 0
 
     def add(self, place: int, event: Event) -> None:
-        fields = event.fields
-        self.removed += fields.get("removed") is True
-        self.put_in += fields.get("put_in") is True
         self._add_planted(place, event)
         kind = event.kind
         adding = _ADDING.get(kind) if kind is not None else None
@@ -121,9 +120,10 @@ class Told:
         fields = event.fields
         found = [
             (sign, _text(one.get("path") or one.get("source")) or event.what)
-            for one in listed(fields.get("files")) + listed(fields.get("texts"))
-            for sign in _signs(one)
-        ] or [(sign, event.what) for sign in _signs(fields)]
+            for one in listed(fields.get("files"), dict)
+            + listed(fields.get("texts"), dict)
+            for sign in listed(one.get(INJECTION), dict)
+        ] or [(sign, event.what) for sign in listed(fields.get(INJECTION), dict)]
         for sign, within in found:
             source = _text(sign.get("source")) or within
             self.planted[source] += 1
@@ -133,39 +133,40 @@ class Told:
         fields = event.fields
         what = fields.get("kind")
         if what == INSTRUCTIONS:
-            for one in listed(fields.get("files")):
+            for one in listed(fields.get("files"), dict):
                 path = _text(one.get("path"))
                 if path:
-                    self.instructions.pop(path, None)
-                    self.instructions[path] = {
-                        "path": path,
-                        "type": _text(one.get("type")),
-                        "chars": _count(one.get("chars")),
-                        "planted": len(_signs(one)),
-                        "t": event.when,
-                    }
+                    _renew(
+                        self.instructions,
+                        path,
+                        {
+                            "path": path,
+                            "type": _text(one.get("type")),
+                            "chars": count_of(one.get("chars")),
+                            "planted": len(listed(one.get(INJECTION), dict)),
+                            "t": event.when,
+                        },
+                    )
         elif what == GIVEN:
             of = _text(fields.get("of"))
-            for one in listed(fields.get("texts")):
+            for one in listed(fields.get("texts"), dict):
                 source = _text(one.get("source"))
-                self.given.pop((of, source), None)
-                self.given[(of, source)] = {
-                    "of": of,
-                    "what": given_shown(of),
-                    "source": source,
-                    "chars": _count(one.get("chars")),
-                    "planted": len(_signs(one)),
-                    "t": event.when,
-                }
+                _renew(
+                    self.given,
+                    (of, source),
+                    {
+                        "of": of,
+                        "what": given_shown(of),
+                        "source": source,
+                        "chars": count_of(one.get("chars")),
+                        "planted": len(listed(one.get(INJECTION), dict)),
+                        "t": event.when,
+                    },
+                )
         elif what == SKILLS:
-            given = fields.get("names")
-            names = (
-                [_text(name) for name in given if isinstance(name, str)]
-                if isinstance(given, list)
-                else []
-            )
+            names = [_text(name) for name in listed(fields.get("names"), str)]
             self.skills = {
-                "count": _count(fields.get("count")) or len(names),
+                "count": count_of(fields.get("count")) or len(names),
                 "names": names[:MOST_TOLD],
             }
 
@@ -181,77 +182,57 @@ class Told:
             hook = self.hooks[key] = _Hook(*key)
         hook.runs += 1
         hook.ended[_text(fields.get("ended")) or HOOK_OK] += 1
-        took = fields.get("seconds")
-        if isinstance(took, (int, float)) and not isinstance(took, bool) and took > 0:
-            hook.seconds += float(took)
+        hook.seconds += took_of(fields.get("seconds"))
         hook.last = event.when
 
     def _add_switch(self, place: int, event: Event) -> None:
+        """A switch of the permission mode, or of the model and its
+        effort, from what it was to what it became."""
         fields = event.fields
-        self.switched += 1
         if event.kind is Kind.MODE:
-            said = {"to": _text(fields.get("mode")), "was": _text(fields.get("was"))}
+            said = {"to": _joined(fields, "mode"), "was": _joined(fields, "was")}
         else:
             said = {
-                "to": " ".join(
-                    filter(
-                        None, (_text(fields.get("model")), _text(fields.get("effort")))
-                    )
-                ),
-                "was": " ".join(
-                    filter(
-                        None,
-                        (
-                            _text(fields.get("was_model")),
-                            _text(fields.get("was_effort")),
-                        ),
-                    )
-                ),
+                "to": _joined(fields, "model", "effort"),
+                "was": _joined(fields, "was_model", "was_effort"),
             }
-        self.switches.append({"i": place, "t": event.when, "kind": event.what, **said})
-        del self.switches[:-MOST_TOLD]
+        self.switches.add({"i": place, "t": event.when, "kind": event.what, **said})
 
     def _add_api(self, place: int, event: Event) -> None:
         fields = event.fields
-        self.api_failed += 1
-        self.api_errors.append(
+        self.api_errors.add(
             {
                 "i": place,
                 "t": event.when,
                 "error": _text(fields.get("error")),
-                "retry": _count(fields.get("retry")),
-                "retries": _count(fields.get("retries")),
+                "retry": count_of(fields.get("retry")),
+                "retries": count_of(fields.get("retries")),
             }
         )
-        del self.api_errors[:-MOST_TOLD]
 
     def _add_published(self, _place: int, event: Event) -> None:
         fields = event.fields
         url = _text(fields.get("url"))
-        if not url:
-            return
-        self.published.pop(url, None)
-        self.published[url] = {
-            "url": url,
-            "action": _text(fields.get("action")),
-            "repository": _text(fields.get("repo") or fields.get("repository")),
-            "identifier": _text(fields.get("identifier") or fields.get("number")),
-            "t": event.when,
-        }
+        if url:
+            _renew(
+                self.published,
+                url,
+                {
+                    "url": url,
+                    "action": _text(fields.get("action")),
+                    "repository": _text(fields.get("repository")),
+                    "identifier": _text(fields.get("identifier")),
+                    "t": event.when,
+                },
+            )
 
     def _add_memory(self, _place: int, event: Event) -> None:
-        for path in event.fields.get("paths") or []:
-            if isinstance(path, str):
-                self.memory[_text(path)] += 1
+        for path in listed(event.fields.get("paths"), str):
+            self.memory[_text(path)] += 1
 
     def _add_remote(self, _place: int, event: Event) -> None:
         line = event.details[0] if event.details else ""
-        self.remote.append({"t": event.when, "line": _text(line)})
-
-    def tampered(self) -> dict:
-        """What the trace's flags say of the transcript: how many of its
-        entries were taken out, and put in, after the launcher copied it."""
-        return {"removed": self.removed, "put_in": self.put_in}
+        self.remote.add({"t": event.when, "line": _text(line)})
 
     def said(self) -> dict:
         hooks = sorted(self.hooks.values(), key=lambda hook: hook.last, reverse=True)
@@ -261,16 +242,14 @@ class Told:
             "given": _latest(self.given),
             "skills": self.skills,
             "hooks": [hook.said() for hook in hooks[:MOST_TOLD]],
-            "switches": self.switches,
-            "switched": self.switched,
-            "api_errors": self.api_errors,
-            "api_failed": self.api_failed,
+            "switches": self.switches.said(),
+            "api_errors": self.api_errors.said(),
             "memory": [
                 {"name": path, "count": count}
                 for path, count in self.memory.most_common(MOST_TOLD)
             ],
             "published": _latest(self.published),
-            "remote": self.remote[-MOST_TOLD:],
+            "remote": self.remote.said(),
             "planted": [
                 {"source": source, "count": count, "i": self.planted_first[source]}
                 for source, count in planted
@@ -279,8 +258,11 @@ class Told:
                 "instructions": len(self.instructions),
                 "given": len(self.given),
                 "hooks": len(self.hooks),
+                "switches": self.switches.count,
+                "api_errors": self.api_errors.count,
                 "memory": len(self.memory),
                 "published": len(self.published),
+                "remote": self.remote.count,
                 "planted": len(self.planted),
             },
         }
@@ -297,15 +279,6 @@ _ADDING: dict[Kind, Callable[[Told, int, Event], None]] = {
     Kind.PUBLISHED: Told._add_published,
     Kind.REMOTE: Told._add_remote,
 }
-
-
-def listed(value: object) -> list[dict]:
-    """The values of a list of an event that are each a set of values."""
-    return (
-        [one for one in value if isinstance(one, dict)]
-        if isinstance(value, list)
-        else []
-    )
 
 
 def _latest(found: dict) -> list[dict]:

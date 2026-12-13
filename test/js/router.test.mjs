@@ -11,8 +11,8 @@ import {
   followHash,
   goLocked,
   keepQuery,
+  pushQuery,
   keepTab,
-  leaveQuery,
   leaveLocked,
   link,
   route,
@@ -26,6 +26,14 @@ test("a conversation that opens leads to its page, its id encoded", () => {
   assert.equal(
     conversationHref("web-1", { id: "a b", opens: true }),
     link.conversation("web-1", "a b"),
+  );
+});
+
+test("a link into a conversation's events opens its page on them, with a query where given", () => {
+  assert.equal(link.events("web-1", "a b"), "#/projects/web-1/conversations/a%20b?tab=events");
+  assert.equal(
+    link.events("web-1", "c", "is:call is:wrong"),
+    link.conversation("web-1", "c", "is:call is:wrong", "events"),
   );
 });
 
@@ -116,14 +124,14 @@ test("a tab chosen is kept in the address with the query, and a query typed with
 
 test("a query that takes the reader elsewhere keeps the page as it was for Back", () => {
   visit("#/projects/web-1/conversations/70c0f35a?q=is%3Awrong&tab=events");
-  leaveQuery("near:78");
-  keepQuery("near:78");
+  pushQuery("near:78");
   assert.deepEqual(entries.splice(0), [
-    "#/projects/web-1/conversations/70c0f35a?q=is%3Awrong&tab=events",
+    "#/projects/web-1/conversations/70c0f35a?q=near%3A78&tab=events",
   ]);
   assert.equal(location.hash, "#/projects/web-1/conversations/70c0f35a?q=near%3A78&tab=events");
-  // The query it has already is no other place
-  leaveQuery("near:78 ");
+  // Kept as it is typed after, the query it has already is no other place
+  keepQuery("near:78");
+  pushQuery("near:78 ");
   assert.deepEqual(entries, []);
 });
 

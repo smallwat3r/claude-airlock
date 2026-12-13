@@ -52,6 +52,16 @@ MOST_UP = 8
 MOST_PLACES = 20
 
 
+class GitKind(enum.IntEnum):
+    """What a command is of git and gh: none of either, one that works
+    where it is, one that reaches a remote. In this order, which a view
+    asks for those of git or gh by (see views.py)."""
+
+    NONE = 0
+    LOCAL = 1
+    REMOTE = 2
+
+
 @dataclass(frozen=True)
 class Command:
     """A program started in a session: the place of its event in the
@@ -98,6 +108,17 @@ class Command:
         if self.code is not None or self.signal is not None:
             return self.code != 0 or self.signal is not None
         return self.under is not None and self.under.get("failed") is True
+
+    @property
+    def remote(self) -> bool:
+        """Whether it is of git or gh and reaches a remote."""
+        return self.git is not None and self.git.reaches
+
+    @property
+    def git_kind(self) -> GitKind:
+        if self.git is None:
+            return GitKind.NONE
+        return GitKind.REMOTE if self.remote else GitKind.LOCAL
 
     @property
     def flags(self) -> tuple[Flagged, ...]:
@@ -193,9 +214,7 @@ class Commands:
             "all": self.total,
             "kept": len(self.kept),
             "git": sum(command.git is not None for command in self.kept),
-            "remote": sum(
-                command.git is not None and command.git.reaches for command in self.kept
-            ),
+            "remote": sum(command.remote for command in self.kept),
             "flagged": sum(bool(command.flags) for command in self.kept),
             "failed": sum(command.failed for command in self.kept),
         }

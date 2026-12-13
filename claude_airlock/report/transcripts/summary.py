@@ -12,7 +12,7 @@ from __future__ import annotations
 import operator
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import astuple, dataclass, field
+from dataclasses import astuple, dataclass
 from datetime import datetime
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -311,8 +311,8 @@ class Figures:
     the session cost, the files it wrote and the hosts it fetched pages
     from, and how many subagents did something. What the header of its
     trace says of it (see summary) and what --trace stats sums of it (see
-    Stats.add), which then agree. And what it read and searched with
-    Claude Code's tools, which the dashboard shows."""
+    Stats.add), which then agree. And the files it read and the searches
+    it made with Claude Code's tools, which the dashboard shows."""
 
     first: datetime | None
     last: datetime | None
@@ -322,10 +322,11 @@ class Figures:
     outcomes: CallOutcomes
     tokens: Tokens
     cost: float | None
-    written: Written
+    written: Counted
     pages: Counter[str]
-    subagents: int = 0
-    read: Read = field(default_factory=lambda: Read(Counter(), set(), Counter(), set()))
+    subagents: int
+    read: Counted
+    searched: Counted
 
 
 def subagents_counted(entries: list[dict]) -> int:
@@ -350,18 +351,19 @@ def session_figures(entries: list[dict], project_dir: str) -> Figures:
     # session's to choose
     times = entry_times(entries)
     return Figures(
-        min(times, default=None),
-        max(times, default=None),
-        len(prompts(entries)),
-        told_from_outside(entries),
-        calls_by_tool(entries),
-        call_outcomes(entries),
-        tokens_used(entries),
-        session_cost(entries),
-        files_written(entries, project_dir),
-        pages_fetched(entries),
-        subagents_counted(entries),
-        reads_of(entries, project_dir),
+        first=min(times, default=None),
+        last=max(times, default=None),
+        prompts=len(prompts(entries)),
+        from_outside=told_from_outside(entries),
+        calls=calls_by_tool(entries),
+        outcomes=call_outcomes(entries),
+        tokens=tokens_used(entries),
+        cost=session_cost(entries),
+        written=files_written(entries, project_dir),
+        pages=pages_fetched(entries),
+        subagents=subagents_counted(entries),
+        read=files_read_of(entries, project_dir),
+        searched=searches_of(entries, project_dir),
     )
 
 
@@ -449,51 +451,52 @@ def _more(count: int, flag: str = "") -> list[str]:
     return [f"  ... {count} more{flag}"] if count > 0 else []
 
 
-class Written(NamedTuple):
-    """Each file a session wrote with how often, and of those the ones
-    outside the project."""
+class Counted(NamedTuple):
+    """Each name a session gave something by, with how often it did, and
+    of those the ones outside the project: the files it wrote or read by
+    their paths, its searches by where they looked."""
 
     counts: Counter[str]
     outside: set[str]
 
-
-class Read(NamedTuple):
-    """Each file a session read with Claude Code's Read and each search
-    it made with one of its tools, with how often, and of each the ones
-    outside the project: a file by its path, a search by where it looked,
-    see searches_made."""
-
-    files: Counter[str]
-    files_outside: set[str]
-    searches: Counter[str]
-    searches_outside: set[str]
+    def outside_counts(self) -> Counter[str]:
+        """Each name outside the project, with how often."""
+        return Counter({name: self.counts[name] for name in self.outside})
 
 
-def reads_of(entries: list[dict], project_dir: str) -> Read:
-    """What the session read and searched, see Read: outside the project
-    as a file written is, see files_written."""
+def files_read_of(entries: list[dict], project_dir: str) -> Counted:
+    """The files the session read with Claude Code's Read, see Counted:
+    outside the project as a file written is, see files_written."""
     files = list(read_paths(entries))
-    searches = list(searches_made(entries))
-    return Read(
+    return Counted(
         Counter(path for path, _ in files),
         {path for path, cwd in files if outside(path, project_dir, cwd)},
+    )
+
+
+def searches_of(entries: list[dict], project_dir: str) -> Counted:
+    """The searches the session made with Claude Code's tools, see
+    Counted: each by where it looked, see searches_made, outside the
+    project as a file written is."""
+    searches = list(searches_made(entries))
+    return Counted(
         Counter(said for said, _, _ in searches),
         {said for said, where, cwd in searches if outside(where, project_dir, cwd)},
     )
 
 
-def files_written(entries: list[dict], project_dir: str) -> Written:
-    """The files the session wrote, see Written: outside the project by a
+def files_written(entries: list[dict], project_dir: str) -> Counted:
+    """The files the session wrote, see Counted: outside the project by a
     path that is not absolute, when it was from a directory outside, see
     outside."""
     found = list(written_paths(entries))
-    return Written(
+    return Counted(
         Counter(path for path, _ in found),
         {path for path, cwd in found if outside(path, project_dir, cwd)},
     )
 
 
-def _files_written(written: Written) -> list[str]:
+def _files_written(written: Counted) -> list[str]:
     """Each file the session wrote and how often, flagged when it is
     outside the project, see files_written. No more than MOST_NAMED, then
     how many more, those outside first: a session can write any number."""

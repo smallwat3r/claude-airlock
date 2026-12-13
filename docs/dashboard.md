@@ -198,8 +198,8 @@ The overview's boxes:
   in, then a link shows the events of the turns in view, and `zoom out`
   or `Escape` shows it all again. Pointing at a bar
   says what it was, and a click shows it in the events. With the chart
-  focused, the arrow keys step from one call or connection to the next
-  and `Enter` opens it.
+  focused, the arrow keys step from one turn, call or connection to the
+  next, and `Enter` does what a click does.
 
   ![The timeline of a conversation of two turns: under the turns and the
   model's steps, a lane for each tool with a long Agent call, a failed
@@ -429,7 +429,7 @@ A query takes words, all of which must match, and keys with values:
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `1` to `9` | open a conversation's tabs, in order, the overview first |
 | `d` | show or hide the time since the previous event |
-| ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
+| ← and →, Enter, Esc | on the timeline: step from one turn, call or connection to the next, zoom in on it or show it in the events, zoom out again |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, or back to all the events, from a command, to its call in the events |
 | `c` | in a filtered list of events, show the row among the events around it |
 | `t` | switch the theme: the system's, light or dark |

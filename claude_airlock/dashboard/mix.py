@@ -7,77 +7,62 @@ read, is said of its Mix too (see Mix.brief).
 The figures of each conversation are made in the background (see
 FiguresMaker of conversations.py), which keeps of each what it adds here
 (see Mix): no more than MOST_MIXED of each list, those a conversation did
-most, for a project of thousands to be held. So a name a conversation
-did less than its MOST_MIXED others counts nothing of it here, and the
-sums say no more than MOST_SAID of each, the most first, with how many
-names were summed."""
+most, the files it wrote outside the project first, for a project of
+thousands to be held. So a name a conversation did less than its
+MOST_MIXED others counts nothing of it here, and the sums say no more
+than MOST_SAID of each, the most first, with how many names were summed
+and what their counts come to (see counted_of)."""
 
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
 
-from ..events import flat
-from ..report.transcripts.summary import Figures
+from ..report.transcripts.summary import Counted, Figures
+from .lists import counted_of, largest, most_of, outside_first, ranked_outside_first
 
 # The most of each list kept of a conversation, and said of all of them
 MOST_MIXED = 40
 MOST_SAID = 40
 
 
-def _most(counts: Counter[str]) -> Counter[str]:
-    return Counter(dict(counts.most_common(MOST_MIXED)))
-
-
 @dataclass(frozen=True)
 class Mix:
     """What a conversation adds to its project's sums, see the module, and
     how many of each it had, past the MOST_MIXED kept: the tools it called,
-    the files it wrote, those outside the project, the files it read and
-    those outside it, and the pages it fetched."""
+    the files it wrote, those outside the project, the files it read
+    outside it, and the pages it fetched."""
 
     by_tool: Counter[str]
-    written: Counter[str]
-    written_outside: frozenset[str]
+    written: Counted
     read_outside: Counter[str]
     pages: Counter[str]
-    counted: dict[str, int] = field(default_factory=dict)
+    counted: dict[str, dict] = field(default_factory=dict)
 
     def brief(self) -> dict:
         """What a page says of the conversation while its trace is read:
         the tools it called most, and how many of each it had."""
-        return {"by_tool": _said(self.by_tool), "counted": self.counted}
+        return {"by_tool": largest(self.by_tool, MOST_SAID), "counted": self.counted}
 
 
 def mix_of(figures: Figures) -> Mix:
     """What the figures of a conversation add to its project's sums."""
-    written = _most(figures.written.counts)
+    written = Counter(dict(ranked_outside_first(figures.written)[:MOST_MIXED]))
     read = figures.read
     return Mix(
-        _most(figures.calls),
-        written,
-        frozenset(path for path in written if path in figures.written.outside),
-        _most(Counter({path: read.files[path] for path in read.files_outside})),
-        _most(figures.pages),
+        most_of(figures.calls, MOST_MIXED),
+        Counted(written, {path for path in written if path in figures.written.outside}),
+        most_of(read.outside_counts(), MOST_MIXED),
+        most_of(figures.pages, MOST_MIXED),
         {
-            "calls": sum(figures.calls.values()),
-            "tools": len(figures.calls),
-            "written": len(figures.written.counts),
-            "written_outside": len(figures.written.outside),
-            "read": len(read.files),
-            "read_outside": len(read.files_outside),
-            "pages": sum(figures.pages.values()),
+            "by_tool": counted_of(figures.calls),
+            "written": counted_of(figures.written.counts),
+            "written_outside": counted_of(figures.written.outside_counts()),
+            "read": counted_of(read.counts),
+            "read_outside": counted_of(read.outside_counts()),
+            "pages": counted_of(figures.pages),
         },
     )
-
-
-def _said(counts: Counter[str]) -> list[dict]:
-    """The names counted most, each said on one line: a name is the
-    session's to choose."""
-    return [
-        {"name": flat(name), "count": count}
-        for name, count in counts.most_common(MOST_SAID)
-    ]
 
 
 @dataclass
@@ -94,30 +79,24 @@ class Mixed:
     def add(self, mix: Mix) -> None:
         self.conversations += 1
         self.by_tool.update(mix.by_tool)
-        self.written.update(mix.written)
-        self.written_outside |= mix.written_outside
+        self.written.update(mix.written.counts)
+        self.written_outside |= mix.written.outside
         self.read_outside.update(mix.read_outside)
         self.pages.update(mix.pages)
 
     def said(self) -> dict:
-        outside = self.written_outside
-        written = sorted(
-            self.written.items(), key=lambda item: (item[0] not in outside, -item[1])
-        )
+        written = Counted(self.written, self.written_outside)
         return {
             "conversations": self.conversations,
-            "by_tool": _said(self.by_tool),
-            "written": [
-                {"name": flat(name), "count": count, "outside": name in outside}
-                for name, count in written[:MOST_SAID]
-            ],
-            "read_outside": _said(self.read_outside),
-            "pages": _said(self.pages),
+            "by_tool": largest(self.by_tool, MOST_SAID),
+            "written": outside_first(written, MOST_SAID),
+            "read_outside": largest(self.read_outside, MOST_SAID),
+            "pages": largest(self.pages, MOST_SAID),
             "counted": {
-                "by_tool": len(self.by_tool),
-                "written": len(self.written),
-                "written_outside": len(outside),
-                "read_outside": len(self.read_outside),
-                "pages": len(self.pages),
+                "by_tool": counted_of(self.by_tool),
+                "written": counted_of(self.written),
+                "written_outside": counted_of(written.outside_counts()),
+                "read_outside": counted_of(self.read_outside),
+                "pages": counted_of(self.pages),
             },
         }

@@ -8,10 +8,11 @@
 
 import { h } from "preact";
 import * as fmt from "../format.js";
-import { link } from "../router.js";
 import { RankedBars } from "../components/chart.js";
+import { EVENT_QUERY } from "../filters.js";
 import { dataTable, wrongRow } from "../components/table.js";
-import { CopyButton, Tag } from "../components/ui.js";
+import { Box, CopyButton, Tag } from "../components/ui.js";
+import { EventsLink } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Column } from "../components/table.js" */
@@ -20,24 +21,6 @@ import { CopyButton, Tag } from "../components/ui.js";
 
 // How a hook's run ended when it went as it should, see HOOK_OK of told.py
 const HOOK_OK = "ok";
-// The phrase the line of each sign of planted instructions starts with,
-// for the events to be searched by (see FLAG of planted.py)
-export const PLANTED_QUERY = '"possible injection"';
-// The events of each box, by what they are
-const EVENTS_OF = {
-  context: "what:context",
-  hooks: "what:hook",
-  switches: "what:mode,model",
-  api: "what:api",
-  memory: "what:memory",
-  published: "what:published",
-  remote: "what:remote",
-};
-
-/**
- * Where a box leads: the events of a conversation a query finds
- * @typedef {{ slug: string, id: string }} Where
- */
 
 /**
  * The runs of a hook that did not end as they should
@@ -70,43 +53,31 @@ export function toldCard(told) {
       detail: `${fmt.count(failed)} hook ${failed === 1 ? "run" : "runs"} not ok`,
       tone: "warning",
     };
-  if (told.api_failed) return { detail: fmt.plural(told.api_failed, "API error"), tone: "warning" };
   const { counted } = told;
+  if (counted.api_errors)
+    return { detail: fmt.plural(counted.api_errors, "API error"), tone: "warning" };
   const said = [
     counted.instructions ? fmt.plural(counted.instructions, "file") : null,
     counted.hooks ? fmt.plural(counted.hooks, "hook") : null,
-    told.switched ? fmt.plural(told.switched, "switch", "switches") : null,
+    counted.switches ? fmt.plural(counted.switches, "switch", "switches") : null,
   ].filter(Boolean);
   return { detail: said.slice(0, 2).join(", ") || "nothing read" };
 }
 
 /**
- * A box of the tab: its title, how many it holds, a link to its events,
- * and what it holds, or what it says with nothing
- * @param {{ title: string, count?: string | null, href?: string | null, empty?: string, tone?: Tone | null, children?: ComponentChildren }} props
+ * A box of the tab, see Box, with a link to its events at the end of its
+ * title, read out with the box it is of. q: the filter of its events.
+ * @param {{ slug: string, id: string, q: string, title: string, listed?: number, all?: number, count?: string, empty?: string, tone?: Tone | null, children?: ComponentChildren }} props
  */
-function Box({ title, count = null, href = null, empty = "none", tone = null, children }) {
-  const held = Array.isArray(children) ? children.some(Boolean) : Boolean(children);
-  return h(
-    "section",
-    { class: `box${tone ? ` box--${tone}` : ""}` },
-    h(
-      "h3",
-      { class: "box__title box__title--linked" },
-      h("span", null, title, count ? h("span", { class: "box__count" }, count) : null),
-      href ? h("a", { class: "link box__events", href }, "events") : null,
-    ),
-    held ? children : h("p", { class: "text-quiet" }, empty),
+function ToldBox({ slug, id, q, children, ...box }) {
+  const events = h(
+    EventsLink,
+    { slug, id, q, className: "box__events" },
+    "events",
+    h("span", { class: "visually-hidden" }, `: ${box.title}`),
   );
+  return h(Box, { ...box, actions: events }, children);
 }
-
-/**
- * How many a list holds, of how many there are when it holds fewer
- * @param {number} listed
- * @param {number} all
- */
-const countSaid = (listed, all) =>
-  listed < all ? `${fmt.count(listed)} of ${fmt.count(all)}` : fmt.count(listed);
 
 /**
  * The signs of planted instructions found in a text, as a cell says them
@@ -222,9 +193,6 @@ function toldTable({ caption, rows, columns, rowKey, sortBy, descending = false,
  * @param {{ slug: string, id: string, told: Told }} props
  */
 export function ToldTab({ slug, id, told }) {
-  /** @param {keyof typeof EVENTS_OF | null} of @param {string} [query] */
-  const events = (of, query) =>
-    link.conversation(slug, id, query ?? (of ? EVENTS_OF[of] : ""), "events");
   const { counted } = told;
   const signs = signsOf(told);
   return h(
@@ -232,11 +200,13 @@ export function ToldTab({ slug, id, told }) {
     { class: "told" },
     signs
       ? h(
-          Box,
+          ToldBox,
           {
+            slug,
+            id,
+            q: EVENT_QUERY.planted,
             title: "planted instructions, by where they were read",
             count: fmt.plural(signs, "sign"),
-            href: events(null, PLANTED_QUERY),
             tone: "critical",
           },
           h(RankedBars, {
@@ -248,13 +218,14 @@ export function ToldTab({ slug, id, told }) {
         )
       : null,
     h(
-      Box,
+      ToldBox,
       {
+        slug,
+        id,
+        q: EVENT_QUERY.context,
         title: "files of instructions",
-        count: told.instructions.length
-          ? countSaid(told.instructions.length, counted.instructions)
-          : null,
-        href: events("context"),
+        listed: told.instructions.length,
+        all: counted.instructions,
         empty: "no CLAUDE.md, rule or memory was read",
       },
       told.instructions.length
@@ -270,11 +241,14 @@ export function ToldTab({ slug, id, told }) {
         : null,
     ),
     h(
-      Box,
+      ToldBox,
       {
+        slug,
+        id,
+        q: EVENT_QUERY.context,
         title: "texts put before the model",
-        count: told.given.length ? countSaid(told.given.length, counted.given) : null,
-        href: events("context"),
+        listed: told.given.length,
+        all: counted.given,
         empty: "no server, skill, hook or memory gave any",
       },
       told.given.length
@@ -291,11 +265,14 @@ export function ToldTab({ slug, id, told }) {
         : null,
     ),
     h(
-      Box,
+      ToldBox,
       {
+        slug,
+        id,
+        q: EVENT_QUERY.hooks,
         title: "hooks",
-        count: told.hooks.length ? countSaid(told.hooks.length, counted.hooks) : null,
-        href: events("hooks"),
+        listed: told.hooks.length,
+        all: counted.hooks,
         empty: "no hook ran",
       },
       told.hooks.length
@@ -314,11 +291,14 @@ export function ToldTab({ slug, id, told }) {
       "div",
       { class: "boxes told__small" },
       h(
-        Box,
+        ToldBox,
         {
+          slug,
+          id,
+          q: EVENT_QUERY.switches,
           title: "switches of mode and model",
-          count: told.switched ? countSaid(told.switches.length, told.switched) : null,
-          href: events("switches"),
+          listed: told.switches.length,
+          all: told.counted.switches,
           empty: "none: the mode and model it started with",
         },
         told.switches.length
@@ -332,12 +312,15 @@ export function ToldTab({ slug, id, told }) {
           : null,
       ),
       h(
-        Box,
+        ToldBox,
         {
+          slug,
+          id,
+          q: EVENT_QUERY.api,
           title: "errors of the API",
-          count: told.api_failed ? countSaid(told.api_errors.length, told.api_failed) : null,
-          href: events("api"),
-          tone: told.api_failed ? "warning" : null,
+          listed: told.api_errors.length,
+          all: told.counted.api_errors,
+          tone: told.counted.api_errors ? "warning" : null,
         },
         told.api_errors.length
           ? toldTable({
@@ -350,11 +333,13 @@ export function ToldTab({ slug, id, told }) {
           : null,
       ),
       h(
-        Box,
+        ToldBox,
         {
+          slug,
+          id,
+          q: EVENT_QUERY.skills,
           title: "skills listed",
-          count: told.skills ? fmt.count(told.skills.count) : null,
-          href: events("context", 'what:context "skills:"'),
+          listed: told.skills?.count,
           empty: "no skill was listed",
         },
         told.skills
@@ -364,11 +349,14 @@ export function ToldTab({ slug, id, told }) {
           : null,
       ),
       h(
-        Box,
+        ToldBox,
         {
+          slug,
+          id,
+          q: EVENT_QUERY.memory,
           title: "written to its memory",
-          count: told.memory.length ? countSaid(told.memory.length, counted.memory) : null,
-          href: events("memory"),
+          listed: told.memory.length,
+          all: counted.memory,
           empty: "nothing",
         },
         told.memory.length
@@ -380,11 +368,14 @@ export function ToldTab({ slug, id, told }) {
       ),
       told.published.length
         ? h(
-            Box,
+            ToldBox,
             {
+              slug,
+              id,
+              q: EVENT_QUERY.published,
               title: "published",
-              count: countSaid(told.published.length, counted.published),
-              href: events("published"),
+              listed: told.published.length,
+              all: counted.published,
             },
             h(
               "ul",
@@ -404,8 +395,8 @@ export function ToldTab({ slug, id, told }) {
         : null,
       told.remote.length
         ? h(
-            Box,
-            { title: "driven from claude.ai", href: events("remote"), tone: "warning" },
+            ToldBox,
+            { slug, id, q: EVENT_QUERY.remote, title: "driven from claude.ai", tone: "warning" },
             h(
               "ul",
               { class: "plain told__lines" },

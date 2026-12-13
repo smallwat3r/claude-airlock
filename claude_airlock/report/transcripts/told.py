@@ -44,6 +44,7 @@ from .entries import (
     seconds,
     text_blocks,
 )
+from .given import ATTACHED as GIVEN_ATTACHED
 from .given import (
     GIVEN,
     GIVING,
@@ -52,7 +53,6 @@ from .given import (
     Text,
     digest_of,
     scanned,
-    shown_of,
     texts_read,
 )
 from .hooks import HOOK_RUNS, STOP_SUMMARY, hook_event, summary_event
@@ -68,10 +68,12 @@ PROMPT_MODE = "prompt"
 # Any other file of instructions came with the project or was written in
 # a session.
 OWN_INSTRUCTIONS = frozenset({"Managed", "User"})
-# The kind of the event that tells of the files read as instructions, and
-# of the one that tells what Claude Code said in the place of a prompt.
-# Each kind is a name given here, never a value of the transcript.
+# The kind of the event that tells of the files read as instructions, of
+# the one that tells of the skills listed, and of the one that tells what
+# Claude Code said in the place of a prompt. Each kind is a name given
+# here, never a value of the transcript.
 INSTRUCTIONS = "instructions"
+SKILLS = "skills"
 # What Claude Code attaches for a file of instructions it read later on
 NESTED = "nested_memory"
 # What it attaches for a file that changed since the model read it, and
@@ -102,6 +104,17 @@ NOT_FROM_YOU = "NOT FROM YOU"
 # compact_summary_events and interrupted_event
 COMPACT_SUMMARY = "compact_summary"
 INTERRUPTED = "interrupted"
+# Of a change the session published, each value of its event by the key
+# of the entry that gives it: the repository and the identifier are named
+# as those of a pull request linked are (see Asides._pr_linked)
+_PUBLISHED_FIELDS = {
+    "provider": "provider",
+    "url": "url",
+    "repository": "repo",
+    "identifier": "identifier",
+    "action": "action",
+    "branch": "branch",
+}
 # How Claude Code 2.1.326 starts the summary of a conversation it
 # compacted, after a line of its own about artifacts when it has one: its
 # opening, then the names of the tools used before, in tags that read as
@@ -364,18 +377,20 @@ TEXTS_HELD = {
     "dir_sync_notice": Attached("directory synced", _field("content")),
     "sandbox_instructions": Attached("sandbox instructions", _field("content")),
 }
-# How each is told, and the content of a skill
-_HELD_SHOWN = {
+# How each kind of text put before the model is told: those of given.py,
+# the content of a skill and those of TEXTS_HELD, the later of a kind
+# named twice
+_GIVEN_SHOWN = {
+    **{kind: attached.shown for kind, attached in GIVEN_ATTACHED.items()},
     SKILL_GIVEN: "skill given",
     **{kind: held.shown for kind, held in TEXTS_HELD.items()},
 }
 
 
 def given_shown(kind: str) -> str:
-    """How a kind of text put before the model is told, of given.py's or
-    of TEXTS_HELD, or the content of a skill: the kind as it is for
-    another."""
-    return _HELD_SHOWN.get(kind) or shown_of(kind) or kind
+    """How a kind of text put before the model is told, see _GIVEN_SHOWN:
+    the kind as it is for another."""
+    return _GIVEN_SHOWN.get(kind) or kind
 
 
 @dataclass(frozen=True)
@@ -385,7 +400,7 @@ class Held(Given):
 
     @property
     def what(self) -> str:
-        return _HELD_SHOWN[self.kind]
+        return _GIVEN_SHOWN[self.kind]
 
     @property
     def line(self) -> str:
@@ -860,7 +875,7 @@ class Asides:
         line = f"skills: {number}{more} listed"
         if self._verbose and skills:
             line += ": " + ", ".join(skills)
-        fields = {"kind": "skills", "count": number, "names": skills}
+        fields = {"kind": SKILLS, "count": number, "names": skills}
         return [Event(when, who, Kind.CONTEXT, [line], fields)]
 
     def _told(self, given: dict, when: float, who: Who) -> list[Event]:
@@ -1030,12 +1045,10 @@ class Asides:
 
     def _published(self, entry: dict, when: float, who: Who) -> list[Event]:
         """A change the session had published for review, a pull request
-        created or pushed to, as Claude Code noted it: where, and how."""
-        about = {
-            key: kept(entry.get(key))
-            for key in ("provider", "url", "repo", "identifier", "action", "branch")
-        }
-        named = [about["action"], about["repo"], about["identifier"]]
+        created or pushed to, as Claude Code noted it: where, and how. Its
+        values named as those of a pull request linked, see _pr_linked."""
+        about = {name: kept(entry.get(key)) for name, key in _PUBLISHED_FIELDS.items()}
+        named = [about["action"], about["repository"], about["identifier"]]
         if about["branch"]:
             named.append(f"branch {about['branch']}")
         said = ", ".join(shortened(flat(one)) for one in named if one)
@@ -1053,12 +1066,10 @@ class Asides:
             return []
         self._linked = url
         number, repo = counted(entry.get("prNumber")), kept(entry.get("prRepository"))
-        named = ([f"#{number}"] if number is not None else []) + (
-            [repo] if repo else []
-        )
-        said = shortened(flat(", ".join(named)))
+        identifier = f"#{number}" if number is not None else ""
+        said = shortened(flat(", ".join(filter(None, (identifier, repo)))))
         line = f"pull request: {shortened(flat(url))}" + (f" ({said})" if said else "")
-        fields = {"url": url, "number": number, "repository": repo}
+        fields = {"url": url, "repository": repo, "identifier": identifier}
         return [Event(when, who, Kind.PUBLISHED, [line], fields)]
 
     def _denied(self, entry: dict, when: float, who: Who) -> list[Event]:

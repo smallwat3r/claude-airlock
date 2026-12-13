@@ -1,0 +1,55 @@
+// The filters the pages lead into a conversation's events with (see
+// EventQuery of queries.py): what follows an event to what is tied to
+// it, the events of turns, of what they are and around one, and those a
+// page finds by what went wrong, was flagged or was told.
+
+/**
+ * The filter that follows an event to what is tied to it (see ties.py)
+ * @param {string} value
+ */
+export const followQuery = (value) => `link:${value}`;
+
+/**
+ * The filter of the events of turns, by their numbers (see turns.py):
+ * turn:3 of one, turn:1,2 of several
+ * @param {...number} numbers
+ */
+export const turnQuery = (...numbers) => `turn:${numbers.join(",")}`;
+
+/**
+ * The filter of the events around one, by its place (see NEAR_EVENTS of
+ * views.py): what led to it and what came of it
+ * @param {number} place
+ */
+export const nearQuery = (place) => `near:${place}`;
+
+/**
+ * The filter of the events of what they are, by name: what:hook of one,
+ * what:mode,model of several
+ * @param {...string} whats
+ */
+export const whatQuery = (...whats) => `what:${whats.join(",")}`;
+
+// The filters the pages lead into the events with, by what they find:
+// all that went wrong and the calls that failed; what was flagged, by
+// what the line of each says (the phrase of each sign of planted
+// instructions, see FLAG of planted.py, the flags of outcomes.py, and
+// REMOVED and PUT_IN of session_trace.py); and what a conversation was
+// told and how it was set, by what each event is (see told.py)
+export const EVENT_QUERY = Object.freeze({
+  wrong: "is:wrong",
+  failedCalls: "is:call is:wrong",
+  planted: '"possible injection"',
+  outsideSandbox: '"outside sandbox"',
+  secrets: '"secrets file"',
+  removed: '"removed from the transcript"',
+  putIn: '"put in the transcript later"',
+  context: whatQuery("context"),
+  skills: `${whatQuery("context")} "skills:"`,
+  hooks: whatQuery("hook"),
+  switches: whatQuery("mode", "model"),
+  api: whatQuery("api"),
+  memory: whatQuery("memory"),
+  published: whatQuery("published"),
+  remote: whatQuery("remote"),
+});

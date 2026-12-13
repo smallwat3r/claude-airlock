@@ -22,10 +22,10 @@ from packets import (
     read_parts,
     tcp,
 )
-from transcribed import PROJECT, call
+from transcribed import PROJECT, call, events, hook
 
 from claude_airlock.dashboard import reach as reach_module
-from claude_airlock.dashboard.api import near_of
+from claude_airlock.dashboard.api import NO_PLACE, PLACE, numbers_of
 from claude_airlock.dashboard.catalogue import Project, Run, Status
 from claude_airlock.dashboard.reach import (
     NOT_RECORDED,
@@ -67,9 +67,8 @@ from claude_airlock.report.records.recorded import CAPTURE_HELD
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Network
 from claude_airlock.report.transcripts.summary import (
+    Counted,
     Flagged,
-    Read,
-    Written,
     session_figures,
 )
 from claude_airlock.sandbox.net.networks import EGRESS_PROXY
@@ -390,16 +389,19 @@ class ShownTest:
         )
         flagged.wrong = Wrong.PART
         assert "failed" not in listed(flagged)
-        for ended, said in (
-            ("failed", True),
-            ("failed to run", True),
-            ("blocked", False),
+        # A hook that failed or failed to run, as its attachment says or
+        # by its exit code, not one that went wrong otherwise
+        for kind, given, said in (
+            ("hook_non_blocking_error", {"exitCode": 1}, True),
+            ("hook_error_during_execution", {}, True),
+            ("hook_success", {"exitCode": 2}, True),
+            ("hook_blocking_error", {}, False),
+            ("hook_cancelled", {}, False),
+            ("hook_success", {"exitCode": 0}, False),
         ):
-            hook = Event(1.0, Who.CLAUDE, Kind.HOOK, ["h"], {"ended": ended})
-            assert listed(hook).get("failed", False) is said, ended
-        # A tool named as the kind is no hook
-        named = Event(1.0, Who.CLAUDE, "hook", ["h"], {"ended": "failed"}, call=True)
-        assert "failed" not in listed(named)
+            (ran,) = events([hook(kind, "PostToolUse", command="make", **given)])
+            assert ran.kind is Kind.HOOK
+            assert listed(ran).get("failed", False) is said, kind
 
     def test_a_choice_takes_the_events_around_one_by_its_place(self):
         events = [
@@ -420,8 +422,9 @@ class ShownTest:
         ]
         # What is no place takes nothing, as it is typed
         for typed in (["x"], ["-1"], ["01"], ["1.5"]):
-            assert view.chosen(Choice(near=near_of(typed))) == [], typed
-        assert near_of(["7,0"]) >= {0, 7}
+            near = numbers_of(typed, PLACE, NO_PLACE)
+            assert view.chosen(Choice(near=near)) == [], typed
+        assert numbers_of(["7,0"], PLACE, NO_PLACE) >= {0, 7}
 
     def test_what_a_view_holds_is_counted_as_it_is_held(self):
         # A text with a character past the BMP is held at four bytes a
@@ -524,7 +527,7 @@ class CountedTest:
         paths = [f"/elsewhere/f{at}" for at in range(MOST_LISTED + 2)]
         figures = dataclasses.replace(
             session_figures([], "/project"),
-            written=Written(Counter(paths), set(paths[1:])),
+            written=Counted(Counter(paths), set(paths[1:])),
             pages=Counter({"a.test": 3, "b.test": 1}),
         )
         said = figures_said(figures)
@@ -553,16 +556,17 @@ class CountedTest:
             # A command reads what it likes: the commands tab has it
             call("b1", "Bash", command="cat /etc/passwd"),
         ]
-        read = session_figures(entries, PROJECT).read
-        assert read.files == Counter({"/etc/hosts": 1, "src/a.py": 2})
-        assert read.files_outside == {"/etc/hosts"}
-        assert set(read.searches) == {
+        figures = session_figures(entries, PROJECT)
+        read, searched = figures.read, figures.searched
+        assert read.counts == Counter({"/etc/hosts": 1, "src/a.py": 2})
+        assert read.outside == {"/etc/hosts"}
+        assert set(searched.counts) == {
             "Grep TODO",
             "Grep key in /home/me/.ssh",
             "Glob /etc/**/*.conf",
             "Glob **/*.py in ../other",
         }
-        assert read.searches_outside == {
+        assert searched.outside == {
             "Grep key in /home/me/.ssh",
             "Glob /etc/**/*.conf",
             "Glob **/*.py in ../other",
@@ -570,14 +574,15 @@ class CountedTest:
 
     def test_the_files_read_outside_the_project_first_never_lost_past_the_most(self):
         inside = Counter({f"/project/f{at}": 9 for at in range(MOST_LISTED)})
-        read = Read(
-            inside + Counter({"/etc/hosts": 1}),
-            {"/etc/hosts"},
+        read = Counted(inside + Counter({"/etc/hosts": 1}), {"/etc/hosts"})
+        searched = Counted(
             Counter({"Grep TODO": 4, "Grep key in /home/me/.ssh": 1}),
             {"Grep key in /home/me/.ssh"},
         )
         said = figures_said(
-            dataclasses.replace(session_figures([], "/project"), read=read)
+            dataclasses.replace(
+                session_figures([], "/project"), read=read, searched=searched
+            )
         )
         assert len(said["read"]) == MOST_LISTED
         assert said["read"][0] == {"name": "/etc/hosts", "count": 1, "outside": True}

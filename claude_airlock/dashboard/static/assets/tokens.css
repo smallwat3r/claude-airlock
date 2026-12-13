@@ -92,8 +92,13 @@
   --size-event: 2.75rem;
   --size-topbar: 2.25rem;
   --size-statusline: 1.5rem;
+  /* What is scrolled to stays under the bar at the top by a gap, and the
+     page leaves room at its end */
+  --inset-top: calc(var(--size-topbar) + var(--space-2));
+  --page-end: var(--space-6);
   /* The least a conversation's tab takes of the line of them */
   --size-tab-min: 9rem;
+  --size-tool-share: 9rem;
   --size-page: 120rem;
   --size-feed: 32rem;
   --size-feed-one: 24rem;

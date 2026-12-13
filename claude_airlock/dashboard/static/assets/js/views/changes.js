@@ -3,19 +3,18 @@
 // last changed. A row opens on its calls, each with when it came, in
 // which turn, why Claude made it, and what it changed, read from its
 // event as it is opened: the diff of an edit, or what a write put in the
-// file. Read apart from the trace, again as it is (see Dashboard.changes
+// file. Read apart from the trace, again as it is (see Dashboard.section
 // of api.py).
 
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api, isAbort } from "../api.js";
 import * as fmt from "../format.js";
-import { useAnswer } from "../hooks.js";
-import { link } from "../router.js";
-import { diffKind, followQuery, turnQuery } from "../components/events.js";
+import { followQuery, turnQuery } from "../filters.js";
+import { diffKind } from "../components/events.js";
 import { dataTable, wrongRow } from "../components/table.js";
 import { Empty, ErrorState, Loading, Tag } from "../components/ui.js";
-import { Failed, FailedCount } from "./parts.js";
+import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "./parts.js";
 
 /** @import { Column } from "../components/table.js" */
 /** @import { ChangedFile, EventAnswer, FileChange, TraceRead } from "../types" */
@@ -125,22 +124,14 @@ function ChangeItem({ change, slug, id, made, open }) {
         h("span", { class: "change__time" }, fmt.time(change.t)),
         change.turn
           ? h(
-              "a",
-              {
-                class: "link",
-                href: link.conversation(slug, id, turnQuery(change.turn), "events"),
-                title: `The turn, in the events: ${turnQuery(change.turn)}`,
-              },
+              EventsLink,
+              { slug, id, q: turnQuery(change.turn), title: "The turn" },
               `turn ${change.turn}`,
             )
           : null,
         h(
-          "a",
-          {
-            class: "link",
-            href: link.conversation(slug, id, followQuery(change.link), "events"),
-            title: `The call, in the events: ${followQuery(change.link)}`,
-          },
+          EventsLink,
+          { slug, id, q: followQuery(change.link), title: "The call" },
           `${change.tool} ${change.link}`,
         ),
         h("span", { class: "change__lines" }, linesSaid(change)),
@@ -176,13 +167,7 @@ function FileChanges({ file, slug, id, made }) {
         h(ChangeItem, { key: change.link || String(change.i), change, slug, id, made, open }),
       ),
     ),
-    file.more
-      ? h(
-          "p",
-          { class: "unlisted" },
-          `the first ${fmt.count(file.changes.length)} calls are listed, ${fmt.count(file.more)} after them are not`,
-        )
-      : null,
+    h(CutShort, { listed: file.changes.length, more: file.more, what: "calls" }),
   ];
 }
 
@@ -243,14 +228,10 @@ const FILE_COLUMNS = [
  * @param {{ slug: string, id: string, trace: TraceRead }} props
  */
 export function ChangesTable({ slug, id, trace }) {
-  const reading = useAnswer((signal) => api.changes(slug, id, signal), [slug, id, trace.made]);
-  const { answer, problem, reload } = reading;
+  const reading = useTracePart(api.changes, slug, id, trace);
+  const { answer } = reading;
   if (!trace.changes.changes) return h(Empty, { text: "no file was changed" });
-  if (!answer) {
-    return problem
-      ? h(Failed, { problem, retry: reload })
-      : h(Loading, { label: "reading the changes" });
-  }
+  if (!answer) return h(PartPending, { reading, label: "reading the changes" });
   const { made } = answer;
   return [
     dataTable({

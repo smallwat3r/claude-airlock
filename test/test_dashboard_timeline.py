@@ -9,7 +9,7 @@ from pathlib import Path
 
 from claude_airlock.dashboard import timeline as timeline_module
 from claude_airlock.dashboard.timeline import SLOWEST, Timeline
-from claude_airlock.dashboard.views import made_view
+from claude_airlock.dashboard.views import Section, made_view
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
@@ -188,5 +188,5 @@ def test_a_view_holds_its_timeline_and_its_summary_what_each_tool_took():
     ]
     trace = SessionTrace([], events, session_figures([], "/p"), "", 0, Flagged())
     view = made_view(Path("c.jsonl"), trace, 5.0)
-    assert [one["tool"] for one in view.timeline["calls"]] == ["Bash"]
+    assert [one["tool"] for one in view.section(Section.TIMELINE)["calls"]] == ["Bash"]
     assert view.summary()["timed"]["tools"][0]["seconds"] == 2.0

@@ -23,16 +23,16 @@ from .planted import Planted, flagged, planted
 
 # The tools that write a file
 FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
+# The tool of Claude Code's that reads a file, and those that search a
+# directory
+READ_TOOL = "Read"
+GLOB = "Glob"
+GREP = "Grep"
+SEARCH_TOOLS = frozenset({GREP, GLOB})
 # The tools of Claude Code's own that read or write a file by its path,
 # in its own process: the record of processes has their use as Claude
 # Code's, when it sees it at all. Those that search a directory too.
-OWN_FILE_TOOLS = frozenset(
-    {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Grep", "Glob"}
-)
-GLOB = "Glob"
-SEARCH_TOOLS = frozenset({"Grep", GLOB})
-# The tool of Claude Code's that reads a file
-READ_TOOL = "Read"
+OWN_FILE_TOOLS = frozenset({READ_TOOL, *FILE_TOOLS, "MultiEdit", *SEARCH_TOOLS})
 # The arguments they are given a file or a directory by
 PATH_KEYS = ("file_path", "notebook_path", "path")
 # What follows a call on a file of secrets, with the kind of its secrets

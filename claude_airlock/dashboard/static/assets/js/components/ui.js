@@ -2,10 +2,10 @@
 
 import { h } from "preact";
 import { useEffect, useId, useState } from "preact/hooks";
-import { copyText, cx } from "../dom.js";
+import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { Icon } from "../icons.js";
-import { toast } from "./toasts.js";
+import { copySaying } from "./toasts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { ConversationRef, RunStatus } from "../types" */
@@ -116,6 +116,24 @@ export function ShowAll({ all, first, total, onToggle, className }) {
 }
 
 /**
+ * A list of total items shown by its first few at first: most, how many
+ * of them to show, and more, the button that shows all of them or that
+ * few again (see ShowAll), none where there are no more than first
+ * @param {number} total
+ * @param {number} first
+ * @param {string} [className] Of the button
+ * @returns {{ most: number, more: ComponentChildren }}
+ */
+export function useFirst(total, first, className) {
+  const [all, setAll] = useState(false);
+  const cut = total > first;
+  return {
+    most: cut && !all ? first : total,
+    more: cut ? h(ShowAll, { all, first, total, onToggle: () => setAll(!all), className }) : null,
+  };
+}
+
+/**
  * Which rows of a list are open, by their keys: a key stays open as the
  * list is read again, sorted or filtered, its row with it
  */
@@ -183,6 +201,7 @@ export function Panel({
                   {
                     class: "panel__fold",
                     type: "button",
+                    "data-label": title,
                     "aria-expanded": String(open),
                     "aria-controls": bodyId,
                     onClick: () => {
@@ -208,6 +227,44 @@ export function Panel({
       },
       folds && !open ? null : children,
     ),
+  );
+}
+
+/**
+ * A box of a list or a table among others in a panel, lighter than a
+ * Panel: its title, how many it lists, what acts on it at the end of its
+ * title, then what it holds, or what it says with nothing. listed: how
+ * many it lists, said where there are any, of all there are where it
+ * lists fewer (see listedCount). count: what is said in their place,
+ * where how many is not of what it lists. level: that of its title's
+ * heading, 3 unless within a box of level 3. tone: that of its border,
+ * where what it holds went wrong.
+ * @param {{ title: string, listed?: number, all?: number, count?: ComponentChildren, level?: 3 | 4, tone?: Tone | null, className?: string, actions?: ComponentChildren, empty?: string, children?: ComponentChildren }} props
+ */
+export function Box({
+  title,
+  listed,
+  all,
+  count,
+  level = 3,
+  tone,
+  className,
+  actions,
+  empty = "none",
+  children,
+}) {
+  const counted = count ?? (listed ? fmt.listedCount(listed, all) : null);
+  const said = [title, counted ? h("span", { class: "box__count" }, counted) : null];
+  const held = Array.isArray(children) ? children.some(Boolean) : Boolean(children);
+  return h(
+    "section",
+    { class: cx("box", tone && `box--${tone}`, className) },
+    h(
+      `h${level}`,
+      { class: cx("box__title", Boolean(actions) && "box__title--linked") },
+      actions ? [h("span", null, said), actions] : said,
+    ),
+    held ? children : h("p", { class: "text-quiet" }, empty),
   );
 }
 
@@ -373,9 +430,7 @@ export function CopyButton({ text, label = "Copy" }) {
   const copy = async (event) => {
     event.stopPropagation();
     event.preventDefault();
-    const done = await copyText(text);
-    setCopied(done);
-    toast(done ? "copied" : "the browser did not allow copying", done ? "good" : "warning");
+    setCopied(await copySaying(text));
   };
   return h(
     "button",

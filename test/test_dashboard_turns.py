@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from claude_airlock.dashboard.api import choice_of
+from claude_airlock.dashboard.api import NO_TURN, TURN_NUMBER, numbers_of
 from claude_airlock.dashboard.traces import Choice
-from claude_airlock.dashboard.turns import MOST_TURNS, SAID_WIDTH, Turns, covered
-from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.dashboard.turns import MOST_TURNS, Turns, covered
+from claude_airlock.dashboard.values import SAID_WIDTH
+from claude_airlock.dashboard.views import Section, TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
@@ -64,7 +65,7 @@ def turns_of(*events: Event) -> list[dict]:
     made = Turns()
     for place, event in enumerate(events):
         made.add(place, event)
-    return made.said(len(events))["turns"]
+    return made.said()["turns"]
 
 
 def a_view(*events: Event) -> TraceView:
@@ -129,10 +130,10 @@ def test_each_turn_has_its_share_of_the_cost_by_what_its_steps_used_priced():
         step(4.0, 0, 0, 1000),
         step(5.0, 0, 200, 0, who=Who.AGENT),
     ]
-    made = Turns()
+    made = Turns(cost=1.0)
     for place, event in enumerate(events):
         made.add(place, event)
-    first, second = made.said(len(events), cost=1.0)["turns"]
+    first, second = made.said()["turns"]
     # Priced against a token read anew: 100 at 1, 100 out at 5, 1,000
     # from the cache at 0.1 and a subagent's 200 at 1, 900 in all
     assert first["cost"] == 500 / 900
@@ -173,7 +174,7 @@ def test_what_the_turns_come_to():
     made = Turns()
     for place, event in enumerate(SESSION):
         made.add(place, event)
-    said = made.said(len(SESSION))
+    said = made.said()
     assert (said["took"], said["tools"], said["model"]) == (24.0, 11.0, 13.0)
     assert said["waited"] == 80.0
     assert said["more"] == 0
@@ -191,6 +192,24 @@ def test_a_call_still_running_takes_until_the_last_event():
     (turn,) = turns_of(prompt(0.0, "go"), running, result)
     assert turn["running"] is False
     assert (turn["calls"], turn["took"], turn["tools"]) == (1, 9.0, 6.0)
+
+
+def test_a_call_told_apart_from_its_result_is_said_by_the_call():
+    called = call(1.0, "1", "Bash", None)
+    called.fields["stage"] = Stage.CALL
+    result = call(4.0, "1", "Bash", 3.0)
+    result.fields["stage"] = Stage.RESULT
+    result.details = ["result: ok"]
+    (turn,) = turns_of(prompt(0.0, "go"), called, result)
+    (slow,) = turn["slowest"]
+    assert (slow["i"], slow["line"], slow["seconds"]) == (1, "$ Bash 1", 3.0)
+
+
+def test_a_result_whose_call_is_not_in_the_turn_ran_up_to_it():
+    result = call(10.0, "1", "Bash", 4.0)
+    result.fields["stage"] = Stage.RESULT
+    (turn,) = turns_of(prompt(0.0, "go"), result)
+    assert (turn["took"], turn["tools"], turn["calls"]) == (10.0, 4.0, 0)
 
 
 def test_a_subagent_s_calls_and_steps_are_counted_but_its_time_is_its_call_s():
@@ -274,13 +293,13 @@ def test_the_first_turns_are_said_the_others_counted():
     made = Turns()
     for place, event in enumerate(events):
         made.add(place, event)
-    said = made.said(len(events))
+    said = made.said()
     assert len(said["turns"]) == MOST_TURNS
     assert said["more"] == 3
     assert said["turns"][-1]["end"] == MOST_TURNS
     assert said["turns"][-1]["waited"] == 1.0
     # None at all
-    assert Turns().said(0)["turns"] == []
+    assert Turns().said()["turns"] == []
 
 
 def test_spans_side_by_side_take_their_time_once():
@@ -295,12 +314,12 @@ def test_the_events_of_a_turn_are_chosen_by_its_number():
     assert view.chosen(Choice(turns=frozenset({1, 2}))) == list(range(1, 14))
     # A turn there is not, or what is no number, takes nothing
     assert view.chosen(Choice(turns=frozenset({3}))) == []
-    nothing = choice_of((), (), "", "", (), turns=["x", "0"])
+    nothing = Choice(turns=numbers_of(["x", "0"], TURN_NUMBER, NO_TURN))
     assert nothing.turns == frozenset({0})
     assert view.chosen(nothing) == []
     # turn:2,1 is both, its whole a value that takes nothing as a name
     # of a tool with a comma would be
-    two = choice_of((), (), "", "", (), turns=["2,1"])
+    two = Choice(turns=numbers_of(["2,1"], TURN_NUMBER, NO_TURN))
     assert two.turns >= frozenset({1, 2})
     assert view.chosen(two) == list(range(1, 14))
     # With the other choices
@@ -315,4 +334,4 @@ def test_a_trace_s_summary_counts_its_turns_which_a_page_asks_for_apart():
     assert counted["longest"] == 20.0
     assert counted["interrupted"] == 1
     assert counted["waited"] == 80.0
-    assert [turn["n"] for turn in view.turns["turns"]] == [1, 2]
+    assert [turn["n"] for turn in view.section(Section.TURNS)["turns"]] == [1, 2]

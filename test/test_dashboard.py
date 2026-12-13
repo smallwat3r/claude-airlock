@@ -52,6 +52,7 @@ from claude_airlock.dashboard.traces import (
     Destination,
     shown_of,
 )
+from claude_airlock.dashboard.web.params import EventsAsked
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.launcher import Launcher
@@ -158,24 +159,30 @@ class JsonTest:
         assert api.names(["a,b", "c", ",", ""]) == {"a", "b", "c", "a,b", ","}
 
     def test_a_choice_of_events(self):
-        choice = api.choice_of(
-            ["user"], ["bash,read"], "1", "1", ["MAKE" * 100, " ", "Test"]
-        )
+        choice = EventsAsked(
+            who=["user"],
+            what=["bash,read"],
+            call="1",
+            wrong="1",
+            q=["MAKE" * 100, " ", "Test"],
+            not_who=["agent,user"],
+            not_what=["bash"],
+            turn=["2", "x"],
+            near=["0", "01"],
+        ).choice()
         assert choice.who == {"user"}
         assert choice.what == {"bash", "read", "bash,read"}
         assert choice.call is True
         assert choice.wrong is True
         assert choice.texts == (("make" * 100)[: queries.MOST_SEARCHED], "test")
-        assert (
-            len(api.choice_of([], [], "", "", ["a"] * 50).texts) == queries.MOST_TEXTS
-        )
-        assert api.choice_of([], [], "0", "", []).call is False
-        assert api.choice_of([], [], "x", "0", []).call is None
-        assert api.choice_of([], [], "", "0", []).wrong is False
-        assert api.choice_of([], [], "", "", []).wrong is None
-        against = api.choice_of([], [], "", "", [], ["agent,user"], ["bash"])
-        assert against.not_who == {"agent", "user", "agent,user"}
-        assert against.not_what == {"bash"}
+        assert choice.not_who == {"agent", "user", "agent,user"}
+        assert choice.not_what == {"bash"}
+        assert choice.turns == {2, api.NO_TURN}
+        assert choice.near == {0, api.NO_PLACE}
+        assert EventsAsked().choice() == traces.Choice()
+        assert api.switch_of("0") is False
+        assert api.switch_of("x") is None
+        assert api.switch_of(None) is None
 
 
 class KeptTest:
@@ -1437,32 +1444,32 @@ class ApiTest(LauncherTest):
                 self.dashboard.conversation(self.slug, name)
 
     def test_the_events_of_a_conversation_as_a_page_chooses(self):
-        everything = api.choice_of([], [], "", "", [])
+        everything = traces.Choice()
         said = self.dashboard.events(self.slug, self.CONVERSATION, everything)
         shown = [event["what"] for event in said["events"]]
         # The start is noted as the test runs, after the transcript's times
         assert shown == ["prompt", "step", "bash", "started"]
-        wrong = api.choice_of([], [], "", "1", [])
+        wrong = traces.Choice(wrong=True)
         (failed,) = self.dashboard.events(self.slug, self.CONVERSATION, wrong)["events"]
         assert failed["lines"][0] == "$ make test"
         # And those that went right, the opposite
-        right = api.choice_of([], [], "", "0", [])
+        right = traces.Choice(wrong=False)
         others = self.dashboard.events(self.slug, self.CONVERSATION, right)["events"]
         assert [event["what"] for event in others] == ["prompt", "step", "started"]
         whole = self.dashboard.event(self.slug, self.CONVERSATION, failed["i"])
         assert whole["event"]["i"] == failed["i"]
         # Every text is to be found, wherever each is
-        both = api.choice_of([], [], "", "", ["test", "make"])
+        both = traces.Choice(texts=queries.searched(["test", "make"]))
         texts = self.dashboard.events(self.slug, self.CONVERSATION, both)["events"]
         assert [event["what"] for event in texts] == ["bash"]
-        none = api.choice_of([], [], "", "", ["make", "nowhere"])
+        none = traces.Choice(texts=queries.searched(["make", "nowhere"]))
         assert self.dashboard.events(self.slug, self.CONVERSATION, none)["events"] == []
         # Past the last, none
         later = self.dashboard.events(self.slug, self.CONVERSATION, everything, 99)
         assert (later["offset"], later["events"]) == (4, [])
 
     def test_an_event_is_of_the_trace_its_place_was_read_from(self):
-        everything = api.choice_of([], [], "", "", [])
+        everything = traces.Choice()
         listed = self.dashboard.events(self.slug, self.CONVERSATION, everything)
         (bash,) = [one for one in listed["events"] if one["what"] == "bash"]
         place, made = bash["i"], listed["made"]
@@ -1494,7 +1501,9 @@ class ApiTest(LauncherTest):
         )
 
         def chosen(*given: list[str]) -> list[str]:
-            choice = api.choice_of(given[0], given[1], "", "", [], *given[2:])
+            who, what, not_who, not_what = [*given, [], []][:4]
+            asked = EventsAsked(who=who, what=what, not_who=not_who, not_what=not_what)
+            choice = asked.choice()
             said = self.dashboard.events(self.slug, session, choice)
             return [event["what"] for event in said["events"]]
 
@@ -1578,7 +1587,7 @@ class ApiTest(LauncherTest):
             self.dashboard.runs("nope")
 
     def test_the_events_the_latest_first(self):
-        everything = api.choice_of([], [], "", "", [])
+        everything = traces.Choice()
         latest = self.dashboard.events(
             self.slug, self.CONVERSATION, everything, latest_first=True
         )
@@ -1818,7 +1827,7 @@ class RunningApiTest(LauncherTest):
             self.host, "claude-proj", doors.Door.SSH_AGENT, did="list", keys=2
         )
         assert self.dashboard.conversation(self.slug, conversation)["live"] is True
-        everything = api.choice_of([], [], "", "", [])
+        everything = traces.Choice()
         said = self.dashboard.events(self.slug, conversation, everything)["events"]
         assert "ssh-agent" in [event["what"] for event in said]
 

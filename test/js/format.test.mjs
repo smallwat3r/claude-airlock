@@ -235,6 +235,24 @@ test("words are listed as a sentence has them", () => {
   assert.equal(fmt.listed(["a", "b", "c"]), "a, b and c");
 });
 
+test("a list given cut says how many it lists of all there are, one given whole how many alone", () => {
+  assert.equal(fmt.listedCount(12, 40), "12 of 40");
+  assert.equal(fmt.listedCount(12, 12), "12");
+  assert.equal(fmt.listedCount(12), "12");
+  assert.equal(fmt.listedCount(3, 25000), "3 of 25K");
+});
+
+test("the first names of a list are said with their counts, two unless said otherwise", () => {
+  const items = [
+    { name: "Read", count: 12 },
+    { name: "Bash", count: 6 },
+    { name: "Edit", count: 3 },
+  ];
+  assert.equal(fmt.topSaid(items), "Read 12, Bash 6");
+  assert.equal(fmt.topSaid(items, 3), "Read 12, Bash 6, Edit 3");
+  assert.equal(fmt.topSaid([]), "");
+});
+
 // Noon of a day, in seconds, the tests' clock being UTC (see page.mjs)
 const noon = (year, month, day) => Date.UTC(year, month - 1, day, 12) / 1000;
 const NOW = noon(2026, 12, 10);
@@ -284,4 +302,15 @@ test("a subagent is told apart by the tint of its number, its calls in the same,
   }
   assert.equal(fmt.agentOf("a3"), "a3");
   assert.equal(fmt.agentOf("a12.4"), "a12");
+});
+
+test("a subagent's number is that of its link, for a12 to come after a3, none of no subagent", () => {
+  assert.equal(fmt.agentNumber("a3"), 3);
+  assert.equal(fmt.agentNumber("a12"), 12);
+  assert.equal(fmt.agentNumber("a12.4"), 12);
+  assert.deepEqual(
+    ["a12", "a3", "a1"].sort((one, other) => fmt.agentNumber(one) - fmt.agentNumber(other)),
+    ["a1", "a3", "a12"],
+  );
+  for (const link of ["", "7", "n2", "a", "xa3"]) assert.equal(fmt.agentNumber(link), 0, link);
 });

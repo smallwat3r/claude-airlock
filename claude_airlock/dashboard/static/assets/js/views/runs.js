@@ -87,7 +87,7 @@ export function Runs({ q }) {
         placeholder:
           "status:running net:open project:api reached:pypi.org since:1d -status:ended words",
         label:
-          "Filter the sessions: status:, net:, project:, reached:, a minus for the opposite, and words",
+          "Filter the sessions: status:, net:, project:, reached:, since: for those that ran since a time, a minus for the opposite, and words",
       }),
       h(
         "div",

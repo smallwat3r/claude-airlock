@@ -7,7 +7,7 @@ import {
   asks,
   highlighted,
   parseQuery,
-  pressedQuery,
+  toggledQuery,
   search,
   statusWord,
 } from "/assets/js/components/search.js";
@@ -167,8 +167,8 @@ test("a button shows pressed while the filter asks what it does, in any order, t
 
 test("a button writes its keys over those typed, and pressed lets go of them, the words kept", () => {
   const known = ["who", "what", "is", "link"];
-  assert.equal(pressedQuery("link:a2", "link:a1 redis", known, false), "link:a2 redis");
-  assert.equal(pressedQuery("link:a1", "link:a1 redis", known, true), "redis");
-  assert.equal(pressedQuery("link:a1", "link:a1", known, true), "");
-  assert.equal(pressedQuery("", "is:wrong redis", known, false), "redis");
+  assert.equal(toggledQuery("link:a2", "link:a1 redis", known), "link:a2 redis");
+  assert.equal(toggledQuery("link:a1", "link:a1 redis", known), "redis");
+  assert.equal(toggledQuery("link:a1", "link:a1", known), "");
+  assert.equal(toggledQuery("", "is:wrong redis", known), "redis");
 });

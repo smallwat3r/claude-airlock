@@ -201,7 +201,7 @@ def _taken_out_header(taken: Sequence[Event]) -> list[str]:
     transcripts that are still there, none when nothing did: the counts
     of the header are of the transcripts as they are now, and a call
     whose failure was taken out of one would read as none there."""
-    failed = sum(bool(event.fields.get("failed")) for event in taken)
+    failed = sum(event.call and event.fields.get("failed") is True for event in taken)
     planted = sum(bool(event.fields.get(INJECTION)) for event in taken)
     said = [f"{failed} calls FAILED"] if failed else []
     said += [read_said(planted)] if planted else []

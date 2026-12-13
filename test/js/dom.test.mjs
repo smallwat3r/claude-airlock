@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextFitting } from "/assets/js/dom.js";
+import { keyStep, nextFitting, stepped } from "/assets/js/dom.js";
 
 // Rows 1 and 4 of 6 fit
 const fits = (/** @type {number} */ at) => at === 1 || at === 4;
@@ -27,4 +27,24 @@ test("past the last that fits, or of no row that does, none", () => {
     nextFitting(3, -1, 1, () => false),
     -1,
   );
+});
+
+test("the arrows step one item, Home and End to either end, other keys none", () => {
+  assert.equal(keyStep("ArrowRight"), 1);
+  assert.equal(keyStep("ArrowLeft"), -1);
+  assert.equal(keyStep("Home"), -Infinity);
+  assert.equal(keyStep("End"), Infinity);
+  assert.equal(keyStep("a"), null);
+  assert.equal(keyStep("toString"), null);
+});
+
+test("a step goes on from an item, from none to the first or the last, never past either end", () => {
+  assert.equal(stepped(5, 2, 1), 3);
+  assert.equal(stepped(5, 2, -1), 1);
+  assert.equal(stepped(5, 4, 1), 4);
+  assert.equal(stepped(5, 0, -1), 0);
+  assert.equal(stepped(5, -1, 1), 0);
+  assert.equal(stepped(5, -1, -1), 4);
+  assert.equal(stepped(5, -1, Infinity), 4);
+  assert.equal(stepped(5, 3, -Infinity), 0);
 });

@@ -1,8 +1,9 @@
 // What the pages do the same way as they are drawn: read the API, name
 // the tab they are in, follow a value no more often than they can draw
-// it, and ask for more of a list as its end comes into view.
+// it, ask for more of a list as its end comes into view, measure how
+// wide a drawing has room to be, and hold what a link goes to in view.
 
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
 import { scrollerOf, viewOf } from "./dom.js";
 import { goLocked } from "./router.js";
@@ -128,14 +129,31 @@ export function useNearEnd(end, more) {
   useEffect(() => {
     const element = end.current;
     if (!element) return undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) latest.current();
-      },
-      { root: scrollerOf(element), rootMargin: NEAR_END },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
+    /** @type {IntersectionObserver | null} */
+    let observer = null;
+    /** @type {HTMLElement | null} */
+    let root = null;
+    // Watched within the box that scrolls it, and again within another
+    // as the window is made wide or narrow enough for that to change
+    const watch = () => {
+      const now = scrollerOf(element);
+      if (observer && now === root) return;
+      observer?.disconnect();
+      root = now;
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) latest.current();
+        },
+        { root, rootMargin: NEAR_END },
+      );
+      observer.observe(element);
+    };
+    watch();
+    window.addEventListener("resize", watch);
+    return () => {
+      window.removeEventListener("resize", watch);
+      observer?.disconnect();
+    };
   }, [end]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -143,4 +161,57 @@ export function useNearEnd(end, more) {
     });
     return () => cancelAnimationFrame(frame);
   });
+}
+
+/**
+ * The width of an element in whole pixels, as it is laid out and again as
+ * it changes: 0 until it is measured
+ * @param {RefObject<HTMLElement | null>} ref
+ */
+export function useWidth(ref) {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (next > 0) setWidth(next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+// How long an element a link goes to is held at the top while what is
+// above it is drawn, and what the reader does that lets it go at once
+const HOLD = Object.freeze({
+  ms: 4000,
+  letGoOn: Object.freeze(["wheel", "touchstart", "keydown", "pointerdown"]),
+});
+
+/**
+ * Bring the element of an id to the top as the page is first drawn, by
+ * show, and hold it there while what is above it is read after it:
+ * brought back each time its parent changes size, until the reader moves
+ * or a few seconds pass. Nothing for no id, or one of no element.
+ * @param {string | null} id
+ * @param {(element: Element) => void} show
+ */
+export function useHeldAtTop(id, show) {
+  useEffect(() => {
+    const element = id === null ? null : document.getElementById(id);
+    if (!element) return undefined;
+    show(element);
+    const held = new ResizeObserver(() => show(element));
+    if (element.parentElement) held.observe(element.parentElement);
+    const stop = () => {
+      held.disconnect();
+      clearTimeout(timer);
+      for (const kind of HOLD.letGoOn) window.removeEventListener(kind, stop);
+    };
+    const timer = setTimeout(stop, HOLD.ms);
+    for (const kind of HOLD.letGoOn) window.addEventListener(kind, stop, { passive: true });
+    return stop;
+  }, []);
 }

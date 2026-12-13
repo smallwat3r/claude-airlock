@@ -60,15 +60,23 @@ export function toast(
 }
 
 /**
- * Copy the text a toast offers, then say whether it was
- * @param {Copied} copy
+ * Copy a text, then say for a moment whether it was, as done says where
+ * it was. Whether it was.
+ * @param {string} text
+ * @param {string} [done]
  */
-async function copyOffered(copy) {
-  const copied = await copyText(copy.text);
-  toast(copied ? copy.done : "the browser did not allow copying", copied ? "good" : "warning");
+export async function copySaying(text, done = "copied") {
+  const copied = await copyText(text);
+  toast(copied ? done : "the browser did not allow copying", copied ? "good" : "warning");
+  return copied;
 }
 
-/** @param {{ one: Toast }} props */
+/**
+ * One said: its text, a link where it leads to a page, and where it
+ * leads somewhere or offers a text to copy, the button for that and one
+ * that lets go of it before its time
+ * @param {{ one: Toast }} props
+ */
 function ToastItem({ one }) {
   const gone = () => leave(one.id);
   const { copy } = one;
@@ -77,31 +85,31 @@ function ToastItem({ one }) {
     { class: cx("toast", `toast--${one.tone}`, one.leaving && "toast--leaving") },
     h("span", { class: "toast__glyph", "aria-hidden": "true" }),
     one.href
-      ? [
-          h(
-            "a",
-            { class: "toast__text link", href: one.href, title: one.title, onClick: gone },
-            one.message,
-          ),
-          copy
-            ? h(
-                "button",
-                {
-                  class: "btn btn--sm toast__copy",
-                  type: "button",
-                  title: `copy ${copy.text}`,
-                  onClick: () => copyOffered(copy),
-                },
-                copy.label,
-              )
-            : null,
-          h(
-            "button",
-            { class: "toast__close", type: "button", "aria-label": "Dismiss", onClick: gone },
-            "×",
-          ),
-        ]
+      ? h(
+          "a",
+          { class: "toast__text link", href: one.href, title: one.title, onClick: gone },
+          one.message,
+        )
       : h("span", { class: "toast__text" }, one.message),
+    copy
+      ? h(
+          "button",
+          {
+            class: "btn btn--sm toast__copy",
+            type: "button",
+            title: `copy ${copy.text}`,
+            onClick: () => copySaying(copy.text, copy.done),
+          },
+          copy.label,
+        )
+      : null,
+    one.href || copy
+      ? h(
+          "button",
+          { class: "toast__close", type: "button", "aria-label": "Dismiss", onClick: gone },
+          "×",
+        )
+      : null,
   );
 }
 
