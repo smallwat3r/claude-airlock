@@ -35,6 +35,7 @@ const PRESETS = [
   { label: "ended", query: "status:ended" },
   { label: "cut short", query: "status:cut-short" },
   { label: "net open", query: "net:open" },
+  { label: "last day", query: "since:1d" },
 ];
 
 /**
@@ -83,7 +84,8 @@ export function Runs({ q }) {
       h(Presets, { items: PRESETS, filter, known: RUN_KEYS, label: "Show sessions" }),
       h(FilterInput, {
         filter,
-        placeholder: "status:running net:open project:api reached:pypi.org -status:ended words",
+        placeholder:
+          "status:running net:open project:api reached:pypi.org since:1d -status:ended words",
         label:
           "Filter the sessions: status:, net:, project:, reached:, a minus for the opposite, and words",
       }),

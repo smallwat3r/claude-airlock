@@ -151,6 +151,8 @@ class ListRoutesTest(RecordedTest):
         assert [one["id"] for one in runs["runs"]] == [run["id"]]
         assert (runs["total"], runs["all"], runs["left_out"]) == (1, 1, 0)
         assert self.said("/runs?status=running")["runs"] == []
+        assert self.said("/runs?since=0")["total"] == 1
+        assert self.said("/runs?not_since=0")["total"] == 0
         assert self.said("/runs?q=nowhere")["total"] == 0
         whole = self.said(f"/runs/{run['id']}")["run"]
         (conversation,) = whole["all_conversations"]

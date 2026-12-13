@@ -1918,6 +1918,30 @@ class RunQueryTest:
         assert taken(texts=("fix", "nowhere")) == []
         assert taken(sort="start", descending=False) == ["claude-api", "claude-web"]
 
+    def test_since_a_time_a_run_ran_at(self):
+        over = _Facts(a_run(start=100.0, over=200.0))
+        running = _Facts(
+            a_run(container="claude-web", over=None, status=Status.RUNNING)
+        )
+        # Not noted over: by when it started
+        cut = _Facts(
+            a_run(
+                container="claude-cut", start=300.0, over=None, status=Status.CUT_SHORT
+            )
+        )
+
+        def taken(
+            since: float | None = None, not_since: float | None = None
+        ) -> list[str]:
+            query = queries.RunQuery(since=since, not_since=not_since)
+            chosen, _ = query.chosen([over, running, cut])
+            return sorted(facts.run.container for facts in chosen)
+
+        assert taken(since=200.0) == ["claude-api", "claude-cut", "claude-web"]
+        assert taken(since=250.0) == ["claude-cut", "claude-web"]
+        assert taken(not_since=250.0) == ["claude-api"]
+        assert taken(since=350.0) == ["claude-web"]
+
     def test_where_a_run_reached_once_it_is_read(self):
         read = _Facts(a_run(), reached=reached("pypi.org"))
         pending = _Facts(a_run(container="claude-other"))

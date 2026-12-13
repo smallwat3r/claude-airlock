@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { wrongRow } from "/assets/js/components/table.js";
-import { placeGravity, runCommand, shellQuoted } from "/assets/js/views/parts.js";
+import { placeGravity, runAsk, runCommand, shellQuoted, sinceOf } from "/assets/js/views/parts.js";
 
 // What a session can name a transcript, or a user a directory, that a
 // shell would run, split or expand as it is
@@ -122,4 +122,24 @@ test("a row that went wrong has its bar and its tint, of its gravity, one that d
   assert.equal(wrongRow("warning"), "row--wrong row--warning");
   assert.equal(wrongRow(null), null);
   assert.equal(wrongRow(placeGravity(place({}))), null);
+});
+
+test("since: names a span back from now, today or a day, to the minute before it", () => {
+  const now = new Date(2026, 11, 13, 15, 30, 42).getTime();
+  const minute = (at) => Math.floor(at / 60000) * 60;
+  assert.equal(sinceOf("2h", now), minute(now - 2 * 3600 * 1000));
+  assert.equal(sinceOf("30m", now), minute(now - 30 * 60 * 1000));
+  assert.equal(sinceOf("1w", now), minute(now - 7 * 86400 * 1000));
+  assert.equal(sinceOf("today", now), new Date(2026, 11, 13).getTime() / 1000);
+  assert.equal(sinceOf("2026-12-01", now), new Date(2026, 11, 1).getTime() / 1000);
+});
+
+test("since: of no time is none, and asks for nothing", () => {
+  for (const word of ["", "2", "2y", "-2h", "2026-02-31", "2026-13-01", "yesterday", "1h2"]) {
+    assert.equal(sinceOf(word), null, word);
+  }
+  const asked = runAsk("since:soon -since:2026-12-01 build");
+  assert.equal(asked.since, null);
+  assert.equal(asked.not_since, new Date(2026, 11, 1).getTime() / 1000);
+  assert.deepEqual(asked.q, ["build"]);
 });

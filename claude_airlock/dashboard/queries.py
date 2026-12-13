@@ -22,7 +22,7 @@ from typing import Any
 
 from ..report.session_list import SessionRow
 from ..settings import Host
-from .catalogue import Run
+from .catalogue import Run, Status
 from .conversations import Conversations
 from .mix import Mix
 from .reach import Reach, Reached
@@ -185,13 +185,22 @@ def _of_projects(
     return _of_words(project, projects, not_projects)
 
 
+def ran_since(run: Run, since: float) -> bool:
+    """Whether a run ran at a time since: one that runs, or was over then
+    or later, or of one not noted over, started then or later."""
+    if run.status is Status.RUNNING:
+        return True
+    return (run.over if run.over is not None else run.start) >= since
+
+
 @dataclass(frozen=True)
 class RunQuery:
     """What a list of runs takes: of those statuses, of those networks,
     of a project a word of which is the name or the slug of, that reached
-    a place a word of which is the host of, those not of each, and with
-    every text among the words of the run (see RunFacts.hay). In the
-    order of sort, see RUN_SORTS."""
+    a place a word of which is the host of, those not of each, that ran
+    at a time since (see ran_since) or not, and with every text among the
+    words of the run (see RunFacts.hay). In the order of sort, see
+    RUN_SORTS."""
 
     statuses: frozenset[str] = frozenset()
     not_statuses: frozenset[str] = frozenset()
@@ -201,6 +210,8 @@ class RunQuery:
     not_projects: frozenset[str] = frozenset()
     reached: frozenset[str] = frozenset()
     not_reached: frozenset[str] = frozenset()
+    since: float | None = None
+    not_since: float | None = None
     texts: tuple[str, ...] = ()
     sort: str = "start"
     descending: bool = True
@@ -217,6 +228,8 @@ class RunQuery:
             _within(run.status.value, self.statuses, self.not_statuses)
             and _within(net_of(run).value, self.nets, self.not_nets)
             and _of_projects(run, self.projects, self.not_projects)
+            and (self.since is None or ran_since(run, self.since))
+            and (self.not_since is None or not ran_since(run, self.not_since))
             and all(text in facts.hay for text in self.texts)
         )
         if not taken or not self.asks_reach:

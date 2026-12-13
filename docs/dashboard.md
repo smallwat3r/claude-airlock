@@ -313,7 +313,7 @@ A query takes words, all of which must match, and keys with values:
 | Where | Keys | Example |
 | --- | --- | --- |
 | Ctrl-K | `is`, `project`, `status` | `is:conv project:api redis` |
-| The sessions, and a project's | `status`, `net`, `project`, `reached` | `status:running reached:pypi.org` |
+| The sessions, and a project's | `status`, `net`, `project`, `reached`, `since` | `status:running since:2h` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
 | The events | `who`, `what`, `is`, `link`, `turn` | `who:claude what:bash,read -is:call is:wrong` |
@@ -322,6 +322,9 @@ A query takes words, all of which must match, and keys with values:
 - A minus before a key gives the opposite: `-is:call`.
 - Quotes keep words together, `"rate limit"`, and a value with commas:
   `what:"a,b"`.
+- `since` takes a span back from now (`30m`, `2h`, `3d`, `1w`), `today`
+  or a day (`2026-12-01`), and keeps the sessions that ran since then.
+  `-since:3d` keeps those that did not.
 - `status` takes `running`, `ended` or `cut`, and `net` takes `open` or
   `filtered`. `is` takes `call` and `wrong` in the events, `failed`,
   `denied`, `flagged` or `inbound` in the network, and `project`,
@@ -419,7 +422,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | --- | --- |
 | `GET /api/v1/meta` | the versions of the API and the dashboard, and when it started |
 | `GET /api/v1/overview` | the host, the totals, the sessions and the projects |
-| `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&q=...]` | the sessions a query matches, latest first |
+| `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&since=&q=...]` | the sessions a query matches, latest first. `since` and `not_since` take seconds since the epoch |
 | `GET /api/v1/runs/RUN` | one session, its conversations and its records |
 | `GET /api/v1/projects` | every project |
 | `GET /api/v1/projects/SLUG` | one project, and its conversations' totals |

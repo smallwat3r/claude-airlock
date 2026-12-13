@@ -34,6 +34,8 @@ from ..traces import Choice
 
 # The most names a parameter takes
 MOST_NAMES = 50
+# The latest time a parameter takes, the year 5138: past any a run had
+MOST_WHEN = 1e11
 
 Names = Annotated[list[str], Field(max_length=MOST_NAMES)]
 Words = Annotated[list[str], Field(max_length=MOST_TEXTS)]
@@ -41,6 +43,9 @@ Order = Literal["asc", "desc"]
 Offset = Annotated[int, Field(ge=0)]
 # A project by its slug, or every one
 Slug = Annotated[str, Field(pattern=f"^({SEGMENT.pattern})?$")]
+# A time, in seconds since the epoch: none before it, nor so far after it
+# that it is no time a run had, nor what is no number
+When = Annotated[float, Field(ge=0, le=MOST_WHEN)]
 Switch = Literal["0", "1"] | None
 
 
@@ -86,6 +91,8 @@ class RunsAsked(PageAsked):
     not_project: Names = []
     reached: Names = []
     not_reached: Names = []
+    since: When | None = None
+    not_since: When | None = None
     q: Words = []
     sort: Annotated[str, _sorted_by(RUN_SORTS)] = "start"
 
@@ -99,6 +106,8 @@ class RunsAsked(PageAsked):
             not_projects=lowered(self.not_project),
             reached=lowered(self.reached),
             not_reached=lowered(self.not_reached),
+            since=self.since,
+            not_since=self.not_since,
             texts=searched(self.q),
             sort=self.sort,
             descending=self.descending,

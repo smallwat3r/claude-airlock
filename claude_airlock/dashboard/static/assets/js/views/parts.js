@@ -233,13 +233,58 @@ export function useRunReloads(test = () => true) {
 }
 
 // The keys a filter of runs knows
-export const RUN_KEYS = ["status", "net", "project", "reached"];
+export const RUN_KEYS = ["status", "net", "project", "reached", "since"];
+
+// The spans since: takes, by their letter, in seconds
+/** @type {Readonly<Record<string, number>>} */
+const SPANS = { m: 60, h: 3600, d: 86400, w: 604800 };
+const SPAN = /^([0-9]{1,6})([mhdw])$/;
+const DAY = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+
+/**
+ * The time a value of since: names, in seconds since the epoch, to the
+ * minute before it for a query to stay the same within one: a span back
+ * from now (30m, 2h, 3d, 1w), the start of today or of a day
+ * (2026-12-01), as the browser's clock and zone have them. None for what
+ * names no time.
+ * @param {string} word
+ * @param {number} [now] In milliseconds
+ * @returns {number | null}
+ */
+export function sinceOf(word, now = Date.now()) {
+  const span = SPAN.exec(word);
+  /** @type {number | null} */
+  let at = null;
+  if (span) {
+    at = now / 1000 - Number(span[1]) * (SPANS[span[2] ?? ""] ?? 0);
+  } else if (word === "today") {
+    const today = new Date(now);
+    at = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() / 1000;
+  } else {
+    const day = DAY.exec(word);
+    const [year, month, date] = (day ?? []).slice(1).map(Number);
+    if (day && year !== undefined && month !== undefined && date !== undefined) {
+      const named = new Date(year, month - 1, date);
+      // A day that is not one, 2026-02-31, is none
+      if (named.getMonth() === month - 1) at = named.getTime() / 1000;
+    }
+  }
+  return at === null || at < 0 ? null : Math.floor(at / 60) * 60;
+}
+
+/**
+ * The first time some values of since: name, none where none does
+ * @param {readonly string[] | undefined} words
+ */
+const firstSince = (words) =>
+  (words ?? []).map((word) => sinceOf(word)).find((at) => at !== null) ?? null;
 
 /**
  * What the API is asked for a query of runs (see RunQuery of queries.py):
  * status:running (or cut, ended), net:open (or filtered), project:name,
- * reached:host, a minus before any for its opposite, and words each found
- * in the project, the container or the conversation
+ * reached:host, since:2h (see sinceOf) for those that ran since, a minus
+ * before any for its opposite, and words each found in the project, the
+ * container or the conversation
  * @param {string} text
  * @returns {Query}
  */
@@ -259,6 +304,8 @@ export function runAsk(text) {
     not_project: names(against.project),
     reached: names(terms.reached),
     not_reached: names(against.reached),
+    since: firstSince(terms.since),
+    not_since: firstSince(against.since),
     q: free.slice(0, MOST_TEXTS),
   };
 }
