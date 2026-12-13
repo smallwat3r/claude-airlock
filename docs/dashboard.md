@@ -127,9 +127,12 @@ failures, subagents and cost, and its network. It lists the latest 2,000
 conversations, and says how many more there are.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-duration), what `--trace` flagged in it, and its tabs. Here, the events
-filtered with `what:bash,net`: each command, then the connections it
-made, each as it opened and as it closed, with the process behind it.
+duration), what `--trace` flagged in it, and its tabs. Once you scroll
+past them, the tabs stay at the top of the page on one line, with a `!`
+where one has something wrong. The keys `1` to `9` and `0` open them in
+order, from anywhere on the page. Here, the events filtered with
+`what:bash,net`: each command, then the connections it made, each as it
+opened and as it closed, with the process behind it.
 
 ![A conversation's commands and their connections, under a button for
 each of its two subagents: a package install reaching pypi.org and
@@ -305,6 +308,7 @@ A query takes words, all of which must match, and keys with values:
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
+| `1` to `9`, `0` | open a conversation's tabs, in order |
 | `d` | show or hide the time since the previous event |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
 | `t` | switch the theme: the system's, light or dark |

@@ -2515,6 +2515,96 @@ button.ev__link:hover {
   color: var(--color-critical);
 }
 
+/* Pinned tabs, the key of each before its label: under the bar at the
+   top once the page scrolls past them, as long as their panel goes, and
+   then on one line, as tmux lists its windows. The mark at their place
+   sits a bar higher, for it to go past the top as they reach the bar */
+.tabs__mark {
+  position: relative;
+  top: calc(-1 * var(--size-topbar));
+  height: 0;
+}
+
+.tabs--pinned {
+  position: sticky;
+  top: var(--size-topbar);
+  z-index: var(--layer-pinned);
+}
+
+.tab__key {
+  margin-right: var(--space-2);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-tertiary);
+}
+
+.tab__mark {
+  display: none;
+  font-weight: var(--weight-bold);
+}
+
+.tab__mark--warning {
+  color: var(--color-warning);
+}
+
+.tab__mark--serious {
+  color: var(--color-serious);
+}
+
+.tab__mark--critical {
+  color: var(--color-critical);
+}
+
+.tabs--stuck {
+  background: var(--color-surface-bar);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.tabs--stuck::after {
+  border-bottom: 0;
+}
+
+.tabs--cards.tabs--stuck .tab {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  height: var(--size-row);
+  padding: 0 var(--space-3);
+  border-block: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tabs--cards.tabs--stuck .tab:first-child {
+  border-left-width: 0;
+}
+
+.tabs--cards.tabs--stuck .tab:hover {
+  background: var(--color-surface-hover);
+}
+
+.tabs--cards.tabs--stuck .tab[aria-selected="true"] {
+  background: var(--color-surface-page);
+  box-shadow: inset 0 calc(-1 * var(--size-indicator)) 0 var(--color-accent);
+}
+
+.tabs--stuck .tab__head {
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+}
+
+.tabs--cards.tabs--stuck .tab__count {
+  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+}
+
+.tabs--stuck .tab__detail {
+  display: none;
+}
+
+.tabs--stuck .tab__mark {
+  display: inline;
+}
+
 /* Over the tabs of a live conversation: when it was read, and reading it
    again */
 .live-bar {

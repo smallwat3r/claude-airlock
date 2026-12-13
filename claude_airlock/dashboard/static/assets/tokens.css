@@ -142,6 +142,7 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Layers */
+  --layer-pinned: 10;
   --layer-bars: 20;
   --layer-tooltip: 40;
   --layer-dialog: 60;

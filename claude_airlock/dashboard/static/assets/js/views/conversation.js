@@ -1631,6 +1631,7 @@ function TraceShown({
       items,
       label: "What the conversation did",
       cards: true,
+      pinned: true,
       initial: tab,
       onSelect: keepTab,
     }),

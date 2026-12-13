@@ -17,6 +17,7 @@ import * as store from "./store.js";
 import { alertsOn, sayAlert, switchAlerts } from "./components/alerts.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
+import { pressTab } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
 import { Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
@@ -152,6 +153,10 @@ const HELP = [
       [["o"], "show all the row holds, or less again"],
       [["esc"], "leave the filter"],
     ],
+  ],
+  [
+    "a conversation",
+    [[["1-9", "0"], "its tabs in order, 0 the tenth, kept at the top as the page scrolls"]],
   ],
   [
     "the events",
@@ -579,6 +584,11 @@ function keysOf(main) {
     if (action) {
       event.preventDefault();
       action();
+      return;
+    }
+    // A digit chooses a tab of the page, where its tabs take keys
+    if (!event.shiftKey && pressTab(main, event.key)) {
+      event.preventDefault();
       return;
     }
     // The arrows move through the rows as j and k do, and scroll a page
