@@ -118,8 +118,10 @@ export function useOpenRows() {
  * many it holds, what acts on it, then its body. flush: a body without
  * padding, for a table or a list that reaches the edges. label: what a
  * box without a title is read out as. folded: a box shown by its title
- * bar alone at first, which opens it, for what is seldom looked at.
- * @param {{ title?: string, count?: ComponentChildren, actions?: ComponentChildren, className?: string, flush?: boolean, label?: string, folded?: boolean, children?: ComponentChildren }} props
+ * bar alone at first, which opens it, for what is seldom looked at, and
+ * false for one open at first that folds, onFold told each time. level:
+ * that of its title's heading, 2 unless it is within another box.
+ * @param {{ title?: string, count?: ComponentChildren, actions?: ComponentChildren, className?: string, flush?: boolean, label?: string, folded?: boolean, onFold?: (open: boolean) => void, level?: 2 | 3, id?: string, children?: ComponentChildren }} props
  */
 export function Panel({
   title,
@@ -129,6 +131,9 @@ export function Panel({
   flush = false,
   label,
   folded,
+  onFold,
+  level = 2,
+  id,
   children,
 }) {
   const titleId = useId();
@@ -143,6 +148,7 @@ export function Panel({
     "section",
     {
       class: cx("panel", folds && !open && "panel--folded", className),
+      id,
       "aria-labelledby": title ? titleId : undefined,
       "aria-label": title ? undefined : label,
     },
@@ -151,7 +157,7 @@ export function Panel({
           "header",
           { class: "panel__head" },
           h(
-            "h2",
+            `h${level}`,
             { class: "panel__title", id: titleId },
             folds
               ? h(
@@ -161,7 +167,10 @@ export function Panel({
                     type: "button",
                     "aria-expanded": String(open),
                     "aria-controls": bodyId,
-                    onClick: () => setOpen(!open),
+                    onClick: () => {
+                      setOpen(!open);
+                      onFold?.(!open);
+                    },
                   },
                   h(Icon, { name: "chevron", className: "chevron" }),
                   title,

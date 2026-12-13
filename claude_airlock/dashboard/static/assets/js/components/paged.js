@@ -70,6 +70,7 @@ export function shownOf(shown, total, all, one = "", many = one ? `${one}s` : ""
  * @property {(answer: A) => readonly R[]} rowsOf
  * @property {(row: R) => string} rowKey
  * @property {number} page
+ * @property {number} first
  * @property {Pending<A> | null} pending
  * @property {((answer: A, shown: number, reading: boolean) => void) | undefined} onAnswer
  */
@@ -187,7 +188,7 @@ class Pages {
     this.tries = 0;
     clearTimeout(this.timer);
     return this.run(async (signal) => {
-      const answer = await this.fetch(0, this.inputs.page, signal);
+      const answer = await this.fetch(0, this.inputs.first, signal);
       if (!signal.aborted) this.shown(answer, this.inputs.rowsOf(answer), 0, true);
     });
   }
@@ -207,7 +208,7 @@ class Pages {
   // The same query, as many rows as are shown, a page of MOST_PAGE at a
   // time, and put in their place at once: of a list that changed
   reload() {
-    const want = Math.max(this.inputs.page, this.next);
+    const want = Math.max(this.inputs.first, this.next);
     return this.run(async (signal) => {
       const { rowsOf } = this.inputs;
       let answer = await this.fetch(0, Math.min(MOST_PAGE, want), signal);
@@ -238,8 +239,9 @@ class Pages {
  * what the page asks of it now, its query as the API takes it, a new one
  * reading the list anew. rowsOf(answer): the rows of an answer.
  * onAnswer(answer, shown, reading): told of each answer, with how many
- * rows are shown and whether it is still being read. endless: more rows
- * as the end of the list comes into view. reloads: a count the page
+ * rows are shown and whether it is still being read. page: how many rows
+ * each read asks for, first: of the first, page unless told. endless:
+ * more rows as the end of the list comes into view. reloads: a count the page
  * raises to have the list read again as it is. The rest is the table's,
  * see DataTable.
  * @template {Counts} A, R
@@ -249,6 +251,7 @@ class Pages {
  *   rowsOf: (answer: A) => readonly R[],
  *   onAnswer?: (answer: A, shown: number, reading: boolean) => void,
  *   page?: number,
+ *   first?: number,
  *   endless?: boolean,
  *   pending?: Pending<A> | null,
  *   reloads?: number,
@@ -266,6 +269,7 @@ export function PagedTable({
   rowsOf,
   onAnswer,
   page = 100,
+  first = page,
   endless = false,
   pending = null,
   reloads = 0,
@@ -282,7 +286,7 @@ export function PagedTable({
     }),
   );
   /** @type {Inputs<A, R>} */
-  const inputs = { read, ask, rowsOf, rowKey: table.rowKey, page, pending, onAnswer };
+  const inputs = { read, ask, rowsOf, rowKey: table.rowKey, page, first, pending, onAnswer };
   const [pages] = useState(() => {
     const made = new Pages(inputs, setSnapshot);
     made.sort = { key: table.sortBy ?? "", descending: table.descending ?? true };

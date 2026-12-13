@@ -154,7 +154,7 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  ["a conversation", [[["1-9", "0"], "its tabs in order, 0 the tenth"]]],
+  ["a conversation", [[["1-7"], "its tabs in order"]]],
   [
     "the events",
     [
@@ -201,6 +201,31 @@ function tabCommands(main) {
     const run = () => pressTabAt(main, at);
     const key = keyOfTab(at);
     return [key ? { title, keys: key, run } : { title, run }];
+  });
+}
+
+/**
+ * The sections of the page, each a command of the palette that goes to
+ * it, opening it where it was folded
+ * @param {HTMLElement | null} main
+ * @returns {Command[]}
+ */
+function sectionCommands(main) {
+  if (!main) return [];
+  return Array.from(main.querySelectorAll(".sections > .section")).flatMap((section) => {
+    const fold = section.querySelector(".panel__fold");
+    if (!(fold instanceof HTMLElement)) return [];
+    // Its title, between the chevron and what it holds
+    const label = Array.from(fold.childNodes)
+      .find((node) => node.nodeType === Node.TEXT_NODE)
+      ?.textContent?.trim();
+    if (!label) return [];
+    const run = () => {
+      if (fold.getAttribute("aria-expanded") === "false") fold.click();
+      section.scrollIntoView({ block: "start" });
+      fold.focus({ preventScroll: true });
+    };
+    return [{ title: `the ${label} of this conversation`, run }];
   });
 }
 
@@ -680,7 +705,10 @@ function App() {
     h(Statusline, null),
     h(Toasts, null),
     shown === "palette"
-      ? h(Palette, { commands: [...tabCommands(main.current), ...COMMANDS], onClose: close })
+      ? h(Palette, {
+          commands: [...sectionCommands(main.current), ...tabCommands(main.current), ...COMMANDS],
+          onClose: close,
+        })
       : null,
     shown === "help" ? h(Help, null) : null,
   ];

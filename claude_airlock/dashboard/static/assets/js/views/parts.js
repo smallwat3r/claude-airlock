@@ -1,8 +1,8 @@
 // What several pages say of a run the same way: its name, its length, how
 // its sandbox was started, the latest of its health, the commands that
 // reach it from a terminal, what a filter of runs asks the API for, what
-// a row of a run or of a conversation opens on, with links to the tabs of
-// its conversation, and what a page says when it cannot be read.
+// a row of a run or of a conversation opens on, with links to the
+// sections and tabs of its conversation, and what a page says when it cannot be read.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -484,24 +484,26 @@ function LatestEvent({ event }) {
   ];
 }
 
-// The tabs a row of a conversation links its page open on, by their
-// labels and ids, the first opening on none
+// The sections and tabs a row of a conversation links its page open on,
+// by their labels and ids, the first opening on none: a section's goes to
+// it, over the tabs
 const TAB_LINKS = /** @type {const} */ ([
   ["events", ""],
+  ["timeline", "timeline"],
   ["turns", "turns"],
-  ["context", "context"],
+  ["tools", "tools"],
   ["commands", "commands"],
+  ["context", "context"],
   ["files", "files"],
   ["net", "network"],
-  ["tools", "tools"],
   ["access", "access"],
   ["health", "health"],
 ]);
 
 /**
- * Links to a conversation's page open on each of its tabs, after one to
- * what went wrong in it where calls failed, and to its subagents where it
- * had any. None for a conversation no page opens.
+ * Links to a conversation's page open on each of its sections and tabs,
+ * after one to what went wrong in it where calls failed, and to its
+ * subagents where it had any. None for a conversation no page opens.
  * @param {{ slug: string, conversation: Pick<ConversationRef, "id" | "opens">, figures?: Pick<ListedFigures, "failed" | "agents"> | null }} props
  */
 export function TabLinks({ slug, conversation, figures }) {
@@ -571,7 +573,8 @@ export function RunRowDetail({ run }) {
  * All a row of a conversation holds, as it opens: its title and last
  * prompt whole, its branch, its whole id, when it was last written, and
  * of figures that are of a part of its transcripts alone, that they are,
- * and links to its page open on each of its tabs (slug: its project's)
+ * and links to its page open on each of its sections and tabs (slug: its
+ * project's)
  * @param {{ one: ConversationRef & { figures?: ListedFigures | null }, slug: string }} props
  */
 export function ConversationRowDetail({ one, slug }) {

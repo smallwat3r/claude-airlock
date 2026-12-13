@@ -14,6 +14,7 @@
 import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { cx, rowTarget } from "../dom.js";
+import * as fmt from "../format.js";
 import { go } from "../router.js";
 import { RowToggle, useOpenRows } from "./ui.js";
 
@@ -314,4 +315,43 @@ export function dataTable(props) {
   /** @type {FunctionComponent<TableProps<R>>} */
   const table = DataTable;
   return h(table, props);
+}
+
+/**
+ * A DataTable of its first rows, in the order the reader chose, as many as
+ * first, under a button that shows all of them, or that many again
+ * @template R
+ * @param {{ table: TableProps<R>, first: number }} props
+ */
+function FirstRows({ table, first }) {
+  const [all, setAll] = useState(false);
+  const cut = table.rows.length > first;
+  return [
+    dataTable({ ...table, most: cut && !all ? first : undefined }),
+    cut
+      ? h(
+          "button",
+          {
+            type: "button",
+            class: "btn btn--sm paged__more",
+            "aria-expanded": String(all),
+            onClick: () => setAll(!all),
+          },
+          all ? `show the first ${fmt.count(first)}` : `show all ${fmt.count(table.rows.length)}`,
+        )
+      : null,
+  ];
+}
+
+/**
+ * A DataTable of rows of the type its props say, its first rows alone at
+ * first, see FirstRows
+ * @template R
+ * @param {TableProps<R>} table
+ * @param {number} first
+ */
+export function firstRows(table, first) {
+  /** @type {FunctionComponent<{ table: TableProps<R>, first: number }>} */
+  const shown = FirstRows;
+  return h(shown, { table, first });
 }

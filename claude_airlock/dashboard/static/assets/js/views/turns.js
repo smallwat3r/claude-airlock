@@ -15,7 +15,7 @@ import { useAnswer } from "../hooks.js";
 import { link } from "../router.js";
 import { LineChart } from "../components/chart.js";
 import { followQuery, turnQuery } from "../components/events.js";
-import { dataTable, wrongRow } from "../components/table.js";
+import { firstRows, wrongRow } from "../components/table.js";
 import { Empty, Facts, Loading, Tag } from "../components/ui.js";
 import { Failed, FailedCount } from "./parts.js";
 
@@ -435,10 +435,10 @@ function ContextChart({ context, turns, told }) {
 /**
  * The turns of a conversation, read apart and again as its trace is, a
  * row each in their order, which opens on where its time went and leads
- * to its events
- * @param {{ slug: string, id: string, trace: TraceRead }} props
+ * to its events: the first so many of them, then all on a click
+ * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
  */
-export function TurnsTab({ slug, id, trace }) {
+export function TurnsTab({ slug, id, trace, first }) {
   const reading = useAnswer((signal) => api.turns(slug, id, signal), [slug, id, trace.made]);
   const { answer, problem, reload } = reading;
   if (!answer) {
@@ -473,19 +473,22 @@ export function TurnsTab({ slug, id, trace }) {
         ),
       ),
     ),
-    dataTable({
-      caption: "Turns",
-      rows: answer.turns,
-      rowKey: (turn) => String(turn.n),
-      sortBy: "n",
-      descending: false,
-      columns: turnColumns(longest),
-      rowHref: (turn) => link.conversation(slug, id, turnQuery(turn.n), "events"),
-      rowClass: (turn) => wrongRow(turn.failed ? "critical" : turn.wrong ? "serious" : null),
-      detail: (turn) => h(TurnDetail, { turn, slug, id }),
-      empty: "no turn",
-      compact: true,
-    }),
+    firstRows(
+      {
+        caption: "Turns",
+        rows: answer.turns,
+        rowKey: (turn) => String(turn.n),
+        sortBy: "n",
+        descending: false,
+        columns: turnColumns(longest),
+        rowHref: (turn) => link.conversation(slug, id, turnQuery(turn.n), "events"),
+        rowClass: (turn) => wrongRow(turn.failed ? "critical" : turn.wrong ? "serious" : null),
+        detail: (turn) => h(TurnDetail, { turn, slug, id }),
+        empty: "no turn",
+        compact: true,
+      },
+      first,
+    ),
     answer.more
       ? h(
           "p",

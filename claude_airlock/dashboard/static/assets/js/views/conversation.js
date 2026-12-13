@@ -7,7 +7,7 @@
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
-import { cx } from "../dom.js";
+import { cx, keep, kept } from "../dom.js";
 import { Follow } from "../follow.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
@@ -18,7 +18,7 @@ import { followQuery, kindOf, Lines, outcomeOf, Timeline } from "../components/e
 import { pagedTable, shownOf } from "../components/paged.js";
 import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
-import { dataTable, wrongRow } from "../components/table.js";
+import { dataTable, firstRows, wrongRow } from "../components/table.js";
 import { Tabs } from "../components/tabs.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import {
@@ -29,6 +29,7 @@ import {
   Facts,
   Loading,
   PageHeader,
+  Panel,
   said,
   Stats,
   Status,
@@ -557,14 +558,15 @@ function NetworkTab({ trace, live }) {
 /**
  * A box of a list, the largest first. all: how many there are, of a list
  * the API gives cut. wrong: how an item went wrong, where it did.
- * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, most?: number }} props
+ * level: that of its title's heading, 3 unless within a box of level 3.
+ * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, most?: number, level?: 3 | 4 }} props
  */
-function ListBox({ title, items, opened, all, tone, empty, most = 12 }) {
+function ListBox({ title, items, opened, all, tone, empty, most = 12, level = 3 }) {
   return h(
     "section",
     { class: "box" },
     h(
-      "h3",
+      `h${level}`,
       { class: "box__title" },
       title,
       items.length ? h("span", { class: "box__count" }, listedCount(items.length, all)) : null,
@@ -648,58 +650,61 @@ const toolColumns = (longest) => [
 
 /**
  * What the tools took: the time of each tool's calls, a row each leading
- * to its events, the slowest calls of all, and the programs run
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened }} props
+ * to its events, the slowest calls of all, and the programs run. level:
+ * that of the titles of its boxes.
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened, level: 3 | 4 }} props
  */
-function ToolsTab({ slug, id, trace, live, opened }) {
+function ToolsTab({ slug, id, trace, live, opened, level }) {
   const { tally, timed } = trace;
   // Of a session whose programs show as it runs, none so far
   const yet = programsLive(trace.id, live);
   const longest = Math.max(0, ...timed.tools.map((one) => one.seconds));
-  return [
+  return h(
+    "div",
+    { class: "tools-grid" },
     h(
       "section",
       { class: "box tools-time" },
       h(
-        "h3",
+        `h${level}`,
         { class: "box__title" },
         "time by tool",
         timed.tools.length
           ? h("span", { class: "box__count" }, listedCount(timed.tools.length, timed.counted.tools))
           : null,
       ),
-      dataTable({
-        caption: "The time each tool's calls took",
-        rows: timed.tools,
-        rowKey: (one) => one.tool,
-        sortBy: "seconds",
-        columns: toolColumns(longest),
-        rowHref: (one) => link.conversation(slug, id, `what:${one.what}`, "events"),
-        rowClass: (one) => wrongRow(one.failed ? "critical" : null),
-        empty: "no tool was called",
-        compact: true,
-      }),
+      firstRows(
+        {
+          caption: "The time each tool's calls took",
+          rows: timed.tools,
+          rowKey: (one) => one.tool,
+          sortBy: "seconds",
+          columns: toolColumns(longest),
+          rowHref: (one) => link.conversation(slug, id, `what:${one.what}`, "events"),
+          rowClass: (one) => wrongRow(one.failed ? "critical" : null),
+          empty: "no tool was called",
+          compact: true,
+        },
+        FIRST_ROWS,
+      ),
     ),
     h(
-      "div",
-      { class: "tools-slow" },
-      h(
-        "section",
-        { class: "box" },
-        h("h3", { class: "box__title" }, "slowest calls"),
-        timed.slowest.length
-          ? h(SlowestCalls, { calls: timed.slowest, slug, id })
-          : h("p", { class: "text-quiet" }, "no call took any time"),
-      ),
-      h(ListBox, {
-        title: "programs run",
-        items: tally.programs,
-        opened,
-        all: tally.counted.programs.all,
-        empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
-      }),
+      "section",
+      { class: "box" },
+      h(`h${level}`, { class: "box__title" }, "slowest calls"),
+      timed.slowest.length
+        ? h(SlowestCalls, { calls: timed.slowest, slug, id })
+        : h("p", { class: "text-quiet" }, "no call took any time"),
     ),
-  ];
+    h(ListBox, {
+      title: "programs run",
+      items: tally.programs,
+      opened,
+      all: tally.counted.programs.all,
+      empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
+      level,
+    }),
+  );
 }
 
 /**
@@ -1220,6 +1225,7 @@ function CommandsTab({ slug, id, trace, live }) {
       rowsOf: (page) => page.commands,
       rowKey: (one) => String(one.i),
       page: COMMANDS_PAGE,
+      first: FIRST_ROWS,
       reloads,
       caption: "The programs the sandbox started",
       sortBy: "when",
@@ -1554,19 +1560,22 @@ const AGENT_COLUMNS = [
  * @param {{ slug: string, id: string, trace: TraceRead }} props
  */
 function AgentsTab({ slug, id, trace }) {
-  return dataTable({
-    caption: "Subagents",
-    rows: trace.agents,
-    rowKey: (one) => one.link,
-    sortBy: "agent",
-    descending: false,
-    columns: AGENT_COLUMNS,
-    rowHref: (one) => link.conversation(slug, id, followQuery(one.link), "events"),
-    rowClass: (one) => wrongRow(one.failed ? "critical" : null),
-    detail: (one) => h(AgentDetail, { one, slug, id }),
-    empty: "no subagent",
-    compact: true,
-  });
+  return firstRows(
+    {
+      caption: "Subagents",
+      rows: trace.agents,
+      rowKey: (one) => one.link,
+      sortBy: "agent",
+      descending: false,
+      columns: AGENT_COLUMNS,
+      rowHref: (one) => link.conversation(slug, id, followQuery(one.link), "events"),
+      rowClass: (one) => wrongRow(one.failed ? "critical" : null),
+      detail: (one) => h(AgentDetail, { one, slug, id }),
+      empty: "no subagent",
+      compact: true,
+    },
+    FIRST_ROWS,
+  );
 }
 
 /**
@@ -1605,30 +1614,125 @@ function accessCard(tally) {
 // The tabs of a conversation, in their order, in three groups: what
 // happened and what Claude was told, what it ran and touched, and the
 // sandbox it ran in and where it is kept
-const TABS = /** @type {const} */ ([
-  { id: "events", label: "events" },
+// The parts of a conversation shown one above another, over its tabs, at
+// first sight: where its time went, its turns, its subagents, what its
+// tools took and the commands it ran, each in a box that folds
+const SECTIONS = /** @type {const} */ ([
   { id: "timeline", label: "timeline" },
   { id: "turns", label: "turns" },
   { id: "agents", label: "agents" },
-  { id: "context", label: "context" },
-  { id: "commands", label: "commands", opensGroup: true },
-  { id: "files", label: "files" },
-  { id: "network", label: "net" },
   { id: "tools", label: "tools" },
+  { id: "commands", label: "commands" },
+]);
+
+// Its tabs under them: its events and what it was told, what it touched,
+// and its sandbox
+const TABS = /** @type {const} */ ([
+  { id: "events", label: "events" },
+  { id: "context", label: "context" },
+  { id: "files", label: "files", opensGroup: true },
+  { id: "network", label: "net" },
   { id: "access", label: "access" },
   { id: "health", label: "health", opensGroup: true },
   { id: "record", label: "record" },
 ]);
 
 /** @typedef {(typeof TABS)[number]["id"]} TabId */
+/** @typedef {(typeof SECTIONS)[number]["id"]} SectionId */
+/** @typedef {TabId | SectionId} PartId */
 
 /**
- * The tabs a conversation has: those of its turns and its subagents where
- * it has any
+ * The sections a conversation has: those of its turns and its subagents
+ * where it has any
  * @param {{ turns: boolean, agents: boolean }} has
  */
-const tabsOf = (has) =>
-  TABS.filter((one) => (one.id === "turns" || one.id === "agents" ? has[one.id] : true));
+const sectionsOf = (has) =>
+  SECTIONS.filter((one) => (one.id === "turns" || one.id === "agents" ? has[one.id] : true));
+
+// Where the sections the reader folded are kept, by their ids, as the
+// theme is: on every conversation's page after
+const FOLDED_KEY = "airlock-folded-sections";
+// The rows a section's table shows at first, and the commands
+const FIRST_ROWS = 10;
+
+/** The sections the reader folded */
+const foldedSections = () => new Set((kept(FOLDED_KEY) ?? "").split(",").filter(Boolean));
+
+/**
+ * Keep a section folded, or open, on the pages after
+ * @param {string} id
+ * @param {boolean} folded
+ */
+function keepFolded(id, folded) {
+  const now = foldedSections();
+  if (folded) now.add(id);
+  else now.delete(id);
+  keep(FOLDED_KEY, now.size ? [...now].join(",") : null);
+}
+
+/**
+ * A section as it is shown: its title, what its card says and its body
+ * @typedef {{ id: SectionId, label: string, render: () => ComponentChildren } & Card} SectionItem
+ */
+
+/**
+ * What the title of a section says after its name, as the card of a tab
+ * does: how many it holds and a line of what, in its tone
+ * @param {{ card: Card }} props
+ */
+function CardSaid({ card }) {
+  return [
+    fmt.isNumber(card.count) ? fmt.count(card.count) : null,
+    card.detail
+      ? h(
+          "span",
+          { class: cx("panel__detail", card.tone && `panel__detail--${card.tone}`) },
+          card.detail,
+        )
+      : null,
+  ];
+}
+
+/**
+ * The sections of a conversation, one above another, each a box under a
+ * title that says what it holds and folds it, as the reader last left
+ * it. A link that names one (tab=turns, as it named a tab) goes to it,
+ * open.
+ * @param {{ items: readonly SectionItem[], embedded: boolean, tab: string }} props
+ */
+function Sections({ items, embedded, tab }) {
+  const [folded] = useState(foldedSections);
+  useEffect(() => {
+    if (items.some((one) => one.id === tab))
+      document.getElementById(sectionId(tab))?.scrollIntoView({ block: "start" });
+  }, []);
+  return h(
+    "div",
+    { class: "sections" },
+    items.map((one) =>
+      h(
+        Panel,
+        {
+          key: one.id,
+          id: sectionId(one.id),
+          title: one.label,
+          count: h(CardSaid, { card: one }),
+          folded: folded.has(one.id) && one.id !== tab,
+          onFold: (open) => keepFolded(one.id, !open),
+          level: embedded ? 3 : 2,
+          className: cx("section", `section--${one.id}`),
+        },
+        one.render(),
+      ),
+    ),
+  );
+}
+
+/**
+ * The id of a section's box on the page, which a link goes to
+ * @param {string} id
+ */
+const sectionId = (id) => `conversation-${id}`;
 
 // What a tab says while the trace is read, of what is not known before
 const READING_CARD = { detail: "reading" };
@@ -1640,7 +1744,7 @@ const READING_TRACE = "reading the trace, a long conversation takes a few second
  * the figures the dashboard already made say, of those it has, that each
  * is being read of the others. As tabCards says it once the trace is read.
  * @param {ConversationBrief} brief
- * @returns {Record<TabId, Card>}
+ * @returns {Record<PartId, Card>}
  */
 export function briefCards({ figures, mix }) {
   const counted = mix?.counted;
@@ -1707,11 +1811,16 @@ function BriefStats({ figures }) {
 function TraceReading({ brief, embedded, tab, onSelect }) {
   const { figures } = brief;
   const cards = briefCards(brief);
-  // Of a conversation whose figures are not made, each tab it may have
-  const items = tabsOf({
+  // Of a conversation whose figures are not made, each section it may have
+  const sections = sectionsOf({
     turns: figures ? figures.prompts > 0 : true,
     agents: figures ? figures.agents > 0 : true,
   }).map((one) => ({
+    ...one,
+    ...cards[one.id],
+    render: () => h(Loading, { label: "reading the trace" }),
+  }));
+  const items = TABS.map((one) => ({
     ...one,
     ...cards[one.id],
     render: () => h(Loading, { label: READING_TRACE }),
@@ -1719,6 +1828,7 @@ function TraceReading({ brief, embedded, tab, onSelect }) {
   return [
     embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
     figures ? h(BriefStats, { figures }) : null,
+    h(Sections, { items: sections, embedded, tab }),
     h(Tabs, { items, label: "What the conversation did", initial: tab, onSelect }),
   ];
 }
@@ -1739,10 +1849,10 @@ export function timelineCard(trace) {
 }
 
 /**
- * The cards of the tabs, by the id of each
+ * The cards of the tabs and sections, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<TabId, Card>}
+ * @returns {Record<PartId, Card>}
  */
 function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
@@ -1949,30 +2059,35 @@ function TraceShown({
     [slug, id, trace, live, tail, q],
   );
   const cards = tabCards(trace, live);
+  /** @type {Record<SectionId, { count?: number, render: () => ComponentChildren }>} */
+  const bodies = {
+    timeline: { render: () => h(TimelineTab, { slug, id, trace }) },
+    turns: { render: () => h(TurnsTab, { slug, id, trace, first: FIRST_ROWS }) },
+    agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
+    tools: {
+      count: trace.figures.calls,
+      render: () => h(ToolsTab, { slug, id, trace, live, opened, level: embedded ? 4 : 3 }),
+    },
+    commands: { render: () => h(CommandsTab, { slug, id, trace, live }) },
+  };
+  const sections = sectionsOf({
+    turns: trace.turns.all > 0,
+    agents: trace.agents.length > 0,
+  }).map((one) => ({ ...one, ...bodies[one.id], ...cards[one.id] }));
   /** @type {Record<TabId, Omit<TabItem, "id" | "label">>} */
   const panels = {
     events: { count: trace.events, keep: true, render: () => timeline },
-    timeline: { render: () => h(TimelineTab, { slug, id, trace }) },
-    turns: { render: () => h(TurnsTab, { slug, id, trace }) },
-    agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
-    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live }) },
     files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
     network: {
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),
     },
-    tools: {
-      count: trace.figures.calls,
-      render: () => h(ToolsTab, { slug, id, trace, live, opened }),
-    },
     access: { render: () => h(AccessTab, { trace, live, opened }) },
     health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
     record: { render: () => h(RecordTab, { trace, project, records, runs, slug }) },
   };
-  const items = tabsOf({ turns: trace.turns.all > 0, agents: trace.agents.length > 0 }).map(
-    (one) => ({ ...one, ...panels[one.id], ...cards[one.id] }),
-  );
+  const items = TABS.map((one) => ({ ...one, ...panels[one.id], ...cards[one.id] }));
 
   return [
     // Alone on its page, the tabs' boxes come under a heading of their
@@ -1981,6 +2096,7 @@ function TraceShown({
     h(FlaggedBox, { flagged: trace.flagged, slug, id }),
     h(FigureStats, { trace, embedded }),
     live ? h(LiveBar, { trace, problem, tagged: embedded, following, onFollow, onRefresh }) : null,
+    h(Sections, { items: sections, embedded, tab }),
     // The tab chosen is kept in the page's link, which opens on it again
     h(Tabs, {
       items,

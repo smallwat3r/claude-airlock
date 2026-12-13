@@ -118,6 +118,7 @@ body.has-dialog {
 h1,
 h2,
 h3,
+h4,
 p,
 dl,
 dd,
@@ -468,6 +469,24 @@ svg {
 /* Folded, a box is its title bar alone */
 .panel--folded .panel__head {
   border-bottom: 0;
+}
+
+/* What the title of a section of a conversation says after its count,
+   as the card of a tab does, in its tone */
+.panel__detail {
+  margin-left: var(--space-2);
+}
+
+.panel__detail--warning {
+  color: var(--color-warning);
+}
+
+.panel__detail--serious {
+  color: var(--color-serious);
+}
+
+.panel__detail--critical {
+  color: var(--color-critical);
 }
 
 .panel__actions {
@@ -3207,24 +3226,41 @@ button.ev__link:hover {
   text-align: left;
 }
 
-/* The time each tool took, and its share of the longest's as a bar,
-   over the slowest calls, twice as wide as the programs run beside them
-   where there is room */
+/* The sections of a conversation, one above another over its tabs, each
+   a box whose body holds what a tab held */
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.section > .panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The time each tool took, its share of the longest's as a bar, where
+   there is room beside the slowest calls over the programs run */
 .tool-share {
   display: block;
   min-width: var(--size-tab-min);
 }
 
-.tools-slow {
+.tools-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   align-items: start;
 }
 
-@media (max-width: 56rem) {
-  .tools-slow {
-    grid-template-columns: minmax(0, 1fr);
+@media (min-width: 72rem) {
+  .tools-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .tools-grid > :first-child {
+    grid-row: span 2;
   }
 }
 

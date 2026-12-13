@@ -121,7 +121,7 @@ its first 3 lines, and `+N more` shows the rest.
 
 `sessions` lists them all, latest first, loading more as you scroll.
 A row of a session or of a conversation opens on more of it, with links
-to its conversation's page open on each tab, and on what went wrong
+to each box and tab of its conversation's page, and to what went wrong
 where calls failed.
 Its filter and sort cover every session, not only those loaded:
 `reached:pypi.org` lists the sessions that reached a host.
@@ -138,23 +138,27 @@ read outside it, and the pages fetched, by host. Of each conversation,
 its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-duration), what `--trace` flagged in it, each line a link to those
-events, and its tabs down the left, each with its count and a line on
-what it holds, in three groups: what happened and what Claude was told
-(events, timeline, turns, agents, context), what it ran and touched
-(commands, files, net, tools, access), and its sandbox (health,
-record). On a wide
-screen the tabs and a tab's contents are a box as high as the window:
-with the pointer over the contents they scroll on their own, each tab
-keeping its place, and over the tabs the page scrolls, past the title
-and figures. On a narrow screen the tabs wrap above the contents and the
-page scrolls. The keys `1` to `9` and `0` open the
-first ten in order, from anywhere on the page, and `Ctrl-K` offers them
-all. While a long conversation is read, which takes a few seconds, the
-page already shows its title, figures, tools and files, and the tabs to
-come. Here, the events filtered with
-`what:bash,net`: each command, then the connections it made, each as it
-opened and as it closed, with the process behind it.
+duration) and what `--trace` flagged in it, each line a link to those
+events. Under them, where its time went and what it ran, one box above
+another: the timeline, the turns, the agents when it used subagents,
+the tools and the commands. A click on a box's title folds it, and the
+page remembers that for the next conversation. Long lists show their
+first 10 rows, with a button for the rest.
+
+Below the boxes, its tabs down the left, each with its count and a line
+on what it holds, in three groups: what happened and what Claude was
+told (events, context), what it touched (files, net, access), and its
+sandbox (health, record). On a wide screen the tabs and a tab's
+contents are a box as high as the window: with the pointer over the
+contents they scroll on their own, each tab keeping its place, and over
+the tabs the page scrolls. On a narrow screen the tabs wrap above the
+contents and the page scrolls. The keys `1` to `7` open the tabs in
+order, from anywhere on the page, and `Ctrl-K` offers the tabs and the
+boxes alike. While a long conversation is read, which takes a few seconds,
+the page already shows its title, figures, tools and files, and the
+boxes and tabs to come. Here, the events filtered with `what:bash,net`:
+each command, then the connections it made, each as it opened and as it
+closed, with the process behind it.
 
 ![A conversation's commands and their connections, under a button for
 each of its two subagents: a package install reaching pypi.org and
@@ -163,32 +167,8 @@ line under the process that made it, then a test run that fails, in
 red, with the three connections to a database it was
 refused](img/dashboard-conversation.png)
 
-- **events**: the trace's events, oldest or newest first, each opening
-  in full on a click (its first 200 lines, `--trace --verbose` has the
-  rest). The buttons above pick the chat, the tool calls, the network,
-  the processes, the health, the doors, or what went wrong. Each event
-  is coloured by its kind, matching the mark on its button, so the
-  buttons double as the legend.
-  - `delta`, or `d`, adds the time since the previous event. Gaps of 10
-    seconds or more are brighter.
-  - Tool calls carry the same numbers as in the chat (`7`), and a
-    subagent's lines its own (`a1`, its calls `a1.3`), in a colour for
-    each subagent. The call that started a subagent says which one.
-    Click a number to show everything that goes with it.
-  - A connection's lines are tagged with what they are: `open`, then
-    `close` or `left open`, and `upload` or `answer` for what went to
-    the model and came back over it. They share its number (`n2`, and
-    `n2.3` for an upload and its answer).
-  - When the conversation used subagents, a button for each sits above
-    the events, with its type and how many calls it made. It shows
-    everything that subagent did. Past 6, `+N more` shows the rest.
-  - `f`, or a row's follow button, narrows the list to what goes with
-    an event: its tool call, the programs started while it ran and
-    everything they started, and their connections. On a subagent's
-    row, or the call that started it, it shows everything that subagent
-    did. The filter shows it as a `link:` term, so more words narrow it
-    further. A row tied to nothing else, such as a file read that ran
-    no program, has no follow button.
+The boxes:
+
 - **timeline**: where the time went, as a chart. Time runs left to
   right: each turn is a band from your prompt to what Claude did last,
   the model's steps are ticks, and each tool call is a bar for as long
@@ -232,17 +212,10 @@ refused](img/dashboard-conversation.png)
   how long it ran, its calls, how many failed and its tokens out. A row
   opens on the call that started it and what its steps used, and a
   click shows everything it did in the events.
-- **context**: what Claude was told and how it was set. The files of
-  instructions Claude Code read (each `CLAUDE.md`, its rules, its
-  memory), and the texts it put before the model, such as an MCP
-  server's instructions or what a hook added, each with its size and
-  the signs of planted instructions found in it. Then the hooks that
-  ran, with their command and how their runs ended, the switches of
-  permission mode and model, the errors of the API, the skills listed
-  and what Claude wrote to its memory, what it published and whether it
-  could be driven from claude.ai. Where planted instructions were read,
-  a red box comes first, by where they were read. Each box links to its
-  events.
+- **tools**: the time each tool's calls took: how many there were, how
+  many failed, their total, the average and the longest, each row
+  showing that tool's calls in the events. Then the slowest calls of the
+  conversation, with why they were made, and the programs run.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and
@@ -260,6 +233,46 @@ refused](img/dashboard-conversation.png)
   call in the events. The words you type also look through the why.
   The `ran` column says how long the program itself ran, and under
   gVisor, in red, how it ended when that was not `exit 0`.
+
+The tabs:
+
+- **events**: the trace's events, oldest or newest first, each opening
+  in full on a click (its first 200 lines, `--trace --verbose` has the
+  rest). The buttons above pick the chat, the tool calls, the network,
+  the processes, the health, the doors, or what went wrong. Each event
+  is coloured by its kind, matching the mark on its button, so the
+  buttons double as the legend.
+  - `delta`, or `d`, adds the time since the previous event. Gaps of 10
+    seconds or more are brighter.
+  - Tool calls carry the same numbers as in the chat (`7`), and a
+    subagent's lines its own (`a1`, its calls `a1.3`), in a colour for
+    each subagent. The call that started a subagent says which one.
+    Click a number to show everything that goes with it.
+  - A connection's lines are tagged with what they are: `open`, then
+    `close` or `left open`, and `upload` or `answer` for what went to
+    the model and came back over it. They share its number (`n2`, and
+    `n2.3` for an upload and its answer).
+  - When the conversation used subagents, a button for each sits above
+    the events, with its type and how many calls it made. It shows
+    everything that subagent did. Past 6, `+N more` shows the rest.
+  - `f`, or a row's follow button, narrows the list to what goes with
+    an event: its tool call, the programs started while it ran and
+    everything they started, and their connections. On a subagent's
+    row, or the call that started it, it shows everything that subagent
+    did. The filter shows it as a `link:` term, so more words narrow it
+    further. A row tied to nothing else, such as a file read that ran
+    no program, has no follow button.
+- **context**: what Claude was told and how it was set. The files of
+  instructions Claude Code read (each `CLAUDE.md`, its rules, its
+  memory), and the texts it put before the model, such as an MCP
+  server's instructions or what a hook added, each with its size and
+  the signs of planted instructions found in it. Then the hooks that
+  ran, with their command and how their runs ended, the switches of
+  permission mode and model, the errors of the API, the skills listed
+  and what Claude wrote to its memory, what it published and whether it
+  could be driven from claude.ai. Where planted instructions were read,
+  a red box comes first, by where they were read. Each box links to its
+  events.
 - **files**: the files changed, one row each with how many calls
   changed it, the lines they added and removed, how many failed and
   when it was last changed, files outside the project marked. A row
@@ -279,10 +292,6 @@ refused](img/dashboard-conversation.png)
   `docker/allowed-domains.txt` of your checkout before
   `claude-airlock --net-reload`. Requests to another port or to an
   address are counted apart: the allowlist cannot let them through.
-- **tools**: the time each tool's calls took: how many there were, how
-  many failed, their total, the average and the longest, each row
-  showing that tool's calls in the events. Then the slowest calls of the
-  conversation, with why they were made, and the programs run.
 - **access**: what the sandbox reached past its work: the files of
   secrets its processes opened, the sockets it listened on, and each use
   of the SSH agent or the Docker socket.
@@ -380,7 +389,7 @@ A query takes words, all of which must match, and keys with values:
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
-| `1` to `9`, `0` | open a conversation's first ten tabs, in order |
+| `1` to `7` | open a conversation's tabs, in order |
 | `d` | show or hide the time since the previous event |
 | ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
