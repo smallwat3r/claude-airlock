@@ -1,7 +1,8 @@
 """What the conversations of a project did, summed, as --trace stats sums
 them (see stats.py): the calls of each tool, the files written, those
 outside the project marked, the files read outside it and the hosts
-pages were fetched from.
+pages were fetched from. What one conversation did, before its trace is
+read, is said of its Mix too (see Mix.brief).
 
 The figures of each conversation are made in the background (see
 FiguresMaker of conversations.py), which keeps of each what it adds here
@@ -30,13 +31,22 @@ def _most(counts: Counter[str]) -> Counter[str]:
 
 @dataclass(frozen=True)
 class Mix:
-    """What a conversation adds to its project's sums, see the module."""
+    """What a conversation adds to its project's sums, see the module, and
+    how many of each it had, past the MOST_MIXED kept: the tools it called,
+    the files it wrote, those outside the project, the files it read and
+    those outside it, and the pages it fetched."""
 
     by_tool: Counter[str]
     written: Counter[str]
     written_outside: frozenset[str]
     read_outside: Counter[str]
     pages: Counter[str]
+    counted: dict[str, int] = field(default_factory=dict)
+
+    def brief(self) -> dict:
+        """What a page says of the conversation while its trace is read:
+        the tools it called most, and how many of each it had."""
+        return {"by_tool": _said(self.by_tool), "counted": self.counted}
 
 
 def mix_of(figures: Figures) -> Mix:
@@ -49,6 +59,15 @@ def mix_of(figures: Figures) -> Mix:
         frozenset(path for path in written if path in figures.written.outside),
         _most(Counter({path: read.files[path] for path in read.files_outside})),
         _most(figures.pages),
+        {
+            "calls": sum(figures.calls.values()),
+            "tools": len(figures.calls),
+            "written": len(figures.written.counts),
+            "written_outside": len(figures.written.outside),
+            "read": len(read.files),
+            "read_outside": len(read.files_outside),
+            "pages": sum(figures.pages.values()),
+        },
     )
 
 

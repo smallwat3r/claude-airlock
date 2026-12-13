@@ -143,7 +143,9 @@ what it holds, in three groups: what happened and what Claude was told
 files, net, tools, access), and its sandbox (health, record). The tabs
 stay in view as you scroll, and on a narrow screen they wrap above the
 tab's contents. The keys `1` to `9` and `0` open the first ten in
-order, from anywhere on the page, and `Ctrl-K` offers them all. Here,
+order, from anywhere on the page, and `Ctrl-K` offers them all. While
+a long conversation is read, which takes a few seconds, the page already
+shows its title, figures, tools and files, and the tabs to come. Here,
 the events filtered with
 `what:bash,net`: each command, then the connections it made, each as it
 opened and as it closed, with the process behind it.
@@ -433,6 +435,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project, records and the sessions it was written in |
+| `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |

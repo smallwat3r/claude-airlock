@@ -706,10 +706,17 @@ class Dashboard:
         wait seconds while it is made, as long as it takes without,
         BeingRead of conversations.py past it."""
         host = project.host(self.catalogue.base)
-        running = self._running_since(snapshot, project)
-        live = running is not None and last_written(host, path) >= running
+        live = self._written_live(snapshot, project, path)
         ongoing = self._ongoing(snapshot, project) if live else NOTHING_ONGOING
         return self.conversations.trace(host, path, live, wait, ongoing), live
+
+    def _written_live(self, snapshot: Snapshot, project: Project, path: Path) -> bool:
+        """Whether a running session of a project may still write to a
+        transcript of it: one runs, and the transcript was written since
+        it started."""
+        running = self._running_since(snapshot, project)
+        host = project.host(self.catalogue.base)
+        return running is not None and last_written(host, path) >= running
 
     def _ongoing(self, snapshot: Snapshot, project: Project) -> Ongoing:
         """What is known of the runs of a project that run, see Ongoing:
@@ -755,6 +762,25 @@ class Dashboard:
             "newer_in": None if newer is None else round(newer.seconds, 3),
             "records": [shelf.said() for shelf in conversation_records(host, path)],
             "runs": [_run_ref(run) for run in runs],
+        }
+
+    def conversation_brief(self, slug: str, conversation: str) -> dict:
+        """What is known of a conversation before its trace is read, which
+        never waits for it: its row as a list gives it, its figures and
+        the tools it called most as the dashboard last made them in the
+        background (see FiguresMaker), none before they first are, and
+        whether a running session may still write to it."""
+        snapshot, project, path = self._found(slug, conversation)
+        host = project.host(self.catalogue.base)
+        live = self._written_live(snapshot, project, path)
+        mix = self.conversations.mix(host, path, live)
+        return {
+            "schema": SCHEMA,
+            "project": _project_ref(project),
+            "conversation": _row_said(self.conversations.row(host, path)),
+            "figures": self.conversations.figures(host, path, live),
+            "mix": None if mix is None else mix.brief(),
+            "live": live,
         }
 
     def events(

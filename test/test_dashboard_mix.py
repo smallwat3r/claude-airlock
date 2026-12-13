@@ -96,3 +96,36 @@ def test_each_list_said_is_bounded_and_each_name_on_one_line():
     assert said["counted"]["written"] == 3 * MOST_MIXED
     for one in said["written"] + said["pages"]:
         assert not any(character in one["name"] for character in "\x1b\x07\n\u202e")
+
+
+def test_a_conversation_says_its_tools_and_how_many_of_each_it_had_past_those_kept():
+    calls = Counter({f"tool{at}{ESCAPES}": at + 1 for at in range(MOST_MIXED + 5)})
+    written = Counter({f"/p/{at}.py": 1 for at in range(MOST_MIXED + 2)})
+    brief = mix_of(
+        figures(
+            calls=calls,
+            written=Written(written, {"/p/0.py"}),
+            read=Read(
+                Counter({"/p/a.py": 3, "/etc/hosts": 1}),
+                {"/etc/hosts"},
+                Counter(),
+                set(),
+            ),
+            pages=Counter({"docs.test": 2, "pypi.org": 1}),
+        )
+    ).brief()
+    assert brief["counted"] == {
+        "calls": sum(calls.values()),
+        "tools": MOST_MIXED + 5,
+        "written": MOST_MIXED + 2,
+        "written_outside": 1,
+        "read": 2,
+        "read_outside": 1,
+        "pages": 3,
+    }
+    # The tools it called most, each name on one line
+    assert len(brief["by_tool"]) == MOST_SAID
+    first = brief["by_tool"][0]
+    assert first["name"].startswith(f"tool{MOST_MIXED + 4}")
+    assert first["count"] == MOST_MIXED + 5
+    assert not any(character in first["name"] for character in "\x1b\x07\n\u202e")

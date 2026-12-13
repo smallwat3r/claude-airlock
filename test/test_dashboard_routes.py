@@ -76,6 +76,42 @@ class TraceRoutesTest(RecordedTest):
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 30.0)
         assert self.said(self.of_conversation)["trace"]["events"] == 4
 
+    def test_what_is_known_before_the_trace_is_read_waits_for_it_not(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Its figures, made in the background as a list of the project
+        # asks for them, before its trace is asked for
+        wait_until(
+            lambda: self.said(f"{self.of_conversation}/brief")["figures"] is not None
+        )
+        let = threading.Event()
+        made_trace = conversations.made_trace
+
+        def slow(*given: object, **named: object) -> TraceView:
+            let.wait(30)
+            return made_trace(*given, **named)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)
+        try:
+            assert self.with_token(f"/api/v1{self.of_conversation}").status == 503
+            brief = self.said(f"{self.of_conversation}/brief")
+            assert brief["conversation"]["title"] == "Fix the build"
+            assert brief["project"]["slug"] == self.slug
+            assert brief["live"] is False
+            assert (brief["figures"]["prompts"], brief["figures"]["calls"]) == (1, 1)
+            assert brief["mix"]["by_tool"] == [{"name": "Bash", "count": 1}]
+            assert brief["mix"]["counted"]["calls"] == 1
+        finally:
+            let.set()
+        missing = self.with_token(
+            f"/api/v1/projects/{self.slug}/conversations/nope/brief"
+        )
+        assert (missing.status, missing.json()) == (
+            404,
+            {"error": "no such conversation"},
+        )
+
     def test_an_event_of_a_trace_read_again_since_is_refused_with_when(self):
         listed = self.said(f"{self.of_conversation}/events")
         made = listed["made"]

@@ -1,6 +1,7 @@
 """A conversation of a project: its trace, its events and the commands it
 ran a page at a time, its turns, the files it changed, and one of its
-events whole.
+events whole. And what is known of it before its trace is read (see
+brief), which waits for nothing.
 
 Each needs the trace of the conversation, which is made as it is first
 asked for, on a thread of the dashboard's own, and can take a minute
@@ -77,6 +78,11 @@ async def conversation(
         return dashboard.conversation(project, conversation, TRACE_WAIT_SECONDS)
 
     return await answered(ask, limiter)
+
+
+@router.get("/brief")
+def brief(project: Segment, conversation: Segment, dashboard: DashboardDep) -> Json:
+    return Json(dashboard.conversation_brief(project, conversation))
 
 
 @router.get("/events")

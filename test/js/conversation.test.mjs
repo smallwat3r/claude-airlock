@@ -1,0 +1,75 @@
+// What the tabs of a conversation say while its trace is read (briefCards
+// of views/conversation.js): what the figures the dashboard already made
+// say, that each of the others is being read.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { briefCards } from "/assets/js/views/conversation.js";
+
+const FIGURES = {
+  prompts: 3,
+  calls: 21,
+  failed: 1,
+  refused: 0,
+  tokens: { out: 1, in: 2, cached: 1, steps: 4 },
+  cost: 0.5,
+  agents: 2,
+  last: 1,
+  cut: false,
+};
+const COUNTED = {
+  calls: 21,
+  tools: 3,
+  written: 4,
+  written_outside: 0,
+  read: 7,
+  read_outside: 1,
+  pages: 2,
+};
+
+/**
+ * What is known of a conversation of these figures and counts
+ * @param {object} [figures]
+ * @param {object} [counted]
+ */
+const brief = (figures = FIGURES, counted = COUNTED) => ({
+  schema: 1,
+  project: { slug: "s", name: "api", path: "/w/api" },
+  conversation: { id: "c", title: "t" },
+  figures,
+  mix: counted && {
+    by_tool: [
+      { name: "Read", count: 12 },
+      { name: "Bash", count: 6 },
+      { name: "Edit", count: 3 },
+    ],
+    counted,
+  },
+  live: false,
+});
+
+test("the tools, files, turns and subagents say what the figures made already do", () => {
+  const cards = briefCards(brief());
+  assert.deepEqual(cards.tools, { count: 21, detail: "Read 12, Bash 6" });
+  assert.deepEqual(cards.files, { count: 4, detail: "7 files read" });
+  assert.deepEqual(cards.turns, { detail: "3 prompts" });
+  assert.deepEqual(cards.agents, { count: 2, detail: "reading" });
+});
+
+test("the files written outside the project come first, in a warning", () => {
+  const cards = briefCards(brief(FIGURES, { ...COUNTED, written_outside: 1 }));
+  assert.deepEqual(cards.files, {
+    count: 4,
+    detail: "1 outside the project",
+    tone: "warning",
+  });
+});
+
+test("the others, and all of them before the figures are made, are being read", () => {
+  const cards = briefCards(brief());
+  for (const id of ["events", "context", "commands", "network", "access", "health", "record"]) {
+    assert.deepEqual(cards[id], { detail: "reading" }, id);
+  }
+  const none = briefCards({ ...brief(), figures: null, mix: null });
+  for (const card of Object.values(none)) assert.deepEqual(card, { detail: "reading" });
+});

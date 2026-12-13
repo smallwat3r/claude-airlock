@@ -922,6 +922,31 @@ export interface TraceAnswer {
   runs: RunRef[];
 }
 
+/** What a conversation's figures say of what it called and touched: the tools it called most, and how many of each it had. */
+export interface BriefMix {
+  by_tool: NamedCount[];
+  counted: {
+    calls: number;
+    tools: number;
+    written: number;
+    written_outside: number;
+    read: number;
+    read_outside: number;
+    pages: number;
+  };
+}
+
+/** GET /projects/{slug}/conversations/{id}/brief: what is known of a conversation before its trace is read, its figures as the dashboard last made them, null before they first are. */
+export interface ConversationBrief {
+  schema: Schema;
+  project: ProjectRef;
+  conversation: ConversationRef;
+  figures: ListedFigures | null;
+  mix: BriefMix | null;
+  /** Whether a running session of the project may still write to it. */
+  live: boolean;
+}
+
 /** GET .../events: those a choice takes, a page at a time. */
 export interface EventsPage {
   schema: Schema;

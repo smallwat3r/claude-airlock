@@ -55,7 +55,7 @@ import { TurnsTab, turnsCard } from "./turns.js";
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, ConversationBrief, Destination, EventAnswer, Figures, ListedFigures, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
@@ -237,7 +237,6 @@ function FlaggedBox({ flagged, slug, id }) {
 /** @param {{ trace: TraceRead, embedded: boolean }} props */
 function FigureStats({ trace, embedded }) {
   const { figures, tally } = trace;
-  const tokens = figures.tokens;
   const span =
     fmt.isNumber(figures.first) && fmt.isNumber(figures.last) ? figures.last - figures.first : null;
   const outside = Object.values(figures.from_outside).reduce((sum, number) => sum + number, 0);
@@ -249,25 +248,7 @@ function FigureStats({ trace, embedded }) {
         value: fmt.count(figures.prompts),
         detail: outside ? `${fmt.count(outside)} from outside` : null,
       },
-      {
-        label: "calls",
-        value: fmt.count(figures.calls),
-        detail:
-          figures.failed || figures.refused
-            ? `${fmt.count(figures.failed)} failed, ${fmt.count(figures.refused)} refused`
-            : null,
-        tone: figures.failed ? "warning" : null,
-      },
-      {
-        label: "tokens",
-        value: fmt.tokens(tokens.out + tokens.in),
-        detail: `${fmt.tokens(tokens.in)} in ${fmt.tokens(tokens.out)} out ${fmt.tokens(tokens.cached)} cached`,
-      },
-      {
-        label: "cost",
-        value: fmt.cost(figures.cost),
-        detail: fmt.isNumber(tokens.steps) ? fmt.plural(tokens.steps, "step") : null,
-      },
+      ...spentItems(figures),
       {
         label: "events",
         value: fmt.count(trace.events),
@@ -283,6 +264,36 @@ function FigureStats({ trace, embedded }) {
           },
     ],
   });
+}
+
+/**
+ * What a conversation's calls and steps came to, as its figures say,
+ * those of its trace or those a list has
+ * @param {Pick<Figures, "calls" | "failed" | "refused" | "tokens" | "cost">} figures
+ */
+function spentItems(figures) {
+  const tokens = figures.tokens;
+  return [
+    {
+      label: "calls",
+      value: fmt.count(figures.calls),
+      detail:
+        figures.failed || figures.refused
+          ? `${fmt.count(figures.failed)} failed, ${fmt.count(figures.refused)} refused`
+          : null,
+      tone: /** @type {Tone | null} */ (figures.failed ? "warning" : null),
+    },
+    {
+      label: "tokens",
+      value: fmt.tokens(tokens.out + tokens.in),
+      detail: `${fmt.tokens(tokens.in)} in ${fmt.tokens(tokens.out)} out ${fmt.tokens(tokens.cached)} cached`,
+    },
+    {
+      label: "cost",
+      value: fmt.cost(figures.cost),
+      detail: fmt.isNumber(tokens.steps) ? fmt.plural(tokens.steps, "step") : null,
+    },
+  ];
 }
 
 /** @param {Destination} one */
@@ -1508,11 +1519,130 @@ function accessCard(tally) {
   return { detail: "nothing past its work" };
 }
 
+// The tabs of a conversation, in their order, in three groups: what
+// happened and what Claude was told, what it ran and touched, and the
+// sandbox it ran in and where it is kept
+const TABS = /** @type {const} */ ([
+  { id: "events", label: "events" },
+  { id: "turns", label: "turns" },
+  { id: "agents", label: "agents" },
+  { id: "context", label: "context" },
+  { id: "commands", label: "commands", opensGroup: true },
+  { id: "files", label: "files" },
+  { id: "network", label: "net" },
+  { id: "tools", label: "tools" },
+  { id: "access", label: "access" },
+  { id: "health", label: "health", opensGroup: true },
+  { id: "record", label: "record" },
+]);
+
+/** @typedef {(typeof TABS)[number]["id"]} TabId */
+
+/**
+ * The tabs a conversation has: those of its turns and its subagents where
+ * it has any
+ * @param {{ turns: boolean, agents: boolean }} has
+ */
+const tabsOf = (has) =>
+  TABS.filter((one) => (one.id === "turns" || one.id === "agents" ? has[one.id] : true));
+
+// What a tab says while the trace is read, of what is not known before
+const READING_CARD = { detail: "reading" };
+// What a panel says meanwhile
+const READING_TRACE = "reading the trace, a long conversation takes a few seconds";
+
+/**
+ * The cards of the tabs while the trace is read, by the id of each: what
+ * the figures the dashboard already made say, of those it has, that each
+ * is being read of the others. As tabCards says it once the trace is read.
+ * @param {ConversationBrief} brief
+ * @returns {Record<TabId, Card>}
+ */
+export function briefCards({ figures, mix }) {
+  const counted = mix?.counted;
+  const topTools = (mix?.by_tool ?? [])
+    .slice(0, 2)
+    .map(({ name, count }) => `${name} ${fmt.count(count)}`)
+    .join(", ");
+  /** @type {Card} */
+  let files = READING_CARD;
+  if (counted?.written_outside) {
+    files = {
+      count: counted.written,
+      detail: `${fmt.count(counted.written_outside)} outside the project`,
+      tone: "warning",
+    };
+  } else if (counted) {
+    files = {
+      count: counted.written,
+      detail: counted.read
+        ? `${fmt.plural(counted.read, "file")} read`
+        : counted.pages
+          ? `${fmt.plural(counted.pages, "page")} fetched`
+          : "none written",
+    };
+  }
+  return {
+    events: READING_CARD,
+    turns: figures ? { detail: fmt.plural(figures.prompts, "prompt") } : READING_CARD,
+    agents: figures?.agents ? { count: figures.agents, ...READING_CARD } : READING_CARD,
+    context: READING_CARD,
+    commands: READING_CARD,
+    files,
+    network: READING_CARD,
+    tools: counted ? { count: counted.calls, detail: topTools || "no call" } : READING_CARD,
+    access: READING_CARD,
+    health: READING_CARD,
+    record: READING_CARD,
+  };
+}
+
+/**
+ * The figures of a conversation as the dashboard made them before its
+ * trace was read, its events to come
+ * @param {{ figures: ListedFigures }} props
+ */
+function BriefStats({ figures }) {
+  return h(Stats, {
+    label: "What the conversation came to",
+    items: [
+      { label: "prompts", value: fmt.count(figures.prompts) },
+      ...spentItems(figures),
+      { label: "events", value: fmt.NONE, detail: "reading" },
+    ],
+  });
+}
+
+/**
+ * A conversation while its trace is read: what the dashboard knew of it
+ * already, its figures and its tabs, each saying what is known of it, and
+ * in the panel of each that the trace is being read
+ * @param {{ brief: ConversationBrief, embedded: boolean, tab: string, onSelect: (id: string) => void }} props
+ */
+function TraceReading({ brief, embedded, tab, onSelect }) {
+  const { figures } = brief;
+  const cards = briefCards(brief);
+  // Of a conversation whose figures are not made, each tab it may have
+  const items = tabsOf({
+    turns: figures ? figures.prompts > 0 : true,
+    agents: figures ? figures.agents > 0 : true,
+  }).map((one) => ({
+    ...one,
+    ...cards[one.id],
+    render: () => h(Loading, { label: READING_TRACE }),
+  }));
+  return [
+    embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
+    figures ? h(BriefStats, { figures }) : null,
+    h(Tabs, { items, label: "What the conversation did", initial: tab, onSelect }),
+  ];
+}
+
 /**
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "turns" | "agents" | "context" | "network" | "tools" | "access" | "commands" | "files" | "health" | "record", Card>}
+ * @returns {Record<TabId, Card>}
  */
 function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
@@ -1650,6 +1780,8 @@ function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
  */
 function useTrace(slug, id) {
   const reading = useAnswer((signal) => api.trace(slug, id, signal), [slug, id]);
+  // What is known of it before its trace is read, asked for alongside
+  const known = useAnswer((signal) => api.brief(slug, id, signal), [slug, id]);
   const [following, setFollowing] = useState(true);
   const live = reading.answer?.live ?? false;
   const { reload } = reading;
@@ -1679,7 +1811,7 @@ function useTrace(slug, id) {
     if (connection === "live" && connected.current !== "live") follow.told();
     connected.current = connection;
   }, [connection]);
-  return { ...reading, following, setFollowing };
+  return { ...reading, brief: known.answer, following, setFollowing };
 }
 
 /**
@@ -1716,77 +1848,26 @@ function TraceShown({
     [slug, id, trace, live, tail, q],
   );
   const cards = tabCards(trace, live);
-  /** @type {TabItem[]} */
-  const items = [
-    // What happened, as it came
-    { id: "events", label: "events", count: trace.events, keep: true, render: () => timeline },
-    trace.turns.all
-      ? {
-          id: "turns",
-          label: "turns",
-          render: () => h(TurnsTab, { slug, id, trace }),
-        }
-      : null,
-    trace.agents.length
-      ? {
-          id: "agents",
-          label: "agents",
-          count: trace.agents.length,
-          render: () => h(AgentsTab, { slug, id, trace }),
-        }
-      : null,
-    // What it was told and how it was set
-    {
-      id: "context",
-      label: "context",
-      render: () => h(ToldTab, { slug, id, told: trace.told }),
-    },
-    // What it ran and touched
-    {
-      id: "commands",
-      label: "commands",
-      keep: true,
-      opensGroup: true,
-      render: () => h(CommandsTab, { slug, id, trace, live }),
-    },
-    {
-      id: "files",
-      label: "files",
-      render: () => h(FilesTab, { slug, id, trace, opened }),
-    },
-    {
-      id: "network",
-      label: "net",
+  /** @type {Record<TabId, Omit<TabItem, "id" | "label">>} */
+  const panels = {
+    events: { count: trace.events, keep: true, render: () => timeline },
+    turns: { render: () => h(TurnsTab, { slug, id, trace }) },
+    agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
+    context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
+    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live }) },
+    files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
+    network: {
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),
     },
-    {
-      id: "tools",
-      label: "tools",
-      count: trace.figures.calls,
-      render: () => h(ToolsTab, { trace, live, opened }),
-    },
-    {
-      id: "access",
-      label: "access",
-      render: () => h(AccessTab, { trace, live, opened }),
-    },
-    // The sandbox it ran in, and where it is kept
-    {
-      id: "health",
-      label: "health",
-      count: trace.tally.health.samples,
-      opensGroup: true,
-      render: () => h(HealthTab, { trace, live }),
-    },
-    {
-      id: "record",
-      label: "record",
-      render: () => h(RecordTab, { trace, project, records, runs, slug }),
-    },
-  ]
-    .filter((item) => item !== null)
-    .map((item) => ({ ...item, ...cards[/** @type {keyof typeof cards} */ (item.id)] }));
+    tools: { count: trace.figures.calls, render: () => h(ToolsTab, { trace, live, opened }) },
+    access: { render: () => h(AccessTab, { trace, live, opened }) },
+    health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
+    record: { render: () => h(RecordTab, { trace, project, records, runs, slug }) },
+  };
+  const items = tabsOf({ turns: trace.turns.all > 0, agents: trace.agents.length > 0 }).map(
+    (one) => ({ ...one, ...panels[one.id], ...cards[one.id] }),
+  );
 
   return [
     // Alone on its page, the tabs' boxes come under a heading of their
@@ -1810,7 +1891,16 @@ function TraceShown({
  * @param {{ slug: string, id: string, trace: ReturnType<typeof useTrace>, embedded: boolean, q: string, tab: string }} props
  */
 function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
-  const { answer, problem, reload, following, setFollowing } = reading;
+  const { answer, problem, reload, following, setFollowing, brief } = reading;
+  // The tab chosen while the trace was read, for its page to open on: the
+  // link keeps it, but the page is not drawn again as it does
+  const [chosen, setChosen] = useState(tab);
+  useEffect(() => setChosen(tab), [tab]);
+  /** @param {string} one */
+  const choose = (one) => {
+    keepTab(one);
+    setChosen(one);
+  };
   /** @type {ComponentChildren} */
   let shown;
   if (!answer) {
@@ -1818,7 +1908,9 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       ? h(Empty, { text: "no such conversation", hint: "its transcript may have been removed" })
       : problem
         ? h(Failed, { problem, retry: reload })
-        : h(Loading, { label: "reading the trace, a long conversation takes a few seconds" });
+        : brief
+          ? h(TraceReading, { brief, embedded, tab: chosen, onSelect: choose })
+          : h(Loading, { label: READING_TRACE });
   } else if (!isRead(answer.trace)) {
     shown = h(Empty, { text: "the trace could not be read", hint: answer.trace.why });
   } else {
@@ -1836,7 +1928,7 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       onRefresh: reload,
       embedded,
       q,
-      tab,
+      tab: chosen,
     });
   }
   return h("div", { class: "conversation" }, shown);
@@ -1851,14 +1943,15 @@ export function ConversationPanel({ slug, id, q, tab }) {
 }
 
 /**
- * The head of a conversation's page, as its trace says it once read.
- * name: the name of its project.
- * @param {{ name: string, slug: string, id: string, answer: TraceAnswer | null }} props
+ * The head of a conversation's page, as its trace says it once read, as
+ * what was known of it before meanwhile. name: the name of its project.
+ * @param {{ name: string, slug: string, id: string, answer: TraceAnswer | null, brief: ConversationBrief | null }} props
  */
-function ConversationHeader({ name, slug, id, answer }) {
+function ConversationHeader({ name, slug, id, answer, brief }) {
   const trace = answer?.trace;
-  const title = trace?.title || `conversation ${fmt.shortId(id)}`;
-  const last = trace && isRead(trace) ? trace.figures.last : null;
+  const title = trace?.title || brief?.conversation.title || `conversation ${fmt.shortId(id)}`;
+  const last = trace && isRead(trace) ? trace.figures.last : (brief?.conversation.last ?? null);
+  const live = answer ? answer.live : (brief?.live ?? false);
   useTitle(title);
   return h(PageHeader, {
     crumbs: [
@@ -1868,15 +1961,16 @@ function ConversationHeader({ name, slug, id, answer }) {
       [fmt.shortId(id), null],
     ],
     title,
-    status: answer?.live ? h(Tag, { tone: "good" }, "live") : null,
-    meta: answer
-      ? h(
-          "span",
-          { class: "head__items" },
-          h("span", { class: "head__path" }, id),
-          last ? h("span", null, "written ", fmt.when(last)) : null,
-        )
-      : h("span", { class: "head__path" }, id),
+    status: live ? h(Tag, { tone: "good" }, "live") : null,
+    meta:
+      answer || brief
+        ? h(
+            "span",
+            { class: "head__items" },
+            h("span", { class: "head__path" }, id),
+            last ? h("span", null, "written ", fmt.when(last)) : null,
+          )
+        : h("span", { class: "head__path" }, id),
   });
 }
 
@@ -1892,7 +1986,7 @@ export function Conversation({ project: slug, conversation: id, q, tab }) {
     });
   }
   return [
-    h(ConversationHeader, { name, slug, id, answer: trace.answer }),
+    h(ConversationHeader, { name, slug, id, answer: trace.answer, brief: trace.brief }),
     h(ConversationBody, { slug, id, trace, embedded: false, q, tab }),
   ];
 }
