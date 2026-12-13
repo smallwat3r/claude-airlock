@@ -20,6 +20,7 @@ from transcribed import call, prompt, result
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who, labelled
 from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.recording.records import read_traced_sessions
 from claude_airlock.report import stats, stats_shown, trace_args
 from claude_airlock.report.records import api_events, net_events
 from claude_airlock.report.records.door_events import use_event
@@ -483,11 +484,16 @@ class NetworkStatsTest(LauncherTest):
         capture = self.work / "capture.pcap"
         capture.write_bytes(sample_capture(self.now))
         self.launch(CLAUDE_AIRLOCK_NET_LOG="1", FAKE_CAPTURE=str(capture))
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        # By when the session was noted to start, however long the launcher
+        # took to get there: a transcript is tied to the sessions that ran
+        # in its span
+        (session,) = read_traced_sessions(self.host)
+        began = session.start
+        self.write_transcript("0a", prompts_at(began, began + 10))
         alone = self.launch("--trace", "stats").stdout
         # Its trace has the same capture: a transcript does not say which
         # container wrote it
-        self.write_transcript("0b", prompts_at(self.now - 5, self.now + 5))
+        self.write_transcript("0b", prompts_at(began - 5, began + 5))
         both = self.launch("--trace", "stats").stdout
         assert "tcp/https good.test" in self.launch("--trace", "0b").stdout
         assert "# network     3 connections to 3 destinations\n" in alone
