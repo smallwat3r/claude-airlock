@@ -214,8 +214,9 @@ export function Panel({
 /**
  * A figure of a row of them. reading: one the server is still making,
  * the cursor in place of a value that would say nothing yet, such as a 0
- * that is only nothing read.
- * @typedef {{ label: string, value?: string, detail?: string | null, tone?: Tone | null, reading?: boolean }} Stat
+ * that is only nothing read. href: where a click on it leads, to what
+ * makes it up.
+ * @typedef {{ label: string, value?: string, detail?: string | null, tone?: Tone | null, reading?: boolean, href?: string | null, title?: string }} Stat
  */
 
 /**
@@ -228,7 +229,8 @@ export function Stats({ items, label }) {
     { class: "stats", "aria-label": label },
     items.map((item) => {
       if (!item) return null;
-      const { label: name, value, detail, tone, reading = false } = item;
+      const { label: name, value, detail, tone, reading = false, href, title } = item;
+      const said = [value, detail ? h("span", { class: "stat__detail" }, detail) : null];
       return h(
         "div",
         { class: cx("stat", tone && !reading && `stat--${tone}`) },
@@ -243,8 +245,7 @@ export function Stats({ items, label }) {
           : h(
               "dd",
               { class: "stat__value", title: detail ? `${value} ${detail}` : undefined },
-              value,
-              detail ? h("span", { class: "stat__detail" }, detail) : null,
+              href ? h("a", { class: "stat__link", href, title }, said) : said,
             ),
       );
     }),

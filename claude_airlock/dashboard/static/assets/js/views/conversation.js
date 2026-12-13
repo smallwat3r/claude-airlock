@@ -56,7 +56,7 @@ import { SlowestCalls, TurnsTab, turnsCard } from "./turns.js";
 /** @import { Column, Gravity } from "../components/table.js" */
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
-/** @import { Tone } from "../components/ui.js" */
+/** @import { Stat, Tone } from "../components/ui.js" */
 /** @import { Command, CommandCounts, CommandFlag, CommandsPage, ConversationBrief, Destination, EventAnswer, Figures, ListedFigures, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, ToolTimed, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // The most of each list the files tab shows, wide enough for whole paths
@@ -237,9 +237,20 @@ function FlaggedBox({ flagged, slug, id }) {
   );
 }
 
-/** @param {{ trace: TraceRead, embedded: boolean }} props */
-function FigureStats({ trace, embedded }) {
+/**
+ * The figures of a trace, each leading to what makes it up: the turns,
+ * the calls that failed or what the tools took, the events that went
+ * wrong or all of them, the timeline
+ * @param {{ slug: string, id: string, trace: TraceRead, embedded: boolean }} props
+ */
+function FigureStats({ slug, id, trace, embedded }) {
   const { figures, tally } = trace;
+  /**
+   * @param {string | undefined} q
+   * @param {string} tab
+   */
+  const to = (q, tab) => link.conversation(slug, id, q, tab);
+  const turns = to(undefined, "turns");
   const span =
     fmt.isNumber(figures.first) && fmt.isNumber(figures.last) ? figures.last - figures.first : null;
   const outside = Object.values(figures.from_outside).reduce((sum, number) => sum + number, 0);
@@ -250,13 +261,23 @@ function FigureStats({ trace, embedded }) {
         label: "prompts",
         value: fmt.count(figures.prompts),
         detail: outside ? `${fmt.count(outside)} from outside` : null,
+        href: turns,
+        title: "Its turns",
       },
-      ...spentItems(figures),
+      ...spentItems(figures, {
+        calls: figures.failed
+          ? [to("is:call is:wrong", "events"), "The calls that failed, in the events"]
+          : [to(undefined, "tools"), "What its tools took"],
+        tokens: [turns, "What each turn's steps read, over its turns"],
+        cost: [turns, "What each turn cost"],
+      }),
       {
         label: "events",
         value: fmt.count(trace.events),
         detail: tally.wrong ? `${fmt.count(tally.wrong)} wrong` : null,
         tone: tally.wrong ? "serious" : null,
+        href: tally.wrong ? to("is:wrong", "events") : to(undefined, "events"),
+        title: tally.wrong ? "The events that went wrong" : "Its events",
       },
       embedded
         ? null
@@ -264,6 +285,8 @@ function FigureStats({ trace, embedded }) {
             label: "span",
             value: fmt.duration(span),
             detail: fmt.isNumber(figures.first) ? `from ${fmt.when(figures.first)}` : null,
+            href: to(undefined, "timeline"),
+            title: "Its timeline",
           },
     ],
   });
@@ -281,13 +304,22 @@ export function tokensDetail(tokens) {
 
 /**
  * What a conversation's calls and steps came to, as its figures say,
- * those of its trace or those a list has
+ * those of its trace or those a list has, each leading where leads says
+ * with what its link says, none where it says nothing
  * @param {Pick<Figures, "calls" | "failed" | "refused" | "tokens" | "cost">} figures
+ * @param {Partial<Record<"calls" | "tokens" | "cost", [string, string]>>} [leads]
+ * @returns {Stat[]}
  */
-function spentItems(figures) {
+function spentItems(figures, leads = {}) {
   const tokens = figures.tokens;
+  /** @param {"calls" | "tokens" | "cost"} which */
+  const lead = (which) => {
+    const to = leads[which];
+    return to ? { href: to[0], title: to[1] } : {};
+  };
   return [
     {
+      ...lead("calls"),
       label: "calls",
       value: fmt.count(figures.calls),
       detail:
@@ -297,11 +329,13 @@ function spentItems(figures) {
       tone: /** @type {Tone | null} */ (figures.failed ? "warning" : null),
     },
     {
+      ...lead("tokens"),
       label: "tokens",
       value: fmt.tokens(tokens.out + tokens.in),
       detail: tokensDetail(tokens),
     },
     {
+      ...lead("cost"),
       label: "cost",
       value: fmt.cost(figures.cost),
       detail: fmt.isNumber(tokens.steps) ? fmt.plural(tokens.steps, "step") : null,
@@ -2152,7 +2186,7 @@ function TraceShown({
     // own, as they do under the panel of the session's page
     embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
     h(FlaggedBox, { flagged: trace.flagged, slug, id }),
-    h(FigureStats, { trace, embedded }),
+    h(FigureStats, { slug, id, trace, embedded }),
     live ? h(LiveBar, { trace, problem, tagged: embedded, following, onFollow, onRefresh }) : null,
     // The tab chosen is kept in the page's link, which opens on it again
     h(Tabs, {

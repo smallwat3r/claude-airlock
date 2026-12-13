@@ -139,8 +139,9 @@ read outside it, and the pages fetched, by host. Of each conversation,
 its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-duration) and what `--trace` flagged in it, each line a link to those
-events, then its tabs in a bar, each with its count and a line on what
+duration), each a link to what makes it up (the calls that failed, the
+events that went wrong, its turns), and what `--trace` flagged in it,
+each line a link to those events, then its tabs in a bar, each with its count and a line on what
 it holds, in three groups: what happened (overview, events, commands),
 what Claude was told and what it touched (context, files, net, access),
 and its sandbox (health, record). The page opens on the overview: where
