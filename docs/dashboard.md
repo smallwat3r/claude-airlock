@@ -96,7 +96,8 @@ problems, which are as of now.
 
 ![A running session: how its filtered sandbox was started, its memory,
 processes and CPU, its health over time, where each of its records is
-on the host, and its conversation's figures and
+on the host, and its conversation's figures, its tabs and the overview
+they open on, with the build that failed and why, over the
 timeline](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
