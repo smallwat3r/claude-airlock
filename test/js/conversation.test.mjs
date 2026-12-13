@@ -59,6 +59,9 @@ test("the tools, files, turns and subagents say what the figures made already do
   assert.deepEqual(cards.files, { count: 4, detail: "7 files read" });
   assert.deepEqual(cards.turns, { detail: "3 prompts" });
   assert.deepEqual(cards.agents, { count: 2, detail: "reading" });
+  assert.deepEqual(cards.wrong, { detail: "1 call failed", tone: "critical" });
+  const none = briefCards(brief({ ...FIGURES, failed: 0 }));
+  assert.deepEqual(none.wrong, { detail: "reading" });
 });
 
 test("the files written outside the project come first, in a warning", () => {
@@ -102,6 +105,7 @@ test("a page opens on the tab its link names, the overview for a box of it, the 
   assert.equal(tabOpened("", ""), "");
   assert.equal(tabOpened("network", ""), "network");
   assert.equal(tabOpened("turns", ""), "overview");
+  assert.equal(tabOpened("wrong", ""), "overview");
   assert.equal(tabOpened("timeline", "link:7"), "overview");
   assert.equal(tabOpened("", "is:wrong"), "events");
   assert.equal(tabOpened("context", "is:wrong"), "context");

@@ -1113,11 +1113,13 @@ svg {
 .ev--wrong,
 .logline--wrong,
 .ranked__item.row--wrong.row--critical,
+.trouble.row--wrong.row--critical,
 .row--wrong.row--critical:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-critical-tint), var(--color-critical-tint));
 }
 
 .ranked__item.row--wrong.row--serious,
+.trouble.row--wrong.row--serious,
 .row--wrong.row--serious:not(.row-detail) > td {
   background-image: linear-gradient(var(--color-serious-tint), var(--color-serious-tint));
 }
@@ -3842,6 +3844,97 @@ button.ev__link:hover {
     fill: Mark;
     stroke: CanvasText;
   }
+}
+
+/* What went wrong, first in a conversation's overview: a row each, its
+   bar and its tint as wide as its box, what it was on one line and what
+   went wrong under it */
+.troubles {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.troubles__list {
+  display: grid;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0;
+  list-style: none;
+}
+
+.trouble {
+  display: grid;
+  gap: var(--space-0);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.trouble.row--critical {
+  box-shadow: inset var(--size-indicator) 0 var(--color-critical);
+}
+
+.trouble.row--serious {
+  box-shadow: inset var(--size-indicator) 0 var(--color-serious);
+}
+
+.trouble:has(:focus-visible) {
+  background-color: var(--color-surface-cursor);
+  background-image: none;
+}
+
+.trouble__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.trouble__kind {
+  flex: none;
+  min-width: var(--size-trouble-kind);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.trouble__what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trouble__count {
+  flex: none;
+  font-weight: 600;
+  color: var(--color-critical);
+}
+
+.trouble__time {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.trouble__follow {
+  flex: none;
+  font-size: var(--text-xs);
+}
+
+.trouble__cause {
+  margin: 0;
+  padding-left: calc(var(--size-trouble-kind) + var(--space-3));
+  font-size: var(--text-xs);
+  color: var(--color-critical);
+  overflow-wrap: anywhere;
+}
+
+.troubles__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
 }
 
 /* The start of what Claude or a subagent said, as said, apart from the

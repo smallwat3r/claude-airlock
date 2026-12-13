@@ -71,6 +71,7 @@ from .ties import Tied, tied
 from .timeline import Timeline
 from .told import Told
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
+from .troubles import Troubles
 from .turns import Turns
 
 # What the transcripts of one conversation, then its captures, may take
@@ -496,6 +497,11 @@ class TraceView:
         return dict(self._about.get("turns") or Turns().said(0))
 
     @property
+    def troubles(self) -> dict[str, Any]:
+        """What went wrong in it, those alike once, see troubles.py."""
+        return dict(self._about.get("troubles") or Troubles().said())
+
+    @property
     def timeline(self) -> dict[str, Any]:
         """When each of its calls ran, its steps came, its connections
         were opened and what is marked across it, see timeline.py."""
@@ -660,6 +666,7 @@ def made_view(
     timeline = Timeline()
     changes = Changes()
     told = Told()
+    troubles = Troubles()
     ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
@@ -671,6 +678,7 @@ def made_view(
             timeline.add(place, event)
             changes.add(place, event)
             told.add(place, event)
+            troubles.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             row = _event_row(place, shown_of(event), ties, whole, deflated)
@@ -700,6 +708,7 @@ def made_view(
         "changes": changes.said(),
         "commands": commands.said(),
         "told": told.said(),
+        "troubles": troubles.said(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,

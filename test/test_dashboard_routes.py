@@ -66,6 +66,7 @@ class TraceRoutesTest(RecordedTest):
             "/turns",
             "/timeline",
             "/changes",
+            "/troubles",
             "/events/0",
         ):
             answer = self.with_token(f"/api/v1{self.of_conversation}{route}")
@@ -278,6 +279,12 @@ class ListRoutesTest(RecordedTest):
         changes = self.said(f"{self.of_conversation}/changes")
         assert (changes["made"], changes["files"]) == (trace["made"], [])
         assert trace["changes"]["files"] == 0
+        troubles = self.said(f"{self.of_conversation}/troubles")
+        assert troubles["made"] == trace["made"]
+        assert [
+            (one["kind"], one["what"], one["head"], one["count"])
+            for one in troubles["troubles"]
+        ] == [("call", "bash", "$ make test", 1)]
         events = self.said(f"{self.of_conversation}/events?turn=1&turn=x")
         assert events["total"] == 4
         first = self.said(f"{self.of_conversation}/events/0")
@@ -294,6 +301,7 @@ class ListRoutesTest(RecordedTest):
             ("/projects/nope/conversations/nope/turns", "no such project"),
             ("/projects/nope/conversations/nope/timeline", "no such project"),
             ("/projects/nope/conversations/nope/changes", "no such project"),
+            ("/projects/nope/conversations/nope/troubles", "no such project"),
             ("/runs/nothing~here~1", "no such run"),
         ):
             answer = self.with_token(f"/api/v1{missing}")

@@ -144,9 +144,9 @@ events that went wrong, its turns), and what `--trace` flagged in it,
 each line a link to those events, then its tabs in a bar, each with its count and a line on what
 it holds, in three groups: what happened (overview, events, commands),
 what Claude was told and what it touched (context, files, net, access),
-and its sandbox (health, record). The page opens on the overview: where
-its time went, one box above another, the timeline, the turns, the
-agents when it used subagents, and the tools. A click on a box's title
+and its sandbox (health, record). The page opens on the overview: what
+went wrong and where its time went, one box above another, the
+timeline, the turns, the agents when it used subagents, and the tools. A click on a box's title
 folds it, and the page remembers that for the next conversation. Long
 lists show their first 5 rows, with a button for the rest. A click in
 the overview that shows events, such as a call on the timeline or a
@@ -173,6 +173,15 @@ database it was refused](img/dashboard-conversation.png)
 
 The overview's boxes:
 
+- **went wrong**: only when something did, first. One row for each
+  failed call, refused or denied connection, failed hook, error of the
+  API and anything else flagged, with what it was and the line that
+  says what went wrong: the last line of the output that names an
+  error, past the exit code and the count of tests that passed. Those
+  alike are one row, with how many times: three refused connections to
+  the same database, or the retries of an overloaded API. A click shows
+  the latest among the events around it, the link at its end what is
+  tied to it.
 - **timeline**: where the time went, as a chart. Time runs left to
   right: each turn is a band from your prompt to what Claude did last,
   the model's steps are ticks, and each tool call is a bar for as long
@@ -498,6 +507,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
+| `GET .../ID/troubles` | what went wrong, those alike once with how many times: what each was, the line that says what went wrong, and the place and link of the latest |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the start of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |

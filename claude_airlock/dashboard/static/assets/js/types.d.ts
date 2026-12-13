@@ -1232,6 +1232,32 @@ export interface ChangesAnswer extends Omit<ChangesCounted, "files"> {
   files: ChangedFile[];
 }
 
+/** What went wrong, the events alike once. */
+export interface Trouble {
+  /** What it is of: a call, the network, a hook, the API, or anything else flagged. */
+  kind: "call" | "network" | "hook" | "api" | "other";
+  who: Who;
+  what: string;
+  /** What it was, the first line of its event. */
+  head: string;
+  /** The line that says what went wrong, empty where what it was says it. */
+  cause: string;
+  /** How many events went wrong so, when the first and the latest happened, and the place and link of the latest. */
+  count: number;
+  first: number;
+  t: number;
+  i: number;
+  link: string;
+}
+
+/** GET .../troubles: what went wrong, the first MOST_TROUBLES in the order each first happened, more the events of the others. */
+export interface TroublesAnswer {
+  schema: Schema;
+  made: number;
+  troubles: Trouble[];
+  more: number;
+}
+
 /** GET .../commands: those a choice takes, a page at a time. all counts those not kept too. */
 export interface CommandsPage {
   schema: Schema;

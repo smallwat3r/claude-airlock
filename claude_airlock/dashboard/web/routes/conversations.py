@@ -133,6 +133,19 @@ async def timeline(
     return await answered(ask, limiter)
 
 
+@router.get("/troubles")
+async def troubles(
+    project: Segment,
+    conversation: Segment,
+    dashboard: DashboardDep,
+    limiter: ReadersDep,
+) -> Json:
+    def ask() -> dict:
+        return dashboard.troubles(project, conversation, TRACE_WAIT_SECONDS)
+
+    return await answered(ask, limiter)
+
+
 @router.get("/changes")
 async def changes(
     project: Segment,

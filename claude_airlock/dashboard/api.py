@@ -826,6 +826,12 @@ class Dashboard:
         ]
         return {"schema": SCHEMA, "made": view.made, **view.timeline, "turns": turns}
 
+    def troubles(self, slug: str, conversation: str, wait: float | None = None) -> dict:
+        """What went wrong in a conversation, those alike once, see
+        troubles.py."""
+        view, _ = self._trace(slug, conversation, wait)
+        return {"schema": SCHEMA, "made": view.made, **view.troubles}
+
     def changes(self, slug: str, conversation: str, wait: float | None = None) -> dict:
         """The files a conversation changed, each with the calls that
         changed it, see changes.py."""

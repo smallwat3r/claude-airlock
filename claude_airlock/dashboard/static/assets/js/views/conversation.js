@@ -50,6 +50,7 @@ import {
 import { ChangesTable, linesSaid } from "./changes.js";
 import { PLANTED_QUERY, ToldTab, toldCard } from "./told.js";
 import { TimelineTab } from "./timeline.js";
+import { TroublesBox } from "./troubles.js";
 import { SlowestCalls, TurnsTab, turnsCard } from "./turns.js";
 
 /** @import { ComponentChildren } from "preact" */
@@ -1673,9 +1674,10 @@ const TABS = /** @type {const} */ ([
 ]);
 
 // The parts of its overview, one above another, each in a box that
-// folds: where its time went, its turns, its subagents and what its
-// tools took
+// folds: what went wrong, where its time went, its turns, its subagents
+// and what its tools took
 const SECTIONS = /** @type {const} */ ([
+  { id: "wrong", label: "went wrong" },
   { id: "timeline", label: "timeline" },
   { id: "turns", label: "turns" },
   { id: "agents", label: "agents" },
@@ -1687,12 +1689,14 @@ const SECTIONS = /** @type {const} */ ([
 /** @typedef {TabId | SectionId} PartId */
 
 /**
- * The sections a conversation has: those of its turns and its subagents
- * where it has any
- * @param {{ turns: boolean, agents: boolean }} has
+ * The sections a conversation has: what went wrong, its turns and its
+ * subagents where it has any
+ * @param {{ wrong: boolean, turns: boolean, agents: boolean }} has
  */
 const sectionsOf = (has) =>
-  SECTIONS.filter((one) => (one.id === "turns" || one.id === "agents" ? has[one.id] : true));
+  SECTIONS.filter((one) =>
+    one.id === "wrong" || one.id === "turns" || one.id === "agents" ? has[one.id] : true,
+  );
 
 // Where the sections the reader folded are kept, by their ids, as the
 // theme is: on every conversation's page after
@@ -1862,6 +1866,9 @@ export function briefCards({ figures, mix }) {
   return {
     overview: figures ? overviewCard(figures.prompts, figures.agents) : READING_CARD,
     events: READING_CARD,
+    wrong: figures?.failed
+      ? { detail: `${fmt.plural(figures.failed, "call")} failed`, tone: "critical" }
+      : READING_CARD,
     timeline: READING_CARD,
     turns: figures ? { detail: fmt.plural(figures.prompts, "prompt") } : READING_CARD,
     agents: figures?.agents ? { count: figures.agents, ...READING_CARD } : READING_CARD,
@@ -1903,6 +1910,7 @@ function TraceReading({ brief, embedded, tab, q, onSelect }) {
   const cards = briefCards(brief);
   // Of a conversation whose figures are not made, each section it may have
   const sections = sectionsOf({
+    wrong: figures ? figures.failed + figures.refused > 0 : false,
     turns: figures ? figures.prompts > 0 : true,
     agents: figures ? figures.agents > 0 : true,
   }).map((one) => ({
@@ -1992,6 +2000,7 @@ function tabCards(trace, live) {
         }
       : { ...unknown, detail: filteredRun(trace.id, live) ? "live" : once },
     tools: { detail: topTools || "no call" },
+    wrong: { detail: fmt.plural(tally.wrong, "event"), tone: "critical" },
     access: accessCard(tally),
     context: toldCard(trace.told),
     agents: agentsFailed
@@ -2154,6 +2163,7 @@ function TraceShown({
   const cards = tabCards(trace, live);
   /** @type {Record<SectionId, { count?: number, render: () => ComponentChildren }>} */
   const bodies = {
+    wrong: { render: () => h(TroublesBox, { slug, id, trace, first: FIRST_ROWS }) },
     timeline: { render: () => h(TimelineTab, { slug, id, trace }) },
     turns: { render: () => h(TurnsTab, { slug, id, trace, first: FIRST_ROWS }) },
     agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
@@ -2163,6 +2173,7 @@ function TraceShown({
     },
   };
   const sections = sectionsOf({
+    wrong: trace.tally.wrong > 0,
     turns: trace.turns.all > 0,
     agents: trace.agents.length > 0,
   }).map((one) => ({ ...one, ...bodies[one.id], ...cards[one.id] }));
