@@ -12,11 +12,20 @@ rather than being refused: a page asks as its filter is typed."""
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import replace
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from ..api import MOST_PAGE, MOST_PAGE_EVENTS, PAGE, PAGE_EVENTS, SEGMENT, choice_of
+from ..api import (
+    MOST_PAGE,
+    MOST_PAGE_EVENTS,
+    PAGE,
+    PAGE_EVENTS,
+    SEGMENT,
+    choice_of,
+    near_of,
+)
 from ..commands import CommandQuery, CommandSort
 from ..queries import (
     CONVERSATION_ORDERS,
@@ -192,6 +201,7 @@ class EventsAsked(Asked):
     not_what: Names = []
     link: Names = []
     turn: Names = []
+    near: Names = []
     call: Switch = None
     wrong: Switch = None
     q: Words = []
@@ -204,7 +214,7 @@ class EventsAsked(Asked):
         return self.order == "desc"
 
     def choice(self) -> Choice:
-        return choice_of(
+        chosen = choice_of(
             self.who,
             self.what,
             self.call or "",
@@ -215,3 +225,4 @@ class EventsAsked(Asked):
             self.link,
             self.turn,
         )
+        return replace(chosen, near=near_of(self.near))

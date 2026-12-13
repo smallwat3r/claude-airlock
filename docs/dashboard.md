@@ -250,6 +250,11 @@ The other tabs:
     did. The filter shows it as a `link:` term, so more words narrow it
     further. A row tied to nothing else, such as a file read that ran
     no program, has no follow button.
+  - `c`, or a row's "in context" button in a filtered list, shows that
+    event among the 50 before and the 50 after it, all of them, marked
+    and in the middle of the view: what led to a failure and what came
+    of it. The filter shows it as a `near:` term.
+  - `]` and `[` move to the next and the previous row that went wrong.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and
@@ -368,7 +373,7 @@ A query takes words, all of which must match, and keys with values:
 | The sessions, and a project's | `status`, `net`, `project`, `reached`, `since` | `status:running since:2h` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
-| The events | `who`, `what`, `is`, `link`, `turn` | `who:claude what:bash,read -is:call is:wrong` |
+| The events | `who`, `what`, `is`, `link`, `turn`, `near` | `who:claude what:bash,read -is:call is:wrong` |
 
 - Commas separate several values: `what:bash,read`.
 - A minus before a key gives the opposite: `-is:call`.
@@ -386,6 +391,8 @@ A query takes words, all of which must match, and keys with values:
 - `link` takes what `f` puts there: a call by its number (`link:7`,
   `link:a1.3`), a subagent (`link:a1`) or a connection (`link:n2`).
 - `turn` takes the number of a turn: `turn:3`.
+- `near` takes what `c` puts there, the place of an event in the
+  conversation: `near:120`.
 
 ## Keys
 
@@ -394,6 +401,7 @@ A query takes words, all of which must match, and keys with values:
 | Ctrl-K | search every project, session and conversation |
 | `/` | filter this page, or search |
 | `j` or ↓, `k` or ↑ | next row, previous row. On a page without rows, the arrows scroll |
+| `]`, `[` | next row that went wrong, previous one |
 | Enter | open the row |
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
@@ -402,6 +410,7 @@ A query takes words, all of which must match, and keys with values:
 | `d` | show or hide the time since the previous event |
 | ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
+| `c` | in a filtered list of events, show the row among the events around it |
 | `t` | switch the theme: the system's, light or dark |
 | `a` | mute the alerts of the running sessions, or show them again |
 | `?` | list the keys |
@@ -485,7 +494,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project, records and the sessions it was written in |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
-| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |

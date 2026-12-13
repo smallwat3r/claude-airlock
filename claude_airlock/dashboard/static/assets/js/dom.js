@@ -99,3 +99,20 @@ export function rowTarget(row) {
     row.querySelector(/** @type {"button"} */ ("button[data-toggle]"))
   );
 }
+
+/**
+ * Of so many rows, the next one after the row at from that fits, or the
+ * one before it with a step of -1: from the first or the last where from
+ * is none (-1). -1 where none fits that way.
+ * @param {number} count
+ * @param {number} from
+ * @param {1 | -1} step
+ * @param {(at: number) => boolean} fits
+ */
+export function nextFitting(count, from, step, fits) {
+  const start = from < 0 ? (step > 0 ? -1 : count) : from;
+  for (let at = start + step; at >= 0 && at < count; at += step) {
+    if (fits(at)) return at;
+  }
+  return -1;
+}

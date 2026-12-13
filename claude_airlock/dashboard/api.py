@@ -120,8 +120,10 @@ MOST_INDEXED_CONVERSATIONS = 2000
 # What a value of links that ties no event is taken as: none is tied to
 # it, an event's ties hold no empty value (see _chosen of views.py)
 NO_LINK = ""
-# The number of a turn, as turn:N gives it
+# The number of a turn, as turn:N gives it, and the place of an event,
+# as near:N does
 TURN_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
+PLACE = re.compile(r"0|[1-9][0-9]{0,11}")
 
 
 class NotFound(Exception):
@@ -899,8 +901,8 @@ def choice_of(
     see searched, not_who and not_what as lists of names, for those of
     none of them, links as values of what ties events (see ties.py), for
     those tied to any, and turns as the numbers of turns (see turns.py),
-    for those of any: a value that is none takes nothing, as it is
-    typed."""
+    for those of any: a value that is none takes nothing, as it is typed.
+    Those around some events are chosen apart, see near_of."""
     return Choice(
         who=names(who),
         what=names(what),
@@ -920,6 +922,15 @@ def _turn_number(value: str) -> int:
     """The number of a turn as a query gives it, 0 for what is none,
     which takes nothing: no turn is 0."""
     return int(value) if TURN_NUMBER.fullmatch(value) else 0
+
+
+def near_of(given: Iterable[str]) -> frozenset[int]:
+    """The places of the events a page asks for those around, as a query
+    gives them, see names: -1 for a value that is none, which takes
+    nothing, as it is typed: no event is at -1."""
+    return frozenset(
+        int(value) if PLACE.fullmatch(value) else -1 for value in names(given)
+    )
 
 
 @dataclass(frozen=True)

@@ -46,8 +46,11 @@ const OVERLAP = 100;
 const EDGE_PX = 48;
 const SETTLE_MS = 1000;
 // The keys of the filter: link: is what ties events, see follow, turn:
-// the turns of the conversation by their numbers
-const KEYS = ["who", "what", "is", "link", "turn"];
+// the turns of the conversation by their numbers, near: the events
+// around one by its place, see inContext
+const KEYS = ["who", "what", "is", "link", "turn", "near"];
+// A filter of near: alone
+const NEAR_ONLY = /^near:\S+(?:\s+near:\S+)*$/;
 const TYPING_MS = 220;
 // Where the order the reader last chose is kept, as the theme is
 const ORDER_KEY = "airlock-events-order";
@@ -190,6 +193,7 @@ export function askOf(text) {
     not_what: names(against.what),
     link: names(terms.link),
     turn: names(terms.turn),
+    near: names(terms.near),
     q: free.slice(0, MOST_TEXTS),
   };
   if (is.includes("call")) ask.call = "1";
@@ -381,6 +385,24 @@ export const followQuery = (value) => `link:${value}`;
  */
 export const turnQuery = (number) => `turn:${number}`;
 
+/**
+ * The filter of the events around one, by its place (see NEAR_EVENTS of
+ * views.py): what led to it and what came of it
+ * @param {number} place
+ */
+export const nearQuery = (place) => `near:${place}`;
+
+/**
+ * The places of the events a filter shows the events around, which the
+ * list shows in its view and marks: those near: names that are places
+ * @param {string} text
+ * @returns {number[]}
+ */
+export function nearPlaces(text) {
+  const { terms } = parseQuery(text, KEYS);
+  return (terms.near ?? []).filter((value) => /^(?:0|[1-9][0-9]{0,11})$/.test(value)).map(Number);
+}
+
 // What a filter follows (see FOLLOWED of ties.py): a call by its number
 // (7, a3.7) or its digest, a connection (n2) or a subagent (a3)
 const FOLLOWED = /^(?:c[0-9a-f]{12}|n[0-9]{1,12}|a[0-9]{1,12}(?:\.[0-9]{1,12})?|[0-9]{1,12})$/;
@@ -465,10 +487,12 @@ function AgentStrip({ agents, filter }) {
  * undefined while the reader has not asked for it. follow: what follows
  * it to what is tied to it, none where the list does not. tied: what
  * shows the events tied to its link, by what a filter follows, none
- * where the list does not.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string) => void }} props
+ * where the list does not. context: what shows it among the events
+ * around it, none where the list is not filtered. at: whether it is the
+ * event the list shows those around, which it marks.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string) => void, context?: (event: TraceEvent) => void, at?: boolean }} props
  */
-function EventRow({ event, words, whole, gap, follow, tied }) {
+function EventRow({ event, words, whole, gap, follow, tied, context, at = false }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -527,10 +551,12 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
   ];
   const value = linkValue(event.link);
   const following = Boolean(follow && event.follow);
-  // Its link, which shows what is tied to it, and what follows it, at
-  // the end of its head: not in it, a button holds no other
+  const placing = Boolean(context) && !at;
+  // Its link, which shows what is tied to it, what follows it, and what
+  // shows it in context, at the end of its head: not in it, a button
+  // holds no other
   const ties =
-    event.link || following
+    event.link || following || placing
       ? h(
           "div",
           { class: "ev__ties" },
@@ -569,6 +595,19 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
                 "follow",
               )
             : null,
+          placing && context
+            ? h(
+                "button",
+                {
+                  class: "btn btn--sm ev__context",
+                  type: "button",
+                  "data-context": event.i,
+                  title: `Show it among the events around it: ${nearQuery(event.i)} (c)`,
+                  onClick: () => context(event),
+                },
+                "in context",
+              )
+            : null,
         )
       : null;
   return h(
@@ -582,6 +621,8 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
         open && "ev--open",
         following && "ev--follows",
         ties && "ev--tied",
+        placing && "ev--placing",
+        at && "ev--at",
       ),
       "data-row": "",
       "data-event": event.i,
@@ -922,6 +963,9 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   // When the trace the list was last brought up to was made: once for
   // each, whatever came of it
   const caught = useRef(/** @type {number | null} */ (null));
+  // The filter whose event near: names was last put in the view, once
+  // for each, not again as more is read
+  const placed = useRef(/** @type {string | null} */ (null));
 
   /**
    * Show what is tied to an event, by the term the filter shows
@@ -938,6 +982,12 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
    * @param {string} value
    */
   const tied = (value) => filter.set(followQuery(value));
+
+  /**
+   * Show an event among those around it, the filter let go of
+   * @param {TraceEvent} event
+   */
+  const inContext = (event) => filter.set(nearQuery(event.i));
 
   /**
    * A page of the list as the query shown asks for it
@@ -1068,6 +1118,9 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   }, [shown]);
 
   const filtered = filter.text.trim() !== "";
+  // A list of the events around some alone is their context already
+  const placing = filtered && !NEAR_ONLY.test(filter.text.trim());
+  const near = useMemo(() => new Set(nearPlaces(filter.text)), [filter.text]);
   const { events, total, all, state } = shown;
   const status =
     state === "reading"
@@ -1101,6 +1154,18 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
     row?.scrollIntoView({ block: "nearest" });
   }, [shown]);
 
+  // The event the list shows those around, in the middle of the view
+  // and focused, once it is read: the first of them
+  useEffect(() => {
+    if (state !== "read" || !near.size || placed.current === filter.text) return;
+    placed.current = filter.text;
+    const first = Math.min(...near);
+    const row = list.current?.querySelector(`[data-event="${first}"]`);
+    const head = row?.querySelector(".ev__head");
+    if (head instanceof HTMLElement) head.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  }, [shown]);
+
   return h(
     "section",
     { class: "log", "aria-label": "Events" },
@@ -1117,7 +1182,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
         filter,
         placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
         label:
-          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for a turn by its number, a minus for the opposite, and words",
+          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for a turn by its number, near: for those around an event, a minus for the opposite, and words",
       }),
       h(
         "div",
@@ -1178,6 +1243,8 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
               gap: gaps ? row.gap : undefined,
               follow,
               tied,
+              context: placing ? inContext : undefined,
+              at: near.has(row.event.i),
             }),
       ),
       state === "read" && !total

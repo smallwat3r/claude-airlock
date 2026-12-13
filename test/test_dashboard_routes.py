@@ -173,6 +173,10 @@ class TraceRoutesTest(RecordedTest):
         assert chosen("q=id_ed25519") == ["exfil,data"]
         assert chosen("wrong=1") == ["bash"]
         assert chosen("call=1&not_what=bash") == ["exfil,data"]
+        # Those around an event, with the other choices, and what is no
+        # place takes nothing
+        assert chosen("near=0&who=claude") == ["step", "bash", "step", "exfil,data"]
+        assert chosen("near=x") == []
         # A parameter the list does not have is refused
         answer = self.with_token(f"/api/v1{self.of_conversation}/events?not_kind=step")
         assert answer.status == 400

@@ -1660,14 +1660,25 @@ svg {
 }
 
 /* What ties an event to others, at the end of its head, which leaves it
-   room: its link, which shows what is tied to it, and what follows it,
-   shown as the row is pointed at or holds the focus, f from the row */
+   room: its link, which shows what is tied to it, what follows it and
+   what shows it in context, those two shown as the row is pointed at or
+   holds the focus, f and c from the row */
 .ev--tied .ev__head {
   padding-right: calc(var(--size-link-max) + var(--space-2));
 }
 
 .ev--follows .ev__head {
   padding-right: calc(var(--size-link-max) + var(--size-follow) + var(--space-2));
+}
+
+.ev--placing .ev__head {
+  padding-right: calc(var(--size-link-max) + var(--size-context) + var(--space-2));
+}
+
+.ev--follows.ev--placing .ev__head {
+  padding-right: calc(
+    var(--size-link-max) + var(--size-follow) + var(--size-context) + var(--space-2)
+  );
 }
 
 .ev__ties {
@@ -1680,13 +1691,20 @@ svg {
   height: calc(var(--size-target) - 2 * var(--space-0));
 }
 
-.ev__follow {
+.ev__follow,
+.ev__context {
   opacity: 0;
 }
 
-.ev:hover .ev__follow,
-.ev:focus-within .ev__follow {
+.ev:hover :is(.ev__follow, .ev__context),
+.ev:focus-within :is(.ev__follow, .ev__context) {
   opacity: 1;
+}
+
+/* The event a list shows those around (near:), its place among them */
+.ev--at {
+  outline: var(--size-ring) solid var(--color-accent);
+  outline-offset: calc(-1 * var(--size-ring));
 }
 
 .evs__day {

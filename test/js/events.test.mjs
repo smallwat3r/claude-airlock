@@ -22,6 +22,8 @@ import {
   kindOf,
   linkValue,
   listRows,
+  nearPlaces,
+  nearQuery,
   outcomeOf,
   PRESETS,
   turnQuery,
@@ -218,6 +220,7 @@ test("a minus on who or what is asked of the server, not made into a list of all
     not_what: ["health"],
     link: [],
     turn: [],
+    near: [],
     q: [],
   });
   assert.equal(query(askOf("-what:health,net").ask), "?not_what=health&not_what=net");
@@ -232,6 +235,7 @@ test("what is asked for and what is left out are sent side by side", () => {
     not_what: ["read"],
     link: [],
     turn: [],
+    near: [],
     q: ["two", "words"],
     call: "1",
     wrong: "0",
@@ -251,6 +255,16 @@ test("the events of a turn are a term of the filter, sent as turn", () => {
   assert.deepEqual(ask.turn, ["3"]);
   assert.deepEqual(free, ["make"]);
   assert.equal(query(askOf("turn:2,5").ask), "?turn=2&turn=5");
+});
+
+test("the events around one are a term of the filter, sent as near, its place marked", () => {
+  const { ask, free } = askOf(`${nearQuery(120)} make`);
+  assert.deepEqual(ask.near, ["120"]);
+  assert.deepEqual(free, ["make"]);
+  assert.equal(query(askOf("near:0,9").ask), "?near=0&near=9");
+  assert.deepEqual(nearPlaces("near:0,9 is:wrong near:31"), [0, 9, 31]);
+  // What is no place marks nothing, as the server takes nothing by it
+  assert.deepEqual(nearPlaces("near:x,-1,01,1.5 -near:4 near"), []);
 });
 
 test("a link is followed by itself, a thing sent over a connection by the connection", () => {

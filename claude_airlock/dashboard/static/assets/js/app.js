@@ -10,7 +10,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { openWhileShown, Stream } from "./api.js";
 import { serverNow, startClock } from "./clock.js";
-import { cx, isShown, keep, kept, rowTarget } from "./dom.js";
+import { cx, isShown, keep, kept, nextFitting, rowTarget } from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
 import * as store from "./store.js";
@@ -149,6 +149,7 @@ const HELP = [
     [
       [["j"], "next row, or ↓"],
       [["k"], "previous row, or ↑"],
+      [["]", "["], "next or previous row that went wrong"],
       [["enter"], "open it"],
       [["o"], "show all the row holds, or less again"],
       [["esc"], "leave the filter"],
@@ -160,6 +161,7 @@ const HELP = [
     [
       [["d"], "the time since the one before each, or not"],
       [["f"], "follow the row: its call, what ran under it and its connections, or its subagent"],
+      [["c"], "of a filtered list, show the row among the events around it"],
     ],
   ],
   [
@@ -179,6 +181,7 @@ const HELP = [
         ["link:a1.3"],
         "the events tied to a call (7), a subagent (a1) or a connection (n2), as f puts it",
       ],
+      [["near:120"], "the events around one, by its place, as c puts it"],
       [['"two words"'], "words kept together, every word must be found"],
     ],
   ],
@@ -550,6 +553,32 @@ function moveRow(main, step) {
   return true;
 }
 
+// What a row that went wrong is marked by: an event's, a line of a log's
+// and a table's
+const WRONG_ROW = ".ev--wrong, .logline--wrong, .row--wrong";
+
+/**
+ * Move to the next row that went wrong, after the row of the focus, or
+ * the one before it with a step of -1, as j and k move to the next row.
+ * Whether there was one.
+ * @param {HTMLElement} main
+ * @param {1 | -1} step
+ */
+function moveWrong(main, step) {
+  const rows = Array.from(main.querySelectorAll("[data-row]")).filter(isShown);
+  const from = rows.findIndex((row) => row.contains(document.activeElement));
+  const at = nextFitting(rows.length, from, step, (index) => {
+    const row = rows[index];
+    return Boolean(row?.matches(WRONG_ROW) && rowTarget(row));
+  });
+  const row = rows[at];
+  const target = row ? rowTarget(row) : null;
+  if (!row || !target) return false;
+  target.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
 /**
  * Open the row of the focus on all it holds, or close it: by its arrow
  * (see RowToggle), or by its head where the row is an event that opens
@@ -570,6 +599,16 @@ function followRow() {
   const row = document.activeElement?.closest("[data-row]");
   const follow = row?.querySelector(/** @type {"button"} */ ("[data-follow]"));
   if (follow instanceof HTMLElement) follow.click();
+}
+
+/**
+ * Show the event of the focus among those around it, by its button (see
+ * EventRow), where a filtered list gives it one
+ */
+function placeRow() {
+  const row = document.activeElement?.closest("[data-row]");
+  const context = row?.querySelector(/** @type {"button"} */ ("[data-context]"));
+  if (context instanceof HTMLElement) context.click();
 }
 
 // The arrows that move through the rows, and which way, see keysOf
@@ -636,6 +675,9 @@ function keysOf(main) {
       k: () => moveRow(main, -1),
       o: toggleRow,
       f: followRow,
+      c: placeRow,
+      "]": () => moveWrong(main, 1),
+      "[": () => moveWrong(main, -1),
     };
     const action = actions[event.key];
     if (action) {

@@ -25,6 +25,7 @@ from packets import (
 from transcribed import PROJECT, call
 
 from claude_airlock.dashboard import reach as reach_module
+from claude_airlock.dashboard.api import near_of
 from claude_airlock.dashboard.catalogue import Project, Run, Status
 from claude_airlock.dashboard.reach import (
     NOT_RECORDED,
@@ -44,7 +45,7 @@ from claude_airlock.dashboard.traces import (
     figures_said,
     shown_of,
 )
-from claude_airlock.dashboard.views import made_view
+from claude_airlock.dashboard.views import NEAR_EVENTS, made_view
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.net.capture import session_capture
 from claude_airlock.recording.net.connection import Went
@@ -374,6 +375,28 @@ class ShownTest:
         # A name it does not know leaves nothing out
         nothing = Choice(not_what=frozenset({"nothing"}))
         assert view.chosen(nothing) == [0, 1, 2, 3, 4]
+
+    def test_a_choice_takes_the_events_around_one_by_its_place(self):
+        events = [
+            Event(float(at), Who.CLAUDE, "bash", [f"step {at}"], {}, call=True)
+            for at in range(2 * NEAR_EVENTS + 20)
+        ]
+        view = made_view(Path("c.jsonl"), a_trace(*events), 999.0)
+        middle = NEAR_EVENTS + 10
+        around = list(range(10, middle + NEAR_EVENTS + 1))
+        assert view.chosen(Choice(near=frozenset({middle}))) == around
+        # At the start, what there is before it, with the other choices
+        start = view.chosen(Choice(near=frozenset({0}), texts=("step 1",)))
+        assert start == [1, *range(10, 20)]
+        # Two places, each with its own
+        assert view.chosen(Choice(near=frozenset({0, len(events) - 1}))) == [
+            *range(NEAR_EVENTS + 1),
+            *range(len(events) - 1 - NEAR_EVENTS, len(events)),
+        ]
+        # What is no place takes nothing, as it is typed
+        for typed in (["x"], ["-1"], ["01"], ["1.5"]):
+            assert view.chosen(Choice(near=near_of(typed))) == [], typed
+        assert near_of(["7,0"]) >= {0, 7}
 
     def test_what_a_view_holds_is_counted_as_it_is_held(self):
         # A text with a character past the BMP is held at four bytes a

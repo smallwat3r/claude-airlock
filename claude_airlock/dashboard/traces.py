@@ -136,8 +136,9 @@ class Choice:
     """The events a page asks for: of whom, of what, the calls alone or
     the rest alone, those that tell of something wrong alone or the rest
     alone, those whose lines hold every one of some texts (see Shown),
-    those tied to any of some values (see ties.py), and those of any of
-    some turns, by their numbers (see turns.py). Each empty or none for
+    those tied to any of some values (see ties.py), those of any of some
+    turns, by their numbers (see turns.py), and those around any of some
+    events, by their places (see NEAR_EVENTS). Each empty or none for
     any. And those of none of some who, nor of some what: a page that
     wants all kinds but one names that one, not every other, of which a
     session makes as many as it names tools. A view takes them so, see
@@ -152,6 +153,7 @@ class Choice:
     not_what: frozenset[str] = frozenset()
     links: frozenset[str] = frozenset()
     turns: frozenset[int] = frozenset()
+    near: frozenset[int] = frozenset()
 
 
 def _number(value: object) -> float | None:

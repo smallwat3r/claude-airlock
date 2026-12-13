@@ -129,6 +129,9 @@ LEAST_KEPT = 256
 # What tells an event that tells of something wrong from one that does
 # not, as a choice asks for it
 WRONG_FROM = int(Wrong.NO)
+# Of the events around one, near:N, how many on each side of it: what led
+# to it and what came of it, a page of them
+NEAR_EVENTS = 50
 # What a command's row keeps of it being of git or gh, see _git_kind
 GIT_NONE, GIT_LOCAL, GIT_REMOTE = 0, 1, 2
 # What a view being saved is named until it is, see TraceView.save
@@ -291,17 +294,24 @@ def _chosen(
     what it is given: of whom and of what it asks for, of none of whom
     and of what it leaves out, the calls or the rest, those that tell of
     something wrong or the rest, those whose text holds each of its
-    texts, those tied to any of its values, and those of any of its
-    turns, by the places each of the turns given spans, from its first
-    up to its end: a number of none takes nothing."""
+    texts, those tied to any of its values, those of any of its turns,
+    by the places each of the turns given spans, from its first up to its
+    end, and those around any of its places, NEAR_EVENTS on each side: a
+    number of none takes nothing."""
     clauses: list[str] = []
     given: list[object] = []
     if choice.turns:
         spans = [turns[n - 1] for n in sorted(choice.turns) if 0 < n <= len(turns)]
-        clauses.append(
-            f"({' OR '.join(['(place >= ? AND place < ?)'] * len(spans)) or '0'})"
-        )
+        clauses.append(_within(len(spans)))
         given += [place for span in spans for place in span]
+    if choice.near:
+        around = [
+            (place - NEAR_EVENTS, place + NEAR_EVENTS + 1)
+            for place in sorted(choice.near)
+            if place >= 0
+        ]
+        clauses.append(_within(len(around)))
+        given += [place for span in around for place in span]
     for column, names, among in (
         ("who", choice.who, "IN"),
         ("what", choice.what, "IN"),
@@ -324,6 +334,13 @@ def _chosen(
         clauses.append(f"({' OR '.join(['instr(ties, ?) > 0'] * len(choice.links))})")
         given += [f",{value}," for value in sorted(choice.links)]
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), given
+
+
+def _within(spans: int) -> str:
+    """The clause of the events within any of so many spans of places,
+    each given as its first and the place past its last: of none, no
+    event."""
+    return f"({' OR '.join(['(place >= ? AND place < ?)'] * spans) or '0'})"
 
 
 def _command_is(what: str) -> tuple[str, list[object]]:
