@@ -980,10 +980,56 @@ class TraceMakerTest(LauncherTest):
         assert quick.fresh("as it was", None, True, kept - 1)
         assert not quick.fresh("as it was", None, True, kept + 1)
         # One that took long to make is given for as long, whatever
-        # changed: it would be in the making for good, and never given
-        for running in (False, True):
-            assert slow.fresh("changed", "other runs", running, 139.0)
-            assert not slow.fresh("changed", None, running, 141.0)
+        # changed: it would be in the making for good, and never given.
+        # Of a running one, for so many times as long: a page that follows
+        # it asks for it as soon as its session writes
+        assert slow.fresh("changed", "other runs", False, 139.0)
+        assert not slow.fresh("changed", None, False, 141.0)
+        every = 100.0 + 40.0 * conversations.LIVE_MADE_EVERY
+        assert slow.fresh("changed", None, True, every - 1)
+        assert not slow.fresh("changed", None, True, every + 1)
+
+    def test_a_page_is_told_when_a_running_runs_next_trace_comes(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # However long its makings take on a slow machine
+        monkeypatch.setattr(conversations, "LIVE_MADE_EVERY", 0.0)
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        made = Conversations(self.host)
+        view = made.trace(self.host, path, True, wait=30)
+        # As its files were: made anew once its network may have grown
+        newer = made.newer(self.host, path, view)
+        assert not newer.behind
+        assert conversations.LIVE_TRACE_SECONDS - 5 < newer.seconds
+        assert newer.seconds <= conversations.LIVE_TRACE_SECONDS
+        # Its session wrote since: sooner
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        newer = made.newer(self.host, path, view)
+        assert newer.behind
+        assert newer.seconds <= conversations.LIVE_TRACE_CHANGED_SECONDS
+        # A newer one kept, at once
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
+        wait_until(lambda: made.trace(self.host, path, True, wait=30) is not view)
+        assert made.newer(self.host, path, view) == conversations.Newer(True, 0.0)
+        later = made.trace(self.host, path, True, wait=30)
+        assert not made.newer(self.host, path, later).behind
+        # One in the making, in about as long as the last took
+        let = threading.Event()
+        made_trace = conversations.made_trace
+
+        def slow(*given: object, **named: object) -> views.TraceView:
+            let.wait(30)
+            return made_trace(*given, **named)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "made_trace", slow)
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(3)) + "\n")
+        assert made.trace(self.host, path, True, wait=0) is later
+        took = made.trace_maker._kept[str(path)].took
+        assert made.newer(self.host, path, later) == conversations.Newer(True, took)
+        let.set()
+        wait_until(lambda: made.trace_maker._thread is None)
 
     def test_a_view_made_while_its_session_ran_is_made_again_once_it_is_over(
         self, sandbox: None
@@ -1686,7 +1732,11 @@ class RunningApiTest(LauncherTest):
         # A session that runs may still write to its conversation
         (listed,) = self.dashboard.project_conversations(self.slug)["conversations"]
         assert listed["live"] is True
-        assert self.dashboard.conversation(self.slug, self.CONVERSATION)["live"] is True
+        said = self.dashboard.conversation(self.slug, self.CONVERSATION)
+        assert said["live"] is True
+        # And when a page that follows it is to ask again
+        assert said["behind"] is False
+        assert 0 < said["newer_in"] <= conversations.LIVE_TRACE_SECONDS
         (project,) = self.dashboard.projects()["projects"]
         assert (project["runs"], project["running"], project["cut_short"]) == (1, 1, 0)
 

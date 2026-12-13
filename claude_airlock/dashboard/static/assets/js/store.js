@@ -112,6 +112,20 @@ let told = 0;
 /** @type {Activity[]} */
 let gathered = [];
 let due = false;
+// Who is told of each event of activity as the stream tells it
+/** @type {Set<(item: ActivityItem) => void>} */
+const listeners = new Set();
+
+/**
+ * Be told of each event of activity as the stream tells it, not once the
+ * log has it: until the function given back is called
+ * @param {(item: ActivityItem) => void} listener
+ * @returns {() => void}
+ */
+export function onActivity(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 // The log changes once for all the stream told within GATHER_MS, not
 // once for each event: the page draws its lines again at each change,
@@ -120,6 +134,7 @@ let due = false;
 /** @param {ActivityItem} item */
 export function addActivity(item) {
   told += 1;
+  for (const listener of listeners) listener(item);
   gathered.push({ ...item, seq: told });
   if (due) return;
   due = true;

@@ -760,6 +760,10 @@ export interface TraceAnswer {
   trace: Trace;
   /** Whether a running session of the project may still write to it. */
   live: boolean;
+  /** Of a live one, whether its transcripts changed since its trace was made, a newer one coming in newer_in. */
+  behind: boolean;
+  /** Of a live one, in how many seconds a look gives a trace made anew, null for one that is not live. */
+  newer_in: number | null;
   /** Where its transcripts, the launcher's copies of them and its view are on the host. */
   records: RecordShelf[];
   /** The runs it was written in, the latest first. */

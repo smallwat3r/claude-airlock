@@ -200,7 +200,7 @@ class ListRoutesTest(RecordedTest):
         trace = said["trace"]
         assert (trace["id"], trace["title"]) == (self.CONVERSATION, "Fix the build")
         assert (trace["events"], trace["figures"]["calls"]) == (4, 1)
-        assert said["live"] is False
+        assert (said["live"], said["behind"], said["newer_in"]) == (False, False, None)
         commands = self.said(
             f"{self.of_conversation}/commands?is=git&not_is=flagged&q=push"
             "&sort=command&order=desc&offset=0&limit=5"

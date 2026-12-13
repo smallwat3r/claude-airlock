@@ -12,11 +12,13 @@ import {
   AGENTS_SHOWN,
   agentsShown,
   askOf,
+  caughtUp,
   dayStarts,
   eventKeys,
   followQuery,
   fromStart,
   gapsOf,
+  joined,
   kindOf,
   linkValue,
   listRows,
@@ -553,4 +555,166 @@ test("the reason of a call is its line after why:, of Claude's calls and its sub
   for (const line of ["$ npm run build", "out: why: no", "why:no space", " why: indented"]) {
     assert.equal(whyOf(line, "claude"), null, line);
   }
+});
+
+// A trace as a session writes it, made again at each change, the API
+// paging it in either order: events said at its end, a record that came
+// late put among them, which moves every event after it, and a line of
+// an event changed, as when its call ends
+class Written {
+  made = 1;
+  requests = [];
+  said = 0;
+  events = [];
+
+  constructor(count) {
+    this.say(count);
+  }
+
+  say(count) {
+    for (let at = 0; at < count; at += 1) {
+      const n = this.said++;
+      this.events.push({ ...event(n), i: undefined, lines: [`event number ${n}`] });
+    }
+  }
+
+  grow(by) {
+    this.say(by);
+    this.made += 1;
+  }
+
+  late(at) {
+    const n = this.said++;
+    const before = this.events[at - 1];
+    const record = { ...before, t: before.t + 0.5, who: "sandbox", what: "net", call: false };
+    this.events.splice(at, 0, { ...record, link: `n${n}`, lines: [`late ${n}`] });
+    this.made += 1;
+  }
+
+  changed(at, line) {
+    this.events[at] = { ...this.events[at], lines: [line] };
+    this.made += 1;
+  }
+
+  reader(newest) {
+    return async (offset, limit) => {
+      this.requests.push([offset, limit]);
+      const listed = this.events.map((one, i) => ({ ...one, i }));
+      if (newest) listed.reverse();
+      return {
+        schema: 1,
+        made: this.made,
+        total: listed.length,
+        all: listed.length,
+        offset,
+        events: listed.slice(offset, offset + limit),
+      };
+    };
+  }
+}
+
+// What a list read from nothing of the trace as it is now holds, so many
+const readAfresh = (trace, newest, count) => fromStart(trace.reader(newest), count);
+
+test("the newest first, what came is put on top of what was held, in one page", async () => {
+  const trace = new Written(1000);
+  const read = trace.reader(true);
+  const held = await fromStart(read, 400);
+  trace.grow(30);
+  trace.requests.length = 0;
+  const caught = await caughtUp(read, held, true);
+  assert.equal(trace.requests.length, 1);
+  assert.equal(caught.events.length, 430);
+  assert.equal(caught.made, trace.made);
+  assert.equal(caught.total, 1030);
+  assert.deepEqual(caught.events, (await readAfresh(trace, true, 430)).events);
+  // Those past the page as they were held, not read again
+  assert.equal(caught.events.at(-1), held.events.at(-1));
+});
+
+test("the newest first, a record that came late among the latest is taken in its place", async () => {
+  const trace = new Written(1000);
+  const read = trace.reader(true);
+  const held = await fromStart(read, 400);
+  trace.late(990);
+  trace.grow(5);
+  trace.requests.length = 0;
+  const caught = await caughtUp(read, held, true);
+  assert.equal(trace.requests.length, 1);
+  assert.deepEqual(caught.events, (await readAfresh(trace, true, 406)).events);
+  assert.ok(caught.events.some((one) => one.what === "net"));
+});
+
+test("the newest first, a record that came late further down has the list read again", async () => {
+  // Every event after it has another place, those held past the page too
+  const trace = new Written(1000);
+  const read = trace.reader(true);
+  const held = await fromStart(read, 400);
+  trace.late(500);
+  trace.grow(5);
+  trace.requests.length = 0;
+  const caught = await caughtUp(read, held, true);
+  assert.equal(trace.requests.length, 2);
+  assert.deepEqual(caught.events, (await readAfresh(trace, true, 400)).events);
+});
+
+test("the oldest first, held to its end, what came is put after it and the last held read again", async () => {
+  const trace = new Written(250);
+  const read = trace.reader(false);
+  const held = await fromStart(read, 400);
+  assert.equal(held.events.length, 250);
+  trace.changed(240, "its call ended");
+  trace.grow(20);
+  trace.requests.length = 0;
+  const caught = await caughtUp(read, held, false);
+  assert.deepEqual(trace.requests, [[150, 300]]);
+  assert.deepEqual(caught.events, (await readAfresh(trace, false, 270)).events);
+  assert.deepEqual(caught.events[240].lines, ["its call ended"]);
+  assert.equal(caught.events[0], held.events[0]);
+});
+
+test("the oldest first, short of its end, the last held are read again and no more", async () => {
+  const trace = new Written(1000);
+  const read = trace.reader(false);
+  const held = await fromStart(read, 200);
+  trace.grow(50);
+  trace.requests.length = 0;
+  const caught = await caughtUp(read, held, false);
+  assert.deepEqual(trace.requests, [[100, 100]]);
+  assert.equal(caught.events.length, 200);
+  assert.equal(caught.total, 1050);
+  assert.equal(caught.made, trace.made);
+});
+
+test("the oldest first, a record that came late before those read again has the list read again", async () => {
+  const trace = new Written(250);
+  const read = trace.reader(false);
+  const held = await fromStart(read, 400);
+  trace.late(50);
+  trace.grow(5);
+  const caught = await caughtUp(read, held, false);
+  assert.deepEqual(caught.events, (await readAfresh(trace, false, 450)).events);
+  assert.equal(caught.events.length, 256);
+});
+
+test("an empty list takes what came, in either order", async () => {
+  for (const newest of [true, false]) {
+    const trace = new Written(0);
+    const read = trace.reader(newest);
+    const held = await fromStart(read, 200);
+    assert.deepEqual([held.events.length, held.total], [0, 0]);
+    trace.grow(3);
+    const caught = await caughtUp(read, held, newest);
+    assert.deepEqual(caught.events, (await readAfresh(trace, newest, 200)).events);
+  }
+});
+
+test("a page that meets none of the events held is not joined to them", () => {
+  const held = { events: [{ ...event(5), i: 5 }], made: 1, total: 1, all: 1 };
+  const nothing = { events: [], made: 2, total: 0, all: 0 };
+  assert.equal(joined(held, nothing, 0, true), null);
+  assert.equal(joined(held, nothing, 0, false), null);
+  const moved = { events: [{ ...event(5), i: 6 }], made: 2, total: 2, all: 2 };
+  assert.equal(joined(held, moved, 0, true), null);
+  assert.equal(joined(held, moved, 0, false), null);
 });

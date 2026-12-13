@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
-import { activity, addActivity, withActivity } from "/assets/js/store.js";
+import { activity, addActivity, onActivity, withActivity } from "/assets/js/store.js";
 
 // How long the store gathers what the stream tells, and how many it keeps
 const GATHER_MS = 100;
@@ -97,4 +97,17 @@ test("the log changes once for all the stream tells within a moment", () => {
   mock.timers.tick(10 * GATHER_MS);
   assert.equal(changes, 2);
   stop();
+});
+
+test("a page is told of each event as the stream tells it, not once the log has it", () => {
+  const heard = [];
+  const stop = onActivity((item) => heard.push(item.event.lines[0]));
+  addActivity(told(100, 0, "first"));
+  addActivity(told(101, 0, "second"));
+  assert.deepEqual(heard, ["first", "second"]);
+  // No longer once it let go
+  stop();
+  addActivity(told(102, 0, "third"));
+  assert.deepEqual(heard, ["first", "second"]);
+  mock.timers.tick(GATHER_MS);
 });

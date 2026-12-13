@@ -7,7 +7,7 @@
 // markup, the words looked for marked in it.
 
 import { h } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isStale, Latest, Locked, MOST_NAMES, MOST_TEXTS, Stale } from "../api.js";
 import { cx, keep, kept } from "../dom.js";
 import * as fmt from "../format.js";
@@ -35,6 +35,16 @@ const MOST_PAGE = 500;
 // list was read again for it
 const START_TRIES = 3;
 const STALE_TRIES = 2;
+// Of a list the oldest first, how many of the last events held are read
+// again with those that came after them, as the trace a session writes
+// is made again: what the latest say changes as their calls end
+const OVERLAP = 100;
+// How far past the end of a list the trace grows at the reader can be,
+// in pixels, and still be at that end: the list stays there as more
+// comes, as a terminal that follows a file does. And how long it is held
+// there as the rows that came take their height, in milliseconds
+const EDGE_PX = 48;
+const SETTLE_MS = 1000;
 // The keys of the filter: link: is what ties events, see follow, turn:
 // the turns of the conversation by their numbers
 const KEYS = ["who", "what", "is", "link", "turn"];
@@ -682,6 +692,67 @@ export async function fromStart(read, want) {
 }
 
 /**
+ * An event as one trace has it: where it is in it and what it is. A
+ * trace made again has it at the same place unless a record that came
+ * late was put before it, which moves every event after.
+ * @param {TraceEvent} event
+ */
+const placed = (event) => `${event.i} ${event.t} ${event.who} ${event.what} ${event.link}`;
+
+/**
+ * The events held, of a trace made again since, with a page of the new
+ * one read where the trace grows: the page in place of what it covers,
+ * the rest as they were. Of a list the newest first, the page is its
+ * first; else it starts at from. Null where the page does not meet the
+ * events held at one both have at the same place (see placed), past
+ * which nothing moved: a record that came late moved those held, and
+ * the list is read again whole.
+ * @param {Held} held
+ * @param {Pick<EventsPage, "events" | "made" | "total" | "all">} page
+ * @param {number} from
+ * @param {boolean} newest
+ * @returns {Held | null}
+ */
+export function joined(held, page, from, newest) {
+  const events = held.events;
+  const read = page.events;
+  let kept;
+  if (newest) {
+    // Where the oldest of the page that is held is held
+    const places = new Map(events.map((event, at) => [placed(event), at]));
+    let met;
+    for (let at = read.length - 1; at >= 0 && met === undefined; at -= 1) {
+      met = places.get(placed(/** @type {TraceEvent} */ (read[at])));
+    }
+    if (met === undefined && events.length) return null;
+    kept = [...read, ...events.slice((met ?? -1) + 1)];
+  } else {
+    const first = events[from];
+    if (first && (!read[0] || placed(read[0]) !== placed(first))) return null;
+    kept = [...events.slice(0, from), ...read];
+  }
+  return { events: kept, made: page.made, total: page.total, all: page.all };
+}
+
+/**
+ * The events held, of a trace made again since, brought up to the new
+ * one: a page of it read where the trace grows and joined to them (see
+ * joined), as many more as came where the reader has them all of a list
+ * the oldest first. Else read again from the start, as many again.
+ * @param {(offset: number, limit: number) => Promise<EventsPage>} read
+ * @param {Held} held
+ * @param {boolean} newest
+ * @returns {Promise<Held>}
+ */
+export async function caughtUp(read, held, newest) {
+  const count = held.events.length;
+  const more = !newest && count >= held.total ? PAGE : 0;
+  const from = newest ? 0 : Math.max(0, count - OVERLAP);
+  const page = await read(from, newest ? PAGE : Math.max(1, count - from + more));
+  return joined(held, page, from, newest) ?? (await fromStart(read, Math.max(PAGE, count + more)));
+}
+
+/**
  * The places in a list of events where a day starts, none while they are
  * all of one day: a row gives the time of day alone, and over a
  * conversation of several days each day is said before its first event
@@ -786,14 +857,42 @@ export function listRows(events, newest = false) {
 }
 
 /**
+ * Where the end of a list that a trace grows at is, by the top of the
+ * view: its top of one the newest first, its bottom of one the oldest
+ * first
+ * @param {HTMLElement} list
+ * @param {boolean} newest
+ */
+function edgeAt(list, newest) {
+  const box = list.getBoundingClientRect();
+  return newest ? box.top : box.bottom;
+}
+
+/**
+ * Where the end of a list that a trace grows at is in the view, see
+ * edgeAt. Null where the reader is not at that end, but further in the
+ * list or before it, or where the list is not shown, its tab not open.
+ * @param {HTMLElement | null} list
+ * @param {boolean} newest
+ * @returns {number | null}
+ */
+function edgeOf(list, newest) {
+  if (!list || list.offsetParent === null) return null;
+  const edge = edgeAt(list, newest);
+  return edge > -EDGE_PX && edge < window.innerHeight + EDGE_PX ? edge : null;
+}
+
+/**
  * The log of one conversation, its query and its pages. q: the query it
  * opens with, kept in the page's link as it changes. trace: the trace as
  * it was read last, the counts of the presets and the names a minus
- * leaves out of are of it, the events shown stay until read again. One
+ * leaves out of are of it, the events shown stay until read again. tail:
+ * whether they are read again as each trace is, at the end the trace
+ * grows at (see caughtUp), where the reader who is there stays. One
  * request at a time is the log's, as a list's is (see PagedTable).
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, q?: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail?: boolean, q?: string }} props
  */
-export function Timeline({ slug, id, trace, live, q = "" }) {
+export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   const filter = useFilter(q, { delay: TYPING_MS });
   const [latest, setLatest] = useState(() => kept(ORDER_KEY) === "desc");
   const [reads, setReads] = useState(0);
@@ -814,6 +913,13 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   // of what is tied to it is drawn
   const followed = useRef(/** @type {number | null} */ (null));
   const list = useRef(/** @type {HTMLOListElement | null} */ (null));
+  // Where the end of the list the trace grows at was in the view as the
+  // events of a trace made again came, for it to stay there once they
+  // are drawn: null where the reader was not there (see edgeOf)
+  const pinned = useRef(/** @type {number | null} */ (null));
+  // When the trace the list was last brought up to was made: once for
+  // each, whatever came of it
+  const caught = useRef(/** @type {number | null} */ (null));
 
   /**
    * Show what is tied to an event, by the term the filter shows
@@ -847,12 +953,16 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
    * @param {Held} before
    * @param {readonly string[]} words
    * @param {boolean} newest Whether they are asked for the newest first
+   * @param {boolean} [pin] Whether the reader at the end the trace grows
+   *   at stays there as they are drawn
    */
-  const show = (work, before, words, newest) =>
+  const show = (work, before, words, newest, pin = false) =>
     requests.run(work).then(
       (done) => {
         if (done) {
           const value = done.value;
+          // Where the reader is as they come, not as they were asked for
+          pinned.current = pin ? edgeOf(list.current, newest) : null;
           setShown({ stuck: false, ...value, words, newest, state: "read", problem: null });
         }
       },
@@ -896,16 +1006,64 @@ export function Timeline({ slug, id, trace, live, q = "" }) {
   };
   useNearEnd(end, () => more());
 
-  // The list as far as it is shown, read again from its start: an event
-  // opened was of a trace made again since
+  // The list as far as it is shown, brought up to the trace as it is
+  // made now: an event opened was of a trace made again since
   const again = () => {
     const held = latestShown.current;
     if (held.state !== "read") return;
-    const want = Math.max(PAGE, held.events.length);
-    show((signal) => fromStart(pageOf(signal), want), held, held.words, held.newest).finally(() =>
-      setRereads((count) => count + 1),
-    );
+    show(
+      (signal) => caughtUp(pageOf(signal), held, held.newest),
+      held,
+      held.words,
+      held.newest,
+      tail,
+    ).finally(() => setRereads((count) => count + 1));
   };
+
+  // Of a trace followed, the list brought up to each made again, once
+  // for each: after what the list was reading, in the order it was read
+  // in, and where it was read whole or failed to be brought up to the
+  // one before
+  useEffect(() => {
+    const held = latestShown.current;
+    if (!tail || held.made === null || held.made >= trace.made || caught.current === trace.made) {
+      return;
+    }
+    if (requests.busy || held.state === "reading" || held.newest !== latest) return;
+    caught.current = trace.made;
+    show(
+      (signal) => caughtUp(pageOf(signal), held, held.newest),
+      held,
+      held.words,
+      held.newest,
+      true,
+    );
+  }, [tail, trace.made, shown]);
+
+  // The reader at the end the trace grows at stays there as more is
+  // drawn: in the view where it was, past what the browser does to keep
+  // what is in view in place as rows come before it
+  useLayoutEffect(() => {
+    const was = pinned.current;
+    pinned.current = null;
+    const element = list.current;
+    if (was === null || !element) return undefined;
+    const newest = shown.newest;
+    const keep = () => {
+      const moved = edgeAt(element, newest) - was;
+      if (moved) window.scrollBy(0, moved);
+    };
+    keep();
+    // And as the rows come into view, each drawn at its own height then,
+    // not at the one it is given until it is (see .ev of app.css)
+    const observer = new ResizeObserver(keep);
+    observer.observe(element);
+    const timer = setTimeout(() => observer.disconnect(), SETTLE_MS);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [shown]);
 
   const filtered = filter.text.trim() !== "";
   const { events, total, all, state } = shown;

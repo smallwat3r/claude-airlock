@@ -695,10 +695,14 @@ class Dashboard:
         self, slug: str, conversation: str, wait: float | None = None
     ) -> dict:
         """The trace of a conversation, its records (see records.py) and
-        the runs it was written in, the latest first."""
+        the runs it was written in, the latest first. Of one a running
+        session may still write to, whether its transcripts changed since
+        its trace was made, and in how many seconds a newer one comes, see
+        Newer: a page that follows it asks again then."""
         snapshot, project, path = self._found(slug, conversation)
         view, live = self._trace_of(snapshot, project, path, wait)
         host = project.host(self.catalogue.base)
+        newer = self.conversations.newer(host, path, view) if live else None
         runs = [
             run
             for run in snapshot.runs_of(project)
@@ -708,6 +712,8 @@ class Dashboard:
             "schema": SCHEMA,
             "trace": view.summary(),
             "live": live,
+            "behind": newer is not None and newer.behind,
+            "newer_in": None if newer is None else round(newer.seconds, 3),
             "records": [shelf.said() for shelf in conversation_records(host, path)],
             "runs": [_run_ref(run) for run in runs],
         }

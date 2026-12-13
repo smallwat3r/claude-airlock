@@ -8,12 +8,13 @@ import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isMissing, MOST_NAMES, MOST_TEXTS } from "../api.js";
 import { cx } from "../dom.js";
+import { Follow } from "../follow.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { keepTab, link } from "../router.js";
 import * as store from "../store.js";
 import { HealthBoard, RankedBars } from "../components/chart.js";
-import { followQuery, Lines, outcomeOf, Timeline } from "../components/events.js";
+import { followQuery, kindOf, Lines, outcomeOf, Timeline } from "../components/events.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { RecordShelves } from "../components/records.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
@@ -54,8 +55,6 @@ import { TurnsTab, turnsCard } from "./turns.js";
 /** @import { Tone } from "../components/ui.js" */
 /** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
-// How often a live conversation is read again, when asked to
-const REFRESH_EVERY = 15000;
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
 const TYPING_MS = 220;
@@ -1439,11 +1438,11 @@ function tabCards(trace, live) {
 /**
  * What a live conversation says over its tabs: when its trace was read,
  * or that reading it again failed, a button that reads it again, and a
- * box that does every so often. tagged: whether it says live, where the
- * head of the page does not.
- * @param {{ trace: TraceRead, problem: unknown, tagged: boolean, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void }} props
+ * box that does as its session writes. tagged: whether it says live,
+ * where the head of the page does not.
+ * @param {{ trace: TraceRead, problem: unknown, tagged: boolean, following: boolean, onFollow: (on: boolean) => void, onRefresh: () => void }} props
  */
-function LiveBar({ trace, problem, tagged, auto, onAuto, onRefresh }) {
+function LiveBar({ trace, problem, tagged, following, onFollow, onRefresh }) {
   const run = runningOf(trace.id);
   const filtered = run?.started?.net_filter ?? false;
   /** @type {string[]} */
@@ -1473,15 +1472,15 @@ function LiveBar({ trace, problem, tagged, auto, onAuto, onRefresh }) {
       h("button", { class: "btn btn--sm", type: "button", onClick: onRefresh }, "refresh"),
       h(
         "label",
-        { class: "check" },
+        { class: "check", title: "Read it again as the session writes it" },
         h("input", {
           type: "checkbox",
           class: "check__box",
-          checked: auto,
+          checked: following,
           onChange: (/** @type {Event} */ event) =>
-            onAuto(/** @type {HTMLInputElement} */ (event.currentTarget).checked),
+            onFollow(/** @type {HTMLInputElement} */ (event.currentTarget).checked),
         }),
-        `every ${REFRESH_EVERY / 1000} s`,
+        "follow",
       ),
     ),
   );
@@ -1489,28 +1488,47 @@ function LiveBar({ trace, problem, tagged, auto, onAuto, onRefresh }) {
 
 /**
  * The trace of a conversation, read at once, on a click and, of a live
- * one, every REFRESH_EVERY when asked: what was read last is kept while
- * it is read again, and when that fails
+ * one while it is followed, again as its session writes it (see Follow):
+ * as the stream tells of more of its transcripts, or of the sandbox of
+ * the running session it is the own conversation of, but its health,
+ * which its tab follows from the stream. What was read last is kept
+ * while it is read again, and when that fails.
  * @param {string} slug
  * @param {string} id
  */
 function useTrace(slug, id) {
   const reading = useAnswer((signal) => api.trace(slug, id, signal), [slug, id]);
-  const [auto, setAuto] = useState(false);
+  const [following, setFollowing] = useState(true);
   const live = reading.answer?.live ?? false;
   const { reload } = reading;
+  const [follow] = useState(() => new Follow(reload));
+  // Each reading, whoever asked for it, as it starts and ends
   useEffect(() => {
-    if (!live) {
-      setAuto(false);
-      return undefined;
-    }
-    if (!auto) return undefined;
-    const timer = setInterval(() => {
-      if (!document.hidden) reload();
-    }, REFRESH_EVERY);
-    return () => clearInterval(timer);
-  }, [live, auto]);
-  return { ...reading, auto, setAuto };
+    if (reading.reading) follow.started();
+    else if (reading.problem) follow.failed();
+    else if (reading.answer) follow.answered(reading.answer.behind, reading.answer.newer_in);
+  }, [reading.reading, reading.answer, reading.problem]);
+  useEffect(() => follow.follow(live && following), [live, following]);
+  useEffect(() => () => follow.stop(), []);
+  useEffect(() => {
+    if (!live) return undefined;
+    return store.onActivity((item) => {
+      if (item.project !== slug) return;
+      if (item.conversation === id) follow.told(true);
+      else if (item.run !== null && item.run === runningOf(id)?.id) {
+        if (kindOf(item.event) !== "health") follow.told(false);
+      }
+    });
+  }, [live, slug, id]);
+  // The stream open again after it dropped or the page was out of sight:
+  // what it did not tell meanwhile
+  const connection = store.connection.value;
+  const connected = useRef(connection);
+  useEffect(() => {
+    if (connection === "live" && connected.current !== "live") follow.told(true);
+    connected.current = connection;
+  }, [connection]);
+  return { ...reading, following, setFollowing };
 }
 
 /**
@@ -1519,7 +1537,7 @@ function useTrace(slug, id) {
  * query of its events, from the page's link. Read again, what it shows
  * changes in place: the tab open, the lists opened in it, the events
  * where the reader is in them and the focus stay.
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, records: readonly RecordShelf[], runs: readonly RunRef[], problem: unknown, auto: boolean, onAuto: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, records: readonly RecordShelf[], runs: readonly RunRef[], problem: unknown, following: boolean, onFollow: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
  */
 function TraceShown({
   slug,
@@ -1529,8 +1547,8 @@ function TraceShown({
   records,
   runs,
   problem,
-  auto,
-  onAuto,
+  following,
+  onFollow,
   onRefresh,
   embedded,
   q,
@@ -1538,10 +1556,12 @@ function TraceShown({
 }) {
   const opened = useRef(/** @type {Opened} */ (new Set())).current;
   // The same log while the trace is not read again, not drawn anew as
-  // the stream says more of the session
+  // the stream says more of the session. Followed, it is brought up to
+  // each trace as it is read
+  const tail = live && following;
   const timeline = useMemo(
-    () => h(Timeline, { slug, id, trace, live, q }),
-    [slug, id, trace, live, q],
+    () => h(Timeline, { slug, id, trace, live, tail, q }),
+    [slug, id, trace, live, tail, q],
   );
   const cards = tabCards(trace, live);
   /** @type {TabItem[]} */
@@ -1606,7 +1626,7 @@ function TraceShown({
     embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
     h(FlaggedBox, { flagged: trace.flagged }),
     h(FigureStats, { trace, embedded }),
-    live ? h(LiveBar, { trace, problem, tagged: embedded, auto, onAuto, onRefresh }) : null,
+    live ? h(LiveBar, { trace, problem, tagged: embedded, following, onFollow, onRefresh }) : null,
     // The tab chosen is kept in the page's link, which opens on it again
     h(Tabs, {
       items,
@@ -1623,7 +1643,7 @@ function TraceShown({
  * @param {{ slug: string, id: string, trace: ReturnType<typeof useTrace>, embedded: boolean, q: string, tab: string }} props
  */
 function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
-  const { answer, problem, reload, auto, setAuto } = reading;
+  const { answer, problem, reload, following, setFollowing } = reading;
   /** @type {ComponentChildren} */
   let shown;
   if (!answer) {
@@ -1643,8 +1663,8 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       records: answer.records,
       runs: answer.runs,
       problem,
-      auto,
-      onAuto: setAuto,
+      following,
+      onFollow: setFollowing,
       onRefresh: reload,
       embedded,
       q,

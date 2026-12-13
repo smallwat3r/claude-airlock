@@ -87,6 +87,12 @@ MOST_LISTED = 2000
 # grows without the transcript
 LIVE_TRACE_SECONDS = 15.0
 LIVE_TRACE_CHANGED_SECONDS = 3.0
+# Of a running run, how many times as long as its last making took a
+# trace is kept at the least: a page that follows a conversation asks for
+# it again as soon as its session writes, and its makings then take no
+# more than a quarter of the time. The largest conversation here, 37 MB,
+# takes 0.6 s to make again
+LIVE_MADE_EVERY = 4.0
 # Of a running run, seconds a look waits for the trace in the making
 # before it is given the one kept: one made with what the last making
 # worked out (see Remade) takes 0.8 s for the largest conversation here,
@@ -400,24 +406,42 @@ class _KeptTrace:
 
     def fresh(self, made_of: object, runs: object, live: bool, now: float) -> bool:
         """Whether the view is still the one to give: while the files it
-        was made of are as they were, and of a running run's (live) no
-        longer than LIVE_TRACE_SECONDS, its network grows without its
-        transcript, nor than LIVE_TRACE_CHANGED_SECONDS once they
-        changed. Of one made while a session of its time ran (see
-        TraceView.settled), while the records of the runs are as they
-        were too: once that session is over, what the launcher copied out
-        of it is in the next, and its health no longer runs to the time
-        it was made. Not for each look until then, a session whose
-        launcher was killed is never noted over. None is made again
-        sooner than its making took: a trace that takes long would be in
-        the making for good, and never given."""
-        age = now - self.at
-        if age < self.took:
+        was made of are as they were, and of a running run's (live) until
+        it is made anew, see renewed. Of one made while a session of its
+        time ran (see TraceView.settled), while the records of the runs
+        are as they were too: once that session is over, what the
+        launcher copied out of it is in the next, and its health no
+        longer runs to the time it was made. Not for each look until
+        then, a session whose launcher was killed is never noted over.
+        None is made again sooner than its making took: a trace that
+        takes long would be in the making for good, and never given."""
+        if live:
+            return now < self.renewed(self.made_of != made_of)
+        if now - self.at < self.took:
             return True
         same = self.made_of == made_of
-        if not live:
-            return same and (self.view.settled or self.runs == runs)
-        return age < LIVE_TRACE_CHANGED_SECONDS or (same and age < LIVE_TRACE_SECONDS)
+        return same and (self.view.settled or self.runs == runs)
+
+    def renewed(self, changed: bool) -> float:
+        """When a look makes a running run's view anew, by the clock that
+        never goes back: LIVE_TRACE_SECONDS after its making, its network
+        grows without its transcript, LIVE_TRACE_CHANGED_SECONDS once the
+        files it was made of changed (changed), and no sooner than
+        LIVE_MADE_EVERY times its making took."""
+        every = LIVE_TRACE_CHANGED_SECONDS if changed else LIVE_TRACE_SECONDS
+        return self.at + max(every, LIVE_MADE_EVERY * self.took)
+
+
+@dataclass(frozen=True)
+class Newer:
+    """Of the view given of a running run's conversation: whether the
+    files it was made of changed since (behind), and in how many seconds
+    a look makes it anew (see _KeptTrace.renewed). A page that follows the
+    conversation asks for it again then. Where a newer view is kept or in
+    the making, behind, as soon as that one is."""
+
+    behind: bool
+    seconds: float
 
 
 @dataclass(frozen=True)
@@ -493,6 +517,22 @@ class TraceMaker:
             if making.done():
                 raise
             raise BeingRead("the conversation is being read") from None
+
+    def newer(self, host: Host, path: Path, view: TraceView) -> Newer:
+        """Of a view given of a running run's conversation, when a newer
+        one comes, see Newer: of one in the making, in about as long as
+        the last making took."""
+        key = str(path)
+        made_of = all_stamps(host, path)
+        with self._lock:
+            kept = self._kept.get(key)
+            making = key in self._asked
+        if kept is None or kept.view is not view:
+            return Newer(True, 0.0)
+        if making:
+            return Newer(True, kept.took)
+        behind = kept.made_of != made_of
+        return Newer(behind, max(kept.renewed(behind) - time.monotonic(), 0.0))
 
     def _fresh_or_asked(
         self, host: Host, path: Path, live: bool
@@ -697,3 +737,8 @@ class Conversations:
     ) -> TraceView:
         """The trace of a conversation, see TraceMaker.trace."""
         return self.trace_maker.trace(host, path, live, wait)
+
+    def newer(self, host: Host, path: Path, view: TraceView) -> Newer:
+        """When a newer view of a running run's conversation comes than
+        the one given, see TraceMaker.newer."""
+        return self.trace_maker.newer(host, path, view)
