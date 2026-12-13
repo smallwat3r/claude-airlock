@@ -1540,6 +1540,7 @@ class ApiTest(LauncherTest):
             "git": 2,
             "remote": 1,
             "flagged": 1,
+            "failed": 0,
         }
 
     def test_the_runs_a_query_takes_a_page_at_a_time(self):

@@ -136,7 +136,7 @@ SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
 # What adds an event and a command to a view
 EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
 CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -163,6 +163,7 @@ CREATE TABLE commands (
     git INTEGER NOT NULL,
     flags TEXT NOT NULL,
     reached INTEGER NOT NULL,
+    failed INTEGER NOT NULL,
     text BLOB NOT NULL,
     said TEXT NOT NULL
 );
@@ -175,6 +176,7 @@ _COMMAND_IS: dict[str, str] = {
     CommandIs.REMOTE: f"git = {GIT_REMOTE}",
     CommandIs.FLAGGED: "flags != ''",
     CommandIs.REACHED: "reached = 1",
+    CommandIs.FAILED: "failed = 1",
 }
 # What each order of a list of commands puts them in order by, the first
 # of which may be none, put last whichever way: as ordered of queries.py
@@ -258,6 +260,7 @@ def _command_row(place: int, command: Command) -> tuple[object, ...]:
         _git_kind(command),
         f"{flags}," if flags else "",
         int(bool(command.reached)),
+        int(command.failed),
         _held(command.text),
         json.dumps(command.said()),
     )

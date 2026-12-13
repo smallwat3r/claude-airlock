@@ -669,6 +669,8 @@ export interface CommandCounts {
   git: number;
   remote: number;
   flagged: number;
+  /** Of those listed, those that went wrong: an exit other than 0, or a failed call where the exit is not known. */
+  failed: number;
 }
 
 /**

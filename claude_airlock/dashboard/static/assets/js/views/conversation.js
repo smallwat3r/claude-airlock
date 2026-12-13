@@ -73,6 +73,7 @@ const COMMAND_PRESETS = [
   { label: "git", query: "is:git", count: (counts) => counts.git },
   { label: "remote", query: "is:remote", count: (counts) => counts.remote },
   { label: "flagged", query: "is:flagged", count: (counts) => counts.flagged },
+  { label: "failed", query: "is:failed", count: (counts) => counts.failed },
 ];
 // The tone each kind of flag of a command is said in
 /** @type {Record<CommandFlag["flag"], Gravity>} */
@@ -1206,7 +1207,7 @@ function CommandsTab({ slug, id, trace, live }) {
       }),
       h(FilterInput, {
         filter,
-        placeholder: "is:git is:flagged is:rewrite is:reached -is:git words",
+        placeholder: "is:git is:flagged is:failed is:reached -is:git words",
         label:
           "Filter the commands: is:git, flagged, out, rewrite, trust or reached, a minus for the opposite, and words of the command line or its directory",
       }),

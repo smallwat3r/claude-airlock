@@ -1,9 +1,10 @@
 """The commands of a session as the dashboard lists them (see
-dashboard/commands.py): what a search looks through, and how long each
-ran and how it ended."""
+dashboard/commands.py): what a search looks through, how long each ran
+and how it ended, and whether it went wrong."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from claude_airlock.dashboard.commands import CommandQuery, made_commands
@@ -62,3 +63,28 @@ def test_a_command_says_how_long_it_ran_and_how_it_ended_where_known():
         16,
     ]
     assert chosen(CommandQuery(sort="ran")) == [14, 11, 10, 12, 13, 15, 16]
+
+
+def test_a_command_went_wrong_by_how_it_ended_or_else_by_the_call_it_ran_under():
+    events = [
+        ran(10, 1, "make", "test", ended=4.5, code=2),
+        ran(11, 1, "sleep", "9", when=2.0, ended=3.0, signal=9),
+        ran(12, 1, "true", when=3.0, ended=3.5, code=0),
+        ran(13, 1, "node", "server.js", when=4.0),
+    ]
+    commands = made_commands(events)
+    _made, _slept, true, served = commands.kept
+    assert [one.failed for one in commands.kept] == [True, True, False, False]
+    assert commands.said()["failed"] == 2
+    # Where how it ended is not known, the call it ran under says
+    assert dataclasses.replace(served, under={"failed": True}).failed
+    assert not dataclasses.replace(served, under={"failed": False}).failed
+    # Where it is, that says more than the call: a program that ended
+    # well under a call that failed did not fail
+    assert not dataclasses.replace(true, under={"failed": True}).failed
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    view = made_view(Path("c.jsonl"), trace, 9.0)
+    failed = view.commands(CommandQuery(frozenset({"failed"})), 0, 100)[1]
+    assert [one["pid"] for one in failed] == [10, 11]
+    others = view.commands(CommandQuery(not_is=frozenset({"failed"})), 0, 100)[1]
+    assert [one["pid"] for one in others] == [12, 13]

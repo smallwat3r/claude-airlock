@@ -556,6 +556,7 @@ class CommandsTest:
             "git": 3,
             "remote": 1,
             "flagged": 1,
+            "failed": 0,
         }
 
     def test_a_command_line_is_put_in_order_argument_by_argument(self):

@@ -234,7 +234,10 @@ The boxes:
   `running`), how long it took and the call's output, with a link to the
   call in the events. The words you type also look through the why.
   The `ran` column says how long the program itself ran, and under
-  gVisor, in red, how it ended when that was not `exit 0`.
+  gVisor, in red, how it ended when that was not `exit 0`. `failed`, or
+  `is:failed`, lists the commands that went wrong: those that did not
+  end with `exit 0` and, where how a program ended is not known, those
+  whose call failed.
 
 The tabs:
 
@@ -484,7 +487,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
-| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust` or `reached` |
+| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust`, `reached` or `failed` |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 - Every route only reads. Values mean what `--trace` means by them.

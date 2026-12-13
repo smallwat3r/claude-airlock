@@ -91,6 +91,15 @@ class Command:
         return program_name(self.program, self.argv)
 
     @property
+    def failed(self) -> bool:
+        """Whether it went wrong: its process ended with a code other than
+        0 or by a signal, where the runtime told how it ended, and the
+        call it ran under failed where it did not."""
+        if self.code is not None or self.signal is not None:
+            return self.code != 0 or self.signal is not None
+        return self.under is not None and self.under.get("failed") is True
+
+    @property
     def flags(self) -> tuple[Flagged, ...]:
         return self.git.flags if self.git is not None else ()
 
@@ -188,13 +197,15 @@ class Commands:
                 command.git is not None and command.git.reaches for command in self.kept
             ),
             "flagged": sum(bool(command.flags) for command in self.kept),
+            "failed": sum(command.failed for command in self.kept),
         }
 
 
 class CommandIs(enum.StrEnum):
     """What a command can be asked to be, by is: of git or gh, of those
     one that reaches a remote, flagged at all or for one kind of reason
-    (see Flag), connected somewhere, it or what it started."""
+    (see Flag), connected somewhere, it or what it started, gone wrong
+    (see Command.failed)."""
 
     GIT = "git"
     REMOTE = "remote"
@@ -203,6 +214,7 @@ class CommandIs(enum.StrEnum):
     REWRITE = Flag.REWRITE
     TRUST = Flag.TRUST
     REACHED = "reached"
+    FAILED = "failed"
 
 
 class CommandSort(enum.StrEnum):
