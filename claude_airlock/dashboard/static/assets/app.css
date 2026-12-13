@@ -3334,6 +3334,11 @@ button.ev__link:hover {
   color: var(--color-text-primary);
 }
 
+/* What a toast offers to copy, as a denial its host */
+.toast__copy {
+  flex: none;
+}
+
 /* The page for a reader the dashboard does not know */
 
 .locked {

@@ -1,22 +1,29 @@
 // What the dashboard says for a moment in a corner, such as that a text
 // was copied: read out once, then gone. One can lead to a page, as an
 // alert of a running session leads to it (see alerts.js), which a button
-// lets go of before its time.
+// lets go of before its time, and offer a text to copy, as a denial its
+// host for the allowlist.
 
 import { h } from "preact";
 import { signal } from "@preact/signals";
-import { cx } from "../dom.js";
+import { copyText, cx } from "../dom.js";
 
 /** @import { Tone } from "./ui.js" */
 
 /**
- * @typedef {{ id: number, message: string, tone: Tone, href: string | null, title: string | null, leaving: boolean }} Toast
+ * A text one offers to copy, with what its button says and what is said
+ * once it is copied
+ * @typedef {{ text: string, label: string, done: string }} Copied
  */
 
 /**
- * How long one is shown, in milliseconds, the page it leads to, and what
- * its link says of where it goes
- * @typedef {{ ms?: number, href?: string | null, title?: string | null }} Shown
+ * @typedef {{ id: number, message: string, tone: Tone, href: string | null, title: string | null, copy: Copied | null, leaving: boolean }} Toast
+ */
+
+/**
+ * How long one is shown, in milliseconds, the page it leads to, what its
+ * link says of where it goes, and a text it offers to copy
+ * @typedef {{ ms?: number, href?: string | null, title?: string | null, copy?: Copied | null }} Shown
  */
 
 // How long one is shown, and how long it takes to go
@@ -44,17 +51,27 @@ function leave(id) {
 export function toast(
   message,
   tone = "neutral",
-  { ms = SHOWN_MS, href = null, title = null } = {},
+  { ms = SHOWN_MS, href = null, title = null, copy = null } = {},
 ) {
   made += 1;
   const id = made;
-  shown.value = [...shown.value, { id, message, tone, href, title, leaving: false }];
+  shown.value = [...shown.value, { id, message, tone, href, title, copy, leaving: false }];
   setTimeout(() => leave(id), ms);
+}
+
+/**
+ * Copy the text a toast offers, then say whether it was
+ * @param {Copied} copy
+ */
+async function copyOffered(copy) {
+  const copied = await copyText(copy.text);
+  toast(copied ? copy.done : "the browser did not allow copying", copied ? "good" : "warning");
 }
 
 /** @param {{ one: Toast }} props */
 function ToastItem({ one }) {
   const gone = () => leave(one.id);
+  const { copy } = one;
   return h(
     "div",
     { class: cx("toast", `toast--${one.tone}`, one.leaving && "toast--leaving") },
@@ -66,6 +83,18 @@ function ToastItem({ one }) {
             { class: "toast__text link", href: one.href, title: one.title, onClick: gone },
             one.message,
           ),
+          copy
+            ? h(
+                "button",
+                {
+                  class: "btn btn--sm toast__copy",
+                  type: "button",
+                  title: `copy ${copy.text}`,
+                  onClick: () => copyOffered(copy),
+                },
+                copy.label,
+              )
+            : null,
           h(
             "button",
             { class: "toast__close", type: "button", "aria-label": "Dismiss", onClick: gone },

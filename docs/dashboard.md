@@ -71,7 +71,8 @@ missed.
 Whatever the page, a few things a running session does pop up in a
 corner as they happen: a request the egress proxy denied, a secrets
 file opened, and a session almost out of memory or processes. Each links
-to its session. At most three show in ten seconds, then a note says how
+to its session, and a denial has a button that copies its host, for the
+allowlist. At most three show in ten seconds, then a note says how
 many more came, and the same one shows again only after a minute.
 `alerts on` in the bottom bar, or `a`, mutes them, and the choice is
 kept.

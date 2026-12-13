@@ -126,6 +126,9 @@ export function sayAlert(item) {
       ms: ALERT_MS,
       href: alertHref(item),
       title: "Open its session",
+      copy: alert.host
+        ? { text: alert.host, label: "copy host", done: `copied ${alert.host}, for the allowlist` }
+        : null,
     });
   }
   if (!gate.held || releasing) return;
