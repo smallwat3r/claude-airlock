@@ -6,12 +6,14 @@
 // wide and tall enough, the bar and the panel are a box as high as the
 // window, and the panel scrolls what it holds under the pointer, as each
 // tab was left: what a tab holds can be long, a conversation's events.
-// Over the bar the page scrolls. On a narrow screen the page scrolls.
+// Over the bar, and over the panel past its top or end, the page
+// scrolls. On a narrow screen the page scrolls.
 
 import { h } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { cx, SCROLLER, scrollerOf } from "../dom.js";
 import * as fmt from "../format.js";
+import { useWheelToPage } from "../hooks.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Tone } from "./ui.js" */
@@ -120,6 +122,7 @@ export function Tabs({ items, label, initial, onSelect }) {
   const [shown, setShown] = useState(() => new Set([items[current]?.id]));
   const heads = useRef(/** @type {(HTMLButtonElement | null)[]} */ ([]));
   const panels = useRef(/** @type {HTMLDivElement | null} */ (null));
+  useWheelToPage(panels);
   // Where the reader was in each kept panel left, of a panel that scrolls
   // within, and whether a tab chosen is still to be scrolled to
   const scrolls = useRef(/** @type {Map<string, number>} */ (new Map()));

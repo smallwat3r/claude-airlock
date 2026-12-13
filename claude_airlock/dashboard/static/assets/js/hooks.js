@@ -1,11 +1,12 @@
 // What the pages do the same way as they are drawn: read the API, name
 // the tab they are in, follow a value no more often than they can draw
 // it, ask for more of a list as its end comes into view, measure how
-// wide a drawing has room to be, and hold what a link goes to in view.
+// wide a drawing has room to be, hold what a link goes to in view, and
+// scroll the page with the wheel past the top or end of a box.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
-import { scrollerOf, viewOf } from "./dom.js";
+import { pageWheel, scrollerOf, viewOf } from "./dom.js";
 import { goLocked } from "./router.js";
 
 /** @import { RefObject } from "preact" */
@@ -181,6 +182,31 @@ export function useWidth(ref) {
     return () => observer.disconnect();
   }, [ref]);
   return width;
+}
+
+/**
+ * Scroll the page with the wheel over a box that scrolls within, once
+ * neither the box nor any box in it under the pointer can go further
+ * that way (see pageWheel). The browser would not: it keeps a run of
+ * wheel steps on the box the run started on, held at its top or end,
+ * until the wheel rests or the pointer moves.
+ * @param {RefObject<HTMLElement | null>} ref
+ */
+export function useWheelToPage(ref) {
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return undefined;
+    /** @param {WheelEvent} event */
+    const onWheel = (event) => {
+      if (event.defaultPrevented) return;
+      const by = pageWheel(event, box, document.scrollingElement);
+      if (by === null) return;
+      event.preventDefault();
+      window.scrollBy(0, by);
+    };
+    box.addEventListener("wheel", onWheel, { passive: false });
+    return () => box.removeEventListener("wheel", onWheel);
+  }, [ref]);
 }
 
 // How long an element a link goes to is held at the top while what is

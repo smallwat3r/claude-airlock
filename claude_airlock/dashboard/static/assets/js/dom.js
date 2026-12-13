@@ -1,6 +1,7 @@
 // What the pages share of the browser: an element's list of classes, the
 // clipboard, what is kept in its storage, which it may refuse, what of a
-// row of a list takes the focus, and the box a list scrolls in.
+// row of a list takes the focus, the box a list scrolls in, and where the
+// wheel over it goes on to the page.
 
 /**
  * The classes of an element, those given as false, null or undefined
@@ -55,6 +56,16 @@ export function keep(key, value) {
 // conversation's tabs does on a screen wide and tall enough
 export const SCROLLER = "data-scroller";
 
+// The overflow of a box the reader scrolls
+const SCROLLS = new Set(["auto", "scroll"]);
+
+/**
+ * Whether the reader scrolls what a box holds within it, as it is laid
+ * out now
+ * @param {Element} box
+ */
+const scrollsWithin = (box) => SCROLLS.has(getComputedStyle(box).overflowY);
+
 /**
  * The box a node scrolls in, the nearest around it marked so that does
  * scroll now, none where the page itself does
@@ -63,7 +74,56 @@ export const SCROLLER = "data-scroller";
  */
 export function scrollerOf(node) {
   const box = node?.parentElement?.closest(`[${SCROLLER}]`);
-  return box instanceof HTMLElement && getComputedStyle(box).overflowY !== "visible" ? box : null;
+  return box instanceof HTMLElement && scrollsWithin(box) ? box : null;
+}
+
+/**
+ * Whether a box has room to scroll on by so much, down for more than 0
+ * and up for less, the page's own (document.scrollingElement) as well
+ * @param {Element} box
+ * @param {number} by
+ */
+export function hasRoom(box, by) {
+  if (by < 0) return box.scrollTop > 0;
+  return Math.ceil(box.scrollTop + box.clientHeight) < box.scrollHeight;
+}
+
+// How many pixels a wheel goes for each of its steps, by the unit the
+// browser gives them in (its deltaMode): pixels, lines of about 20
+// pixels, or pages
+const WHEEL_UNITS = Object.freeze([() => 1, () => 20, () => window.innerHeight]);
+
+/**
+ * How far a wheel event scrolls down in pixels, up for less than 0
+ * @param {WheelEvent} event
+ */
+export function wheelPixels(event) {
+  // Read before the unit: Firefox gives a mouse wheel's steps in lines
+  // only to a page that asks for the unit first
+  const by = event.deltaY;
+  return by * (WHEEL_UNITS[event.deltaMode]?.() ?? 1);
+}
+
+/**
+ * How far the page is to scroll for a wheel event over a box that
+ * scrolls within, once neither the box nor any box in it under the
+ * pointer has room that way. None where the browser scrolls one of them,
+ * where the box does not scroll within or the page has no room either,
+ * and for a wheel going across or zooming.
+ * @param {WheelEvent} event
+ * @param {Element} box
+ * @param {Element | null} page The box the page scrolls in
+ * @returns {number | null}
+ */
+export function pageWheel(event, box, page) {
+  if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return null;
+  const by = wheelPixels(event);
+  if (by === 0 || !page || !scrollsWithin(box)) return null;
+  for (let node = /** @type {Element | null} */ (event.target); node; node = node.parentElement) {
+    if (hasRoom(node, by) && scrollsWithin(node)) return null;
+    if (node === box) break;
+  }
+  return hasRoom(page, by) ? by : null;
 }
 
 /**
