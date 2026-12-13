@@ -1,8 +1,9 @@
 // One run of claude-airlock: the command that reaches it from a terminal,
 // the session and how its sandbox was started side by side, with how it
-// does now while it runs, then the log of what it does and its health,
-// and its conversation as --trace tells of it, last: one that is long
-// would push what comes after it out of reach.
+// does now while it runs, then its health, and its conversation as
+// --trace tells of it, last: one that is long would push what comes after
+// it out of reach. Until a running session has a conversation to show,
+// the log of what it does stands in for it.
 
 import { h } from "preact";
 import { useEffect } from "preact/hooks";
@@ -272,13 +273,30 @@ function RunHeader({ run }) {
 }
 
 /**
+ * The conversation of a run its page shows, its first, none while it has
+ * none or of one no page opens
+ * @param {Pick<RunDetail, "all_conversations" | "conversation" | "project">} run
+ */
+function shownConversation(run) {
+  const own = run.all_conversations[0] ?? run.conversation;
+  return own && conversationHref(run.project.slug, own) ? own : null;
+}
+
+/**
+ * Whether the page of a run shows the log of what it does: while it runs
+ * and shows no conversation, whose events follow it once there is one
+ * @param {Pick<RunDetail, "status" | "all_conversations" | "conversation" | "project">} run
+ */
+export const showsLog = (run) => run.status === "running" && !shownConversation(run);
+
+/**
  * The conversation of a run, and every one of them when it has several
  * @param {{ run: RunDetail }} props
  */
 function RunConversations({ run }) {
   const own = run.all_conversations[0] ?? run.conversation;
   const slug = run.project.slug;
-  const href = own ? conversationHref(slug, own) : null;
+  const shown = shownConversation(run);
   // What stands for a conversation that is not shown here: one no page
   // opens, which the command at the top of the page shows, or none yet
   const [text, hint] = own
@@ -290,16 +308,19 @@ function RunConversations({ run }) {
           : "this session left no transcript",
       ];
   return [
-    own && href
+    shown
       ? h(
           Panel,
-          { title: "conversation", actions: h("a", { class: "link", href }, "open alone") },
+          {
+            title: "conversation",
+            actions: h("a", { class: "link", href: conversationHref(slug, shown) }, "open alone"),
+          },
           // Each conversation its own panel: another one shown is read
           // anew, with the query the reader typed last
           h(ConversationPanel, {
-            key: own.id,
+            key: shown.id,
             slug,
-            id: own.id,
+            id: shown.id,
             q: currentQuery(),
             tab: currentTab(),
           }),
@@ -386,7 +407,7 @@ export function RunPage({ run: id }) {
     h(
       "div",
       { class: "slot" },
-      running
+      showsLog(run)
         ? h(ActivityLog, {
             of: (item) => item.run === id,
             // Its health is drawn below, a sample every few seconds that

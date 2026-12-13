@@ -95,17 +95,18 @@ problems, which are as of now.
 ### A session
 
 ![A running session: the command that follows it in a terminal, how its
-filtered sandbox was started, its memory, processes and CPU, a live log
-of what it does, its health over time, where each of its records is on
-the host, and the start of its conversation](img/dashboard-session.png)
+filtered sandbox was started, its memory, processes and CPU, its health
+over time, where each of its records is on the host, and the start of
+its conversation](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened), its memory,
-processes and CPU, live while it runs, a log of what it does, and its
-conversation. The log starts filtered with `-what:health`, as the
-health samples are drawn just below it. Clear the filter to see them.
-At the top is the `--trace` command that shows the same in a terminal,
-to copy.
+processes and CPU, live while it runs, and its conversation, whose
+events follow the session as it runs. Until Claude Code writes the
+conversation, a live log of what the session does stands in for it,
+filtered with `-what:health` as the health samples are drawn just below
+it. Clear the filter to see them. At the top is the `--trace` command
+that shows the same in a terminal, to copy.
 
 Its records, folded to one line until you open them, list what the
 session left on the host and where: its
