@@ -96,8 +96,8 @@ problems, which are as of now.
 
 ![A running session: the command that follows it in a terminal, how its
 filtered sandbox was started, its memory, processes and CPU, its health
-over time, where each of its records is on the host, and the start of
-its conversation](img/dashboard-session.png)
+over time, where each of its records is on the host, and its
+conversation's figures and timeline](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened), its memory,
@@ -155,18 +155,18 @@ contents they scroll on their own, each tab keeping its place, and over
 the tabs the page scrolls. On a narrow screen the tabs wrap above the
 contents and the page scrolls. The keys `1` to `7` open the tabs in
 order, from anywhere on the page, and `Ctrl-K` offers the tabs and the
-boxes alike. While a long conversation is read, which takes a few seconds,
-the page already shows its title, figures, tools and files, and the
-boxes and tabs to come. Here, the events filtered with `what:bash,net`:
-each command, then the connections it made, each as it opened and as it
-closed, with the process behind it.
+boxes alike. While a long conversation is read, which takes a few
+seconds, the page already shows its title, figures, tools and files,
+and the boxes and tabs to come. Here, with the boxes folded, the events
+filtered with `what:bash,net`: each command, then the connections it
+made, each as it opened and as it closed, with the process behind it.
 
-![A conversation's commands and their connections, under a button for
-each of its two subagents: a package install reaching pypi.org and
-files.pythonhosted.org, each connection on an open line and a close
-line under the process that made it, then a test run that fails, in
-red, with the three connections to a database it was
-refused](img/dashboard-conversation.png)
+![A conversation's commands and their connections, under its boxes
+folded to their titles and a button for each of its two subagents: a
+package install reaching pypi.org and files.pythonhosted.org, each
+connection on an open line and a close line under the process that made
+it, then a test run that fails, in red, with the three connections to a
+database it was refused](img/dashboard-conversation.png)
 
 The boxes:
 
