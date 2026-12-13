@@ -202,9 +202,10 @@ The overview's boxes:
   waited for. Claude Code says what a session cost, not what each step
   did, so a turn's cost is its share, by the tokens its steps used at
   the API's prices for each kind.
-  A row opens on the time each tool took, its slowest calls with why
-  they were made, what its steps used, the files it changed and the
-  hosts its calls reached. A click shows its events, as a `turn:` term.
+  A row opens on the start of Claude's last answer in the turn, the
+  time each tool took, its slowest calls with why they were made, what
+  its steps used, the files it changed and the hosts its calls reached.
+  A click shows its events, as a `turn:` term.
   Above the turns, a chart of the context: how much each of Claude's
   steps read, which is the whole conversation so far, and how much of
   that came from the cache. Lines mark where each turn started, where
@@ -214,8 +215,9 @@ The overview's boxes:
 - **agents**: only when the conversation used subagents, one row for
   each: its number, its type, what it was asked to do, when it started,
   how long it ran, its calls, how many failed and its tokens out. A row
-  opens on the call that started it and what its steps used, and a
-  click shows everything it did in the events.
+  opens on the call that started it, the start of what it answered and
+  what its steps used, and a click shows everything it did in the
+  events.
 - **tools**: the time each tool's calls took: how many there were, how
   many failed, their total, the average and the longest, each row
   showing that tool's calls in the events. Then the three slowest calls
@@ -496,7 +498,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
-| `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
+| `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the start of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust`, `reached` or `failed` |

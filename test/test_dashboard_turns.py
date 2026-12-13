@@ -218,6 +218,39 @@ def test_what_a_session_wrote_is_said_on_one_line_cut_short():
     assert turn["slowest"][0]["why"] == "x" * 200 + "..."
 
 
+def reply(when: float, text: object, who: Who = Who.CLAUDE) -> Event:
+    return Event(when, who, Kind.REPLY, ["..."], {"text": text})
+
+
+def test_a_turn_says_the_start_of_what_claude_answered_last():
+    lines = "\n".join(f"line {at}\n" for at in range(6))
+    first, second, third = turns_of(
+        prompt(0.0, "go"),
+        reply(1.0, "Looking at it first"),
+        call(2.0, "1", "Bash", 1.0),
+        reply(4.0, lines),
+        # A subagent's answer is not Claude's
+        reply(5.0, "the agent's", Who.AGENT),
+        prompt(10.0, "and?"),
+        reply(11.0, f"  {ESCAPES}done {'x' * 300}"),
+        prompt(20.0, "stop"),
+        reply(21.0, " \n\n "),
+    )
+    # Its lines that say something, the first few, and where all of it is
+    assert first["answer"] == {
+        "lines": ["line 0", "line 1", "line 2"],
+        "more": 3,
+        "i": 3,
+    }
+    (said,) = second["answer"]["lines"]
+    assert "\x1b" not in said
+    assert said.endswith("x" * 100 + "...")
+    assert len(said) <= 203
+    # Of what says nothing, none
+    assert third["answer"] is None
+    assert turns_of(prompt(0.0, "go"))[0]["answer"] is None
+
+
 def test_a_prompt_of_a_subagent_or_a_summary_starts_no_turn():
     agent_prompt = Event(5.0, Who.AGENT, Kind.PROMPT, ["look"], {})
     summary = Event(6.0, Who.CLAUDE, Kind.PROMPT, ["summary of..."], {})

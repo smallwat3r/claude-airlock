@@ -17,7 +17,7 @@ import { LineChart } from "../components/chart.js";
 import { followQuery, turnQuery } from "../components/events.js";
 import { firstRows, wrongRow } from "../components/table.js";
 import { Empty, Facts, Loading, ShowAll, Tag } from "../components/ui.js";
-import { Failed, FailedCount } from "./parts.js";
+import { Failed, FailedCount, SaidStart } from "./parts.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Mark, MarkKind, Series } from "../components/chart.js" */
@@ -201,9 +201,9 @@ const namesSaid = (names, more) =>
   [names.join(", "), more ? `${fmt.count(more)} more` : ""].filter(Boolean).join(", and ");
 
 /**
- * All a turn holds, as its row opens: its prompt, when it ran, where its
- * time went, its slowest calls, what it did and used, what it changed and
- * reached, and the way to its events
+ * All a turn holds, as its row opens: its prompt and what Claude answered
+ * last, when it ran, where its time went, its slowest calls, what it did
+ * and used, what it changed and reached, and the way to its events
  * @param {{ turn: Turn, slug: string, id: string }} props
  */
 function TurnDetail({ turn, slug, id }) {
@@ -224,6 +224,7 @@ function TurnDetail({ turn, slug, id }) {
           h(TurnTags, { turn }),
         ],
       ],
+      turn.answer ? ["answer", h(SaidStart, { said: turn.answer, slug, id })] : null,
       [
         "events",
         h(

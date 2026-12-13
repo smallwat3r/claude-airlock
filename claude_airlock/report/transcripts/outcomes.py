@@ -524,6 +524,15 @@ def outcome(
     )
 
 
+def subagent_answer(output: str) -> str:
+    """What a subagent answered, of the result of the call that started
+    it: the output before the last line that names the subagent, which
+    Claude Code writes after the answer, with what it used. The whole
+    output where no line does."""
+    found = list(_AGENT_ID_SAID.finditer(output))
+    return output[: found[-1].start()] if found else output
+
+
 def _subagent_of(tool: str, noted: dict, output: str) -> str:
     """The id of the subagent a result names, see Outcome.subagent:
     empty where it names none, or what no transcript is named by. Where

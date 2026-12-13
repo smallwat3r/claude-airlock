@@ -94,6 +94,8 @@ class SubagentsTest(LauncherTest):
         # The event of the call that started each, which the page shows
         place = {event.link: at for at, event in enumerate(traced.events)}
         assert (first["i"], second["i"]) == (place["1"], place["2"])
+        # Started to run on its own, its result names it and says nothing
+        assert (first["answer"], second["answer"]) == (None, None)
         # How many there were, as the lists count them
         assert traced.figures.subagents == 2
         assert figures_brief(traced.figures)["agents"] == 2
@@ -181,6 +183,40 @@ class AgentsTest:
         (said,) = agents.said()
         assert "\n" not in said["kind"]
         assert len(said["description"]) == 200
+
+    def test_what_it_answered_last_is_said_without_the_lines_that_name_it(self):
+        agents = Agents()
+
+        def started(place: int, output: str, tool: str = "Agent") -> None:
+            fields = {
+                "tool": tool,
+                "id": f"t{place}",
+                "subagent": "a1",
+                "input": {},
+                "failed": False,
+                "output": output,
+            }
+            event = Event(float(place), Who.CLAUDE, tool, ["x"], fields, "1", call=True)
+            agents.add(place, event)
+
+        named = "agentId: abc (for resuming)\n<usage>total_tokens: 5</usage>"
+        started(0, f"Found it in a.py\n\n  two\n{named}")
+        agents.add(1, agent_event(2.0, "a1"))
+        (said,) = agents.said()
+        assert said["answer"] == {
+            "lines": ["Found it in a.py", "two"],
+            "more": 0,
+            "i": 0,
+        }
+        # A message sent to it is answered by its being sent, a call that
+        # starts it again by what it answered then
+        started(2, "Message sent", "SendMessage")
+        assert agents.said()[0]["answer"]["i"] == 0
+        started(3, f"Done\n{named}")
+        assert agents.said()[0]["answer"] == {"lines": ["Done"], "more": 0, "i": 3}
+        # Of two lines that name it, the last ends what it answered
+        started(4, "agentId: abc\nthen this\nagentId: abc")
+        assert agents.said()[0]["answer"]["lines"] == ["agentId: abc", "then this"]
 
     def test_a_result_told_apart_is_no_call_of_its_own_but_says_it_failed(self):
         agents = Agents()

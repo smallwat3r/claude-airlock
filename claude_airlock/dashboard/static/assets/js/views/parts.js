@@ -2,7 +2,8 @@
 // its sandbox was started, the latest of its health, the commands that
 // reach it from a terminal, what a filter of runs asks the API for, what
 // a row of a run or of a conversation opens on, with links to the
-// sections and tabs of its conversation, and what a page says when it cannot be read.
+// sections and tabs of its conversation, the start of what Claude or a
+// subagent said, and what a page says when it cannot be read.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -14,13 +15,13 @@ import * as fmt from "../format.js";
 import { useThrottled } from "../hooks.js";
 import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
-import { Lines } from "../components/events.js";
+import { Lines, nearQuery } from "../components/events.js";
 import { parseQuery, statusWord } from "../components/search.js";
 import { ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 
 /** @import { Column, Gravity } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
-/** @import { ConversationRef, HealthPoint, ListedFigures, Run, Started, TraceEvent } from "../types" */
+/** @import { ConversationRef, HealthPoint, ListedFigures, Run, Said, Started, TraceEvent } from "../types" */
 
 /**
  * A run as several pages name it: its conversation, or when it started
@@ -166,6 +167,33 @@ export function shellQuoted(text) {
 export function traceCommand(path, id, options = "") {
   const named = shellQuoted(fmt.shortId(id));
   return `cd ${shellQuoted(path)} && claude-airlock --trace ${named}${options}`;
+}
+
+/**
+ * The start of what Claude or a subagent said, its first lines, and the
+ * way to all of it: its event among those around it
+ * @param {{ said: Said, slug: string, id: string }} props
+ */
+export function SaidStart({ said, slug, id }) {
+  const all = nearQuery(said.i);
+  return h(
+    "div",
+    { class: "said" },
+    h(
+      "div",
+      { class: "said__lines" },
+      said.lines.map((line, at) => h("p", { key: at }, line)),
+    ),
+    h(
+      "a",
+      {
+        class: "link said__all",
+        href: link.conversation(slug, id, all, "events"),
+        title: `All of it, among the events around it: ${all}`,
+      },
+      said.more ? `+${fmt.plural(said.more, "line")}, in the events` : "in the events",
+    ),
+  );
 }
 
 /**

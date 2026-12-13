@@ -548,6 +548,17 @@ export interface TraceAgent {
   /** Its events that tell of something wrong. */
   wrong: number;
   tokens: { out: number; in: number; steps: number };
+  /** The start of what it answered last, as the result of a call that started it says, null before one did. */
+  answer: Said | null;
+}
+
+/** The start of what Claude or a subagent said, all of it in the event at i. */
+export interface Said {
+  /** Its first lines that say something, each cut to the width of a preview. */
+  lines: string[];
+  /** How many more it has. */
+  more: number;
+  i: number;
 }
 
 /** How many calls of a trace were flagged. */
@@ -1043,6 +1054,8 @@ export interface Turn {
   /** The connections its calls made, and a few of the hosts. */
   connections: number;
   hosts: string[];
+  /** The start of what Claude answered last in it, null where it answered nothing. */
+  answer: Said | null;
 }
 
 /** A compaction of the conversation: the tokens it held before and after, where said. */

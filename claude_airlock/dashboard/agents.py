@@ -3,8 +3,9 @@ worked out of the events of its trace as they are gone through once: each
 by the number the trace gives it (a3, see numbers.py), with the call that
 started it, the kind of agent that call asked for and what it said the
 agent was for, when the subagent started something first and ended
-something last, and what it did: its events, its calls and how many of them failed, what went
-wrong, and what its steps used."""
+something last, what it did: its events, its calls and how many of
+them failed, what went wrong, and what its steps used, and the start of
+what it answered last, as the result of a call that started it says."""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from dataclasses import dataclass, field
 from ..events import Event, Kind, Stage, Wrong, flat
 from ..report.transcripts.entries import INPUT_TOKENS
 from ..report.transcripts.numbers import SUBAGENT_FIELD, agent_of
+from ..report.transcripts.outcomes import AGENT_TOOLS, subagent_answer
+from .turns import excerpt
 
 # Of what the call that started a subagent says of it, the most shown: a
 # kind of agent is a name, what it is for a line
@@ -62,18 +65,28 @@ class Agent:
     steps: int = 0
     tokens_out: int = 0
     tokens_in: int = 0
+    # What it answered last, as the result of a call that started it says,
+    # and the place of that result's event
+    answer: str = ""
+    answered: int | None = None
 
     def started_by(self, place: int, event: Event) -> None:
         """Take what the call that names it says of it: the first that
-        does, and of the others what that one did not say."""
+        does, and of the others what that one did not say. And what it
+        answered, of the last that started it: a message sent to it is
+        answered by its being sent."""
+        values = event.fields
         if not self.call:
             self.call, self.place = event.link, place
-        given = event.fields.get("input")
+        given = values.get("input")
         given = given if isinstance(given, dict) else {}
         self.kind = self.kind or _said(given.get("subagent_type"), KIND_WIDTH)
         self.description = self.description or _said(
             given.get("description"), DESCRIPTION_WIDTH
         )
+        output = values.get("output")
+        if values.get("tool") in AGENT_TOOLS and isinstance(output, str):
+            self.answer, self.answered = subagent_answer(output), place
 
     def did(self, event: Event) -> None:
         """Count one of its own events, a call of a trace read whole as
@@ -112,6 +125,9 @@ class Agent:
                 "in": self.tokens_in,
                 "steps": self.steps,
             },
+            "answer": (
+                None if self.answered is None else excerpt(self.answer, self.answered)
+            ),
         }
 
 

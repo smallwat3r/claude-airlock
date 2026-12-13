@@ -3844,6 +3844,29 @@ button.ev__link:hover {
   }
 }
 
+/* The start of what Claude or a subagent said, as said, apart from the
+   facts around it by a bar, then the way to all of it */
+.said {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
+
+.said__lines {
+  padding-left: var(--space-3);
+  border-left: var(--size-indicator) solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.said__lines > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.said__all {
+  font-size: var(--text-xs);
+}
+
 /* The output of the call a command ran under, as its row opens: the
    lines the events show of that call, scrolled within the row */
 .call-output {

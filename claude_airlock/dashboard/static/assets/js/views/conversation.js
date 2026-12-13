@@ -41,6 +41,7 @@ import {
   FailedCount,
   healthMissing,
   placeGravity,
+  SaidStart,
   samplesSaid,
   traceCommand,
   useLiveHealth,
@@ -1500,8 +1501,8 @@ function AgentLink({ one, slug, id }) {
 
 /**
  * All a subagent holds, as its row opens: what it was for, the call that
- * started it, when it ran, what it did and what its steps used, and the
- * way to all it did
+ * started it, what it answered, when it ran, what it did and what its
+ * steps used, and the way to all it did
  * @param {{ one: TraceAgent, slug: string, id: string }} props
  */
 function AgentDetail({ one, slug, id }) {
@@ -1525,6 +1526,7 @@ function AgentDetail({ one, slug, id }) {
             )
           : h("span", { class: "text-quiet" }, "no call read of it"),
       ],
+      one.answer ? ["answer", h(SaidStart, { said: one.answer, slug, id })] : null,
       ["ran", `${fmt.fullTime(one.first)}${span === null ? "" : `, for ${fmt.gap(span)}`}`],
       [
         "did",

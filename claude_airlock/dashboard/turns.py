@@ -12,6 +12,7 @@ from a prompt to the next one, and is said by:
     share of what the session cost, its compactions, what went wrong,
     and whether the user stopped it
   - the files it changed and the hosts its calls reached
+  - what Claude answered last, the start of it (see excerpt)
 
 A page asks for them apart from the trace (see Dashboard.turns of api.py),
 with the context over them all (see context.py), and for the events of
@@ -23,8 +24,8 @@ import heapq
 import math
 from dataclasses import dataclass, field
 
-from ..events import Event, Kind, Stage, Who, Wrong, flat
-from ..report.brief import PREVIEW_WIDTH
+from ..events import Event, Kind, Stage, Who, Wrong, clean, flat
+from ..report.brief import PREVIEW_WIDTH, TALK_LINES, shortened
 from ..report.records.net_events import opens_connection
 from ..report.transcripts.calls import file_path
 from ..report.transcripts.entries import INPUT_TOKENS
@@ -87,6 +88,23 @@ def line_of(value: object) -> str:
     """Text the session gave, on one line and cut to the width of a
     preview."""
     return flat(value)[:PREVIEW_WIDTH] if isinstance(value, str) else ""
+
+
+def excerpt(text: object, place: int) -> dict | None:
+    """The start of what Claude or a subagent said: its first lines that
+    say something, each cut to the width of a preview, how many more it
+    has, and the place of its event, where all of it is. None of what
+    says nothing."""
+    if not isinstance(text, str):
+        return None
+    lines = [line.strip() for line in clean(text).splitlines() if line.strip()]
+    if not lines:
+        return None
+    return {
+        "lines": [shortened(line) for line in lines[:TALK_LINES]],
+        "more": max(0, len(lines) - TALK_LINES),
+        "i": place,
+    }
 
 
 def covered(spans: list[tuple[float, float]]) -> float:
@@ -165,6 +183,9 @@ class Turn:
     files: dict[str, None] = field(default_factory=dict)
     connections: int = 0
     hosts: dict[str, None] = field(default_factory=dict)
+    # What Claude answered last, and the place of its event
+    answer: object = None
+    answered: int | None = None
 
     def __post_init__(self) -> None:
         self.worked = self.start
@@ -187,6 +208,8 @@ class Turn:
             self._step(event)
         elif event.kind is Kind.COMPACT:
             self.compactions += 1
+        elif event.kind is Kind.REPLY and event.who is Who.CLAUDE:
+            self.answer, self.answered = values.get("text"), place
 
     def _recorded(self, event: Event) -> None:
         """What the launcher recorded: of the connections, those a call of
@@ -312,6 +335,9 @@ class Turn:
             "more_files": max(0, len(files) - MOST_FILES),
             "connections": self.connections,
             "hosts": list(self.hosts),
+            "answer": (
+                None if self.answered is None else excerpt(self.answer, self.answered)
+            ),
         }
 
 
