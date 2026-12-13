@@ -702,6 +702,7 @@ function ToolsTab({ slug, id, trace, live, opened, level }) {
       opened,
       all: tally.counted.programs.all,
       empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
+      most: FIRST_ROWS,
       level,
     }),
   );
@@ -1225,7 +1226,7 @@ function CommandsTab({ slug, id, trace, live }) {
       rowsOf: (page) => page.commands,
       rowKey: (one) => String(one.i),
       page: COMMANDS_PAGE,
-      first: FIRST_ROWS,
+      first: FIRST_COMMANDS,
       reloads,
       caption: "The programs the sandbox started",
       sortBy: "when",
@@ -1652,8 +1653,10 @@ const sectionsOf = (has) =>
 // Where the sections the reader folded are kept, by their ids, as the
 // theme is: on every conversation's page after
 const FOLDED_KEY = "airlock-folded-sections";
-// The rows a section's table shows at first, and the commands
-const FIRST_ROWS = 10;
+// The rows a section's table shows at first, and the programs run its
+// tools box lists, the commands more, read a page at a time
+const FIRST_ROWS = 5;
+const FIRST_COMMANDS = 10;
 
 /** The sections the reader folded */
 const foldedSections = () => new Set((kept(FOLDED_KEY) ?? "").split(",").filter(Boolean));

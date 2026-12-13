@@ -145,7 +145,7 @@ events. Under them, where its time went and what it ran, one box above
 another: the timeline, the turns, the agents when it used subagents,
 the tools and the commands. A click on a box's title folds it, and the
 page remembers that for the next conversation. Long lists show their
-first 10 rows, with a button for the rest.
+first 5 rows, the commands their first 10, with a button for the rest.
 
 Below the boxes, its tabs in a bar, each with its count and a line on
 what it holds, in three groups: what happened and what Claude was
