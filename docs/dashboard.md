@@ -187,8 +187,9 @@ refused](img/dashboard-conversation.png)
   Above the turns, a chart of the context: how much each of Claude's
   steps read, which is the whole conversation so far, and how much of
   that came from the cache. Lines mark where each turn started, where
-  the conversation was compacted and where the cache was missed, and
-  pointing at a step says which of those came just before it.
+  the conversation was compacted, where the cache was missed, where the
+  permission mode or the model was switched and where the API failed,
+  and pointing at a step says which of those came just before it.
 - **agents**: only when the conversation used subagents, one row for
   each: its number, its type, what it was asked to do, when it started,
   how long it ran, its calls, how many failed and its tokens out. A row

@@ -2868,6 +2868,14 @@ button.ev__link:hover {
   background: var(--color-critical);
 }
 
+.legend-swatch--switch {
+  background: var(--color-kind-chat);
+}
+
+.legend-swatch--api {
+  background: var(--color-kind-tools);
+}
+
 .legend-swatch--limit {
   height: 0;
   background: transparent;
@@ -2915,7 +2923,8 @@ button.ev__link:hover {
 }
 
 /* The moments marked across a chart: where a turn started, a faint
-   dotted line, a compaction and a miss of the cache, bolder */
+   dotted line, a compaction and a miss of the cache, bolder, a switch of
+   mode or model and an error of the API */
 .chart__mark {
   stroke-width: var(--size-hairline);
 }
@@ -2933,6 +2942,15 @@ button.ev__link:hover {
 .chart__mark--miss {
   stroke: var(--color-critical);
   stroke-dasharray: var(--space-1) var(--space-1);
+}
+
+.chart__mark--switch {
+  stroke: var(--color-kind-chat);
+  stroke-dasharray: 3 2;
+}
+
+.chart__mark--api {
+  stroke: var(--color-kind-tools);
 }
 
 .chart__area {

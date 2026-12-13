@@ -2,8 +2,8 @@
 // Claude worked on it and where that time went, the model's or its calls',
 // what it called, used, changed and reached, and how long the next prompt
 // was waited for. Over them, a chart of the context as each step read it,
-// how much of it was cached, and where it was compacted or the cache
-// missed. Read apart from the trace, again as it is (see Dashboard.turns
+// how much of it was cached, and where it was compacted, the cache
+// missed, the mode or the model was switched or the API failed. Read apart from the trace, again as it is (see Dashboard.turns
 // of api.py), each row leads to the turn's events.
 
 import { h } from "preact";
@@ -21,7 +21,7 @@ import { Failed, FailedCount } from "./parts.js";
 /** @import { ComponentChildren } from "preact" */
 /** @import { Mark, MarkKind, Series } from "../components/chart.js" */
 /** @import { Column } from "../components/table.js" */
-/** @import { CacheMiss, Compaction, SlowCall, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../types" */
+/** @import { CacheMiss, Compaction, SlowCall, Told, ToldApiError, ToldSwitch, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../types" */
 
 /**
  * A part of a whole, as a share of it, none of no whole
@@ -317,6 +317,8 @@ const CONTEXT_MARKS = [
   { kind: "turn", label: "turn" },
   { kind: "compaction", label: "compaction" },
   { kind: "miss", label: "cache miss" },
+  { kind: "switch", label: "mode or model" },
+  { kind: "api", label: "API error" },
 ];
 
 /**
@@ -339,13 +341,32 @@ export const missSaid = (one) =>
   `cache missed, ${fmt.tokens(one.read)} read anew${one.why ? `: ${one.why}` : ""}`;
 
 /**
+ * What the chart says of a switch of mode or of model
+ * @param {ToldSwitch} one
+ */
+export const switchSaid = (one) =>
+  one.was ? `${one.kind} ${one.was} to ${one.to}` : `${one.kind} ${one.to}`;
+
+/**
+ * What the chart says of an error of the API, and the retry it led to
+ * @param {ToldApiError} one
+ */
+export function apiErrorSaid(one) {
+  const retry = one.retry ? `, retry ${fmt.count(one.retry)} of ${fmt.count(one.retries)}` : "";
+  return `API error${one.error ? `: ${one.error}` : ""}${retry}`;
+}
+
+/**
  * The moments the context's chart marks, in the order they came: where
- * each turn started, the compactions and the misses of the cache
+ * each turn started, the compactions and the misses of the cache, and of
+ * what the conversation was told, the switches of mode and model and the
+ * errors of the API
  * @param {TurnsContext} context
  * @param {readonly Turn[]} turns
+ * @param {Pick<Told, "switches" | "api_errors">} told
  * @returns {Mark[]}
  */
-export function contextMarks(context, turns) {
+export function contextMarks(context, turns, told) {
   return [
     ...turns.map((turn) => ({ t: turn.start, kind: "turn", label: `turn ${turn.n}` })),
     ...context.compactions.map((one) => ({
@@ -354,6 +375,8 @@ export function contextMarks(context, turns) {
       label: compactionSaid(one),
     })),
     ...context.misses.map((one) => ({ t: one.t, kind: "miss", label: missSaid(one) })),
+    ...told.switches.map((one) => ({ t: one.t, kind: "switch", label: switchSaid(one) })),
+    ...told.api_errors.map((one) => ({ t: one.t, kind: "api", label: apiErrorSaid(one) })),
   ].sort((one, other) => one.t - other.t);
 }
 
@@ -362,11 +385,11 @@ const tokensOf = (value) => fmt.tokens(value);
 
 /**
  * The context over the conversation: what each step of Claude's read and
- * how much of that was cached, with the turns, compactions and misses of
- * the cache marked across it
- * @param {{ context: TurnsContext, turns: readonly Turn[] }} props
+ * how much of that was cached, with the turns, compactions, misses of the
+ * cache, switches and errors of the API marked across it
+ * @param {{ context: TurnsContext, turns: readonly Turn[], told: Told }} props
  */
-function ContextChart({ context, turns }) {
+function ContextChart({ context, turns, told }) {
   const series = useMemo(
     () =>
       /** @type {Series[]} */ ([
@@ -375,7 +398,7 @@ function ContextChart({ context, turns }) {
       ]),
     [context],
   );
-  const marks = useMemo(() => contextMarks(context, turns), [context, turns]);
+  const marks = useMemo(() => contextMarks(context, turns, told), [context, turns, told]);
   const most = `at most ${fmt.tokens(context.peak)} over ${fmt.plural(context.steps, "step")}`;
   return h(LineChart, {
     title: `context, ${most}`,
@@ -406,7 +429,7 @@ export function TurnsTab({ slug, id, trace }) {
   const longest = Math.max(...answer.turns.map((turn) => turn.took));
   const { context } = answer;
   return [
-    context.steps ? h(ContextChart, { context, turns: answer.turns }) : null,
+    context.steps ? h(ContextChart, { context, turns: answer.turns, told: trace.told }) : null,
     h(
       "p",
       { class: "turns-time" },

@@ -10,11 +10,13 @@ import { NONE } from "/assets/js/format.js";
 import {
   byToolSaid,
   compactionSaid,
+  apiErrorSaid,
   contextMarks,
   lineShown,
   missSaid,
   shareOf,
   splitOf,
+  switchSaid,
   timeSaid,
   turnsCard,
 } from "/assets/js/views/turns.js";
@@ -77,7 +79,7 @@ test("a compaction is said with what started it and the tokens before and after"
   );
 });
 
-test("the chart marks where each turn started, the compactions and misses, in order", () => {
+test("the chart marks the turns, compactions, misses, switches and errors of the API, in order", () => {
   const context = {
     steps: 2,
     points: [],
@@ -90,17 +92,32 @@ test("the chart marks where each turn started, the compactions and misses, in or
     { n: 1, start: 0 },
     { n: 2, start: 100 },
   ]);
-  const marks = contextMarks(context, turns);
+  const told = {
+    switches: [{ i: 4, t: 60, kind: /** @type {const} */ ("mode"), to: "plan", was: "default" }],
+    api_errors: [{ i: 9, t: 110, error: "overloaded", retry: 1, retries: 10 }],
+  };
+  const marks = contextMarks(context, turns, told);
   assert.deepEqual(
     marks.map((mark) => [mark.t, mark.kind]),
     [
       [0, "turn"],
       [50, "compaction"],
+      [60, "switch"],
       [100, "turn"],
+      [110, "api"],
       [120, "miss"],
     ],
   );
-  assert.equal(marks[2]?.label, "turn 2");
+  assert.equal(marks[3]?.label, "turn 2");
+});
+
+test("a switch says what it was where that is known, an error its retry where it led to one", () => {
+  const one = { i: 0, t: 1, kind: /** @type {const} */ ("model"), to: "opus high", was: "" };
+  assert.equal(switchSaid(one), "model opus high");
+  assert.equal(switchSaid({ ...one, was: "sonnet" }), "model sonnet to opus high");
+  const error = { i: 0, t: 1, error: "overloaded", retry: 2, retries: 10 };
+  assert.equal(apiErrorSaid(error), "API error: overloaded, retry 2 of 10");
+  assert.equal(apiErrorSaid({ ...error, error: "", retry: 0 }), "API error");
 });
 
 test("the tooltip of a time says the marks since the time before it", () => {
