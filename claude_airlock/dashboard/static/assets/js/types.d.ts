@@ -909,6 +909,7 @@ export type Trace = TraceRead | TraceUnread;
 export interface TraceAnswer {
   schema: Schema;
   trace: Trace;
+  project: ProjectRef;
   /** Whether a running session of the project may still write to it. */
   live: boolean;
   /** Of a live one, whether its transcripts changed since its trace was made, a newer one coming in newer_in. */

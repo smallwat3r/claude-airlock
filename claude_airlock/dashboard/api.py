@@ -192,6 +192,11 @@ def _row_said(row: SessionRow) -> dict:
     }
 
 
+def _project_ref(project: Project) -> dict:
+    """A project as a run or a conversation names it."""
+    return {"slug": project.slug, "name": project.name, "path": project.path}
+
+
 def _run_ref(run: Run) -> dict:
     """A run as a conversation names the runs it was written in."""
     return {
@@ -261,13 +266,9 @@ class Dashboard:
         its conversations."""
         run, host, paths, row = facts.run, facts.host, facts.paths, facts.row
         seen = live.get(run.id)
-        said = {
+        said: dict[str, object] = {
             "id": run.id,
-            "project": {
-                "slug": run.project.slug,
-                "name": run.project.name,
-                "path": run.project.path,
-            },
+            "project": _project_ref(run.project),
             "container": run.container,
             "status": run.status.value,
             "start": run.start,
@@ -726,8 +727,9 @@ class Dashboard:
     def conversation(
         self, slug: str, conversation: str, wait: float | None = None
     ) -> dict:
-        """The trace of a conversation, its records (see records.py) and
-        the runs it was written in, the latest first. Of one a running
+        """The trace of a conversation, its project, its records (see
+        records.py) and the runs it was written in, the latest first. Of
+        one a running
         session may still write to, whether its transcripts changed since
         its trace was made, and in how many seconds a newer one comes, see
         Newer: a page that follows it asks again then."""
@@ -747,6 +749,7 @@ class Dashboard:
         return {
             "schema": SCHEMA,
             "trace": view.summary(),
+            "project": _project_ref(project),
             "live": live,
             "behind": newer is not None and newer.behind,
             "newer_in": None if newer is None else round(newer.seconds, 3),

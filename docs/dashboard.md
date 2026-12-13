@@ -259,9 +259,10 @@ refused](img/dashboard-conversation.png)
   sandbox short of memory before anything is killed. Processes killed
   for want of memory cover the session's whole run, as a command the
   conversation left running may be what was killed.
-- **record**: the sessions the conversation was written in, and where it
-  is kept on the host: its transcripts, the launcher's copies and the
-  view, then the trace's header.
+- **record**: the sessions the conversation was written in, the command
+  that gives its whole trace as JSON Lines, and where it is kept on the
+  host: its transcripts, the launcher's copies and the view, then the
+  trace's header.
 
 What went wrong has a bar at the left of its row and a tint, in the
 colour of its severity. Red for a failed event, a connection denied,
@@ -430,7 +431,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query matches, latest first |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
-| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, records and the sessions it was written in |
+| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project, records and the sessions it was written in |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |

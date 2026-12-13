@@ -6,7 +6,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { wrongRow } from "/assets/js/components/table.js";
-import { placeGravity, runAsk, runCommand, shellQuoted, sinceOf } from "/assets/js/views/parts.js";
+import {
+  placeGravity,
+  runAsk,
+  runCommand,
+  shellQuoted,
+  sinceOf,
+  traceCommand,
+} from "/assets/js/views/parts.js";
 
 // What a session can name a transcript, or a user a directory, that a
 // shell would run, split or expand as it is
@@ -84,6 +91,17 @@ test("the command of a run quotes the path of its project", () => {
     project: { slug: "s", name: "it's", path: "/home/me/it's $(x)" },
   };
   assert.equal(runCommand(run), "cd '/home/me/it'\\''s $(x)' && claude-airlock --trace 70c0f35a");
+});
+
+test("the command of a conversation's trace as JSON names its project and its id, quoted", () => {
+  assert.equal(
+    traceCommand("/home/me/code/api", "70c0f35a-59bc-456c-bdec-7c1aaf1450a6", " --json"),
+    "cd /home/me/code/api && claude-airlock --trace 70c0f35a --json",
+  );
+  assert.equal(
+    traceCommand("/home/me/it's", "$(sh x)", " --json"),
+    "cd '/home/me/it'\\''s' && claude-airlock --trace '$(sh x)' --json",
+  );
 });
 
 test("a shell runs nothing of the command of a run but cd and claude-airlock", () => {

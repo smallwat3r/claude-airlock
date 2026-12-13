@@ -203,6 +203,11 @@ class ListRoutesTest(RecordedTest):
         said = self.said(self.of_conversation)
         trace = said["trace"]
         assert (trace["id"], trace["title"]) == (self.CONVERSATION, "Fix the build")
+        assert said["project"] == {
+            "slug": self.slug,
+            "name": self.project.name,
+            "path": str(self.project),
+        }
         assert (trace["events"], trace["figures"]["calls"]) == (4, 1)
         assert (said["live"], said["behind"], said["newer_in"]) == (False, False, None)
         commands = self.said(

@@ -155,17 +155,28 @@ export function shellQuoted(text) {
 }
 
 /**
- * The command that reaches a run's trace from a terminal, none for a run
- * without a conversation. The project's path and the conversation's id
- * are each as a shell reads them whole: the id is the name a session gave
- * a transcript, which a shell must run nothing of.
+ * The command that reaches a conversation's trace from a terminal, in the
+ * directory of its project, with the options given after it. The path
+ * and the id are each as a shell reads them whole: the id is the name a
+ * session gave a transcript, which a shell must run nothing of.
+ * @param {string} path
+ * @param {string} id
+ * @param {string} [options] Each after a space, " --json"
+ */
+export function traceCommand(path, id, options = "") {
+  const named = shellQuoted(fmt.shortId(id));
+  return `cd ${shellQuoted(path)} && claude-airlock --trace ${named}${options}`;
+}
+
+/**
+ * The command that reaches a run's trace from a terminal, followed while
+ * it runs, none for a run without a conversation
  * @param {Pick<Run, "conversation" | "project" | "status">} run
  */
 export function runCommand(run) {
   if (!run.conversation) return null;
-  const id = shellQuoted(fmt.shortId(run.conversation.id));
   const follow = run.status === "running" ? " --follow" : "";
-  return `cd ${shellQuoted(run.project.path)} && claude-airlock --trace ${id}${follow}`;
+  return traceCommand(run.project.path, run.conversation.id, follow);
 }
 
 /** @param {{ run: Run }} props */

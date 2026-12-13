@@ -41,6 +41,7 @@ import {
   healthMissing,
   placeGravity,
   samplesSaid,
+  traceCommand,
   useLiveHealth,
   useProjectName,
 } from "./parts.js";
@@ -54,7 +55,7 @@ import { TurnsTab, turnsCard } from "./turns.js";
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, OutsideCount, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
@@ -1290,8 +1291,8 @@ function WrittenIn({ runs }) {
   );
 }
 
-/** @param {{ trace: TraceRead, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string }} props */
-function RecordTab({ trace, records, runs, slug }) {
+/** @param {{ trace: TraceRead, project: ProjectRef, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string }} props */
+function RecordTab({ trace, project, records, runs, slug }) {
   const { tally } = trace;
   const who = Object.entries(tally.who)
     .map(([name, number]) => `${name} ${fmt.count(number)}`)
@@ -1306,6 +1307,10 @@ function RecordTab({ trace, records, runs, slug }) {
           : null,
         ["by whom", who || fmt.NONE],
         ["written in", h(WrittenIn, { runs })],
+        [
+          "as JSON Lines",
+          h(ShellCommand, { text: traceCommand(project.path, trace.id, " --json") }),
+        ],
       ],
     }),
     h("p", { class: "ev__label" }, "where it is kept, on the host"),
@@ -1578,7 +1583,7 @@ function tabCards(trace, live) {
         ? { detail: "out of memory", tone: "critical" }
         : { detail: `peak ${fmt.memory(peak)}` }
       : { ...unknown, detail: live && runningOf(trace.id) ? "live" : once },
-    record: { detail: "its files and header" },
+    record: { detail: "its files, header and JSON" },
   };
 }
 
@@ -1683,12 +1688,13 @@ function useTrace(slug, id) {
  * query of its events, from the page's link. Read again, what it shows
  * changes in place: the tab open, the lists opened in it, the events
  * where the reader is in them and the focus stay.
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, records: readonly RecordShelf[], runs: readonly RunRef[], problem: unknown, following: boolean, onFollow: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, project: ProjectRef, live: boolean, records: readonly RecordShelf[], runs: readonly RunRef[], problem: unknown, following: boolean, onFollow: (on: boolean) => void, onRefresh: () => void, embedded: boolean, q: string, tab: string }} props
  */
 function TraceShown({
   slug,
   id,
   trace,
+  project,
   live,
   records,
   runs,
@@ -1776,7 +1782,7 @@ function TraceShown({
     {
       id: "record",
       label: "record",
-      render: () => h(RecordTab, { trace, records, runs, slug }),
+      render: () => h(RecordTab, { trace, project, records, runs, slug }),
     },
   ]
     .filter((item) => item !== null)
@@ -1823,6 +1829,7 @@ function ConversationBody({ slug, id, trace: reading, embedded, q, tab }) {
       id,
       trace: answer.trace,
       live: answer.live,
+      project: answer.project,
       records: answer.records,
       runs: answer.runs,
       problem,
