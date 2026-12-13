@@ -16,7 +16,7 @@ import { pagedTable, shownOf } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
-import { Cursor, Facts, Loading, PageHeader, Stats, Tag } from "../components/ui.js";
+import { Facts, Loading, PageHeader, Scanner, Stats, Tag } from "../components/ui.js";
 import { NotFound } from "./locked.js";
 import { Ago, Failed, FailedCount, placeGravity } from "./parts.js";
 import { ProjectHeader } from "./projects.js";
@@ -356,7 +356,12 @@ function Places({ slug, q }) {
       "p",
       { class: "list-note", role: "status" },
       answer ? sessionsSaid(answer.sessions) : null,
-      reading ? h(Cursor, null) : null,
+      reading && answer
+        ? h(Scanner, {
+            done: answer.sessions.read,
+            of: answer.sessions.read + answer.sessions.pending,
+          })
+        : null,
     ),
     pagedTable({
       read: api.network,

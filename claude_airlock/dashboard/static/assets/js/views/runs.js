@@ -11,7 +11,7 @@ import { useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, Presets, useFilter } from "../components/search.js";
-import { Cursor, PageHeader } from "../components/ui.js";
+import { PageHeader, Scanner } from "../components/ui.js";
 import {
   RUN_COLUMNS,
   RUN_KEYS,
@@ -105,7 +105,7 @@ export function Runs({ q }) {
       "p",
       { class: "list-note", role: "status" },
       said ? reachNote(said.answer) : null,
-      said?.reading ? h(Cursor, null) : null,
+      said?.reading ? h(Scanner, null) : null,
     ),
     pagedTable({
       read: api.runs,

@@ -15,7 +15,7 @@ import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { conversationHref, go, keepQuery, link } from "../router.js";
 import { Dialog } from "./dialog.js";
-import { Cursor, Keys, said, Status, TRACE_ALONE } from "./ui.js";
+import { Keys, said, Scanner, Status, TRACE_ALONE } from "./ui.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Signal } from "@preact/signals" */
@@ -593,7 +593,7 @@ export function Palette({ commands, onClose }) {
   const foot = problem
     ? `the index could not be read: ${said(problem)}`
     : !index
-      ? ["reading the index", h(Cursor, null)]
+      ? ["reading the index", h(Scanner, null)]
       : [
           result.total
             ? `${fmt.plural(result.total, "match", "matches")}${more}${out}`

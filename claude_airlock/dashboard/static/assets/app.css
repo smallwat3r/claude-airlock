@@ -2123,19 +2123,40 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-sm);
 }
 
-.loading__cursor {
+/* What is still being read: a run of cells sweeping along a track of
+   them, a cell at a time, the cells of a meter (see .hbar__track). Where
+   how much is done is known, the track is filled as far as that */
+.scanner {
+  --scan-pitch: calc(var(--size-bar-cell) + var(--size-bar-gap));
+  position: relative;
   display: inline-block;
-  width: var(--size-cursor);
-  height: 1em;
-  margin-left: var(--space-1);
-  vertical-align: text-bottom;
-  background: var(--color-accent);
-  animation: blink var(--duration-blink) steps(1) infinite;
+  width: calc(var(--size-scan-cells) * var(--scan-pitch) - var(--size-bar-gap));
+  height: var(--size-bar);
+  margin-left: var(--space-2);
+  vertical-align: middle;
+  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) var(--scan-pitch));
 }
 
-@keyframes blink {
-  50% {
-    opacity: 0;
+.stat__value .scanner {
+  margin-left: 0;
+}
+
+.scanner__run {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--size-scan-run) * var(--scan-pitch) - var(--size-bar-gap));
+  background: repeating-linear-gradient(90deg, var(--color-accent) 0 var(--size-bar-cell), transparent var(--size-bar-cell) var(--scan-pitch));
+  animation: scan var(--duration-scan) steps(calc(var(--size-scan-cells) - var(--size-scan-run) + 1), jump-none) infinite alternate;
+}
+
+.scanner--known .scanner__run {
+  width: calc(round(var(--scan-share) * var(--size-scan-cells), 1) * var(--scan-pitch));
+  animation: none;
+}
+
+@keyframes scan {
+  to {
+    transform: translateX(calc((var(--size-scan-cells) - var(--size-scan-run)) * var(--scan-pitch)));
   }
 }
 
@@ -3788,7 +3809,7 @@ button.ev__link[aria-pressed="true"] {
 
 @media (prefers-reduced-motion: reduce) {
   .st--live .st__glyph,
-  .loading__cursor {
+  .scanner__run {
     animation: none;
   }
 

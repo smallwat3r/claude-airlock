@@ -297,7 +297,7 @@ export function Stats({ items, label }) {
               "dd",
               { class: "stat__value", "aria-busy": "true" },
               h("span", { class: "visually-hidden" }, "reading"),
-              h(Cursor, null),
+              h(Scanner, null),
             )
           : h(
               "dd",
@@ -491,10 +491,23 @@ export function ErrorState({ problem, retry }) {
   );
 }
 
-// A terminal's cursor, waiting for what comes next: what is still being
-// read
-export function Cursor() {
-  return h("span", { class: "loading__cursor", "aria-hidden": "true" });
+/**
+ * What is still being read: a run of cells sweeping along a track of
+ * them, the cells of a meter (see Meter). Where how much of it is done is
+ * known, the track is filled as far as that instead. What it is of is
+ * said by the text beside it.
+ * @param {{ done?: number, of?: number }} props
+ */
+export function Scanner({ done, of }) {
+  const known = fmt.isNumber(done) && fmt.isNumber(of) && of > 0;
+  return h(
+    "span",
+    { class: cx("scanner", known && "scanner--known"), "aria-hidden": "true" },
+    h("span", {
+      class: "scanner__run",
+      style: known ? { "--scan-share": String(Math.max(0, Math.min(1, done / of))) } : undefined,
+    }),
+  );
 }
 
 /** @param {{ label?: string }} props */
@@ -503,7 +516,7 @@ export function Loading({ label = "loading" }) {
     "p",
     { class: "loading", role: "status", "aria-live": "polite" },
     label,
-    h(Cursor, null),
+    h(Scanner, null),
   );
 }
 

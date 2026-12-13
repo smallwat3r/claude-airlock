@@ -138,16 +138,18 @@
   --size-follow: 5rem;
   --size-context: 6.5rem;
   --size-trouble-kind: 7rem;
-  --size-cursor: 0.55em;
+  /* The cells of a scanner's track, and of the run that sweeps along it */
+  --size-scan-cells: 12;
+  --size-scan-run: 3;
   --size-palette-top: 12vh;
 
   /* Radius: square, a hair off the corner where a control is pressed */
   --radius-1: 2px;
 
-  /* Motion: feedback alone, nothing travels */
+  /* Motion: feedback alone, nothing travels but what is being read */
   --duration-instant: 60ms;
   --duration-pulse: 1600ms;
-  --duration-blink: 1060ms;
+  --duration-scan: 900ms;
   --duration-toast: 400ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -374,7 +376,7 @@
   :root {
     --duration-instant: 0ms;
     --duration-pulse: 0ms;
-    --duration-blink: 0ms;
+    --duration-scan: 0ms;
     --duration-toast: 0ms;
   }
 }
