@@ -155,7 +155,8 @@ turn, opens the events tab with the filter that finds them, in place.
 
 On a wide screen the tabs and a tab's contents are a box as high as the
 window: with the pointer over the contents they scroll on their own,
-each tab keeping its place, and over the tabs the page scrolls. The
+each tab keeping its place, and over the tabs, or past the top of the
+contents, the page scrolls. The
 events' filter stays at the top as they scroll, so what it shows is
 always in view. On a
 narrow screen the tabs wrap onto more lines and the page scrolls. The

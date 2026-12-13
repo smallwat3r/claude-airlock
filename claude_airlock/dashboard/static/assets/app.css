@@ -2642,9 +2642,10 @@ button.ev__link[aria-pressed="true"] {
 /* On a screen wide and tall enough, the tabs and their panel are a box
    as high as the window between the bars, all of it in view once the
    page is scrolled to it, and the panel scrolls what it holds under the
-   pointer, a conversation's events as long as they are, never the page.
-   Over the tabs, the page scrolls: past a conversation's head, figures
-   and boxes, for its panel to take the window */
+   pointer, a conversation's events as long as they are. Over the tabs,
+   and over the panel once it is at its top, the page scrolls: past a
+   conversation's head, figures and boxes, for its panel to take the
+   window, and back up to them */
 @media (min-width: 56rem) and (min-height: 36rem) {
   /* In the panel of a session's page, the last of it: under the bar at
      the top by a gap, over the padding and border of its panel, the
@@ -2663,7 +2664,6 @@ button.ev__link[aria-pressed="true"] {
   .tab-panels {
     height: 100%;
     overflow-y: auto;
-    overscroll-behavior: contain;
     scrollbar-width: thin;
   }
 
