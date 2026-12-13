@@ -50,11 +50,12 @@ from claude_airlock.dashboard.conversations import Conversations
 from claude_airlock.dashboard.reach import Reach, summed
 from claude_airlock.dashboard.traces import (
     Destination,
+    shown_of,
 )
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.launcher import Launcher
-from claude_airlock.recording import started
+from claude_airlock.recording import doors, started
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copier import Copier
@@ -333,7 +334,9 @@ class LiveFeedTest(LauncherTest):
                 events=[(mine, said), (None, denied), (None, health)],
             )
         )
+        before = time.monotonic()
         feed.step()
+        after = time.monotonic()
         (run,) = self.listed.snapshot().running
         slug = run.project.slug
         messages = [(one.kind, json.loads(one.data)) for one in page.take(0) or []]
@@ -357,6 +360,12 @@ class LiveFeedTest(LauncherTest):
         (point,) = seen["health"]
         assert (point["memory"], point["memory_limit"]) == (1 << 30, 2 << 30)
         assert (point["pids"], point["cpu"], point["cpus"]) == (12, 0.5, 4)
+        # When it last wrote but its health: a trace of it made before is
+        # behind
+        written = feed.live()[run.id].written_at
+        assert before <= written <= after
+        feed._note(run, health, shown_of(health).listed(-1))
+        assert feed.live()[run.id].written_at == written
         # Over: what was seen of it goes, and its follower once the
         # project had no run for long enough
         self.sessions.clear()
@@ -793,10 +802,13 @@ class TraceMakerTest(LauncherTest):
         made_trace = conversations.made_trace
 
         def noted(
-            host: Host, path: Path, remade: views.Remade | None = None
+            host: Host,
+            path: Path,
+            remade: views.Remade | None = None,
+            ongoing: frozenset[str] = frozenset(),
         ) -> views.TraceView:
             given.append(remade)
-            return made_trace(host, path, remade=remade)
+            return made_trace(host, path, remade=remade, ongoing=ongoing)
 
         monkeypatch.setattr(conversations, "made_trace", noted)
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
@@ -825,10 +837,13 @@ class TraceMakerTest(LauncherTest):
         made_trace = conversations.made_trace
 
         def noted(
-            host: Host, path: Path, remade: views.Remade | None = None
+            host: Host,
+            path: Path,
+            remade: views.Remade | None = None,
+            ongoing: frozenset[str] = frozenset(),
         ) -> views.TraceView:
             given.append((path.stem, remade))
-            return made_trace(host, path, remade=remade)
+            return made_trace(host, path, remade=remade, ongoing=ongoing)
 
         monkeypatch.setattr(conversations, "made_trace", noted)
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
@@ -967,16 +982,21 @@ class TraceMakerTest(LauncherTest):
 
     def test_a_trace_is_not_made_again_sooner_than_its_making_took(self):
         view = views.unmade_view(Path("a.jsonl"), 0.0, "", None)
-        quick = conversations._KeptTrace(view, 0, 100.0, 0.5, "as it was")
+        quick = conversations._KeptTrace(view, 0, 100.0, 0.1, "as it was")
         slow = conversations._KeptTrace(view, 0, 100.0, 40.0, "as it was")
         # Of a session that is over: as long as its files are as they were
         assert quick.fresh("as it was", None, False, 9000.0)
         assert not quick.fresh("changed", None, False, 101.0)
-        # Of a running one: its network grows without its transcript
+        # Of a running one: made anew soon once its files changed, or once
+        # its run wrote since its making began, which its sandbox records
+        # without its transcripts. Else now and then all the same: the
+        # readings of its health grow it too
         changed = 100.0 + conversations.LIVE_TRACE_CHANGED_SECONDS
         kept = 100.0 + conversations.LIVE_TRACE_SECONDS
-        assert quick.fresh("changed", None, True, changed - 1)
-        assert not quick.fresh("changed", None, True, changed + 1)
+        assert quick.fresh("changed", None, True, changed - 0.5)
+        assert not quick.fresh("changed", None, True, changed + 0.5)
+        assert not quick.fresh("as it was", None, True, changed + 0.5, 100.0)
+        assert quick.fresh("as it was", None, True, changed + 0.5, 99.9)
         assert quick.fresh("as it was", None, True, kept - 1)
         assert not quick.fresh("as it was", None, True, kept + 1)
         # One that took long to make is given for as long, whatever
@@ -1002,7 +1022,14 @@ class TraceMakerTest(LauncherTest):
         assert not newer.behind
         assert conversations.LIVE_TRACE_SECONDS - 5 < newer.seconds
         assert newer.seconds <= conversations.LIVE_TRACE_SECONDS
-        # Its session wrote since: sooner
+        # Its run wrote since, which its sandbox records without its
+        # transcripts: sooner
+        newer = made.newer(
+            self.host, path, view, conversations.Ongoing(written_at=time.monotonic())
+        )
+        assert newer.behind
+        assert newer.seconds <= conversations.LIVE_TRACE_CHANGED_SECONDS
+        # Its session wrote since: sooner too
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(2)) + "\n")
         newer = made.newer(self.host, path, view)
@@ -1705,7 +1732,9 @@ class RunningApiTest(LauncherTest):
             os.utime(written, (run.start + 1e-6, run.start + 1e-6))
         self.slug = run.project.slug
 
-    def test_a_run_that_runs_with_what_the_feed_saw_of_it(self):
+    def test_a_run_that_runs_with_what_the_feed_saw_of_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         (run,) = self.dashboard.runs()["runs"]
         assert (run["status"], run["over"], run["launcher"]) == ("running", None, 4242)
         assert run["conversation"]["id"] == self.CONVERSATION
@@ -1737,8 +1766,38 @@ class RunningApiTest(LauncherTest):
         # And when a page that follows it is to ask again
         assert said["behind"] is False
         assert 0 < said["newer_in"] <= conversations.LIVE_TRACE_SECONDS
+        # Its sandbox records more, which its transcript has nothing of:
+        # the trace kept is behind, however slow the machine
+        monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 60.0)
+        reached = Event(
+            time.time(),
+            Who.SANDBOX,
+            Kind.NET,
+            ["pypi.org:443"],
+            {"container": "claude-proj"},
+        )
+        self.followed.rounds.append(Round(events=[(None, reached)]))
+        self.feed.step()
+        said = self.dashboard.conversation(self.slug, self.CONVERSATION)
+        assert said["behind"] is True
+        assert 0 < said["newer_in"] <= 60.0
         (project,) = self.dashboard.projects()["projects"]
         assert (project["runs"], project["running"], project["cut_short"]) == (1, 1, 0)
+
+    def test_what_its_session_does_after_its_last_entry_is_in_its_trace(self):
+        # A command left running asks the agent while the user reads the
+        # reply: shown as it comes, not once the session writes again
+        now = time.time()
+        conversation = str(uuid.UUID(int=8))
+        self.write_transcript(conversation, prompts_at(now - 1, now))
+        time.sleep(0.05)
+        doors.note_use(
+            self.host, "claude-proj", doors.Door.SSH_AGENT, did="list", keys=2
+        )
+        assert self.dashboard.conversation(self.slug, conversation)["live"] is True
+        everything = api.choice_of([], [], "", "", [])
+        said = self.dashboard.events(self.slug, conversation, everything)["events"]
+        assert "ssh-agent" in [event["what"] for event in said]
 
     def test_what_the_runs_of_the_day_come_to(self):
         made = threading.Event()

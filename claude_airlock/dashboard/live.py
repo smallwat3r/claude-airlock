@@ -31,6 +31,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import json
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -190,7 +191,10 @@ class Hub:
 class RunLive:
     """What the feed saw of one running run: the latest of its health, its
     latest event as a list gives it, how many events it saw of it, and
-    of those how many told of something wrong."""
+    of those how many told of something wrong. And when it saw the latest
+    event of it but its health, by the clock that never goes back: the
+    trace of a conversation of the run is behind once it is later than
+    its making (see _KeptTrace.changed of conversations.py)."""
 
     health: collections.deque[dict] = field(
         default_factory=lambda: collections.deque(maxlen=HEALTH_KEPT)
@@ -198,6 +202,7 @@ class RunLive:
     latest: dict | None = None
     events: int = 0
     wrong: int = 0
+    written_at: float = -math.inf
 
     def said(self) -> dict:
         return {
@@ -419,6 +424,7 @@ class LiveFeed:
                     live.health.append(point)
             else:
                 live.latest = listed
+                live.written_at = time.monotonic()
 
     def _run_of(self, slug: str, path: Path | None, event: Event) -> Run | None:
         """The running run an event is of: by the container the launcher

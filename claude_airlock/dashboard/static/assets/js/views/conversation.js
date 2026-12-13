@@ -1514,10 +1514,9 @@ function useTrace(slug, id) {
     if (!live) return undefined;
     return store.onActivity((item) => {
       if (item.project !== slug) return;
-      if (item.conversation === id) follow.told(true);
-      else if (item.run !== null && item.run === runningOf(id)?.id) {
-        if (kindOf(item.event) !== "health") follow.told(false);
-      }
+      const ours =
+        item.conversation === id || (item.run !== null && item.run === runningOf(id)?.id);
+      if (ours && kindOf(item.event) !== "health") follow.told();
     });
   }, [live, slug, id]);
   // The stream open again after it dropped or the page was out of sight:
@@ -1525,7 +1524,7 @@ function useTrace(slug, id) {
   const connection = store.connection.value;
   const connected = useRef(connection);
   useEffect(() => {
-    if (connection === "live" && connected.current !== "live") follow.told(true);
+    if (connection === "live" && connected.current !== "live") follow.told();
     connected.current = connection;
   }, [connection]);
   return { ...reading, following, setFollowing };

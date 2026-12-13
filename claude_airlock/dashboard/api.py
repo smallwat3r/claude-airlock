@@ -75,7 +75,7 @@ from ..settings import Host
 from .catalogue import Catalogue, Project, Run, Snapshot, Status
 from .commands import CommandQuery
 from .containers import Listing, list_containers
-from .conversations import Conversations, opens
+from .conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
 from .live import Hub, LiveFeed, RunLive
 from .queries import (
     ConversationFacts,
@@ -689,7 +689,21 @@ class Dashboard:
         host = project.host(self.catalogue.base)
         running = self._running_since(snapshot, project)
         live = running is not None and last_written(host, path) >= running
-        return self.conversations.trace(host, path, live, wait), live
+        ongoing = self._ongoing(snapshot, project) if live else NOTHING_ONGOING
+        return self.conversations.trace(host, path, live, wait, ongoing), live
+
+    def _ongoing(self, snapshot: Snapshot, project: Project) -> Ongoing:
+        """What is known of the runs of a project that run, see Ongoing:
+        the containers they run in, and when the live feed last saw one
+        write something but its health (see RunLive.written_at), never
+        where it saw none."""
+        running = [run for run in snapshot.running if run.project == project]
+        live = self._live()
+        written = (live[run.id].written_at for run in running if run.id in live)
+        return Ongoing(
+            frozenset(run.container for run in running),
+            max(written, default=-math.inf),
+        )
 
     def conversation(
         self, slug: str, conversation: str, wait: float | None = None
@@ -702,7 +716,11 @@ class Dashboard:
         snapshot, project, path = self._found(slug, conversation)
         view, live = self._trace_of(snapshot, project, path, wait)
         host = project.host(self.catalogue.base)
-        newer = self.conversations.newer(host, path, view) if live else None
+        newer = (
+            self.conversations.newer(host, path, view, self._ongoing(snapshot, project))
+            if live
+            else None
+        )
         runs = [
             run
             for run in snapshot.runs_of(project)

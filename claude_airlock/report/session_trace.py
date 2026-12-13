@@ -450,7 +450,13 @@ def _when_ran(host: Host, read: Sequence[ReadTranscript]) -> tuple[float, float]
     return (min(times), max(times)) if times else None
 
 
-def _recorded(host: Host, first: float, last: float, budget: Budget) -> Recorded:
+def _recorded(
+    host: Host,
+    first: float,
+    last: float,
+    budget: Budget,
+    ongoing: frozenset[str] = frozenset(),
+) -> Recorded:
     """What the launcher kept of the sessions that ran in a
     conversation's span, see Recorded.between, with the readings of their
     health held to the span, HEALTH_MARGIN each side, see health_within
@@ -463,8 +469,9 @@ def _recorded(host: Host, first: float, last: float, budget: Budget) -> Recorded
     session writes, which can go a while without an entry. So is one the
     session left for another, until the session is over. Their captures
     are read within the trace's budget, after its transcripts, see
-    Recorded.traced."""
-    recorded = Recorded.between(host, first, last)
+    Recorded.traced. ongoing: the containers known to run, see
+    Recorded.stay."""
+    recorded = Recorded.between(host, first, last, ongoing)
     until = last + HEALTH_MARGIN if recorded.settled else math.inf
     health = (first - HEALTH_MARGIN, until)
     return dataclasses.replace(recorded, health=health, budget=budget)
@@ -491,6 +498,7 @@ def traced_session(
     chosen: Filter = EVERYTHING,
     lines: bool = True,
     remembered: Remembered | None = None,
+    ongoing: frozenset[str] = frozenset(),
 ) -> SessionTrace:
     """The trace of a session: the header lines and the events, those of
     the transcript and of the network record together, in the order they
@@ -502,13 +510,14 @@ def traced_session(
     subagents. Fatal for a budget spent before the session's own is
     read. With remembered, what the last trace made with it worked out
     is not worked out again, and what this one works out is kept in it
-    for the next."""
+    for the next. ongoing: the containers known to run, whose sessions'
+    records are taken up to now, see Recorded.stay."""
     if remembered is None:
         reading = Reading(budget, each_event=EVENT_HELD)
-        return _traced(path, host, verbose, budget, chosen, lines, reading)
+        return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
     with remembered.making():
         reading = Reading(budget, remembered.lines, EVENT_HELD)
-        return _traced(path, host, verbose, budget, chosen, lines, reading)
+        return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
 
 
 def _traced(
@@ -519,6 +528,7 @@ def _traced(
     chosen: Filter,
     lines: bool,
     reading: Reading,
+    ongoing: frozenset[str] = frozenset(),
 ) -> SessionTrace:
     """The trace of a session as traced_session makes it, its
     transcripts read by reading."""
@@ -542,7 +552,7 @@ def _traced(
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
     span = _when_ran(host, [own, *subagents])
-    recorded = _recorded(host, *span, budget) if span else None
+    recorded = _recorded(host, *span, budget, ongoing) if span else None
     if recorded is not None:
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in

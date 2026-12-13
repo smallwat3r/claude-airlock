@@ -25,8 +25,9 @@ from ..params import CommandsAsked, EventAsked, EventsAsked
 from ..responses import Json, being_read
 
 # Seconds a route waits for a trace in the making, and seconds after
-# which the page is told to ask again: sooner than a trace just made is
-# made anew (see LIVE_TRACE_CHANGED_SECONDS of conversations.py)
+# which the page is told to ask again: sooner than a trace that took
+# longer than the wait to make is made anew (see LIVE_MADE_EVERY and
+# _KeptTrace.fresh of conversations.py)
 TRACE_WAIT_SECONDS = 3.0
 RETRY_SECONDS = 2
 # The threads the routes of a trace run on, each held for as long as a

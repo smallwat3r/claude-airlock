@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import functools
 import heapq
+import math
 import os
 import re
 import threading
@@ -82,11 +83,11 @@ LISTED_TIMES_TOOK = 10
 # The most transcripts of a project that are listed, the latest: each
 # listed is looked at with the runs, and has its row and figures kept
 MOST_LISTED = 2000
-# Of a running run, seconds a trace is kept while its transcript is as it
-# was, and while it is not: what the launcher records of the network
-# grows without the transcript
+# Of a running run, seconds a trace is kept while it is not behind, and
+# while it is (see _KeptTrace.changed): the readings of its health grow it
+# all the same
 LIVE_TRACE_SECONDS = 15.0
-LIVE_TRACE_CHANGED_SECONDS = 3.0
+LIVE_TRACE_CHANGED_SECONDS = 1.0
 # Of a running run, how many times as long as its last making took a
 # trace is kept at the least: a page that follows a conversation asks for
 # it again as soon as its session writes, and its makings then take no
@@ -404,39 +405,53 @@ class _KeptTrace:
     made_of: object
     runs: object = None
 
-    def fresh(self, made_of: object, runs: object, live: bool, now: float) -> bool:
+    def fresh(
+        self,
+        made_of: object,
+        runs: object,
+        live: bool,
+        now: float,
+        written_at: float = -math.inf,
+    ) -> bool:
         """Whether the view is still the one to give: while the files it
         was made of are as they were, and of a running run's (live) until
-        it is made anew, see renewed. Of one made while a session of its
-        time ran (see TraceView.settled), while the records of the runs
-        are as they were too: once that session is over, what the
-        launcher copied out of it is in the next, and its health no
+        it is made anew, see renewed and changed. Of one made while a
+        session of its time ran (see TraceView.settled), while the records
+        of the runs are as they were too: once that session is over, what
+        the launcher copied out of it is in the next, and its health no
         longer runs to the time it was made. Not for each look until
         then, a session whose launcher was killed is never noted over.
         None is made again sooner than its making took: a trace that
         takes long would be in the making for good, and never given."""
         if live:
-            return now < self.renewed(self.made_of != made_of)
+            return now < self.renewed(self.changed(made_of, written_at))
         if now - self.at < self.took:
             return True
         same = self.made_of == made_of
         return same and (self.view.settled or self.runs == runs)
 
+    def changed(self, made_of: object, written_at: float) -> bool:
+        """Whether a running run's view is behind: the files it was made of
+        changed, or the run wrote something but its health since its
+        making began, when the live feed last saw it do so (written_at,
+        see RunLive.written_at of live.py). What its sandbox records goes
+        in the view without its transcripts changing."""
+        return self.made_of != made_of or written_at > self.at - self.took
+
     def renewed(self, changed: bool) -> float:
         """When a look makes a running run's view anew, by the clock that
-        never goes back: LIVE_TRACE_SECONDS after its making, its network
-        grows without its transcript, LIVE_TRACE_CHANGED_SECONDS once the
-        files it was made of changed (changed), and no sooner than
-        LIVE_MADE_EVERY times its making took."""
+        never goes back: LIVE_TRACE_SECONDS after its making,
+        LIVE_TRACE_CHANGED_SECONDS once it is behind (changed), and no
+        sooner than LIVE_MADE_EVERY times its making took."""
         every = LIVE_TRACE_CHANGED_SECONDS if changed else LIVE_TRACE_SECONDS
         return self.at + max(every, LIVE_MADE_EVERY * self.took)
 
 
 @dataclass(frozen=True)
 class Newer:
-    """Of the view given of a running run's conversation: whether the
-    files it was made of changed since (behind), and in how many seconds
-    a look makes it anew (see _KeptTrace.renewed). A page that follows the
+    """Of the view given of a running run's conversation: whether it is
+    behind (see _KeptTrace.changed), and in how many seconds a look makes
+    it anew (see _KeptTrace.renewed). A page that follows the
     conversation asks for it again then. Where a newer view is kept or in
     the making, behind, as soon as that one is."""
 
@@ -445,15 +460,34 @@ class Newer:
 
 
 @dataclass(frozen=True)
+class Ongoing:
+    """What the dashboard knows of the runs of a project that run now, for
+    the trace of a conversation they may still write to: the containers
+    they run in, whose records the trace takes up to now and not only to
+    its last entry (see Recorded.stay of recorded.py), and when the live
+    feed last saw one of them write something but its health, see
+    _KeptTrace.changed."""
+
+    containers: frozenset[str] = frozenset()
+    written_at: float = -math.inf
+
+
+# Nothing known of the runs that run
+NOTHING_ONGOING = Ongoing()
+
+
+@dataclass(frozen=True)
 class _Asked:
     """A trace asked for: of which conversation, whether a running run
-    may still write to it, and what those who wait for it are given once
-    it is made."""
+    may still write to it, the containers known to run then (see
+    Ongoing), and what those who wait for it are given once it is
+    made."""
 
     host: Host
     path: Path
     live: bool
     making: Future[TraceView]
+    ongoing: frozenset[str] = frozenset()
 
 
 def _made_within(
@@ -493,18 +527,23 @@ class TraceMaker:
         self._thread: threading.Thread | None = None
 
     def trace(
-        self, host: Host, path: Path, live: bool, wait: float | None = None
+        self,
+        host: Host,
+        path: Path,
+        live: bool,
+        wait: float | None = None,
+        ongoing: Ongoing = NOTHING_ONGOING,
     ) -> TraceView:
         """The view of the trace of a conversation: the one kept while it
-        is fresh (see _KeptTrace.fresh), else the launcher's of one that
-        is not running (live), else made anew, and waited for up to wait
-        seconds, as long as it takes without. BeingRead for one not made
-        by then, which is made all the same. Of a running run's, the one
-        kept is given as it is unless the next is made within
-        LIVE_WAIT_SECONDS: its transcript grows with each step, and a long
-        one would have each look wait for the whole of it again. Its view
-        says when it was made, and the next look has the next."""
-        found = self._fresh_or_asked(host, path, live)
+        is fresh (see _KeptTrace.fresh, and Ongoing for ongoing), else the
+        launcher's of one that is not running (live), else made anew, and
+        waited for up to wait seconds, as long as it takes without.
+        BeingRead for one not made by then, which is made all the same. Of
+        a running run's, the one kept is given as it is unless the next is
+        made within LIVE_WAIT_SECONDS: its transcript grows with each step,
+        and a long one would have each look wait for the whole of it again.
+        Its view says when it was made, and the next look has the next."""
+        found = self._fresh_or_asked(host, path, live, ongoing)
         if isinstance(found, TraceView):
             return found
         making, kept = found
@@ -518,10 +557,16 @@ class TraceMaker:
                 raise
             raise BeingRead("the conversation is being read") from None
 
-    def newer(self, host: Host, path: Path, view: TraceView) -> Newer:
+    def newer(
+        self,
+        host: Host,
+        path: Path,
+        view: TraceView,
+        ongoing: Ongoing = NOTHING_ONGOING,
+    ) -> Newer:
         """Of a view given of a running run's conversation, when a newer
         one comes, see Newer: of one in the making, in about as long as
-        the last making took."""
+        the last making took. ongoing as for trace."""
         key = str(path)
         made_of = all_stamps(host, path)
         with self._lock:
@@ -531,11 +576,11 @@ class TraceMaker:
             return Newer(True, 0.0)
         if making:
             return Newer(True, kept.took)
-        behind = kept.made_of != made_of
+        behind = kept.changed(made_of, ongoing.written_at)
         return Newer(behind, max(kept.renewed(behind) - time.monotonic(), 0.0))
 
     def _fresh_or_asked(
-        self, host: Host, path: Path, live: bool
+        self, host: Host, path: Path, live: bool, ongoing: Ongoing
     ) -> TraceView | tuple[Future[TraceView], TraceView | None]:
         """The view kept of a conversation while it is fresh, else the
         launcher's, else its making, asked for unless it is already: of a
@@ -546,7 +591,8 @@ class TraceMaker:
             kept = self._kept.get(key)
             if kept is not None:
                 self._kept.move_to_end(key)
-                if kept.fresh(made_of, runs, live, time.monotonic()):
+                now = time.monotonic()
+                if kept.fresh(made_of, runs, live, now, ongoing.written_at):
                     return kept.view
         # Read with no lock held: a file to open, which a disk can be slow
         # to give
@@ -560,7 +606,9 @@ class TraceMaker:
                 return stored
             asked = self._asked.get(key)
             if asked is None:
-                asked = self._asked[key] = _Asked(host, path, live, Future())
+                asked = self._asked[key] = _Asked(
+                    host, path, live, Future(), ongoing.containers
+                )
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._make, name="dashboard-traces", daemon=True
@@ -596,7 +644,9 @@ class TraceMaker:
                 began = time.monotonic()
                 made_of = all_stamps(asked.host, asked.path)
                 runs = run_stamps(asked.host)
-                view = made_trace(asked.host, asked.path, remade=remade)
+                view = made_trace(
+                    asked.host, asked.path, remade=remade, ongoing=asked.ongoing
+                )
                 now = time.monotonic()
         except Exception as problem:  # noqa: BLE001, said to who waits, the next is made
             with self._lock:
@@ -733,12 +783,23 @@ class Conversations:
         return [path for _, path in sorted(found)]
 
     def trace(
-        self, host: Host, path: Path, live: bool, wait: float | None = None
+        self,
+        host: Host,
+        path: Path,
+        live: bool,
+        wait: float | None = None,
+        ongoing: Ongoing = NOTHING_ONGOING,
     ) -> TraceView:
         """The trace of a conversation, see TraceMaker.trace."""
-        return self.trace_maker.trace(host, path, live, wait)
+        return self.trace_maker.trace(host, path, live, wait, ongoing)
 
-    def newer(self, host: Host, path: Path, view: TraceView) -> Newer:
+    def newer(
+        self,
+        host: Host,
+        path: Path,
+        view: TraceView,
+        ongoing: Ongoing = NOTHING_ONGOING,
+    ) -> Newer:
         """When a newer view of a running run's conversation comes than
         the one given, see TraceMaker.newer."""
-        return self.trace_maker.newer(host, path, view)
+        return self.trace_maker.newer(host, path, view, ongoing)

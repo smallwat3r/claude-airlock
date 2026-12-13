@@ -202,6 +202,33 @@ class StartTest:
             copied,
         )
 
+    def test_a_session_known_to_run_stays_up_to_now(self):
+        notes = [
+            # Its launcher was killed, nothing took the name since
+            note(1.0, "claude-old"),
+            note(2.0, "claude-proj"),
+            note(3.0, "claude-proj", started.ENDED),
+            note(4.0, "claude-proj"),
+        ]
+        # Not noted over: to the end of the span, as all that came since
+        # may not be its own
+        assert started._widest_stay(notes, 5.0, 6.0) == (1.0, 6.0)
+        # Up to now where its container is known to run, the session not
+        # over of that name being the last to take it. Not one whose
+        # container no longer runs, nor one over
+        assert started._widest_stay(
+            notes, 5.0, 6.0, frozenset({"claude-proj"}), 9.0
+        ) == (
+            1.0,
+            9.0,
+        )
+        assert started._widest_stay(
+            notes, 2.5, 2.8, frozenset({"claude-proj"}), 9.0
+        ) == (
+            1.0,
+            3.0,
+        )
+
 
 class LaunchTest(LauncherTest):
     def noted(self) -> list[dict]:

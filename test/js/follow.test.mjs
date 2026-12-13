@@ -51,22 +51,22 @@ test("nothing is read again until the stream tells of more", () => {
   assert.deepEqual(reads, []);
 });
 
-test("what its transcripts write is read at once, the next no sooner than a gap after", () => {
+test("what the session writes is read at once, the next no sooner than a gap after", () => {
   const { clock, reads, follow } = followed();
-  follow.told(true);
+  follow.told();
   clock.advance(0);
   assert.deepEqual(reads, [0]);
   clock.advance(100);
   follow.answered(false, 2);
   clock.advance(100);
-  follow.told(true);
+  follow.told();
   clock.advance(FOLLOW_GAP_MS);
   assert.deepEqual(reads, [0, FOLLOW_GAP_MS]);
 });
 
-test("a trace older than its transcripts is read again once the newer one is made", () => {
+test("a trace behind is read again once the newer one is made", () => {
   const { clock, reads, follow } = followed();
-  follow.told(true);
+  follow.told();
   clock.advance(300);
   follow.answered(true, 2.5);
   clock.advance(2499);
@@ -80,24 +80,22 @@ test("a trace older than its transcripts is read again once the newer one is mad
   assert.equal(reads.length, 2);
 });
 
-test("what its sandbox records alone is read once the server makes the trace anew", () => {
+test("a trace up to date is read again as soon as the stream tells, not when it would be made anew", () => {
   const { clock, reads, follow } = followed();
-  follow.told(true);
+  follow.told();
   clock.advance(200);
   follow.answered(false, 15);
   clock.advance(800);
-  follow.told(false);
-  clock.advance(14_199);
-  assert.deepEqual(reads, [0]);
-  clock.advance(1);
-  assert.deepEqual(reads, [0, 15_200]);
+  follow.told();
+  clock.advance(0);
+  assert.deepEqual(reads, [0, FOLLOW_GAP_MS]);
 });
 
 test("one reading at a time: what is told meanwhile is read once it answered", () => {
   const { clock, reads, follow } = followed();
-  follow.told(true);
+  follow.told();
   clock.advance(100);
-  follow.told(true);
+  follow.told();
   clock.advance(1400);
   assert.deepEqual(reads, [0]);
   follow.answered(false, 3);
@@ -109,7 +107,7 @@ test("a reading the reader asked for counts as one", () => {
   const { clock, reads, follow } = followed();
   follow.started();
   clock.advance(10);
-  follow.told(true);
+  follow.told();
   clock.advance(490);
   follow.answered(false, 3);
   clock.advance(499);
@@ -121,7 +119,7 @@ test("a reading the reader asked for counts as one", () => {
 test("not followed, nothing is read, and what was told is read once followed again", () => {
   const { clock, reads, follow } = followed();
   follow.follow(false);
-  follow.told(true);
+  follow.told();
   clock.advance(60_000);
   assert.deepEqual(reads, []);
   follow.follow(true);
@@ -132,24 +130,24 @@ test("not followed, nothing is read, and what was told is read once followed aga
 test("out of sight nothing is read, and once shown, when the stream tells again", () => {
   const { clock, reads, follow } = followed();
   clock.out = true;
-  follow.told(true);
+  follow.told();
   clock.advance(60_000);
   assert.deepEqual(reads, []);
   clock.out = false;
-  follow.told(true);
+  follow.told();
   clock.advance(0);
   assert.deepEqual(reads, [60_000]);
 });
 
 test("a reading that failed is not tried again by itself, nor once stopped", () => {
   const { clock, reads, follow } = followed();
-  follow.told(true);
+  follow.told();
   clock.advance(100);
   follow.failed();
   clock.advance(60_000);
   assert.deepEqual(reads, [0]);
   follow.stop();
-  follow.told(true);
+  follow.told();
   clock.advance(60_000);
   assert.deepEqual(reads, [0]);
 });

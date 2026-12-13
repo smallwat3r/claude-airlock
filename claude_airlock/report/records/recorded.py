@@ -79,9 +79,14 @@ class Recorded:
     # What reading their captures takes from, see traced: none for no
     # bound
     budget: Budget | None = field(default=None, kw_only=True)
+    # The containers known to run now: the stay of the session of each
+    # is up to now, see stay
+    ongoing: frozenset[str] = field(default=frozenset(), kw_only=True)
 
     @classmethod
-    def between(cls, host: Host, start: float, end: float) -> Recorded:
+    def between(
+        cls, host: Host, start: float, end: float, ongoing: frozenset[str] = frozenset()
+    ) -> Recorded:
         """What is kept of this project's sessions that ran at some point
         between start and end, and of those that run, what was recorded of
         their processes so far: the record of one recorded from outside
@@ -97,7 +102,9 @@ class Recorded:
         )
         kept = _held_to_stays(recorded_sessions(host, start, end), stays, start)
         settled = not running and all(stay.over is not None for stay in stays)
-        return cls(host, [*kept, *running], start, end, settled=settled)
+        return cls(
+            host, [*kept, *running], start, end, settled=settled, ongoing=ongoing
+        )
 
     @cached_property
     def stay(self) -> tuple[float, float]:
@@ -111,8 +118,10 @@ class Recorded:
         noted to have started and to be over (see stay_between), and by
         the end the record of the network has of it: not by an end that
         is only taken from the next session at its address, which may be
-        long after, and another project's."""
-        first, last = stay_between(self.host, self.start, self.end)
+        long after, and another project's. Of a session known to run
+        (ongoing), up to now: what it does after the last entry is in the
+        trace as it comes, not once it writes another."""
+        first, last = stay_between(self.host, self.start, self.end, self.ongoing)
         ends = [session.end for session in self.sessions if session.end is not None]
         return (
             min([first, *(session.start for session in self.sessions)]),

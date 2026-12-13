@@ -453,16 +453,24 @@ def running_between(notes: list[dict], start: float) -> list[dict]:
     ]
 
 
-def _widest_stay(notes: list[dict], start: float, end: float) -> tuple[float, float]:
+def _widest_stay(
+    notes: list[dict],
+    start: float,
+    end: float,
+    ongoing: frozenset[str] = frozenset(),
+    now: float = 0.0,
+) -> tuple[float, float]:
     """The span of time from start to end, made as long as the stay of
     the sessions of the notes that ran at some point of it: from when
     the first was started to when the last was over. Not past the end
     for one that is not noted to be over: it still runs, or its launcher
-    was killed, and all that came since is not its own. From start as a
-    note is stamped, see running_between."""
+    was killed, and all that came since is not its own. Up to now for
+    one whose container is known to run (ongoing): the session not over
+    of a container's name is the last to take it, see _stays. From start
+    as a note is stamped, see running_between."""
     since = stamped(start)
     spans = [
-        (float(note["t"]), end if over is None else over)
+        (float(note["t"]), _stayed_until(note, over, end, ongoing, now))
         for note, over in _stays(notes)
     ]
     there = [(first, last) for first, last in spans if first <= end and last >= since]
@@ -472,13 +480,25 @@ def _widest_stay(notes: list[dict], start: float, end: float) -> tuple[float, fl
     )
 
 
-def stay_between(host: Host, start: float, end: float) -> tuple[float, float]:
+def _stayed_until(
+    note: dict, over: float | None, end: float, ongoing: frozenset[str], now: float
+) -> float:
+    """Until when a session stayed, as _widest_stay takes it."""
+    if over is not None:
+        return over
+    return now if note.get("session") in ongoing else end
+
+
+def stay_between(
+    host: Host, start: float, end: float, ongoing: frozenset[str] = frozenset()
+) -> tuple[float, float]:
     """The span of time from start to end, made as long as the stay of
     this project's sessions that ran at some point of it, see
-    _widest_stay. What a session did is looked for over all of its stay,
+    _widest_stay: up to now for those of the containers known to run
+    (ongoing). What a session did is looked for over all of its stay,
     see Recorded.stay."""
     notes = start_record(host).read(host.project_dir, 0.0, math.inf)
-    return _widest_stay(notes, start, end)
+    return _widest_stay(notes, start, end, ongoing, time.time())
 
 
 def start_events(

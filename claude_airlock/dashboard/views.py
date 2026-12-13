@@ -717,17 +717,24 @@ class Remade:
 
 
 def made_trace(
-    host: Host, path: Path, seconds: float | None = None, remade: Remade | None = None
+    host: Host,
+    path: Path,
+    seconds: float | None = None,
+    remade: Remade | None = None,
+    ongoing: frozenset[str] = frozenset(),
 ) -> TraceView:
     """The view of the trace of a conversation, read within trace_budget:
     of one that could not be traced, the view that says why. What its
     making read is let go of once it is made, the view keeps nothing of
-    it, but what remade keeps of it for the next making."""
+    it, but what remade keeps of it for the next making. ongoing: the
+    containers known to run, see traced_session."""
     now = time.time()
     budget = trace_budget(seconds)
     remembered = None if remade is None else remade.trace
     try:
-        traced = traced_session(path, host, True, budget, remembered=remembered)
+        traced = traced_session(
+            path, host, True, budget, remembered=remembered, ongoing=ongoing
+        )
     except Fatal as problem:
         return unmade_view(path, now, str(problem), budget.spent)
     deflated = None if remade is None else remade.deflated

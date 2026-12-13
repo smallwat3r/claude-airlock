@@ -1,10 +1,9 @@
 // Reading the trace of a conversation again as its session writes it,
 // while the reader follows it: soon after the stream tells of more of its
-// transcripts, and of what its sandbox recorded alone once the server
-// makes the trace anew. The server makes the trace of a running session
-// again every few seconds at the most, and says when it will next (see
-// Newer of conversations.py): a reading sooner gives the one before, and
-// says again when.
+// transcripts or of what its sandbox recorded. The server makes the trace
+// of a running session again once a second at the most, less often for a
+// long one, and says when it will next (see Newer of conversations.py): a
+// reading sooner gives the one before, and says again when.
 
 // The least time between the starts of two readings, in milliseconds:
 // the stream tells of what a session writes about once a second
@@ -40,10 +39,8 @@ export class Follow {
   #clock;
   #on = false;
   #busy = false;
-  // When the latest reading started, and when the server said a newer
-  // trace would be made as the latest answer came
+  // When the latest reading started
   #started = -Infinity;
-  #newerAt = -Infinity;
   // When the next reading is due, Infinity for none
   #due = Infinity;
   /** @type {unknown} */
@@ -69,19 +66,9 @@ export class Follow {
     else this.#cancel();
   }
 
-  /**
-   * Told of more of the conversation. written: of its transcripts, read
-   * as soon as may be; else of its sandbox alone, read once the server
-   * makes the trace anew, which it does without its transcripts changing
-   * only every so often.
-   * @param {boolean} written
-   */
-  told(written) {
-    const at = Math.max(
-      this.#clock.now(),
-      this.#started + FOLLOW_GAP_MS,
-      written ? -Infinity : this.#newerAt,
-    );
+  // Told of more of the conversation: read as soon as may be
+  told() {
+    const at = Math.max(this.#clock.now(), this.#started + FOLLOW_GAP_MS);
     this.#due = Math.min(this.#due, at);
     this.#plan();
   }
@@ -96,17 +83,17 @@ export class Follow {
   }
 
   /**
-   * A reading answered. behind: its trace is of transcripts that changed
-   * since, read again once the newer one is made. newerIn: in how many
-   * seconds that is, null for a conversation that is not live.
+   * A reading answered. behind: its trace is older than what the session
+   * wrote since, read again once the newer one is made. newerIn: in how
+   * many seconds that is, null for a conversation that is not live.
    * @param {boolean} behind
    * @param {number | null} newerIn
    */
   answered(behind, newerIn) {
     this.#busy = false;
-    this.#newerAt = this.#clock.now() + (newerIn ?? 0) * 1000;
     if (behind) {
-      this.#due = Math.min(this.#due, Math.max(this.#newerAt, this.#started + FOLLOW_GAP_MS));
+      const newerAt = this.#clock.now() + (newerIn ?? 0) * 1000;
+      this.#due = Math.min(this.#due, Math.max(newerAt, this.#started + FOLLOW_GAP_MS));
     }
     this.#plan();
   }
