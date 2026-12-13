@@ -618,6 +618,8 @@ export interface Traffic {
   by: "bytes" | "connections";
   /** How long a bucket is, 0 of a span of no length, all of it then in the first. */
   seconds: number;
+  /** When the span starts, the first bucket's. */
+  start: number;
 }
 
 /** Where the events of a trace connected, the places that most need a look first. */

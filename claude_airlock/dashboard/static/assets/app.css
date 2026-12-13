@@ -2521,11 +2521,25 @@ button.ev__link[aria-pressed="true"] {
   border-bottom: var(--size-hairline) solid var(--color-border-strong);
 }
 
+/* The blocks between when they start and end, what a block stands for
+   under them */
 .spark-said {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: inline-grid;
+  grid-template-columns: auto auto auto;
   align-items: baseline;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+
+.spark-said__end {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.spark-said__key {
+  grid-column: 1 / -1;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
 /* A narrow screen has no room for it: it is said as a row opens */

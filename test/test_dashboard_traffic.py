@@ -176,5 +176,6 @@ def test_the_page_of_the_network_draws_each_run_at_when_it_reached_the_place():
     assert levels[-1] == TRAFFIC.levels
     assert set(levels[1:-1]) == {0}
     assert said["traffic"]["seconds"] == (10 * HOUR + 5) / TRAFFIC.buckets
+    assert said["traffic"]["start"] == START
     # Of those not shown, nothing is kept
     assert said_over_time(runs, places, []) == []

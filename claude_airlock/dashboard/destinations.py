@@ -53,13 +53,15 @@ FAR = 2.0**40
 class Drawn:
     """What was carried to a place over a span, as drawn: the level of
     each bucket, the most carried in one, by what it is measured (bytes,
-    or connections of a place none was carried to) and how long a bucket
-    is, none of a span of no length, all of it then in the first."""
+    or connections of a place none was carried to), how long a bucket
+    is, none of a span of no length, all of it then in the first, and
+    when the span starts."""
 
     levels: tuple[int, ...]
     most: float
     by: str
     seconds: float
+    start: float
 
     def said(self) -> dict:
         return {
@@ -67,6 +69,7 @@ class Drawn:
             "most": round(self.most),
             "by": self.by,
             "seconds": self.seconds,
+            "start": self.start,
         }
 
 
@@ -165,7 +168,7 @@ class Traffic:
         if not most:
             return None
         levels = tuple(map(_level, amounts, counts, [most] * buckets))
-        return Drawn(levels, most, by, span / buckets)
+        return Drawn(levels, most, by, span / buckets, start)
 
 
 def _shares(
