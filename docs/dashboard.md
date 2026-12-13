@@ -193,7 +193,9 @@ refused](img/dashboard-conversation.png)
   opens on the call that started it and what its steps used, and a
   click shows everything it did in the events.
 - **commands**: every program the sandbox started, with its command
-  line, directory, parent, and where it connected. Git and `gh`
+  line, directory, parent, and where it connected. For a git or `gh`
+  command, the `git` column says what it does (`push`, `pr create`) and
+  marks those that reach a remote, which `is:remote` lists. Git and `gh`
   commands worth a look are flagged: those that send something out (a
   push, a new remote, a write on GitHub), rewrite history or throw work
   away (a force push, `reset --hard`, `clean -f`, `branch -D`), or
@@ -407,7 +409,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
-| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `flagged`, `out`, `rewrite`, `trust` or `reached` |
+| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust` or `reached` |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 - Every route only reads. Values mean what `--trace` means by them.

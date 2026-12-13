@@ -126,6 +126,8 @@ LEAST_KEPT = 256
 # What tells an event that tells of something wrong from one that does
 # not, as a choice asks for it
 WRONG_FROM = int(Wrong.NO)
+# What a command's row keeps of it being of git or gh, see _git_kind
+GIT_NONE, GIT_LOCAL, GIT_REMOTE = 0, 1, 2
 # What a view being saved is named until it is, see TraceView.save
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
@@ -166,7 +168,8 @@ CREATE TABLE commands (
 # What each kind of command a query can ask for is told by, of those that
 # are no kind of flag (see _command_is)
 _COMMAND_IS: dict[str, str] = {
-    CommandIs.GIT: "git = 1",
+    CommandIs.GIT: f"git >= {GIT_LOCAL}",
+    CommandIs.REMOTE: f"git = {GIT_REMOTE}",
     CommandIs.FLAGGED: "flags != ''",
     CommandIs.REACHED: "reached = 1",
 }
@@ -249,12 +252,20 @@ def _command_row(place: int, command: Command) -> tuple[object, ...]:
         _held(command.cwd) if command.cwd else None,
         command.sent or None,
         command.ran,
-        int(command.git is not None),
+        _git_kind(command),
         f"{flags}," if flags else "",
         int(bool(command.reached)),
         _held(command.text),
         json.dumps(command.said()),
     )
+
+
+def _git_kind(command: Command) -> int:
+    """What a command is of git and gh, as its row of a view keeps it: none
+    of either, one that works where it is, one that reaches a remote."""
+    if command.git is None:
+        return GIT_NONE
+    return GIT_REMOTE if command.git.reaches else GIT_LOCAL
 
 
 def _marks(count: int) -> str:

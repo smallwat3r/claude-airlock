@@ -508,6 +508,7 @@ class CommandsTest:
             ran(11, 1, "git", "reset", "--hard", when=2.0),
             ran(12, 1, "make", "test", cwd="/w/api", when=3.0),
             connected(12, "pypi.org", when=4.0, bytes_out=10),
+            ran(13, 1, "git", "fetch", "origin", when=5.0),
         ]
         trace = SessionTrace(
             [], events, session_figures([], "/project"), "", 0, Flagged()
@@ -517,8 +518,13 @@ class CommandsTest:
         def chosen(query: CommandQuery) -> list[int]:
             return [one["pid"] for one in view.commands(query, 0, 100)[1]]
 
-        assert chosen(CommandQuery()) == [10, 11, 12]
-        assert chosen(CommandQuery(frozenset({"git"}))) == [10, 11]
+        assert chosen(CommandQuery()) == [10, 11, 12, 13]
+        assert chosen(CommandQuery(frozenset({"git"}))) == [10, 11, 13]
+        # Of git, those that reach a remote, and those that work where
+        # they are
+        assert chosen(CommandQuery(frozenset({"remote"}))) == [13]
+        local = CommandQuery(frozenset({"git"}), frozenset({"remote"}))
+        assert chosen(local) == [10, 11]
         assert chosen(CommandQuery(frozenset({"flagged"}))) == [11]
         assert chosen(CommandQuery(frozenset({"rewrite"}))) == [11]
         assert chosen(CommandQuery(frozenset({"out"}))) == []
@@ -527,26 +533,28 @@ class CommandsTest:
         # takes nothing
         assert chosen(CommandQuery(frozenset({"git", "flagged"}))) == [11]
         assert chosen(CommandQuery(not_is=frozenset({"git"}))) == [12]
+        assert chosen(CommandQuery(not_is=frozenset({"remote"}))) == [10, 11, 12]
         assert chosen(CommandQuery(frozenset({"nothing"}))) == []
         # By their command line and their directory, every text
         assert chosen(CommandQuery(texts=("/w/api",))) == [10, 12]
         assert chosen(CommandQuery(frozenset({"git"}), texts=("/w/api", "make"))) == []
-        assert chosen(CommandQuery(descending=True)) == [12, 11, 10]
+        assert chosen(CommandQuery(descending=True)) == [13, 12, 11, 10]
         # By the name of their program, then their command line
-        assert chosen(CommandQuery(sort="command")) == [11, 10, 12]
+        assert chosen(CommandQuery(sort="command")) == [13, 11, 10, 12]
         # Those without what they are put in order by last, either way
-        assert chosen(CommandQuery(sort="sent", descending=True)) == [12, 10, 11]
-        assert chosen(CommandQuery(sort="cwd")) == [10, 12, 11]
+        assert chosen(CommandQuery(sort="sent", descending=True)) == [12, 10, 11, 13]
+        assert chosen(CommandQuery(sort="cwd")) == [10, 12, 11, 13]
         # A page at a time, none past the last
         assert view.commands(CommandQuery(), 1, 1) == (
-            3,
-            view.commands(CommandQuery(), 0, 3)[1][1:2],
+            4,
+            view.commands(CommandQuery(), 0, 4)[1][1:2],
         )
-        assert view.commands(CommandQuery(), 5, 10) == (3, [])
+        assert view.commands(CommandQuery(), 5, 10) == (4, [])
         assert made_commands(events).said() == {
-            "all": 3,
-            "kept": 3,
-            "git": 2,
+            "all": 4,
+            "kept": 4,
+            "git": 3,
+            "remote": 1,
             "flagged": 1,
         }
 

@@ -625,8 +625,9 @@ export interface CommandCounts {
   all: number;
   /** Of those, how many are listed: the first, up to the most a trace keeps. */
   kept: number;
-  /** Of those listed, the commands of git and gh, and those that call for a look. */
+  /** Of those listed, the commands of git and gh, of those the ones that reach a remote, and those that call for a look. */
   git: number;
+  remote: number;
   flagged: number;
 }
 

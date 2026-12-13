@@ -1512,13 +1512,22 @@ class ApiTest(LauncherTest):
         said = self.dashboard.commands(self.slug, self.CONVERSATION, flagged)
         assert [one["git"]["op"] for one in said["commands"]] == ["push"]
         assert (said["total"], said["all"]) == (1, 3)
+        remote = commands.CommandQuery(frozenset({"remote"}))
+        said = self.dashboard.commands(self.slug, self.CONVERSATION, remote)
+        assert [one["git"]["reaches"] for one in said["commands"]] == [True]
         latest = commands.CommandQuery(descending=True)
         said = self.dashboard.commands(self.slug, self.CONVERSATION, latest, 1, 1)
         assert [one["pid"] for one in said["commands"]] == [11]
         later = self.dashboard.commands(self.slug, self.CONVERSATION, offset=9)
         assert (later["offset"], later["commands"]) == (3, [])
         trace = self.dashboard.conversation(self.slug, self.CONVERSATION)["trace"]
-        assert trace["commands"] == {"all": 3, "kept": 3, "git": 2, "flagged": 1}
+        assert trace["commands"] == {
+            "all": 3,
+            "kept": 3,
+            "git": 2,
+            "remote": 1,
+            "flagged": 1,
+        }
 
     def test_the_runs_a_query_takes_a_page_at_a_time(self):
         self.write_session(self.host, "claude-other")

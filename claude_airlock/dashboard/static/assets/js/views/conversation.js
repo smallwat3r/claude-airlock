@@ -67,6 +67,7 @@ const COMMAND_KEYS = ["is"];
 const COMMAND_PRESETS = [
   { label: "all", query: "", count: (counts) => counts.all },
   { label: "git", query: "is:git", count: (counts) => counts.git },
+  { label: "remote", query: "is:remote", count: (counts) => counts.remote },
   { label: "flagged", query: "is:flagged", count: (counts) => counts.flagged },
 ];
 // The tone each kind of flag of a command is said in
@@ -658,6 +659,36 @@ function CommandFlags({ one }) {
 }
 
 /**
+ * What a git or gh command does, as its command line says: its operation,
+ * gh's group and action, or its program alone where it names none
+ * @param {NonNullable<Command["git"]>} git
+ */
+const gitDoes = (git) => (git.tool === "gh" ? `gh ${git.op}`.trim() : git.op || git.tool);
+
+/**
+ * What a command is of git or gh: what it does, a mark where it reaches a
+ * remote, and its flags. Nothing of another program.
+ * @param {{ one: Command }} props
+ */
+function GitCell({ one }) {
+  const git = one.git;
+  if (!git) return null;
+  const does = gitDoes(git);
+  const remote = git.remote || "its remote";
+  return h(
+    "span",
+    { class: "cell-line" },
+    h(
+      "span",
+      { class: "cell-name", title: git.reaches ? `${does}, reaches ${remote}` : does },
+      does,
+    ),
+    git.reaches ? h(Tag, { title: `reaches ${remote}` }, "remote") : null,
+    h(CommandFlags, { one }),
+  );
+}
+
+/**
  * Where a command and what it started connected: the first few named,
  * how many others after them, all those listed in its title
  * @param {{ one: Command }} props
@@ -835,6 +866,19 @@ function CommandDetail({ one, slug, id, made }) {
             : fmt.NONE,
       ],
       ["pid", String(one.pid)],
+      git
+        ? [
+            "git",
+            [
+              gitDoes(git),
+              h(
+                "span",
+                { class: "text-quiet" },
+                git.reaches ? ", reaches a remote" : ", works where it is",
+              ),
+            ],
+          ]
+        : null,
       git?.remote ? ["remote", git.remote] : null,
       git?.repo && git.repo !== one.cwd ? ["repository", git.repo] : null,
       git?.flags.length
@@ -933,9 +977,10 @@ const COMMAND_COLUMNS = [
   },
   {
     id: "flags",
-    label: "flags",
+    label: "git",
+    data: true,
     sortable: false,
-    cell: (one) => h(CommandFlags, { one }),
+    cell: (one) => h(GitCell, { one }),
   },
   {
     id: "cwd",

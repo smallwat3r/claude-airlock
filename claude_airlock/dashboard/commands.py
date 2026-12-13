@@ -184,16 +184,20 @@ class Commands:
             "all": self.total,
             "kept": len(self.kept),
             "git": sum(command.git is not None for command in self.kept),
+            "remote": sum(
+                command.git is not None and command.git.reaches for command in self.kept
+            ),
             "flagged": sum(bool(command.flags) for command in self.kept),
         }
 
 
 class CommandIs(enum.StrEnum):
-    """What a command can be asked to be, by is: of git or gh, flagged at
-    all or for one kind of reason (see Flag), connected somewhere, it or
-    what it started."""
+    """What a command can be asked to be, by is: of git or gh, of those
+    one that reaches a remote, flagged at all or for one kind of reason
+    (see Flag), connected somewhere, it or what it started."""
 
     GIT = "git"
+    REMOTE = "remote"
     FLAGGED = "flagged"
     OUT = Flag.OUT
     REWRITE = Flag.REWRITE
