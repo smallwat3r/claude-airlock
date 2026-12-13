@@ -118,6 +118,40 @@ def test_a_turn_runs_from_a_prompt_to_the_next_and_says_where_its_time_went():
     assert first["interrupted"] is False
 
 
+def test_each_turn_has_its_share_of_the_cost_by_what_its_steps_used_priced():
+    events = [
+        # Before the first prompt: of no turn, its share of the cost is
+        # no other turn's
+        step(0.5, 0, 100, 0),
+        prompt(1.0, "one"),
+        step(2.0, 100, 0, 0),
+        prompt(3.0, "two"),
+        step(4.0, 0, 0, 1000),
+        step(5.0, 0, 200, 0, who=Who.AGENT),
+    ]
+    made = Turns()
+    for place, event in enumerate(events):
+        made.add(place, event)
+    first, second = made.said(len(events), cost=1.0)["turns"]
+    # Priced against a token read anew: 100 at 1, 100 out at 5, 1,000
+    # from the cache at 0.1 and a subagent's 200 at 1, 900 in all
+    assert first["cost"] == 500 / 900
+    assert second["cost"] == 300 / 900
+    assert [one["cost"] for one in turns_of(*events)] == [None, None]
+
+
+def test_the_thinking_a_step_says_is_counted():
+    thought = Event(
+        2.0,
+        Who.CLAUDE,
+        Kind.STEP,
+        ["step"],
+        {"output_tokens": 90, "thinking_tokens": 60},
+    )
+    (turn,) = turns_of(prompt(1.0, "go"), thought, thought)
+    assert turn["tokens"]["thinking"] == 120
+
+
 def test_a_turn_counts_its_calls_tokens_files_and_the_hosts_its_calls_reached():
     first, second = turns_of(*SESSION)
     assert (first["calls"], first["failed"]) == (3, 0)
@@ -125,6 +159,7 @@ def test_a_turn_counts_its_calls_tokens_files_and_the_hosts_its_calls_reached():
         "out": 150,
         "in": 20_200,
         "new": 1_200,
+        "thinking": 0,
         "steps": 2,
         "context": 10_200,
     }

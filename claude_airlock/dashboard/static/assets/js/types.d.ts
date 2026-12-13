@@ -995,7 +995,17 @@ export interface Turn {
   /** The time each tool's calls took, the longest first, a few of them. */
   by_tool: Record<string, number>;
   slowest: SlowCall[];
-  tokens: { out: number; in: number; new: number; steps: number; context: number };
+  /** What its steps used, thinking of what they wrote where the API said it. */
+  tokens: {
+    out: number;
+    in: number;
+    new: number;
+    thinking: number;
+    steps: number;
+    context: number;
+  };
+  /** Its share of what the session cost, by what its steps used at the API's prices, null where the cost is not known. */
+  cost: number | null;
   compactions: number;
   wrong: number;
   /** The files its calls changed, a few of them, more_files the others. */

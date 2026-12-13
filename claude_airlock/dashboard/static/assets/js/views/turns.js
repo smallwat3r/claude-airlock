@@ -1,10 +1,11 @@
 // The turns of a conversation, each from a prompt to the next: how long
 // Claude worked on it and where that time went, the model's or its calls',
-// what it called, used, changed and reached, and how long the next prompt
-// was waited for. Over them, a chart of the context as each step read it,
-// how much of it was cached, and where it was compacted, the cache
-// missed, the mode or the model was switched or the API failed. Read apart from the trace, again as it is (see Dashboard.turns
-// of api.py), each row leads to the turn's events.
+// what it called, used, changed and reached, its share of the cost, and
+// how long the next prompt was waited for. Over them, a chart of the
+// context as each step read it, how much of it was cached, and where it
+// was compacted, the cache missed, the mode or the model was switched or
+// the API failed. Read apart from the trace, again as it is (see
+// Dashboard.turns of api.py), each row leads to the turn's events.
 
 import { h } from "preact";
 import { useMemo } from "preact/hooks";
@@ -76,6 +77,11 @@ export function turnsCard(counted) {
   const stopped = counted.interrupted ? `, ${fmt.count(counted.interrupted)} stopped` : "";
   return { count: counted.all, detail: `longest ${fmt.gap(counted.longest)}${stopped}` };
 }
+
+// How a turn's cost is had: Claude Code says what a session cost, not
+// what each step did
+const COST_SHARE =
+  "Claude Code says what the session cost, not what each step did: each turn has its share, by the tokens its steps used at the API's prices for each kind";
 
 /**
  * Of the time a turn worked, the share its calls ran, to sort by
@@ -230,7 +236,17 @@ function TurnDetail({ turn, slug, id }) {
       tokens.steps
         ? [
             "steps",
-            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.out)} out, ${fmt.tokens(tokens.in)} in of which ${fmt.tokens(tokens.new)} not cached`,
+            `${fmt.count(tokens.steps)}, ${fmt.tokens(tokens.out)} out${tokens.thinking ? ` (${fmt.tokens(tokens.thinking)} thinking)` : ""}, ${fmt.tokens(tokens.in)} in of which ${fmt.tokens(tokens.new)} not cached`,
+          ]
+        : null,
+      fmt.isNumber(turn.cost)
+        ? [
+            "cost",
+            h(
+              "span",
+              { title: COST_SHARE },
+              `${fmt.cost(turn.cost)}, its share of the session's by what its steps used`,
+            ),
           ]
         : null,
       tokens.context ? ["context", `at most ${fmt.tokens(tokens.context)}`] : null,
@@ -296,6 +312,12 @@ const turnColumns = (longest) => [
     numeric: true,
     sort: (turn) => turn.tokens.out,
     cell: (turn) => fmt.tokens(turn.tokens.out),
+  },
+  {
+    id: "cost",
+    label: "cost",
+    numeric: true,
+    cell: (turn) => fmt.cost(turn.cost),
   },
   {
     id: "context",

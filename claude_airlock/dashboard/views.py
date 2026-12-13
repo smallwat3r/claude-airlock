@@ -662,7 +662,7 @@ def made_view(
         "events": len(traced.events),
         "tally": tally.said(),
         "agents": agents.said(),
-        "turns": turns.said(len(traced.events)),
+        "turns": turns.said(len(traced.events), traced.figures.cost),
         "changes": changes.said(),
         "commands": commands.said(),
         "told": told.said(),

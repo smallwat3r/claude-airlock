@@ -9,7 +9,8 @@ from a prompt to the next one, and is said by:
     own work), the time of each tool's calls, and its slowest calls
   - what it called and how many of those failed, the subagents it
     started, what its steps used and the context at its largest, its
-    compactions, what went wrong, and whether the user stopped it
+    share of what the session cost, its compactions, what went wrong,
+    and whether the user stopped it
   - the files it changed and the hosts its calls reached
 
 A page asks for them apart from the trace (see Dashboard.turns of api.py),
@@ -43,6 +44,30 @@ SLOWEST = 3
 MOST_TOOLS = 6
 MOST_FILES = 10
 MOST_HOSTS = 6
+
+
+@dataclass(frozen=True)
+class Prices:
+    """What a token of each kind a step used costs against one it read
+    anew, as the API prices them for every Claude model: one it wrote,
+    one it put in the cache, one it read from the cache. A turn's share
+    of what the session cost is by what its steps used, so priced."""
+
+    out: float = 5.0
+    cached: float = 1.25
+    from_cache: float = 0.1
+
+    def of(self, used: dict) -> float:
+        """What the tokens a step used cost, in tokens read anew."""
+        return (
+            _count(used.get("input_tokens"))
+            + self.cached * _count(used.get("cache_creation_input_tokens"))
+            + self.from_cache * _count(used.get("cache_read_input_tokens"))
+            + self.out * _count(used.get("output_tokens"))
+        )
+
+
+PRICES = Prices()
 
 
 def _count(value: object) -> int:
@@ -124,6 +149,9 @@ class Turn:
     tokens_out: int = 0
     tokens_in: int = 0
     tokens_new: int = 0
+    thinking: int = 0
+    # What its steps used cost, see Prices
+    priced: float = 0.0
     context: int = 0
     compactions: int = 0
     wrong: int = 0
@@ -180,6 +208,8 @@ class Turn:
         self.tokens_out += _count(values.get("output_tokens"))
         self.tokens_in += read
         self.tokens_new += max(0, read - _count(values.get("cache_read_input_tokens")))
+        self.thinking += _count(values.get("thinking_tokens"))
+        self.priced += PRICES.of(values)
         if event.who is Who.CLAUDE:
             self.context = max(self.context, read)
 
@@ -240,7 +270,9 @@ class Turn:
                 self.spans.append((began, last))
             self.worked = last
 
-    def said(self, next_start: float | None) -> dict:
+    def said(self, next_start: float | None, per_priced: float | None) -> dict:
+        """What it is, see the module: its cost by what a token read anew
+        cost, per_priced, none where the session's cost is not known."""
         took = max(0.0, self.worked - self.start)
         tools = min(took, covered(self.spans))
         files = list(self.files)
@@ -269,9 +301,11 @@ class Turn:
                 "out": self.tokens_out,
                 "in": self.tokens_in,
                 "new": self.tokens_new,
+                "thinking": self.thinking,
                 "steps": self.steps,
                 "context": self.context,
             },
+            "cost": None if per_priced is None else self.priced * per_priced,
             "compactions": self.compactions,
             "wrong": self.wrong,
             "files": files[:MOST_FILES],
@@ -299,6 +333,9 @@ class Turns:
     # When the first turn not said started, which the last said waited for
     cut: float | None = None
     context: Context = field(default_factory=Context)
+    # What the steps of no turn said used cost, see Prices: those before
+    # the first prompt and of the turns past MOST_TURNS
+    priced_else: float = 0.0
 
     def add(self, place: int, event: Event) -> None:
         """An event at its place in the trace: one that starts a turn, or
@@ -306,6 +343,9 @@ class Turns:
         none."""
         self.last = event.when if self.last is None else max(self.last, event.when)
         self.context.add(event)
+        said = bool(self.turns) and not self.more
+        if event.kind is Kind.STEP and not said and not starts_turn(event):
+            self.priced_else += PRICES.of(event.fields)
         if starts_turn(event):
             if self.turns and not self.more:
                 self.turns[-1].ended(place, None)
@@ -322,14 +362,21 @@ class Turns:
         if self.turns and not self.more:
             self.turns[-1].add(place, event)
 
-    def said(self, events: int) -> dict:
+    def said(self, events: int, cost: float | None = None) -> dict:
         """The turns, the last ending with the trace's events, how many
-        more there were, and what they all come to."""
+        more there were, and what they all come to. Each with its share
+        of what the session cost, where that is known, by what its steps
+        used, see Prices."""
         if self.turns and not self.more:
             self.turns[-1].ended(events, self.last)
         following = [turn.start for turn in self.turns[1:]]
         nexts: list[float | None] = [*following, self.cut] if self.turns else []
-        said = [turn.said(after) for turn, after in zip(self.turns, nexts, strict=True)]
+        priced = self.priced_else + sum(turn.priced for turn in self.turns)
+        per_priced = cost / priced if cost is not None and priced > 0 else None
+        said = [
+            turn.said(after, per_priced)
+            for turn, after in zip(self.turns, nexts, strict=True)
+        ]
         return {
             "turns": said,
             "more": self.more,

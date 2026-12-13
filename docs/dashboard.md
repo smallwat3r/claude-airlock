@@ -183,8 +183,11 @@ refused](img/dashboard-conversation.png)
 - **turns**: one row for each of your prompts, from it to the next. How
   long Claude worked on it, and a bar of where that time went: the
   model's thinking and writing, then its tool calls (calls that ran side
-  by side count once). Also its calls and failures, its tokens out, the
-  largest its context got and how long the next prompt was waited for.
+  by side count once). Also its calls and failures, its tokens out, its
+  cost, the largest its context got and how long the next prompt was
+  waited for. Claude Code says what a session cost, not what each step
+  did, so a turn's cost is its share, by the tokens its steps used at
+  the API's prices for each kind.
   A row opens on the time each tool took, its slowest calls with why
   they were made, what its steps used, the files it changed and the
   hosts its calls reached. A click shows its events, as a `turn:` term.
