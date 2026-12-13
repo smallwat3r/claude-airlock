@@ -100,7 +100,8 @@ over time, where each of its records is on the host, and its
 conversation's figures and timeline](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
-limits, network, what was recorded, doors opened), its memory,
+limits, network, what was recorded, doors opened, and how many plugins
+and MCP servers it had, with a button that lists them), its memory,
 processes and CPU, live while it runs, and its conversation, whose
 events follow the session as it runs. Until Claude Code writes the
 conversation, a live log of what the session does stands in for it,

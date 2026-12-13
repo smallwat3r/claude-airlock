@@ -6,7 +6,7 @@
 // the log of what it does stands in for it.
 
 import { h } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import { api, isMissing } from "../api.js";
 import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
@@ -64,6 +64,38 @@ function Words({ values }) {
   );
 }
 
+/**
+ * Words that can be many, said by how many there are, under a button that
+ * shows them, or hides them again
+ * @param {{ values: readonly string[], label: string }} props
+ */
+function FoldedWords({ values, label }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return h(
+    "div",
+    { class: "folded-words" },
+    h(
+      "span",
+      { class: "folded-words__head" },
+      fmt.count(values.length),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn--sm",
+          "aria-expanded": String(open),
+          "aria-controls": id,
+          "aria-label": `${open ? "hide" : "show"} the ${label}`,
+          onClick: () => setOpen(!open),
+        },
+        open ? "hide" : "show",
+      ),
+    ),
+    h("div", { id, hidden: !open }, open ? h(Words, { values }) : null),
+  );
+}
+
 /** @param {{ values: readonly string[] }} props */
 function Lines({ values }) {
   if (!values.length) return h("span", { class: "text-quiet" }, "none");
@@ -97,8 +129,12 @@ function SandboxFacts({ run }) {
           : h("span", { class: "text-quiet" }, "nothing past the defaults"),
       ],
       started.dirs.length ? ["mounted", h(Lines, { values: started.dirs })] : null,
-      started.plugins.length ? ["plugins", h(Words, { values: started.plugins })] : null,
-      started.servers.length ? ["servers", h(Words, { values: started.servers })] : null,
+      started.plugins.length
+        ? ["plugins", h(FoldedWords, { values: started.plugins, label: "plugins" })]
+        : null,
+      started.servers.length
+        ? ["servers", h(FoldedWords, { values: started.servers, label: "servers" })]
+        : null,
       started.model_hosts.length ? ["model api", h(Lines, { values: started.model_hosts })] : null,
     ],
   });

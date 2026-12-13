@@ -579,10 +579,9 @@ svg {
   align-items: start;
 }
 
-/* Two boxes of facts side by side once both have room, as high as each
-   other */
-/* A session and its sandbox side by side, and while it runs how it does
-   now: beside them where there is room for three, under them otherwise */
+/* A session and its sandbox side by side once both have room, as high as
+   each other, and while it runs how it does now under the session, the
+   shorter of the two, down to the foot of the sandbox */
 .about {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -603,19 +602,37 @@ svg {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
+  .about:has(> .slot > *) {
+    grid-template-rows: auto 1fr;
+  }
+
+  .about:has(> .slot > *) > :nth-child(2) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
   .about > .slot > * {
-    grid-column: 1 / -1;
+    grid-column: 1;
+    grid-row: 2;
   }
 }
 
-@media (min-width: 80rem) {
-  .about:has(> .slot > *) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+/* What there can be many of, by how many until shown */
+.folded-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
 
-  .about > .slot > * {
-    grid-column: auto;
-  }
+.folded-words__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+/* Its button no higher than a line of the facts, the rows kept even */
+.folded-words__head > .btn {
+  height: auto;
 }
 
 @media (min-width: 72rem) {
