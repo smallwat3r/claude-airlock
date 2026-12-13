@@ -132,13 +132,14 @@ failures, subagents and cost, and its network. It lists the latest 2,000
 conversations, and says how many more there are.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
-duration), what `--trace` flagged in it, and its tabs, in three groups:
-what happened (events, turns, agents), what it ran and touched
+duration), what `--trace` flagged in it, each line a link to those
+events, and its tabs, in three groups: what happened and what Claude was
+told (events, turns, agents, context), what it ran and touched
 (commands, files, net, tools, access), and its sandbox (health,
-record). Once you scroll
-past them, the tabs stay at the top of the page on one line, with a `!`
-where one has something wrong. The keys `1` to `9` and `0` open them in
-order, from anywhere on the page. Here, the events filtered with
+record). Once you scroll past them, the tabs stay at the top of the page
+on one line, with a `!` where one has something wrong. The keys `1` to
+`9` and `0` open the first ten in order, from anywhere on the page, and
+`Ctrl-K` offers them all. Here, the events filtered with
 `what:bash,net`: each command, then the connections it made, each as it
 opened and as it closed, with the process behind it.
 
@@ -193,6 +194,17 @@ refused](img/dashboard-conversation.png)
   how long it ran, its calls, how many failed and its tokens out. A row
   opens on the call that started it and what its steps used, and a
   click shows everything it did in the events.
+- **context**: what Claude was told and how it was set. The files of
+  instructions Claude Code read (each `CLAUDE.md`, its rules, its
+  memory), and the texts it put before the model, such as an MCP
+  server's instructions or what a hook added, each with its size and
+  the signs of planted instructions found in it. Then the hooks that
+  ran, with their command and how their runs ended, the switches of
+  permission mode and model, the errors of the API, the skills listed
+  and what Claude wrote to its memory, what it published and whether it
+  could be driven from claude.ai. Where planted instructions were read,
+  a red box comes first, by where they were read. Each box links to its
+  events.
 - **commands**: every program the sandbox started, with its command
   line, directory, parent, and where it connected. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and
@@ -322,7 +334,7 @@ A query takes words, all of which must match, and keys with values:
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
-| `1` to `9`, `0` | open a conversation's tabs, in order |
+| `1` to `9`, `0` | open a conversation's first ten tabs, in order |
 | `d` | show or hide the time since the previous event |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
 | `t` | switch the theme: the system's, light or dark |
@@ -405,7 +417,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query matches, latest first |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
-| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, records and the sessions it was written in |
+| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, records and the sessions it was written in |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
@@ -434,4 +446,5 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 - A conversation's trace gives the 200 largest entries of each total,
   such as the tools called, the programs run or the files written, and
   under `counted` how many there are (`all`) and what their counts add
-  up to (`count`).
+  up to (`count`). Each list of what it was told, under `told`, holds the latest
+  100.

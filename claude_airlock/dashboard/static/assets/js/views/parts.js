@@ -431,6 +431,7 @@ function LatestEvent({ event }) {
 const TAB_LINKS = /** @type {const} */ ([
   ["events", ""],
   ["turns", "turns"],
+  ["context", "context"],
   ["commands", "commands"],
   ["files", "files"],
   ["net", "network"],

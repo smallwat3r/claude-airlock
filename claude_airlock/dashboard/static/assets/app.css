@@ -2146,6 +2146,56 @@ button.ev__link:hover {
   color: var(--color-text-tertiary);
 }
 
+/* A box in the tone of what it holds, where that went wrong */
+.box--critical {
+  border-color: var(--color-critical);
+}
+
+.box--warning {
+  border-color: var(--color-warning);
+}
+
+/* A title with a link to the events of its box at its end */
+.box__title--linked {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.box__events {
+  font-weight: var(--weight-regular);
+}
+
+/* What a conversation was told: its boxes one under the other, the small
+   ones side by side at the end */
+.told {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* Wide enough for a table of a few columns each */
+.told__small {
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--size-told-min), 100%), 1fr));
+}
+
+.told__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.told__when {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
+.told__names {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Boxes a row each, for what is read whole: the paths of files */
 .boxes--wide {
   grid-template-columns: minmax(0, 1fr);

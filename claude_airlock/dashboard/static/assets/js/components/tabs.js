@@ -61,14 +61,21 @@ export const tabAt = (items, named) =>
   );
 
 /**
- * Choose the pinned tab of a page a key names, as a click on it would,
- * focused, and the tabs brought up to the top where they are far down the
- * page. Whether the page has such a tab.
+ * Choose the pinned tab of a page a key names, see pressTabAt. Whether
+ * the page has such a tab.
  * @param {ParentNode} page
  * @param {string} key
  */
-export function pressTab(page, key) {
-  const at = tabOfKey(key);
+export const pressTab = (page, key) => pressTabAt(page, tabOfKey(key));
+
+/**
+ * Choose the pinned tab of a page at a place, the first at 0, as a click
+ * on it would, focused, and the tabs brought up to the top where they are
+ * far down the page. Whether the page has such a tab.
+ * @param {ParentNode} page
+ * @param {number} at
+ */
+export function pressTabAt(page, at) {
   if (at < 0) return false;
   const list = page.querySelector("[data-pinned-tabs]");
   const tab = list?.querySelectorAll(/** @type {"button"} */ ('[role="tab"]'))[at];

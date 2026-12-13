@@ -522,6 +522,10 @@ export interface TraceFlagged {
   outside_sandbox: number;
   /** Calls of Claude Code's file tools on a file of secrets. */
   secrets: number;
+  /** Entries of the transcript taken out after the launcher copied it. */
+  removed: number;
+  /** Entries of the transcript put in after the launcher copied it. */
+  put_in: number;
 }
 
 /** Where a session connected and what it did there, a row of tally.network.listed. */
@@ -732,7 +736,116 @@ export interface TraceRead {
   turns: TurnsCounted;
   changes: ChangesCounted;
   commands: CommandCounts;
+  told: Told;
   why: "";
+}
+
+/** A file of instructions Claude Code read (a CLAUDE.md, its rules, its memory), as it was last read. */
+export interface ToldFile {
+  path: string;
+  /** Whose it is as Claude Code says it (Project, User, Local...), empty where not said. */
+  type: string;
+  chars: number;
+  /** The signs of planted instructions found in it. */
+  planted: number;
+  t: number;
+}
+
+/** A text put before the model (an MCP server's instructions, a skill, what a hook added), as it was last given. */
+export interface ToldText {
+  /** The kind of attachment it came in, as Claude Code names it. */
+  of: string;
+  /** That kind in words. */
+  what: string;
+  /** Where it was from: a server, a skill, a hook, a path. */
+  source: string;
+  chars: number;
+  planted: number;
+  t: number;
+}
+
+/** A hook, by the event it ran on, its name and its command: its runs, by how each ended. */
+export interface ToldHook {
+  event: string;
+  name: string;
+  /** The two as --trace names it: PostToolUse:Edit, Stop (lint). */
+  named: string;
+  command: string;
+  runs: number;
+  /** How many runs ended each way: ok, failed, blocked... */
+  ended: Record<string, number>;
+  /** How long its runs took in all. */
+  seconds: number;
+  /** When it last ran. */
+  last: number;
+}
+
+/** A switch of permission mode or of model, the model with its effort. */
+export interface ToldSwitch {
+  /** The place of its event in the trace. */
+  i: number;
+  t: number;
+  kind: "mode" | "model";
+  to: string;
+  /** What it was, empty where not said. */
+  was: string;
+}
+
+/** An error of the API, with the retry it led to. */
+export interface ToldApiError {
+  i: number;
+  t: number;
+  error: string;
+  /** Which retry, and of how many, 0 where not said. */
+  retry: number;
+  retries: number;
+}
+
+/** A pull request or the like a session published, as last said. */
+export interface ToldPublished {
+  url: string;
+  action: string;
+  repository: string;
+  identifier: string;
+  t: number;
+}
+
+/** Where signs of planted instructions were read, and the place of the first event that told of one there. */
+export interface ToldPlanted {
+  source: string;
+  count: number;
+  i: number;
+}
+
+/** What a conversation was told and how it was set, see told.py: each list its latest MOST_TOLD, counted lists their whole count. */
+export interface Told {
+  instructions: ToldFile[];
+  given: ToldText[];
+  /** The skills listed to the model, none where none was. */
+  skills: { count: number; names: string[] } | null;
+  /** The latest run first. */
+  hooks: ToldHook[];
+  switches: ToldSwitch[];
+  /** How many switches in all. */
+  switched: number;
+  api_errors: ToldApiError[];
+  /** How many errors of the API in all. */
+  api_failed: number;
+  /** Each file of the memory, by how many times it was written. */
+  memory: NamedCount[];
+  published: ToldPublished[];
+  /** The lines that told the session could be driven from claude.ai. */
+  remote: { t: number; line: string }[];
+  /** The most first. */
+  planted: ToldPlanted[];
+  counted: {
+    instructions: number;
+    given: number;
+    hooks: number;
+    memory: number;
+    published: number;
+    planted: number;
+  };
 }
 
 /** A trace that could not be made: why says so, with nothing else. */
@@ -749,6 +862,7 @@ export interface TraceUnread {
   turns: TurnsCounted;
   changes: ChangesCounted;
   commands: { all: 0; kept: 0; git: 0; flagged: 0 };
+  told: Told;
   why: string;
 }
 

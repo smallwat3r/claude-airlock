@@ -44,7 +44,17 @@ from .entries import (
     seconds,
     text_blocks,
 )
-from .given import GIVEN, GIVING, Attached, Given, Text, digest_of, scanned, texts_read
+from .given import (
+    GIVEN,
+    GIVING,
+    Attached,
+    Given,
+    Text,
+    digest_of,
+    scanned,
+    shown_of,
+    texts_read,
+)
 from .hooks import HOOK_RUNS, STOP_SUMMARY, hook_event, summary_event
 from .planted import MOST_SCANNED, Planted, flagged, planted
 
@@ -359,6 +369,13 @@ _HELD_SHOWN = {
     SKILL_GIVEN: "skill given",
     **{kind: held.shown for kind, held in TEXTS_HELD.items()},
 }
+
+
+def given_shown(kind: str) -> str:
+    """How a kind of text put before the model is told, of given.py's or
+    of TEXTS_HELD, or the content of a skill: the kind as it is for
+    another."""
+    return _HELD_SHOWN.get(kind) or shown_of(kind) or kind
 
 
 @dataclass(frozen=True)

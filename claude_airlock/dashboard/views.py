@@ -67,6 +67,7 @@ from .commands import (
     made_commands,
 )
 from .ties import Tied, tied
+from .told import Told
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 from .turns import Turns
 
@@ -457,6 +458,7 @@ class TraceView:
             "turns": _turns_counted(self.turns),
             "changes": _changes_counted(self.changes),
             "commands": self._about.get("commands", {}),
+            "told": self._about.get("told") or Told().said(),
             "why": self.why,
         }
 
@@ -627,6 +629,7 @@ def made_view(
     agents = Agents()
     turns = Turns()
     changes = Changes()
+    told = Told()
     ties = tied(traced.events)
     rows: list[tuple[object, ...]] = []
     kept = 0
@@ -636,6 +639,7 @@ def made_view(
             agents.add(place, event)
             turns.add(place, event)
             changes.add(place, event)
+            told.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
             row = _event_row(place, shown_of(event), ties, whole, deflated)
@@ -654,13 +658,14 @@ def made_view(
         "header": list(traced.header),
         "title": traced.title,
         "figures": figures_said(traced.figures),
-        "flagged": flagged_said(traced.planted, traced.flagged),
+        "flagged": {**flagged_said(traced.planted, traced.flagged), **told.tampered()},
         "events": len(traced.events),
         "tally": tally.said(),
         "agents": agents.said(),
         "turns": turns.said(len(traced.events)),
         "changes": changes.said(),
         "commands": commands.said(),
+        "told": told.said(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,

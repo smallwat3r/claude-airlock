@@ -17,7 +17,7 @@ import * as store from "./store.js";
 import { alertsOn, sayAlert, switchAlerts } from "./components/alerts.js";
 import { Dialog } from "./components/dialog.js";
 import { Palette } from "./components/search.js";
-import { keyOfTab, pressTab } from "./components/tabs.js";
+import { keyOfTab, pressTab, pressTabAt } from "./components/tabs.js";
 import { Toasts } from "./components/toasts.js";
 import { Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
@@ -180,8 +180,8 @@ const HELP = [
 ];
 
 /**
- * The tabs of the page that take keys, each a command of the palette that
- * chooses it, see pressTab
+ * The pinned tabs of the page, each a command of the palette that chooses
+ * it, with its key where it takes one, see pressTabAt
  * @param {HTMLElement | null} main
  * @returns {Command[]}
  */
@@ -189,13 +189,13 @@ function tabCommands(main) {
   const list = main?.querySelector("[data-pinned-tabs]");
   if (!main || !list) return [];
   return Array.from(list.querySelectorAll('[role="tab"]')).flatMap((tab, at) => {
-    const key = keyOfTab(at);
     // Its label, after the key shown before it
     const label = tab.querySelector(".tab__label")?.lastChild?.textContent?.trim();
-    if (!key || !label) return [];
-    return [
-      { title: `the ${label} tab of this conversation`, keys: key, run: () => pressTab(main, key) },
-    ];
+    if (!label) return [];
+    const title = `the ${label} tab of this conversation`;
+    const run = () => pressTabAt(main, at);
+    const key = keyOfTab(at);
+    return [key ? { title, keys: key, run } : { title, run }];
   });
 }
 

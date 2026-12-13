@@ -45,6 +45,7 @@ import {
   useProjectName,
 } from "./parts.js";
 import { ChangesTable, linesSaid } from "./changes.js";
+import { PLANTED_QUERY, ToldTab, toldCard } from "./told.js";
 import { TurnsTab, turnsCard } from "./turns.js";
 
 /** @import { ComponentChildren } from "preact" */
@@ -168,24 +169,44 @@ function Unlisted({ all, listed, one }) {
   );
 }
 
-/** @param {{ flagged: TraceFlagged }} props */
-function FlaggedBox({ flagged }) {
-  /** @type {[number, string, string][]} */
+/**
+ * What was flagged in a conversation, each kind on a line that leads to
+ * its events, found by what the line of each says (see the flags of
+ * outcomes.py, and REMOVED and PUT_IN of session_trace.py)
+ * @param {{ flagged: TraceFlagged, slug: string, id: string }} props
+ */
+function FlaggedBox({ flagged, slug, id }) {
+  /** @type {[number, string, string, string][]} */
   const all = [
     [
       flagged.injection,
       "read that looks like planted instructions",
       "reads that look like planted instructions",
+      PLANTED_QUERY,
     ],
     [
       flagged.outside_sandbox,
       "call acted outside the sandbox, through Anthropic",
       "calls acted outside the sandbox, through Anthropic",
+      '"outside sandbox"',
     ],
     [
       flagged.secrets,
       "call of Claude's file tools on a file of secrets",
       "calls of Claude's file tools on files of secrets",
+      '"secrets file"',
+    ],
+    [
+      flagged.removed,
+      "entry taken out of the transcript after the launcher copied it",
+      "entries taken out of the transcript after the launcher copied it",
+      '"removed from the transcript"',
+    ],
+    [
+      flagged.put_in,
+      "entry put in the transcript after the launcher copied it",
+      "entries put in the transcript after the launcher copied it",
+      '"put in the transcript later"',
     ],
   ];
   const said = all.filter(([number]) => number > 0);
@@ -197,8 +218,16 @@ function FlaggedBox({ flagged }) {
     h(
       "ul",
       { class: "alert__list" },
-      said.map(([number, one, many]) =>
-        h("li", null, `${fmt.count(number)} ${number === 1 ? one : many}`),
+      said.map(([number, one, many, query]) =>
+        h(
+          "li",
+          null,
+          h(
+            "a",
+            { class: "link", href: link.conversation(slug, id, query, "events") },
+            `${fmt.count(number)} ${number === 1 ? one : many}`,
+          ),
+        ),
       ),
     ),
   );
@@ -1449,7 +1478,7 @@ function accessCard(tally) {
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
- * @returns {Record<"events" | "turns" | "network" | "tools" | "access" | "agents" | "commands" | "files" | "health" | "record", Card>}
+ * @returns {Record<"events" | "turns" | "agents" | "context" | "network" | "tools" | "access" | "commands" | "files" | "health" | "record", Card>}
  */
 function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
@@ -1494,6 +1523,7 @@ function tabCards(trace, live) {
       : { ...unknown, detail: filteredRun(trace.id, live) ? "live" : once },
     tools: { detail: topTools || "no call" },
     access: accessCard(tally),
+    context: toldCard(trace.told),
     agents: agentsFailed
       ? { detail: `${fmt.plural(agentsFailed, "call")} failed`, tone: "serious" }
       : { detail: topKinds || "none" },
@@ -1668,6 +1698,12 @@ function TraceShown({
           render: () => h(AgentsTab, { slug, id, trace }),
         }
       : null,
+    // What it was told and how it was set
+    {
+      id: "context",
+      label: "context",
+      render: () => h(ToldTab, { slug, id, told: trace.told }),
+    },
     // What it ran and touched
     {
       id: "commands",
@@ -1719,7 +1755,7 @@ function TraceShown({
     // Alone on its page, the tabs' boxes come under a heading of their
     // own, as they do under the panel of the session's page
     embedded ? null : h("h2", { class: "visually-hidden" }, "what it did"),
-    h(FlaggedBox, { flagged: trace.flagged }),
+    h(FlaggedBox, { flagged: trace.flagged, slug, id }),
     h(FigureStats, { trace, embedded }),
     live ? h(LiveBar, { trace, problem, tagged: embedded, following, onFollow, onRefresh }) : null,
     // The tab chosen is kept in the page's link, which opens on it again
