@@ -200,9 +200,9 @@ refused](img/dashboard-conversation.png)
   waiting for your next prompt, is folded to a narrow grey gap that
   says how long it was. Drag across the chart, or click a turn, to zoom
   in, and `zoom out` or `Escape` to see it all again. Pointing at a bar
-  says what it was, and a click shows it in the events. With the chart focused, the
-  arrow keys step from one call or connection to the next and `Enter`
-  opens it.
+  says what it was, and a click shows it in the events. With the chart
+  focused, the arrow keys step from one call or connection to the next
+  and `Enter` opens it.
 
   ![The timeline of a conversation of two turns: under the turns and the
   model's steps, a lane for each tool with a long Agent call, a failed
