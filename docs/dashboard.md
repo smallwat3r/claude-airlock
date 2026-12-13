@@ -129,7 +129,11 @@ Its filter and sort cover every session, not only those loaded:
 `projects` lists every directory a session ran in. A project's page
 lists its sessions and conversations, with their branch, calls,
 failures, subagents and cost, and its network. It lists the latest 2,000
-conversations, and says how many more there are.
+conversations, and says how many more there are. Under them, what its
+conversations did, summed as `--trace stats` sums them: the tool calls
+by tool, the files written, those outside the project first, the files
+read outside it, and the pages fetched, by host. Of each conversation,
+its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration), what `--trace` flagged in it, each line a link to those
@@ -416,6 +420,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/runs/RUN` | one session, its conversations and its records |
 | `GET /api/v1/projects` | every project |
 | `GET /api/v1/projects/SLUG` | one project, and its conversations' totals |
+| `GET /api/v1/projects/SLUG/stats` | what its conversations did, summed: tools, files written, files read outside it, pages fetched |
 | `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query matches, latest first |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |

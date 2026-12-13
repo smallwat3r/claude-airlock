@@ -1289,11 +1289,24 @@ class ApiTest(LauncherTest):
         assert (said["conversations"], said["pending"]) == (1, 1)
         listed = self.dashboard.project_conversations(self.slug)
         assert listed["conversations"][0]["figures"] is None
+        stats = self.dashboard.project_stats(self.slug)
+        assert (stats["conversations"], stats["pending"], stats["by_tool"]) == (
+            0,
+            1,
+            [],
+        )
         let.set()
         assert made.wait(30)
         said = self.dashboard.project(self.slug)
         assert said["pending"] == 0
         assert said["totals"] == {"prompts": 1, "calls": 1, "failed": 1, "cost": 0}
+        stats = self.dashboard.project_stats(self.slug)
+        assert (stats["conversations"], stats["pending"], stats["left_out"]) == (
+            1,
+            0,
+            0,
+        )
+        assert [one["count"] for one in stats["by_tool"]] == [1]
         listed = self.dashboard.project_conversations(self.slug)
         assert (listed["total"], listed["all"], listed["pending"]) == (1, 1, 0)
         (conversation,) = listed["conversations"]

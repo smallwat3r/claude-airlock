@@ -24,6 +24,7 @@ from ..report.session_list import SessionRow
 from ..settings import Host
 from .catalogue import Run
 from .conversations import Conversations
+from .mix import Mix
 from .reach import Reach, Reached
 
 # The longest text looked for and the most texts looked for at once
@@ -261,6 +262,10 @@ class ConversationFacts:
     @cached_property
     def figures(self) -> dict | None:
         return self._conversations.figures(self._host, self.path, self.live)
+
+    @cached_property
+    def mix(self) -> Mix | None:
+        return self._conversations.mix(self._host, self.path, self.live)
 
     @cached_property
     def hay(self) -> str:

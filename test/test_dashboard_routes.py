@@ -161,6 +161,8 @@ class ListRoutesTest(RecordedTest):
         ]
         project = self.said(f"/projects/{self.slug}")
         assert (project["conversations"], project["left_out"]) == (1, 0)
+        stats = self.said(f"/projects/{self.slug}/stats")
+        assert (stats["left_out"], stats["counted"]["pages"]) == (0, 0)
         listed = self.said(
             f"/projects/{self.slug}/conversations?q=build&sort=title&order=asc&limit=5"
         )

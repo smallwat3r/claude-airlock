@@ -407,6 +407,29 @@ export interface ProjectAnswer {
   pending: number;
 }
 
+/** GET /projects/{slug}/stats: what its conversations did, summed, of each its MOST_MIXED most of each list, the MOST_SAID most of each said. */
+export interface ProjectStats {
+  schema: Schema;
+  /** How many conversations are summed, those whose figures were made. */
+  conversations: number;
+  by_tool: NamedCount[];
+  /** Those outside the project first. */
+  written: OutsideCount[];
+  read_outside: NamedCount[];
+  pages: NamedCount[];
+  /** How many names each list summed. */
+  counted: {
+    by_tool: number;
+    written: number;
+    written_outside: number;
+    read_outside: number;
+    pages: number;
+  };
+  left_out: number;
+  /** Listed conversations whose figures are not made yet, left out of the sums. */
+  pending: number;
+}
+
 /** A row of /projects/{slug}/conversations, which always says whether it is live. */
 export interface ProjectConversationRow extends ConversationRow {
   live: boolean;

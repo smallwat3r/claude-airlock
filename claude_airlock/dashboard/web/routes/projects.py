@@ -1,4 +1,5 @@
-"""Every project, one, and its conversations a page at a time."""
+"""Every project, one, what its conversations did, and its conversations
+a page at a time."""
 
 from __future__ import annotations
 
@@ -21,6 +22,11 @@ def projects(dashboard: DashboardDep) -> Json:
 @router.get("/{project}")
 def project(project: Segment, dashboard: DashboardDep) -> Json:
     return Json(dashboard.project(project))
+
+
+@router.get("/{project}/stats")
+def stats(project: Segment, dashboard: DashboardDep) -> Json:
+    return Json(dashboard.project_stats(project))
 
 
 @router.get("/{project}/conversations")

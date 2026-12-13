@@ -77,6 +77,7 @@ from .commands import CommandQuery
 from .containers import Listing, list_containers
 from .conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
 from .live import Hub, LiveFeed, RunLive
+from .mix import Mixed
 from .queries import (
     ConversationFacts,
     ConversationQuery,
@@ -557,6 +558,23 @@ class Dashboard:
                 for name in ("prompts", "calls", "failed", "cost")
             },
             "pending": len(conversations) - len(figures),
+        }
+
+    def project_stats(self, slug: str) -> dict:
+        """What the conversations of a project did, summed (see mix.py),
+        of those listed whose figures were made: pending says how many
+        were not yet, and left_out how many are not listed."""
+        snapshot, project = self._project(slug)
+        conversations, left_out = self._conversation_facts(snapshot, project)
+        mixed = Mixed()
+        for one in conversations:
+            if one.mix is not None:
+                mixed.add(one.mix)
+        return {
+            "schema": SCHEMA,
+            **mixed.said(),
+            "left_out": left_out,
+            "pending": len(conversations) - mixed.conversations,
         }
 
     def project_conversations(

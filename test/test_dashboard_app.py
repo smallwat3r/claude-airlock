@@ -393,6 +393,7 @@ class ApiTest(AppTest):
             ("/api/v1/runs?slug=nothing", "no such project"),
             ("/api/v1/network?slug=nothing", "no such project"),
             ("/api/v1/projects/nothing/conversations", "no such project"),
+            ("/api/v1/projects/nothing/stats", "no such project"),
             (
                 "/api/v1/projects/nothing/conversations/c/commands?"
                 + "is=git&not_is=flagged&q=push&sort=sent&order=desc&offset=1&limit=500",

@@ -1,6 +1,6 @@
 // The projects claude-airlock ran in, and the page of one: its sessions
 // and every conversation of it, the two filtered by one query and each
-// read a page at a time.
+// read a page at a time, then what its conversations did, summed.
 
 import { h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -9,6 +9,7 @@ import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { conversationHref, link } from "../router.js";
 import * as store from "../store.js";
+import { RankedBars } from "../components/chart.js";
 import { pagedTable, shownOf } from "../components/paged.js";
 import { FilterInput, holdsAll, parseQuery, useFilter } from "../components/search.js";
 import { dataTable } from "../components/table.js";
@@ -39,6 +40,8 @@ import {
   useRunReloads,
 } from "./parts.js";
 
+/** @import { ComponentChildren } from "preact" */
+/** @import { RankedItem } from "../components/chart.js" */
 /** @import { ConversationsPage, Project, ProjectAnswer, RunsPage } from "../types" */
 
 // How often a project's page asks again for figures still being read, and
@@ -48,6 +51,12 @@ const PENDING_TRIES = 12;
 // The rows of each list of a project's page, more on a click
 const PAGE = 25;
 const TYPING_MS = 220;
+// The bars each box of what a project's conversations did shows, the
+// rest on a click
+const MOST_BARS = 10;
+// The most of each list the figures of one conversation keep, see
+// MOST_MIXED of mix.py
+const MOST_MIXED = 40;
 
 /** @param {{ q: string }} props */
 export function Projects({ q }) {
@@ -231,6 +240,114 @@ function ProjectFigures({ said, reading }) {
       { label: "cost", value: fmt.cost(totals.cost), detail: partly, reading: unread },
     ],
   });
+}
+
+/**
+ * A box of a list of what a project's conversations did, the most first
+ * @param {{ title: string, items: readonly RankedItem[], all: number, empty: string }} props
+ */
+function SumBox({ title, items, all, empty }) {
+  const count =
+    all > items.length ? `${fmt.count(items.length)} of ${fmt.count(all)}` : fmt.count(all);
+  return h(
+    "section",
+    { class: "box" },
+    h(
+      "h3",
+      { class: "box__title" },
+      title,
+      items.length ? h("span", { class: "box__count" }, count) : null,
+    ),
+    items.length
+      ? h(RankedBars, { items, label: title, most: MOST_BARS, all })
+      : h("p", { class: "text-quiet" }, empty),
+  );
+}
+
+/**
+ * A path as a project's page says it: from the project where it is in
+ * it, whole in its title
+ * @param {string} path
+ * @param {string} root
+ * @returns {Pick<RankedItem, "name" | "title">}
+ */
+export function pathIn(path, root) {
+  const within = root && path.startsWith(`${root.replace(/\/+$/, "")}/`);
+  return within
+    ? { name: path.slice(root.replace(/\/+$/, "").length + 1), title: path }
+    : { name: path };
+}
+
+/**
+ * What the conversations of a project did, summed as --trace stats sums
+ * them: the calls of each tool, the files written, those outside the
+ * project first and marked, the files read outside it and the hosts
+ * pages were fetched from. Asked for again as the figures of more of
+ * them are made (reloads). root: where the project is, its files said
+ * from there.
+ * @param {{ slug: string, root: string, reloads: number }} props
+ */
+function ProjectStatsPanel({ slug, root, reloads }) {
+  const { answer, problem, reload } = useAnswer(
+    (signal) => api.projectStats(slug, signal),
+    [slug, reloads],
+  );
+  /** @type {ComponentChildren} */
+  let shown;
+  if (!answer) {
+    shown = problem
+      ? h(Failed, { problem, retry: reload })
+      : h(Loading, { label: "summing its conversations" });
+  } else if (!answer.conversations) {
+    shown = h(Empty, {
+      text: answer.pending ? "its conversations are still read" : "no conversation",
+    });
+  } else {
+    const { counted } = answer;
+    const pending = answer.pending ? `, ${fmt.count(answer.pending)} still read` : "";
+    shown = [
+      h(
+        "p",
+        { class: "text-quiet" },
+        `of ${fmt.plural(answer.conversations, "conversation")}${pending}, each its ${MOST_MIXED} most of each list`,
+      ),
+      h(
+        "div",
+        { class: "boxes" },
+        h(SumBox, {
+          title: "tool calls",
+          items: answer.by_tool.map(({ name, count }) => ({ name, value: count })),
+          all: counted.by_tool,
+          empty: "no tool was called",
+        }),
+        h(SumBox, {
+          title: "files written",
+          items: answer.written.map(({ name, count, outside }) => ({
+            ...pathIn(name, root),
+            value: count,
+            wrong: outside
+              ? { gravity: /** @type {const} */ ("warning"), tag: "outside" }
+              : undefined,
+          })),
+          all: counted.written,
+          empty: "no file was written",
+        }),
+        h(SumBox, {
+          title: "files read outside the project",
+          items: answer.read_outside.map(({ name, count }) => ({ name, value: count })),
+          all: counted.read_outside,
+          empty: "none",
+        }),
+        h(SumBox, {
+          title: "pages fetched, by host",
+          items: answer.pages.map(({ name, count }) => ({ name, value: count })),
+          all: counted.pages,
+          empty: "no page was fetched",
+        }),
+      ),
+    ];
+  }
+  return h(Panel, { title: "what its conversations did" }, shown);
 }
 
 /**
@@ -426,5 +543,6 @@ export function ProjectPage({ project: slug, q }) {
           )
         : null,
     ),
+    h(ProjectStatsPanel, { slug, root: said.project.path, reloads: pendingReloads }),
   ];
 }

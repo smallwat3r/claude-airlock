@@ -64,6 +64,7 @@ from ..report.transcripts.summary import Figures, session_figures
 from ..settings import Host
 from .catalogue import Run
 from .kept import Grouped, Kept, Maker
+from .mix import Mix, mix_of
 from .stored import made_of_files, stored_view
 from .views import Remade, TraceView, made_trace
 
@@ -332,12 +333,13 @@ class Remembering:
             self._thread = None
 
 
-class FiguresMaker(Maker[dict]):
+class FiguresMaker(Maker[tuple[dict, Mix]]):
     """Makes the figures of conversations one at a time, on a thread of
-    its own, and keeps what a list says of them (see figures_brief): a
-    page is given those that are there, and told once more are, by done.
-    Not the Figures themselves, which hold every file a session wrote
-    and every name it gave a tool. reading is held while one is read:
+    its own, and keeps what a list says of them (see figures_brief) and
+    what they add to their project's sums (see Mix): a page is given
+    those that are there, and told once more are, by done. Not the
+    Figures themselves, which hold every file a session wrote and every
+    name it gave a tool. reading is held while one is read:
     what else reads a conversation whole takes it too. Of a running
     run's, read with what the last making of it worked out, its trace's
     or its figures', see Remembering."""
@@ -353,15 +355,28 @@ class FiguresMaker(Maker[dict]):
         self._remembering = remembering or Remembering()
 
     def figures(self, host: Host, path: Path, live: bool) -> dict | None:
+        """What a list says of the figures of a conversation as last
+        made, see made."""
+        made = self.made(host, path, live)
+        return None if made is None else made[0]
+
+    def mix(self, host: Host, path: Path, live: bool) -> Mix | None:
+        """What the figures of a conversation as last made add to its
+        project's sums, see made."""
+        made = self.made(host, path, live)
+        return None if made is None else made[1]
+
+    def made(self, host: Host, path: Path, live: bool) -> tuple[dict, Mix] | None:
         """The figures of a conversation as last made, none before they
         first are. Made anew once its files changed, of a conversation
         written to no more often than LIVE_FIGURES_SECONDS."""
 
-        def make() -> tuple[object, dict]:
+        def make() -> tuple[object, tuple[dict, Mix]]:
             with self._reading:
                 made_of = all_stamps(host, path)
                 reading, figures = self._read(host, path, live)
-            return made_of, figures_brief(figures, bool(reading.cut or reading.left))
+            brief = figures_brief(figures, bool(reading.cut or reading.left))
+            return made_of, (brief, mix_of(figures))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         made_of = all_stamps(host, path)
@@ -761,6 +776,11 @@ class Conversations:
         """What a list says of the figures of a conversation, see
         figures_brief, none before they were made."""
         return self.figures_maker.figures(host, path, live)
+
+    def mix(self, host: Host, path: Path, live: bool) -> Mix | None:
+        """What the figures of a conversation add to its project's sums,
+        see Mix, none before they were made."""
+        return self.figures_maker.mix(host, path, live)
 
     def of_run(self, run: Run) -> list[Path]:
         """The transcripts of a run, its own first, see the module. Of one
