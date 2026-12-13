@@ -450,7 +450,7 @@ svg {
 /* The title of a box that folds, which opens it and folds it again, its
    chevron before it */
 .panel__fold {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
   margin-left: calc(-1 * var(--space-1));
