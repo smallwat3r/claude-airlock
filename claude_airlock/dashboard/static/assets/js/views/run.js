@@ -356,6 +356,11 @@ export function RunPage({ run: id }) {
         h(HealthBoard, { points, empty: healthMissing(run) }),
       )
     : null;
+  const shelves = answer?.records ?? [];
+  const kept = shelves.reduce((sum, shelf) => sum + shelf.records.length + shelf.more, 0);
+  // The session, as it runs what it does now and its health, where what
+  // is kept of it is, folded to its bar, then what it did, at the foot
+  // for its events to run as long as they go
   return [
     h(RunHeader, { run }),
     h("div", null, h(RunCommand, { run })),
@@ -399,8 +404,8 @@ export function RunPage({ run: id }) {
       null,
       h(
         Panel,
-        { title: "records" },
-        h(RecordShelves, { shelves: answer?.records ?? [], slug: run.project.slug }),
+        { title: "records", count: kept || null, folded: true },
+        h(RecordShelves, { shelves, slug: run.project.slug }),
       ),
     ),
     h("div", null, h(RunConversations, { run })),

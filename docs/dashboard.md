@@ -104,7 +104,8 @@ processes and CPU, live while it runs, a log of what it does, and its
 conversation. At the top is the `--trace` command that shows the same
 in a terminal, to copy.
 
-Its records list what the session left on the host and where: its
+Its records, folded to one line until you open them, list what the
+session left on the host and where: its
 capture, its process record, its requests to the model, the egress
 proxy's log, and for each conversation the transcript, the launcher's
 copy and the dashboard's view. Each comes with its path, size, last

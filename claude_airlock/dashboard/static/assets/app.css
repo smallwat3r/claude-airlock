@@ -442,6 +442,34 @@ svg {
   color: var(--color-text-tertiary);
 }
 
+/* The title of a box that folds, which opens it and folds it again, its
+   chevron before it */
+.panel__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.panel__fold:hover {
+  color: var(--color-text-primary);
+}
+
+.panel__fold .chevron {
+  color: var(--color-text-tertiary);
+}
+
+/* Folded, a box is its title bar alone */
+.panel--folded .panel__head {
+  border-bottom: 0;
+}
+
 .panel__actions {
   display: flex;
   align-items: center;
@@ -1161,6 +1189,7 @@ svg {
 
 .row-toggle[aria-expanded="true"] .chevron,
 .ev__head[aria-expanded="true"] .chevron,
+.panel__fold[aria-expanded="true"] .chevron,
 .notes[open] > summary .chevron {
   transform: rotate(90deg);
 }
