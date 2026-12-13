@@ -646,9 +646,14 @@ function latestOf(points, name) {
     .at(-1);
 }
 
+// The most of the time a sandbox can have waited for memory, in percent
+const ALL_THE_TIME = 100;
+
 /**
  * The health of a session, as charts: memory, CPU and processes, each
- * against its limit. empty: what each says without any sample.
+ * against its limit, and once it waited for memory, for how much of the
+ * time it did, which comes before it runs out. empty: what each says
+ * without any sample.
  * @param {{ points: readonly HealthPoint[], empty?: string }} props
  */
 export function HealthBoard({ points, empty }) {
@@ -669,6 +674,10 @@ export function HealthBoard({ points, empty }) {
       quota: fmt.isNumber(cpus) ? cpus * 100 : undefined,
       pids: series("processes", (point) => point.pids),
       pidsLimit: latestOf(points, "pids_limit"),
+      // Shown once the sandbox waited for memory at all
+      stalled: points.some((point) => (point.stalled ?? 0) > 0)
+        ? series("waited", (point) => point.stalled)
+        : null,
     };
   }, [points]);
   return h(
@@ -697,5 +706,15 @@ export function HealthBoard({ points, empty }) {
       format: fmt.count,
       empty,
     }),
+    charts.stalled
+      ? h(LineChart, {
+          title: "waiting for memory",
+          series: charts.stalled,
+          limit: ALL_THE_TIME,
+          limitLabel: "all the time",
+          format: percent,
+          empty,
+        })
+      : null,
   );
 }

@@ -230,9 +230,11 @@ refused](img/dashboard-conversation.png)
   secrets its processes opened, the sockets it listened on, and each use
   of the SSH agent or the Docker socket.
 - **health**: memory, CPU and processes over the conversation's own
-  span, as charts or a table. Processes killed for want of memory cover
-  the session's whole run, as a command the conversation left running
-  may be what was killed.
+  span, as charts or a table. Once the sandbox had to wait for memory,
+  a fourth chart says for how much of the time it did, which shows a
+  sandbox short of memory before anything is killed. Processes killed
+  for want of memory cover the session's whole run, as a command the
+  conversation left running may be what was killed.
 - **record**: the sessions the conversation was written in, and where it
   is kept on the host: its transcripts, the launcher's copies and the
   view, then the trace's header.
