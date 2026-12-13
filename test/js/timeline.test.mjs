@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activity,
+  axisLabels,
   foldedAxis,
   healthWithin,
   lanesOf,
@@ -265,4 +266,29 @@ test("a measure of the health runs edge to edge, as it was between the samples e
     [25, 350],
     [30, 400],
   ]);
+});
+
+test("the axis names no label over another or past its edges, the longest pauses first", () => {
+  // Eleven runs of a minute between pauses of two to twelve minutes
+  /** @type {[number, number][]} */
+  const spans = [];
+  for (let place = 0, at = 0; place < 11; place += 1) {
+    spans.push([at, at + 60]);
+    at += 60 + 120 + place * 60;
+  }
+  const axis = foldedAxis(spans, null, 100, 300);
+  const said = (/** @type {number} */ t) => `t${t}`.padEnd(8, "0");
+  const { folds, ticks } = axisLabels(axis, said, 408);
+  assert.ok(folds.length > 0 && folds.length < axis.folds.length);
+  // The longest pause, the last, is named
+  assert.equal(folds.at(-1)?.fold.seconds, Math.max(...axis.folds.map((fold) => fold.seconds)));
+  const boxes = [
+    ...folds.map(({ fold, said }) => [fold.x + fold.width / 2, said.length]),
+    ...ticks.map(({ t, said }) => [axis.x(t), said.length]),
+  ]
+    .map(([x, letters]) => [x - letters * 3.4, x + letters * 3.4])
+    .sort((one, other) => one[0] - other[0]);
+  for (const [from, to] of boxes) assert.ok(from >= 0 && to <= 408);
+  for (let place = 1; place < boxes.length; place += 1)
+    assert.ok(boxes[place][0] >= boxes[place - 1][1] + 12, String(place));
 });

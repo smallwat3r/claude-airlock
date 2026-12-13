@@ -49,8 +49,11 @@ const LEAST_DRAG = 6;
 const TURN_ROOM = 0.02;
 // The least width of a turn that its number is written in
 const TURN_NAMED = 24;
-// The least room between two times on the axis
+// The least room between two times on the axis, the width of a letter
+// of its labels and the least gap between two of them
 const LABEL_ROOM = 96;
+const LABEL_LETTER = 6.8;
+const LABEL_GAP = 12;
 // The width it is drawn at before it is measured
 const FIRST_WIDTH = 900;
 // The room over the peak of the sandbox's memory and CPU on their lanes
@@ -238,6 +241,44 @@ export function timeTicks(axis) {
     }
   }
   return ticks;
+}
+
+/**
+ * What the axis names, no label over another or past the edges of the
+ * drawing, from 0 to end: the length of each pause folded, the longest
+ * first, as many as there is room for, then the times timeTicks gives in
+ * the room left, each as timeSaid says it
+ * @param {Axis} axis
+ * @param {(t: number) => string} timeSaid
+ * @param {number} end
+ */
+export function axisLabels(axis, timeSaid, end) {
+  /** @type {[number, number][]} */
+  const taken = [];
+  /**
+   * Whether a label centred there has room, taking it if so
+   * @param {number} x
+   * @param {string} said
+   */
+  const room = (x, said) => {
+    const half = (said.length * LABEL_LETTER) / 2;
+    const from = x - half;
+    const to = x + half;
+    if (from < 0 || to > end) return false;
+    if (taken.some(([left, right]) => from < right + LABEL_GAP && to + LABEL_GAP > left))
+      return false;
+    taken.push([from, to]);
+    return true;
+  };
+  const folds = [...axis.folds]
+    .sort((one, other) => other.seconds - one.seconds)
+    .map((fold) => ({ fold, said: fmt.gap(fold.seconds) }))
+    .filter(({ fold, said }) => room(fold.x + fold.width / 2, said))
+    .sort((one, other) => one.fold.x - other.fold.x);
+  const ticks = timeTicks(axis)
+    .map((t) => ({ t, said: timeSaid(t) }))
+    .filter(({ t, said }) => room(axis.x(t), said));
+  return { folds, ticks };
 }
 
 /**
@@ -706,10 +747,13 @@ export function Timeline({ answer, agents, health, slug, id }) {
     () => drawn.filter((one) => one.kind === "call" || one.kind === "net"),
     [drawn],
   );
-  const ticks = useMemo(() => timeTicks(axis), [axis]);
   const height = lanesHeight + AXIS;
   const first = answer.start ?? axis.from;
   const last = answer.end ?? axis.to;
+  const labels = useMemo(
+    () => axisLabels(axis, (t) => fmt.timeAmong(t, first, last), names + plotWidth + RIGHT),
+    [axis, first, last, names, plotWidth],
+  );
   // Each to its peak, for what ran to be seen beside what it used: the
   // tooltip says how much that was
   const memoryTop = PEAK_ROOM * Math.max(0, ...health.map((point) => point.memory ?? 0));
@@ -889,23 +933,29 @@ export function Timeline({ answer, agents, health, slug, id }) {
           ),
         ),
         axis.folds.map((fold) =>
+          h("rect", {
+            key: `fold-${fold.x}`,
+            class: "timeline__fold",
+            x: fold.x,
+            y: 0,
+            width: fold.width,
+            height: lanesHeight,
+          }),
+        ),
+        labels.folds.map(({ fold, said }) =>
           h(
-            "g",
-            { key: `fold-${fold.x}`, class: "timeline__fold" },
-            h("rect", { x: fold.x, y: 0, width: fold.width, height: lanesHeight }),
-            h(
-              "text",
-              {
-                class: "timeline__fold-label",
-                x: fold.x + fold.width / 2,
-                y: lanesHeight + AXIS - 6,
-                "text-anchor": "middle",
-              },
-              fmt.gap(fold.seconds),
-            ),
+            "text",
+            {
+              key: `fold-said-${fold.x}`,
+              class: "timeline__fold-label",
+              x: fold.x + fold.width / 2,
+              y: lanesHeight + AXIS - 6,
+              "text-anchor": "middle",
+            },
+            said,
           ),
         ),
-        ticks.map((t) =>
+        labels.ticks.map(({ t, said }) =>
           h(
             "g",
             { key: `tick-${t}` },
@@ -924,7 +974,7 @@ export function Timeline({ answer, agents, health, slug, id }) {
                 y: lanesHeight + AXIS - 6,
                 "text-anchor": "middle",
               },
-              fmt.timeAmong(t, first, last),
+              said,
             ),
           ),
         ),

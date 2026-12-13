@@ -3036,7 +3036,7 @@ button.ev__link:hover {
   font-size: var(--text-xs);
 }
 
-.timeline__fold rect {
+.timeline__fold {
   fill: var(--color-grid);
 }
 
