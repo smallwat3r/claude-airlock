@@ -87,6 +87,29 @@ function canonical(text, known) {
 }
 
 /**
+ * Whether a query asks what another does, by their keyed words: as a
+ * button of the one shows pressed
+ * @param {string} text
+ * @param {string} query
+ * @param {readonly string[]} known
+ */
+export const asks = (text, query, known) => canonical(text, known) === canonical(query, known);
+
+/**
+ * What a button of a query writes over what was typed: its keyed words
+ * in the place of those typed, the others kept, or, pressed already,
+ * those others alone, for a click again to let go of what it asked
+ * @param {string} query
+ * @param {string} typed
+ * @param {readonly string[]} known
+ * @param {boolean} pressed
+ */
+export function pressedQuery(query, typed, known, pressed) {
+  const { free } = queryParts(typed, known);
+  return [pressed ? "" : query, free].filter(Boolean).join(" ");
+}
+
+/**
  * Whether a text, in small letters, holds every word
  * @param {string} hay
  * @param {readonly string[]} words
@@ -203,7 +226,8 @@ export function FilterInput({ filter, placeholder, label }) {
 
 /**
  * Buttons that each write the keyed words of a query, those typed kept:
- * one shows pressed while the query asks what it does
+ * one shows pressed while the query asks what it does, and a click on it
+ * then lets go of what it asks, the words typed kept
  * @param {{ items: readonly Preset[], filter: Filter, known: readonly string[], label: string }} props
  */
 export function Presets({ items, filter, known, label }) {
@@ -213,17 +237,16 @@ export function Presets({ items, filter, known, label }) {
     { class: "segs", role: "group", "aria-label": label },
     items.map((item) => {
       const counted = item.count !== undefined && item.count !== null;
+      const pressed = canonical(item.query, known) === now;
+      const title = item.title ?? (item.query || "no key");
       return h(
         "button",
         {
           class: cx("seg", item.count === 0 && "seg--empty"),
           type: "button",
-          "aria-pressed": String(canonical(item.query, known) === now),
-          title: item.title ?? (item.query || "no key"),
-          onClick: () => {
-            const { free } = queryParts(filter.typed.value, known);
-            filter.set([item.query, free].filter(Boolean).join(" "));
-          },
+          "aria-pressed": String(pressed),
+          title: pressed && item.query ? `${title}, a click again lets go of it` : title,
+          onClick: () => filter.set(pressedQuery(item.query, filter.typed.value, known, pressed)),
         },
         item.kind || item.tint
           ? h("span", {

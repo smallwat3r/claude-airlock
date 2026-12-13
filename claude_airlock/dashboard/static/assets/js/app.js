@@ -160,7 +160,10 @@ const HELP = [
     "the events",
     [
       [["d"], "the time since the one before each, or not"],
-      [["f"], "follow the row: its call, what ran under it and its connections, or its subagent"],
+      [
+        ["f"],
+        "follow the row: its call, what ran under it and its connections, or its subagent, again for all",
+      ],
       [["c"], "of a filtered list, show the row among the events around it"],
     ],
   ],

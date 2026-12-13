@@ -15,7 +15,16 @@ import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
 import { goLocked, leaveQuery } from "../router.js";
 import * as store from "../store.js";
-import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
+import {
+  asks,
+  FilterInput,
+  highlighted,
+  isWrong,
+  parseQuery,
+  pressedQuery,
+  Presets,
+  useFilter,
+} from "./search.js";
 import { CopyButton, Empty, ErrorState, Loading, Switch } from "./ui.js";
 
 /** @import { Query } from "../api.js" */
@@ -497,10 +506,12 @@ function AgentStrip({ agents, filter }) {
  * shows the events tied to its link, by what a filter follows, none
  * where the list does not. context: what shows it among the events
  * around it, none where the list is not filtered. at: whether it is the
- * event the list shows those around, which it marks.
- * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string) => void, context?: (event: TraceEvent) => void, at?: boolean }} props
+ * event the list shows those around, which it marks. asked: the query of
+ * the list, which its link and follow buttons show pressed where it asks
+ * what they do, a click again letting go of it.
+ * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader | null, gap?: number | null, follow?: (event: TraceEvent) => void, tied?: (value: string, event: TraceEvent) => void, context?: (event: TraceEvent) => void, at?: boolean, asked?: string }} props
  */
-function EventRow({ event, words, whole, gap, follow, tied, context, at = false }) {
+function EventRow({ event, words, whole, gap, follow, tied, context, at = false, asked = "" }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(
     /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
@@ -559,6 +570,9 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false 
   ];
   const value = linkValue(event.link);
   const following = Boolean(follow && event.follow);
+  // Whether the list shows what its link, and what its follow, show
+  const linkShown = Boolean(value) && asks(asked, followQuery(value ?? ""), KEYS);
+  const followShown = following && asks(asked, followQuery(event.follow ?? ""), KEYS);
   const placing = Boolean(context) && !at;
   // Its link, which shows what is tied to it, what follows it, and what
   // shows it in context, at the end of its head: not in it, a button
@@ -577,8 +591,11 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false 
                     class: cx("ev__link", fmt.agentTint(event.link)),
                     type: "button",
                     "data-link": value,
-                    title: `Show what is tied to it: ${followQuery(value)}`,
-                    onClick: () => tied(value),
+                    "aria-pressed": String(linkShown),
+                    title: linkShown
+                      ? "Show all the events again"
+                      : `Show what is tied to it: ${followQuery(value)}`,
+                    onClick: () => tied(value, event),
                   },
                   event.link,
                 )
@@ -597,7 +614,10 @@ function EventRow({ event, words, whole, gap, follow, tied, context, at = false 
                   class: "btn btn--sm ev__follow",
                   type: "button",
                   "data-follow": event.follow,
-                  title: `Show what is tied to it: ${followQuery(event.follow ?? "")} (f)`,
+                  "aria-pressed": String(followShown),
+                  title: followShown
+                    ? "Show all the events again (f)"
+                    : `Show what is tied to it: ${followQuery(event.follow ?? "")} (f)`,
                   onClick: () => follow(event),
                 },
                 "follow",
@@ -992,8 +1012,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
    */
   const follow = (event) => {
     if (!event.follow) return;
-    followed.current = event.i;
-    goQuery(followQuery(event.follow));
+    tied(event.follow, event);
   };
 
   /**
@@ -1006,10 +1025,18 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
   };
 
   /**
-   * Show the events tied to a link, by what a filter follows it by
+   * Show the events tied to a link, by what a filter follows it by, or,
+   * shown already, all of them again: the row it was asked from takes
+   * the focus back in the list either way
    * @param {string} value
+   * @param {TraceEvent} event
    */
-  const tied = (value) => goQuery(followQuery(value));
+  const tied = (value, event) => {
+    const query = followQuery(value);
+    followed.current = event.i;
+    const shown = asks(filter.text, query, KEYS);
+    goQuery(shown ? pressedQuery(query, filter.text, KEYS, true) : query);
+  };
 
   /**
    * Show an event among those around it, the filter let go of
@@ -1273,6 +1300,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
               tied,
               context: placing ? inContext : undefined,
               at: near.has(row.event.i),
+              asked: filter.text,
             }),
       ),
       state === "read" && !total

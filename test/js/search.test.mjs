@@ -3,7 +3,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { highlighted, parseQuery, search, statusWord } from "/assets/js/components/search.js";
+import {
+  asks,
+  highlighted,
+  parseQuery,
+  pressedQuery,
+  search,
+  statusWord,
+} from "/assets/js/components/search.js";
 import { runAsk } from "/assets/js/views/parts.js";
 
 // A text as highlighted gives it, the marks as [brackets]
@@ -148,4 +155,20 @@ test("what a session wrote is marked as text, never made an element of", () => {
   for (const part of parts) {
     if (typeof part !== "string") assert.equal(part.type, "mark");
   }
+});
+
+test("a button shows pressed while the filter asks what it does, in any order, the words aside", () => {
+  const known = ["who", "what", "is", "link"];
+  assert.ok(asks("link:a1 redis", "link:a1", known));
+  assert.ok(asks("is:wrong who:Claude", "who:claude is:wrong", known));
+  assert.ok(!asks("link:a1 is:wrong", "link:a1", known));
+  assert.ok(asks("redis", "", known));
+});
+
+test("a button writes its keys over those typed, and pressed lets go of them, the words kept", () => {
+  const known = ["who", "what", "is", "link"];
+  assert.equal(pressedQuery("link:a2", "link:a1 redis", known, false), "link:a2 redis");
+  assert.equal(pressedQuery("link:a1", "link:a1 redis", known, true), "redis");
+  assert.equal(pressedQuery("link:a1", "link:a1", known, true), "");
+  assert.equal(pressedQuery("", "is:wrong redis", known, false), "redis");
 });

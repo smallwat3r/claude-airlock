@@ -251,7 +251,8 @@ The other tabs:
   - Tool calls carry the same numbers as in the chat (`7`), and a
     subagent's lines its own (`a1`, its calls `a1.3`), in a colour for
     each subagent. The call that started a subagent says which one.
-    Click a number to show everything that goes with it.
+    Click a number to show everything that goes with it, and again to
+    show all the events.
   - A connection's lines are tagged with what they are: `open`, then
     `close` or `left open`, and `upload` or `answer` for what went to
     the model and came back over it. They share its number (`n2`, and
@@ -264,8 +265,8 @@ The other tabs:
     everything they started, and their connections. On a subagent's
     row, or the call that started it, it shows everything that subagent
     did. The filter shows it as a `link:` term, so more words narrow it
-    further. A row tied to nothing else, such as a file read that ran
-    no program, has no follow button.
+    further. `f` again shows all the events. A row tied to nothing
+    else, such as a file read that ran no program, has no follow button.
   - `c`, or a row's "in context" button in a filtered list, shows that
     event among the 50 before and the 50 after it, all of them, marked
     and in the middle of the view: what led to a failure and what came
@@ -396,6 +397,9 @@ A query takes words, all of which must match, and keys with values:
 - A minus before a key gives the opposite: `-is:call`.
 - Quotes keep words together, `"rate limit"`, and a value with commas:
   `what:"a,b"`.
+- The buttons above a list, such as a subagent's over the events, write
+  their keys into the filter and show pressed while it holds them. Click
+  a pressed one again to take its keys out, the words typed stay.
 - `since` takes a span back from now (`30m`, `2h`, `3d`, `1w`), `today`
   or a day (`2026-12-01`), and keeps the sessions that ran since then.
   `-since:3d` keeps those that did not.
@@ -426,7 +430,7 @@ A query takes words, all of which must match, and keys with values:
 | `1` to `9` | open a conversation's tabs, in order, the overview first |
 | `d` | show or hide the time since the previous event |
 | ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
-| `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
+| `f` | follow the row: from an event, to its call, what ran under it and their connections, or back to all the events, from a command, to its call in the events |
 | `c` | in a filtered list of events, show the row among the events around it |
 | `t` | switch the theme: the system's, light or dark |
 | `a` | mute the alerts of the running sessions, or show them again |

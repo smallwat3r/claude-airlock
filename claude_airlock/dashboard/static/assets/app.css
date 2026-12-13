@@ -1876,8 +1876,13 @@ button.ev__link {
   cursor: pointer;
 }
 
-button.ev__link:hover {
+button.ev__link:hover,
+button.ev__link[aria-pressed="true"] {
   border-color: currentColor;
+}
+
+button.ev__link[aria-pressed="true"] {
+  background: var(--color-accent-wash);
 }
 
 /* The tints the subagents are told apart by, each by its number (see
