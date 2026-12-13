@@ -217,7 +217,7 @@ export function Tabs({ items, label, initial, onSelect }) {
             h(
               "span",
               { class: "tab__label" },
-              key ? h("span", { class: "tab__key", "aria-hidden": "true" }, key) : null,
+              key ? h("kbd", { class: "kbd tab__key", "aria-hidden": "true" }, key) : null,
               item.label,
             ),
             known ? h("span", { class: "tab__count" }, fmt.count(item.count)) : null,

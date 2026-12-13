@@ -160,7 +160,8 @@ contents, the page scrolls. The
 events' filter stays at the top as they scroll, so what it shows is
 always in view. On a
 narrow screen the tabs wrap onto more lines and the page scrolls. The
-keys `1` to `9` open the tabs in order, from anywhere on the page, and
+keys `1` to `9`, each shown on its tab, open the tabs in order, from
+anywhere on the page, and
 `Ctrl-K` offers the tabs and the overview's boxes alike. While a long
 conversation is read, which takes a few seconds, the page already shows
 its title, figures, tools and files, and the tabs to come. Here, the
