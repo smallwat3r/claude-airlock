@@ -1,12 +1,13 @@
 // Tabs, as the ARIA pattern has them: arrows move between them, the panel
-// follows the selection. cards: each tab a card that says what its panel
-// holds, an item's detail under its label and count, in its tone, those
-// that open a group of them set apart from those before. pinned:
-// the tabs stay under the bar at the top as the page scrolls past them, on
-// one line, and the keys 1 to 9 and 0 choose them (see pressTab).
+// follows the selection. A rail down the left of the panel, each tab
+// saying what its panel holds: its key, its label and count, and a detail
+// in its tone. The rail stays in view under the bar at the top as the
+// page scrolls, and the keys 1 to 9 and 0 choose them (see pressTab). On
+// a narrow screen the tabs are a grid over the panel, wrapped, never one
+// line to scroll along.
 
 import { h } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 
@@ -27,12 +28,13 @@ import * as fmt from "../format.js";
  * @property {() => ComponentChildren} render
  */
 
-// The keys that move between the tabs, by how far
-const MOVES = { ArrowRight: 1, ArrowLeft: -1 };
-// The keys that choose a pinned tab, the first tab's first
+// The keys that move between the tabs, by how far: down the rail, and
+// along the grid it is on a narrow screen
+const MOVES = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 };
+// The keys that choose a tab, the first tab's first
 export const TAB_KEYS = /** @type {const} */ (["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
-// How far down the window pinned tabs a key chose may be without being
-// brought up to the top, of its height
+// How far down the window tabs a key chose may be without being brought
+// up to the top, of its height
 const IN_REACH = 0.6;
 
 /**
@@ -61,23 +63,23 @@ export const tabAt = (items, named) =>
   );
 
 /**
- * Choose the pinned tab of a page a key names, see pressTabAt. Whether
- * the page has such a tab.
+ * Choose the tab of a page a key names, see pressTabAt. Whether the page
+ * has such a tab.
  * @param {ParentNode} page
  * @param {string} key
  */
 export const pressTab = (page, key) => pressTabAt(page, tabOfKey(key));
 
 /**
- * Choose the pinned tab of a page at a place, the first at 0, as a click
- * on it would, focused, and the tabs brought up to the top where they are
- * far down the page. Whether the page has such a tab.
+ * Choose the tab of a page at a place, the first at 0, as a click on it
+ * would, focused, and the tabs brought up to the top where they are far
+ * down the page. Whether the page has such a tab.
  * @param {ParentNode} page
  * @param {number} at
  */
 export function pressTabAt(page, at) {
   if (at < 0) return false;
-  const list = page.querySelector("[data-pinned-tabs]");
+  const list = page.querySelector("[data-tabs]");
   const tab = list?.querySelectorAll(/** @type {"button"} */ ('[role="tab"]'))[at];
   if (!list || !tab) return false;
   tab.click();
@@ -90,60 +92,34 @@ export function pressTabAt(page, at) {
 }
 
 /**
- * Whether pinned tabs stay at the top, as the mark at their place goes
- * past the bar there, see Tabs, and how much shorter than their cards
- * they are then, for the panel under them to stay where it was
- * @param {boolean} pinned
- */
-function useStuck(pinned) {
-  const mark = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const list = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const [stuck, setStuck] = useState(false);
-  const [spare, setSpare] = useState(0);
-  // The height of the cards, as they last were before they stuck
-  const full = useRef(0);
-  const isStuck = useRef(false);
-  useEffect(() => {
-    const element = mark.current;
-    if (!pinned || !element || typeof IntersectionObserver === "undefined") return undefined;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry) return;
-      const past =
-        !entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0);
-      if (past && !isStuck.current && list.current) full.current = list.current.offsetHeight;
-      isStuck.current = past;
-      setStuck(past);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [pinned]);
-  useLayoutEffect(() => {
-    const height = list.current?.offsetHeight ?? 0;
-    setSpare(stuck ? Math.max(0, full.current - height) : 0);
-  }, [stuck]);
-  return { mark, list, stuck, spare, isStuck };
-}
-
-/**
  * The tab named initial is selected at first, the first without one.
  * onSelect(id): told of each tab the reader chooses, the first as none.
- * @param {{ items: readonly TabItem[], label: string, cards?: boolean, pinned?: boolean, initial?: string, onSelect?: (id: string) => void }} props
+ * @param {{ items: readonly TabItem[], label: string, initial?: string, onSelect?: (id: string) => void }} props
  */
-export function Tabs({ items, label, cards = false, pinned = false, initial, onSelect }) {
+export function Tabs({ items, label, initial, onSelect }) {
   const base = useId();
   const [current, setCurrent] = useState(() => tabAt(items, initial));
   // The tabs of panels kept, once shown
   const [shown, setShown] = useState(() => new Set([items[current]?.id]));
   const heads = useRef(/** @type {(HTMLButtonElement | null)[]} */ ([]));
   const root = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const { mark, list, stuck, spare, isStuck } = useStuck(pinned);
-  // Where the page was in each kept panel left while the tabs stuck,
-  // whether a tab chosen is still to be scrolled to, and whether to the
-  // top of its panel, as one chosen while they stuck is
+  const list = useRef(/** @type {HTMLDivElement | null} */ (null));
+  // Where the page was in each kept panel left past its top, whether a
+  // tab chosen is still to be scrolled to, and whether to the top of its
+  // panel, as one chosen past the top of the panel is
   const scrolls = useRef(/** @type {Map<string, number>} */ (new Map()));
   const moved = useRef(false);
   const upTop = useRef(false);
   const tabId = (/** @type {number} */ at) => `${base}-tab-${at}`;
+
+  // Whether the page is past the top of the panel: the rail stays in view
+  // under the bar, lower than where it starts. Never on a narrow screen,
+  // where the tabs are over the panel and go up with it
+  const past = () => {
+    const top = root.current?.getBoundingClientRect().top;
+    const rail = list.current?.getBoundingClientRect().top;
+    return top !== undefined && rail !== undefined && rail - top > 1;
+  };
 
   /**
    * @param {number} at
@@ -153,21 +129,22 @@ export function Tabs({ items, label, cards = false, pinned = false, initial, onS
     const item = items[at];
     if (!item) return;
     const left = items[current];
+    const beyond = past();
     if (at !== current) {
       // Where the reader was in a kept panel, if past its top
-      if (left?.keep && isStuck.current) scrolls.current.set(left.id, window.scrollY);
+      if (left?.keep && beyond) scrolls.current.set(left.id, window.scrollY);
       else if (left) scrolls.current.delete(left.id);
       moved.current = true;
-      upTop.current = isStuck.current;
+      upTop.current = beyond;
     }
     setCurrent(at);
     if (onSelect) onSelect(at === 0 ? "" : item.id);
     if (item.keep && !shown.has(item.id)) setShown(new Set([...shown, item.id]));
-    if (focus) heads.current[at]?.focus({ preventScroll: isStuck.current });
+    if (focus) heads.current[at]?.focus({ preventScroll: true });
   };
 
   // A kept panel opens where the reader left it, past its top, and
-  // another tab chosen while the tabs stuck at the top of its panel
+  // another tab chosen past the top of its panel at that top
   useLayoutEffect(() => {
     if (!moved.current) return;
     moved.current = false;
@@ -193,56 +170,23 @@ export function Tabs({ items, label, cards = false, pinned = false, initial, onS
     }
   };
 
-  /** @param {TabItem} item */
-  const counted = (item) => {
-    const known = item.count !== undefined && item.count !== null;
-    // A card keeps the line of its count, empty, for its label to stand
-    // where those of the others do
-    return h(
-      "span",
-      { class: cx("tab__count", !known && "tab__count--none"), hidden: !known && !cards },
-      known ? fmt.count(item.count) : cards ? "\u00a0" : "",
-    );
-  };
-
-  /**
-   * The label of a tab, after its key where it has one, and of a pinned
-   * one a mark in its tone, for what its detail says to show on one line
-   * @param {TabItem} item
-   * @param {number} at
-   */
-  const labelled = (item, at) => {
-    const key = pinned ? keyOfTab(at) : null;
-    return [
-      h(
-        "span",
-        { class: "tab__label" },
-        key ? h("span", { class: "tab__key", "aria-hidden": "true" }, key) : null,
-        item.label,
-      ),
-      counted(item),
-      pinned && item.tone
-        ? h("span", { class: `tab__mark tab__mark--${item.tone}`, "aria-hidden": "true" }, "!")
-        : null,
-    ];
-  };
-
   return h(
     "div",
     { class: "tabs-root", ref: root },
-    pinned ? h("div", { class: "tabs__mark", ref: mark, "aria-hidden": "true" }) : null,
     h(
       "div",
       {
         ref: list,
-        class: cx("tabs", cards && "tabs--cards", pinned && "tabs--pinned", stuck && "tabs--stuck"),
+        class: "tabs",
         role: "tablist",
         "aria-label": label,
-        "data-pinned-tabs": pinned ? "" : undefined,
+        "aria-orientation": "vertical",
+        "data-tabs": "",
       },
       items.map((item, at) => {
         const on = at === current;
-        const key = pinned ? keyOfTab(at) : null;
+        const key = keyOfTab(at);
+        const known = item.count !== undefined && item.count !== null;
         return h(
           "button",
           {
@@ -261,20 +205,27 @@ export function Tabs({ items, label, cards = false, pinned = false, initial, onS
             onClick: () => select(at),
             onKeyDown,
           },
-          cards ? h("span", { class: "tab__head" }, labelled(item, at)) : labelled(item, at),
-          cards
+          h(
+            "span",
+            { class: "tab__head" },
+            h(
+              "span",
+              { class: "tab__label" },
+              key ? h("span", { class: "tab__key", "aria-hidden": "true" }, key) : null,
+              item.label,
+            ),
+            known ? h("span", { class: "tab__count" }, fmt.count(item.count)) : null,
+          ),
+          item.detail
             ? h(
                 "span",
                 { class: cx("tab__detail", item.tone && `tab__detail--${item.tone}`) },
-                item.detail || "\u00a0",
+                item.detail,
               )
             : null,
         );
       }),
     ),
-    // What the tabs lost of their height as they stuck, for the panel
-    // not to move up under the reader
-    spare ? h("div", { class: "tabs__spare", style: { height: `${spare}px` } }) : null,
     h(
       "div",
       { class: "tab-panels" },

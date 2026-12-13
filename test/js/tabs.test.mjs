@@ -1,5 +1,5 @@
 // Tabs (components/tabs.js): the tab a page opens on, as its link names
-// it, and the keys that choose pinned tabs.
+// it, and the keys that choose them.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,7 +18,7 @@ test("a link without a tab, or with one the page has not, opens on the first", (
   }
 });
 
-test("the keys of pinned tabs run 1 to 9, then 0 for the tenth", () => {
+test("the keys of the tabs run 1 to 9, then 0 for the tenth", () => {
   assert.deepEqual(
     Array.from({ length: 11 }, (_, at) => keyOfTab(at)),
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", null],

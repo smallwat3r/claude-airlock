@@ -180,13 +180,13 @@ const HELP = [
 ];
 
 /**
- * The pinned tabs of the page, each a command of the palette that chooses
- * it, with its key where it takes one, see pressTabAt
+ * The tabs of the page, each a command of the palette that chooses it,
+ * with its key where it takes one, see pressTabAt
  * @param {HTMLElement | null} main
  * @returns {Command[]}
  */
 function tabCommands(main) {
-  const list = main?.querySelector("[data-pinned-tabs]");
+  const list = main?.querySelector("[data-tabs]");
   if (!main || !list) return [];
   return Array.from(list.querySelectorAll('[role="tab"]')).flatMap((tab, at) => {
     // Its label, after the key shown before it

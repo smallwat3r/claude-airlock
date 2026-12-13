@@ -137,13 +137,14 @@ its 40 most of each list count.
 
 A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration), what `--trace` flagged in it, each line a link to those
-events, and its tabs, in three groups: what happened and what Claude was
-told (events, turns, agents, context), what it ran and touched
-(commands, files, net, tools, access), and its sandbox (health,
-record). Once you scroll past them, the tabs stay at the top of the page
-on one line, with a `!` where one has something wrong. The keys `1` to
-`9` and `0` open the first ten in order, from anywhere on the page, and
-`Ctrl-K` offers them all. Here, the events filtered with
+events, and its tabs down the left, each with its count and a line on
+what it holds, in three groups: what happened and what Claude was told
+(events, turns, agents, context), what it ran and touched (commands,
+files, net, tools, access), and its sandbox (health, record). The tabs
+stay in view as you scroll, and on a narrow screen they wrap above the
+tab's contents. The keys `1` to `9` and `0` open the first ten in
+order, from anywhere on the page, and `Ctrl-K` offers them all. Here,
+the events filtered with
 `what:bash,net`: each command, then the connections it made, each as it
 opened and as it closed, with the process behind it.
 
