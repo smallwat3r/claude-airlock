@@ -49,6 +49,11 @@ _SAYS_NO_MORE = re.compile(
 )
 
 
+# The values of a call's result that say it was stopped: it failed or
+# was refused. A call gone wrong with neither was flagged and no more
+STOPPED = ("failed", "refused")
+
+
 class Trouble(enum.StrEnum):
     """What went wrong is of: a call, the network, a hook, the API, or
     anything else flagged."""
@@ -110,6 +115,16 @@ def _kind(event: Event) -> Trouble:
     return Trouble.OTHER
 
 
+def _flagged(kind: Trouble, values: dict) -> bool:
+    """Whether a trouble was flagged and no more, nothing it is of
+    stopped: a call that neither failed nor was refused, gone wrong by
+    what its lines were flagged for alone (a read that looks like planted
+    instructions, a file of secrets), and anything else flagged."""
+    if kind is Trouble.OTHER:
+        return True
+    return kind is Trouble.CALL and not any(values.get(key) is True for key in STOPPED)
+
+
 @dataclass
 class _Said:
     """Troubles alike, by what they are and the lines that say what went
@@ -120,6 +135,7 @@ class _Said:
     what: str
     head: str
     cause: str
+    flagged: bool = False
     count: int = 0
     first: float = 0.0
     last: float = 0.0
@@ -143,6 +159,7 @@ class _Said:
             "what": self.what,
             "head": self.head,
             "cause": self.cause,
+            "flagged": self.flagged,
             "count": self.count,
             "first": self.first,
             "t": self.last,
@@ -177,7 +194,12 @@ class Troubles:
         kind = _kind(event)
         head, cause = self._told(kind, event, _line(line))
         said = _Said(
-            kind=kind, who=event.who.value, what=event.what, head=head, cause=cause
+            kind=kind,
+            who=event.who.value,
+            what=event.what,
+            head=head,
+            cause=cause,
+            flagged=_flagged(kind, event.fields),
         )
         found = self.alike.get(said.key)
         if found is None:

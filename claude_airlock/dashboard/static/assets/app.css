@@ -3871,6 +3871,11 @@ button.ev__link[aria-pressed="true"] {
   overflow-wrap: anywhere;
 }
 
+/* Of what was flagged and stopped nothing, in the colour of its row */
+.trouble.row--serious .trouble__cause {
+  color: var(--color-serious);
+}
+
 .troubles__end {
   display: flex;
   flex-wrap: wrap;

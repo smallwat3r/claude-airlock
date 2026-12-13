@@ -1244,6 +1244,8 @@ export interface Trouble {
   head: string;
   /** The line that says what went wrong, empty where what it was says it. */
   cause: string;
+  /** Whether it was flagged and no more, nothing it is of stopped: a call that neither failed nor was refused, and anything else flagged. */
+  flagged: boolean;
   /** How many events went wrong so, when the first and the latest happened, and the place and link of the latest. */
   count: number;
   first: number;

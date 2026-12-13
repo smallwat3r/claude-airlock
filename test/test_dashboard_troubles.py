@@ -189,6 +189,49 @@ def test_what_else_was_flagged_says_its_first_alert():
     )
 
 
+def test_what_stopped_nothing_is_flagged_and_no_more():
+    planted = Event(
+        1.0,
+        Who.CLAUDE,
+        "webfetch",
+        ["url: https://x.test", "POSSIBLE INJECTION in https://x.test: ignore"],
+        {"failed": False},
+        "4",
+        call=True,
+        wrong=Wrong.PART,
+        alerts={1},
+    )
+    refused_call = Event(
+        2.0,
+        Who.CLAUDE,
+        "bash",
+        ["$ rm -rf build", "result: REFUSED by user"],
+        {"failed": False, "refused": True},
+        "5",
+        call=True,
+        wrong=Wrong.PART,
+        alerts={1},
+    )
+    removed = Event(
+        3.0, Who.SANDBOX, Kind.TRANSCRIPT, ["removed from the transcript"], {}
+    )
+    removed.wrong = Wrong.THROUGHOUT
+    said = said_of(
+        planted,
+        refused_call,
+        failed(4.0, "6", "make test", PYTEST),
+        refused(5.0, "n7"),
+        removed,
+    )
+    assert [(one["kind"], one["flagged"]) for one in said["troubles"]] == [
+        ("call", True),
+        ("call", False),
+        ("call", False),
+        ("network", False),
+        ("other", True),
+    ]
+
+
 def test_the_first_are_said_the_events_of_the_others_counted():
     events = [failed(float(at), str(at), f"step {at}", "boom") for at in range(60)]
     said = said_of(*events, failed(99.0, "0", "step 0", "boom"))

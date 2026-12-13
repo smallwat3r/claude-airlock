@@ -74,10 +74,10 @@ const FLAGGED_GRAVITY = "serious";
 
 /**
  * How gravely a trouble went wrong: all but what was flagged and no more
- * stopped something
+ * stopped something, a read that looks like planted instructions not
  * @param {Trouble} one
  */
-const troubleGravity = (one) => (one.kind === "other" ? FLAGGED_GRAVITY : "critical");
+const troubleGravity = (one) => (one.flagged ? FLAGGED_GRAVITY : "critical");
 
 /**
  * One trouble: how many times, of what kind, what it was, leading to its

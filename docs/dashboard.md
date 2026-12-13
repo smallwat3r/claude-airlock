@@ -344,8 +344,9 @@ The other tabs:
 What went wrong has a bar at the left of its row and a tint, in the
 colour of its severity. Red for a failed event, a connection denied,
 refused or unanswered, or a command that rewrites history or throws work
-away. Orange for a flagged connection, or a command that changes what
-is trusted. Amber for a command that sends something out, or a file
+away. Orange for what was flagged and stopped nothing, such as a call
+that read what looks like planted instructions, a flagged connection,
+or a command that changes what is trusted. Amber for a command that sends something out, or a file
 written outside the project. Each says so in words too.
 
 The page of a conversation that a running session still writes to
@@ -520,7 +521,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
-| `GET .../ID/troubles` | what went wrong, those alike once with how many times: what each was, the line that says what went wrong, and the place and link of the latest |
+| `GET .../ID/troubles` | what went wrong, those alike once with how many times: what each was, the line that says what went wrong, whether it was flagged and no more, and the place and link of the latest |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the first lines and the last of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
