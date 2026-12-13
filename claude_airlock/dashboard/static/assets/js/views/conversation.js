@@ -47,7 +47,8 @@ import {
 } from "./parts.js";
 import { ChangesTable, linesSaid } from "./changes.js";
 import { PLANTED_QUERY, ToldTab, toldCard } from "./told.js";
-import { TurnsTab, turnsCard } from "./turns.js";
+import { TimelineTab } from "./timeline.js";
+import { SlowestCalls, TurnsTab, turnsCard } from "./turns.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Query } from "../api.js" */
@@ -55,7 +56,7 @@ import { TurnsTab, turnsCard } from "./turns.js";
 /** @import { RankedItem } from "../components/chart.js" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Tone } from "../components/ui.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, ConversationBrief, Destination, EventAnswer, Figures, ListedFigures, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, ConversationBrief, Destination, EventAnswer, Figures, ListedFigures, NamedCount, NetworkTally, OutsideCount, ProjectRef, RanUnder, RecordShelf, Run, RunRef, ToolTimed, Trace, TraceAgent, TraceAnswer, TraceFlagged, TraceRead } from "../types" */
 
 // The most of each list the files tab shows, wide enough for whole paths
 const MOST_FILES = 40;
@@ -267,6 +268,16 @@ function FigureStats({ trace, embedded }) {
 }
 
 /**
+ * What the tokens of a conversation are said with under their sum: those
+ * written, and the share of those read that came from the cache
+ * @param {Figures["tokens"]} tokens
+ */
+export function tokensDetail(tokens) {
+  const out = `${fmt.tokens(tokens.out)} out`;
+  return tokens.in > 0 ? `${out}, ${fmt.percent((tokens.cached / tokens.in) * 100)} cached` : out;
+}
+
+/**
  * What a conversation's calls and steps came to, as its figures say,
  * those of its trace or those a list has
  * @param {Pick<Figures, "calls" | "failed" | "refused" | "tokens" | "cost">} figures
@@ -286,7 +297,7 @@ function spentItems(figures) {
     {
       label: "tokens",
       value: fmt.tokens(tokens.out + tokens.in),
-      detail: `${fmt.tokens(tokens.in)} in ${fmt.tokens(tokens.out)} out ${fmt.tokens(tokens.cached)} cached`,
+      detail: tokensDetail(tokens),
     },
     {
       label: "cost",
@@ -594,29 +605,101 @@ const outsideMarked = (items) =>
     wrong: outside ? { gravity: /** @type {const} */ ("warning"), tag: "outside" } : undefined,
   }));
 
-/** @param {{ trace: TraceRead, live: boolean, opened: Opened }} props */
-function ToolsTab({ trace, live, opened }) {
-  const { tally } = trace;
+/**
+ * The columns of the time each tool took: its calls and how many failed,
+ * their time in all and as a share of the longest's, and the time of one
+ * of them and of the longest
+ * @param {number} longest
+ * @returns {Column<ToolTimed>[]}
+ */
+const toolColumns = (longest) => [
+  { id: "tool", label: "tool", link: true, text: true, cell: (one) => one.tool },
+  { id: "calls", label: "calls", numeric: true, cell: (one) => fmt.count(one.calls) },
+  {
+    id: "failed",
+    label: "fail",
+    numeric: true,
+    cell: (one) => h(FailedCount, { value: one.failed }),
+  },
+  { id: "seconds", label: "time", numeric: true, cell: (one) => fmt.gap(one.seconds) },
+  {
+    id: "share",
+    label: "of the longest",
+    sort: (one) => one.seconds,
+    cell: (one) =>
+      h(
+        "span",
+        { class: "ranked__track tool-share", "aria-hidden": "true" },
+        h("span", {
+          class: "ranked__fill",
+          style: { width: `${longest > 0 ? ((one.seconds / longest) * 100).toFixed(1) : 0}%` },
+        }),
+      ),
+  },
+  {
+    id: "each",
+    label: "each",
+    numeric: true,
+    sort: (one) => (one.calls ? one.seconds / one.calls : 0),
+    cell: (one) => fmt.gap(one.calls ? one.seconds / one.calls : 0),
+  },
+  { id: "longest", label: "longest", numeric: true, cell: (one) => fmt.gap(one.longest) },
+];
+
+/**
+ * What the tools took: the time of each tool's calls, a row each leading
+ * to its events, the slowest calls of all, and the programs run
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened }} props
+ */
+function ToolsTab({ slug, id, trace, live, opened }) {
+  const { tally, timed } = trace;
   // Of a session whose programs show as it runs, none so far
   const yet = programsLive(trace.id, live);
-  return h(
-    "div",
-    { class: "boxes" },
-    h(ListBox, {
-      title: "tool calls",
-      items: ranked(trace.figures.by_tool),
-      opened,
-      all: trace.figures.counted.by_tool?.all,
-      empty: "no tool was called",
-    }),
-    h(ListBox, {
-      title: "programs run",
-      items: tally.programs,
-      opened,
-      all: tally.counted.programs.all,
-      empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
-    }),
-  );
+  const longest = Math.max(0, ...timed.tools.map((one) => one.seconds));
+  return [
+    h(
+      "section",
+      { class: "box tools-time" },
+      h(
+        "h3",
+        { class: "box__title" },
+        "time by tool",
+        timed.tools.length
+          ? h("span", { class: "box__count" }, listedCount(timed.tools.length, timed.counted.tools))
+          : null,
+      ),
+      dataTable({
+        caption: "The time each tool's calls took",
+        rows: timed.tools,
+        rowKey: (one) => one.tool,
+        sortBy: "seconds",
+        columns: toolColumns(longest),
+        rowHref: (one) => link.conversation(slug, id, `what:${one.what}`, "events"),
+        rowClass: (one) => wrongRow(one.failed ? "critical" : null),
+        empty: "no tool was called",
+        compact: true,
+      }),
+    ),
+    h(
+      "div",
+      { class: "tools-slow" },
+      h(
+        "section",
+        { class: "box" },
+        h("h3", { class: "box__title" }, "slowest calls"),
+        timed.slowest.length
+          ? h(SlowestCalls, { calls: timed.slowest, slug, id })
+          : h("p", { class: "text-quiet" }, "no call took any time"),
+      ),
+      h(ListBox, {
+        title: "programs run",
+        items: tally.programs,
+        opened,
+        all: tally.counted.programs.all,
+        empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
+      }),
+    ),
+  ];
 }
 
 /**
@@ -1524,6 +1607,7 @@ function accessCard(tally) {
 // sandbox it ran in and where it is kept
 const TABS = /** @type {const} */ ([
   { id: "events", label: "events" },
+  { id: "timeline", label: "timeline" },
   { id: "turns", label: "turns" },
   { id: "agents", label: "agents" },
   { id: "context", label: "context" },
@@ -1584,6 +1668,7 @@ export function briefCards({ figures, mix }) {
   }
   return {
     events: READING_CARD,
+    timeline: READING_CARD,
     turns: figures ? { detail: fmt.plural(figures.prompts, "prompt") } : READING_CARD,
     agents: figures?.agents ? { count: figures.agents, ...READING_CARD } : READING_CARD,
     context: READING_CARD,
@@ -1639,6 +1724,21 @@ function TraceReading({ brief, embedded, tab, onSelect }) {
 }
 
 /**
+ * The card of the timeline: its slowest call, which a long turn's time
+ * is most often in
+ * @param {TraceRead} trace
+ * @returns {Card}
+ */
+export function timelineCard(trace) {
+  const slowest = trace.timed.slowest[0];
+  if (!slowest) return { detail: trace.figures.calls ? "no call timed" : "no call" };
+  return {
+    detail: `slowest ${slowest.tool} ${fmt.gap(slowest.seconds)}`,
+    tone: slowest.failed ? "serious" : null,
+  };
+}
+
+/**
  * The cards of the tabs, by the id of each
  * @param {TraceRead} trace
  * @param {boolean} live
@@ -1674,6 +1774,7 @@ function tabCards(trace, live) {
     events: tally.wrong
       ? { detail: `${fmt.count(tally.wrong)} wrong`, tone: "serious" }
       : { detail: fmt.plural(figures.prompts, "prompt") },
+    timeline: timelineCard(trace),
     turns: turnsCard(trace.turns),
     network: network.connections
       ? {
@@ -1851,6 +1952,7 @@ function TraceShown({
   /** @type {Record<TabId, Omit<TabItem, "id" | "label">>} */
   const panels = {
     events: { count: trace.events, keep: true, render: () => timeline },
+    timeline: { render: () => h(TimelineTab, { slug, id, trace }) },
     turns: { render: () => h(TurnsTab, { slug, id, trace }) },
     agents: { count: trace.agents.length, render: () => h(AgentsTab, { slug, id, trace }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
@@ -1860,7 +1962,10 @@ function TraceShown({
       count: trace.tally.network.connections,
       render: () => h(NetworkTab, { trace, live }),
     },
-    tools: { count: trace.figures.calls, render: () => h(ToolsTab, { trace, live, opened }) },
+    tools: {
+      count: trace.figures.calls,
+      render: () => h(ToolsTab, { slug, id, trace, live, opened }),
+    },
     access: { render: () => h(AccessTab, { trace, live, opened }) },
     health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
     record: { render: () => h(RecordTab, { trace, project, records, runs, slug }) },

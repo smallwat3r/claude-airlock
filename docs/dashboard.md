@@ -139,8 +139,9 @@ A conversation shows its figures (prompts, calls, tokens, cost, events,
 duration), what `--trace` flagged in it, each line a link to those
 events, and its tabs down the left, each with its count and a line on
 what it holds, in three groups: what happened and what Claude was told
-(events, turns, agents, context), what it ran and touched (commands,
-files, net, tools, access), and its sandbox (health, record). On a wide
+(events, timeline, turns, agents, context), what it ran and touched
+(commands, files, net, tools, access), and its sandbox (health,
+record). On a wide
 screen the tabs and a tab's contents are a box as high as the window:
 with the pointer over the contents they scroll on their own, each tab
 keeping its place, and over the tabs the page scrolls, past the title
@@ -186,6 +187,20 @@ refused](img/dashboard-conversation.png)
     did. The filter shows it as a `link:` term, so more words narrow it
     further. A row tied to nothing else, such as a file read that ran
     no program, has no follow button.
+- **timeline**: where the time went, as a chart. Time runs left to
+  right: each turn is a band from your prompt to what Claude did last,
+  the model's steps are ticks, and each tool call is a bar for as long
+  as it ran. Claude's calls get a lane per tool, the slowest tools
+  first, and each subagent gets a lane of its own. Under them are the
+  connections and the sandbox's memory and CPU, so a spike sits under
+  what caused it. Failed calls and refused connections are red, calls
+  still running are dashed. A pause of over a minute, such as Claude
+  waiting for your next prompt, is folded to a narrow grey gap that
+  says how long it was. Drag across the chart to zoom in, and `zoom
+  out` or `Escape` to see it all again. Pointing at a bar says what it
+  was, and a click shows it in the events. With the chart focused, the
+  arrow keys step from one call or connection to the next and `Enter`
+  opens it.
 - **turns**: one row for each of your prompts, from it to the next. How
   long Claude worked on it, and a bar of where that time went: the
   model's thinking and writing, then its tool calls (calls that ran side
@@ -255,7 +270,10 @@ refused](img/dashboard-conversation.png)
   `docker/allowed-domains.txt` of your checkout before
   `claude-airlock --net-reload`. Requests to another port or to an
   address are counted apart: the allowlist cannot let them through.
-- **tools**: the tool calls by tool, and the programs run.
+- **tools**: the time each tool's calls took: how many there were, how
+  many failed, their total, the average and the longest, each row
+  showing that tool's calls in the events. Then the slowest calls of the
+  conversation, with why they were made, and the programs run.
 - **access**: what the sandbox reached past its work: the files of
   secrets its processes opened, the sockets it listened on, and each use
   of the SSH agent or the Docker socket.
@@ -442,6 +460,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
+| `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
 | `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust` or `reached` |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |

@@ -1370,6 +1370,10 @@ svg {
   list-style: none;
 }
 
+.turn-calls > li {
+  overflow-wrap: anywhere;
+}
+
 .turn-calls__why {
   display: block;
 }
@@ -2976,6 +2980,248 @@ button.ev__link:hover {
   text-align: right;
 }
 
+/* The timeline of a conversation: its lanes in bands, the names on the
+   left, the turns washed, the calls as bars and what failed red, the
+   pauses folded to a grey gap. A drag across it zooms, so the page does
+   not take it as a scroll sideways */
+.timeline {
+  min-width: 0;
+  border: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.timeline__body {
+  position: relative;
+}
+
+.timeline__body:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.timeline__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.timeline__svg--dragging {
+  cursor: col-resize;
+}
+
+.timeline__band {
+  fill: transparent;
+}
+
+.timeline__band--odd {
+  fill: var(--color-surface-sunken);
+}
+
+.timeline__name {
+  fill: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.timeline__fold rect {
+  fill: var(--color-grid);
+}
+
+.timeline__fold-label {
+  fill: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.timeline__turn {
+  fill: var(--color-kind-chat-tint);
+  stroke: var(--color-kind-chat);
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__turn-name {
+  fill: var(--color-kind-chat);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+.timeline__step {
+  stroke: var(--color-kind-chat);
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__call {
+  fill: var(--color-kind-tools);
+}
+
+.timeline__call--agent {
+  fill: var(--color-series-1);
+}
+
+.timeline__call--failed {
+  fill: var(--color-critical);
+}
+
+.timeline__call--running {
+  fill-opacity: 0.35;
+  stroke: var(--color-kind-tools);
+  stroke-width: var(--size-hairline);
+  stroke-dasharray: 2 2;
+}
+
+.timeline__net {
+  fill: var(--color-kind-net);
+}
+
+.timeline__net--failed {
+  fill: var(--color-critical);
+}
+
+.timeline__area {
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__area--memory {
+  fill: var(--color-series-wash);
+  stroke: var(--color-series-1);
+}
+
+.timeline__area--cpu {
+  fill: transparent;
+  stroke: var(--color-series-2);
+}
+
+/* The moments marked across it: a prompt, faint and dotted, then a
+   compaction, an error of the API and the user stopping Claude, each a
+   line and a glyph on the lane of the turns */
+.timeline__mark {
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__mark--prompt {
+  stroke: var(--color-limit);
+  stroke-dasharray: 1 3;
+}
+
+.timeline__mark--compact {
+  stroke: var(--color-warning);
+}
+
+.timeline__mark--api {
+  stroke: var(--color-kind-tools);
+  stroke-dasharray: 3 2;
+}
+
+.timeline__mark--stopped {
+  stroke: var(--color-critical);
+  stroke-dasharray: 3 2;
+}
+
+.timeline__glyph--compact {
+  fill: var(--color-warning);
+}
+
+.timeline__glyph--api {
+  fill: var(--color-kind-tools);
+}
+
+.timeline__glyph--stopped {
+  fill: var(--color-critical);
+}
+
+.timeline__pointed {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__drag {
+  fill: var(--color-series-wash);
+  stroke: var(--color-series-1);
+  stroke-width: var(--size-hairline);
+}
+
+.timeline__hit--link {
+  cursor: pointer;
+}
+
+.timeline__swatch {
+  display: inline-block;
+  width: var(--size-swatch);
+  height: var(--size-indicator);
+  background: var(--color-kind-tools);
+}
+
+.timeline__swatch--turn {
+  height: var(--size-swatch);
+  background: var(--color-kind-chat-tint);
+  border: var(--size-hairline) solid var(--color-kind-chat);
+}
+
+.timeline__swatch--step {
+  width: var(--size-hairline);
+  height: var(--size-swatch);
+  background: var(--color-kind-chat);
+}
+
+.timeline__swatch--failed {
+  background: var(--color-critical);
+}
+
+.timeline__swatch--running {
+  background: transparent;
+  border: var(--size-hairline) dashed var(--color-kind-tools);
+}
+
+.timeline__swatch--net {
+  width: var(--size-indicator);
+  height: var(--size-swatch);
+  background: var(--color-kind-net);
+}
+
+.timeline__swatch--fold {
+  height: var(--size-swatch);
+  background: var(--color-grid);
+}
+
+.timeline__tip {
+  max-width: var(--size-tooltip);
+}
+
+.timeline__tip-row {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.timeline__tip-row--line {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.timeline__tip-row--line .tooltip__value {
+  text-align: left;
+}
+
+/* The time each tool took, and its share of the longest's as a bar,
+   over the slowest calls, twice as wide as the programs run beside them
+   where there is room */
+.tool-share {
+  display: block;
+  min-width: var(--size-tab-min);
+}
+
+.tools-slow {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+@media (max-width: 56rem) {
+  .tools-slow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Dialogs: the palette and the keys */
 
 .backdrop {
@@ -3507,6 +3753,20 @@ button.ev__link:hover {
 
   .tab[aria-selected="true"] {
     border-left-color: Highlight;
+  }
+
+  .timeline__call,
+  .timeline__net,
+  .timeline__step,
+  .timeline__turn {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+
+  .timeline__call--failed,
+  .timeline__net--failed {
+    fill: Mark;
+    stroke: CanvasText;
   }
 }
 

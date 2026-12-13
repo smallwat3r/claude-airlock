@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunsPage, RunsPayload, TraceAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -301,6 +301,13 @@ export const api = {
    */
   turns: (slug, id, signal) =>
     /** @type {Promise<TurnsAnswer>} */ (get(`${conversationPath(slug, id)}/turns`, signal)),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  timeline: (slug, id, signal) =>
+    /** @type {Promise<TimelineAnswer>} */ (get(`${conversationPath(slug, id)}/timeline`, signal)),
   /**
    * @param {string} slug
    * @param {string} id

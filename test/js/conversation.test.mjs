@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { briefCards } from "/assets/js/views/conversation.js";
+import { briefCards, timelineCard, tokensDetail } from "/assets/js/views/conversation.js";
 
 const FIGURES = {
   prompts: 3,
@@ -72,4 +72,23 @@ test("the others, and all of them before the figures are made, are being read", 
   }
   const none = briefCards({ ...brief(), figures: null, mix: null });
   for (const card of Object.values(none)) assert.deepEqual(card, { detail: "reading" });
+});
+
+test("the card of the timeline says its slowest call, in a tone where it failed", () => {
+  /** @param {object[]} slowest @param {number} [calls] */
+  const trace = (slowest, calls = 3) =>
+    /** @type {never} */ ({ timed: { slowest }, figures: { calls } });
+  const slow = { seconds: 13.4, tool: "Bash", failed: false };
+  assert.deepEqual(timelineCard(trace([slow])), { detail: "slowest Bash 13.4s", tone: null });
+  assert.equal(timelineCard(trace([{ ...slow, failed: true }])).tone, "serious");
+  assert.deepEqual(timelineCard(trace([])), { detail: "no call timed" });
+  assert.deepEqual(timelineCard(trace([], 0)), { detail: "no call" });
+});
+
+test("the tokens are said by those written and the share read from the cache", () => {
+  assert.equal(
+    tokensDetail({ out: 27500, in: 1200000, cached: 1150000, steps: 3 }),
+    "27.5K out, 96% cached",
+  );
+  assert.equal(tokensDetail({ out: 12, in: 0, cached: 0, steps: 1 }), "12 out");
 });

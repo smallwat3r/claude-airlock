@@ -141,7 +141,7 @@ export const lineShown = (call) =>
  * with why Claude made it
  * @param {{ calls: readonly SlowCall[], slug: string, id: string }} props
  */
-function SlowestCalls({ calls, slug, id }) {
+export function SlowestCalls({ calls, slug, id }) {
   return h(
     "ol",
     { class: "turn-calls" },

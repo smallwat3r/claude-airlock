@@ -4,7 +4,8 @@ database that a page asks a part of at a time.
 
   about     what is said of the trace whole: its header, title and
             figures, what its events come to (see Tally), its turns (see
-            turns.py), the files it changed (see changes.py), what its
+            turns.py), its timeline and what each tool took (see
+            timeline.py), the files it changed (see changes.py), what its
             commands do, when it was made, and what whoever saves it
             notes of it (see TraceView.save)
   events    each event, in the order they happened: what a list gives
@@ -67,6 +68,7 @@ from .commands import (
     made_commands,
 )
 from .ties import Tied, tied
+from .timeline import Timeline
 from .told import Told
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 from .turns import Turns
@@ -459,6 +461,7 @@ class TraceView:
             "changes": _changes_counted(self.changes),
             "commands": self._about.get("commands", {}),
             "told": self._about.get("told") or Told().said(),
+            "timed": self._about.get("timed") or Timeline().timed(),
             "why": self.why,
         }
 
@@ -471,6 +474,12 @@ class TraceView:
     def turns(self) -> dict[str, Any]:
         """Its turns and what they come to, see turns.py."""
         return dict(self._about.get("turns") or Turns().said(0))
+
+    @property
+    def timeline(self) -> dict[str, Any]:
+        """When each of its calls ran, its steps came, its connections
+        were opened and what is marked across it, see timeline.py."""
+        return dict(self._about.get("timeline") or Timeline().said())
 
     def _spans(self) -> list[tuple[int, int]]:
         """The places each of its turns spans, from its first up to its
@@ -628,6 +637,7 @@ def made_view(
     tally = Tally(proxied_containers(traced.events))
     agents = Agents()
     turns = Turns()
+    timeline = Timeline()
     changes = Changes()
     told = Told()
     ties = tied(traced.events)
@@ -638,6 +648,7 @@ def made_view(
             tally.add(event)
             agents.add(place, event)
             turns.add(place, event)
+            timeline.add(place, event)
             changes.add(place, event)
             told.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
@@ -648,6 +659,7 @@ def made_view(
                 db.executemany(EVENT_ADDED, rows)
                 rows.clear()
     db.executemany(EVENT_ADDED, rows)
+    timeline.ended()
     commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,
@@ -663,6 +675,8 @@ def made_view(
         "tally": tally.said(),
         "agents": agents.said(),
         "turns": turns.said(len(traced.events), traced.figures.cost),
+        "timeline": timeline.said(),
+        "timed": timeline.timed(),
         "changes": changes.said(),
         "commands": commands.said(),
         "told": told.said(),

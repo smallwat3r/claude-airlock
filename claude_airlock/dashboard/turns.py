@@ -75,7 +75,7 @@ def _count(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _took(value: object) -> float:
+def took_of(value: object) -> float:
     """How long a call took, as its result says, nothing of what is no
     time."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -83,7 +83,7 @@ def _took(value: object) -> float:
     return float(value) if math.isfinite(value) and value > 0 else 0.0
 
 
-def _line(value: object) -> str:
+def line_of(value: object) -> str:
     """Text the session gave, on one line and cut to the width of a
     preview."""
     return flat(value)[:PREVIEW_WIDTH] if isinstance(value, str) else ""
@@ -199,7 +199,7 @@ class Turn:
         self.connections += 1
         name = values.get("name") or values.get("address")
         if isinstance(name, str) and len(self.hosts) < MOST_HOSTS:
-            self.hosts[_line(name)] = None
+            self.hosts[line_of(name)] = None
 
     def _step(self, event: Event) -> None:
         values = event.fields
@@ -228,13 +228,13 @@ class Turn:
         if stage == Stage.CALL:
             self.running[event.link] = event.when
             return
-        seconds = _took(values.get("seconds"))
+        seconds = took_of(values.get("seconds"))
         began = self.running.pop(event.link, event.when)
         if stage == Stage.RESULT:
             seconds = seconds or max(0.0, event.when - began)
         ended = began + seconds
         self.worked = max(self.worked, ended)
-        tool = _line(values.get("tool")) or event.what
+        tool = line_of(values.get("tool")) or event.what
         if event.who is Who.CLAUDE:
             self.spans.append((began, ended))
             self.tools[tool] = self.tools.get(tool, 0.0) + seconds
@@ -243,7 +243,7 @@ class Turn:
             event.link,
             place,
             tool,
-            _line(event.lines[0] if event.lines else ""),
+            line_of(event.lines[0] if event.lines else ""),
             why_of(event),
             values.get("failed") is True,
         )
@@ -258,7 +258,7 @@ class Turn:
             return
         path = file_path(asked)
         if path is not None:
-            self.files[_line(path)] = None
+            self.files[line_of(path)] = None
 
     def ended(self, end: int, until: float | None) -> None:
         """Its events end before the place given. A call whose result has
@@ -356,7 +356,9 @@ class Turns:
             first_line = event.lines[0] if event.lines else ""
             outside = event.fields.get("not_from_you") is True
             self.turns.append(
-                Turn(len(self.turns) + 1, place, event.when, _line(first_line), outside)
+                Turn(
+                    len(self.turns) + 1, place, event.when, line_of(first_line), outside
+                )
             )
             return
         if self.turns and not self.more:

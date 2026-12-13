@@ -813,6 +813,17 @@ class Dashboard:
         view, _ = self._trace(slug, conversation, wait)
         return {"schema": SCHEMA, "made": view.made, **view.turns}
 
+    def timeline(self, slug: str, conversation: str, wait: float | None = None) -> dict:
+        """When the calls of a conversation ran, its steps came and its
+        connections were opened, see timeline.py, over the span of each
+        of its turns."""
+        view, _ = self._trace(slug, conversation, wait)
+        turns = [
+            {key: turn[key] for key in ("n", "start", "took", "prompt", "first")}
+            for turn in view.turns["turns"]
+        ]
+        return {"schema": SCHEMA, "made": view.made, **view.timeline, "turns": turns}
+
     def changes(self, slug: str, conversation: str, wait: float | None = None) -> dict:
         """The files a conversation changed, each with the calls that
         changed it, see changes.py."""

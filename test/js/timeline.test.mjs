@@ -1,0 +1,269 @@
+// The timeline of a conversation (components/timeline.js): the spans of
+// what happened joined, the axis folding the pauses, its times, the lanes
+// of the tools and subagents, what a pointer points and where it leads.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  activity,
+  foldedAxis,
+  healthWithin,
+  lanesOf,
+  pointedAt,
+  pointedHref,
+  pointedSaid,
+  timelineSaid,
+  timeTicks,
+} from "/assets/js/components/timeline.js";
+
+const NOTHING = {
+  schema: 1,
+  made: 0,
+  start: 1000,
+  end: 2000,
+  calls: [],
+  steps: [],
+  net: [],
+  marks: [],
+  counted: { calls: 0, steps: 0, net: 0, marks: 0 },
+  turns: [],
+};
+
+/**
+ * A call of a tool, Claude's own unless of a subagent
+ * @param {number} t
+ * @param {number} seconds
+ * @param {string} tool
+ * @param {object} [more]
+ */
+const call = (t, seconds, tool, more = {}) => ({
+  t,
+  seconds,
+  tool,
+  lane: "",
+  failed: false,
+  running: false,
+  i: t,
+  link: String(t),
+  line: `$ ${tool}`,
+  ...more,
+});
+
+test("what happened is joined where it meets, a moment its own span", () => {
+  const answer = {
+    ...NOTHING,
+    turns: [{ n: 1, start: 1000, took: 100, prompt: "go", first: 0 }],
+    calls: [call(1050, 80, "Bash"), call(1500, 5, "Read")],
+    net: [{ t: 1600, host: "a", failed: false, i: 9, link: "n1" }],
+  };
+  assert.deepEqual(activity(answer), [
+    [1000, 1130],
+    [1500, 1505],
+    [1600, 1600],
+  ]);
+});
+
+test("a pause past a minute is folded to a narrow gap, the runs as wide as they were long", () => {
+  const axis = foldedAxis(
+    [
+      [0, 100],
+      [130, 200],
+      [3800, 3900],
+    ],
+    null,
+    10,
+    1000,
+  );
+  // The pause of 30 seconds is kept, the hour is folded
+  assert.equal(axis.runs.length, 2);
+  assert.equal(axis.folds.length, 1);
+  assert.equal(axis.folds[0]?.seconds, 3600);
+  assert.equal(axis.x(0), 10);
+  assert.ok(Math.abs(axis.x(3900) - 1010) < 1e-9);
+  // 300 seconds over the 1000 pixels less the fold's, 200 then 100
+  const scale = (1000 - 32) / 300;
+  assert.ok(Math.abs(axis.x(200) - (10 + 200 * scale)) < 1e-9);
+  assert.ok(Math.abs(axis.x(3800) - (10 + 200 * scale + 32)) < 1e-9);
+  // A time in the fold is drawn across it, and the place is read back
+  const middle = axis.x(2000);
+  assert.ok(middle > axis.x(200) && middle < axis.x(3800));
+  for (const t of [0, 50, 150, 3850, 3900])
+    assert.ok(Math.abs(axis.t(axis.x(t)) - t) < 1e-6, String(t));
+});
+
+test("a zoom runs edge to edge, the pauses within it folded still", () => {
+  const spans = /** @type {[number, number][]} */ ([
+    [0, 100],
+    [500, 600],
+  ]);
+  const axis = foldedAxis(spans, [50, 560], 0, 500);
+  assert.equal(axis.from, 50);
+  assert.equal(axis.to, 560);
+  assert.equal(axis.folds.length, 1);
+  assert.equal(axis.x(50), 0);
+  assert.equal(axis.x(560), 500);
+});
+
+test("a lone moment between pauses is drawn with some width", () => {
+  const axis = foldedAxis(
+    [
+      [0, 100],
+      [1000, 1000],
+    ],
+    null,
+    0,
+    800,
+  );
+  const last = axis.runs.at(-1);
+  assert.ok(last && last.x1 - last.x0 > 0);
+});
+
+test("the axis names round times, as far apart as there is room for", () => {
+  const axis = foldedAxis([[1000, 1600]], null, 0, 600);
+  const ticks = timeTicks(axis);
+  assert.ok(ticks.length >= 2);
+  for (const t of ticks) assert.equal(t % 60, 0, String(t));
+  for (let place = 1; place < ticks.length; place += 1) {
+    const at = /** @type {number} */ (ticks[place]);
+    const before = /** @type {number} */ (ticks[place - 1]);
+    assert.ok(axis.x(at) - axis.x(before) >= 96);
+  }
+});
+
+test("a tool Claude's calls took the longest in has a lane, the others share one, a subagent has its own", () => {
+  const tools = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+  const answer = {
+    ...NOTHING,
+    turns: [{ n: 1, start: 1000, took: 10, prompt: "go", first: 0 }],
+    steps: [{ t: 1001, lane: "" }],
+    calls: [
+      ...tools.map((tool, place) => call(1000 + place, 10 - place, tool)),
+      call(1002, 1, "Read", { lane: "a2", link: "a2.1" }),
+      call(1003, 1, "Grep", { lane: "a10", link: "a10.1" }),
+    ],
+    net: [{ t: 1005, host: "a", failed: true, i: 3, link: "n1" }],
+  };
+  const agents = [{ link: "a2", kind: "Explore" }];
+  const { lanes, laneOf } = lanesOf(answer, /** @type {never} */ (agents), true);
+  assert.deepEqual(
+    lanes.map((lane) => lane.name),
+    [
+      "turns",
+      "model",
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "2 more tools",
+      "a2 Explore",
+      "a10",
+      "net",
+      "memory",
+      "cpu",
+    ],
+  );
+  assert.equal(laneOf(call(1, 1, "A")), "tool:A");
+  assert.equal(laneOf(call(1, 1, "I")), "tool:*");
+  assert.equal(laneOf(call(1, 1, "Read", { lane: "a2" })), "agent:a2");
+});
+
+test("a pointer points the nearest of what is drawn on its lane, the narrowest of those it is over", () => {
+  const drawn = [
+    { lane: 1, x0: 10, x1: 100, t: 1, kind: "call", of: call(1, 9, "Agent") },
+    { lane: 1, x0: 40, x1: 42, t: 2, kind: "call", of: call(2, 1, "Read") },
+    { lane: 2, x0: 40, x1: 42, t: 3, kind: "call", of: call(3, 1, "Bash") },
+  ];
+  assert.equal(pointedAt(/** @type {never} */ (drawn), 1, 41)?.of.tool, "Read");
+  assert.equal(pointedAt(/** @type {never} */ (drawn), 1, 60)?.of.tool, "Agent");
+  assert.equal(pointedAt(/** @type {never} */ (drawn), 1, 103)?.of.tool, "Agent");
+  assert.equal(pointedAt(/** @type {never} */ (drawn), 1, 120), null);
+  assert.equal(pointedAt(/** @type {never} */ (drawn), 3, 41), null);
+});
+
+test("a call leads to it in the events, a turn to its events, a mark to those of its kind in its turn", () => {
+  const turns = [
+    { n: 1, start: 1000, took: 10, prompt: "go", first: 0 },
+    { n: 2, start: 2000, took: 10, prompt: "on", first: 9 },
+  ];
+  /** @param {object} pointed */
+  const href = (pointed) => pointedHref(/** @type {never} */ (pointed), turns, "api", "c1");
+  assert.equal(
+    href({ kind: "call", of: call(1, 1, "Bash", { link: "a2.7" }) }),
+    "#/projects/api/conversations/c1?q=link%3Aa2.7&tab=events",
+  );
+  assert.equal(
+    href({ kind: "net", of: { link: "n3" } }),
+    "#/projects/api/conversations/c1?q=link%3An3&tab=events",
+  );
+  assert.equal(
+    href({ kind: "turn", of: turns[1] }),
+    "#/projects/api/conversations/c1?q=turn%3A2&tab=events",
+  );
+  assert.equal(
+    href({ kind: "mark", of: { t: 2005, kind: "api", i: 12 } }),
+    "#/projects/api/conversations/c1?q=turn%3A2+what%3Aapi&tab=events",
+  );
+  assert.equal(href({ kind: "step", of: { t: 1 } }), null);
+});
+
+test("the tooltip says a call's tool, its subagent, when it started, how long it ran and its line", () => {
+  const said = pointedSaid(
+    /** @type {never} */ ({
+      kind: "call",
+      of: call(1000, 2.5, "Read", { lane: "a2", failed: true }),
+    }),
+    1000,
+    1100,
+  );
+  assert.equal(said.title, "Read of a2, failed");
+  assert.equal(said.tone, "critical");
+  assert.deepEqual(
+    said.rows.map(([name]) => name),
+    ["started", "took", ""],
+  );
+  assert.equal(said.rows[1]?.[1], "2.5s");
+  const running = pointedSaid(
+    /** @type {never} */ ({ kind: "call", of: call(1000, 4, "Bash", { running: true }) }),
+    1000,
+    1100,
+  );
+  assert.equal(running.rows[1]?.[0], "running for");
+});
+
+test("what the timeline holds is said in a line", () => {
+  const answer = {
+    ...NOTHING,
+    calls: [call(1000, 1, "Bash", { failed: true }), call(1001, 1, "Read")],
+    net: [{ t: 1005, host: "a", failed: true, i: 3, link: "n1" }],
+    counted: { calls: 2, steps: 0, net: 1, marks: 0 },
+  };
+  const said = timelineSaid(answer, 1000, 1100);
+  assert.match(said, /2 calls, 1 failed, 1 connection, 1 refused$/);
+});
+
+test("a measure of the health runs edge to edge, as it was between the samples either side", () => {
+  const points = [
+    { t: 0, memory: 100 },
+    { t: 10, memory: 200 },
+    { t: 20, memory: null },
+    { t: 30, memory: 400 },
+  ];
+  const memory = (/** @type {{ memory: number | null }} */ point) => point.memory;
+  assert.deepEqual(healthWithin(/** @type {never} */ (points), memory, 5, 20), [
+    [5, 150],
+    [10, 200],
+    [20, 300],
+  ]);
+  assert.deepEqual(healthWithin(/** @type {never} */ (points), memory, 0, 10), [
+    [0, 100],
+    [10, 200],
+  ]);
+  // Past the samples, none is made up
+  assert.deepEqual(healthWithin(/** @type {never} */ (points), memory, 25, 50), [
+    [25, 350],
+    [30, 400],
+  ]);
+});

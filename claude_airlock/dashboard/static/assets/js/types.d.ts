@@ -773,6 +773,7 @@ export interface TraceRead {
   changes: ChangesCounted;
   commands: CommandCounts;
   told: Told;
+  timed: TraceTimed;
   why: "";
 }
 
@@ -1080,6 +1081,91 @@ export interface TurnsAnswer extends TurnsTime {
   turns: Turn[];
   more: number;
   context: TurnsContext;
+}
+
+/** A call as the timeline draws it, once its result came or as far as the trace goes. */
+export interface TimelineCall {
+  /** When it started, and how long it ran, in seconds. */
+  t: number;
+  seconds: number;
+  tool: string;
+  /** The subagent it is of, a3, empty of Claude's own. */
+  lane: string;
+  failed: boolean;
+  /** Whether its result has not come. */
+  running: boolean;
+  /** The place of its event, and its number, which the events follow it by. */
+  i: number;
+  link: string;
+  /** Its first line, as the events show it. */
+  line: string;
+}
+
+/** A step of the model's, as its answer came: of a subagent's, its number. */
+export interface TimelineStep {
+  t: number;
+  lane: string;
+}
+
+/** A connection opened, or refused, as the timeline draws it. */
+export interface TimelineConnection {
+  t: number;
+  /** Where it went, its name where known, else its address. */
+  host: string;
+  failed: boolean;
+  i: number;
+  /** Its number, n2, which the events follow it by. */
+  link: string;
+}
+
+/** A moment marked across the timeline. */
+export interface TimelineMark {
+  t: number;
+  kind: "prompt" | "compact" | "api" | "stopped";
+  i: number;
+}
+
+/** A turn as the timeline draws it: from its prompt, for as long as Claude worked. */
+export interface TimelineTurn {
+  n: number;
+  start: number;
+  took: number;
+  prompt: string;
+  /** The place of its prompt's event. */
+  first: number;
+}
+
+/** GET .../timeline: when the calls of a conversation ran, its steps came and its connections were opened, the first of each said and all of them counted. */
+export interface TimelineAnswer {
+  schema: Schema;
+  made: number;
+  /** When its first and last events were, null of none. */
+  start: number | null;
+  end: number | null;
+  calls: TimelineCall[];
+  steps: TimelineStep[];
+  net: TimelineConnection[];
+  marks: TimelineMark[];
+  counted: { calls: number; steps: number; net: number; marks: number };
+  turns: TimelineTurn[];
+}
+
+/** What the calls of a tool took: how many, how many failed, their time and the longest, in seconds. */
+export interface ToolTimed {
+  tool: string;
+  /** What its events are, which the events are chosen by (what:bash). */
+  what: string;
+  calls: number;
+  failed: number;
+  seconds: number;
+  longest: number;
+}
+
+/** What each tool took, those that took the longest first, the slowest calls of all, and how many tools there were. */
+export interface TraceTimed {
+  tools: ToolTimed[];
+  slowest: SlowCall[];
+  counted: { tools: number };
 }
 
 /** What the files a conversation changed come to: the calls on those not listed, and of all the calls and the lines they added and removed. */
