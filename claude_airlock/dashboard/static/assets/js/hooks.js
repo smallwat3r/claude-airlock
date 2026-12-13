@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
+import { scrollerOf, viewOf } from "./dom.js";
 import { goLocked } from "./router.js";
 
 /** @import { RefObject } from "preact" */
@@ -97,17 +98,20 @@ export function useThrottled(value, ms) {
   return shown;
 }
 
-// How far below the view the end of a list asks for more, a screen
+// How far below the view the end of a list asks for more, a screen, of
+// the box it scrolls in or of the window
 const NEAR_END = "0px 0px 100% 0px";
 
 /**
- * Whether the end of a list is in view, or as near as it asks for more at
+ * Whether the end of a list is in view, or as near as it asks for more
+ * at, in the box it scrolls in, of the page the window
  * @param {Element | null} end
  */
 function nearEnd(end) {
   if (!(end instanceof HTMLElement) || !end.isConnected || end.offsetParent === null) return false;
   const box = end.getBoundingClientRect();
-  return box.top < window.innerHeight * 2 && box.bottom > 0;
+  const view = viewOf(scrollerOf(end));
+  return box.top < view.bottom + (view.bottom - view.top) && box.bottom > view.top;
 }
 
 /**
@@ -128,7 +132,7 @@ export function useNearEnd(end, more) {
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) latest.current();
       },
-      { rootMargin: NEAR_END },
+      { root: scrollerOf(element), rootMargin: NEAR_END },
     );
     observer.observe(element);
     return () => observer.disconnect();

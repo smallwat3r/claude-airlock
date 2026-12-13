@@ -9,7 +9,7 @@
 import { h } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isStale, Latest, Locked, MOST_NAMES, MOST_TEXTS, Stale } from "../api.js";
-import { cx, keep, kept } from "../dom.js";
+import { cx, keep, kept, scrollerOf, viewOf } from "../dom.js";
 import * as fmt from "../format.js";
 import { useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
@@ -870,8 +870,9 @@ function edgeAt(list, newest) {
 
 /**
  * Where the end of a list that a trace grows at is in the view, see
- * edgeAt. Null where the reader is not at that end, but further in the
- * list or before it, or where the list is not shown, its tab not open.
+ * edgeAt: of the box it scrolls in, of the page the window. Null where
+ * the reader is not at that end, but further in the list or before it,
+ * or where the list is not shown, its tab not open.
  * @param {HTMLElement | null} list
  * @param {boolean} newest
  * @returns {number | null}
@@ -879,7 +880,8 @@ function edgeAt(list, newest) {
 function edgeOf(list, newest) {
   if (!list || list.offsetParent === null) return null;
   const edge = edgeAt(list, newest);
-  return edge > -EDGE_PX && edge < window.innerHeight + EDGE_PX ? edge : null;
+  const view = viewOf(scrollerOf(list));
+  return edge > view.top - EDGE_PX && edge < view.bottom + EDGE_PX ? edge : null;
 }
 
 /**
@@ -1051,7 +1053,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
     const newest = shown.newest;
     const keep = () => {
       const moved = edgeAt(element, newest) - was;
-      if (moved) window.scrollBy(0, moved);
+      if (moved) (scrollerOf(element) ?? window).scrollBy(0, moved);
     };
     keep();
     // And as the rows come into view, each drawn at its own height then,

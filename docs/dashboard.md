@@ -140,13 +140,16 @@ duration), what `--trace` flagged in it, each line a link to those
 events, and its tabs down the left, each with its count and a line on
 what it holds, in three groups: what happened and what Claude was told
 (events, turns, agents, context), what it ran and touched (commands,
-files, net, tools, access), and its sandbox (health, record). The tabs
-stay in view as you scroll, and on a narrow screen they wrap above the
-tab's contents. The keys `1` to `9` and `0` open the first ten in
-order, from anywhere on the page, and `Ctrl-K` offers them all. While
-a long conversation is read, which takes a few seconds, the page already
-shows its title, figures, tools and files, and the tabs to come. Here,
-the events filtered with
+files, net, tools, access), and its sandbox (health, record). On a wide
+screen the page fits the window: a tab's contents scroll on their own
+under the pointer, each tab keeping its place, while the conversation's
+title and figures stay in view. On a session's page the conversation is
+a box as high as the window. On a narrow screen the tabs wrap above the
+contents and the page scrolls. The keys `1` to `9` and `0` open the
+first ten in order, from anywhere on the page, and `Ctrl-K` offers them
+all. While a long conversation is read, which takes a few seconds, the
+page already shows its title, figures, tools and files, and the tabs to
+come. Here, the events filtered with
 `what:bash,net`: each command, then the connections it made, each as it
 opened and as it closed, with the process behind it.
 

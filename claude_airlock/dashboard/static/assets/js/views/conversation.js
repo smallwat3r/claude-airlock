@@ -1985,8 +1985,12 @@ export function Conversation({ project: slug, conversation: id, q, tab }) {
       back: [name, link.project(slug)],
     });
   }
-  return [
+  // Its head over its body, which fills the window where the panel of
+  // its tabs scrolls within (see .conversation-page of app.css)
+  return h(
+    "div",
+    { class: "conversation-page" },
     h(ConversationHeader, { name, slug, id, answer: trace.answer, brief: trace.brief }),
     h(ConversationBody, { slug, id, trace, embedded: false, q, tab }),
-  ];
+  );
 }

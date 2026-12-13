@@ -1,14 +1,16 @@
 // Tabs, as the ARIA pattern has them: arrows move between them, the panel
 // follows the selection. A rail down the left of the panel, each tab
 // saying what its panel holds: its key, its label and count, and a detail
-// in its tone. The rail stays in view under the bar at the top as the
-// page scrolls, and the keys 1 to 9 and 0 choose them (see pressTab). On
-// a narrow screen the tabs are a grid over the panel, wrapped, never one
-// line to scroll along.
+// in its tone. The keys 1 to 9 and 0 choose them (see pressTab). On a
+// screen wide and tall enough, the rail and the panel take the height of
+// the window, and each scrolls what it holds under the pointer, the panel
+// as each tab was left: what a tab holds can be long, a conversation's
+// events. On a narrow screen the tabs are a grid over the panel, wrapped,
+// never one line to scroll along, and the page scrolls.
 
 import { h } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { cx } from "../dom.js";
+import { cx, SCROLLER, scrollerOf } from "../dom.js";
 import * as fmt from "../format.js";
 
 /** @import { ComponentChildren } from "preact" */
@@ -102,24 +104,14 @@ export function Tabs({ items, label, initial, onSelect }) {
   // The tabs of panels kept, once shown
   const [shown, setShown] = useState(() => new Set([items[current]?.id]));
   const heads = useRef(/** @type {(HTMLButtonElement | null)[]} */ ([]));
-  const root = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const list = useRef(/** @type {HTMLDivElement | null} */ (null));
-  // Where the page was in each kept panel left past its top, whether a
-  // tab chosen is still to be scrolled to, and whether to the top of its
-  // panel, as one chosen past the top of the panel is
+  const panels = useRef(/** @type {HTMLDivElement | null} */ (null));
+  // Where the reader was in each kept panel left, of a panel that scrolls
+  // within, and whether a tab chosen is still to be scrolled to
   const scrolls = useRef(/** @type {Map<string, number>} */ (new Map()));
   const moved = useRef(false);
-  const upTop = useRef(false);
   const tabId = (/** @type {number} */ at) => `${base}-tab-${at}`;
-
-  // Whether the page is past the top of the panel: the rail stays in view
-  // under the bar, lower than where it starts. Never on a narrow screen,
-  // where the tabs are over the panel and go up with it
-  const past = () => {
-    const top = root.current?.getBoundingClientRect().top;
-    const rail = list.current?.getBoundingClientRect().top;
-    return top !== undefined && rail !== undefined && rail - top > 1;
-  };
+  // The panel as it scrolls within, none where the page scrolls
+  const scroller = () => scrollerOf(panels.current?.firstElementChild);
 
   /**
    * @param {number} at
@@ -129,13 +121,11 @@ export function Tabs({ items, label, initial, onSelect }) {
     const item = items[at];
     if (!item) return;
     const left = items[current];
-    const beyond = past();
+    const box = scroller();
     if (at !== current) {
-      // Where the reader was in a kept panel, if past its top
-      if (left?.keep && beyond) scrolls.current.set(left.id, window.scrollY);
+      if (left?.keep && box) scrolls.current.set(left.id, box.scrollTop);
       else if (left) scrolls.current.delete(left.id);
       moved.current = true;
-      upTop.current = beyond;
     }
     setCurrent(at);
     if (onSelect) onSelect(at === 0 ? "" : item.id);
@@ -143,15 +133,13 @@ export function Tabs({ items, label, initial, onSelect }) {
     if (focus) heads.current[at]?.focus({ preventScroll: true });
   };
 
-  // A kept panel opens where the reader left it, past its top, and
-  // another tab chosen past the top of its panel at that top
+  // A kept panel opens where the reader left it, another at its top
   useLayoutEffect(() => {
     if (!moved.current) return;
     moved.current = false;
+    const box = scroller();
     const item = items[current];
-    const left = item?.keep ? scrolls.current.get(item.id) : undefined;
-    if (left !== undefined) window.scrollTo({ top: left });
-    else if (upTop.current) root.current?.scrollIntoView({ block: "start" });
+    if (box) box.scrollTop = (item?.keep ? scrolls.current.get(item.id) : undefined) ?? 0;
   }, [current]);
 
   /** @param {KeyboardEvent} event */
@@ -172,11 +160,10 @@ export function Tabs({ items, label, initial, onSelect }) {
 
   return h(
     "div",
-    { class: "tabs-root", ref: root },
+    { class: "tabs-root" },
     h(
       "div",
       {
-        ref: list,
         class: "tabs",
         role: "tablist",
         "aria-label": label,
@@ -228,7 +215,7 @@ export function Tabs({ items, label, initial, onSelect }) {
     ),
     h(
       "div",
-      { class: "tab-panels" },
+      { class: "tab-panels", ref: panels, [SCROLLER]: "" },
       items.map((item, at) => {
         const on = at === current;
         if (!on && !(item.keep && shown.has(item.id))) return null;

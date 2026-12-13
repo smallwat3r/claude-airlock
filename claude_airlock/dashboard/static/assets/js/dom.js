@@ -1,6 +1,6 @@
 // What the pages share of the browser: an element's list of classes, the
-// clipboard, what is kept in its storage, which it may refuse, and what
-// of a row of a list takes the focus.
+// clipboard, what is kept in its storage, which it may refuse, what of a
+// row of a list takes the focus, and the box a list scrolls in.
 
 /**
  * The classes of an element, those given as false, null or undefined
@@ -49,6 +49,32 @@ export function keep(key, value) {
   } catch {
     // Storage refused
   }
+}
+
+// What marks a box that scrolls what it holds, as the panel of a
+// conversation's tabs does on a screen wide and tall enough
+export const SCROLLER = "data-scroller";
+
+/**
+ * The box a node scrolls in, the nearest around it marked so that does
+ * scroll now, none where the page itself does
+ * @param {Element | null | undefined} node
+ * @returns {HTMLElement | null}
+ */
+export function scrollerOf(node) {
+  const box = node?.parentElement?.closest(`[${SCROLLER}]`);
+  return box instanceof HTMLElement && getComputedStyle(box).overflowY !== "visible" ? box : null;
+}
+
+/**
+ * Where what a box scrolls shows in the window, from its top to its
+ * bottom, of the page the window
+ * @param {HTMLElement | null} box
+ */
+export function viewOf(box) {
+  if (!box) return { top: 0, bottom: window.innerHeight };
+  const at = box.getBoundingClientRect();
+  return { top: Math.max(at.top, 0), bottom: Math.min(at.bottom, window.innerHeight) };
 }
 
 /**
