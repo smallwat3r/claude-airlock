@@ -9,7 +9,6 @@ import { wrongRow } from "/assets/js/components/table.js";
 import {
   placeGravity,
   runAsk,
-  runCommand,
   shellQuoted,
   sinceOf,
   traceCommand,
@@ -38,12 +37,8 @@ const HOSTILE = [
   "",
 ];
 
-// A run as far as its command reads it
-const runOf = (id, status = "ended") => ({
-  conversation: { id },
-  project: { slug: "web-1", name: "web", path: "/home/me/code/web" },
-  status,
-});
+// Where the web project is, which its commands go to first
+const WEB = "/home/me/code/web";
 
 // What a POSIX shell makes of a script, with nothing on its PATH to run
 const shell = (script) =>
@@ -62,35 +57,34 @@ test("a text a shell reads as it is stays as it is", () => {
   }
 });
 
-test("the command of a run quotes the id a session gave its transcript", () => {
+test("the command of a trace quotes the id a session gave its transcript", () => {
   assert.equal(
-    runCommand(runOf("$(sh x)")),
+    traceCommand(WEB, "$(sh x)"),
     "cd /home/me/code/web && claude-airlock --trace '$(sh x)'",
   );
   assert.equal(
-    runCommand(runOf("`id`;x'", "running")),
+    traceCommand(WEB, "`id`;x'", " --follow"),
     "cd /home/me/code/web && claude-airlock --trace '`id`;x'\\''' --follow",
   );
 });
 
-test("the command of a run names the first eight characters of an id, quoted after the cut", () => {
+test("the command of a trace names the first eight characters of an id, quoted after the cut", () => {
   assert.equal(
-    runCommand(runOf("70c0f35a-59bc-456c-bdec-7c1aaf1450a6")),
+    traceCommand(WEB, "70c0f35a-59bc-456c-bdec-7c1aaf1450a6"),
     "cd /home/me/code/web && claude-airlock --trace 70c0f35a",
   );
   // Cut first, a quote would be left open by a cut after
   assert.equal(
-    runCommand(runOf("1234567'$(sh x)")),
+    traceCommand(WEB, "1234567'$(sh x)"),
     "cd /home/me/code/web && claude-airlock --trace '1234567'\\'''",
   );
 });
 
-test("the command of a run quotes the path of its project", () => {
-  const run = {
-    ...runOf("70c0f35a"),
-    project: { slug: "s", name: "it's", path: "/home/me/it's $(x)" },
-  };
-  assert.equal(runCommand(run), "cd '/home/me/it'\\''s $(x)' && claude-airlock --trace 70c0f35a");
+test("the command of a trace quotes the path of its project", () => {
+  assert.equal(
+    traceCommand("/home/me/it's $(x)", "70c0f35a"),
+    "cd '/home/me/it'\\''s $(x)' && claude-airlock --trace 70c0f35a",
+  );
 });
 
 test("the command of a conversation's trace as JSON names its project and its id, quoted", () => {
@@ -104,10 +98,9 @@ test("the command of a conversation's trace as JSON names its project and its id
   );
 });
 
-test("a shell runs nothing of the command of a run but cd and claude-airlock", () => {
+test("a shell runs nothing of the command of a trace but cd and claude-airlock", () => {
   for (const id of HOSTILE) {
-    const command = runCommand({ ...runOf(id), project: { slug: "s", name: "n", path: id } });
-    assert.ok(command);
+    const command = traceCommand(id, id);
     // The two programs stood in for by functions that say what they were
     // given: anything else the shell ran would fail, or write
     const script = `cd() { printf 'cd<%s>\\n' "$@"; }; claude_airlock() { printf 'arg<%s>\\n' "$@"; }; ${command.replace("claude-airlock", "claude_airlock")}`;
@@ -117,10 +110,6 @@ test("a shell runs nothing of the command of a run but cd and claude-airlock", (
       JSON.stringify(id),
     );
   }
-});
-
-test("a run without a conversation has no command", () => {
-  assert.equal(runCommand({ ...runOf("x"), conversation: null }), null);
 });
 
 const place = (said) => ({ denied: 0, refused: 0, unanswered: 0, flagged: 0, ...said });

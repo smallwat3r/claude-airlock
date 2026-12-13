@@ -1392,8 +1392,12 @@ function WrittenIn({ runs }) {
   );
 }
 
-/** @param {{ trace: TraceRead, project: ProjectRef, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string }} props */
-function RecordTab({ trace, project, records, runs, slug }) {
+/**
+ * Where a conversation was written and is kept, and the commands that
+ * show its trace in a terminal, followed while live
+ * @param {{ trace: TraceRead, project: ProjectRef, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string, live: boolean }} props
+ */
+function RecordTab({ trace, project, records, runs, slug, live }) {
   const { tally } = trace;
   const who = Object.entries(tally.who)
     .map(([name, number]) => `${name} ${fmt.count(number)}`)
@@ -1408,6 +1412,10 @@ function RecordTab({ trace, project, records, runs, slug }) {
           : null,
         ["by whom", who || fmt.NONE],
         ["written in", h(WrittenIn, { runs })],
+        [
+          live ? "followed in a terminal" : "in a terminal",
+          h(ShellCommand, { text: traceCommand(project.path, trace.id, live ? " --follow" : "") }),
+        ],
         [
           "as JSON Lines",
           h(ShellCommand, { text: traceCommand(project.path, trace.id, " --json") }),
@@ -2088,7 +2096,7 @@ function TraceShown({
     },
     access: { render: () => h(AccessTab, { trace, live, opened }) },
     health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
-    record: { render: () => h(RecordTab, { trace, project, records, runs, slug }) },
+    record: { render: () => h(RecordTab, { trace, project, records, runs, slug, live }) },
   };
   const items = TABS.map((one) => ({ ...one, ...panels[one.id], ...cards[one.id] }));
 

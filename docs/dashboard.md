@@ -94,10 +94,10 @@ problems, which are as of now.
 
 ### A session
 
-![A running session: the command that follows it in a terminal, how its
-filtered sandbox was started, its memory, processes and CPU, its health
-over time, where each of its records is on the host, and its
-conversation's figures and timeline](img/dashboard-session.png)
+![A running session: how its filtered sandbox was started, its memory,
+processes and CPU, its health over time, where each of its records is
+on the host, and its conversation's figures and
+timeline](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened, and how many plugins
@@ -106,8 +106,7 @@ processes and CPU, live while it runs, and its conversation, whose
 events follow the session as it runs. Until Claude Code writes the
 conversation, a live log of what the session does stands in for it,
 filtered with `-what:health` as the health samples are drawn just below
-it. Clear the filter to see them. At the top is the `--trace` command
-that shows the same in a terminal, to copy.
+it. Clear the filter to see them.
 
 Its records, folded to one line until you open them, list what the
 session left on the host and where: its
@@ -304,8 +303,9 @@ The tabs:
   sandbox short of memory before anything is killed. Processes killed
   for want of memory cover the session's whole run, as a command the
   conversation left running may be what was killed.
-- **record**: the sessions the conversation was written in, the command
-  that gives its whole trace as JSON Lines, and where it is kept on the
+- **record**: the sessions the conversation was written in, the
+  commands that show its trace in a terminal (with `--follow` while it
+  runs) and give it whole as JSON Lines, and where it is kept on the
   host: its transcripts, the launcher's copies and the view, then the
   trace's header.
 

@@ -1,9 +1,8 @@
-// One run of claude-airlock: the command that reaches it from a terminal,
-// the session and how its sandbox was started side by side, with how it
-// does now while it runs, then its health, and its conversation as
-// --trace tells of it, last: one that is long would push what comes after
-// it out of reach. Until a running session has a conversation to show,
-// the log of what it does stands in for it.
+// One run of claude-airlock: the session and how its sandbox was started
+// side by side, with how it does now while it runs, then its health, and
+// its conversation as --trace tells of it, last: one that is long would
+// push what comes after it out of reach. Until a running session has a
+// conversation to show, the log of what it does stands in for it.
 
 import { h } from "preact";
 import { useEffect, useId, useState } from "preact/hooks";
@@ -41,7 +40,6 @@ import {
   Length,
   NetworkTag,
   openTags,
-  RunCommand,
   runName,
   samplesSaid,
   useLiveHealth,
@@ -424,7 +422,6 @@ export function RunPage({ run: id }) {
   // for its events to run as long as they go
   return [
     h(RunHeader, { run }),
-    h("div", null, h(RunCommand, { run })),
     h(
       "div",
       null,

@@ -16,7 +16,7 @@ import { goLocked, link } from "../router.js";
 import * as store from "../store.js";
 import { Lines } from "../components/events.js";
 import { parseQuery, statusWord } from "../components/search.js";
-import { Command, ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
+import { ErrorState, Facts, Status, Tag, TRACE_ALONE } from "../components/ui.js";
 
 /** @import { Column, Gravity } from "../components/table.js" */
 /** @import { Query } from "../api.js" */
@@ -166,23 +166,6 @@ export function shellQuoted(text) {
 export function traceCommand(path, id, options = "") {
   const named = shellQuoted(fmt.shortId(id));
   return `cd ${shellQuoted(path)} && claude-airlock --trace ${named}${options}`;
-}
-
-/**
- * The command that reaches a run's trace from a terminal, followed while
- * it runs, none for a run without a conversation
- * @param {Pick<Run, "conversation" | "project" | "status">} run
- */
-export function runCommand(run) {
-  if (!run.conversation) return null;
-  const follow = run.status === "running" ? " --follow" : "";
-  return traceCommand(run.project.path, run.conversation.id, follow);
-}
-
-/** @param {{ run: Run }} props */
-export function RunCommand({ run }) {
-  const text = runCommand(run);
-  return text === null ? null : h(Command, { text });
 }
 
 /**
