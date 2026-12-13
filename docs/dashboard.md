@@ -196,9 +196,9 @@ refused](img/dashboard-conversation.png)
   what caused it. Failed calls and refused connections are red, calls
   still running are dashed. A pause of over a minute, such as Claude
   waiting for your next prompt, is folded to a narrow grey gap that
-  says how long it was. Drag across the chart to zoom in, and `zoom
-  out` or `Escape` to see it all again. Pointing at a bar says what it
-  was, and a click shows it in the events. With the chart focused, the
+  says how long it was. Drag across the chart, or click a turn, to zoom
+  in, and `zoom out` or `Escape` to see it all again. Pointing at a bar
+  says what it was, and a click shows it in the events. With the chart focused, the
   arrow keys step from one call or connection to the next and `Enter`
   opens it.
 - **turns**: one row for each of your prompts, from it to the next. How
@@ -373,6 +373,7 @@ A query takes words, all of which must match, and keys with values:
 | `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
 | `1` to `9`, `0` | open a conversation's first ten tabs, in order |
 | `d` | show or hide the time since the previous event |
+| ← and →, Enter, Esc | on the timeline: step from one call or connection to the next, show it in the events, zoom out again |
 | `f` | follow the row: from an event, to its call, what ran under it and their connections, from a command, to its call in the events |
 | `t` | switch the theme: the system's, light or dark |
 | `a` | mute the alerts of the running sessions, or show them again |

@@ -14,6 +14,7 @@ import {
   pointedSaid,
   timelineSaid,
   timeTicks,
+  turnZoom,
 } from "/assets/js/components/timeline.js";
 
 const NOTHING = {
@@ -183,7 +184,7 @@ test("a pointer points the nearest of what is drawn on its lane, the narrowest o
   assert.equal(pointedAt(/** @type {never} */ (drawn), 3, 41), null);
 });
 
-test("a call leads to it in the events, a turn to its events, a mark to those of its kind in its turn", () => {
+test("a call leads to it in the events, a mark to those of its kind in its turn, a turn is zoomed in on", () => {
   const turns = [
     { n: 1, start: 1000, took: 10, prompt: "go", first: 0 },
     { n: 2, start: 2000, took: 10, prompt: "on", first: 9 },
@@ -198,10 +199,8 @@ test("a call leads to it in the events, a turn to its events, a mark to those of
     href({ kind: "net", of: { link: "n3" } }),
     "#/projects/api/conversations/c1?q=link%3An3&tab=events",
   );
-  assert.equal(
-    href({ kind: "turn", of: turns[1] }),
-    "#/projects/api/conversations/c1?q=turn%3A2&tab=events",
-  );
+  assert.equal(href({ kind: "turn", of: turns[1] }), null);
+  assert.deepEqual(turnZoom({ n: 1, start: 1000, took: 100, prompt: "", first: 0 }), [998, 1102]);
   assert.equal(
     href({ kind: "mark", of: { t: 2005, kind: "api", i: 12 } }),
     "#/projects/api/conversations/c1?q=turn%3A2+what%3Aapi&tab=events",

@@ -8,8 +8,8 @@
 // hatched. A pause longer than FOLD_AFTER, as between turns, is folded to
 // a narrow gap that says how long it was.
 //
-// Dragging across it zooms in on that time, a pointer over a bar says
-// what it is and a click leads to its event. With the focus on it, the
+// Dragging across it, or a click on a turn, zooms in on that time, a
+// pointer over a bar says what it is and a click leads to its event. With the focus on it, the
 // arrow keys go from one call or connection to the next and Enter opens
 // it, Escape lets go of it, then zooms out.
 
@@ -31,6 +31,10 @@ const LEAST_RUN = 6;
 // The sizes of the drawing, in pixels: the names of the lanes on the
 // left, a lane and a bar on it, a lane of the sandbox's health, the axis
 const NAMES = 132;
+// Narrower than this, the names have less room, as many letters as fit
+const NARROW = 600;
+const NAMES_NARROW = 96;
+const LETTER = 6.5;
 const RIGHT = 8;
 const LANE = 18;
 const BAR = 10;
@@ -41,6 +45,8 @@ const AXIS = 20;
 const LEAST_BAR = 2;
 const NEAR = 4;
 const LEAST_DRAG = 6;
+// The room on either side of a turn zoomed in on, of its time
+const TURN_ROOM = 0.02;
 // The least width of a turn that its number is written in
 const TURN_NAMED = 24;
 // The least room between two times on the axis
@@ -378,6 +384,17 @@ const laneHeight = (lane) => (lane.kind === "memory" || lane.kind === "cpu" ? HE
 const turnAt = (turns, t) => turns.filter((turn) => turn.start <= t).at(-1);
 
 /**
+ * The time a turn is zoomed in on: all of it, with a little room on
+ * either side
+ * @param {TimelineTurn} turn
+ * @returns {[number, number]}
+ */
+export function turnZoom(turn) {
+  const room = Math.max(1, turn.took * TURN_ROOM);
+  return [turn.start - room, turn.start + turn.took + room];
+}
+
+/**
  * Where something pointed leads in the events, none for what has no
  * event of its own
  * @param {Pointed} pointed
@@ -391,8 +408,6 @@ export function pointedHref(pointed, turns, slug, id) {
     case "call":
     case "net":
       return events(followQuery(pointed.of.link));
-    case "turn":
-      return events(turnQuery(pointed.of.n));
     case "mark": {
       const turn = turnAt(turns, pointed.of.t);
       const what =
@@ -439,6 +454,7 @@ export function pointedSaid(pointed, first, last) {
           ["started", at(pointed.of.start)],
           ["worked", fmt.gap(pointed.of.took)],
           ["", pointed.of.prompt],
+          ["", "a click zooms in on it"],
         ],
       };
     case "mark":
@@ -674,8 +690,13 @@ export function Timeline({ answer, agents, health, slug, id }) {
     [answer, agents, healthy],
   );
   const { tops, height: lanesHeight } = laneTops(lanes);
-  const plotWidth = Math.max(40, width - NAMES - RIGHT);
-  const axis = useMemo(() => foldedAxis(spans, zoom, NAMES, plotWidth), [spans, zoom, plotWidth]);
+  const names = width < NARROW ? NAMES_NARROW : NAMES;
+  const letters = Math.floor((names - 10) / LETTER);
+  const plotWidth = Math.max(40, width - names - RIGHT);
+  const axis = useMemo(
+    () => foldedAxis(spans, zoom, names, plotWidth),
+    [spans, zoom, names, plotWidth],
+  );
   const drawn = useMemo(
     () => drawnOf(answer, lanes, laneOf, health, axis),
     [answer, lanes, laneOf, health, axis],
@@ -716,7 +737,7 @@ export function Timeline({ answer, agents, health, slug, id }) {
   const onPointerMove = (event) => {
     const { x, y } = placeOf(event);
     if (drag) {
-      setDrag({ ...drag, x1: Math.max(NAMES, Math.min(NAMES + plotWidth, x)) });
+      setDrag({ ...drag, x1: Math.max(names, Math.min(names + plotWidth, x)) });
       return;
     }
     setFocused(null);
@@ -734,6 +755,11 @@ export function Timeline({ answer, agents, health, slug, id }) {
         setZoom([from, to]);
         setPointed(null);
       }
+      return;
+    }
+    if (pointed?.kind === "turn") {
+      setZoom(turnZoom(pointed.of));
+      setPointed(null);
       return;
     }
     const href = pointed ? pointedHref(pointed, answer.turns, slug, id) : null;
@@ -858,7 +884,7 @@ export function Timeline({ answer, agents, health, slug, id }) {
                 "dominant-baseline": "middle",
               },
               h("title", null, lane.title),
-              lane.name.length > 18 ? `${lane.name.slice(0, 17)}…` : lane.name,
+              lane.name.length > letters ? `${lane.name.slice(0, letters - 1)}…` : lane.name,
             ),
           ),
         ),
@@ -952,9 +978,11 @@ export function Timeline({ answer, agents, health, slug, id }) {
         h("rect", {
           class: cx(
             "chart__hit",
-            pointed && pointedHref(pointed, answer.turns, slug, id) && "timeline__hit--link",
+            pointed &&
+              (pointed.kind === "turn" || pointedHref(pointed, answer.turns, slug, id)) &&
+              "timeline__hit--link",
           ),
-          x: NAMES,
+          x: names,
           y: 0,
           width: plotWidth,
           height,

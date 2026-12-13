@@ -2989,6 +2989,12 @@ button.ev__link:hover {
   border: var(--size-hairline) solid var(--color-border-subtle);
 }
 
+.timeline__head {
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+
 .timeline__body {
   position: relative;
 }

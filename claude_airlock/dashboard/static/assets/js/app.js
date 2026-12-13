@@ -154,15 +154,20 @@ const HELP = [
       [["esc"], "leave the filter"],
     ],
   ],
-  [
-    "a conversation",
-    [[["1-9", "0"], "its tabs in order, 0 the tenth, kept at the top as the page scrolls"]],
-  ],
+  ["a conversation", [[["1-9", "0"], "its tabs in order, 0 the tenth"]]],
   [
     "the events",
     [
       [["d"], "the time since the one before each, or not"],
       [["f"], "follow the row: its call, what ran under it and its connections, or its subagent"],
+    ],
+  ],
+  [
+    "the timeline, focused",
+    [
+      [["←", "→"], "the call or connection before or after"],
+      [["enter"], "show it in the events"],
+      [["esc"], "let go of it, then see all the time again after a drag zoomed in"],
     ],
   ],
   [
