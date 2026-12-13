@@ -2572,19 +2572,25 @@ button.ev__link:hover {
   outline-offset: var(--space-1);
 }
 
-/* On a screen wide and tall enough, the rail and the panel take the
-   height of the window between the bars, and each scrolls what it holds
-   under the pointer, a conversation's events as long as they are. Alone
-   on its page, a conversation fills the window, which scrolls no more:
-   its head and figures stay over its tabs */
+/* On a screen wide and tall enough, the tabs and their panel are a box
+   as high as the window between the bars, all of it in view once the
+   page is scrolled to it, and the panel scrolls what it holds under the
+   pointer, a conversation's events as long as they are, never the page.
+   Over the tabs, the page scrolls: past a conversation's head and
+   figures, for its panel to take the window */
 @media (min-width: 56rem) and (min-height: 36rem) {
-  /* In the panel of a session's page, the last of it: all of it in view
-     once the page is scrolled to its end, under the bar at the top by a
-     gap, over the padding and border of its panel, the padding of the
-     page and the status line */
+  /* In the panel of a session's page, the last of it: under the bar at
+     the top by a gap, over the padding and border of its panel, the
+     padding of the page and the status line */
   .tabs-root {
     grid-template-rows: minmax(0, 1fr);
     height: calc(100dvh - var(--size-topbar) - var(--space-2) - var(--space-3) - var(--space-6) - var(--size-statusline) - 2 * var(--size-hairline));
+  }
+
+  /* Alone on its page, the last of it: over the padding of the page and
+     the status line */
+  .conversation-page .tabs-root {
+    height: calc(100dvh - var(--size-topbar) - var(--space-2) - var(--space-6) - var(--size-statusline) - var(--size-hairline));
   }
 
   .tabs {
@@ -2595,22 +2601,8 @@ button.ev__link:hover {
   .tab-panels {
     height: 100%;
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
-  }
-
-  .conversation-page {
-    height: calc(100dvh - var(--size-topbar) - var(--size-statusline) - var(--size-hairline) - var(--space-4) - var(--space-6));
-  }
-
-  .conversation-page > .conversation {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .conversation-page .tabs-root {
-    flex: 1;
-    min-height: 0;
-    height: auto;
   }
 }
 

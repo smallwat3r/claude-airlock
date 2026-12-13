@@ -2,11 +2,12 @@
 // follows the selection. A rail down the left of the panel, each tab
 // saying what its panel holds: its key, its label and count, and a detail
 // in its tone. The keys 1 to 9 and 0 choose them (see pressTab). On a
-// screen wide and tall enough, the rail and the panel take the height of
-// the window, and each scrolls what it holds under the pointer, the panel
+// screen wide and tall enough, the rail and the panel are a box as high
+// as the window, and the panel scrolls what it holds under the pointer,
 // as each tab was left: what a tab holds can be long, a conversation's
-// events. On a narrow screen the tabs are a grid over the panel, wrapped,
-// never one line to scroll along, and the page scrolls.
+// events. Over the rail the page scrolls. On a narrow screen the tabs are
+// a grid over the panel, wrapped, never one line to scroll along, and the
+// page scrolls.
 
 import { h } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";

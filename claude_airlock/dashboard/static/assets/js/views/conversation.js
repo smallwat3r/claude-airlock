@@ -1985,8 +1985,8 @@ export function Conversation({ project: slug, conversation: id, q, tab }) {
       back: [name, link.project(slug)],
     });
   }
-  // Its head over its body, which fills the window where the panel of
-  // its tabs scrolls within (see .conversation-page of app.css)
+  // Its head over its body, whose tabs are a box as high as the window
+  // where their panel scrolls within (see .conversation-page of app.css)
   return h(
     "div",
     { class: "conversation-page" },

@@ -141,11 +141,11 @@ events, and its tabs down the left, each with its count and a line on
 what it holds, in three groups: what happened and what Claude was told
 (events, turns, agents, context), what it ran and touched (commands,
 files, net, tools, access), and its sandbox (health, record). On a wide
-screen the page fits the window: a tab's contents scroll on their own
-under the pointer, each tab keeping its place, while the conversation's
-title and figures stay in view. On a session's page the conversation is
-a box as high as the window. On a narrow screen the tabs wrap above the
-contents and the page scrolls. The keys `1` to `9` and `0` open the
+screen the tabs and a tab's contents are a box as high as the window:
+with the pointer over the contents they scroll on their own, each tab
+keeping its place, and over the tabs the page scrolls, past the title
+and figures. On a narrow screen the tabs wrap above the contents and the
+page scrolls. The keys `1` to `9` and `0` open the
 first ten in order, from anywhere on the page, and `Ctrl-K` offers them
 all. While a long conversation is read, which takes a few seconds, the
 page already shows its title, figures, tools and files, and the tabs to
