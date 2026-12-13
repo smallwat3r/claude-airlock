@@ -526,7 +526,7 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
           { class: "ev__ties" },
           !event.link
             ? null
-            : value && tied
+            : value && tied && !event.alone
               ? h(
                   "button",
                   {
@@ -542,7 +542,7 @@ function EventRow({ event, words, whole, gap, follow, tied }) {
                   "span",
                   {
                     class: cx("ev__link", fmt.agentTint(event.link)),
-                    title: "what ties it to other events",
+                    title: event.alone ? "Tied to no other event" : "What ties it to other events",
                   },
                   event.link,
                 ),

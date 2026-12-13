@@ -162,7 +162,8 @@ refused](img/dashboard-conversation.png)
     everything they started, and their connections. On a subagent's
     row, or the call that started it, it shows everything that subagent
     did. The filter shows it as a `link:` term, so more words narrow it
-    further.
+    further. A row tied to nothing else, such as a file read that ran
+    no program, has no follow button.
 - **turns**: one row for each of your prompts, from it to the next. How
   long Claude worked on it, and a bar of where that time went: the
   model's thinking and writing, then its tool calls (calls that ran side
@@ -386,7 +387,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, records and the sessions it was written in |
-| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`) |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |

@@ -224,8 +224,10 @@ export interface TraceEvent {
   wrong: Wrong;
   /** What ties it to the events of the same call, connection or subagent (7, a3.7, a3, n2, n2.8), empty for none. */
   link: string;
-  /** What a filter follows it by (link:VALUE), the call it is or ran under or its connection, empty for none. Of a trace's list alone. */
+  /** What a filter follows it by (link:VALUE), the call it is or ran under or its connection, empty for none or where that would show it alone. Of a trace's list alone. */
   follow?: string;
+  /** True where its link ties it to no other event, absent otherwise. Of a trace's list alone. */
+  alone?: boolean;
   /** Which part of a connection it is (open, close, left open, so far, upload, answer, or refused and no answer as it is followed), empty for none. */
   part: string;
   lines: string[];

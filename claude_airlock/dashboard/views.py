@@ -66,7 +66,7 @@ from .commands import (
     CommandSort,
     made_commands,
 )
-from .ties import tied
+from .ties import Tied, tied
 from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 from .turns import Turns
 
@@ -206,15 +206,19 @@ def _inflated(blob: bytes) -> str:
 def _event_row(
     place: int,
     shown: Shown,
-    ties: tuple[str, ...],
+    tied: Tied,
     whole: str | None,
     worked: Worked[bytes, bytes] | None,
 ) -> tuple[object, ...]:
     """An event as its row holds it: what ties it to others each between
     commas, for a choice to find it by one (see ties.py), and as a list
-    gives it, with the value a page follows it by."""
+    gives it, with the value a page follows it by, and whether its link
+    ties it to no other event, said of those alone."""
     kept = json.dumps([shown.lines, shown.alerts, shown.more])
-    listed = {**shown.listed(place), "follow": ties[0] if ties else ""}
+    ties = tied.ties[place]
+    listed = {**shown.listed(place), "follow": tied.followed(place)}
+    if tied.alone(shown.link):
+        listed["alone"] = True
     return (
         place,
         _held(shown.who),
@@ -623,7 +627,7 @@ def made_view(
             changes.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
-            row = _event_row(place, shown_of(event), ties.ties[place], whole, deflated)
+            row = _event_row(place, shown_of(event), ties, whole, deflated)
             rows.append(row)
             if len(rows) >= ROWS_AT_ONCE:
                 db.executemany(EVENT_ADDED, rows)

@@ -9,7 +9,13 @@ from pathlib import Path
 
 from claude_airlock.dashboard.api import choice_of
 from claude_airlock.dashboard.commands import CommandQuery, made_commands
-from claude_airlock.dashboard.ties import CALL_DIGITS, FOLLOWED, call_value, tied
+from claude_airlock.dashboard.ties import (
+    CALL_DIGITS,
+    FOLLOWED,
+    call_value,
+    link_value,
+    tied,
+)
 from claude_airlock.dashboard.traces import Choice
 from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
@@ -81,6 +87,62 @@ def test_an_event_is_followed_to_its_call_what_ran_under_it_and_their_connection
     assert follows == ["", value, value, value, value, value, "", "", value]
     # A connection is followed by its call, and alone by its own link
     assert followed(view, "n1") == [4, 5]
+
+
+def test_what_ties_an_event_to_no_other_is_not_offered_to_follow():
+    lone = numbered(call(1.0, "toolu_9"), "4")
+    events = [
+        lone,
+        # Refused, told in one line, during no call
+        connected(2.0, "n5", outcome="refused"),
+        # Opened and closed during no call: two lines
+        connected(3.0, "n6"),
+        connected(4.0, "n6.1"),
+        # A result told apart, which its call shares
+        numbered(call(5.0, "t", seconds=None), "5", stage=Stage.CALL),
+        numbered(call(6.0, "t"), "5", stage=Stage.RESULT),
+    ]
+    view = a_view(*events)
+    _, listed = view.events(Choice(), 0, 20)
+    assert [one["follow"] for one in listed] == ["", "", "n6", "n6", "5", "5"]
+    assert [one.get("alone", False) for one in listed] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+    # What the filter would show of the lone ones: themselves alone
+    assert followed(view, "4") == [0]
+    assert followed(view, "n5") == [1]
+    # An event of no link says nothing of it
+    reply = Event(7.0, Who.CLAUDE, "reply", ["done"], {})
+    _, (said,) = a_view(reply).events(Choice(), 0, 1)
+    assert (said["follow"], "alone" in said) == ("", False)
+
+
+def test_a_lone_call_of_a_subagent_is_followed_to_the_subagent():
+    events = [
+        numbered(call(1.0, "toolu_1", seconds=60.0), "1", subagent="a1"),
+        numbered(call(2.0, "toolu_2"), "a1.1", Who.AGENT),
+        Event(3.0, Who.AGENT, "reply", ["read it"], {}, "a1"),
+    ]
+    view = a_view(*events)
+    _, listed = view.events(Choice(), 0, 10)
+    # Its own number ties it alone, its subagent all it did
+    assert [one["follow"] for one in listed] == ["a1", "a1", "a1"]
+    assert [one.get("alone", False) for one in listed] == [True, True, False]
+    assert followed(view, "a1") == [0, 1, 2]
+
+
+def test_a_link_is_followed_by_what_the_page_follows_it_by():
+    # As linkValue of events.js works it out, see events.test.mjs
+    for link in ["7", "a3", "a3.7", "n2", "c3f9a1b2c4d5e"]:
+        assert link_value(link) == link
+    assert link_value("n2.8") == "n2"
+    for link in ["", "a3.", "c3f9", "make it so", "7.2", "n1234567890123.4"]:
+        assert link_value(link) is None
 
 
 def test_a_command_says_the_call_it_ran_under_and_how_that_ended():

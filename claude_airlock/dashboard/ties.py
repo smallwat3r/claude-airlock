@@ -21,7 +21,10 @@ Each is told by a short value a filter can be given (link:VALUE): a call
 by its number as the trace gives it (7, a3.7), and by c and the start of
 a digest of its id where it has none, which the session wrote and may be
 of any length and hold anything. A connection and a subagent by their
-links (n2, a3)."""
+links (n2, a3). A value that ties one event alone, as a call that ran
+nothing and connected nowhere, is not what a page follows it by: the
+filter would show that event and no other. The next of its values is,
+as the subagent of a subagent's call, where it has one."""
 
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ import hashlib
 import itertools
 import math
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -61,6 +65,15 @@ def call_value(said: str) -> str:
     """What a call is followed by, see the module."""
     digest = hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
     return CALL_START + digest[:CALL_DIGITS]
+
+
+def link_value(link: str) -> str | None:
+    """What a filter follows an event's link by, as a page works it out
+    (linkValue of events.js): the link, of a thing sent over a connection
+    (n2.8) the connection's, none for a link no filter follows."""
+    head, dot, _ = link.partition(".")
+    value = head if dot and connection_number(head) is not None else link
+    return value if FOLLOWED.fullmatch(value) else None
 
 
 def _with_agents(calls: tuple[str, ...]) -> tuple[str, ...]:
@@ -181,18 +194,27 @@ class _Running:
 @dataclass
 class Tied:
     """What ties each event of a trace to others, by its place: the
-    values it is followed by (see the module), the first of them the one
-    a page follows it by, none for an event tied to nothing. The calls,
+    values it is followed by (see the module), the first that ties it to
+    another event the one a page follows it by. The calls,
     by their value, and of each program started, the calls it ran under,
-    the one started last first."""
+    the one started last first. And how many events each value ties, as
+    many as a filter that follows it shows."""
 
     ties: list[tuple[str, ...]] = field(default_factory=list)
     calls: dict[str, Ran] = field(default_factory=dict)
     under: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    counted: Counter[str] = field(default_factory=Counter)
 
     def followed(self, place: int) -> str:
-        found = self.ties[place]
-        return found[0] if found else ""
+        """What a page follows an event by, none where nothing ties it to
+        another event."""
+        return next((one for one in self.ties[place] if self.counted[one] > 1), "")
+
+    def alone(self, link: str) -> bool:
+        """Whether an event's link ties it to no other event, as a filter
+        follows it (see link_value): none for an event of no link."""
+        value = link_value(link)
+        return value is not None and self.counted[value] < 2
 
 
 @dataclass
@@ -294,4 +316,6 @@ def tied(events: Sequence[Event]) -> Tied:
     tying = _Tying()
     for place, event in enumerate(events):
         tying.tied.ties.append(tying.take(place, event))
-    return tying.tied
+    found = tying.tied
+    found.counted.update(value for ties in found.ties for value in set(ties))
+    return found
