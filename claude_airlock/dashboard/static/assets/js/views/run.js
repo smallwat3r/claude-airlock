@@ -235,7 +235,7 @@ function ConversationsTable({ run }) {
       { id: "bytes", label: "size", numeric: true, cell: (one) => fmt.bytes(one.bytes) },
     ],
     rowHref: (one) => conversationHref(run.project.slug, one),
-    detail: (one) => h(ConversationRowDetail, { one }),
+    detail: (one) => h(ConversationRowDetail, { one, slug: run.project.slug }),
     compact: true,
   });
 }

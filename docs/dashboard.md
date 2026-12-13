@@ -117,6 +117,9 @@ transcript, copy and view, that opens on their paths. Each list shows
 its first 3 lines, and `+N more` shows the rest.
 
 `sessions` lists them all, latest first, loading more as you scroll.
+A row of a session or of a conversation opens on more of it, with links
+to its conversation's page open on each tab, and on what went wrong
+where calls failed.
 Its filter and sort cover every session, not only those loaded:
 `reached:pypi.org` lists the sessions that reached a host.
 
@@ -275,7 +278,8 @@ are covered. A capture too large to read within the dashboard's bounds
 ## Searching
 
 Ctrl-K searches every project, session and conversation, and the
-dashboard's own commands, such as switching the theme. `/` filters the
+dashboard's own commands, such as switching the theme, or on a
+conversation, opening one of its tabs. `/` filters the
 page you are on, or searches where there is nothing to filter.
 
 A query takes words, all of which must match, and keys with values:

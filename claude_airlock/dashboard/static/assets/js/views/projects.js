@@ -414,7 +414,7 @@ export function ProjectPage({ project: slug, q }) {
           { id: "bytes", label: "size", numeric: true, cell: (each) => fmt.bytes(each.bytes) },
         ],
         rowHref: (each) => conversationHref(slug, each),
-        detail: (one) => h(ConversationRowDetail, { one }),
+        detail: (one) => h(ConversationRowDetail, { one, slug }),
         empty: "no conversation matches",
         compact: true,
       }),

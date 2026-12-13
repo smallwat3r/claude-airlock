@@ -1,8 +1,8 @@
 // What several pages say of a run the same way: its name, its length, how
 // its sandbox was started, the latest of its health, the commands that
 // reach it from a terminal, what a filter of runs asks the API for, what
-// a row of a run or of a conversation opens on, and what a page says when
-// it cannot be read.
+// a row of a run or of a conversation opens on, with links to the tabs of
+// its conversation, and what a page says when it cannot be read.
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -426,6 +426,53 @@ function LatestEvent({ event }) {
   ];
 }
 
+// The tabs a row of a conversation links its page open on, by their
+// labels and ids, the first opening on none
+const TAB_LINKS = /** @type {const} */ ([
+  ["events", ""],
+  ["turns", "turns"],
+  ["commands", "commands"],
+  ["files", "files"],
+  ["net", "network"],
+  ["tools", "tools"],
+  ["access", "access"],
+  ["health", "health"],
+]);
+
+/**
+ * Links to a conversation's page open on each of its tabs, after one to
+ * what went wrong in it where calls failed, and to its subagents where it
+ * had any. None for a conversation no page opens.
+ * @param {{ slug: string, conversation: Pick<ConversationRef, "id" | "opens">, figures?: Pick<ListedFigures, "failed" | "agents"> | null }} props
+ */
+export function TabLinks({ slug, conversation, figures }) {
+  if (conversation.opens === false) return null;
+  const { id } = conversation;
+  const failed = figures?.failed ?? 0;
+  const agents = figures?.agents ?? 0;
+  return h(
+    "span",
+    { class: "tab-links" },
+    failed
+      ? h(
+          "a",
+          { class: "link text-critical", href: link.conversation(slug, id, "is:wrong") },
+          `${fmt.count(failed)} failed`,
+        )
+      : null,
+    TAB_LINKS.map(([label, tab]) =>
+      h(
+        "a",
+        { class: "link", href: link.conversation(slug, id, undefined, tab || undefined) },
+        label,
+      ),
+    ),
+    agents
+      ? h("a", { class: "link", href: link.conversation(slug, id, undefined, "agents") }, "agents")
+      : null,
+  );
+}
+
 // What is said of figures the dashboard made of a part of a
 // conversation's transcripts alone
 const CUT_FIGURES =
@@ -450,6 +497,12 @@ export function RunRowDetail({ run }) {
       run.over ? ["ended", fmt.fullTime(run.over)] : null,
       run.conversations > 1 ? ["conversations", fmt.count(run.conversations)] : null,
       run.figures?.cut ? ["figures", CUT_FIGURES] : null,
+      own && own.opens !== false
+        ? [
+            "open on",
+            h(TabLinks, { slug: run.project.slug, conversation: own, figures: run.figures }),
+          ]
+        : null,
       latest ? ["latest", h(LatestEvent, { event: latest })] : null,
     ],
   });
@@ -458,10 +511,11 @@ export function RunRowDetail({ run }) {
 /**
  * All a row of a conversation holds, as it opens: its title and last
  * prompt whole, its branch, its whole id, when it was last written, and
- * of figures that are of a part of its transcripts alone, that they are
- * @param {{ one: ConversationRef & { figures?: ListedFigures | null } }} props
+ * of figures that are of a part of its transcripts alone, that they are,
+ * and links to its page open on each of its tabs (slug: its project's)
+ * @param {{ one: ConversationRef & { figures?: ListedFigures | null }, slug: string }} props
  */
-export function ConversationRowDetail({ one }) {
+export function ConversationRowDetail({ one, slug }) {
   return h(Facts, {
     rows: [
       ["title", one.title || fmt.NONE],
@@ -472,6 +526,9 @@ export function ConversationRowDetail({ one }) {
       fmt.isNumber(one.last) ? ["written", fmt.fullTime(one.last)] : null,
       one.removed ? ["transcript", "removed, the launcher's copy of it left"] : null,
       one.figures?.cut ? ["figures", CUT_FIGURES] : null,
+      one.opens !== false
+        ? ["open on", h(TabLinks, { slug, conversation: one, figures: one.figures })]
+        : null,
     ],
   });
 }
