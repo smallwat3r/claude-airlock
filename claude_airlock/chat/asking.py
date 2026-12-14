@@ -283,9 +283,19 @@ class Question:
 # again while it waits, and the terminal can change meanwhile, see
 # Asker.ask
 type About = Callable[[int], Sequence[str]]
+# What says whether those rows stay above the line that answers it, as
+# they are now (see Question of console.py): asked again with them, as
+# laying them out can write the question into the scroll, see Asker.ask
+type Stays = Callable[[], bool]
 # What says how a question went once it was let go of, answered or not,
 # see Asker.ask
 type Over = Callable[[Question], None]
+
+
+def stay() -> bool:
+    """That the rows above the prompt of a question stay above the line
+    that answers it, for one that says nothing else, see Asker.ask."""
+    return True
 
 
 def asked_name(tool: str) -> str:
@@ -564,7 +574,7 @@ class Asker:
         style: Style = PLAIN,
         typed_since: bool = False,
         about: About | None = None,
-        stays: bool = True,
+        stays: Stays = stay,
         over: Over | None = None,
     ) -> str | None:
         """Put a question to the user and wait for what they say, none
@@ -580,9 +590,10 @@ class Asker:
         as Page.above_prompt and Page.header lay them out. Without it, the
         row that says how many more wait, when any do. Asked again while
         it waits, and written again when they changed, see _waited. They
-        stay above the line that answers it unless told, see Question of
-        console.py. Over says how it went once it was let go of, whatever
-        became of it, see _over."""
+        stay above the line that answers it as long as stays says so,
+        asked again with them, see Question of console.py. Over says how
+        it went once it was let go of, whatever became of it, see
+        _over."""
         console = self._console
         rows = about or self._waiting
         if typed_since and console.interactive and not console.sees_typing:
@@ -606,7 +617,7 @@ class Asker:
             self._page.note("chat", WITHDRAWN)
 
     def _put(
-        self, prompt: str, style: Style, about: About, stays: bool, over: Over
+        self, prompt: str, style: Style, about: About, stays: Stays, over: Over
     ) -> str | None:
         """Put one question and wait for what is said to it, see ask."""
         if not self._wanted():
@@ -628,7 +639,7 @@ class Asker:
             if earlier:
                 said = f"{FOR_EARLIER}, {dropped}"
             self._page.say([labelled("chat", said)])
-        rows = list(about(self.behind()))
+        rows, kept = self._about_now(about, stays)
         with self._putting:
             # Asked again as it is put: what was asked may have been given
             # up on or withdrawn while it was made, and a y must not allow
@@ -636,11 +647,11 @@ class Asker:
             if not self._wanted():
                 return None
             self._question = question
-            self._console.ask(shown, rows, stays)
+            self._console.ask(shown, rows, kept)
         try:
             self._console.bell()
             self._on_ask()
-            self._waited(question, about, rows)
+            self._waited(question, about, stays, (rows, kept))
         finally:
             # Unless answered by a line, or given up on, which have let go
             # of it. Whatever went wrong: the usual prompt is back, and how
@@ -650,12 +661,29 @@ class Asker:
         self._page.touched()
         return question.said
 
-    def _waited(self, question: Question, about: About, rows: list[str]) -> None:
+    def _about_now(self, about: About, stays: Stays) -> tuple[list[str], bool]:
+        """The rows written with a question as they are now, and whether
+        they stay above the line that answers it, see ask. In that order:
+        laying them out can write the question into the scroll, see
+        QuestionRows.now."""
+        rows = list(about(self.behind()))
+        return rows, stays()
+
+    def _waited(
+        self,
+        question: Question,
+        about: About,
+        stays: Stays,
+        was: tuple[list[str], bool],
+    ) -> None:
         """Wait for a question to be answered, or no longer asked. Its
-        rows are looked at meanwhile, and written again when they say
-        otherwise, see Console.set_about: laid out again for a terminal
-        that was made wider or narrower, or more or fewer waiting to be
-        asked after it."""
+        rows are looked at meanwhile, as they were when it was put at
+        first, and written again when they say otherwise, see
+        Console.set_about: laid out again for a terminal that was made
+        wider or narrower, or more or fewer waiting to be asked after it,
+        with whether they stay above its answer: not once what claude
+        asks no longer fits there and was written into the scroll, see
+        QuestionRows."""
         while not question.answered.wait(LOOK_EVERY):
             if self._gone():
                 return
@@ -666,14 +694,14 @@ class Asker:
                 question.watched = self._too_soon()
                 question.withdrawn = True
                 return
-            now = list(about(self.behind()))
-            if now != rows:
-                rows = now
+            now = self._about_now(about, stays)
+            if now != was:
+                was = now
                 with self._putting:
                     # Not once a line let go of it, the usual prompt
                     # is back
                     if self._question is question:
-                        self._console.set_about(rows)
+                        self._console.set_about(*now)
 
     def puts(self, request: dict) -> bool:
         """Whether what claude asks is put to the user when its turn

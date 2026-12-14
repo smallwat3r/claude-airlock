@@ -293,9 +293,9 @@ class ConsoleTest(LauncherTest):
             clock[0] += 5
             columns[0] = 60
             before = len(out.getvalue())
-            screen.set_about(narrow)
+            screen.set_about(narrow, stays=False)
             # The same again writes nothing
-            screen.set_about(list(narrow))
+            screen.set_about(list(narrow), stays=False)
             assert screen.asked_for() == 5
         # Three rows above the prompt's: the second of the two wrapped at 60
         again = out.getvalue()[before:]
@@ -308,14 +308,14 @@ class ConsoleTest(LauncherTest):
         screen = console.Console(str(self.project), out=out)
         screen._reading, screen._on_screen = "> ", True
         screen.ask(screens.as_prompt("answer: "), wide)
-        screen.set_about(narrow)
+        screen.set_about(narrow, stays=True)
         assert out.getvalue() == "\n" + "\n".join(wide) + "\nanswer: "
         screen.write([Shown("one")])
         assert out.getvalue().endswith("\none\n" + "\n".join(narrow) + "\nanswer: ")
         # Nor is anything made of rows for no question
         screen.ask(None)
         written_by_now = out.getvalue()
-        screen.set_about(wide)
+        screen.set_about(wide, stays=True)
         assert out.getvalue() == written_by_now
         assert screen._question is None
 

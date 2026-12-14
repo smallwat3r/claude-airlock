@@ -906,19 +906,26 @@ class Console:
             if prompt is not None:
                 self._asked_at = came
 
-    def set_about(self, about: Sequence[str]) -> None:
+    def set_about(self, about: Sequence[str], stays: bool) -> None:
         """Have the rows above the question asked say this from now on,
+        and stay above the line that answers it or not (see Question),
         the question the same, and before the user since it came: laid
         out again for a terminal that is wider or narrower, or saying
-        how many more wait after it. At a terminal they are written again
-        in their place, as the head is when it changes: the rows that
-        were are erased by those they take at the width it has now (see
-        erased). Anywhere else with the prompt, the next time it is."""
+        how many more wait after it, or what of a question of claude's
+        was written into the scroll since, as it no longer fits. At a
+        terminal they are written again in their place, as the head is
+        when it changes: the rows that were are erased by those they take
+        at the width it has now (see erased). Anywhere else with the
+        prompt, the next time it is."""
         with self._lock:
             question = self._question
-            if question is None or tuple(about) == question.about:
+            if question is None:
                 return
-            self._question = dataclasses.replace(question, about=tuple(about))
+            self._question = dataclasses.replace(
+                question, about=tuple(about), stays=stays
+            )
+            if tuple(about) == question.about:
+                return
             if self._redrawn and self._reading is not None:
                 self._put("", self._reading)
 

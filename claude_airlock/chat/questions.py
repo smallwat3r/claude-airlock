@@ -78,7 +78,7 @@ HEADER_WIDTH = 40
 CUT = "..."
 # What the row says that stands for the rows of a question there is no
 # room for above the prompt, see QuestionRows
-MORE_ROWS = "and {count} more rows: the question is whole above"
+MORE_ROWS = "and {count} more {rows}: the question is whole above"
 
 
 @dataclass(frozen=True)
@@ -409,13 +409,15 @@ class QuestionRows:
     scroll, and its answer is said back under them. Where it goes without
     one, they go, and it is written into the scroll then with what is
     said of how it went under it, see over. One that has no room for it
-    whole is written into the scroll first, as soon as it has none, and
-    the last of its rows above the prompt says how many more there are,
-    whole above: they go with the answer. Anywhere else, where these rows
-    are written once more with each prompt and never in their place, it
-    is written into the scroll as it is put, see copy, and the rows are
-    what heads it and its first row: it is whole right above. Under them,
-    how many more wait to be asked when any do."""
+    whole is written into the scroll first, as soon as it has none, as
+    it is put or while it waits, and the last of its rows above the
+    prompt says how many more there are, whole above: they go with the
+    answer. From then on they never show it whole, however much room it
+    is given again. Anywhere else, where these rows are written once more
+    with each prompt and never in their place, it is written into the
+    scroll as it is put, see copy, and the rows are what heads it and its
+    first row: it is whole right above. Under them, how many more wait to
+    be asked when any do."""
 
     def __init__(self, page: Page, asks: Asks, laid: tuple[int | None, list[Shown]]):
         self._page = page
@@ -438,24 +440,34 @@ class QuestionRows:
             return [*heading, *first, *under]
         said: list[str] = list(self._said())
         room = self._room(behind)
-        if len(said) > room:
+        if self._copied or len(said) > room:
             # The rows say it is whole above: it is from now on
             self.copy()
-            kept = max(0, room - 1)
-            more = MORE_ROWS.format(count=f"{len(said) - kept:,}")
-            said = [*said[:kept], *page.above_prompt([labelled(QUESTION, more)])]
+            said = self._cut(said, room)
         return [*heading, *said, *under]
+
+    def _cut(self, said: list[str], room: int) -> list[str]:
+        """Its rows above the prompt once it is whole above: as many as
+        there is room for, the last of them saying how many more there
+        are. Never all of them, even where there is room: it would be
+        shown twice."""
+        kept = max(0, min(room, len(said)) - 1)
+        count = len(said) - kept
+        rows = "row" if count == 1 else "rows"
+        more = MORE_ROWS.format(count=f"{count:,}", rows=rows)
+        return [*said[:kept], *self._page.above_prompt([labelled(QUESTION, more)])]
 
     def fits(self, behind: int) -> bool:
         """Whether it has room above the prompt whole at a terminal, with
         so many more waiting to be asked after it, see now."""
         return len(self._said()) <= self._room(behind)
 
-    @property
     def stays(self) -> bool:
-        """Whether its rows stay above the line that answers it, see
-        Question of console.py: at a terminal, where it is whole there
-        and nowhere else."""
+        """Whether its rows stay above the line that answers it as they
+        are now, see Question of console.py: at a terminal, where it is
+        whole there and nowhere else. Asked again with them while it
+        waits: once it is written into the scroll as it no longer fits
+        (see now), they go with the answer."""
         return self._page.redrawn and not self._copied
 
     def _room(self, behind: int) -> int:

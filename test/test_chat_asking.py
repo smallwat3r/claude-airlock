@@ -14,6 +14,7 @@ import unittest.mock
 from collections.abc import Callable
 
 import pyte
+import pytest
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
 
 from claude_airlock.chat import asked as claude_asked
@@ -85,13 +86,15 @@ class AskingTest:
             style: Style = PLAIN,
             typed_since: bool = False,
             about: asking.About | None = None,
-            stays: bool = True,
+            stays: asking.Stays = asking.stay,
             over: asking.Over | None = None,
         ) -> str | None:
             self.asked.append(prompt)
+            # Its rows first, as Asker.ask has them: laying them out can
+            # write it into the scroll
             self.about.append(list(about(self.waiting)) if about else [])
             self.typed_since.append(typed_since)
-            self.stays.append(stays)
+            self.stays.append(stays())
             answer = answers.pop(0)
             if over:
                 # Let go of once it has its answer, as Asker.ask has it
@@ -1588,6 +1591,13 @@ def comes(
     return question
 
 
+def asked_now(screen: console.Console) -> console.Question:
+    """The question a console asks now, there being one."""
+    question = screen._question
+    assert question is not None
+    return question
+
+
 class AnsweredClaude:
     """What stands for claude where it is given answers to what it asked:
     each, by the id it asked under."""
@@ -1905,6 +1915,106 @@ class AnswersTest:
             assert len(puts) == 1
             assert puts[0][0] == "# question    claude asks:"
             assert puts[0][-1] == "|      Static keys in the environment"
+            assert asker.take("1")
+            waited(lambda: "r1" in claude.said)
+            asked.close()
+        assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
+
+    @pytest.mark.parametrize("way", ["shorter", "another call"])
+    def test_a_question_that_stops_fitting_as_it_waits_is_kept_in_the_scroll_once(
+        self, way: str
+    ):
+        # It just fits above the prompt as it is put, at 80 by 9, then has
+        # a row less: the terminal is made shorter, or another call comes
+        # and the row that says it waits takes one. It is written into
+        # the scroll whole then, and its rows above the prompt, which say
+        # it is whole above, go with the answer: kept above it, the
+        # question would be in the scroll twice
+        asker, screen, _ = AskingTest().at_a_terminal()
+        height = [9]
+        screen.height = lambda: height[0]
+        clock = [100.0]
+        asked = claude_asked.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        puts = scrolled(asker._page)
+        record = [
+            "# question    claude asks:",
+            "| Auth method: Which auth method should the API use?",
+            "|   1. OAuth",
+            "|      Delegated login through a provider",
+            "|   2. API keys",
+            "|      Static keys in the environment",
+        ]
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: screen._question is not None)
+            assert asked_now(screen).about == tuple(record)
+            assert asked_now(screen).stays
+            assert puts == []
+            if way == "shorter":
+                height[0] = 7
+            else:
+                assert asked.put(
+                    "r2", {"tool_name": "Bash", "input": {"command": "ls"}}
+                )
+            waited(lambda: not asked_now(screen).stays)
+            more = "# question    and 2 more rows: the question is whole above"
+            assert more in asked_now(screen).about
+            assert puts == [record]
+            assert asker.take("2")
+            waited(lambda: "r1" in claude.said)
+            asker.give_up()
+            asked.close()
+            waited(lambda: asked._count == 0)
+        assert puts[1] == ["# answer      Auth method: 2. API keys"]
+
+    def test_a_question_given_room_once_in_the_scroll_is_not_whole_above_it_too(
+        self,
+    ):
+        # Written into the scroll as it had no room above the prompt, then
+        # given room by a taller window while it waits: its rows there
+        # still say how many more there are, and show no more of it than
+        # all but its last row, it is whole above already
+        asker, screen, _ = AskingTest().at_a_terminal()
+        height = [6]
+        screen.height = lambda: height[0]
+        clock = [100.0]
+        asked = claude_asked.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
+        puts = scrolled(asker._page)
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = ""
+            asked.start(claude)
+            assert asked.put("r1", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: screen._question is not None)
+            assert asked_now(screen).about[-1] == (
+                "# question    and 3 more rows: the question is whole above"
+            )
+            height[0] = 24
+            more = "# question    and 1 more row: the question is whole above"
+            waited(lambda: asked_now(screen).about[-1] == more)
+            assert asked_now(screen).about == (
+                "# question    claude asks:",
+                "| Auth method: Which auth method should the API use?",
+                "|   1. OAuth",
+                "|      Delegated login through a provider",
+                "|   2. API keys",
+                more,
+            )
+            assert not asked_now(screen).stays
+            assert len(puts) == 1
             assert asker.take("1")
             waited(lambda: "r1" in claude.said)
             asked.close()
