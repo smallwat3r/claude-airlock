@@ -14,8 +14,9 @@ where all that is written goes through one place (page.py).
 
 Claude Code runs in its print mode, where it speaks JSON Lines over its
 standard input and output (pipe.py). That is how it is told a prompt, how
-it asks whether a tool may be used (asking.py) and how it says that a
-turn starts and is over (turn.py).
+it asks whether a tool may be used or puts a question of its own to the
+user (asked.py, asking.py, questions.py) and how it says that a turn
+starts and is over (turn.py).
 
 What is shown has two sources. What the session did, its tool calls,
 what it reached on the network, what its subagents did, is taken from the
