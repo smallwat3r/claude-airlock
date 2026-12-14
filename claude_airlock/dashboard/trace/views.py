@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.parse
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -328,21 +328,21 @@ def _chosen(
     and of what it leaves out, the calls or the rest, those that tell of
     something wrong or the rest, those whose text holds each of its
     texts, those tied to any of its values, those of any of its turns,
-    by the places each of the turns given spans, from its first up to its
-    end, and those around any of its places, NEAR_EVENTS on each side: a
-    number of none takes nothing."""
+    by the places the turns given span (see _turns_spanned), and those
+    around any of its places, NEAR_EVENTS on each side: a number of none
+    takes nothing."""
     clauses: list[str] = []
     given: list[object] = []
-    if choice.turns:
-        spans = [turns[n - 1] for n in sorted(choice.turns) if 0 < n <= len(turns)]
+    if choice.turns or choice.turn_ranges:
+        spans = _merged(_turns_spanned(choice, turns))
         clauses.append(_within(len(spans)))
         given += [place for span in spans for place in span]
     if choice.near:
-        around = [
+        around = _merged(
             (place - NEAR_EVENTS, place + NEAR_EVENTS + 1)
-            for place in sorted(choice.near)
+            for place in choice.near
             if place >= 0
-        ]
+        )
         clauses.append(_within(len(around)))
         given += [place for span in around for place in span]
     for column, names, among in (
@@ -367,6 +367,34 @@ def _chosen(
         clauses.append(f"({' OR '.join(['instr(ties, ?) > 0'] * len(choice.links))})")
         given += [f",{value}," for value in sorted(choice.links)]
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), given
+
+
+def _turns_spanned(
+    choice: Choice, turns: Sequence[tuple[int, int]]
+) -> Iterator[tuple[int, int]]:
+    """The places the turns a choice gives span, each from the first of
+    its first turn up to the end of its last, of the turns there are: a
+    turn ends where the next starts, so the turns of a range span one
+    run of places, however many of them it holds. A number of none, or a
+    range of none of them, spans nothing."""
+    ranges = [*((n, n) for n in choice.turns), *choice.turn_ranges]
+    for first, last in ranges:
+        if 0 < first <= len(turns):
+            yield turns[first - 1][0], turns[min(last, len(turns)) - 1][1]
+
+
+def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Spans of places, each its first and the place past its last, as
+    few as cover them: those that meet or overlap made one. A query of a
+    view's database has an OR of each, and SQLite holds an expression to
+    a depth of 1000: no more of them than the values a query gives."""
+    merged: list[tuple[int, int]] = []
+    for first, end in sorted(spans):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((first, end))
+    return merged
 
 
 def _within(spans: int) -> str:
@@ -546,7 +574,7 @@ class TraceView:
         """The places each of its turns spans, from its first up to its
         end, the first turn's first: of a choice of some of them alone,
         any other has no use for its turns."""
-        if not choice.turns:
+        if not choice.turns and not choice.turn_ranges:
             return []
         turns = self.section(Section.TURNS)["turns"]
         return [(turn["first"], turn["end"]) for turn in turns]

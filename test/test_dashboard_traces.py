@@ -24,7 +24,7 @@ from packets import (
 )
 from transcribed import PROJECT, call, events, hook
 
-from claude_airlock.dashboard.api import NO_PLACE, PLACE, numbers_of
+from claude_airlock.dashboard.api import NO_PLACE, NO_TURN, PLACE, numbers_of, turns_of
 from claude_airlock.dashboard.data import reach as reach_module
 from claude_airlock.dashboard.data.catalogue import Project, Run, Status
 from claude_airlock.dashboard.data.reach import (
@@ -34,6 +34,7 @@ from claude_airlock.dashboard.data.reach import (
     Reach,
     Reaches,
 )
+from claude_airlock.dashboard.trace.sections.turns import MOST_TURNS
 from claude_airlock.dashboard.trace.traces import (
     LINE_KEPT,
     LINES_KEPT,
@@ -426,6 +427,34 @@ class ShownTest:
             near = numbers_of(typed, PLACE, NO_PLACE)
             assert view.chosen(Choice(near=near)) == [], typed
         assert numbers_of(["7,0"], PLACE, NO_PLACE) >= {0, 7}
+
+    def test_a_choice_of_any_number_of_turns_or_places_is_a_query_sqlite_takes(self):
+        # A session writes as many prompts as it likes, a turn of each, and
+        # SQLite holds an expression to a depth of 1000: turns or places
+        # side by side are one span of the query
+        turns = 1200
+        events = [
+            Event(float(at), Who.USER, Kind.PROMPT, [f"prompt {at}"], {})
+            for at in range(turns)
+        ]
+        view = made_view(Path("c.jsonl"), a_trace(*events), 999.0)
+        every = list(range(MOST_TURNS))
+        assert view.chosen(Choice(turns=frozenset(range(1, MOST_TURNS + 1)))) == every
+        assert view.chosen(Choice(near=frozenset(range(turns)))) == list(range(turns))
+        # A range, the turns there are of it, and with numbers apart
+        ranges = Choice(turn_ranges=frozenset({(1, 999_999_999)}))
+        assert view.chosen(ranges) == every
+        some = Choice(turns=frozenset({7}), turn_ranges=frozenset({(1, 4), (3, 5)}))
+        assert view.chosen(some) == [0, 1, 2, 3, 4, 6]
+        assert (
+            view.chosen(Choice(turn_ranges=frozenset({(MOST_TURNS + 1, 2000)}))) == []
+        )
+        # Of what a query gives: a range is never made into its numbers
+        assert turns_of(["1-999999999,7", "5-3", "3-x", "0-2"]) == (
+            frozenset({7, NO_TURN}),
+            frozenset({(1, 999_999_999)}),
+        )
+        assert turns_of(["4-4"]) == (frozenset(), frozenset({(4, 4)}))
 
     def test_what_a_view_holds_is_counted_as_it_is_held(self):
         # A text with a character past the BMP is held at four bytes a

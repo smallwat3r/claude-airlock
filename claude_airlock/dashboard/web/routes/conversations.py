@@ -102,11 +102,14 @@ async def events(
     dashboard: DashboardDep,
     limiter: ReadersDep,
 ) -> Json:
+    # Refused before a reader is taken, see EventsAsked.counted
+    choice = asked.choice()
+
     def ask() -> dict:
         return dashboard.events(
             project,
             conversation,
-            asked.choice(),
+            choice,
             asked.offset,
             asked.limit,
             asked.latest_first,

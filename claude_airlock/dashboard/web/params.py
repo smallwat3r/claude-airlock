@@ -20,16 +20,16 @@ from ..api import (
     MOST_PAGE,
     MOST_PAGE_EVENTS,
     NO_PLACE,
-    NO_TURN,
     PAGE,
     PAGE_EVENTS,
     PLACE,
     SEGMENT,
-    TURN_NUMBER,
+    OutOfBounds,
     links_of,
     names,
     numbers_of,
     switch_of,
+    turns_of,
 )
 from ..data.queries import (
     CONVERSATION_ORDERS,
@@ -46,12 +46,16 @@ from ..data.queries import (
 from ..trace.sections.commands import CommandQuery, CommandSort
 from ..trace.traces import Choice
 
-# The most names a parameter takes
+# The most names a parameter takes, and of link, turn and near the most
+# values once split on commas, see EventsAsked.counted
 MOST_NAMES = 50
 # The latest time a parameter takes, the year 5138: past any a run had
 MOST_WHEN = 1e11
 
 Names = Annotated[list[str], Field(max_length=MOST_NAMES)]
+# Of link, turn and near, which are counted once split on commas, as a
+# page writes them, see EventsAsked.counted
+Terms = list[str]
 Words = Annotated[list[str], Field(max_length=MOST_TEXTS)]
 Order = Literal["asc", "desc"]
 Offset = Annotated[int, Field(ge=0)]
@@ -207,18 +211,18 @@ class EventsAsked(Asked):
     them, call 1 for the events of a call and 0 for the others, wrong 1
     for those that tell of something wrong and 0 for the others (see
     switch_of), the words they hold every one of (see searched), the
-    values of what ties them (see links_of), and the numbers of turns
-    and the places of events those around which are asked for (see
-    numbers_of). In the order they happened unless asked for the latest
-    first."""
+    values of what ties them (see links_of), the numbers of turns and
+    ranges of them (see turns_of), and the places of events those around
+    which are asked for (see numbers_of). In the order they happened
+    unless asked for the latest first."""
 
     who: Names = []
     what: Names = []
     not_who: Names = []
     not_what: Names = []
-    link: Names = []
-    turn: Names = []
-    near: Names = []
+    link: Terms = []
+    turn: Terms = []
+    near: Terms = []
     call: Switch = None
     wrong: Switch = None
     q: Words = []
@@ -230,7 +234,26 @@ class EventsAsked(Asked):
     def latest_first(self) -> bool:
         return self.order == "desc"
 
+    def counted(self) -> None:
+        """Refuse more than MOST_NAMES values of link, turn or near once
+        split on commas, see OutOfBounds: each is an OR term of the query
+        of a view's database, which SQLite holds to a depth of 1000, and
+        the 16 KB of a request's head hold thousands. A range of turns is
+        one value, however many it holds."""
+        for name, given, besides in (
+            ("link", self.link, ""),
+            ("turn", self.turn, ", a range of them such as 1-999 is one"),
+            ("near", self.near, ""),
+        ):
+            count = sum(bool(part) for value in given for part in value.split(","))
+            if count > MOST_NAMES:
+                said = f"{name} takes {MOST_NAMES} values at the most{besides}"
+                raise OutOfBounds(said)
+
     def choice(self) -> Choice:
+        """The choice of the events asked for, see counted."""
+        self.counted()
+        turns, turn_ranges = turns_of(self.turn)
         return Choice(
             who=names(self.who),
             what=names(self.what),
@@ -240,6 +263,7 @@ class EventsAsked(Asked):
             not_who=names(self.not_who),
             not_what=names(self.not_what),
             links=links_of(self.link),
-            turns=numbers_of(self.turn, TURN_NUMBER, NO_TURN),
+            turns=turns,
+            turn_ranges=turn_ranges,
             near=numbers_of(self.near, PLACE, NO_PLACE),
         )

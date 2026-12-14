@@ -24,6 +24,7 @@ from dashboard_harness import (
 from claude_airlock.dashboard.data import conversations
 from claude_airlock.dashboard.data.containers import list_containers
 from claude_airlock.dashboard.trace.views import TraceView
+from claude_airlock.dashboard.web.params import MOST_NAMES
 from claude_airlock.dashboard.web.routes import conversations as conversation_routes
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.follow import Round
@@ -181,6 +182,61 @@ class TraceRoutesTest(RecordedTest):
         # A parameter the list does not have is refused
         answer = self.with_token(f"/api/v1{self.of_conversation}/events?not_kind=step")
         assert answer.status == 400
+
+
+class TurnRangesTest(ServedTest):
+    """The events of turns asked for by ranges of them, and the most values
+    of what picks events by their places: a session writes as many
+    prompts as it likes, a turn of each, and a page that zooms over them
+    all asks for every one."""
+
+    CONVERSATION = str(uuid.UUID(int=8))
+
+    @pytest.fixture(autouse=True)
+    def prompts(self, served: None) -> None:
+        prompts = tuple(
+            a_prompt(
+                number,
+                f"prompt {number}",
+                f"2026-12-09T10:{at // 60:02d}:{at % 60:02d}Z",
+            )
+            for number, at in zip(range(1, 1201), range(1200), strict=True)
+        )
+        recorded_session(self, "claude-proj", self.CONVERSATION, prompts)
+        (project,) = self.said("/projects")["projects"]
+        self.of_conversation = (
+            f"/projects/{project['slug']}/conversations/{self.CONVERSATION}"
+        )
+
+    def prompted(self, query: str) -> list[str]:
+        said = self.said(f"{self.of_conversation}/events?{query}&limit=1000")
+        return [event["lines"][0] for event in said["events"]]
+
+    def test_a_range_of_turns_is_their_events(self):
+        every = [f"prompt {number}" for number in range(1, 1001)]
+        assert self.prompted("turn=1-1000") == every
+        assert self.prompted("turn=1-999999999") == every
+        assert self.prompted("turn=1-4,7&turn=3-5") == [
+            f"prompt {number}" for number in (1, 2, 3, 4, 5, 7)
+        ]
+        # One not of the form, or backwards, takes nothing
+        for typed in ("5-3", "3-x", "0-2", "1-2-3", "-4"):
+            assert self.prompted(f"turn={typed}") == [], typed
+
+    def test_past_the_most_values_once_split_it_is_refused(self):
+        many = ",".join(str(number) for number in range(1, MOST_NAMES + 2))
+        apart = "&".join(f"{{name}}={number}" for number in range(MOST_NAMES + 1))
+        for name in ("turn", "near", "link"):
+            for query in (f"{name}={many}", apart.format(name=name)):
+                answer = self.with_token(
+                    f"/api/v1{self.of_conversation}/events?{query}"
+                )
+                assert answer.status == 400, query
+                said = answer.json()["error"]
+                assert said.startswith(f"{name} takes {MOST_NAMES} values at the most")
+        # As many is taken, places side by side one span of the query
+        near = ",".join(str(place) for place in range(MOST_NAMES))
+        assert len(self.prompted(f"near={near}")) >= MOST_NAMES
 
 
 class ListRoutesTest(RecordedTest):

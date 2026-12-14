@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response
 from starlette.exceptions import HTTPException
 
-from ..api import NotFound
+from ..api import NotFound, OutOfBounds
 from .responses import Json
 
 # Who said what failed: uvicorn's log, which docker keeps
@@ -33,6 +33,12 @@ async def refused(request: Request, problem: Exception) -> Response:
     )
 
 
+async def out_of_bounds(request: Request, problem: Exception) -> Response:
+    """A request past a bound of the API's that no model of a query holds
+    it to, said with why, see OutOfBounds."""
+    return Json({"error": str(problem)}, status_code=400)
+
+
 async def unread(request: Request, problem: Exception) -> Response:
     """A request whose query or path the API does not take, see params.py."""
     return Json({"error": "the request is not one the API takes"}, status_code=400)
@@ -53,6 +59,7 @@ async def failed(request: Request, problem: Exception) -> Response:
 def install(app: FastAPI) -> None:
     """Have the app answer each failure as this module does."""
     app.add_exception_handler(NotFound, not_found)
+    app.add_exception_handler(OutOfBounds, out_of_bounds)
     app.add_exception_handler(HTTPException, refused)
     app.add_exception_handler(RequestValidationError, unread)
     app.add_exception_handler(Exception, failed)

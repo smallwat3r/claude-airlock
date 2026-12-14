@@ -129,11 +129,22 @@ TURN_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 PLACE = re.compile(r"0|[1-9][0-9]{0,11}")
 NO_TURN = 0
 NO_PLACE = -1
+# A range of turns as turn:FIRST-LAST gives it, both of it, each as
+# TURN_NUMBER takes it: a zoom over a thousand turns asks for them as one
+TURN_RANGE = re.compile(
+    rf"(?P<first>{TURN_NUMBER.pattern})-(?P<last>{TURN_NUMBER.pattern})"
+)
 
 
 class NotFound(Exception):
     """What a route answers when what it is asked for is not there: why,
     said to the page."""
+
+
+class OutOfBounds(Exception):
+    """What a route answers when what it is asked for is past a bound of
+    the API's that no model of a query holds it to: why, said to the
+    page, as a 400."""
 
 
 class Stale(Exception):
@@ -941,6 +952,25 @@ def numbers_of(
     return frozenset(
         int(value) if pattern.fullmatch(value) else none for value in names(given)
     )
+
+
+def turns_of(given: Iterable[str]) -> tuple[frozenset[int], frozenset[tuple[int, int]]]:
+    """The turns a query gives as lists of them (see names): the numbers
+    of some, and ranges of them, each its first and its last (see
+    TURN_RANGE), never made into every number they hold. A value that is
+    neither, or a range whose first is past its last, is no turn (see
+    NO_TURN), which takes nothing, as it is typed."""
+    numbers: set[int] = set()
+    ranges: set[tuple[int, int]] = set()
+    for value in names(given):
+        ranged = TURN_RANGE.fullmatch(value)
+        if TURN_NUMBER.fullmatch(value):
+            numbers.add(int(value))
+        elif ranged and int(ranged["first"]) <= int(ranged["last"]):
+            ranges.add((int(ranged["first"]), int(ranged["last"])))
+        else:
+            numbers.add(NO_TURN)
+    return frozenset(numbers), frozenset(ranges)
 
 
 @dataclass(frozen=True)

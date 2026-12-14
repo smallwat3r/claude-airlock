@@ -158,12 +158,13 @@ class Choice:
     the rest alone, those that tell of something wrong alone or the rest
     alone, those whose lines hold every one of some texts (see Shown),
     those tied to any of some values (see ties.py), those of any of some
-    turns, by their numbers (see turns.py), and those around any of some
-    events, by their places (see NEAR_EVENTS). Each empty or none for
-    any. And those of none of some who, nor of some what: a page that
-    wants all kinds but one names that one, not every other, of which a
-    session makes as many as it names tools. A view takes them so, see
-    _chosen of views.py."""
+    turns, by their numbers (see turns.py) or by ranges of them, each its
+    first and its last, and those around any of some events, by their
+    places (see NEAR_EVENTS). Each empty or none for any. And those of
+    none of some who, nor of some what: a page that wants all kinds but
+    one names that one, not every other, of which a session makes as
+    many as it names tools. A view takes them so, see _chosen of
+    views.py."""
 
     who: frozenset[str] = frozenset()
     what: frozenset[str] = frozenset()
@@ -174,6 +175,7 @@ class Choice:
     not_what: frozenset[str] = frozenset()
     links: frozenset[str] = frozenset()
     turns: frozenset[int] = frozenset()
+    turn_ranges: frozenset[tuple[int, int]] = frozenset()
     near: frozenset[int] = frozenset()
 
 
