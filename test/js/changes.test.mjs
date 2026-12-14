@@ -1,11 +1,11 @@
 // What the page says of the files a conversation changed
-// (views/changes.js): which lines of a call's event say what it changed
+// (views/conversation/changes.js): which lines of a call's event say what it changed
 // and what each is, the lines added and removed, and how a call ended.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { diffKind } from "/assets/js/components/events.js";
-import { changedLines, endedSaid, linesSaid } from "/assets/js/views/changes.js";
+import { changedLines, endedSaid, linesSaid } from "/assets/js/views/conversation/changes.js";
 
 test("a line of a diff is a hunk's head, a line added or removed, or none of them", () => {
   assert.equal(diffKind("diff: @@ -1,2 +1,9 @@"), "hunk");

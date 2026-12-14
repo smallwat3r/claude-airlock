@@ -10,25 +10,31 @@
 
 import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, isAbort, MOST_NAMES, MOST_TEXTS } from "../api.js";
-import { cx } from "../dom.js";
-import * as fmt from "../format.js";
-import { link } from "../router.js";
-import { followQuery } from "../filters.js";
-import { Lines, outcomeOf } from "../components/events.js";
-import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput, parseQuery, Presets, toggledQuery, useFilter } from "../components/search.js";
-import { wrongRow } from "../components/table.js";
-import { Empty, ErrorState, Facts, Loading, Tag } from "../components/ui.js";
+import { api, isAbort, MOST_NAMES, MOST_TEXTS } from "../../api.js";
+import { cx } from "../../dom.js";
+import * as fmt from "../../format.js";
+import { link } from "../../router.js";
+import { followQuery } from "../../filters.js";
+import { Lines, outcomeOf } from "../../components/events.js";
+import { listCount, pagedTable } from "../../components/paged.js";
+import {
+  FilterInput,
+  parseQuery,
+  Presets,
+  toggledQuery,
+  useFilter,
+} from "../../components/search.js";
+import { wrongRow } from "../../components/table.js";
+import { Empty, ErrorState, Facts, Loading, Tag } from "../../components/ui.js";
 import { programsLive } from "./live.js";
 import { destinationName, DestinationNotes } from "./net.js";
-import { CutShort, EventsLink, eventsTitle, ListBox, shellQuoted } from "./parts.js";
+import { CutShort, EventsLink, eventsTitle, ListBox, shellQuoted } from "../parts.js";
 
-/** @import { Query } from "../api.js" */
-/** @import { Filter } from "../components/search.js" */
-/** @import { Column, Gravity } from "../components/table.js" */
-/** @import { Opened } from "./parts.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, RanUnder, TraceRead } from "../types" */
+/** @import { Query } from "../../api.js" */
+/** @import { Filter } from "../../components/search.js" */
+/** @import { Column, Gravity } from "../../components/table.js" */
+/** @import { Opened } from "../parts.js" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, RanUnder, TraceRead } from "../../types" */
 
 const TYPING_MS = 220;
 // The keys of the query of the commands, and the choices its presets

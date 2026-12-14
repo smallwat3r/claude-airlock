@@ -4,16 +4,16 @@
 // what it did, and leads to all it did in the events.
 
 import { h } from "preact";
-import { cx } from "../dom.js";
-import * as fmt from "../format.js";
-import { link } from "../router.js";
-import { followQuery } from "../filters.js";
-import { firstRows, wrongRow } from "../components/table.js";
-import { Facts } from "../components/ui.js";
-import { EventsLink, FailedCount, SaidStart } from "./parts.js";
+import { cx } from "../../dom.js";
+import * as fmt from "../../format.js";
+import { link } from "../../router.js";
+import { followQuery } from "../../filters.js";
+import { firstRows, wrongRow } from "../../components/table.js";
+import { Facts } from "../../components/ui.js";
+import { EventsLink, FailedCount, SaidStart } from "../parts.js";
 
-/** @import { Column } from "../components/table.js" */
-/** @import { TraceAgent, TraceRead } from "../types" */
+/** @import { Column } from "../../components/table.js" */
+/** @import { TraceAgent, TraceRead } from "../../types" */
 
 /**
  * How long a subagent ran, from its first event to the end of its last,

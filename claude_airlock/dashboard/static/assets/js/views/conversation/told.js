@@ -7,17 +7,17 @@
 // claude.ai. Each box leads to its events.
 
 import { h } from "preact";
-import * as fmt from "../format.js";
-import { RankedBars } from "../components/chart.js";
-import { EVENT_QUERY } from "../filters.js";
-import { heldRows, wrongRow } from "../components/table.js";
-import { Box, CopyButton, Tag } from "../components/ui.js";
-import { EventsLink } from "./parts.js";
+import * as fmt from "../../format.js";
+import { RankedBars } from "../../components/chart.js";
+import { EVENT_QUERY } from "../../filters.js";
+import { heldRows, wrongRow } from "../../components/table.js";
+import { Box, CopyButton, Tag } from "../../components/ui.js";
+import { EventsLink } from "../parts.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { Column } from "../components/table.js" */
-/** @import { Tone } from "../components/ui.js" */
-/** @import { Told, ToldApiError, ToldFile, ToldHook, ToldSwitch, ToldText } from "../types" */
+/** @import { Column } from "../../components/table.js" */
+/** @import { Tone } from "../../components/ui.js" */
+/** @import { Told, ToldApiError, ToldFile, ToldHook, ToldSwitch, ToldText } from "../../types" */
 
 // How a hook's run ended when it went as it should, see HOOK_OK of told.py
 const HOOK_OK = "ok";

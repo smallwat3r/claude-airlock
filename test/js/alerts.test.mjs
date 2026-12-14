@@ -2,7 +2,7 @@
 // which alerts the stream tells are said, a few at a time and the same
 // not again for a while, and the page each leads to. And of the requests
 // the egress proxy denied, the hosts a conversation's network says to add
-// to its allowlist (AllowHint of views/net.js).
+// to its allowlist (AllowHint of views/conversation/net.js).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ import {
   SAID_AGAIN_MS,
   TONE,
 } from "/assets/js/components/alerts.js";
-import { AllowHint } from "/assets/js/views/net.js";
+import { AllowHint } from "/assets/js/views/conversation/net.js";
 
 const NOW = 1796900000;
 

@@ -6,21 +6,21 @@
 
 import { h } from "preact";
 import { useState } from "preact/hooks";
-import { cx, keep, kept } from "../dom.js";
-import * as fmt from "../format.js";
-import { useHeldAtTop } from "../hooks.js";
-import { showInPanel } from "../components/tabs.js";
-import { Panel } from "../components/ui.js";
+import { cx, keep, kept } from "../../dom.js";
+import * as fmt from "../../format.js";
+import { useHeldAtTop } from "../../hooks.js";
+import { showInPanel } from "../../components/tabs.js";
+import { Panel } from "../../components/ui.js";
 import { linesSaid } from "./changes.js";
 import { filteredRun, programsLive, runningOf } from "./live.js";
-import { ranked } from "./parts.js";
+import { ranked } from "../parts.js";
 import { toldCard } from "./told.js";
 import { turnsCard } from "./turns.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { Tone } from "../components/ui.js" */
+/** @import { Tone } from "../../components/ui.js" */
 /** @import { PartId, SectionId } from "./outline.js" */
-/** @import { ConversationBrief, TraceRead } from "../types" */
+/** @import { ConversationBrief, TraceRead } from "../../types" */
 
 /**
  * What the card of a tab says of its panel, and in what tone

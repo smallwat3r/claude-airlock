@@ -3,9 +3,9 @@
 // own conversation of, whether its network is filtered, and what the
 // launcher records of it, which says what its trace has as it runs.
 
-import * as store from "../store.js";
+import * as store from "../../store.js";
 
-/** @import { Run } from "../types" */
+/** @import { Run } from "../../types" */
 
 // What a session's capture holds shows once it is over, as its launcher
 // copies it out of its sidecar and notes it: none of it while it runs,

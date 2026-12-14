@@ -22,7 +22,7 @@ import { EVENT_QUERY, nearQuery } from "../filters.js";
 import { Lines } from "../components/events.js";
 import { parseQuery, statusWord } from "../components/search.js";
 import { Box, ErrorState, Facts, Loading, Status, Tag, TRACE_ALONE } from "../components/ui.js";
-import { sectionsOf, TABS } from "./outline.js";
+import { sectionsOf, TABS } from "./conversation/outline.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { Picking, RankedItem } from "../components/chart.js" */

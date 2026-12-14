@@ -4,12 +4,12 @@
 // the trace says.
 
 import { h } from "preact";
-import { api } from "../api.js";
-import { Timeline } from "../components/timeline.js";
-import { Empty } from "../components/ui.js";
-import { PartPending, useTracePart } from "./parts.js";
+import { api } from "../../api.js";
+import { Timeline } from "../../components/timeline.js";
+import { Empty } from "../../components/ui.js";
+import { PartPending, useTracePart } from "../parts.js";
 
-/** @import { TraceRead } from "../types" */
+/** @import { TraceRead } from "../../types" */
 
 /**
  * The timeline of a conversation, see the module

@@ -1,9 +1,9 @@
 // What the card of the context tab says of what a conversation was told
-// (toldCard of views/told.js): the gravest of what it holds first.
+// (toldCard of views/conversation/told.js): the gravest of what it holds first.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toldCard } from "/assets/js/views/told.js";
+import { toldCard } from "/assets/js/views/conversation/told.js";
 
 const NOTHING = {
   instructions: [],

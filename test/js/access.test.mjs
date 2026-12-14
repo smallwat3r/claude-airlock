@@ -1,11 +1,11 @@
-// What a conversation's access tab looks for (views/access.js): each
+// What a conversation's access tab looks for (views/conversation/access.js): each
 // thing says what came of it, in the colour of its gravity, with the
 // events it is of where something did, and plainly where nothing did,
 // and where the sandbox listened, a line for each address.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf, listenedLine, listenedSaid } from "/assets/js/views/access.js";
+import { checksOf, listenedLine, listenedSaid } from "/assets/js/views/conversation/access.js";
 
 /**
  * A trace of what the tab reads, nothing reached past its work but what

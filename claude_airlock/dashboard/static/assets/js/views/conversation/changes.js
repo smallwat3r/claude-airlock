@@ -8,16 +8,16 @@
 
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { api, isAbort } from "../api.js";
-import * as fmt from "../format.js";
-import { followQuery, turnQuery } from "../filters.js";
-import { diffKind } from "../components/events.js";
-import { heldRows, wrongRow } from "../components/table.js";
-import { Empty, ErrorState, Loading, Tag } from "../components/ui.js";
-import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "./parts.js";
+import { api, isAbort } from "../../api.js";
+import * as fmt from "../../format.js";
+import { followQuery, turnQuery } from "../../filters.js";
+import { diffKind } from "../../components/events.js";
+import { heldRows, wrongRow } from "../../components/table.js";
+import { Empty, ErrorState, Loading, Tag } from "../../components/ui.js";
+import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "../parts.js";
 
-/** @import { Column } from "../components/table.js" */
-/** @import { ChangedFile, EventAnswer, FileChange, TraceRead } from "../types" */
+/** @import { Column } from "../../components/table.js" */
+/** @import { ChangedFile, EventAnswer, FileChange, TraceRead } from "../../types" */
 
 // The lines of a call's event that say what it changed, by what each
 // starts with: the diff of an edit, or what a write put in the file

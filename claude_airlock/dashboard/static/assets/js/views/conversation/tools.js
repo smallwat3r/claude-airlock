@@ -3,16 +3,16 @@
 // beside the slowest calls of all.
 
 import { h } from "preact";
-import * as fmt from "../format.js";
-import { link } from "../router.js";
-import { whatQuery } from "../filters.js";
-import { firstRows, wrongRow } from "../components/table.js";
-import { Box } from "../components/ui.js";
-import { FailedCount } from "./parts.js";
+import * as fmt from "../../format.js";
+import { link } from "../../router.js";
+import { whatQuery } from "../../filters.js";
+import { firstRows, wrongRow } from "../../components/table.js";
+import { Box } from "../../components/ui.js";
+import { FailedCount } from "../parts.js";
 import { SlowestCalls } from "./turns.js";
 
-/** @import { Column } from "../components/table.js" */
-/** @import { ToolTimed, TraceRead } from "../types" */
+/** @import { Column } from "../../components/table.js" */
+/** @import { ToolTimed, TraceRead } from "../../types" */
 
 // The level of the titles of the section's boxes, within its own of 3
 const BOX_LEVEL = 4;

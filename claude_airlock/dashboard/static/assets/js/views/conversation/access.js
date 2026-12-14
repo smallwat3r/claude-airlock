@@ -8,15 +8,15 @@
 // time.
 
 import { h } from "preact";
-import { cx } from "../dom.js";
-import { EVENT_QUERY, whatQuery } from "../filters.js";
-import * as fmt from "../format.js";
-import { wrongRow } from "../components/table.js";
-import { Tag, useFirst } from "../components/ui.js";
-import { EventsLink, Unlisted } from "./parts.js";
+import { cx } from "../../dom.js";
+import { EVENT_QUERY, whatQuery } from "../../filters.js";
+import * as fmt from "../../format.js";
+import { wrongRow } from "../../components/table.js";
+import { Tag, useFirst } from "../../components/ui.js";
+import { EventsLink, Unlisted } from "../parts.js";
 
-/** @import { Gravity } from "../components/table.js" */
-/** @import { ListenedAt, NamedCount, TraceRead } from "../types" */
+/** @import { Gravity } from "../../components/table.js" */
+/** @import { ListenedAt, NamedCount, TraceRead } from "../../types" */
 
 // What the sandbox recorded, as the events say who it is of
 const OF_THE_SANDBOX = "who:sandbox";

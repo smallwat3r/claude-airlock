@@ -1,4 +1,4 @@
-// What the page says of the turns of a conversation (views/turns.js):
+// What the page says of the turns of a conversation (views/conversation/turns.js):
 // where their time went, how long the bar of each is, what the card of
 // their tab says, and what the chart of the context marks across it
 // (marksAt of components/chart.js).
@@ -19,7 +19,7 @@ import {
   switchSaid,
   timeSaid,
   turnsCard,
-} from "/assets/js/views/turns.js";
+} from "/assets/js/views/conversation/turns.js";
 
 test("a turn's bar is as long against the longest, the model's share of it first", () => {
   assert.deepEqual(splitOf({ took: 20, model: 5 }, 40), { share: 0.5, model: 0.25 });

@@ -1,15 +1,15 @@
 // A conversation's page: what its tabs say while its trace is read
-// (briefCards of views/sections.js), what the figures the dashboard
+// (briefCards of views/conversation/sections.js), what the figures the dashboard
 // already made say, that each of the others is being read; what the card
 // of its timeline says; how its tokens are said (views/conversation.js);
 // the sections of its overview it has and the tab a link opens it on
-// (views/outline.js).
+// (views/conversation/outline.js).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokensDetail } from "/assets/js/views/conversation.js";
-import { sectionsOf, tabOpened } from "/assets/js/views/outline.js";
-import { briefCards, timelineCard } from "/assets/js/views/sections.js";
+import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
+import { briefCards, timelineCard } from "/assets/js/views/conversation/sections.js";
 
 const FIGURES = {
   prompts: 3,

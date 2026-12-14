@@ -5,14 +5,14 @@
 // far, or when it shows.
 
 import { h } from "preact";
-import * as fmt from "../format.js";
-import { heldRows, wrongRow } from "../components/table.js";
-import { Sparkline, TrafficSaid } from "../components/traffic.js";
-import { Command, CopyButton, Empty, Facts, Stats, Tag } from "../components/ui.js";
+import * as fmt from "../../format.js";
+import { heldRows, wrongRow } from "../../components/table.js";
+import { Sparkline, TrafficSaid } from "../../components/traffic.js";
+import { Command, CopyButton, Empty, Facts, Stats, Tag } from "../../components/ui.js";
 import { captureLater, filteredRun, ONCE_OVER } from "./live.js";
-import { placeGravity, Unlisted } from "./parts.js";
+import { placeGravity, Unlisted } from "../parts.js";
 
-/** @import { Destination, NetworkTally, TraceRead } from "../types" */
+/** @import { Destination, NetworkTally, TraceRead } from "../../types" */
 
 // Where the connections of a session that runs come from, and what shows
 // them as they are made

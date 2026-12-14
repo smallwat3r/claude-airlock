@@ -30,14 +30,14 @@ import {
   Status,
   Tag,
 } from "../components/ui.js";
-import { AccessChecks } from "./access.js";
-import { AgentsSection } from "./agents.js";
-import { ChangesTable } from "./changes.js";
-import { CommandsTab } from "./commands.js";
-import { ONCE_OVER, programsLive, records, runningOf } from "./live.js";
+import { AccessChecks } from "./conversation/access.js";
+import { AgentsSection } from "./conversation/agents.js";
+import { ChangesTable } from "./conversation/changes.js";
+import { CommandsTab } from "./conversation/commands.js";
+import { ONCE_OVER, programsLive, records, runningOf } from "./conversation/live.js";
 import { NotFound } from "./locked.js";
-import { NetworkTab } from "./net.js";
-import { sectionsOf, TABS, tabOpened } from "./outline.js";
+import { NetworkTab } from "./conversation/net.js";
+import { sectionsOf, TABS, tabOpened } from "./conversation/outline.js";
 import {
   eventsTitle,
   Failed,
@@ -50,19 +50,19 @@ import {
   useLiveHealth,
   useProjectName,
 } from "./parts.js";
-import { briefCards, Sections, tabCards } from "./sections.js";
-import { TimelineSection } from "./timeline.js";
-import { ToldTab } from "./told.js";
-import { ToolsSection } from "./tools.js";
-import { TroublesSection } from "./troubles.js";
-import { TurnsSection } from "./turns.js";
+import { briefCards, Sections, tabCards } from "./conversation/sections.js";
+import { TimelineSection } from "./conversation/timeline.js";
+import { ToldTab } from "./conversation/told.js";
+import { ToolsSection } from "./conversation/tools.js";
+import { TroublesSection } from "./conversation/troubles.js";
+import { TurnsSection } from "./conversation/turns.js";
 
 /** @import { ComponentChildren } from "preact" */
 /** @import { TabItem } from "../components/tabs.js" */
 /** @import { Stat, Tone } from "../components/ui.js" */
-/** @import { Has, PartId, SectionId, TabId } from "./outline.js" */
+/** @import { Has, PartId, SectionId, TabId } from "./conversation/outline.js" */
 /** @import { Opened } from "./parts.js" */
-/** @import { Card } from "./sections.js" */
+/** @import { Card } from "./conversation/sections.js" */
 /** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RunRef, TraceAnswer, TraceRead } from "../types" */
 
 // The rows each section of the overview shows of its tables and lists at

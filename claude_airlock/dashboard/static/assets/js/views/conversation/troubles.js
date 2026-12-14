@@ -7,16 +7,16 @@
 // around it, and to what is tied to it.
 
 import { h } from "preact";
-import { api } from "../api.js";
-import { cx } from "../dom.js";
-import * as fmt from "../format.js";
-import { EVENT_QUERY, followQuery, nearQuery } from "../filters.js";
-import { linkValue } from "../components/events.js";
-import { wrongRow } from "../components/table.js";
-import { Empty, useFirst } from "../components/ui.js";
-import { EventsLink, PartPending, useTracePart } from "./parts.js";
+import { api } from "../../api.js";
+import { cx } from "../../dom.js";
+import * as fmt from "../../format.js";
+import { EVENT_QUERY, followQuery, nearQuery } from "../../filters.js";
+import { linkValue } from "../../components/events.js";
+import { wrongRow } from "../../components/table.js";
+import { Empty, useFirst } from "../../components/ui.js";
+import { EventsLink, PartPending, useTracePart } from "../parts.js";
 
-/** @import { TraceFlagged, TraceRead, Trouble } from "../types" */
+/** @import { TraceFlagged, TraceRead, Trouble } from "../../types" */
 
 // What each kind of trouble is called, before what it was
 /** @type {Record<Trouble["kind"], string>} */

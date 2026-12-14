@@ -9,13 +9,13 @@
 
 import { h } from "preact";
 import { useMemo } from "preact/hooks";
-import { api } from "../api.js";
-import * as fmt from "../format.js";
-import { link } from "../router.js";
-import { LineChart } from "../components/chart.js";
-import { followQuery, turnQuery } from "../filters.js";
-import { firstRows, wrongRow } from "../components/table.js";
-import { Empty, Facts, Tag, useFirst } from "../components/ui.js";
+import { api } from "../../api.js";
+import * as fmt from "../../format.js";
+import { link } from "../../router.js";
+import { LineChart } from "../../components/chart.js";
+import { followQuery, turnQuery } from "../../filters.js";
+import { firstRows, wrongRow } from "../../components/table.js";
+import { Empty, Facts, Tag, useFirst } from "../../components/ui.js";
 import {
   CutShort,
   EventsLink,
@@ -23,12 +23,12 @@ import {
   PartPending,
   SaidStart,
   useTracePart,
-} from "./parts.js";
+} from "../parts.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { Mark, MarkKind, Series } from "../components/chart.js" */
-/** @import { Column } from "../components/table.js" */
-/** @import { CacheMiss, Compaction, SlowCall, Told, ToldApiError, ToldSwitch, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../types" */
+/** @import { Mark, MarkKind, Series } from "../../components/chart.js" */
+/** @import { Column } from "../../components/table.js" */
+/** @import { CacheMiss, Compaction, SlowCall, Told, ToldApiError, ToldSwitch, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../../types" */
 
 /**
  * A part of a whole, as a share of it, none of no whole
