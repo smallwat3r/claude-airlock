@@ -27,7 +27,9 @@ None is kept that the clock cut short (see TraceView.cut_by_time): the
 maker runs at the lowest priority, as long as the machine is busy, and
 the dashboard would give for good what a busier hour left out. Of one
 not kept as a session of its time still ran, the maker notes as much,
-and does not make it again while that holds (see still_unsettled)."""
+and does not make it again while that holds (see still_unsettled). Nor
+one whose making failed, while its files are as they were (see
+failed_before)."""
 
 from __future__ import annotations
 
@@ -91,6 +93,9 @@ STAMP_PER_SECOND = 1000
 UNSETTLED_SUFFIX = ".unsettled"
 SPAN = "span"
 MOST_NOTED = 1 << 20
+# What the maker notes of a conversation whose view it failed to make (see
+# note_failed), next to where its view would be, ending so
+FAILED_SUFFIX = ".failed"
 # What SQLite keeps beside a database as it writes it, named after it with
 # one of these: its journal, and the log and memory of one written ahead
 SQLITE_BESIDE = ("-journal", "-wal", "-shm")
@@ -383,6 +388,16 @@ def note_unsettled(
         _written_whole(unsettled_file(host, transcript), noted.encode())
 
 
+def _noted(file: Path) -> dict | None:
+    """What the maker noted of a view it did not keep (see note_unsettled
+    and note_failed), none for no note or one of other code."""
+    read = read_plain(file, MOST_NOTED)
+    noted = None if isinstance(read, NotRead) else json_object(read)
+    if noted is None or noted.get(MADE_BY) != made_by():
+        return None
+    return noted
+
+
 def still_unsettled(host: Host, transcript: Path) -> bool:
     """Whether the view of a conversation that was made and not kept (see
     note_unsettled) would not be kept if it were made again: by the same
@@ -391,9 +406,8 @@ def still_unsettled(host: Host, transcript: Path) -> bool:
     not made again for nothing meanwhile, which can take minutes: a
     session can run for days, and one whose launcher was killed is over
     only once another takes the name of its container."""
-    read = read_plain(unsettled_file(host, transcript), MOST_NOTED)
-    noted = None if isinstance(read, NotRead) else json_object(read)
-    if noted is None or noted.get(MADE_BY) != made_by():
+    noted = _noted(unsettled_file(host, transcript))
+    if noted is None:
         return False
     span = noted.get(SPAN)
     if not isinstance(span, list) or len(span) != 2:
@@ -404,6 +418,36 @@ def still_unsettled(host: Host, transcript: Path) -> bool:
     if noted.get(MADE_OF) != view_stamps(host, transcript):
         return False
     return not Recorded.between(host, float(start), float(end)).settled
+
+
+def failed_file(host: Host, transcript: Path) -> Path:
+    """Where the maker notes that the making of the view of a conversation
+    failed, see note_failed."""
+    return view_file(host, transcript).with_suffix(FAILED_SUFFIX)
+
+
+def note_failed(host: Host, transcript: Path, made_of: Stamps) -> None:
+    """Note that the making of the view of a conversation failed, by this
+    code, of the files as their stamps were before it (see view_stamps):
+    what a session wrote fails the same making again, at every pass of
+    every session's maker, and a making can take a minute. None past
+    MOST_NOTED, nor where it cannot be written, a disk that is full among
+    them: made again each time."""
+    noted = json.dumps({MADE_BY: made_by(), MADE_OF: made_of})
+    if len(noted) > MOST_NOTED:
+        return
+    file = failed_file(host, transcript)
+    with suppress(OSError):
+        private_dir(str(file.parent))
+        _written_whole(file, noted.encode())
+
+
+def failed_before(host: Host, transcript: Path) -> bool:
+    """Whether the making of the view of a conversation failed (see
+    note_failed) by the same code, of the files as they are: it is not
+    made again until either changes."""
+    noted = _noted(failed_file(host, transcript))
+    return noted is not None and noted.get(MADE_OF) == view_stamps(host, transcript)
 
 
 def store_view(host: Host, transcript: Path, seconds: float) -> bool:
@@ -428,8 +472,9 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     if view_stamps(host, transcript) != made_of:
         return False
     view.save(file, {MADE_BY: made_by(), MADE_OF: made_of, HELD: held})
-    with suppress(FileNotFoundError):
-        os.unlink(unsettled_file(host, transcript))
+    for noted in (unsettled_file(host, transcript), failed_file(host, transcript)):
+        with suppress(FileNotFoundError):
+            os.unlink(noted)
     return True
 
 
@@ -444,13 +489,15 @@ def _saving(name: str) -> bool:
 
 def pruned_views(host: Host, listed: Collection[Path]) -> int:
     """Remove the views kept of a project's conversations and what was
-    noted of those not kept (see note_unsettled), but those of the
-    transcripts listed (see conversation_files of conversations.py): of
-    a conversation past the latest, or gone. And what a saving cut short
-    left (see _saving), none of which is underway: by the lock of the
-    project's makers, see maker.py. How many were removed."""
+    noted of those not kept (see note_unsettled and note_failed), but
+    those of the transcripts listed (see conversation_files of
+    conversations.py): of a conversation past the latest, or gone. And
+    what a saving cut short left (see _saving), none of which is
+    underway: by the lock of the project's makers, see maker.py. How many
+    were removed."""
     kept = {view_file(host, path) for path in listed}
     kept |= {unsettled_file(host, path) for path in listed}
+    kept |= {failed_file(host, path) for path in listed}
     places = {file.parent for file in kept}
     places |= {Path(host.state.views_dir, d.name) for d in own_transcript_dirs(host)}
     removed = 0
@@ -463,7 +510,7 @@ def pruned_views(host: Host, listed: Collection[Path]) -> int:
             name = entry.name
             saving = _saving(name)
             view = (
-                name.endswith((VIEW_SUFFIX, UNSETTLED_SUFFIX))
+                name.endswith((VIEW_SUFFIX, UNSETTLED_SUFFIX, FAILED_SUFFIX))
                 and Path(entry.path) not in kept
             )
             if (saving or view) and not entry.is_dir(follow_symlinks=False):

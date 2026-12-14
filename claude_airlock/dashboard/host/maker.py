@@ -44,13 +44,16 @@ from typing import IO
 from ...files import locked
 from ...report.session_trace import TRACE_SECONDS
 from ...settings import Host
-from ..data.conversations import conversation_files
+from ..data.conversations import conversation_files, opens
 from ..data.stored import (
+    failed_before,
     kept_as_made,
     made_by,
+    note_failed,
     pruned_views,
     still_unsettled,
     store_view,
+    view_stamps,
     worth_keeping,
 )
 from .maker_start import HOST_FIELDS, LOCK_SUFFIX, OVER, READY, STARTED, project_file
@@ -80,13 +83,18 @@ MOST_MEMORY = 2 << 30
 
 
 def _passed_over(host: Host, path: Path) -> bool:
-    """Whether the view of a conversation is not to be made: it is not
-    worth keeping, it is kept as made, or it would not be kept for the
-    same reason as the last time it was made, see still_unsettled."""
+    """Whether the view of a conversation is not to be made: no page can
+    open it (see opens of conversations.py, which bounds its name so that
+    every name made of it fits), it is not worth keeping, it is kept as
+    made, it would not be kept for the same reason as the last time it
+    was made (see still_unsettled), or its making failed of its files as
+    they are, see failed_before."""
     return (
-        not worth_keeping(host, path)
+        not opens(path.stem)
+        or not worth_keeping(host, path)
         or kept_as_made(host, path)
         or still_unsettled(host, path)
+        or failed_before(host, path)
     )
 
 
@@ -121,13 +129,19 @@ def _made(host: Host, path: Path) -> bool | None:
     for one whose making took more memory than the maker may, which is
     said once what the making held is let go of: what saying it takes
     could fail too until then. One that cannot be made otherwise is said
-    to the log with why, and passed over."""
+    to the log with why, and passed over. Either is noted then, of its
+    files as they were before (see note_failed), and not made again
+    until they change."""
+    made_of = view_stamps(host, path)
     try:
         return store_view(host, path, MAKING_SECONDS)
     except MemoryError:
-        return None
+        failed = None
     except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
-        return _said_not_made(path)
+        failed = _said_not_made(path)
+    with suppress(MemoryError):
+        note_failed(host, path, made_of)
+    return failed
 
 
 def _said_not_made(path: Path) -> bool | None:

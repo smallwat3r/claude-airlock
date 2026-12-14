@@ -47,6 +47,7 @@ from transcribed import (
 from claude_airlock.budget import Budget
 from claude_airlock.dashboard.data import conversations, stored
 from claude_airlock.dashboard.data.conversations import Conversations
+from claude_airlock.dashboard.data.records import Why, conversation_records
 from claude_airlock.dashboard.host import maker, maker_start
 from claude_airlock.dashboard.trace import views
 from claude_airlock.dashboard.trace.sections.commands import CommandQuery
@@ -1222,6 +1223,57 @@ class MakerTest(LauncherTest):
         assert f"the view of {path} was not made" in said
         assert "RuntimeError: no view of this one" in said
 
+    def test_one_whose_making_failed_is_made_again_once_its_files_change(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A making can take a minute, of every pass of every session's maker
+        path = long_session(self, "claude-proj")
+        tried: list[Path] = []
+        store_view = maker.store_view
+
+        def broken(host: Host, transcript: Path, seconds: float) -> bool:
+            tried.append(transcript)
+            raise RuntimeError("no view of this one")
+
+        monkeypatch.setattr(maker, "store_view", broken)
+        for _ in range(3):
+            assert maker.make_views(self.host) == 0
+        assert tried == [path]
+        (view,) = conversation_records(self.host, path)[2].records
+        assert view.note == Why.FAILED
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        assert maker.make_views(self.host) == 0
+        assert tried == [path, path]
+        # Nor is a note taken but as it was written, by this code
+        monkeypatch.setattr(maker, "store_view", store_view)
+        note = stored.failed_file(self.host, path)
+        written = json.loads(note.read_bytes())
+        for broken_note in (
+            b"\xff not JSON",
+            json.dumps({**written, "made_of": []}).encode(),
+            json.dumps({**written, "made_by": "other code"}).encode(),
+        ):
+            note.write_bytes(broken_note)
+            assert not stored.failed_before(self.host, path)
+        # Made then, and kept, what was noted let go of
+        assert maker.make_views(self.host) == 1
+        assert not note.exists()
+        assert stored.stored_view(self.host, path) is not None
+
+    def test_a_conversation_no_page_can_open_is_not_made(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A name of 255 bytes, which the file system takes, of which that
+        # of the view would be 256, and one with a space in it
+        for name in ("a" * 249, "my notes"):
+            self.write_transcript(name, [*SESSION, PADDING])
+        made = self.made_counted(monkeypatch)
+        assert maker.make_views(self.host) == 0
+        assert made == []
+        views_dir = Path(self.host.state.views_dir)
+        assert not [one for one in views_dir.rglob("*") if one.is_file()]
+
     def test_one_that_takes_more_memory_than_it_may_is_passed_over(
         self,
         sandbox: None,
@@ -1245,6 +1297,10 @@ class MakerTest(LauncherTest):
         assert stored.stored_view(self.host, path) is not None
         said = capsys.readouterr().err
         assert f"the view of {other} was not made, it takes more memory" in said
+        # Not made again until its files change
+        assert stored.failed_before(self.host, other)
+        with open(other, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
         # As one whose failure cannot be said for want of it
         monkeypatch.setattr(maker, "store_view", lambda *_: 1 / 0)
         monkeypatch.setattr(maker, "_said_not_made", lambda _: None)
@@ -1284,7 +1340,9 @@ class MakerTest(LauncherTest):
         assert f"the view of {hostile} was not made, it takes more memory" in said
         assert stored.stored_view(self.host, path) is not None
         kept = stored.view_file(self.host, path)
-        assert [one.name for one in kept.parent.iterdir()] == [kept.name]
+        failed = stored.failed_file(self.host, hostile)
+        assert {one.name for one in kept.parent.iterdir()} == {kept.name, failed.name}
+        assert stored.failed_before(self.host, hostile)
 
     def test_it_ends_once_told_the_session_is_over_with_the_views_made(
         self, sandbox: None

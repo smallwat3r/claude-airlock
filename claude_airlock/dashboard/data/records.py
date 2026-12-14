@@ -67,7 +67,13 @@ from ...sandbox.net.egress_proxy import EGRESS_ACCESS_LOG, EGRESS_LOG_VOLUME
 from ...settings import Host
 from ...state import Lines
 from .catalogue import Run
-from .stored import KEPT_FROM_BYTES, transcripts_bytes, unsettled_file, view_file
+from .stored import (
+    KEPT_FROM_BYTES,
+    failed_file,
+    transcripts_bytes,
+    unsettled_file,
+    view_file,
+)
 
 # Of the files of a kind a session names, as many as are listed, in the
 # order of their paths, the others counted: a page of them is read at a
@@ -185,6 +191,10 @@ class Why(enum.StrEnum):
     NOT_MADE = (
         "not made yet: the next session of the project that starts the"
         " dashboard makes it"
+    )
+    FAILED = (
+        "not made: its making failed, the log of the views says why, it is"
+        " made again once its files change"
     )
 
 
@@ -553,7 +563,9 @@ def _view(host: Host, transcript: Path) -> Record:
     """The view the launcher kept of a conversation for the dashboard, or
     why there is none, see stored.py."""
     missing: str
-    if os.path.lexists(unsettled_file(host, transcript)):
+    if os.path.lexists(failed_file(host, transcript)):
+        missing = Why.FAILED
+    elif os.path.lexists(unsettled_file(host, transcript)):
         missing = Why.UNSETTLED
     elif transcripts_bytes(host, transcript) < KEPT_FROM_BYTES:
         missing = (
