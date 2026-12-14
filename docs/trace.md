@@ -623,6 +623,9 @@ copied or between, is marked `PUT IN THE TRANSCRIPT LATER` the same way.
 - What the transcript has past the end of its copy is not compared: it
   was written after the copy stopped (`NOT ALL COPIED`), or is not
   copied yet.
+- A `.jsonl` named longer than 231 bytes, or in a directory named longer
+  than 245, is not copied. Claude Code names none so, only a session
+  can: its end says so, and `--trace` shows it with no copy to compare.
 - A session that removed its transcript is still listed and traced from
   the copy, for `CLAUDE_AIRLOCK_KEEP_DAYS` from when it was found gone.
 - A session can hide a transcript from the launcher, by closing its

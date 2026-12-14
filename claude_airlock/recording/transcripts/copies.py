@@ -61,6 +61,21 @@ MOST_A_SESSION = 2 * 1024 * 1024 * 1024
 ASIDE_SUFFIX = ".was"
 
 
+# The longest name a file can have where the copies are kept, in bytes,
+# and of that the longest a transcript's can be for it to be copied: the
+# name of a copy put aside adds the most to it (a dot, the time in
+# nanoseconds, 19 digits, and ASIDE_SUFFIX), the notes next to it less
+# with what write_whole adds while it writes them. A transcript of a
+# longer name, or in a directory too long to be named with
+# SUBAGENTS_SUFFIX, is not copied, see kept_as_named: Claude Code names
+# none so, a session can, and its copy could be neither put aside nor
+# noted, a launch failing on it at every look.
+NAME_MAX = 255
+
+
+MOST_NAME = NAME_MAX - len(f".{10**18}{ASIDE_SUFFIX}")
+
+
 # Of the file next to a copy that says its transcript was found gone, by
 # its own time, see old_copies.py
 GONE_SUFFIX = ".gone"
@@ -134,6 +149,16 @@ def copy_path(host: Host, transcript: Path) -> Path:
         f"{session.name}{SUBAGENTS_SUFFIX}",
         *(f"{name}{SUBAGENTS_SUFFIX}" for name in below[:-1]),
         below[-1],
+    )
+
+
+def kept_as_named(copy: Path) -> bool:
+    """Whether a copy can be kept where copy_path puts it, with all that
+    goes with it, see MOST_NAME: its name no longer than that, and the
+    name of each directory it is in no longer than NAME_MAX."""
+    *directories, name = copy.parts
+    return len(os.fsencode(name)) <= MOST_NAME and all(
+        len(os.fsencode(part)) <= NAME_MAX for part in directories
     )
 
 

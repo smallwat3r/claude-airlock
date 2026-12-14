@@ -1004,6 +1004,44 @@ class RecorderTest(LauncherTest):
         said = capsys.readouterr().err
         assert "more than the 1 a launcher follows in one session" in said
 
+    def test_a_transcript_named_too_long_for_its_copies_is_not_copied(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # Claude Code names none so, a session can: a name longer, in
+        # bytes, than a copy put aside and the notes next to it can have,
+        # and a subagent's run directory too long to be named as its
+        # copies' are
+        most = copies_module.MOST_NAME
+        named = self.transcripts / ("é" * ((most + 2 - 6) // 2) + ".jsonl")
+        fits = self.transcripts / ("y" * (most - 6) + ".jsonl")
+        run = self.transcripts / "0a" / "subagents" / "workflows" / ("r" * 246)
+        line = json.dumps(prompts_at(self.now)[0]) + "\n"
+        with transcripts_copied(self.host, DAYS):
+            for transcript in (named, fits):
+                transcript.write_text(line)
+            run.mkdir(parents=True)
+            (run / "agent-a1.jsonl").write_text(line)
+        said = capsys.readouterr().err
+        assert "2 transcripts written to were not copied" in said
+        assert "could not be copied" not in said
+        assert not self.host_copy(named).exists()
+        # One as long as can be is copied, and put aside when rewritten
+        assert self.host_copy(fits).read_text() == line
+        # An earlier launcher copied the other, and it is rewritten shorter
+        # than that copy
+        self.host_copy(named).write_text(line + line)
+        long_ago = time.time() - 60
+        for transcript in (named, fits, run / "agent-a1.jsonl"):
+            transcript.write_text("{}\n")
+            os.utime(transcript, (long_ago, long_ago))
+        copier = Copier(self.host, time.time() - 1)
+        copier.look(whole=True)
+        assert copier.failed == 0
+        assert put_aside(self.host_copy(fits))
+        # The launch says nothing of what it did not see written to
+        assert not copier.too_long
+        assert self.host_copy(named).read_text() == line + line
+
     def kept_copies(self) -> list[Path]:
         """The files the launcher keeps of the transcript: its copy, a
         copy put aside, and what is noted next to them."""

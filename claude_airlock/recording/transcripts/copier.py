@@ -52,13 +52,17 @@ from .copies import (
     FIRST_SUFFIX,
     MOST_A_SESSION,
     MOST_COPIED,
+    MOST_NAME,
     MOST_PUT_ASIDE,
+    NAME_MAX,
     OF_A_COPY,
+    SUBAGENTS_SUFFIX,
     Beyond,
     Twice,
     Unseen,
     copied_at,
     copy_path,
+    kept_as_named,
     length,
     plain_entry,
     put_aside,
@@ -310,8 +314,12 @@ class Copier:
         # see _take_in, and when they are next listed, see LISTING_SHARE
         self._next_checked = 0
         self._list_at = 0.0
-        # Whether one was written to once MOST_FOLLOWED were followed
+        # Whether one was written to once MOST_FOLLOWED were followed,
+        # and those written to that are not followed for a name too long
+        # for their copies, no more of them than MOST_FOLLOWED, see
+        # _too_long
         self.unfollowed = False
+        self.too_long: set[tuple[str, ...]] = set()
         # How much may still be added to the copies, see MOST_A_SESSION
         self._room = MOST_A_SESSION
         # The transcripts whose copy this launcher noted to stop short
@@ -648,7 +656,8 @@ class Copier:
         followed as can be, a session can have them be that many before
         it resumes one, until one of them is found to be written to,
         which is then said (see unfollowed): nothing more is listed then,
-        see look."""
+        see look. One of a name too long for its copies is not followed,
+        see _too_long."""
         new = [path for path in transcripts if path not in self._lengths][:MOST_CHECKED]
         old = sorted(
             (path for path in transcripts if path in self._lengths),
@@ -657,21 +666,47 @@ class Copier:
         # All of them at the last look, which sees no more: one written
         # to in its turn after it would not be copied at all
         later = old if whole else self._in_turn(old, new)
-        for transcript in filter(self.written_to, [*new, *later]):
-            if len(self._followed) >= MOST_FOLLOWED:
-                self.unfollowed = True
-                return
-            key = self._key(transcript)
-            self._written[transcript] = None
-            self._followed[key] = transcript
-            self._sights[key] = _Sight(time.time())
-            # Which file it is from the first, see _where: one moved before
-            # its first turn is known where it went
-            with contextlib.suppress(OSError):
-                about = transcript.lstat()
-                self._identity[key] = (about.st_dev, about.st_ino)
-            if subagent_session(transcript) is None:
-                self._first[key] = transcript
+        for transcript in [*new, *later]:
+            if not kept_as_named(self._copy_of(transcript)):
+                self._too_long(transcript)
+            elif self.written_to(transcript):
+                if len(self._followed) >= MOST_FOLLOWED:
+                    self.unfollowed = True
+                    return
+                self._follow(transcript)
+
+    def _follow(self, transcript: Path) -> None:
+        """Follow a transcript written to from now on, see _take_in."""
+        key = self._key(transcript)
+        self._written[transcript] = None
+        self._followed[key] = transcript
+        self._sights[key] = _Sight(time.time())
+        # Which file it is from the first, see _where: one moved before its
+        # first turn is known where it went
+        with contextlib.suppress(OSError):
+            about = transcript.lstat()
+            self._identity[key] = (about.st_dev, about.st_ino)
+        if subagent_session(transcript) is None:
+            self._first[key] = transcript
+
+    def _too_long(self, transcript: Path) -> None:
+        """Count a transcript whose copy cannot be kept for its name, see
+        kept_as_named, when it was written to while the session ran: by
+        its length and the time of its file, see written_to, not by a
+        copy, which an earlier launcher may have made. No more of them
+        than MOST_FOLLOWED, a session can make any number. Said when the
+        session is over: it is not copied, and a later launch that does
+        not see it written to says nothing of it."""
+        key = self._key(transcript)
+        if key in self.too_long or len(self.too_long) >= MOST_FOLLOWED:
+            return
+        try:
+            about = transcript.lstat()
+        except OSError:
+            return
+        grown = about.st_size != self._lengths.get(transcript)
+        if grown or self._since <= about.st_mtime <= time.time() + MOST_AHEAD:
+            self.too_long.add(key)
 
     def _in_turn(self, old: list[Path], new: list[Path]) -> list[Path]:
         """Of the transcripts that were there when the session started
@@ -896,6 +931,8 @@ def transcripts_copied(host: Host, days: int) -> Iterator[Copier]:
                 " found after that were not copied: what the session took out"
                 " of them is not known",
             )
+        if copier.too_long:
+            _warn_too_long(len(copier.too_long))
         _warn_unseen(copier)
         if _size(prompts) > typed_before:
             _warn_none_written(copier)
@@ -985,6 +1022,20 @@ def _warn_moved(copier: Copier) -> None:
             f" {MOST_SEARCHED} a launcher looks through: one moved to them is"
             " not copied from then on",
         )
+
+
+def _warn_too_long(count: int) -> None:
+    """Say that so many transcripts written to were not copied for their
+    names, see Copier._too_long: Claude Code names none so, a session
+    can, and the launch that follows is not to fail on them."""
+    more = " or more" if count >= MOST_FOLLOWED else ""
+    directory = NAME_MAX - len(SUBAGENTS_SUFFIX)
+    warn(
+        f"{count}{more} transcripts written to were not copied, their names"
+        f" are longer than the {MOST_NAME} bytes a launcher copies, or those"
+        f" of their directories than {directory}: what the session took out"
+        " of them is not known",
+    )
 
 
 def _warn_unseen(copier: Copier) -> None:
