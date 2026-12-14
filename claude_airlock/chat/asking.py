@@ -1049,8 +1049,11 @@ class Asker:
         type until it is put was typed for this one, see
         Question.watched. Not for the handler of a signal: a question is
         answered under a lock the thread it interrupts may hold."""
-        self._given_up += 1
-        question = self._question
+        # Counted and looked at as one, as a question is put (see _put):
+        # one being put meanwhile is either not put or let go of here
+        with self._putting:
+            self._given_up += 1
+            question = self._question
         if question:
             if replaced:
                 question.watched = math.inf
@@ -1175,6 +1178,11 @@ class Asker:
             self._page.say([labelled("chat", said)])
         rows = list(about(self.behind()))
         with self._putting:
+            # Asked again as it is put: what was asked may have been given
+            # up on or withdrawn while it was made, and a y must not allow
+            # a call of a turn the user stopped
+            if not self._wanted():
+                return None
             self._question = question
             self._console.ask(shown, rows, stays)
         try:
