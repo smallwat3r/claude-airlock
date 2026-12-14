@@ -21,7 +21,9 @@ A view is made in memory (see made_view), where the dashboard keeps the
 latest it made, and saved whole to a file, where the launcher keeps one
 for the dashboard to read rather than make (see stored.py). A file is
 never written to again once it has its name, it is replaced whole: it is
-read as one that does not change.
+read as one that does not change. What its about says is read from the
+database as a page asks for it too, but for the few values every route
+asks of it (see HELD_ABOUT).
 
 Every text of a session is the session's to write, a lone surrogate
 among it: what a choice or a query looks through is held as UTF-8 that
@@ -141,6 +143,14 @@ WRONG_FROM = int(Wrong.NO)
 # Of the events around one, near:N, how many on each side of it: what led
 # to it and what came of it, a page of them
 NEAR_EVENTS = 50
+# What of the about of a view is held as long as the view is, read once:
+# when it was made, how many events and commands it has, and what tells
+# whether to give it, a few bytes. The rest is read from its database as
+# a page asks for it, its sections of a long conversation are megabytes
+# (a thousand turns, a timeline of thousands of calls), and a view the
+# launcher kept is counted at what SQLite keeps of its file (see
+# STORED_HELD of conversations.py) for as long as it is kept
+HELD_ABOUT = ("made", "events", "commands", "settled", "span", "spent", "why")
 # What a view being saved is named until it is, see TraceView.save
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
@@ -420,8 +430,12 @@ def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
     return where, given, order
 
 
-def _about_of(db: sqlite3.Connection) -> dict[str, Any]:
-    rows = db.execute("SELECT name, value FROM about")
+def _held_about(db: sqlite3.Connection) -> dict[str, Any]:
+    """What a view holds of its about, see HELD_ABOUT."""
+    rows = db.execute(
+        _select("name, value", "about", f"WHERE name IN ({_marks(len(HELD_ABOUT))})"),
+        HELD_ABOUT,
+    )
     return {name: json.loads(value) for name, value in rows}
 
 
@@ -438,17 +452,27 @@ class TraceView:
     what its about says, its events and its commands, asked of its
     database a part at a time. Asked by one thread at a time, the
     dashboard's routes run on several. Of a trace that could not be made,
-    why, and nothing else."""
+    why, and nothing else. Of what its about says, it holds HELD_ABOUT
+    alone, given or read as it is made or opened."""
 
     def __init__(
         self, path: Path, db: sqlite3.Connection, about: Mapping[str, Any], held: int
     ) -> None:
         self.path = path
         self._db = db
-        self._about = dict(about)
+        self._about = {name: about[name] for name in HELD_ABOUT if name in about}
         self._lock = threading.Lock()
-        # What it holds in memory, none for one read from a file
+        # What its database holds in memory, none for one read from a file
         self.bytes = held
+
+    def _part(self, name: str) -> Any:
+        """What its about says under a name, read from its database, none
+        where it says nothing."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT value FROM about WHERE name = ?", (name,)
+            ).fetchone()
+        return None if row is None else json.loads(row[0])
 
     @property
     def made(self) -> float:
@@ -460,15 +484,15 @@ class TraceView:
 
     @property
     def header(self) -> tuple[str, ...]:
-        return tuple(self._about.get("header", ()))
+        return tuple(self._part("header") or ())
 
     @property
     def title(self) -> str:
-        return str(self._about.get("title", ""))
+        return str(self._part("title") or "")
 
     @property
     def figures(self) -> dict[str, Any]:
-        return dict(self._about.get("figures", {}))
+        return dict(self._part("figures") or {})
 
     @property
     def count(self) -> int:
@@ -508,7 +532,7 @@ class TraceView:
     def noted(self, name: str) -> Any:
         """What whoever saved it noted of it under a name, see save, none
         where nothing was."""
-        return self._about.get(name)
+        return self._part(name)
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -517,33 +541,36 @@ class TraceView:
             "title": self.title,
             "header": list(self.header),
             "figures": self.figures,
-            "flagged": self._about.get("flagged", {}),
+            "flagged": self._part("flagged") or {},
             "events": self.count,
-            "tally": self._about.get("tally", {}),
+            "tally": self._part("tally") or {},
             "agents": self.section(Section.AGENTS),
             "turns": _turns_counted(self.section(Section.TURNS)),
             "changes": _changes_counted(self.section(Section.CHANGES)),
             "commands": self._about.get("commands", {}),
             "told": self.section(Section.TOLD),
-            "timed": self._about.get("timed") or Timeline().timed(),
+            "timed": self._part("timed") or Timeline().timed(),
             "why": self.why,
         }
 
     def section(self, name: Section) -> Any:
         """A section of it, see Section: of a view that has none, one that
         could not be made, what its collector says of no event."""
-        return self._about.get(name) or collectors()[name].said()
+        return self._part(name) or collectors()[name].said()
 
-    def _spans(self) -> list[tuple[int, int]]:
+    def _spans(self, choice: Choice) -> list[tuple[int, int]]:
         """The places each of its turns spans, from its first up to its
-        end, the first turn's first."""
+        end, the first turn's first: of a choice of some of them alone,
+        any other has no use for its turns."""
+        if not choice.turns:
+            return []
         turns = self.section(Section.TURNS)["turns"]
         return [(turn["first"], turn["end"]) for turn in turns]
 
     def chosen(self, choice: Choice) -> list[int]:
         """The places of the events a choice takes, in the order they
         happened."""
-        where, given = _chosen(choice, self._spans())
+        where, given = _chosen(choice, self._spans(choice))
         with self._lock:
             rows = self._db.execute(
                 _select("place", "events", where, "ORDER BY place"), given
@@ -556,7 +583,7 @@ class TraceView:
         """How many events a choice takes, and as a list gives them, limit
         of them from the one at offset, in the order they happened or the
         latest first: past the last, none."""
-        where, given = _chosen(choice, self._spans())
+        where, given = _chosen(choice, self._spans(choice))
         way = "DESC" if latest_first else "ASC"
         with self._lock:
             (total,) = self._db.execute(
@@ -650,7 +677,8 @@ class TraceView:
     def opened(cls, file: Path, path: Path) -> TraceView | None:
         """The view of the conversation of a transcript saved to a file,
         none where there is none, or what is there cannot be read as one.
-        Read as a file that does not change, see the module."""
+        Read as a file that does not change, see the module, and of its
+        about what it holds, see HELD_ABOUT."""
         address = f"file:{urllib.parse.quote(os.fspath(file))}?mode=ro&immutable=1"
         try:
             db = sqlite3.connect(address, uri=True, check_same_thread=False)
@@ -659,7 +687,7 @@ class TraceView:
         try:
             db.execute(f"PRAGMA cache_size = -{STORED_CACHE_KIB}")
             db.execute(PUT_ASIDE_IN_MEMORY)
-            about = _about_of(db)
+            about = _held_about(db)
             float(about["made"])
             int(about["events"])
         except (sqlite3.Error, ValueError, KeyError, TypeError):

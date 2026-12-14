@@ -140,7 +140,9 @@ MOST_TRACES_KEPT = 64
 # What a view the launcher kept holds in memory, as kept: what SQLite
 # keeps of its file once read, STORED_CACHE_KIB of views.py of pages,
 # which came to 0.84 MB each of 64 opened and searched whole, 54 MB of the
-# 64 kept at the most
+# 64 kept at the most, and the few values of its about it holds (see
+# HELD_ABOUT of views.py), 4 kB of a conversation of 1,000 turns whose
+# about is 4.4 MB: the rest is read from its file as a page asks for it
 STORED_HELD = 1 << 20
 
 type Stamp = tuple[int, ...] | None

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import os
@@ -13,9 +14,11 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 import types
 import uuid
 import zlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,6 +26,7 @@ from dashboard_harness import (
     SESSION,
     a_call,
     a_failure,
+    a_prompt,
     noted_start,
     recorded_session,
     wait_until,
@@ -422,6 +426,87 @@ class StoredTest(LauncherTest):
         assert made.trace(self.host, path, False) is view
 
 
+# How many turns a long conversation has, each a prompt and a call of
+# Bash that failed: its turns and its timeline say megabytes, which a view
+# held whole in Python as it was kept, near twice what it was counted at
+TURNS = 500
+# What Python may hold of a view kept, as a share of what it is counted
+# at: the rest is SQLite's, its database in memory or its cache of a file
+HELD_SHARE = 0.1
+
+
+def many_turns(turns: int) -> tuple[dict, ...]:
+    """A conversation of so many turns, no session's but an ordinary
+    one's, see TURNS: a turn every ten seconds."""
+    entries: list[dict] = []
+    for turn in range(turns):
+        at = datetime(2026, 12, 9, 10, tzinfo=UTC) + timedelta(seconds=10 * turn)
+        step = [
+            a_prompt(turn, f"turn {turn}: fix the build"),
+            a_call(turn + 1, f"make test{turn}"),
+            a_failure(turn + 1),
+        ]
+        for after, entry in enumerate(step):
+            entry["timestamp"] = (at + timedelta(seconds=after)).isoformat()
+        entries += step
+    return tuple(entries)
+
+
+class HeldAsCountedTest(LauncherTest):
+    """What a view holds as the dashboard keeps it is what it is counted
+    at, however long its conversation: the views kept are let go of by
+    their count (see MOST_TRACES_BYTES), and the memory of the dashboard
+    is planned by it."""
+
+    def held_as_kept(self, path: Path) -> tuple[int, int]:
+        """What Python holds of the view of a conversation as the dashboard
+        keeps it, as tracemalloc sees it, what letting go of it frees, and
+        what it is counted at as kept. Not what SQLite holds, which is not
+        Python's to trace: its cache of a file is held to STORED_CACHE_KIB
+        (see test_a_view_the_launcher_kept_holds_little_of_its_file), a
+        database in memory is counted by its pages."""
+        made = Conversations(self.host)
+        gc.collect()
+        tracemalloc.start()
+        try:
+            made.trace(self.host, path, False)
+            wait_until(lambda: made.trace_maker._thread is None)
+            gc.collect()
+            (kept,) = made.trace_maker._kept.values()
+            counted = kept.bytes
+            del kept
+            with_it, _ = tracemalloc.get_traced_memory()
+            made.trace_maker._kept.clear()
+            gc.collect()
+            without, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        return with_it - without, counted
+
+    def test_one_the_launcher_kept_holds_no_more_than_its_count(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION, many_turns(TURNS))
+        assert stored.store_view(self.host, path, 60.0)
+        held, counted = self.held_as_kept(path)
+        assert counted == conversations.STORED_HELD
+        assert held <= counted * HELD_SHARE
+        # What a page asks of it is read from its file as it asks
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        assert len(view.section(views.Section.TURNS)["turns"]) == TURNS
+        assert view.summary()["turns"]["all"] == TURNS
+        turn = TURNS // 2
+        total, listed = view.events(Choice(turns=frozenset({turn})), 0, 10)
+        assert total == 3
+        assert listed[0]["lines"] == [f"turn {turn - 1}: fix the build"]
+        assert view.events(Choice(turns=frozenset({TURNS + 1})), 0, 10) == (0, [])
+
+    def test_one_made_holds_no_more_than_its_count(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION, many_turns(TURNS))
+        held, counted = self.held_as_kept(path)
+        assert counted > conversations.STORED_HELD
+        assert held <= counted * HELD_SHARE
+
+
 def given_back(number: int, text: str) -> dict:
     """The result of the call of that number, which gave a text to read."""
     result = a_failure(number)
@@ -660,8 +745,11 @@ class Wide:
 def assert_same_view(made: TraceView, fresh: TraceView) -> None:
     """Two views hold the same, all but when they were made: what is said
     of each whole, field by field, and each of their rows."""
-    about, fresh_about = dict(made._about), dict(fresh._about)
-    del about["made"], fresh_about["made"]
+    query = "SELECT name, value FROM about WHERE name != 'made'"
+    about, fresh_about = (
+        {name: json.loads(value) for name, value in view._db.execute(query)}
+        for view in (made, fresh)
+    )
     assert about.keys() == fresh_about.keys()
     for name, value in about.items():
         assert value == fresh_about[name], name
