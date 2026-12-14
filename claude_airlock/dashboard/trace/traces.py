@@ -9,9 +9,10 @@ of session_trace.py), for its view of it (see views.py):
     of something wrong are kept on their own.
   - What its events come to: where it connected and how much it carried,
     what it looked up, what it ran, the files of secrets its processes
-    opened, how it used its memory and CPU, its uses of the doors, and
-    the entries of its transcripts taken out or put in after the launcher
-    copied them (see Tally).
+    opened that were not theirs to, how it used its memory and CPU, its
+    uses of the doors, those only counted too, and those refused, and
+    the entries of its transcripts taken out or put in after the
+    launcher copied them (see Tally).
   - The figures of its transcripts and what of them was flagged, as its
     header says them."""
 
@@ -25,7 +26,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ...events import Event, Kind, Who, Wrong, flat
-from ...report.records.net_events import part_of, stands_out
+from ...report.records.door_events import refused, uses_of
+from ...report.records.net_events import opened_secret, part_of, stands_out
 from ...report.records.reached import Place
 from ...report.transcripts.summary import Figures, Flagged
 from ...report.unicode_known import known_lower
@@ -336,7 +338,9 @@ class Tally:
         elif kind is Kind.EXEC:
             exe = values.get("exe") or ""
             self.programs[os.path.basename(str(exe)) or "?"] += 1
-        elif kind is Kind.SECRET:
+        elif opened_secret(event):
+            # As --trace stats counts them: not Claude Code reading its
+            # own login, which a verbose trace has as an event all the same
             self.secrets[
                 f"{values.get('path', '?')} ({values.get('secret', '?')})"
             ] += 1
@@ -345,9 +349,11 @@ class Tally:
             self.listening.setdefault(address, Listened()).add(values)
         elif kind is Kind.HEALTH:
             self._add_health(event)
-        elif event.what in ("ssh-agent", "docker"):
-            self.doors[event.what] += 1
-            self.doors_denied += bool(values.get("denied"))
+        elif kind in (Kind.SSH_AGENT, Kind.DOCKER):
+            # A line can stand for uses that were only counted, some of
+            # them refused, see uses_of
+            self.doors[event.what] += uses_of(event)
+            self.doors_denied += refused(event)
 
     def _add_denied(self, values: dict) -> None:
         host = listable_host(values)

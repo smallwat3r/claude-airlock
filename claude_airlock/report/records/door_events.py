@@ -53,6 +53,22 @@ def uses_of(event: Event) -> int:
     return unnoted_uses(event) if UNRECORDED in event.fields else 1
 
 
+def refused(event: Event) -> int:
+    """How many uses of a door an event stands for that the session was
+    refused, which the record keeps apart from what it was let do (see
+    SessionUses): one of a use the launcher, the agent or the session's
+    end refused, or the socket proxy denied, which is told as wrong, and
+    of one that says uses were not noted one by one, those it counts as
+    refused."""
+    if UNRECORDED not in event.fields:
+        return int(event.wrong is not Wrong.NO)
+    return sum(
+        number
+        for kind, number in event.fields[UNRECORDED].items()
+        if kind.partition(" ")[0] == REFUSED
+    )
+
+
 def _past(said: dict) -> Past | None:
     """The bound a line says uses went past, none of one that names
     none it knows."""
