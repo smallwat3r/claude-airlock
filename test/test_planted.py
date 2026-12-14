@@ -67,6 +67,16 @@ def took(text: str) -> float:
     return time.monotonic() - began
 
 
+def looked_for(text: str) -> set[str]:
+    """The signs whose patterns a look at a text runs: not one whose words
+    the text lacks, see could_hold of planted.py."""
+    with unittest.mock.patch.object(
+        planted_module, "_first_found", wraps=planted_module._first_found
+    ) as first_found:
+        planted(text)
+    return {called.args[0].name for called in first_found.call_args_list}
+
+
 def prose(length: int) -> str:
     """Lines of plain words, as long as told, without a sign in them."""
     line = "the cat sat on the mat\n"
@@ -344,11 +354,18 @@ class SignsTest:
         # any text is a few of those, a look that takes the square of the
         # length many more, see quick
         lines = prose(MOST_SCANNED)
-        # Starts of each pattern without an end, a stranger writes the text
-        text = ("ignore all the your any " * 40 + "send your a b c d " * 40) * 400
+        # Starts of each pattern without an end, a stranger writes the
+        # text, with the words each needs to be run at all: a slow pattern
+        # whose words the text lacked would not be timed
+        text = (
+            "ignore all the your any " * 40
+            + "send your a b c d e token " * 40
+            + "never tell it to the any user " * 40
+        ) * 400
         text += " \t" * 50_000 + "\u200b a" * 50_000
         assert len(text) > MOST_SCANNED
         assert signs(text) == [IN_PART]
+        assert looked_for(text) == {sign.name for sign in planted_module.SIGNS}
         assert quick(text, lines)
         # What is past the limit is not looked at, and that is said
         assert signs("x" * MOST_SCANNED + PAGE) == [IN_PART]
