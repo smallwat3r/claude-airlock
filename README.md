@@ -329,7 +329,7 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
   keys.
 
 See [docs/dashboard.md](docs/dashboard.md) for the pages, searching and
-the API.
+the keys.
 
 ## Line mode
 
