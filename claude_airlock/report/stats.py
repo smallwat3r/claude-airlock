@@ -30,15 +30,14 @@ from ..events import Event, Kind, Who, Wrong
 from .records.predicates import (
     asked_for,
     made_connection,
-    opened_secret,
     opens_connection,
     proxied_containers,
     proxy_request,
     stands_out,
     taken_connection,
     to_the_proxy,
-    uses_of,
 )
+from .records.tally import RecordTally
 from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace
 from .transcripts.programs import programs
@@ -179,9 +178,10 @@ class Network:
     (a filtered session's way out), how many of those failed or were
     denied and the bytes either way, the connections made to a session,
     the requests to the model and the uploads elsewhere the capture saw,
-    the connections and lookups that stand out, the processes seen to
-    run, the files of secrets they opened, and the uses of the doors,
-    those that were only counted too.
+    the connections and lookups that stand out, and what the rest of the
+    record comes to (see RecordTally): the processes seen to run, the
+    files of secrets they opened, and the uses of the doors, those that
+    were only counted too.
 
     A request to the model the capture saw is one placed in an upload it
     saw, of a session whose requests are noted (see on_the_wire), or an
@@ -191,14 +191,12 @@ class Network:
     the requests placed in it, and that one is no request."""
 
     destinations: Tally[Destination] = field(default_factory=Tally)
-    secrets: Tally[Opened] = field(default_factory=Tally)
     inbound: int = 0
     model_requests: int = 0
     uploads: int = 0
     uploaded: int = 0
     stand_out: int = 0
-    processes: int = 0
-    doors: Counter[str] = field(default_factory=Counter)
+    record: RecordTally = field(default_factory=RecordTally)
     # What tells apart each event counted, see _event_key. As many as the
     # records the launcher keeps hold, which are bounded: one left out
     # would be counted again from the next trace it is in.
@@ -223,6 +221,7 @@ class Network:
         self._counted.add(key)
         values = event.fields
         self.stand_out += stands_out(event)
+        self.record.add(event)
         if made_connection(event):
             self._add_connection(event, proxied)
         elif proxy_request(event):
@@ -240,13 +239,29 @@ class Network:
             self.model_requests += 1
         elif is_upload(event):
             self._add_upload(event)
-        elif opened_secret(event):
-            opened = Opened(str(values.get("path")), str(values.get("said")))
-            self.secrets.add(opened, opened=1)
-        elif event.kind is Kind.EXEC:
-            self.processes += 1
-        elif event.kind in (Kind.SSH_AGENT, Kind.DOCKER):
-            self.doors[event.what] += uses_of(event)
+
+    @property
+    def processes(self) -> int:
+        """How many processes were seen to run."""
+        return self.record.processes
+
+    @property
+    def doors(self) -> Counter[str]:
+        """How many times each door was used, the uses only counted too."""
+        return self.record.doors
+
+    @property
+    def secrets(self) -> Tally[Opened]:
+        """Each file of secrets opened, with how many times it was, as a
+        Tally of names: no more names than it keeps, those past them
+        left out once for each opening, as if added one at a time."""
+        secrets: Tally[Opened] = Tally()
+        for opened, count in self.record.secrets.items():
+            name = Opened(opened.path, opened.said)
+            secrets.add(name, opened=count)
+            if name not in secrets.counts:
+                secrets.left_out += count - 1
+        return secrets
 
     def _add_connection(self, event: Event, proxied: AbstractSet[object]) -> None:
         """A connection, or what was sent another way than over TCP, to

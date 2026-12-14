@@ -8,17 +8,18 @@ of session_trace.py), for its view of it (see views.py):
     MOST_SEARCHED). Who, what, whether it is a call and whether it tells
     of something wrong are kept on their own.
   - What its events come to: where it connected and how much it carried,
-    what it looked up, what it ran, the files of secrets its processes
-    opened that were not theirs to, how it used its memory and CPU, its
-    uses of the doors, those only counted too, and those refused, and
-    the entries of its transcripts taken out or put in after the
-    launcher copied them (see Tally).
+    what the rest of the launcher's record of it comes to as --trace
+    stats counts it (what it looked up, what it ran, the files of
+    secrets its processes opened that were not theirs to, its uses of
+    the doors, those only counted too, and those refused, see
+    RecordTally of tally.py), how it used its memory and CPU, and the
+    entries of its transcripts taken out or put in after the launcher
+    copied them (see Tally).
   - The figures of its transcripts and what of them was flagged, as its
     header says them."""
 
 from __future__ import annotations
 
-import os
 from collections import Counter
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
@@ -26,14 +27,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ...events import Event, Kind, Who, Wrong, flat
-from ...report.records.predicates import (
-    opened_secret,
-    part_of,
-    refused,
-    stands_out,
-    uses_of,
-)
+from ...report.records.predicates import part_of
 from ...report.records.reached import Place
+from ...report.records.tally import Listened, Opened, RecordTally
 from ...report.transcripts.summary import Figures, Flagged
 from ...report.unicode_known import known_lower
 from .alerts import listable_host
@@ -248,32 +244,29 @@ def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
     return said
 
 
-@dataclass
-class Listened:
-    """The sockets that waited for connections at one address: how many
-    times on each of its ports, and whether the address is past the
-    sandbox's loopback, which its network reaches (see Listener.open)."""
+def _listened_rank(listened: Listened) -> tuple[bool, int]:
+    """What puts the addresses something listened at in order: those past
+    the loopback first, then those of the most ports."""
+    return listened.open, len(listened.ports)
 
-    open: bool = False
-    ports: Counter[str] = field(default_factory=Counter)
 
-    def add(self, values: dict) -> None:
-        self.open |= values.get("open") is True
-        self.ports[str(values.get("port", "?"))] += 1
+def _listened_said(address: str, listened: Listened) -> dict:
+    return {
+        "address": flat(address),
+        "open": listened.open,
+        "ports": len(listened.ports),
+        "count": sum(listened.ports.values()),
+        "most": largest(listened.ports, MOST_PORTS_NAMED),
+    }
 
-    def rank(self) -> tuple[bool, int]:
-        """What puts the addresses in order: those past the loopback
-        first, then those of the most ports."""
-        return self.open, len(self.ports)
 
-    def said(self, address: str) -> dict:
-        return {
-            "address": flat(address),
-            "open": self.open,
-            "ports": len(self.ports),
-            "count": sum(self.ports.values()),
-            "most": largest(self.ports, MOST_PORTS_NAMED),
-        }
+def _secrets_named(secrets: Counter[Opened]) -> Counter[str]:
+    """The files of secrets opened, each named by its path and the kind
+    of secrets it holds, with how many times it was opened."""
+    named: Counter[str] = Counter()
+    for opened, count in secrets.items():
+        named[f"{opened.path} ({opened.kind})"] += count
+    return named
 
 
 @dataclass
@@ -282,10 +275,12 @@ class Tally:
     once, see add. Its connections are those the trace takes for one,
     each where it went, see add_told. proxied: the containers that went
     out through the egress proxy, see proxied_containers, whose
-    connections to it are counted by what they asked it for. And the
-    events of the entries of its transcripts taken out, and put in, after
-    the launcher copied them, which they are flagged by (see
-    removed_events of session_trace.py)."""
+    connections to it are counted by what they asked it for. What the
+    rest of the launcher's record comes to is counted as --trace stats
+    counts it, see RecordTally, and said here. And the events of the
+    entries of its transcripts taken out, and put in, after the launcher
+    copied them, which they are flagged by (see removed_events of
+    session_trace.py)."""
 
     proxied: AbstractSet[object] = frozenset()
     # The events by what they are, a call by the name of its tool, and by
@@ -300,15 +295,7 @@ class Tally:
     # not (see listable_host)
     allowable: dict[str, None] = field(default_factory=dict)
     unlistable: int = 0
-    lookups: int = 0
-    lookups_failed: int = 0
-    names: set[str] = field(default_factory=set)
-    programs: Counter[str] = field(default_factory=Counter)
-    secrets: Counter[str] = field(default_factory=Counter)
-    # The sockets that waited for connections, by their address
-    listening: dict[str, Listened] = field(default_factory=dict)
-    doors: Counter[str] = field(default_factory=Counter)
-    doors_denied: int = 0
+    record: RecordTally = field(default_factory=RecordTally)
     health: list[dict] = field(default_factory=list)
     out_of_memory: int = 0
     first: float | None = None
@@ -333,34 +320,18 @@ class Tally:
 
     def _add_recorded(self, event: Event) -> None:
         """What the launcher recorded of the sandbox: the session cannot
-        name a tool after its kinds and pass for one here."""
+        name a tool after its kinds and pass for one here. What the record
+        comes to is counted as --trace stats counts it (see RecordTally):
+        not Claude Code reading its own login, which a verbose trace has
+        as an event all the same, among it."""
         values = event.fields
         kind = event.kind
+        self.record.add(event)
         if kind is Kind.NET and values.get("denied") is True:
             self._add_denied(values)
-        if add_told(self.destinations, event, self.proxied):
-            return
-        if kind is Kind.DNS:
-            self._add_lookup(event)
-        elif kind is Kind.EXEC:
-            exe = values.get("exe") or ""
-            self.programs[os.path.basename(str(exe)) or "?"] += 1
-        elif opened_secret(event):
-            # As --trace stats counts them: not Claude Code reading its
-            # own login, which a verbose trace has as an event all the same
-            self.secrets[
-                f"{values.get('path', '?')} ({values.get('secret', '?')})"
-            ] += 1
-        elif kind is Kind.LISTEN:
-            address = str(values.get("address", "?"))
-            self.listening.setdefault(address, Listened()).add(values)
-        elif kind is Kind.HEALTH:
+        add_told(self.destinations, event, self.proxied)
+        if kind is Kind.HEALTH:
             self._add_health(event)
-        elif kind in (Kind.SSH_AGENT, Kind.DOCKER):
-            # A line can stand for uses that were only counted, some of
-            # them refused, see uses_of
-            self.doors[event.what] += uses_of(event)
-            self.doors_denied += refused(event)
 
     def _add_denied(self, values: dict) -> None:
         host = listable_host(values)
@@ -368,18 +339,6 @@ class Tally:
             self.unlistable += 1
         elif len(self.allowable) < MOST_ALLOWABLE:
             self.allowable[host] = None
-
-    def _add_lookup(self, event: Event) -> None:
-        """A lookup, by its answer. What stands out of one is an event of
-        its own, one for each thing that does, as of a connection (see
-        told_of): it is of a lookup that is kept, and no lookup more."""
-        if stands_out(event):
-            return
-        values = event.fields
-        self.lookups += 1
-        self.lookups_failed += bool(values.get("error"))
-        if isinstance(values.get("name"), str):
-            self.names.add(values["name"])
 
     def _add_health(self, event: Event) -> None:
         point = health_point(event)
@@ -390,21 +349,24 @@ class Tally:
 
     def _listening_said(self) -> list[dict]:
         """The addresses something listened at, in their order (see
-        Listened.rank), no more than MOST_LISTED of them."""
+        _listened_rank), no more than MOST_LISTED of them."""
         ranked = sorted(
-            self.listening.items(), key=lambda item: item[1].rank(), reverse=True
+            self.record.listening.items(),
+            key=lambda item: _listened_rank(item[1]),
+            reverse=True,
         )
-        return [at.said(address) for address, at in ranked[:MOST_LISTED]]
+        return [_listened_said(address, at) for address, at in ranked[:MOST_LISTED]]
 
     def _listening_counted(self) -> dict:
         """How many sockets waited for connections, how many times one
         did, at how many addresses, and how many of those sockets were
         past the loopback."""
-        listened = self.listening.values()
+        listening = self.record.listening
+        listened = listening.values()
         return {
             "all": sum(len(at.ports) for at in listened),
             "count": sum(sum(at.ports.values()) for at in listened),
-            "addresses": len(self.listening),
+            "addresses": len(listening),
             "open": sum(len(at.ports) for at in listened if at.open),
         }
 
@@ -412,6 +374,8 @@ class Tally:
         destinations = sorted(
             self.destinations.values(), key=Destination.rank, reverse=True
         )
+        record = self.record
+        secrets = _secrets_named(record.secrets)
         return {
             "kinds": _kinds(self.whats, self.kinds),
             "who": dict(self.who),
@@ -435,20 +399,20 @@ class Tally:
                 ],
             },
             "dns": {
-                "lookups": self.lookups,
-                "failed": self.lookups_failed,
-                "names": len(self.names),
+                "lookups": record.lookups,
+                "failed": record.lookups_failed,
+                "names": len(record.names),
             },
-            "programs": largest(self.programs, MOST_LISTED),
-            "secrets": largest(self.secrets, MOST_LISTED),
+            "programs": largest(record.programs, MOST_LISTED),
+            "secrets": largest(secrets, MOST_LISTED),
             "listening": self._listening_said(),
             "counted": {
                 "kinds": counted_of(self.whats),
-                "programs": counted_of(self.programs),
-                "secrets": counted_of(self.secrets),
+                "programs": counted_of(record.programs),
+                "secrets": counted_of(secrets),
                 "listening": self._listening_counted(),
             },
-            "doors": {"uses": dict(self.doors), "denied": self.doors_denied},
+            "doors": {"uses": dict(record.doors), "denied": record.refused.total()},
             "health": {
                 "points": thinned(self.health),
                 "samples": len(self.health),
