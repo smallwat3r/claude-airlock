@@ -71,8 +71,6 @@ ASIDE_SUFFIX = ".was"
 # none so, a session can, and its copy could be neither put aside nor
 # noted, a launch failing on it at every look.
 NAME_MAX = 255
-
-
 MOST_NAME = NAME_MAX - len(f".{10**18}{ASIDE_SUFFIX}")
 
 
