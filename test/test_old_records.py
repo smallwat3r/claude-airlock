@@ -55,9 +55,7 @@ class OldRecordsTest(LauncherTest):
                 )
 
     def let_go(self, days: int = DAYS) -> None:
-        with unittest.mock.patch.object(
-            old_records.time, "time", return_value=self.now
-        ):
+        with unittest.mock.patch.object(time, "time", return_value=self.now):
             old_records.let_go_of_old_records(self.host, days)
 
     def test_a_capture_goes_whole_once_older_than_the_days_kept(self):

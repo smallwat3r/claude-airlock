@@ -24,12 +24,10 @@ from __future__ import annotations
 import math
 import os
 import stat
-import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 
 from ..settings import Host
-from ..state import DAY
 from .net.capture import CaptureSidecar
 from .proc.processes import ALOUD_DIR, Watcher
 from .sidecar import COPYING, LEFT, Sidecar
@@ -85,15 +83,13 @@ class _Endings:
 def let_go_of_old_records(host: Host, days: int) -> None:
     """Let go of what the sessions left that is older than so many days,
     and of the oldest of it past what is kept at most, see the module."""
-    now = time.time()
-    oldest = now - days * DAY
+    aging = host.state.aging(days)
     for kind in KINDS:
-        _let_go_of_old_recorded(kind, host, oldest, now)
-    since = host.state.kept_from(days, now)
-    _let_go_of_old_aloud(host, since, now)
+        _let_go_of_old_recorded(kind, host, aging.days_ago, aging.now)
+    _let_go_of_old_aloud(host, aging.since, aging.now)
     for record in host.state.aged_records():
         with suppress(OSError):
-            record.let_go_of_older(since, days)
+            record.let_go_of_older(aging.since, aging.days)
 
 
 def _came(about: os.stat_result, now: float) -> float:

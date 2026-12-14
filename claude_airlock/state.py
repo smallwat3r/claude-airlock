@@ -639,6 +639,29 @@ class Document:
 
 
 @dataclass(frozen=True)
+class Aging:
+    """When what the sessions left goes by its age, as a launch looks
+    (see State.aging): the days it is kept, when it looked, and from when
+    what goes by its age is kept, none of what a session that runs wrote
+    going (see State.kept_from). What lets go of what sessions left by
+    its age goes by this, made as it starts, not by the days and the
+    clock: none is then to let go of what a session that runs still
+    has."""
+
+    days: int
+    now: float
+    since: float
+
+    @property
+    def days_ago(self) -> float:
+        """So many days before now: from when what is of sessions that
+        are over is kept, as what a sidecar recorded, which comes once
+        its session ended. Of nothing a session that runs may have
+        written."""
+        return self.now - self.days * DAY
+
+
+@dataclass(frozen=True)
 class State:
     """The state directory, top, and the project of the launch, whose
     records of Lines are kept apart from those of the others: one
@@ -700,6 +723,12 @@ class State:
             # Nothing is known of what runs, nothing goes by age
             return -math.inf
         return oldest
+
+    def aging(self, days: int) -> Aging:
+        """When what the sessions left goes by its age as of now, given
+        the days it is kept, see Aging."""
+        now = time.time()
+        return Aging(days, now, self.kept_from(days, now))
 
     def covered(self) -> list[str]:
         """The directories of the top the dashboard's container is kept

@@ -1105,6 +1105,33 @@ class RecorderTest(LauncherTest):
         assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="7").status == 0
         assert not any(file.exists() for file in [*kept, gone])
 
+    def test_the_copies_a_session_that_runs_removed_stay_however_long_it_runs(self):
+        # Its check was taken as it started, weeks ago, and it removed its
+        # own transcript and its subagent's a moment later
+        theirs = self.subagent(prompts_at(self.now))
+        copier_module.catch_up(theirs, copy_path(self.host, theirs))
+        self.kept_copies()
+        weeks_ago = time.time() - 3 * DAYS * 86400
+        checks = Path(self.host.state.pending_checks_dir)
+        checks.mkdir(parents=True)
+        (checks / "claude-long.json").write_text("{}")
+        os.utime(checks / "claude-long.json", (weeks_ago, weeks_ago))
+        theirs.unlink()
+        self.transcript.unlink()
+        let_go_of_old_copies(self.host, DAYS)
+        found_then = [file for file in self.copy.parent.rglob("*") if file.is_file()]
+        gone = [file for file in found_then if file.suffix == copies_module.GONE_SUFFIX]
+        assert len(gone) == 2
+        for file in found_then:
+            os.utime(file, (weeks_ago + 60, weeks_ago + 60))
+        # A launch of any project, past the days kept, while it still runs
+        let_go_of_old_copies(self.host, DAYS)
+        assert all(file.exists() for file in found_then)
+        # Once it is over and checked, they go by their days
+        (checks / "claude-long.json").unlink()
+        let_go_of_old_copies(self.host, DAYS)
+        assert not any(file.exists() for file in found_then)
+
     def test_the_copies_of_a_transcript_removed_long_after_it_was_copied_stay(self):
         # Copied by a session of five weeks ago, removed by today's, which
         # did not write to it

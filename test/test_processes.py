@@ -3069,7 +3069,7 @@ class SidecarTest(LauncherTest):
         assert gone in self.launch("--trace").stdout
         # Its line too, by its age: what was recorded then is not known
         later = time.time() + 31 * 86400
-        with mock.patch.object(old_records.time, "time", return_value=later):
+        with mock.patch.object(time, "time", return_value=later):
             old_records.let_go_of_old_records(self.host, 30)
         shown = self.launch("--trace").stdout
         assert gone not in shown

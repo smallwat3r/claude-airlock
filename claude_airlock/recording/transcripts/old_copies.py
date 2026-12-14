@@ -49,11 +49,13 @@ def let_go_of_old_copies(host: Host, days: int) -> None:
     that ran long ago. A transcript is there in the directory of a
     worktree of its project too (see copy_path there), and one that
     cannot be opened is not gone: a session can close it to the
-    launcher. Of a project with more directories named as its worktrees'
-    than MOST_WORKTREES, which a session can make, nothing is let go of,
-    and that is said: each copy is looked for in each place, at every
-    launch of any project."""
-    oldest = time.time() - days * 86400
+    launcher. None of a session that runs either, however long it has
+    (see State.kept_from): a session can remove its own transcript. Of a
+    project with more directories named as its worktrees' than
+    MOST_WORKTREES, which a session can make, nothing is let go of, and
+    that is said: each copy is looked for in each place, at every launch
+    of any project."""
+    oldest = host.state.aging(days).since
     projects = projects_dir(host)
     try:
         with os.scandir(projects) as listed:

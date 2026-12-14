@@ -912,7 +912,7 @@ def let_go_of_old_bodies(host: Host, days: int) -> None:
                         kept.append((entry.stat().st_mtime, Path(entry.path)))
     except OSError:
         return
-    oldest = host.state.kept_from(days, time.time())
+    oldest = host.state.aging(days).since
     room = MOST_KEPT
     # The latest first, each as long as there is room for it
     for written, directory in sorted(kept, reverse=True):
