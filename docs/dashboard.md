@@ -527,12 +527,13 @@ A query takes words, all of which must match, and keys with values:
   checks of what a session left behind.
 - **How it runs.** As you, with no capabilities, on a filesystem it
   cannot write, with memory and process limits, and no core dumps. It
-  reads a conversation within 768 MB and a minute: past that, the
-  trace's header says `NOT ALL READ` and the figures say they were cut
-  short. A session's captures are read after its transcripts, within
-  whatever is left of that budget. A capture past that is `NOT READ`, and what the
-  session did on the network is then missing from the events, the net
-  tab and the commands. `claude-airlock --trace` reads captures within
+  reads a conversation within 768 MB and a minute, of which its
+  transcripts take 576 MB at most: past that, the trace's header says
+  `NOT ALL READ` and the figures say they were cut short. A session's
+  captures are read after its transcripts, within what is left. A
+  capture past that is `NOT READ`, and what the session did on the
+  network is then missing from the events, the net tab and the
+  commands. `claude-airlock --trace` reads captures within
   its own, larger bound. The dashboard lists Docker's containers
   through a proxy that allows nothing else.
 - **A running session's network** shows once the session is over: its

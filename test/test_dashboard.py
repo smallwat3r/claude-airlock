@@ -580,7 +580,7 @@ class BoundedReadingTest(LauncherTest):
         cut = conversations.made_trace(self.host, path)
         assert cut.figures["calls"] == 1
         (said,) = [line for line in cut.header if "NOT ALL READ" in line]
-        assert "past its limit of 65,536 bytes: 1 in part" in said
+        assert "past its limit of 49,152 bytes: 1 in part" in said
         # Nothing of it read: the view says why, and nothing else
         monkeypatch.setattr(views, "TRACE_SECONDS", 0.0)
         unread = conversations.made_trace(self.host, path)
