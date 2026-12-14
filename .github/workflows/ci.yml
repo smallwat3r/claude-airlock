@@ -75,7 +75,9 @@ jobs:
       # then to be said: it says that last, and a cancelled job ends
       # first. It looks between tests, so the 8 minutes are the 5 a test
       # is given (pyproject.toml), and the setup and the summary. The
-      # slowest checks are listed, for where a leg's minutes went
+      # slowest checks are listed, for where a leg's minutes went. What
+      # went wrong, and a stop at the session timeout, are annotations of
+      # the job too, which the public API shows (test/ci_annotations.py)
       - run: PYTEST_ADDOPTS="--session-timeout=$(( (MINUTES - 8) * 60 )) --durations=25" make test bare
         env:
           MINUTES: ${{ matrix.minutes }}

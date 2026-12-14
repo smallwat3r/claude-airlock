@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from ci_annotations import annotate
 
 # The package is not installed: the checks import it from the checkout
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,6 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # run in, which makes 16 workers of the default limit of 512: more than a
 # worker has at a time, with room left for what else the session runs.
 PROCESSES_A_WORKER = 32
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Under GitHub Actions, the checks that went wrong are said where
+    its public API shows them, see ci_annotations.py."""
+    annotate(config)
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
