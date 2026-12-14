@@ -7,11 +7,17 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-from claude_airlock.dashboard.commands import CommandQuery, made_commands
-from claude_airlock.dashboard.views import made_view
+from fakes import file_size_limit
+
+from claude_airlock.dashboard.commands import CommandQuery, CommandSort, made_commands
+from claude_airlock.dashboard.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
+
+# Commands enough, each saying enough, that a sort of what they say goes
+# past what SQLite holds of it in memory, as those of a long session do
+SPILLED = 1500
 
 
 def ran(pid: int, ppid: int, *argv: str, when: float = 1.0, **fields: object) -> Event:
@@ -88,3 +94,32 @@ def test_a_command_went_wrong_by_how_it_ended_or_else_by_the_call_it_ran_under()
     assert [one["pid"] for one in failed] == [10, 11]
     others = view.commands(CommandQuery(not_is=frozenset({"failed"})), 0, 100)[1]
     assert [one["pid"] for one in others] == [12, 13]
+
+
+def test_a_page_far_down_a_long_list_is_given_with_no_room_to_write(tmp_path: Path):
+    # The dashboard's /tmp holds 16 MB: a sort SQLite puts aside there runs
+    # out of room on the last page of a long list, where the first one
+    # needs none
+    events = [
+        ran(10 + n, 1, "echo", f"{n:05}", "x" * 2000, when=1.0 + n)
+        for n in range(SPILLED)
+    ]
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    made = made_view(Path("c.jsonl"), trace, 9.0)
+    made.save(tmp_path / "view", {})
+    stored = TraceView.opened(tmp_path / "view", Path("c.jsonl"))
+    assert stored is not None
+    last = [10 + n for n in range(SPILLED - 50, SPILLED)]
+    first = [10 + n for n in range(50)]
+    # By when and by command line as they ran, the others alike in each and
+    # so in the order they ran either way
+    ordered = (CommandSort.WHEN, CommandSort.COMMAND)
+    for view in (made, stored):
+        with file_size_limit(1 << 20):
+            for sort in CommandSort:
+                for descending in (False, True):
+                    query = CommandQuery(sort=sort, descending=descending)
+                    total, said = view.commands(query, SPILLED - 50, 50)
+                    pids = first[::-1] if descending and sort in ordered else last
+                    assert total == SPILLED
+                    assert [one["pid"] for one in said] == pids, (sort, descending)

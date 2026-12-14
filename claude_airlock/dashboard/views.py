@@ -113,6 +113,11 @@ TRACE_SECONDS = 60.0
 # at this, 2.34 MB at SQLite's 2000, and its pages, searches and events
 # were read as fast
 STORED_CACHE_KIB = 512
+# Where SQLite keeps what it puts aside as it works, a sort past its
+# cache among it: in memory, as the dashboard's /tmp is a tmpfs of 16 MB
+# for the docker CLI (see SCRATCH of sidecar.py), whose files take from
+# the container's memory all the same
+PUT_ASIDE_IN_MEMORY = "PRAGMA temp_store = MEMORY"
 # The most bytes of the events of one trace kept whole, as JSON: past it,
 # those after are kept without their one page, see TraceView.event
 MOST_KEPT_BYTES = 96 << 20
@@ -419,6 +424,7 @@ def _about_of(db: sqlite3.Connection) -> dict[str, Any]:
 def _new_database() -> sqlite3.Connection:
     """A view's database in memory, with nothing in it yet."""
     db = sqlite3.connect(":memory:", check_same_thread=False)
+    db.execute(PUT_ASIDE_IN_MEMORY)
     db.executescript(SCHEMA)
     return db
 
@@ -588,19 +594,29 @@ class TraceView:
     ) -> tuple[int, list[dict]]:
         """How many of the commands it kept a query takes, and as a list
         gives them, limit of them from the one at offset, in the order of
-        the query: past the last, none."""
+        the query: past the last, none. Their places are put in order
+        first, then what a list gives of those of the page read: a sort
+        holds every row up to the page with what it selects, and a page
+        far down a long list would hold what all of them say."""
         where, given, order = _queried(query)
         with self._lock:
             (total,) = self._db.execute(
                 _select("count(*)", "commands", where), given
             ).fetchone()
-            rows = self._db.execute(
-                _select(
-                    "said", "commands", where, f"ORDER BY {order} LIMIT ? OFFSET ?"
-                ),
-                [*given, limit, min(offset, total)],
-            ).fetchall()
-        return total, [json.loads(said) for (said,) in rows]
+            places = [
+                place
+                for (place,) in self._db.execute(
+                    _select(
+                        "place", "commands", where, f"ORDER BY {order} LIMIT ? OFFSET ?"
+                    ),
+                    [*given, limit, min(offset, total)],
+                )
+            ]
+            among = f"WHERE place IN ({', '.join('?' * len(places))})"
+            said = dict(
+                self._db.execute(_select("place, said", "commands", among), places)
+            )
+        return total, [json.loads(said[place]) for place in places]
 
     def save(self, file: Path, notes: Mapping[str, object]) -> None:
         """Write the view to a file in the place of the one there, with
@@ -638,6 +654,7 @@ class TraceView:
             return None
         try:
             db.execute(f"PRAGMA cache_size = -{STORED_CACHE_KIB}")
+            db.execute(PUT_ASIDE_IN_MEMORY)
             about = _about_of(db)
             float(about["made"])
             int(about["events"])

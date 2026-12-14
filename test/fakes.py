@@ -1,10 +1,15 @@
 """What stands for the machine a session runs on, for the checks of
 more than one module: the cgroup and the processes a watcher reads of a
-session, and what docker info says of the runtimes there are."""
+session, what docker info says of the runtimes there are, and a disk
+that fills."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import resource
+import signal
+from collections.abc import Iterator
 from pathlib import Path
 
 from claude_airlock.recording import procwatch
@@ -104,3 +109,18 @@ def gvisor(*args: str, path: str = "/usr/local/bin/runsc") -> runtime.Runtime:
     """The runtime of a runsc registered under the name gv with these
     arguments."""
     return runtime.known_runtime(runtime.Registered("gv", path, args=args))
+
+
+@contextlib.contextmanager
+def file_size_limit(most: int) -> Iterator[None]:
+    """No file is written past so many bytes for as long as the block
+    lasts, as on a disk that fills: a write that goes past it is cut
+    short there, and the next one fails."""
+    held = resource.getrlimit(resource.RLIMIT_FSIZE)
+    signalled = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (most, held[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, held)
+        signal.signal(signal.SIGXFSZ, signalled)

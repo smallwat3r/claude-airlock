@@ -4,21 +4,18 @@ and its locks, with several launchers at work on them at once."""
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import json
 import math
 import os
-import resource
-import signal
 import threading
 import time
 import unittest.mock
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from fakes import file_size_limit
 from harness import LauncherTest
 
 from claude_airlock import files, paths, settings, state
@@ -26,21 +23,6 @@ from claude_airlock.recording import api_calls, doors, notes
 from claude_airlock.recording.old_records import let_go_of_old_records
 from claude_airlock.report.records.noted import noted_events
 from claude_airlock.sandbox.mounts import remembered
-
-
-@contextlib.contextmanager
-def file_size_limit(most: int) -> Iterator[None]:
-    """No file is written past so many bytes for as long as the block
-    lasts, as on a disk that fills: a write that goes past it is cut
-    short there, and the next one fails."""
-    held = resource.getrlimit(resource.RLIMIT_FSIZE)
-    signalled = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (most, held[1]))
-    try:
-        yield
-    finally:
-        resource.setrlimit(resource.RLIMIT_FSIZE, held)
-        signal.signal(signal.SIGXFSZ, signalled)
 
 
 def said_in(record: Path) -> list[dict]:
