@@ -259,7 +259,9 @@ class GuardTest(AppTest):
         assert "Set-Cookie" not in answer.headers
         self.assert_secured(answer, "no-cache" if path == "/" else "no-store")
 
-    @pytest.mark.parametrize("host", ["localhost:{port}", "[::1]:{port}"])
+    @pytest.mark.parametrize(
+        "host", ["localhost:{port}", "[::1]:{port}", "airlock.localhost:{port}"]
+    )
     def test_every_name_of_the_loopback_is_answered(self, host: str):
         answer = self.with_token("/api/v1/meta", host=host.format(port=self.port))
         assert answer.status == 200
