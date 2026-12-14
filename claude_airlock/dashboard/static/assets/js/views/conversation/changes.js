@@ -7,17 +7,17 @@
 // of api.py).
 
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import { api, isAbort } from "../../api.js";
+import { useState } from "preact/hooks";
+import { api } from "../../api.js";
 import * as fmt from "../../format.js";
 import { followQuery, turnQuery } from "../../filters.js";
-import { diffKind } from "../../components/events.js";
+import { diffKind, eventAt, useWholeEvent } from "../../components/events.js";
 import { heldRows, wrongRow } from "../../components/table.js";
 import { Empty, ErrorState, Loading, Tag } from "../../components/ui.js";
 import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "../parts.js";
 
 /** @import { Column } from "../../components/table.js" */
-/** @import { ChangedFile, EventAnswer, FileChange, TraceRead } from "../../types" */
+/** @import { ChangedFile, FileChange, TraceRead } from "../../types" */
 
 // The lines of a call's event that say what it changed, by what each
 // starts with: the diff of an edit, or what a write put in the file
@@ -56,26 +56,15 @@ export const endedSaid = (change) =>
   change.failed === null ? "running" : change.failed ? "failed" : "ok";
 
 /**
- * What a call changed, as its event says it, read as it is shown
- * @param {{ change: FileChange, slug: string, id: string, made: number }} props
+ * What a call changed, as its event says it, read as it is shown. stale:
+ * what reads the changes again, for one of a trace made again since.
+ * @param {{ change: FileChange, slug: string, id: string, made: number, stale: () => void }} props
  */
-function ChangeDiff({ change, slug, id, made }) {
-  const [read, setRead] = useState(
-    /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
-      answer: null,
-      problem: null,
-    }),
-  );
-  useEffect(() => {
-    const controller = new AbortController();
-    api.event(slug, id, change.i, made, controller.signal).then(
-      (answer) => setRead({ answer, problem: null }),
-      (problem) => {
-        if (!isAbort(problem)) setRead({ answer: null, problem });
-      },
-    );
-    return () => controller.abort();
-  }, [slug, id, change.i, made]);
+function ChangeDiff({ change, slug, id, made, stale }) {
+  const read = useWholeEvent((signal) => eventAt(slug, id, change.i, made, signal), {
+    key: `${slug} ${id} ${change.i} ${made}`,
+    stale,
+  });
   if (read.problem) return h(ErrorState, { problem: read.problem });
   if (!read.answer) return h(Loading, { label: "reading what it changed" });
   const { event } = read.answer;
@@ -104,9 +93,9 @@ function ChangeDiff({ change, slug, id, made }) {
  * A call that changed a file: when, in which turn, by which tool, how it
  * ended, the lines it changed and why, then what it changed, shown as it
  * opens
- * @param {{ change: FileChange, slug: string, id: string, made: number, open: boolean }} props
+ * @param {{ change: FileChange, slug: string, id: string, made: number, stale: () => void, open: boolean }} props
  */
-function ChangeItem({ change, slug, id, made, open }) {
+function ChangeItem({ change, slug, id, made, stale, open }) {
   const [shown, setShown] = useState(open);
   return h(
     "li",
@@ -147,7 +136,7 @@ function ChangeItem({ change, slug, id, made, open }) {
             )
           : null,
       ),
-      shown ? h(ChangeDiff, { change, slug, id, made }) : null,
+      shown ? h(ChangeDiff, { change, slug, id, made, stale }) : null,
     ),
   );
 }
@@ -155,16 +144,24 @@ function ChangeItem({ change, slug, id, made, open }) {
 /**
  * The calls that changed a file, as its row opens, the first few showing
  * what they changed
- * @param {{ file: ChangedFile, slug: string, id: string, made: number }} props
+ * @param {{ file: ChangedFile, slug: string, id: string, made: number, stale: () => void }} props
  */
-function FileChanges({ file, slug, id, made }) {
+function FileChanges({ file, slug, id, made, stale }) {
   const open = file.changes.length <= OPEN_AT_ONCE;
   return [
     h(
       "ol",
       { class: "changes" },
       file.changes.map((change) =>
-        h(ChangeItem, { key: change.link || String(change.i), change, slug, id, made, open }),
+        h(ChangeItem, {
+          key: change.link || String(change.i),
+          change,
+          slug,
+          id,
+          made,
+          stale,
+          open,
+        }),
       ),
     ),
     h(CutShort, { listed: file.changes.length, more: file.more, what: "calls" }),
@@ -242,7 +239,7 @@ export function ChangesTable({ slug, id, trace }) {
       descending: true,
       columns: FILE_COLUMNS,
       rowClass: (file) => wrongRow(file.failed ? "critical" : file.outside ? "warning" : null),
-      detail: (file) => h(FileChanges, { file, slug, id, made }),
+      detail: (file) => h(FileChanges, { file, slug, id, made, stale: reading.reload }),
       empty: "no file was changed",
       compact: true,
     }),

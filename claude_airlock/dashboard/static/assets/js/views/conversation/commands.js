@@ -9,13 +9,13 @@
 // it holds, the output of its call among it.
 
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import { api, isAbort, MOST_NAMES, MOST_TEXTS } from "../../api.js";
+import { useRef, useState } from "preact/hooks";
+import { api, MOST_NAMES, MOST_TEXTS } from "../../api.js";
 import { cx } from "../../dom.js";
 import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { followQuery } from "../../filters.js";
-import { Lines, outcomeOf } from "../../components/events.js";
+import { eventAt, Lines, outcomeOf, useWholeEvent } from "../../components/events.js";
 import { listCount, pagedTable } from "../../components/paged.js";
 import {
   FilterInput,
@@ -34,7 +34,7 @@ import { CutShort, EventsLink, eventsTitle, ListBox, shellQuoted } from "../part
 /** @import { Filter } from "../../components/search.js" */
 /** @import { Column, Gravity } from "../../components/table.js" */
 /** @import { Opened } from "../parts.js" */
-/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, RanUnder, TraceRead } from "../../types" */
+/** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, RanUnder, TraceRead } from "../../types" */
 
 const TYPING_MS = 220;
 // The keys of the query of the commands, and the choices its presets
@@ -244,26 +244,15 @@ function CommandOutcome({ one, slug, id }) {
 /**
  * The output of the call a command ran under, as the events show that
  * call's result: read from its event as the row opens, never kept twice.
- * Of the call, shared by every program it started.
- * @param {{ call: RanUnder, slug: string, id: string, made: number | null }} props
+ * Of the call, shared by every program it started. stale: what reads the
+ * commands again, for one of a trace made again since.
+ * @param {{ call: RanUnder, slug: string, id: string, made: number | null, stale: () => void }} props
  */
-function CallOutput({ call, slug, id, made }) {
-  const [read, setRead] = useState(
-    /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
-      answer: null,
-      problem: null,
-    }),
-  );
-  useEffect(() => {
-    const controller = new AbortController();
-    api.event(slug, id, call.i, made, controller.signal).then(
-      (answer) => setRead({ answer, problem: null }),
-      (problem) => {
-        if (!isAbort(problem)) setRead({ answer: null, problem });
-      },
-    );
-    return () => controller.abort();
-  }, [slug, id, call.i, made]);
+function CallOutput({ call, slug, id, made, stale }) {
+  const read = useWholeEvent((signal) => eventAt(slug, id, call.i, made, signal), {
+    key: `${slug} ${id} ${call.i} ${made}`,
+    stale,
+  });
   if (read.problem) return h(ErrorState, { problem: read.problem });
   if (!read.answer) return h(Loading, { label: "reading its output" });
   const { lines, alerts, wrong, more_lines: more, who } = read.answer.event;
@@ -328,9 +317,9 @@ function RanUnderSaid({ call, slug, id }) {
  * program where the line names another, where it started and from what,
  * the call it ran under with why it was made, how that ended and its
  * output, each flag with all of why, and every place it reached
- * @param {{ one: Command, slug: string, id: string, made: number | null }} props
+ * @param {{ one: Command, slug: string, id: string, made: number | null, stale: () => void }} props
  */
-function CommandDetail({ one, slug, id, made }) {
+function CommandDetail({ one, slug, id, made, stale }) {
   const git = one.git;
   const call = one.call;
   return h(Facts, {
@@ -350,7 +339,7 @@ function CommandDetail({ one, slug, id, made }) {
             ],
           ]
         : null,
-      call?.done ? ["output", h(CallOutput, { call, slug, id, made })] : null,
+      call?.done ? ["output", h(CallOutput, { call, slug, id, made, stale })] : null,
       one.exe && one.exe !== one.argv[0] ? ["program", one.exe] : null,
       ["started", fmt.fullTime(one.t)],
       ["dir", one.cwd || fmt.NONE],
@@ -534,6 +523,10 @@ export function CommandsTab({ slug, id, trace, live, opened }) {
   const filter = useFilter("", { delay: TYPING_MS, kept: false });
   const [said, setSaid] = useState(/** @type {{ answer: CommandsPage } | null} */ (null));
   const reloads = useReadsSince(trace.made);
+  // How many times the output of a call opened was of a trace made again
+  // since, for the commands to be read again with the trace as it is
+  const [stales, setStales] = useState(0);
+  const stale = () => setStales((count) => count + 1);
   const { commands } = trace;
   if (!commands.all)
     return programsLive(trace.id, live)
@@ -577,13 +570,13 @@ export function CommandsTab({ slug, id, trace, live, opened }) {
       ask: commandsAsked(filter.text),
       rowsOf: (page) => page.commands,
       rowKey: (one) => String(one.i),
-      reloads,
+      reloads: reloads + stales,
       caption: "The programs the sandbox started",
       sortBy: "when",
       descending: false,
       columns: commandColumns(slug, id),
       rowClass: (one) => wrongRow(gravestFlag(one)),
-      detail: (one) => h(CommandDetail, { one, slug, id, made: said?.answer.made ?? null }),
+      detail: (one) => h(CommandDetail, { one, slug, id, made: said?.answer.made ?? null, stale }),
       empty: "no command matches",
       compact: true,
       onAnswer: (page) => setSaid({ answer: page }),

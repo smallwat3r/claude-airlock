@@ -344,6 +344,88 @@ function Whole({ event, answer, words }) {
  */
 
 /**
+ * The event at a place of the trace made then, as the list it was taken
+ * from said (see api.event): refused as stale once the trace was made
+ * again, by the server, or here of an answer of another trace than made,
+ * for it not to be shown under a row it may not be the event of
+ * @param {string} slug
+ * @param {string} id
+ * @param {number} index
+ * @param {number | null} made
+ * @param {AbortSignal} [signal]
+ */
+export async function eventAt(slug, id, index, made, signal) {
+  const answer = await api.event(slug, id, index, made, signal);
+  if (made !== null && fmt.isNumber(answer.made) && answer.made !== made) throw new Stale();
+  return answer;
+}
+
+/**
+ * What came of asking for an event whole: its answer, or what went wrong.
+ * Of a trace made again since (see isStale) nothing went wrong while it
+ * asked again fewer than STALE_TRIES times: stale is told, for its list to
+ * be read again and the event asked for once more with what the list says
+ * then, and nothing came yet (null), as of a reading given up on.
+ * @param {Promise<EventAnswer>} reading
+ * @param {number} stales How many times it asked again so far
+ * @param {() => void} stale
+ * @returns {Promise<{ answer: EventAnswer | null, problem: unknown } | null>}
+ */
+export async function cameOf(reading, stales, stale) {
+  try {
+    return { answer: await reading, problem: null };
+  } catch (problem) {
+    if (isAbort(problem)) return null;
+    if (!isStale(problem) || stales >= STALE_TRIES) return { answer: null, problem };
+    stale();
+    return null;
+  }
+}
+
+/**
+ * An event read whole while asked (see eventAt and cameOf), as a row of
+ * the events, the output of a command's call or the diff of a change
+ * shows it. key: what it is asked by, its place and the made of its list,
+ * a new one read again. listed: what changes as its list is read again,
+ * for one told stale to ask once more, what it read kept meanwhile. Its
+ * tries count again from each time it is asked, and once it is answered.
+ * @param {(signal: AbortSignal) => Promise<EventAnswer>} read
+ * @param {{ asked?: boolean, key?: string, listed?: string, stale: () => void }} how
+ * @returns {{ answer: EventAnswer | null, problem: unknown }}
+ */
+export function useWholeEvent(read, { asked = true, key = "", listed = "", stale }) {
+  const [said, setSaid] = useState(
+    /** @type {{ answer: EventAnswer | null, problem: unknown, key: string }} */ ({
+      answer: null,
+      problem: null,
+      key,
+    }),
+  );
+  // How many times it asked again since it was asked
+  const stales = useRef(0);
+  useEffect(() => {
+    if (!asked) {
+      stales.current = 0;
+      return undefined;
+    }
+    if (said.answer && said.key === key) return undefined;
+    const controller = new AbortController();
+    setSaid((was) => (was.problem ? { ...was, problem: null } : was));
+    const restale = () => {
+      stales.current += 1;
+      stale();
+    };
+    cameOf(read(controller.signal), stales.current, restale).then((came) => {
+      if (!came || controller.signal.aborted) return;
+      if (came.answer) stales.current = 0;
+      setSaid({ ...came, key });
+    });
+    return () => controller.abort();
+  }, [asked, key, listed]);
+  return said;
+}
+
+/**
  * The time since the event before, quiet, and less so where it is long:
  * blank where there is none to tell. Said in words to a screen reader.
  * @param {{ seconds: number | null }} props
@@ -496,32 +578,11 @@ function AgentStrip({ agents, filter }) {
  */
 function EventRow({ event, words, whole, gap, onTie, onContext, focal, followed }) {
   const [open, setOpen] = useState(false);
-  const [read, setRead] = useState(
-    /** @type {{ answer: EventAnswer | null, problem: unknown }} */ ({
-      answer: null,
-      problem: null,
-    }),
-  );
-  // How many times it asked again since the reader opened it
-  const stales = useRef(0);
-  useEffect(() => {
-    if (!open || read.answer) return undefined;
-    const controller = new AbortController();
-    setRead({ answer: null, problem: null });
-    whole.read(event.i, controller.signal).then(
-      (answer) => setRead({ answer, problem: null }),
-      (problem) => {
-        if (isAbort(problem)) return;
-        // The place is of a trace made again since: nothing went wrong,
-        // the list is read again and the event asked for with it
-        if (isStale(problem) && stales.current < STALE_TRIES) {
-          stales.current += 1;
-          whole.stale();
-        } else setRead({ answer: null, problem });
-      },
-    );
-    return () => controller.abort();
-  }, [open, whole.listed]);
+  const read = useWholeEvent((signal) => whole.read(event.i, signal), {
+    asked: open,
+    listed: whole.listed,
+    stale: whole.stale,
+  });
 
   const wrong = event.wrong > 0;
   const kind = kindOf(event);
@@ -640,10 +701,7 @@ function EventRow({ event, words, whole, gap, onTie, onContext, focal, followed 
         class: "ev__head",
         type: "button",
         "aria-expanded": String(open),
-        onClick: () => {
-          stales.current = 0;
-          setOpen(!open);
-        },
+        onClick: () => setOpen(!open),
       },
       head,
     ),
@@ -1157,13 +1215,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
           : `0/${fmt.count(all)} events`;
   /** @type {WholeReader} */
   const whole = {
-    read: async (index, signal) => {
-      const answer = await api.event(slug, id, index, shown.made, signal);
-      // An event says the trace it is of: of another than the list's,
-      // it is not shown under a row it may not be the event of
-      if (fmt.isNumber(answer.made) && answer.made !== shown.made) throw new Stale();
-      return answer;
-    },
+    read: (index, signal) => eventAt(slug, id, index, shown.made, signal),
     stale: again,
     listed: String(rereads),
   };
