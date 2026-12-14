@@ -259,6 +259,21 @@ test("the events of a turn are a term of the filter, sent as turn", () => {
   assert.deepEqual(askOf(turnQuery(2, 5)).ask.turn, ["2", "5"]);
 });
 
+test("turns that follow each other are one range of the filter, sent as one value", () => {
+  assert.equal(turnQuery(1, 2, 3, 5), "turn:1-3,5");
+  assert.equal(turnQuery(5, 3, 2, 1, 3), "turn:1-3,5");
+  assert.equal(turnQuery(7, 8), "turn:7-8");
+  // A zoom over a thousand turns, past what a filter's values may be
+  const thousand = Array.from({ length: 999 }, (_, at) => at + 1);
+  assert.equal(turnQuery(...thousand), "turn:1-999");
+  assert.equal(query(askOf(turnQuery(...thousand)).ask), "?turn=1-999");
+  // Read back as typed, a range a value as a turn is, its dash no minus
+  const typed = askOf("turn:1-4,7 make");
+  assert.deepEqual(typed.ask.turn, ["1-4", "7"]);
+  assert.deepEqual(typed.free, ["make"]);
+  assert.equal(query(typed.ask), "?turn=1-4&turn=7&q=make");
+});
+
 test("the events of what they are are a term of the filter, several in one", () => {
   assert.equal(whatQuery("hook"), "what:hook");
   assert.deepEqual(askOf(whatQuery("mode", "model")).ask.what, ["mode", "model"]);

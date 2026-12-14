@@ -22,7 +22,9 @@ import {
   timeTicks,
   turnZoom,
   turnsIn,
+  turnsSaid,
 } from "/assets/js/components/timeline.js";
+import { turnQuery } from "/assets/js/filters.js";
 
 const NOTHING = {
   schema: 1,
@@ -261,6 +263,22 @@ test("a zoom links to the events of the turns it shows some of", () => {
   assert.deepEqual(turnsIn(turns, turnZoom(turns[0])), [1]);
   assert.deepEqual(turnsIn(turns, [1050, 2010]), [1, 2]);
   assert.deepEqual(turnsIn(turns, [1200, 1900]), []);
+  assert.equal(turnsSaid([1]), "events of turn 1");
+  assert.equal(turnsSaid([1, 2]), "events of turns 1-2");
+});
+
+test("a zoom over a thousand turns links to them as one range, and says so", () => {
+  const turns = Array.from({ length: 1200 }, (_, at) => ({
+    n: at + 1,
+    start: 1000 + at * 10,
+    took: 5,
+    prompt: "",
+  }));
+  const zoomed = turnsIn(turns, [1000, 1000 + 998 * 10 + 5]);
+  assert.equal(zoomed.length, 999);
+  assert.equal(turnQuery(...zoomed), "turn:1-999");
+  assert.equal(turnsSaid(zoomed), "events of turns 1-999");
+  assert.equal(turnsSaid([1, 2, 3, 5, 9, 10]), "events of turns 1-3, 5, 9-10");
 });
 
 test("the tooltip says a call's tool, its subagent, when it started, how long it ran and its line", () => {

@@ -22,7 +22,7 @@ import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
 import { go, link } from "../router.js";
 import { areaPath, LegendItem, placeIn, Tooltip } from "./chart.js";
-import { followQuery, turnQuery } from "../filters.js";
+import { followQuery, turnQuery, turnRanges } from "../filters.js";
 
 /** @import { HealthPoint, TimelineAnswer, TimelineCall, TimelineConnection, TimelineMark, TimelineModel, TimelineTurn, TraceAgent } from "../types" */
 
@@ -770,6 +770,14 @@ export function cutSaid(answer) {
 }
 
 /**
+ * What the link to the events of the turns a zoom shows says: their
+ * numbers as the filter it leads to has them, see turnRanges
+ * @param {readonly number[]} turns
+ */
+export const turnsSaid = (turns) =>
+  `events of ${turns.length > 1 ? "turns" : "turn"} ${turnRanges(turns).join(", ")}`;
+
+/**
  * The head of a timeline: its title, what it holds, its legend, and,
  * zoomed in, a link to the events of the turns it shows and a button
  * that zooms out
@@ -806,7 +814,7 @@ function TimelineHead({ answer, summary, folded, zoom, slug, id, onZoomOut }) {
             href: link.events(slug, id, query),
             title: `What happened in them, in the events: ${query}`,
           },
-          `events of ${zoomed.length > 1 ? "turns" : "turn"} ${zoomed.join(", ")}`,
+          turnsSaid(zoomed),
         )
       : null,
     zoom

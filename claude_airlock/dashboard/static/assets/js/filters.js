@@ -10,11 +10,31 @@
 export const followQuery = (value) => `link:${value}`;
 
 /**
+ * Turns by their numbers, those that follow each other as a range from
+ * the first to the last of them: 1-3 and 5 of 1, 2, 3 and 5. A zoom over
+ * a thousand turns is one range, which the server takes as one value
+ * (see MOST_NAMES of web/params.py).
+ * @param {readonly number[]} numbers
+ * @returns {string[]}
+ */
+export function turnRanges(numbers) {
+  const sorted = [...new Set(numbers)].sort((one, other) => one - other);
+  /** @type {[number, number][]} */
+  const runs = [];
+  for (const number of sorted) {
+    const last = runs.at(-1);
+    if (last && number === last[1] + 1) last[1] = number;
+    else runs.push([number, number]);
+  }
+  return runs.map(([first, last]) => (first === last ? String(first) : `${first}-${last}`));
+}
+
+/**
  * The filter of the events of turns, by their numbers (see turns.py):
- * turn:3 of one, turn:1,2 of several
+ * turn:3 of one, turn:1-3,5 of several, see turnRanges
  * @param {...number} numbers
  */
-export const turnQuery = (...numbers) => `turn:${numbers.join(",")}`;
+export const turnQuery = (...numbers) => `turn:${turnRanges(numbers).join(",")}`;
 
 /**
  * The filter of the events around one, by its place (see NEAR_EVENTS of

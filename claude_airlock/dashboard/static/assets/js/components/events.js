@@ -1262,7 +1262,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
         filter,
         placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
         label:
-          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for a turn by its number, near: for those around an event, a minus for the opposite, and words",
+          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for turns by their numbers or a range of them, near: for those around an event, a minus for the opposite, and words",
       }),
       h(
         "div",
