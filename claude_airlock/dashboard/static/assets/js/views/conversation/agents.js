@@ -10,7 +10,7 @@ import { link } from "../../router.js";
 import { followQuery } from "../../filters.js";
 import { firstRows } from "../../components/table.js";
 import { Facts } from "../../components/ui.js";
-import { EventsLink, FailedCount, SaidStart } from "../parts.js";
+import { EventsLink, FailedCount, SaidStart, wrongAmong } from "../parts.js";
 
 /** @import { Column } from "../../components/table.js" */
 /** @import { TraceAgent, TraceRead } from "../../types" */
@@ -70,12 +70,8 @@ function AgentDetail({ one, slug, id }) {
         "did",
         [
           `${fmt.plural(one.events, "event")}, ${fmt.plural(one.calls, "call")}`,
-          one.failed
-            ? h("span", { class: "text-critical" }, `, ${fmt.count(one.failed)} failed`)
-            : null,
-          one.wrong
-            ? h("span", { class: "text-critical" }, `, ${fmt.count(one.wrong)} wrong`)
-            : null,
+          wrongAmong(one.failed, "failed"),
+          wrongAmong(one.wrong, "wrong"),
         ],
       ],
       tokens.steps

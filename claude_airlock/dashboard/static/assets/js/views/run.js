@@ -298,7 +298,12 @@ function RunHeader({ run }) {
       figures ? h("span", null, `${fmt.count(figures.prompts)} prompts`) : null,
       figures ? h("span", null, `${fmt.count(figures.calls)} calls`) : null,
       figures?.failed
-        ? h("span", { class: "text-critical" }, `${fmt.count(figures.failed)} failed`)
+        ? h(
+            "span",
+            null,
+            h("span", { class: "text-critical" }, fmt.count(figures.failed)),
+            " failed",
+          )
         : null,
       figures?.agents ? h("span", null, fmt.plural(figures.agents, "agent")) : null,
       figures ? h("span", null, fmt.cost(figures.cost)) : null,

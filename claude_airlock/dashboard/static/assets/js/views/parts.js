@@ -548,6 +548,17 @@ export function FailedCount({ value }) {
 }
 
 /**
+ * Of a line that says what was done, how many of it went wrong, as ", 2
+ * failed": the number alone in red, so a line of a few failures among
+ * many calls does not read as all wrong. None of none
+ * @param {number} count
+ * @param {string} how
+ * @returns {ComponentChildren}
+ */
+export const wrongAmong = (count, how) =>
+  count ? [", ", h("span", { class: "text-critical" }, fmt.count(count)), ` ${how}`] : null;
+
+/**
  * How many subagents did something, quiet when none did
  * @param {{ value: number | null | undefined }} props
  */

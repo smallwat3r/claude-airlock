@@ -1,8 +1,9 @@
 // What several pages say of a run (views/parts.js): the command that
 // reaches its trace from a terminal, whose every part a session can name
 // is read whole by a shell, how gravely a place it reached went wrong,
-// what a link into a conversation's events says, lists ranked, and the
-// time since: names, by the dashboard's clock, once for a filter's text.
+// what a link into a conversation's events says, lists ranked, the
+// time since: names, by the dashboard's clock, once for a filter's text,
+// and how many of what was done went wrong.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -18,6 +19,7 @@ import {
   shellQuoted,
   sinceOf,
   traceCommand,
+  wrongAmong,
 } from "/assets/js/views/parts.js";
 
 // What a session can name a transcript, or a user a directory, that a
@@ -210,4 +212,15 @@ test("a list of runs asks the same for a text however long it is shown, anew for
   // Given again, it is a new text, its time taken then
   assert.notEqual(ask("since:1d"), first);
   assert.equal(ask("since:1d").since, other.since);
+});
+
+test("of what was done, how many went wrong is said with its number alone in red", () => {
+  const said = wrongAmong(1234, "failed");
+  assert.ok(Array.isArray(said));
+  const [comma, number, how] = said;
+  assert.equal(comma, ", ");
+  assert.equal(number.props.class, "text-critical");
+  assert.equal(number.props.children, "1,234");
+  assert.equal(how, " failed");
+  assert.equal(wrongAmong(0, "wrong"), null);
 });

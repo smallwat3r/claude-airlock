@@ -23,6 +23,7 @@ import {
   PartPending,
   SaidStart,
   useTracePart,
+  wrongAmong,
 } from "../parts.js";
 
 /** @import { ComponentChildren } from "preact" */
@@ -219,18 +220,7 @@ function TurnDetail({ turn, slug, id }) {
       ["time", timeSaid({ ...turn, waited: turn.waited ?? 0 })],
       Object.keys(turn.by_tool).length ? ["by tool", byToolSaid(turn.by_tool)] : null,
       turn.slowest.length ? ["slowest", h(SlowestCalls, { calls: turn.slowest, slug, id })] : null,
-      [
-        "did",
-        [
-          did.join(", "),
-          turn.failed
-            ? h("span", { class: "text-critical" }, `, ${fmt.count(turn.failed)} failed`)
-            : null,
-          turn.wrong
-            ? h("span", { class: "text-critical" }, `, ${fmt.count(turn.wrong)} wrong`)
-            : null,
-        ],
-      ],
+      ["did", [did.join(", "), wrongAmong(turn.failed, "failed"), wrongAmong(turn.wrong, "wrong")]],
       tokens.steps
         ? [
             "steps",
