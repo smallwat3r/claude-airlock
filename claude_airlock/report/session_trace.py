@@ -168,12 +168,18 @@ def trace_budget() -> Budget:
     return Budget(TRACE_SECONDS, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
 
 
+def transcripts_bytes(left: int) -> int:
+    """Of so many bytes left of a trace's budget, those its transcripts
+    are read within: all but the share kept for its captures, see
+    CAPTURES_SHARE."""
+    return left - left // CAPTURES_SHARE
+
+
 def transcripts_budget(budget: Budget) -> Budget:
     """The part of a trace's budget its transcripts are read within, and
-    the sides of their Edits compared: all of what is left of it but the
-    share kept for its captures, see CAPTURES_SHARE."""
+    the sides of their Edits compared, see transcripts_bytes."""
     left = budget.bytes_left()
-    return budget.short_of(0 if left is None else left // CAPTURES_SHARE)
+    return budget.short_of(0 if left is None else left - transcripts_bytes(left))
 
 
 def removed_events(
@@ -280,6 +286,30 @@ def _read_within(host: Host, path: Path, reading: Reading) -> ReadTranscript | N
         return None
     taken = reading.transcript(path)
     return ReadTranscript(path, taken.entries, compared, taken.whole)
+
+
+def transcripts_read(
+    host: Host, path: Path, reading: Reading
+) -> tuple[ReadTranscript | None, list[ReadTranscript]]:
+    """A session's transcript and those of its subagents, those still
+    there and those the launcher has a copy of that a session removed,
+    each next to the launcher's copies of it, as its trace reads them
+    within the budget of a reading (see _read_within): its own, none and
+    no others once the budget was spent before it, then those of its
+    subagents that were read. The dashboard makes a conversation's
+    figures of them too, so that what its trace reads whole they read
+    whole, and what it says NOT ALL READ they say was cut short."""
+    own = _read_within(host, path, reading)
+    if own is None:
+        return None, []
+    # What its subagents did is in a transcript of each, see subagent_files
+    of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
+    subagents = [
+        read
+        for file in of_subagents
+        if (read := _read_within(host, file, reading)) is not None
+    ]
+    return own, subagents
 
 
 def _dated_header(placing: Placing) -> list[str]:
@@ -568,18 +598,11 @@ def _traced(
     transcripts read by reading, within the part of the budget it was
     given (see transcripts_budget), its captures within the whole."""
     transcripts = reading.budget
-    own = _read_within(host, path, reading)
+    own, subagents = transcripts_read(host, path, reading)
     if own is None:
         said = transcripts.said()
         raise Fatal(f"the transcript of {short_id(path)} was not read: {said}")
     project_dir = project_root(path, host)
-    # What its subagents did is in a transcript of each, see subagent_files
-    of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
-    subagents = [
-        read
-        for file in of_subagents
-        if (read := _read_within(host, file, reading)) is not None
-    ]
     theirs = [entry for of_one in subagents for entry in of_one.known]
     net_lines: list[str] = []
     net_events: list[Event] = []

@@ -11,6 +11,7 @@ from claude_airlock.dashboard.data.live import MOST_QUEUED_BYTES
 from claude_airlock.dashboard.data.memory import MEMORY, Bound, Memory
 from claude_airlock.dashboard.host.sidecar import DASHBOARD_MEMORY
 from claude_airlock.dashboard.trace.views import TRACE_BYTES
+from claude_airlock.report.session_trace import transcripts_bytes
 from claude_airlock.report.tails import MOST_HELD
 
 
@@ -23,6 +24,9 @@ class MemoryTest:
     def test_the_dashboard_holds_to_the_bounds_counted(self):
         assert MEMORY.trace.counted == TRACE_BYTES
         assert MEMORY.figures.counted == conversations.FIGURES_BYTES
+        # Within what a trace reads its transcripts in, so that what one
+        # reads whole the other does
+        assert MEMORY.figures.counted == transcripts_bytes(TRACE_BYTES)
         assert MEMORY.remembered.counted == conversations.MOST_REMEMBERED_BYTES
         assert MEMORY.views.counted == conversations.MOST_TRACES_BYTES
         assert MEMORY.reach.counted == reach.REACH_BYTES

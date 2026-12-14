@@ -51,17 +51,18 @@ from typing import NamedTuple
 
 from ...budget import Budget
 from ...files import stat_stamp
-from ...projects import listed_transcripts, project_root, subagent_files
+from ...projects import listed_transcripts, project_root
 from ...recording.transcripts.copies import (
     CopyTimes,
     copy_path,
     copy_rank,
-    removed_subagents,
     removed_transcripts,
 )
 from ...report.session_list import SessionRow, session_rows
+from ...report.session_trace import EVENTS_MADE, transcripts_read
 from ...report.transcripts.entries import Reading
 from ...report.transcripts.summary import Figures, session_figures
+from ...report.worked import Worked
 from ...settings import Host
 from ..trace.views import Remade, TraceView, made_trace
 from .catalogue import Run
@@ -116,10 +117,12 @@ MOST_REMEMBERED = 64
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
 # What the transcripts of one conversation may take as they are read for
-# its figures, as for its trace (see TRACE_BYTES of views.py): a long
-# session counts as much for one as for the other, and one reading runs
-# at a time (see MEMORY of memory.py). Past it the figures say they were
-# cut.
+# its figures, as for its trace, whose transcripts are read within all
+# but the captures' share of TRACE_BYTES of views.py (see
+# transcripts_bytes of session_trace.py): a long session counts as much
+# for one as for the other, so that its figures are cut where its trace
+# says NOT ALL READ, and one reading runs at a time (see MEMORY of
+# memory.py). Past it the figures say they were cut.
 FIGURES_BYTES = MEMORY.figures.counted
 FIGURES_SECONDS = 30.0
 # The most bytes of the views kept in memory, as TraceView.bytes counts
@@ -205,27 +208,29 @@ def figures_budget() -> Budget:
     return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
 
 
-def _known_entries(host: Host, path: Path, reading: Reading) -> list[dict]:
-    """The entries a transcript is known to hold, as a trace has them (see
-    ReadTranscript.known of recorded.py) but for comparing it with what
-    was copied of it: its own, or those of the launcher's copy of one
-    that holds none, gone or emptied."""
-    entries = reading.transcript(path).entries
-    return entries or reading.transcript(copy_path(host, path)).entries
+def figures_reading(
+    worked: Worked[bytes, tuple[dict | None, int]] | None = None,
+) -> Reading:
+    """The reading of a conversation's transcripts for its figures, within
+    figures_budget: each line taking what the events of its trace would,
+    as the reading of its trace's transcripts takes it (see EVENTS_MADE of
+    session_trace.py), so that the one is cut where the other is. With
+    worked, see Remembering."""
+    return Reading(figures_budget(), worked, EVENTS_MADE)
 
 
 def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
     """The figures of a conversation's transcripts as the header of its
     trace says them, without the rest of a trace: of its own and of its
     subagents', those still there and those the launcher has a copy of
-    that a session removed, as traced_session of session_trace.py takes
-    them. Read within the budget of a reading, which then says what it
-    left out, the dashboard's own without one (see figures_budget)."""
-    reading = reading or Reading(figures_budget())
-    of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
-    entries: list[dict] = []
-    for transcript in (path, *of_subagents):
-        entries += _known_entries(host, transcript, reading)
+    that a session removed, read as its trace reads them (see
+    transcripts_read of session_trace.py). Read within the budget of a
+    reading, which then says what it left out, the dashboard's own
+    without one (see figures_reading)."""
+    reading = reading or figures_reading()
+    own, subagents = transcripts_read(host, path, reading)
+    read = [] if own is None else [own, *subagents]
+    entries = [entry for transcript in read for entry in transcript.known]
     return session_figures(entries, project_root(path, host))
 
 
@@ -382,9 +387,9 @@ class FiguresMaker(Maker[FiguresMade]):
         key = str(path)
         remade = self._remembering.taken(key) if live else None
         if remade is None:
-            reading = Reading(figures_budget())
+            reading = figures_reading()
             return reading, light_figures(host, path, reading)
-        reading = Reading(figures_budget(), remade.trace.lines)
+        reading = figures_reading(remade.trace.lines)
         with remade.trace.lines.making():
             figures = light_figures(host, path, reading)
         self._remembering.kept(key, remade)

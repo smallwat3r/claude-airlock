@@ -58,6 +58,7 @@ from claude_airlock.recording.transcripts import copies
 from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.recording.transcripts.copies import copy_path
 from claude_airlock.report.follow import Round
+from claude_airlock.report.session_trace import transcripts_bytes
 from claude_airlock.report.transcripts import entries
 from claude_airlock.report.transcripts.entries import Reading
 from claude_airlock.report.transcripts.summary import Figures
@@ -587,6 +588,51 @@ class BoundedReadingTest(LauncherTest):
         assert "was not read: past its limit of 0 seconds" in unread.why
         assert unread.count == 0
         assert unread.cut_by_time
+
+    def test_the_figures_are_read_whole_where_the_trace_is_and_cut_where_it_is(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        """At the bound, and a byte short of it: a session that removed its
+        own transcript once the launcher copied it, and whose subagent
+        wrote a line made into many events."""
+        path = self.write_transcript(
+            str(uuid.UUID(int=1)), [a_call(1), *self.FILLER[:300]]
+        )
+        with open(path, "a") as transcript:
+            transcript.write('{"not json\n')
+        blocks = [
+            {"type": "tool_use", "id": f"t{number}", "name": "Bash", "input": {}}
+            for number in range(300)
+        ]
+        many = a_call(3)
+        many["message"] = {**many["message"], "content": blocks}
+        theirs = path.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        lines = [{**a_call(2), "isSidechain": True}, {**many, "isSidechain": True}]
+        theirs.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        Copier(self.host, time.time() - 60).look()
+        path.unlink()
+        reading = conversations.figures_reading()
+        conversations.light_figures(self.host, path, reading)
+        assert reading.budget.most_bytes is not None
+        counted = reading.budget.most_bytes - (reading.budget.bytes_left() or 0)
+        said = {}
+        for within in (counted, counted - 1):
+            # The trace's budget whose transcripts' part is just that, and
+            # the figures', which MEMORY holds to it
+            trace_bytes = next(
+                most
+                for most in itertools.count(within)
+                if transcripts_bytes(most) == within
+            )
+            monkeypatch.setattr(views, "TRACE_BYTES", trace_bytes)
+            monkeypatch.setattr(conversations, "FIGURES_BYTES", within)
+            figures = self.figures_of(path)
+            trace = conversations.made_trace(self.host, path)
+            cut = [line for line in trace.header if "NOT ALL READ" in line]
+            assert figures["cut"] is bool(cut)
+            said[within] = figures["cut"], figures["calls"], trace.figures["calls"]
+        assert said == {counted: (False, 302, 302), counted - 1: (True, 2, 2)}
 
     def test_no_figures_are_read_while_a_trace_is_made(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch

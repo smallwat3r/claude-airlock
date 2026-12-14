@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ...report.session_trace import transcripts_bytes
 from ...report.tails import MOST_HELD
 from ..trace.views import TRACE_BYTES
 from .live import MOST_QUEUED_BYTES
@@ -85,9 +86,14 @@ MEMORY = Memory(
     # and takes 184 MB. The bound is kept where the budget of a trace is
     # made, as nothing of trace/ imports data/
     trace=Bound(TRACE_BYTES, 1.03),
-    # Figures are made of no events: the worst transcripts built took at
-    # most 0.8 times their count as their figures were read, 615 MB at it
-    figures=Bound(768 << 20, 0.8),
+    # Figures are read within what the trace's transcripts are, as those
+    # are read (see transcripts_read of session_trace.py), so that what
+    # one reads whole the other does. Read so, a transcript counts more
+    # than its lines alone, at which the worst transcripts built took at
+    # most 0.8 times their count. And they hold a part of what the making
+    # of a trace does at the same count, the same reading without its
+    # events or its view: no more than 0.86 times, 495 MB at it
+    figures=Bound(transcripts_bytes(TRACE_BYTES), 0.86),
     # What is held is no more than what is counted, 0.92 times of it of
     # nothing but lines of a few bytes, about half of Claude Code's
     remembered=Bound(512 << 20, 0.92),
