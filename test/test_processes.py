@@ -2469,6 +2469,19 @@ class SidecarTest(LauncherTest):
             **env,
         )
 
+    def until(self, at: float) -> float:
+        """The time a transcript from self.now runs to for its trace to
+        take the latest session watched: at, or that session's end as its
+        record has it where that is later. A trace takes the sessions its
+        transcript's span meets, and on a slow machine a launch starts some
+        seconds past self.now, which its record is written from."""
+        ends = [
+            session.end
+            for session in records.read_traced_sessions(self.host)
+            if session.end is not None
+        ]
+        return max(at, *ends[-1:])
+
     def test_a_sidecar_runs_a_copy_of_the_watcher_kept_while_the_session_runs(self):
         result = self.watched()
         sidecar = result.sidecar(SIDECAR)
@@ -2776,7 +2789,7 @@ class SidecarTest(LauncherTest):
         assert line.how_ended == "status 1"
         assert line.ended_early is not None
         assert line.ended_with_session is None
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         assert "the record of its processes is INCOMPLETE" in (
             self.launch("--trace").stdout
         )
@@ -2859,7 +2872,7 @@ class SidecarTest(LauncherTest):
 
     def trace(self, *args: str) -> str:
         self.watched(CLAUDE_AIRLOCK_NET_LOG="1", FAKE_CAPTURE=str(self.capture_file))
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         result = self.launch("--trace", *args)
         assert result.status == 0, result.stderr
         return result.stdout
@@ -3024,7 +3037,7 @@ class SidecarTest(LauncherTest):
         assert ["events", "--filter=container=claude-proj", "--filter=event=oom"] in [
             call[:3] for call in ended.calls
         ]
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         assert (
             "its limit of processes was RUN INTO 4 times"
             in self.launch("--trace").stdout
@@ -3045,7 +3058,7 @@ class SidecarTest(LauncherTest):
         assert "waited for connections, open to its network" in ended.stderr
         assert ended.stderr.count("tcp 0.0.0.0:8080") == 1
         assert "9229" not in ended.stderr
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         shown = self.launch("--trace").stdout
         assert re.search(
             r"sandbox  listen      tcp 0\.0\.0\.0:8080  OPEN to its network"
@@ -3057,7 +3070,7 @@ class SidecarTest(LauncherTest):
 
     def test_a_record_no_longer_kept_is_said_so(self):
         self.watched()
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         gone = "  claude-proj: the record of its processes is NO LONGER KEPT"
         assert gone not in self.launch("--trace").stdout
         # Past the most that is kept, its line staying
@@ -3105,7 +3118,7 @@ class SidecarTest(LauncherTest):
         assert "opened files of secrets:" in ended.stderr
         assert f"{home}/.config/gh/hosts.yml, the login of gh" in ended.stderr
         assert ".credentials.json" not in ended.stderr
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         shown = self.launch("--trace").stdout
         assert re.search(
             r"sandbox  secret      /home/sandbox/\.config/gh/hosts\.yml, the login of"
