@@ -116,11 +116,11 @@ from .tails import (
     MOST_POLLED,
     UNSEEN,
     CaptureTail,
+    HealthSource,
     HealthTail,
     ProcessTail,
     ProxyTail,
     RecordTail,
-    SaidSince,
     Seen,
     Traffic,
     TranscriptTail,
@@ -1047,7 +1047,7 @@ class NetworkFollower:
         return running
 
     def _follow_health(
-        self, watched: dict[Started, tuple[str, SaidSince]], found: Round
+        self, watched: dict[Started, tuple[str, HealthSource]], found: Round
     ) -> None:
         """Start to follow how each of the sessions watched is doing, and
         let go of those no longer watched, with what was said of each up
@@ -1070,9 +1070,9 @@ class NetworkFollower:
                         " its watcher ended before the session did",
                     )
                 )
-        for key, (session, said) in watched.items():
+        for key, (session, source) in watched.items():
             if key not in self._health:
-                self._health[key] = HealthTail(session, said)
+                self._health[key] = HealthTail(session, source)
 
     def _last_process_looks(self, several: bool, found: Round) -> None:
         """Let go of what is read of the processes of the sessions that
@@ -1136,15 +1136,15 @@ class NetworkFollower:
             said.append(GAP.format(name, since, until))
         found.notes += [labelled("network", line) for line in said]
 
-    def _health_sources(self) -> dict[Started, tuple[str, SaidSince]]:
+    def _health_sources(self) -> dict[Started, tuple[str, HealthSource]]:
         """The source of health readings for each running session of the
         project: its watcher sidecar, or the record its launcher writes
         when there is no watcher (see host_health.py). Each key is the
         watcher's name or the record's path, with the start time. Each
-        value is the session's name and the function that reads it.
+        value is the session's name and what reads it.
         Those that are gone are kept aside for a last look, see
         _last_process_looks."""
-        sources: dict[Started, tuple[str, SaidSince]] = {}
+        sources: dict[Started, tuple[str, HealthSource]] = {}
         project_dir = self._host.project_dir
         listed = self._listed(lambda: Watcher.running(project_dir))
         # As for the captures, see _follow_captures
@@ -1164,7 +1164,7 @@ class NetworkFollower:
                 aloud = aloud_path(self._host, key[0])
                 self._watchers[key] = WatcherTail(key[0], aloud)
             tail = self._watchers[key]
-            sources[key] = (tail.session, tail.health_since)
+            sources[key] = (tail.session, tail)
         written = running_health(self._host)
         kept = {(record, started) for record, _, started in written}
         for gone in set(self._records) - kept:
@@ -1173,7 +1173,7 @@ class NetworkFollower:
             read = self._records.setdefault(
                 (record, started), RecordTail(record, session)
             )
-            sources[(record, started)] = (session, read.health_since)
+            sources[(record, started)] = (session, read)
         return {key: asked for key, asked in sources.items() if self.ours(asked[0])}
 
     def _filtered_addresses(self) -> dict[str, str]:

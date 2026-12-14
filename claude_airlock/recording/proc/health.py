@@ -3,10 +3,10 @@ processes and tmpfs, how long it was stalled for want of them, which of
 its processes used the most CPU, and which was ended for want of memory.
 
 Read from what the watcher of its processes notes of that (procwatch):
-every so often, when the session comes near a limit and when the kernel
-ends a process of it. The figures are the watcher's own, taken from the
-cgroup of the session's container. The name of a process is the session's
-to choose, it is cleaned as all that is shown.
+every so often while the session is busy, when it comes near a limit and
+when the kernel ends a process of it. The figures are the watcher's own,
+taken from the cgroup of the session's container. The name of a process
+is the session's to choose, it is cleaned as all that is shown.
 
 Shown as lines of a trace (health), from the record of a session that is
 over and from the watcher's output of one that runs, and summed up in the
@@ -132,6 +132,10 @@ class Sample:
     # What it came nearer a limit of, which is why it was noted out of
     # turn: memory, pids or the place of a tmpfs
     rose: tuple[str, ...] = ()
+    # The seconds it had been quiet for, of the last line before the
+    # watcher stopped writing them until it was busy again, see
+    # QUIET_FOR of procwatch
+    quiet: float | None = None
 
     @classmethod
     def read(cls, when: float, said: dict) -> Sample:
@@ -157,6 +161,7 @@ class Sample:
             busiest=tuple(Busy.read(process) for process in said.get("busy", [])),
             busiest_unread=said.get("busy_unread") is True,
             rose=tuple(str(name) for name in said.get("rose", [])),
+            quiet=float(said["quiet"]) if "quiet" in said else None,
         )
 
     def shares(self) -> dict[str, int]:
@@ -256,6 +261,11 @@ class Sample:
     def _said_of_the_largest(self) -> list[str]:
         return [f"top: {self.largest[0].shown}"] if self.largest else []
 
+    def _said_of_quiet(self) -> list[str]:
+        if self.quiet is None:
+            return []
+        return [f"quiet for {self.quiet / 60:.0f} minutes, next line when busy again"]
+
     def detail(self) -> str:
         """The sample as one line: what is wrong if anything, then each
         figure there is."""
@@ -269,6 +279,7 @@ class Sample:
                 *self._said_of_tmpfs(),
                 *self._said_of_waits(),
                 *self._said_of_the_largest(),
+                *self._said_of_quiet(),
             ]
         )
 
@@ -300,6 +311,8 @@ class Sample:
             fields["busiest_unread"] = True
         if self.rose:
             fields["rose"] = list(self.rose)
+        if self.quiet is not None:
+            fields["quiet"] = self.quiet
         return fields
 
     def event(self) -> Event:

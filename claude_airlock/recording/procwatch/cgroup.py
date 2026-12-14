@@ -20,6 +20,13 @@ LIMITS_EVERY = 1.0
 PIDS_EVENTS = ("sys/fs/cgroup/pids.events", "sys/fs/cgroup/pids/pids.events")
 # Seconds between two lines on how the session is doing
 HEALTH_EVERY = 30.0
+# Below this percent of one CPU a line finds the session quiet. Once it
+# has been for so many seconds the lines stop, until it uses that much
+# over HEALTH_EVERY again: a session left at its prompt for the night
+# would fill its trace with lines that say nothing. An idle claude uses
+# well under it, one waiting on a tool with its spinner turning about 1%
+QUIET_CPU = 2.0
+QUIET_FOR = 15 * 60.0
 # The percent of a limit from which the session is near it, and at it. A
 # line is written out of turn when one is first reached, and again once
 # the use has been this much lower in between, no more often than every
@@ -157,6 +164,69 @@ class OutOfMemory:
                 self._noted = count
 
 
+def _quiet(used: int, seconds: float) -> bool:
+    """Whether so many microseconds of CPU used over so many seconds are
+    less than QUIET_CPU of one."""
+    return used < QUIET_CPU / 100 * seconds * 1e6
+
+
+class Quiet:
+    """Whether the lines on how a session is doing have stopped for a
+    quiet time, see QUIET_FOR: told of each line written and, once they
+    have, of the CPU used at each look, until the session is busy again."""
+
+    def __init__(self) -> None:
+        # Since when the lines found the session quiet, none while they
+        # do not
+        self._since: float | None = None
+        # Once they have stopped, the microseconds of CPU it had used as
+        # the stretch of HEALTH_EVERY being looked at began, and when
+        self._stretch: tuple[int, float] | None = None
+
+    @property
+    def stopped(self) -> bool:
+        return self._stretch is not None
+
+    def woken(self, used: int | None, now: float) -> bool:
+        """Whether the session is busy again, of lines that stopped: it
+        used QUIET_CPU of one CPU over a stretch of HEALTH_EVERY seconds,
+        each looked at as it goes, so that what wakes it is said at once.
+        Or what it used can no longer be read."""
+        if self._stretch is None or used is None:
+            return True
+        before, at = self._stretch
+        if not _quiet(used - before, HEALTH_EVERY):
+            return True
+        if now - at >= HEALTH_EVERY:
+            self._stretch = (used, now)
+        return False
+
+    def written(
+        self, before: int | None, used: int | None, began: float, now: float
+    ) -> int | None:
+        """Of a line written now, of the time since began, over which the
+        CPU the session used went from before to used: the seconds it
+        has been quiet, once that is QUIET_FOR or more, and the lines
+        stop with it. None as a rule, and of the line that comes once
+        they did, whatever it says: the stretch it covers was quiet, it
+        is what came after that is not."""
+        stopped, self._stretch = self.stopped, None
+        if (
+            stopped
+            or before is None
+            or used is None
+            or not _quiet(used - before, now - began)
+        ):
+            self._since = None
+            return None
+        if self._since is None:
+            self._since = began
+        if now - self._since < QUIET_FOR:
+            return None
+        self._stretch = (used, now)
+        return round(now - self._since)
+
+
 class CgroupHealth:
     """Reads the health of a session from the cgroup of its container
     alone: memory, CPU, and the time it waited for memory, CPU or disk.
@@ -183,6 +253,7 @@ class CgroupHealth:
         self.ended = ended or OutOfMemory(note)
         # What came nearer a limit and is still to be said
         self._rose: list[str] = []
+        self._quiet = Quiet()
 
     def look_at(self, cgroup: str, now: float) -> None:
         """Read the cgroup in the given directory, and write a health
@@ -198,9 +269,13 @@ class CgroupHealth:
             self._started_counting(now)
             return
         out_of_turn = rose and now - self._out_of_turn_at >= OUT_OF_TURN_EVERY
-        if not out_of_turn and self._said_at and now - self._said_at < HEALTH_EVERY:
+        if not out_of_turn and not self._due(counted.get("cpu"), now):
             return
         said.update(self._since(counted, now))
+        before, used = self._counted.get("cpu"), counted.get("cpu")
+        quiet = self._quiet.written(before, used, self._counted_at, now)
+        if quiet is not None:
+            said["quiet"] = quiet
         self._counted, self._counted_at, self._said_at = counted, now, now
         if rose:
             said["rose"] = rose
@@ -208,6 +283,14 @@ class CgroupHealth:
             self._out_of_turn_at = now
         said.update(self._seen_too(now))
         self._note(health=said)
+
+    def _due(self, used: int | None, now: float) -> bool:
+        """Whether a line is due, other than out of turn, by the CPU the
+        session has used now: every HEALTH_EVERY seconds from the first,
+        unless the lines stopped for a quiet time."""
+        if self._quiet.stopped:
+            return self._quiet.woken(used, now)
+        return not self._said_at or now - self._said_at >= HEALTH_EVERY
 
     def _look_for_the_ended(self, cgroup: str) -> None:
         """Note that a process was ended for want of memory since the

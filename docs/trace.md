@@ -763,6 +763,11 @@ sandbox  health  OUT OF MEMORY, a process was ended for it  gone since: [812] no
 - A line comes early when the session first uses 70% of its memory,
   processes or a tmpfs (`running low on`), and at 90%
   (`ALMOST OUT OF`), which `--failed` keeps.
+- After 15 minutes of quiet, with next to no CPU used, the lines stop
+  and the last says `quiet for 15 minutes, next line when busy again`.
+  The next comes as soon as something runs again, the next prompt
+  among them, and covers the quiet time, so the header's averages
+  still count it.
 - `short of it` is the share of the time something in the session was
   ready to run but waited, for a CPU or for memory. `waiting on the
   disk` is the same for reads and writes. A CPU stall of a few percent
@@ -1066,8 +1071,8 @@ about it, so it can be started and stopped at any time.
   something happens, and less often when the session is quiet, down to
   once every 5 seconds. So a quiet session's next connection can show that
   much later.
-- Health shows every 30 seconds, and within about 10 when a limit is
-  near.
+- Health shows every 30 seconds while the session is busy, and within
+  about 10 when a limit is near.
 - Some of what was recorded in a session's last moment only shows once
   it is over, and `--trace` has all of it.
 - `--verbose`, `--json`, `--only` and `--failed` work as above:

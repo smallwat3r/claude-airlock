@@ -8,6 +8,7 @@ import ast
 import contextlib
 import dataclasses
 import io
+import itertools
 import json
 import os
 import re
@@ -145,6 +146,16 @@ class WatcherTest:
             finally:
                 sleeper.kill()
                 sleeper.wait()
+
+    @reads_proc
+    def test_the_watcher_says_aloud_that_it_is_there(self):
+        out, aloud = io.StringIO(), io.StringIO()
+        watch = watcher.Watch(out, aloud=aloud)
+        watch.look()
+        watch._beat -= procwatch.HEARTBEAT_EVERY
+        watch.look()
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        assert [line["note"] for line in said if "note" in line] == ["alive"]
 
     def test_the_record_stops_at_its_size_limit(self):
         out = io.StringIO()
@@ -1725,11 +1736,25 @@ class UnseenTest:
         assert noted({"t": 100.0, "note": "started"}).silent_from(500.0) is None
         assert noted().silent_from(500.0) is None
 
-    def test_a_watcher_that_goes_silent_is_said_while_following(self):
+    def test_a_watcher_that_goes_silent_is_said_while_following(self, tmp_path: Path):
+        aloud = tmp_path / "aloud.jsonl"
+        aloud.write_text(json.dumps({"t": 1.0, "note": "whose"}) + "\n")
+        source = tails.WatcherTail("claude-proj.procs", str(aloud))
+
+        # Each line a beat after the one before
+        beats = itertools.count(1)
+        began = time.time()
+
+        def said(**line: object) -> None:
+            when = began + next(beats) * procwatch.HEARTBEAT_EVERY
+            with aloud.open("a") as file:
+                file.write(procwatch.lined(when, line))
+            source.poll()
+
         now = [1000.0]
-        heard: list[health.Sample] = []
         with mock.patch.object(follow.time, "monotonic", lambda: now[0]):
-            tail = tails.HealthTail("claude-proj", lambda _since: heard[:])
+            source.poll()
+            tail = tails.HealthTail("claude-proj", source)
             now[0] += tails.SILENT_AFTER - 1
             assert tail.poll() == []
             assert tail.newly_silent() is None
@@ -1738,11 +1763,21 @@ class UnseenTest:
             # Once, until it is heard again
             now[0] += 100
             assert tail.newly_silent() is None
-            heard.append(health.Sample(time.time() + 5))
+            said(health={"cpu": 1.0})
             assert len(tail.poll()) == 1
             assert tail.newly_silent() is None
             now[0] += tails.SILENT_AFTER + 1
             assert tail.newly_silent() is not None
+            # A watcher that says it is there is heard without a reading,
+            # which stop while the session is quiet
+            said(note=procwatch.Note.ALIVE)
+            assert tail.poll() == []
+            assert tail.newly_silent() is None
+            now[0] += tails.SILENT_AFTER - 1
+            said(note=procwatch.Note.ALIVE)
+            assert tail.poll() == []
+            now[0] += tails.SILENT_AFTER - 1
+            assert tail.newly_silent() is None
 
     def test_a_reading_said_as_the_following_begins_is_shown(self):
         # A record stamps its lines to the millisecond, rounded: one said
@@ -1750,15 +1785,18 @@ class UnseenTest:
         # stamped before it, and is shown all the same
         heard: list[health.Sample | health.Ended] = []
 
+        class Said:
+            last_said = 0.0
+
+            def health_since(self, since: float) -> list[health.Sample | health.Ended]:
+                return [one for one in heard if one.when > since]
+
         def said(when: float) -> None:
             stamp = json.loads(procwatch.lined(when, {}))["t"]
             heard.append(health.Sample(stamp))
 
-        def said_since(since: float) -> list[health.Sample | health.Ended]:
-            return [one for one in heard if one.when > since]
-
         with mock.patch.object(tails.time, "time", return_value=1000.0001):
-            tail = tails.HealthTail("claude-proj", said_since)
+            tail = tails.HealthTail("claude-proj", Said())
         said(999.9984)
         said(1000.0004)
         assert [event.when for event in tail.last_look()] == [1000.0]
@@ -2095,12 +2133,110 @@ class HealthWatchTest:
         self.watch.note(pid=5, argv=["quiet"])
         assert self.aloud.getvalue() == self.out.getvalue().splitlines(True)[0]
 
+    def quiet(
+        self, start: float, until: float, every: float = procwatch.HEALTH_EVERY
+    ) -> None:
+        """Look every so often from start until a time, the session using
+        a tenth of a second of CPU in each HEALTH_EVERY from 100 on: a
+        sixth of what counts as busy, see QUIET_CPU."""
+        at = start
+        while at <= until:
+            self.session.use(cpu_seconds=0.1 * (at - 100.0) / procwatch.HEALTH_EVERY)
+            self.health.look(self.pids, at)
+            at += every
+
+    def stop(self) -> int:
+        """Look from 99 on until the lines stop for a quiet time, at 1000,
+        see quiet: how many there were by then."""
+        self.health.look(self.pids, 99.0)
+        self.quiet(100.0, 1000.0)
+        assert "quiet" in self.said()[-1]["health"]
+        return len(self.said())
+
+    def test_the_lines_stop_once_the_session_is_quiet_until_it_is_busy(self):
+        stopped = self.stop()
+        # One every HEALTH_EVERY from the second look on, until the session
+        # had been quiet from the first for long enough, which the last says
+        lines = [line["health"] for line in self.said()]
+        assert stopped == 1 + procwatch.QUIET_FOR / procwatch.HEALTH_EVERY
+        assert all(line["cpu"] < procwatch.QUIET_CPU for line in lines)
+        assert [line.get("quiet") for line in lines][-2:] == [None, 901]
+        self.quiet(1001.0, 2800.0, every=1.0)
+        assert len(self.said()) == stopped
+        # Busy again, said at once, of all the quiet time since the last
+        # line: 97 seconds of CPU over 1801
+        self.session.use(cpu_seconds=100.0)
+        self.health.look(self.pids, 2801.0)
+        woken = self.said()[-1]["health"]
+        assert (woken["seconds"], woken["cpu"]) == (1801.0, 5.4)
+        assert "quiet" not in woken
+        # Then as often as before
+        self.session.use(cpu_seconds=100.1)
+        self.health.look(self.pids, 2801.0 + procwatch.HEALTH_EVERY)
+        assert len(self.said()) == stopped + 2
+        assert "quiet" not in self.said()[-1]["health"]
+
+    def test_busy_is_what_a_stretch_uses_as_it_goes(self):
+        stopped = self.stop()
+        # Just under what is busy in each stretch, however long that goes
+        # on, from what the session had used by 1000
+        budget = procwatch.QUIET_CPU / 100 * procwatch.HEALTH_EVERY
+        used, at = 3.0, 1000.0
+        for _ in range(40):
+            used += budget * 0.9
+            at += procwatch.HEALTH_EVERY
+            self.session.use(cpu_seconds=used)
+            self.health.look(self.pids, at)
+        assert len(self.said()) == stopped
+        # What is busy wakes it within the stretch it is in
+        self.session.use(cpu_seconds=used + budget / 2)
+        self.health.look(self.pids, at + 1)
+        assert len(self.said()) == stopped
+        self.session.use(cpu_seconds=used + budget * 1.01)
+        self.health.look(self.pids, at + 2)
+        assert len(self.said()) == stopped + 1
+
+    def test_what_is_wrong_is_said_while_the_lines_are_stopped(self):
+        self.stop()
+        # Near a limit, out of turn, after which the lines come again until
+        # the session has been quiet for as long again
+        self.session.use(memory=12.0, cpu_seconds=3.0)
+        self.health.look(self.pids, 1100.0)
+        assert self.said()[-1]["health"]["rose"] == ["memory"]
+        self.quiet(1101.0, 2031.0)
+        assert self.said()[-1]["health"]["quiet"] == 901
+        # A process ended for want of memory, as it is found
+        stopped = len(self.said())
+        self.session.set("memory.events", "oom 1\noom_kill 1")
+        self.health.look([1], 2100.0)
+        assert len(self.said()) == stopped + 1
+        assert self.said()[-1]["oom"] == 1
+
+    def test_the_cpu_that_cannot_be_read_keeps_the_lines_coming(self):
+        (self.session.cgroup / "cpu.stat").unlink()
+        self.health.look(self.pids, 99.0)
+        every = int(procwatch.HEALTH_EVERY)
+        looks = range(100, 100 + 2 * int(procwatch.QUIET_FOR), every)
+        for at in looks:
+            self.health.look(self.pids, float(at))
+        lines = [line["health"] for line in self.said()]
+        assert len(lines) == len(looks)
+        assert not any("quiet" in line for line in lines)
+
 
 class HealthShownTest:
     def sample(self, **said) -> health.Sample:
         found = health.read_health(5.0, {"t": 5.0, "health": said})
         assert isinstance(found, health.Sample)
         return found
+
+    def test_the_last_line_before_a_quiet_time_says_so(self):
+        event = self.sample(cpu=0.3, seconds=30.0, quiet=901).event()
+        assert event.details == [
+            "cpu 0%  quiet for 15 minutes, next line when busy again"
+        ]
+        assert event.fields["quiet"] == 901
+        assert "quiet" not in self.sample(cpu=0.3).event().fields
 
     def test_a_sample_is_one_line_with_what_matters(self):
         sample = self.sample(

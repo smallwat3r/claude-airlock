@@ -207,10 +207,11 @@ class Watch:
         # aloud, as it started or next to a socket it holds, see _say_who
         self._parents: dict[int, int] = {}
         self._said: dict[int, tuple] = {}
-        # What is said aloud: how the session is doing, always, and of
-        # its connections, of the programs it starts, of the files of
-        # secrets it opens and of its sockets that wait, each with the
-        # processes it is said with and no more than so much, see Voice
+        # What is said aloud: how the session is doing and that the
+        # watcher is still there, always, and of its connections, of the
+        # programs it starts, of the files of secrets it opens and of its
+        # sockets that wait, each with the processes it is said with and
+        # no more than so much, see Voice
         self._always = Voice(math.inf, "")
         self._of_connections = Voice(MOST_ALOUD, Note.HUSHED)
         self._of_starts = Voice(MOST_ALOUD_STARTED, Note.STARTS_HUSHED)
@@ -444,8 +445,11 @@ class Watch:
         self._look_at_connections(connected, pids)
         self._look_at_listeners(waiting, pids)
         if now - self._beat >= HEARTBEAT_EVERY:
+            # Aloud too: what follows the session knows the watcher by it
+            # while the lines on how the session is doing stop, see
+            # QUIET_FOR of cgroup.py
             self._beat = now
-            self.note(reserved=True, note=Note.ALIVE)
+            self.note(reserved=True, aloud=self._always, note=Note.ALIVE)
         if now - self._limits_seen >= LIMITS_EVERY:
             self._limits_seen = now
             self._look_at_limits(pids)

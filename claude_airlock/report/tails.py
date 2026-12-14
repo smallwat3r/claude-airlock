@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple, Self
+from typing import NamedTuple, Protocol, Self
 
 from ..events import Event, Kind, Stage, Who, flat
 from ..files import (
@@ -51,8 +51,7 @@ from ..recording.proc.processes import (
     Watcher,
     said_since,
 )
-from ..recording.procwatch import HEALTH_EVERY as SAID_EVERY
-from ..recording.procwatch import stamped_before
+from ..recording.procwatch import HEARTBEAT_EVERY, stamped_before
 from .digest import destination_key
 from .records.links import Links
 from .records.net_events import (
@@ -94,9 +93,9 @@ PROGRESS_STEP = 1 << 24
 PROGRESS_EVERY = 10.0
 # What is said next to a destination the project was not noted to reach
 NEW = "NEW for this project"
-# Seconds without a word on how a session is doing after which what says
-# it is taken to have ended, or hung: it says so every SAID_EVERY
-SILENT_AFTER = SILENT_BEATS * SAID_EVERY
+# Seconds without a line from what watches a session after which it is
+# taken to have ended, or hung: it says it is there every HEARTBEAT_EVERY
+SILENT_AFTER = SILENT_BEATS * HEARTBEAT_EVERY
 # How much of the transcripts one look takes in, all of them together,
 # once what they held when the following began is read: a session can
 # write to as many as are followed as fast as they are read, and whoever
@@ -910,6 +909,11 @@ class ProcessTail:
             (one for one in said if one.when > since), key=lambda one: one.when
         )
 
+    @property
+    def last_said(self) -> float:
+        """When the last line read was said, of whatever kind."""
+        return self.record.last_line
+
     def newly_hushed(self) -> list[NoMore]:
         """What it was said that no more is said aloud of, each once: of
         connections and their processes, of the files of secrets opened
@@ -962,24 +966,34 @@ class RecordTail(ProcessTail):
         return super().health_since(since)
 
 
-# A function that returns a session's health readings later than a time
-type SaidSince = Callable[[float], list[Sample | Ended]]
+class HealthSource(Protocol):
+    """What says how a session is doing, see
+    NetworkFollower._health_sources: its readings later than a time, and
+    when it last said anything at all. It says it is still there every
+    HEARTBEAT_EVERY seconds, and the readings stop while the session is
+    quiet (see QUIET_FOR of procwatch)."""
+
+    def health_since(self, since: float) -> list[Sample | Ended]: ...
+
+    @property
+    def last_said(self) -> float: ...
 
 
 class HealthTail:
     """The health readings of one session, polled at intervals from the
-    moment the following began. said_since returns the readings later
-    than a given time, see Follower._health_sources."""
+    moment the following began, from its source."""
 
-    def __init__(self, session: str, said_since: SaidSince) -> None:
+    def __init__(self, session: str, source: HealthSource) -> None:
         self.session = session
-        self._said_since = said_since
+        self._source = source
         # Not what was said before, as a record stamps it: a reading said
         # as the following begins is not missed
         self._since = stamped_before(time.time())
         self._asked = 0.0
-        # When a reading last came, and whether it was said that none
-        # has for too long, see newly_silent
+        # When the source last said something as last seen, when that
+        # was seen, and whether it was said that it has not for too long,
+        # see newly_silent
+        self._last_said = source.last_said
         self._heard = time.monotonic()
         self._said_silent = False
 
@@ -988,9 +1002,12 @@ class HealthTail:
         if now - self._asked < HEALTH_EVERY:
             return []
         self._asked = now
-        found = self._said_since(self._since)
+        found = self._source.health_since(self._since)
         if found:
             self._since = max(one.when for one in found)
+        said = self._source.last_said
+        if said > self._last_said:
+            self._last_said = said
             self._heard, self._said_silent = now, False
         return [one.event() for one in found]
 
@@ -999,13 +1016,14 @@ class HealthTail:
         end, whenever that was last asked for, once the session is over:
         its last readings come with its end, a process of it ended for
         want of memory among them."""
-        return [one.event() for one in self._said_since(self._since)]
+        return [one.event() for one in self._source.health_since(self._since)]
 
     def newly_silent(self) -> float | None:
-        """The seconds without a reading, once they are more than
-        SILENT_AFTER, and again only after one came: what watches the
-        session has ended or hung, and what it notes of the session, its
-        processes too, is missing from then on. None as a rule."""
+        """The seconds without a line from the source, once they are
+        more than SILENT_AFTER, and again only after one came: what
+        watches the session has ended or hung, and what it notes of the
+        session, its processes too, is missing from then on. None as a
+        rule."""
         silent = time.monotonic() - self._heard
         if self._said_silent or silent <= SILENT_AFTER:
             return None

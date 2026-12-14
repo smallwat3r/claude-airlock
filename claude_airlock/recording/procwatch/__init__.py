@@ -30,11 +30,12 @@ be told (see Root of proc.py), the second
 when a connection is, with the processes that hold its socket, the
 third when a socket starts to wait for connections, the fourth when the
 session could not start a process for its limit of them, with how often
-that has been so. The fifth every HEALTH_EVERY seconds, and out of turn
-when the session comes near a limit: how much of its memory, CPUs,
-processes and tmpfs it uses, how long it was stalled for want of them and
-its largest processes, as its cgroup says (version 2, of version 1 only
-what /proc gives). The sixth when a process of it was ended for want of
+that has been so. The fifth every HEALTH_EVERY seconds, none while the
+session is quiet (see QUIET_FOR of cgroup.py), and out of turn when it
+comes near a limit: how much of its memory, CPUs, processes and tmpfs it
+uses, how long it was stalled for want of them and its largest
+processes, as its cgroup says (version 2, of version 1 only what /proc
+gives). The sixth when a process of it was ended for want of
 memory, with the large ones that are gone since. Those two are said aloud
 as well, for what follows a session as it runs: the record stays in the
 sidecar until the session is over. So are the second and the third, of
@@ -64,15 +65,23 @@ under another name (see linked.py). A file a process opened and closed again bet
 not seen. The ninth when a process seen is gone, by the look after it
 ended: how it ended is its parent's to know, not the watcher's. The
 last, a note of the watcher's own: among them that it
-started, with how often it says it is still there, and how often at most
-its looks touch the record, whose time then tells when it last looked
-(see TOUCH_EVERY of watcher.py)."""
+started, with how often it says it is still there, which it says aloud
+too, and how often at most its looks touch the record, whose time then
+tells when it last looked (see TOUCH_EVERY of watcher.py)."""
 
 from __future__ import annotations
 
 from . import addresses, cgroup, proc, record, rules, tables
 from .addresses import RESOLVER, is_loopback, unmapped
-from .cgroup import HEALTH_EVERY, LIMITS_EVERY, NEAR_LIMIT, CgroupHealth, percent
+from .cgroup import (
+    HEALTH_EVERY,
+    LIMITS_EVERY,
+    NEAR_LIMIT,
+    QUIET_CPU,
+    QUIET_FOR,
+    CgroupHealth,
+    percent,
+)
 from .proc import (
     CUT,
     MOST_ARGUMENT,
@@ -103,6 +112,8 @@ __all__ = [
     "MOST_ARGUMENT",
     "MOST_DESCRIPTORS",
     "NEAR_LIMIT",
+    "QUIET_CPU",
+    "QUIET_FOR",
     "RESOLVER",
     "CgroupHealth",
     "LineFile",
