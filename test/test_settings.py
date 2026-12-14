@@ -117,6 +117,13 @@ class SettingsListTest(LauncherTest):
             assert read.docker_socket is access
         with pytest.raises(errors.Fatal):
             settings.load_settings({"CLAUDE_AIRLOCK_DOCKER_SOCKET": "all"}, missing)
+        for said, runs in (
+            ("0", settings.DashboardRuns.OFF),
+            ("1", settings.DashboardRuns.WITH_SESSIONS),
+            ("always", settings.DashboardRuns.ALWAYS),
+        ):
+            read = settings.load_settings({"CLAUDE_AIRLOCK_DASHBOARD": said}, missing)
+            assert read.dashboard is runs
 
     def test_days_are_read_as_a_number_within_their_bounds(
         self, subtests: pytest.Subtests

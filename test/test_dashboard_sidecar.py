@@ -40,7 +40,7 @@ from claude_airlock.sandbox.net.egress_proxy import (
     SQUID_GROUP,
 )
 from claude_airlock.sandbox.net.shared_proxy import SIDECAR_CONFIG_LABEL
-from claude_airlock.settings import Host, Settings
+from claude_airlock.settings import DashboardRuns, Host, Settings
 from claude_airlock.state import Lock
 
 # An image as small as a context can be, its tag that of what it holds
@@ -760,7 +760,9 @@ class HeldTest(DashboardTest):
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(sidecar, "_bring_up", pytest.fail)
-        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+        with sidecar.dashboard_held(
+            Settings(dashboard=DashboardRuns.OFF), self.host, "claude-p"
+        ):
             assert not sidecar._held(self.host)
             assert self.calls() == []
         assert self.calls() == [THERE]
@@ -773,7 +775,9 @@ class HeldTest(DashboardTest):
         # nothing else removes it
         self.left_behind(monkeypatch)
         monkeypatch.setattr(sidecar, "_bring_up", pytest.fail)
-        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+        with sidecar.dashboard_held(
+            Settings(dashboard=DashboardRuns.OFF), self.host, "claude-p"
+        ):
             assert self.calls() == []
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
 
@@ -782,7 +786,9 @@ class HeldTest(DashboardTest):
     ):
         self.left_behind(monkeypatch)
         self.wanted()
-        with sidecar.dashboard_held(Settings(dashboard=False), self.host, "claude-p"):
+        with sidecar.dashboard_held(
+            Settings(dashboard=DashboardRuns.OFF), self.host, "claude-p"
+        ):
             pass
         assert self.calls() == []
 
@@ -796,6 +802,20 @@ class HeldTest(DashboardTest):
             assert sidecar._in_use(self.host)
             assert not [call for call in self.calls() if is_removal(call)]
         assert [call for call in self.calls() if is_removal(call)] == REMOVED
+
+    def test_wanted_while_held_and_left_up_after_when_always(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        self.left_behind(monkeypatch)
+        brought = threading.Event()
+        monkeypatch.setattr(sidecar, "_bring_up", lambda host: brought.set())
+        monkeypatch.setattr(sidecar, "START_AFTER", 0.0)
+        always = Settings(dashboard=DashboardRuns.ALWAYS)
+        with sidecar.dashboard_held(always, self.host, "claude-p"):
+            assert brought.wait(10)
+            assert sidecar._held(self.host)
+        # Not even asked whether it is there: nothing is removed
+        assert self.calls() == []
 
     def test_a_session_over_at_once_starts_none(self, monkeypatch: pytest.MonkeyPatch):
         # A one-shot run would build it, start it and remove it at once
@@ -924,7 +944,7 @@ class CommandTest(DashboardTest):
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
     ):
         self.images_env(monkeypatch, IMAGE.tag)
-        assert sidecar.dashboard(self.host, []) == 0
+        assert sidecar.dashboard(Settings(), self.host, []) == 0
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
         out, said = capfd.readouterr()
         # A code of one use, as the dashboard takes it, never the key:
@@ -940,6 +960,21 @@ class CommandTest(DashboardTest):
         assert [calls[n] for n in removals[-4:]] == REMOVED
         assert removals[-4] > calls.index(self.run_of(DASHBOARD))
 
+    def test_left_up_on_ctrl_c_when_always(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        always = Settings(dashboard=DashboardRuns.ALWAYS)
+        assert sidecar.dashboard(always, self.host, []) == 0
+        assert self.runs_of(DASHBOARD)
+        said = capfd.readouterr().err
+        assert "It stays up after the last session, as CLAUDE_AIRLOCK_DASHBOARD" in said
+        assert "letting go" not in said
+        calls = self.calls()
+        started = calls.index(self.run_of(DASHBOARD))
+        assert THERE not in calls[started:]
+        assert not [call for call in calls[started:] if is_removal(call)]
+
     def test_what_it_is_not_given_is_said_to_whoever_asked_for_it(
         self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
     ):
@@ -947,7 +982,7 @@ class CommandTest(DashboardTest):
         projects = self.home / ".claude" / "projects"
         projects.symlink_to(self.home / ".ssh")
         (self.home / ".ssh").mkdir()
-        assert sidecar.dashboard(self.host, []) == 0
+        assert sidecar.dashboard(Settings(), self.host, []) == 0
         said = capfd.readouterr().err
         assert f"claude-airlock: the dashboard is not given {projects}: " in said
         assert not [arg for arg in self.run_of(DASHBOARD) if ".ssh" in arg]
@@ -957,7 +992,7 @@ class CommandTest(DashboardTest):
     ):
         monkeypatch.setenv("FAKE_BUILD_FAILS", "1")
         with pytest.raises(Fatal, match="image was not built"):
-            sidecar.dashboard(self.host, [])
+            sidecar.dashboard(Settings(), self.host, [])
         assert self.runs_of(DASHBOARD) == []
         # Nothing of it is there to remove
         assert self.calls()[-1] == THERE
@@ -971,7 +1006,7 @@ class CommandTest(DashboardTest):
         self.images_env(monkeypatch, IMAGE.tag)
         token = self.place(sidecar.TOKEN_FILE)
         token.write_bytes(kept)
-        assert sidecar.dashboard(self.host, []) == 0
+        assert sidecar.dashboard(Settings(), self.host, []) == 0
         assert TOKEN.fullmatch(read_token(str(token)))
         assert len(self.runs_of(DASHBOARD)) == 1
 
@@ -982,7 +1017,7 @@ class CommandTest(DashboardTest):
         token = self.place(sidecar.TOKEN_FILE)
         token.mkdir()
         with pytest.raises(Fatal, match=f"key cannot be kept in {token}: "):
-            sidecar.dashboard(self.host, [])
+            sidecar.dashboard(Settings(), self.host, [])
         # Before anything of it is started
         assert [call for call in self.calls() if call[0] in ("run", "network")] == [
             THERE
@@ -997,7 +1032,7 @@ class CommandTest(DashboardTest):
             sidecar, "threading", SimpleNamespace(Event=lambda: Signalled(number))
         )
         before = signal.getsignal(number)
-        assert sidecar.dashboard(self.host, []) == 128 + number
+        assert sidecar.dashboard(Settings(), self.host, []) == 128 + number
         assert signal.getsignal(number) == before
         calls = self.calls()
         removals = [n for n, call in enumerate(calls) if is_removal(call)]
@@ -1015,7 +1050,7 @@ class CommandTest(DashboardTest):
             let_go(host, own)
 
         monkeypatch.setattr(sidecar, "let_go", killed_first)
-        assert sidecar.dashboard(self.host, []) == 128 + signal.SIGTERM
+        assert sidecar.dashboard(Settings(), self.host, []) == 128 + signal.SIGTERM
         assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
 
     def test_a_second_ctrl_c_as_it_lets_go_does_not_cut_that_short(
@@ -1034,7 +1069,7 @@ class CommandTest(DashboardTest):
             let_go(host, own)
 
         monkeypatch.setattr(sidecar, "let_go", pressed_again_first)
-        assert sidecar.dashboard(self.host, []) == 0
+        assert sidecar.dashboard(Settings(), self.host, []) == 0
         assert signal.getsignal(signal.SIGINT) == before
         assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
         # Said, for the removals not to be taken for a hang
@@ -1057,7 +1092,7 @@ class CommandTest(DashboardTest):
         self.images_env(monkeypatch, IMAGE.tag)
         monkeypatch.setattr(sidecar, "threading", SimpleNamespace(Event=never))
         self.wanted()
-        assert sidecar.dashboard(self.host, ["--url"]) == 0
+        assert sidecar.dashboard(Settings(), self.host, ["--url"]) == 0
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
         out, err = capfd.readouterr()
         code = self.way_in(out, port)
@@ -1077,8 +1112,23 @@ class CommandTest(DashboardTest):
         # One that outlived its launcher has no launcher to let go of it
         monkeypatch.setenv("FAKE_SESSIONS", "claude-proj")
         with pytest.raises(Fatal, match="no session runs with the dashboard"):
-            sidecar.dashboard(self.host, ["--url"])
+            sidecar.dashboard(Settings(), self.host, ["--url"])
         assert self.calls() == []
+
+    def test_url_starts_it_and_leaves_it_up_with_no_session_when_always(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ):
+        self.images_env(monkeypatch, IMAGE.tag)
+        monkeypatch.setattr(sidecar, "threading", SimpleNamespace(Event=never))
+        always = Settings(dashboard=DashboardRuns.ALWAYS)
+        assert sidecar.dashboard(always, self.host, ["--url"]) == 0
+        port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
+        out, err = capfd.readouterr()
+        assert out == f"http://127.0.0.1:{port}/?code={self.way_in(out, port)}\n"
+        assert "It stays up after the last session" in err
+        calls = self.calls()
+        started = calls.index(self.run_of(DASHBOARD))
+        assert not [call for call in calls[started:] if is_removal(call)]
 
     @pytest.mark.parametrize("args", [[], ["--url"], ["--new-key"]])
     def test_refused_in_a_sandbox_before_anything_is_tried(
@@ -1089,7 +1139,7 @@ class CommandTest(DashboardTest):
         self.wanted()
         monkeypatch.setenv(sidecar.IN_SANDBOX, "claude-proj")
         with pytest.raises(Fatal, match="this runs in a sandbox, .* on the host"):
-            sidecar.dashboard(self.host, args)
+            sidecar.dashboard(Settings(), self.host, args)
         assert self.calls() == []
         assert not self.place(sidecar.TOKEN_FILE).exists()
 
@@ -1104,7 +1154,7 @@ class CommandTest(DashboardTest):
             ["--new-key=x"],
         ):
             with pytest.raises(Fatal, match=usage):
-                sidecar.dashboard(self.host, args)
+                sidecar.dashboard(Settings(), self.host, args)
         assert self.calls() == []
         assert not self.place(sidecar.TOKEN_FILE).exists()
 
@@ -1117,7 +1167,7 @@ class CommandTest(DashboardTest):
         self.runs_as_started(monkeypatch, 29483)
         before = self.token()
         self.wanted()
-        assert sidecar.dashboard(self.host, ["--new-key"]) == 0
+        assert sidecar.dashboard(Settings(), self.host, ["--new-key"]) == 0
         after = self.token()
         assert TOKEN.fullmatch(after)
         assert after != before
@@ -1142,7 +1192,7 @@ class CommandTest(DashboardTest):
         codes = self.place(sidecar.CODES)
         codes.write_text("")
         with pytest.raises(Fatal, match=f"no code is kept in {codes}: "):
-            sidecar.dashboard(self.host, [])
+            sidecar.dashboard(Settings(), self.host, [])
         assert [call for call in self.calls() if is_removal(call)][-4:] == REMOVED
 
 
@@ -1199,6 +1249,16 @@ class LaunchTest(LauncherTest):
         calls = result.calls
         assert [call for call in calls if is_removal(call)] == REMOVED
         assert not [call for call in calls if call[0] == "run" and DASHBOARD in call[2]]
+
+    def test_one_left_up_is_not_removed_once_a_session_is_over_when_always(self):
+        result = self.launch(
+            CLAUDE_AIRLOCK_DASHBOARD="always",
+            **self.images_env(),
+            **networks(left=True),
+        )
+        assert result.status == 0, result.stderr
+        assert not [call for call in result.calls if is_removal(call)]
+        assert THERE not in result.calls
 
     def test_let_go_of_last_once_what_the_session_left_is_checked(self):
         # It may wait for a launcher that starts the dashboard, which

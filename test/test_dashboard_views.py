@@ -65,7 +65,7 @@ from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries, planted
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
 from claude_airlock.report.worked import ENTRY_HELD
-from claude_airlock.settings import Host, Settings
+from claude_airlock.settings import DashboardRuns, Host, Settings
 
 CONVERSATION = str(uuid.UUID(int=7))
 # The name the capture of a session is kept by
@@ -1247,7 +1247,9 @@ class MakerTest(LauncherTest):
             raise AssertionError("started")
 
         monkeypatch.setattr(maker_start.Maker, "started", started)
-        with maker_start.views_made(Settings(dashboard=False), self.host) as made:
+        with maker_start.views_made(
+            Settings(dashboard=DashboardRuns.OFF), self.host
+        ) as made:
             made.ready()
 
     def test_one_that_cannot_be_started_is_said(

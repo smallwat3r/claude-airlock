@@ -119,7 +119,7 @@ from ..sandbox.net.socket_proxy import (
     socket_proxy_options,
 )
 from ..sandbox.session import SESSION_LABEL
-from ..settings import DOCKERFILE_DIR, NAME, Host, Settings
+from ..settings import DOCKERFILE_DIR, NAME, DashboardRuns, Host, Settings, variable
 from ..state import Lock
 from .access import CODE_SECONDS, entry_url, made_code, made_token, token_mark
 
@@ -147,6 +147,8 @@ PACKAGE = Path(__file__).resolve().parent.parent
 # it is published at, which is not in the hash, it is the first free one,
 # and another launcher may find it taken by the dashboard
 PORT_LABEL = "claude-airlock.dashboard-port"
+# The setting that says when the dashboard runs, see DashboardRuns
+SETTING = variable("dashboard")
 # The port the dashboard listens on in its container, and the first of
 # those of the host's loopback it is published at, with how many after it
 # are tried: none that IANA has assigned, none of the ranges a system
@@ -726,10 +728,11 @@ def let_go(host: Host, own: str = "") -> None:
     """Remove the dashboard, its proxy and its networks once nothing
     wants them, see _in_use. Of docker no more is asked than whether
     anything of it is there, where no launcher holds it and nothing is:
-    every session asks as it ends, whatever its settings. Whoever starts
-    or removes it meanwhile is waited for, LET_GO_SECONDS at the most
-    and with a line that says so. Best effort: what is left is removed
-    with the next session that ends."""
+    every session asks as it ends, unless it runs with the dashboard
+    always up (see DashboardRuns). Whoever starts or removes it
+    meanwhile is waited for, LET_GO_SECONDS at the most and with a line
+    that says so. Best effort: what is left is removed with the next
+    session that ends."""
     held = host.state.locked_within(
         Lock.DASHBOARD, LET_GO_SECONDS, LET_GO_EVERY, _say_let_go_waits
     )
@@ -788,12 +791,14 @@ def dashboard_held(settings: Settings, host: Host, name: str) -> Iterator[None]:
     session neither wants nor starts it, and still removes one nothing
     wants as it ends: what a --dashboard that was killed left, its proxy
     with the Docker socket, is not left for good where the sessions run
-    without it."""
+    without it. With always it is left up as the session ends."""
+    runs = settings.dashboard
     try:
-        with _wanted(host) if settings.dashboard else contextlib.nullcontext():
+        with _wanted(host) if runs.started else contextlib.nullcontext():
             yield
     finally:
-        let_go(host, name)
+        if runs.let_go:
+            let_go(host, name)
 
 
 def _answers(port: int) -> bool:
@@ -888,11 +893,13 @@ class _Ending:
         return 0 if self.signal is None else 128 + self.signal
 
 
-def dashboard(host: Host, args: list[str]) -> int:
+def dashboard(settings: Settings, host: Host, args: list[str]) -> int:
     """--dashboard: hold the dashboard up, start it as needed, and print
     the address to open it at, until Ctrl-C, a kill or a terminal that
-    is gone. With --url, print the address and end, for the dashboard a
-    session holds up: none would hold it once this ends. With --new-key,
+    is gone, then let go of it unless CLAUDE_AIRLOCK_DASHBOARD is always.
+    With --url, print the address and end, for the dashboard a session
+    holds up: none would hold it once this ends, unless the setting is
+    always, which leaves it up whatever holds it. With --new-key,
     make its key anew first, and start it again with it: every browser
     that held the key before is locked out. Fatal in a sandbox, before
     anything is tried there."""
@@ -903,7 +910,8 @@ def dashboard(host: Host, args: list[str]) -> int:
             f"this runs in a sandbox, whose Docker starts no dashboard: run {NAME}"
             " --dashboard on the host"
         )
-    if args == [URL] and not _held(host):
+    runs = settings.dashboard
+    if args == [URL] and runs.let_go and not _held(host):
         raise Fatal(
             f"no session runs with the dashboard to hold it up: {NAME}"
             " --dashboard does, until Ctrl-C"
@@ -911,7 +919,7 @@ def dashboard(host: Host, args: list[str]) -> int:
     ending = _Ending()
     try:
         with ending.handled():
-            _shown(host, ending, holding=args != [URL], anew=args == [NEW_KEY])
+            _shown(host, ending, runs, holding=args != [URL], anew=args == [NEW_KEY])
     except _Told:
         pass
     return ending.status
@@ -930,10 +938,18 @@ def _new_key(host: Host) -> None:
     )
 
 
-def _shown(host: Host, ending: _Ending, *, holding: bool, anew: bool = False) -> None:
+def _shown(
+    host: Host,
+    ending: _Ending,
+    runs: DashboardRuns,
+    *,
+    holding: bool,
+    anew: bool = False,
+) -> None:
     """Bring the dashboard up, its key made anew first when told, and
     print the address to open it at, then, holding, hold it up until
-    Ctrl-C. Let go of it however that ends, see let_go."""
+    Ctrl-C. Let go of it however that ends (see let_go), unless the
+    setting leaves it up."""
     use = lock_file(_place(host, USE_FILE), shared=True)
     try:
         image = DashboardImage.of_checkout()
@@ -956,8 +972,7 @@ def _shown(host: Host, ending: _Ending, *, holding: bool, anew: bool = False) ->
             said(
                 sys.stderr,
                 f"{NAME}: the dashboard's address lets one browser in, once and"
-                f" within {CODE_SECONDS:.0f} seconds. It runs while a session does,"
-                f" {NAME} --dashboard holds it up after the last.\n",
+                f" within {CODE_SECONDS:.0f} seconds. {_how_long(runs)}\n",
             )
             return
         said(
@@ -965,14 +980,29 @@ def _shown(host: Host, ending: _Ending, *, holding: bool, anew: bool = False) ->
             f"{NAME}: the dashboard of every session on this machine, open in a"
             f" browser here:\n  {url}\nThe address lets one browser in, once and"
             f" within {CODE_SECONDS:.0f} seconds, {NAME} --dashboard {URL} prints"
-            " another. It runs while this does and while a session does, Ctrl-C"
-            " lets go of it.\n",
+            f" another. {_how_long(runs, holding=True)}\n",
         )
         try:
             threading.Event().wait()
         except KeyboardInterrupt:
             pass
     finally:
-        ending.letting_go(aloud=holding)
+        ending.letting_go(aloud=holding and runs.let_go)
         os.close(use)
-        let_go(host)
+        if runs.let_go:
+            let_go(host)
+
+
+def _how_long(runs: DashboardRuns, *, holding: bool = False) -> str:
+    """What --dashboard says of how long the dashboard runs, holding it
+    up or printing its address alone."""
+    if not runs.let_go:
+        return (
+            f"It stays up after the last session, as {SETTING} is"
+            f" {DashboardRuns.ALWAYS.value}."
+        )
+    if holding:
+        return "It runs while this does and while a session does, Ctrl-C lets go of it."
+    return (
+        f"It runs while a session does, {NAME} --dashboard holds it up after the last."
+    )

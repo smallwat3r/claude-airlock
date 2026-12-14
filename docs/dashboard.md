@@ -33,7 +33,8 @@ tab.
 
 `--dashboard --url` prints only the address and exits, for scripts:
 `xdg-open "$(claude-airlock --dashboard --url)"`, or `open` on macOS. It
-needs a running session to keep the dashboard up.
+needs a running session to keep the dashboard up, unless
+`CLAUDE_AIRLOCK_DASHBOARD` is `always`.
 
 `--dashboard --new-key` makes a new key and restarts the dashboard with
 it, locking out every browser that held the old one.
@@ -41,9 +42,15 @@ it, locking out every browser that held the old one.
 - **When it runs.** A session starts it, in a container of its own,
   once the session has lasted ten seconds. The last session to end
   removes it, unless a `--dashboard` command holds it open, until you
-  stop that command or close its terminal. `CLAUDE_AIRLOCK_DASHBOARD=0` stops sessions
-  from starting it, though the next session to end still removes one
-  that nothing holds open.
+  stop that command or close its terminal. `CLAUDE_AIRLOCK_DASHBOARD`
+  changes this:
+  - `1`, the default, runs it from the first session to the last.
+  - `always` starts it with the first session and leaves it up after
+    the last, and after `--dashboard` ends. A session or a
+    `--dashboard` run with `1` or `0` removes it as it ends, when
+    nothing else holds it open.
+  - `0` stops sessions from starting it, though the next session to
+    end still removes one that nothing holds open.
 - **Its image** is built from your checkout the first time, which takes
   a minute or so: in the background of a session, or in the foreground
   with `--dashboard`. It is rebuilt when the checkout changes, which

@@ -184,7 +184,7 @@ def views_made(settings: Settings, host: Host) -> Iterator[Maker]:
     it starts the dashboard (see the module): told the session is over as
     the block is left. The session waits for it to be ready (see
     Maker.ready)."""
-    maker = Maker.started(host) if settings.dashboard else Maker()
+    maker = Maker.started(host) if settings.dashboard.started else Maker()
     try:
         yield maker
     finally:

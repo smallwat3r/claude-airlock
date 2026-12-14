@@ -190,7 +190,7 @@ What is recorded:
 | `CLAUDE_AIRLOCK_PROC_LOG` | `1` | Records the processes, which one made each connection, the secret files they open, and memory and CPU use. `0` turns it off |
 | `CLAUDE_AIRLOCK_API_LOG` | `0` | `1` keeps every request Claude Code sends to the model, and each response. See [the requests to the model](docs/trace.md#the-requests-to-the-model) |
 | `CLAUDE_AIRLOCK_KEEP_DAYS=90` | `30` | Days to keep a session's records, from 1 to 36500. See [what is kept](docs/trace.md#what-is-kept) |
-| `CLAUDE_AIRLOCK_DASHBOARD` | `1` | Sessions start [the dashboard](#the-dashboard) on their own. `0` leaves it to `--dashboard` |
+| `CLAUDE_AIRLOCK_DASHBOARD` | `1` | When [the dashboard](#the-dashboard) runs: `1` from the first session to the last, `always` from the first session on, `0` only with `--dashboard` |
 
 How Claude Code runs:
 
@@ -315,7 +315,8 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
 
 - **When it runs.** A session starts it once the session has lasted ten
   seconds, and the last session to end removes it, unless `--dashboard`
-  is holding it open.
+  is holding it open. `CLAUDE_AIRLOCK_DASHBOARD=always` leaves it up
+  after the last session, `0` keeps sessions from starting it.
 - **Where.** On the host's loopback only, at `http://127.0.0.1:29480` or
   the next free port. The address `--dashboard` prints lets one browser
   in, once, within a minute.

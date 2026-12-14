@@ -93,6 +93,30 @@ class ThinkingShown(enum.Enum):
     WHOLE = "1"
 
 
+class DashboardRuns(enum.Enum):
+    """When the dashboard runs, each by what CLAUDE_AIRLOCK_DASHBOARD says
+    for it, see dashboard/sidecar.py. --dashboard starts it whatever it
+    is, and a launcher that lets go of it as it ends removes it once
+    nothing else holds it up."""
+
+    # Never started by a session, let go of as each ends
+    OFF = "0"
+    # Started by the first session, let go of as each ends
+    WITH_SESSIONS = "1"
+    # Started by the first session, never let go of
+    ALWAYS = "always"
+
+    @property
+    def started(self) -> bool:
+        """Whether a session starts it."""
+        return self is not DashboardRuns.OFF
+
+    @property
+    def let_go(self) -> bool:
+        """Whether a launcher lets go of it as it ends."""
+        return self is not DashboardRuns.ALWAYS
+
+
 @dataclass(frozen=True)
 class Settings:
     """The value of every CLAUDE_AIRLOCK_* setting, a field for each of
@@ -162,8 +186,8 @@ class Settings:
     # --attach to reach it from another terminal, see tmux.py
     tmux: bool = False
     # Whether a session starts the dashboard of every session, unless one
-    # runs, which is removed with the last of them, see dashboard/sidecar.py
-    dashboard: bool = True
+    # runs, and whether it is removed with the last of them
+    dashboard: DashboardRuns = DashboardRuns.WITH_SESSIONS
     # None is ~/claude-shared when it exists, "" no shared directory
     shared_dir: str | None = None
     extra_dirs: tuple[str, ...] = ()
@@ -585,8 +609,11 @@ SETTINGS = (
     ),
     Setting(
         "DASHBOARD",
-        Kind.SWITCH,
-        "0 keeps the sessions from starting the dashboard, --dashboard still does",
+        Kind.CHOICE,
+        "0 keeps the sessions from starting the dashboard, --dashboard still does,"
+        " always leaves it up after the last session",
+        choices=tuple(runs.value for runs in DashboardRuns),
+        of=DashboardRuns,
     ),
     Setting(
         "SHARED_DIR",
