@@ -389,16 +389,12 @@ export function Overview({ q }) {
         count: h("span", null, payload ? fmt.count(running.length) : null),
         flush: true,
       },
-      h(
-        "div",
-        null,
-        payload && !running.length
-          ? h(Empty, {
-              text: "no session is running",
-              hint: "sessions started with claude-airlock in any project show here as they start",
-            })
-          : h(RunningTable, { running }),
-      ),
+      payload && !running.length
+        ? h(Empty, {
+            text: "no session is running",
+            hint: "sessions started with claude-airlock in any project show here as they start",
+          })
+        : h(RunningTable, { running }),
     ),
     h(
       "div",
