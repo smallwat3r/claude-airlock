@@ -95,7 +95,7 @@ class ThinkingShown(enum.Enum):
 
 class DashboardRuns(enum.Enum):
     """When the dashboard runs, each by what CLAUDE_AIRLOCK_DASHBOARD says
-    for it, see dashboard/sidecar.py. --dashboard starts it whatever it
+    for it, see dashboard/host/sidecar.py. --dashboard starts it whatever it
     is, and a launcher that lets go of it as it ends removes it once
     nothing else holds it up."""
 

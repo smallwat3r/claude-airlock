@@ -218,8 +218,8 @@ def test_every_python_package_of_a_feature_is_installed_by_hash():
         assert len(requirements) == len(re.findall(r"(?m)^\S+==", lock))
 
 
-# What the dashboard's image is built from (see dashboard/sidecar.py), not
-# a feature of the sandbox's: a Dockerfile of its own name, and its lock
+# What the dashboard's image is built from (see dashboard/host/sidecar.py),
+# not a feature of the sandbox's: a Dockerfile of its own name, and its lock
 DASHBOARD = ROOT / "docker" / "dashboard"
 
 

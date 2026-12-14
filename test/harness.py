@@ -26,7 +26,7 @@ from typing import NoReturn
 import pytest
 
 from claude_airlock import settings
-from claude_airlock.dashboard import maker_start
+from claude_airlock.dashboard.host import maker_start
 from claude_airlock.docker import SIDECAR_SEPARATOR
 from claude_airlock.launcher import Launcher
 from claude_airlock.recording.net import capture, egress_log
@@ -448,7 +448,8 @@ class LauncherTest:
         )
         if environment["CLAUDE_AIRLOCK_DASHBOARD"] == "1" and process.returncode == 0:
             # The maker of the views the session started outlives it, see
-            # dashboard/maker.py: what it writes in this home is waited for
+            # dashboard/host/maker.py: what it writes in this home is waited
+            # for
             deadline = time.monotonic() + 60
             while self.views_made() == made:
                 assert time.monotonic() < deadline, "the views were never made"

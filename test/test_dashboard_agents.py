@@ -1,7 +1,7 @@
 """The subagents of a conversation as the dashboard says them (see
-dashboard/agents.py): each by its number, with the call that started it
-and what that call asked of it, and what it did, and how many there were
-as the lists of runs and conversations count them."""
+dashboard/trace/sections/agents.py): each by its number, with the call that
+started it and what that call asked of it, and what it did, and how many
+there were as the lists of runs and conversations count them."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import transcribed
 from harness import LauncherTest
 from transcribed import prompt
 
-from claude_airlock.dashboard.agents import Agents
-from claude_airlock.dashboard.conversations import figures_brief
-from claude_airlock.dashboard.views import made_view
+from claude_airlock.dashboard.data.conversations import figures_brief
+from claude_airlock.dashboard.trace.sections.agents import Agents
+from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Who
 from claude_airlock.report import session_trace
 from claude_airlock.report.session_trace import trace_budget

@@ -1,7 +1,7 @@
 # The dashboard of every claude-airlock session of the machine, as its
-# container runs it (see claude_airlock/dashboard/sidecar.py, which builds
-# it from a context of its own: this file, requirements.txt next to it and
-# the claude_airlock package). Nothing of the sandbox image is in it.
+# container runs it (see claude_airlock/dashboard/host/sidecar.py, which
+# builds it from a context of its own: this file, requirements.txt next to
+# it and the claude_airlock package). Nothing of the sandbox image is in it.
 #
 # The base is pinned by digest and the packages by their hashes, both
 # refreshed by docker/update-pins.py.

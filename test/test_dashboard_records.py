@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 from dashboard_harness import SESSION, ServedTest, noted_start, recorded_session
 
-from claude_airlock.dashboard import records
-from claude_airlock.dashboard.catalogue import Project, Run, Status
-from claude_airlock.dashboard.records import (
+from claude_airlock.dashboard.data import records
+from claude_airlock.dashboard.data.catalogue import Project, Run, Status
+from claude_airlock.dashboard.data.records import (
     CUT,
     MOST_SHOWN,
     Found,

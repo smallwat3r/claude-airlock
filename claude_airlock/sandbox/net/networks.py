@@ -59,8 +59,8 @@ SOCKET_PROXIES = {
 }
 SOCKET_PROXY_NAMES = frozenset(proxy.name for proxy in SOCKET_PROXIES.values())
 PROXY_NAMES = frozenset((EGRESS_PROXY, *SOCKET_PROXY_NAMES))
-# The container of the dashboard (see dashboard/sidecar.py), whose network
-# is named as a session's is, by this name and NETWORK_SUFFIX
+# The container of the dashboard (see dashboard/host/sidecar.py), whose
+# network is named as a session's is, by this name and NETWORK_SUFFIX
 DASHBOARD = "claude-airlock-dashboard"
 # The names no session is given, running or not: a session of one would
 # be taken for the container the launcher keeps under it, and removed as

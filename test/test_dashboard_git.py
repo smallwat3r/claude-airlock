@@ -1,16 +1,16 @@
 """What the dashboard reads of the git and gh commands of a session
-(dashboard/git_ops.py), and the commands of a trace it lists with them
-(dashboard/commands.py)."""
+(dashboard/trace/sections/git_ops.py), and the commands of a trace it lists
+with them (dashboard/trace/sections/commands.py)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import SupportsIndex
 
-from claude_airlock.dashboard import commands
-from claude_airlock.dashboard.commands import CommandQuery, made_commands
-from claude_airlock.dashboard.git_ops import GitOp, git_op
-from claude_airlock.dashboard.views import made_view
+from claude_airlock.dashboard.trace.sections import commands
+from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
+from claude_airlock.dashboard.trace.sections.git_ops import GitOp, git_op
+from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

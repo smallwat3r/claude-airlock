@@ -1,11 +1,12 @@
-"""The context of a conversation over its time (see dashboard/context.py):
-what Claude's own steps read and how much of it was cached, its
-compactions and the steps the cache missed for, thinned to keep peaks."""
+"""The context of a conversation over its time (see
+dashboard/trace/sections/context.py): what Claude's own steps read and how
+much of it was cached, its compactions and the steps the cache missed for,
+thinned to keep peaks."""
 
 from __future__ import annotations
 
-from claude_airlock.dashboard.context import MOST_MARKS, Context, thinned
-from claude_airlock.dashboard.turns import Turns
+from claude_airlock.dashboard.trace.sections.context import MOST_MARKS, Context, thinned
+from claude_airlock.dashboard.trace.sections.turns import Turns
 from claude_airlock.events import Event, Kind, Who
 
 ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"

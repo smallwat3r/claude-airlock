@@ -27,7 +27,7 @@ import uvicorn
 from ..settings import detect_host
 from .access import Access, Codes, read_token
 from .api import wired
-from .sidecar import CODES, PORT, TOKEN_FILE
+from .host.sidecar import CODES, PORT, TOKEN_FILE
 from .web import MOST_CONNECTIONS, Connection, create_app
 
 # Where it listens in its container, where docker publishes it from

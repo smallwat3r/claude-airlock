@@ -75,24 +75,24 @@ from ..report.follow import Follower
 from ..report.session_list import SessionRow
 from ..sandbox.net.networks import EGRESS_PROXY
 from ..settings import Host
-from .catalogue import Catalogue, Project, Run, Snapshot, Status
-from .commands import CommandQuery
-from .containers import Listing, list_containers
-from .conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
-from .live import Hub, LiveFeed, RunLive
-from .mix import Mixed
-from .queries import (
+from .data.catalogue import Catalogue, Project, Run, Snapshot, Status
+from .data.containers import Listing, list_containers
+from .data.conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
+from .data.live import Hub, LiveFeed, RunLive
+from .data.mix import Mixed
+from .data.queries import (
     ConversationFacts,
     ConversationQuery,
     PlaceQuery,
     RunFacts,
     RunQuery,
 )
-from .reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
-from .records import conversation_records, run_records
-from .ties import FOLLOWED
-from .traces import Choice
-from .views import Section, TraceView
+from .data.reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
+from .data.records import conversation_records, run_records
+from .trace.sections.commands import CommandQuery
+from .trace.ties import FOLLOWED
+from .trace.traces import Choice
+from .trace.views import Section, TraceView
 
 API = "/api/v1"
 # The version of what the API answers: within it a value keeps its name

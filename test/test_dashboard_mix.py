@@ -1,4 +1,4 @@
-"""What the conversations of a project did, summed (see dashboard/mix.py):
+"""What the conversations of a project did, summed (see dashboard/data/mix.py):
 of each conversation its most of each list, the files written outside the
 project first, the files read outside it, each name said on one line."""
 
@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 from collections import Counter
 
-from claude_airlock.dashboard.mix import MOST_MIXED, MOST_SAID, Mixed, mix_of
+from claude_airlock.dashboard.data.mix import MOST_MIXED, MOST_SAID, Mixed, mix_of
 from claude_airlock.report.transcripts.summary import (
     Counted,
     Figures,

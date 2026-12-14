@@ -1,23 +1,23 @@
-"""What ties the events of a trace to one another (see dashboard/ties.py):
-a call, what ran under it and what that connected to, and a subagent with
-all it did, as a page follows an event (link:VALUE) and as each command
-says the call it ran under."""
+"""What ties the events of a trace to one another (see
+dashboard/trace/ties.py): a call, what ran under it and what that connected
+to, and a subagent with all it did, as a page follows an event (link:VALUE)
+and as each command says the call it ran under."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from claude_airlock.dashboard.api import links_of
-from claude_airlock.dashboard.commands import CommandQuery, made_commands
-from claude_airlock.dashboard.ties import (
+from claude_airlock.dashboard.trace.sections.commands import CommandQuery, made_commands
+from claude_airlock.dashboard.trace.ties import (
     CALL_DIGITS,
     FOLLOWED,
     call_value,
     link_value,
     tied,
 )
-from claude_airlock.dashboard.traces import Choice
-from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.dashboard.trace.traces import Choice
+from claude_airlock.dashboard.trace.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.brief import PREVIEW_WIDTH
 from claude_airlock.report.session_trace import SessionTrace

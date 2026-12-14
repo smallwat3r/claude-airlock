@@ -37,7 +37,7 @@ SQUID_IMAGE = "ubuntu/squid:latest@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38c
 SQUID_USER = "proxy"
 # The group of that user in the image, 13 as Ubuntu's base-passwd has it,
 # which the logs are of and readable to: the dashboard, which reads the
-# log where its volume is mounted, is given it (see dashboard/sidecar.py)
+# log where its volume is mounted, is given it (see dashboard/host/sidecar.py)
 SQUID_GROUP = 13
 # The capabilities squid is given back. It gives up root with setgroups,
 # setgid and setuid (leave_suid of squid's tools.cc), which take SETGID

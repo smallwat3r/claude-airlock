@@ -1,6 +1,6 @@
 """The commands of a session as the dashboard lists them (see
-dashboard/commands.py): what a search looks through, how long each ran
-and how it ended, and whether it went wrong."""
+dashboard/trace/sections/commands.py): what a search looks through, how long
+each ran and how it ended, and whether it went wrong."""
 
 from __future__ import annotations
 
@@ -9,8 +9,12 @@ from pathlib import Path
 
 from fakes import file_size_limit
 
-from claude_airlock.dashboard.commands import CommandQuery, CommandSort, made_commands
-from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.dashboard.trace.sections.commands import (
+    CommandQuery,
+    CommandSort,
+    made_commands,
+)
+from claude_airlock.dashboard.trace.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

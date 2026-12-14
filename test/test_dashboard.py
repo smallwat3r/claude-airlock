@@ -32,26 +32,22 @@ from dashboard_harness import (
 from harness import LauncherTest, prompts_at
 from packets import answer, dns_response, pcap_file, tcp
 
-from claude_airlock.dashboard import (
-    api,
+from claude_airlock.dashboard import api
+from claude_airlock.dashboard.data import (
     catalogue,
-    commands,
     conversations,
     kept,
     live,
     queries,
     reach,
-    traces,
-    views,
 )
-from claude_airlock.dashboard.catalogue import Catalogue, Project, Run, Status
-from claude_airlock.dashboard.containers import Listing, list_containers
-from claude_airlock.dashboard.conversations import Conversations
-from claude_airlock.dashboard.reach import Reach, summed
-from claude_airlock.dashboard.traces import (
-    Destination,
-    shown_of,
-)
+from claude_airlock.dashboard.data.catalogue import Catalogue, Project, Run, Status
+from claude_airlock.dashboard.data.containers import Listing, list_containers
+from claude_airlock.dashboard.data.conversations import Conversations
+from claude_airlock.dashboard.data.reach import Reach, summed
+from claude_airlock.dashboard.trace import traces, views
+from claude_airlock.dashboard.trace.sections import commands
+from claude_airlock.dashboard.trace.traces import Destination, shown_of
 from claude_airlock.dashboard.web.params import EventsAsked
 from claude_airlock.docker import Answer as Docker
 from claude_airlock.events import Event, Kind, Who, Wrong

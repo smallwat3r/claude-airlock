@@ -186,7 +186,7 @@ REMEMBERED_BYTES = 2 * 1000 * 6 * 4096
 class Seen(enum.Enum):
     """What the dashboard's container has of a place of the state
     directory, which it is given whole and read-only, less what is
-    covered (see dashboard/sidecar.py). Each place State names says
+    covered (see dashboard/host/sidecar.py). Each place State names says
     which, see seen: one that said nothing would be given because nobody
     thought of it."""
 
@@ -238,7 +238,7 @@ class Lock(enum.StrEnum):
     ACCESS_LOG = "access-log.lock"
     # What is done to the dashboard's containers and networks, which the
     # sessions of every project share, and the build of its image, each
-    # held on its own: a build takes minutes, see dashboard/sidecar.py
+    # held on its own: a build takes minutes, see dashboard/host/sidecar.py
     DASHBOARD = "dashboard.lock"
     DASHBOARD_IMAGE = "dashboard-image.lock"
 
@@ -877,7 +877,7 @@ class State:
     @seen(Seen.READ)
     def views_dir(self) -> str:
         # The view of each conversation the launcher made for the
-        # dashboard, and what made them, see dashboard/stored.py
+        # dashboard, and what made them, see dashboard/data/stored.py
         return os.path.join(self.top, "views")
 
     @property
@@ -938,7 +938,7 @@ class State:
     def dashboard_dir(self) -> str:
         # The key to the dashboard, what a launcher holds while it wants
         # the dashboard up, and how its image was last built, see
-        # dashboard/sidecar.py
+        # dashboard/host/sidecar.py
         return os.path.join(self.top, "dashboard")
 
     @property

@@ -1,0 +1,825 @@
+"""The view of the trace of a conversation as the dashboard reads it: what
+traces.py and commands.py make of the events of a trace, in a SQLite
+database that a page asks a part of at a time.
+
+  about     what is said of the trace whole: its header, title and
+            figures, what its events come to (see Tally), a section made
+            by a collector of its own of each of its subagents, turns,
+            timeline, files changed, what it was told and what went wrong
+            (see Section), what each tool took (see timeline.py), what
+            its commands do, when it was made, and what whoever saves it
+            notes of it (see TraceView.save)
+  events    each event, in the order they happened: what a list gives
+            of it (see Shown.listed), the lines kept of it, its values as
+            --trace --json writes them (none past MOST_KEPT_BYTES), and
+            what a choice tells it by (see Choice): what ties it to
+            others among it (see ties.py)
+  commands  each command it ran (see commands.py): what a list gives of
+            it, and what a query tells it by and puts it in order by
+
+A view is made in memory (see made_view), where the dashboard keeps the
+latest it made, and saved whole to a file, where the launcher keeps one
+for the dashboard to read rather than make (see stored.py). A file is
+never written to again once it has its name, it is replaced whole: it is
+read as one that does not change.
+
+Every text of a session is the session's to write, a lone surrogate
+among it: what a choice or a query looks through is held as UTF-8 that
+keeps those (see _held), and compared as bytes, which order and find as
+the texts do. What a page is given is JSON, escaped to ASCII."""
+
+from __future__ import annotations
+
+import enum
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import urllib.parse
+import zlib
+from collections.abc import Mapping, Sequence
+from contextlib import closing, nullcontext, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from ...budget import Budget, Spent
+from ...errors import Fatal
+from ...events import Event, Wrong
+from ...report.layout import event_json
+from ...report.records.net_events import proxied_containers
+from ...report.session_trace import (
+    TRACE_STEPS,
+    Remembered,
+    SessionTrace,
+    traced_session,
+)
+from ...report.unicode_known import known_lower
+from ...report.worked import Worked
+from ...settings import Host
+from .sections.agents import Agents
+from .sections.changes import Changes
+from .sections.commands import (
+    Command,
+    CommandIs,
+    CommandQuery,
+    CommandSort,
+    GitKind,
+    made_commands,
+)
+from .sections.timeline import Timeline
+from .sections.told import Told
+from .sections.troubles import Troubles
+from .sections.turns import Turns
+from .ties import Tied, tied
+from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
+
+# What the transcripts of one conversation, then its captures, may take
+# as they are read for its trace, where --trace has TRACE_BYTES of
+# session_trace.py: the dashboard runs in a container of 2048 MB (see
+# DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
+# Reading counts what is read and held, with the events made of it (see
+# EVENT_HELD of session_trace.py), and a capture CAPTURE_HELD of
+# recorded.py for each of its packets. Measured, of resident memory as a
+# trace and its view are made, of the worst transcripts built (results
+# of a few bytes, a line each or a thousand to a line, prompts, calls, a
+# thousand subagents, results of 1 MB): at most 0.86 times its count,
+# 660 MB at this. Of a conversation counting 527 MB with a capture whose
+# every part is full, given up on as soon as it held more than what that
+# left (see TooManyPackets of pcap.py), the making took 513 MB.
+# Claude Code's take less than half of it: the largest conversation
+# here, 82 MB of transcripts, counts 478 MB with the launcher's copies
+# of them and takes 184 MB. One reading runs at a time (see
+# Conversations), next to what is remembered, held to 0.92 of its 512
+# MB, the views kept within 256 MB, each the launcher kept counted at
+# 1 MiB (see MOST_REMEMBERED_BYTES, MOST_TRACES_BYTES and STORED_HELD
+# of conversations.py), the reach of one run read for the page of the
+# network, 157 MB at the most (see REACH_BYTES of reach.py), and the 90
+# MB the process takes before it reads anything: about 1630 MB at the
+# worst of each. With what is remembered and kept at their bounds, the
+# worst readings of transcripts one after another took a process of 57
+# MB to 1370 MB. Past it the header of a trace says what was not read,
+# as --trace does. The seconds are for what no count foresees, several
+# times what a reading at its count takes.
+TRACE_BYTES = 768 << 20
+TRACE_SECONDS = 60.0
+# What SQLite keeps in memory of the file of a view the launcher kept, in
+# KiB: such a view is read a page at a time, and up to MOST_TRACES_KEPT
+# of them are open at once (see STORED_HELD of conversations.py). Of a
+# view of 250,000 events, 64 opened and searched whole held 0.84 MB each
+# at this, 2.34 MB at SQLite's 2000, and its pages, searches and events
+# were read as fast
+STORED_CACHE_KIB = 512
+# Where SQLite keeps what it puts aside as it works, a sort past its
+# cache among it: in memory, as the dashboard's /tmp is a tmpfs of 16 MB
+# for the docker CLI (see SCRATCH of sidecar.py), whose files take from
+# the container's memory all the same
+PUT_ASIDE_IN_MEMORY = "PRAGMA temp_store = MEMORY"
+# The most bytes of the events of one trace kept whole, as JSON: past it,
+# those after are kept without their one page, see TraceView.event
+MOST_KEPT_BYTES = 96 << 20
+# How many rows are written at once as a view is made, what is held of
+# them meanwhile
+ROWS_AT_ONCE = 1000
+# How hard the lines kept and the values of an event are deflated: a view
+# is made while a page waits, and this takes a quarter of the time of the
+# default for a fifth more of what it holds
+DEFLATED = 1
+# The fewest bytes of a text whose row is kept deflated from one making to
+# the next, see _deflated. Measured as LEAST_KEPT of entries.py is: a
+# shorter one is deflated again in 3 to 7 microseconds, 8 ms a making for
+# the conversation of 72 MB, where keeping those of 200,000 lines of a few
+# bytes adds 190 MB to the making. Four times this would deflate again
+# 36 ms worth.
+LEAST_KEPT = 256
+# What tells an event that tells of something wrong from one that does
+# not, as a choice asks for it
+WRONG_FROM = int(Wrong.NO)
+# Of the events around one, near:N, how many on each side of it: what led
+# to it and what came of it, a page of them
+NEAR_EVENTS = 50
+# What a view being saved is named until it is, see TraceView.save
+SAVING_PREFIX = "."
+SAVING_SUFFIX = ".making"
+# What adds an event and a command to a view
+EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+SCHEMA = """
+CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE events (
+    place INTEGER PRIMARY KEY,
+    who BLOB NOT NULL,
+    what BLOB NOT NULL,
+    call INTEGER NOT NULL,
+    wrong INTEGER NOT NULL,
+    ties TEXT NOT NULL,
+    listed TEXT NOT NULL,
+    kept BLOB NOT NULL,
+    text BLOB NOT NULL,
+    whole BLOB
+);
+CREATE TABLE commands (
+    place INTEGER PRIMARY KEY,
+    t REAL,
+    name BLOB NOT NULL,
+    argv BLOB NOT NULL,
+    cwd BLOB,
+    sent INTEGER,
+    ran REAL,
+    git INTEGER NOT NULL,
+    flags TEXT NOT NULL,
+    reached INTEGER NOT NULL,
+    failed INTEGER NOT NULL,
+    text BLOB NOT NULL,
+    said TEXT NOT NULL
+);
+"""
+
+# What each kind of command a query can ask for is told by, of those that
+# are no kind of flag (see _command_is)
+_COMMAND_IS: dict[str, str] = {
+    CommandIs.GIT: f"git >= {GitKind.LOCAL.value}",
+    CommandIs.REMOTE: f"git = {GitKind.REMOTE.value}",
+    CommandIs.FLAGGED: "flags != ''",
+    CommandIs.REACHED: "reached = 1",
+    CommandIs.FAILED: "failed = 1",
+}
+# What each order of a list of commands puts them in order by, the first
+# of which may be none, put last whichever way: as ordered of queries.py
+# does it, those the same in the order they ran
+_COMMAND_ORDERS: dict[str, tuple[str, ...]] = {
+    CommandSort.WHEN: ("t",),
+    CommandSort.COMMAND: ("name", "argv"),
+    CommandSort.CWD: ("cwd",),
+    CommandSort.SENT: ("sent",),
+    CommandSort.RAN: ("ran",),
+}
+
+
+class Section(enum.StrEnum):
+    """A section of the about of a view made of the events of its trace by
+    a collector of its own (see collectors): its subagents, its turns, its
+    timeline, the files it changed, what it was told and what went wrong
+    in it. A page asks for some of them apart from the trace, each by its
+    name (see Dashboard.section of api.py)."""
+
+    AGENTS = "agents"
+    TURNS = "turns"
+    TIMELINE = "timeline"
+    CHANGES = "changes"
+    TOLD = "told"
+    TROUBLES = "troubles"
+
+
+class Collector(Protocol):
+    """What makes a section of a view: each event of its trace added at its
+    place, in the order they happened, then what they come to said."""
+
+    def add(self, place: int, event: Event) -> None: ...
+
+    def said(self) -> Any: ...
+
+
+def collectors(
+    cost: float | None = None, timeline: Timeline | None = None
+) -> dict[Section, Collector]:
+    """A collector of each section with nothing added yet: the turns with
+    what the session cost, see Turns, and the timeline the one given, for
+    what each tool took to be read of it too (see Timeline.timed)."""
+    return {
+        Section.AGENTS: Agents(),
+        Section.TURNS: Turns(cost=cost),
+        Section.TIMELINE: Timeline() if timeline is None else timeline,
+        Section.CHANGES: Changes(),
+        Section.TOLD: Told(),
+        Section.TROUBLES: Troubles(),
+    }
+
+
+def _held(text: str) -> bytes:
+    """A text as a choice or a query compares it: UTF-8, a lone surrogate
+    kept as it is."""
+    return text.encode("utf-8", "surrogatepass")
+
+
+def _deflated(text: str, worked: Worked[bytes, bytes] | None = None) -> bytes:
+    """A text as a row holds it, deflated: as it was before when it is
+    kept in worked, by the digest of what is deflated, unless it is
+    shorter than LEAST_KEPT."""
+    held = _held(text)
+    if worked is None or len(held) < LEAST_KEPT:
+        return zlib.compress(held, DEFLATED)
+    digest = hashlib.sha256(held).digest()
+    return worked.of(digest, lambda: zlib.compress(held, DEFLATED))
+
+
+def _inflated(blob: bytes) -> str:
+    return zlib.decompress(blob).decode("utf-8", "surrogatepass")
+
+
+def _event_row(
+    place: int,
+    shown: Shown,
+    tied: Tied,
+    whole: str | None,
+    worked: Worked[bytes, bytes] | None,
+) -> tuple[object, ...]:
+    """An event as its row holds it: what ties it to others each between
+    commas, for a choice to find it by one (see ties.py), and as a list
+    gives it, with the value a page follows it by, and whether its link
+    ties it to no other event, said of those alone."""
+    kept = json.dumps([shown.lines, shown.alerts, shown.more])
+    ties = tied.ties[place]
+    listed = {**shown.listed(place), "follow": tied.followed(place)}
+    if tied.alone(shown.link):
+        listed["alone"] = True
+    return (
+        place,
+        _held(shown.who),
+        _held(shown.what),
+        int(shown.call),
+        shown.wrong,
+        "".join(f",{value}" for value in ties) + ("," if ties else ""),
+        json.dumps(listed),
+        _deflated(kept, worked),
+        _held(shown.text),
+        None if whole is None else _deflated(whole, worked),
+    )
+
+
+def _command_row(place: int, command: Command) -> tuple[object, ...]:
+    """A command as its row holds it: its kinds of flag each between
+    commas, for a query to find one by its name, its name in the small
+    letters of the dashboard's Python (see known_lower), and what is none
+    (a directory that was not recorded, nothing sent) as none."""
+    flags = "".join(f",{flagged.flag}" for flagged in command.flags)
+    return (
+        place,
+        command.when,
+        _held(known_lower(command.name)),
+        # In the order of the arguments, one by one: no argument holds a
+        # NUL, which comes before any character
+        _held("\0".join(command.argv)),
+        _held(command.cwd) if command.cwd else None,
+        command.sent or None,
+        command.ran,
+        command.git_kind.value,
+        f"{flags}," if flags else "",
+        int(bool(command.reached)),
+        int(command.failed),
+        _held(command.text),
+        json.dumps(command.said()),
+    )
+
+
+def _marks(count: int) -> str:
+    return ", ".join("?" * count)
+
+
+def _select(what: str, table: str, where: str, tail: str = "") -> str:
+    """A query of a view's database, made of fixed fragments alone: every
+    value a page asks for is given apart, see _chosen and _queried."""
+    return f"SELECT {what} FROM {table} {where} {tail}"  # noqa: S608, see above
+
+
+def _chosen(
+    choice: Choice, turns: Sequence[tuple[int, int]] = ()
+) -> tuple[str, list[object]]:
+    """What a choice takes of the events, as the clause of a query and
+    what it is given: of whom and of what it asks for, of none of whom
+    and of what it leaves out, the calls or the rest, those that tell of
+    something wrong or the rest, those whose text holds each of its
+    texts, those tied to any of its values, those of any of its turns,
+    by the places each of the turns given spans, from its first up to its
+    end, and those around any of its places, NEAR_EVENTS on each side: a
+    number of none takes nothing."""
+    clauses: list[str] = []
+    given: list[object] = []
+    if choice.turns:
+        spans = [turns[n - 1] for n in sorted(choice.turns) if 0 < n <= len(turns)]
+        clauses.append(_within(len(spans)))
+        given += [place for span in spans for place in span]
+    if choice.near:
+        around = [
+            (place - NEAR_EVENTS, place + NEAR_EVENTS + 1)
+            for place in sorted(choice.near)
+            if place >= 0
+        ]
+        clauses.append(_within(len(around)))
+        given += [place for span in around for place in span]
+    for column, names, among in (
+        ("who", choice.who, "IN"),
+        ("what", choice.what, "IN"),
+        ("who", choice.not_who, "NOT IN"),
+        ("what", choice.not_what, "NOT IN"),
+    ):
+        if names:
+            clauses.append(f"{column} {among} ({_marks(len(names))})")
+            given += [_held(name) for name in sorted(names)]
+    if choice.call is not None:
+        clauses.append("call = ?")
+        given.append(int(choice.call))
+    if choice.wrong is not None:
+        clauses.append(f"(wrong > {WRONG_FROM}) = ?")
+        given.append(int(choice.wrong))
+    for text in choice.texts:
+        clauses.append("instr(text, ?) > 0")
+        given.append(_held(text))
+    if choice.links:
+        clauses.append(f"({' OR '.join(['instr(ties, ?) > 0'] * len(choice.links))})")
+        given += [f",{value}," for value in sorted(choice.links)]
+    return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), given
+
+
+def _within(spans: int) -> str:
+    """The clause of the events within any of so many spans of places,
+    each given as its first and the place past its last: of none, no
+    event."""
+    return f"({' OR '.join(['(place >= ? AND place < ?)'] * spans) or '0'})"
+
+
+def _command_is(what: str) -> tuple[str, list[object]]:
+    """What a command a query asks to be of a kind is told by, see
+    CommandIs: of a kind of flag, by its name among its flags."""
+    found = _COMMAND_IS.get(what)
+    if found is not None:
+        return found, []
+    return "instr(flags, ?) > 0", [f",{what},"]
+
+
+def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
+    """What a query takes of the commands, as the clause of a query and
+    what it is given, and the order it puts them in."""
+    clauses: list[str] = []
+    given: list[object] = []
+    for what in sorted(query.is_):
+        clause, values = _command_is(what)
+        clauses.append(clause)
+        given += values
+    for what in sorted(query.not_is):
+        clause, values = _command_is(what)
+        clauses.append(f"NOT ({clause})")
+        given += values
+    for programs, among in ((query.programs, "IN"), (query.not_programs, "NOT IN")):
+        if programs:
+            clauses.append(f"name {among} ({', '.join('?' * len(programs))})")
+            given += [_held(known_lower(name)) for name in sorted(programs)]
+    for text in query.texts:
+        clauses.append("instr(text, ?) > 0")
+        given.append(_held(text))
+    keys = _COMMAND_ORDERS.get(query.sort, _COMMAND_ORDERS[CommandSort.WHEN])
+    way = "DESC" if query.descending else "ASC"
+    order = ", ".join(
+        [f"{keys[0]} IS NULL", *(f"{key} {way}" for key in keys), "place"]
+    )
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, given, order
+
+
+def _about_of(db: sqlite3.Connection) -> dict[str, Any]:
+    rows = db.execute("SELECT name, value FROM about")
+    return {name: json.loads(value) for name, value in rows}
+
+
+def _new_database() -> sqlite3.Connection:
+    """A view's database in memory, with nothing in it yet."""
+    db = sqlite3.connect(":memory:", check_same_thread=False)
+    db.execute(PUT_ASIDE_IN_MEMORY)
+    db.executescript(SCHEMA)
+    return db
+
+
+class TraceView:
+    """The view of a trace, see the module: the conversation it is of,
+    what its about says, its events and its commands, asked of its
+    database a part at a time. Asked by one thread at a time, the
+    dashboard's routes run on several. Of a trace that could not be made,
+    why, and nothing else."""
+
+    def __init__(
+        self, path: Path, db: sqlite3.Connection, about: Mapping[str, Any], held: int
+    ) -> None:
+        self.path = path
+        self._db = db
+        self._about = dict(about)
+        self._lock = threading.Lock()
+        # What it holds in memory, none for one read from a file
+        self.bytes = held
+
+    @property
+    def made(self) -> float:
+        return float(self._about.get("made", 0.0))
+
+    @property
+    def why(self) -> str:
+        return str(self._about.get("why", ""))
+
+    @property
+    def header(self) -> tuple[str, ...]:
+        return tuple(self._about.get("header", ()))
+
+    @property
+    def title(self) -> str:
+        return str(self._about.get("title", ""))
+
+    @property
+    def figures(self) -> dict[str, Any]:
+        return dict(self._about.get("figures", {}))
+
+    @property
+    def count(self) -> int:
+        """How many events it has."""
+        return int(self._about.get("events", 0))
+
+    @property
+    def commands_count(self) -> int:
+        """How many commands it ran, those not kept too (see MOST_COMMANDS
+        of commands.py)."""
+        return int(self._about.get("commands", {}).get("all", 0))
+
+    @property
+    def settled(self) -> bool:
+        """Whether every session that ran in its time was over as it was
+        made, see SessionTrace.settled."""
+        return bool(self._about.get("settled", True))
+
+    @property
+    def span(self) -> tuple[float, float] | None:
+        """The time the records of the sessions were looked through for,
+        from when to when, see SessionTrace.span."""
+        span = self._about.get("span")
+        if not isinstance(span, list) or len(span) != 2:
+            return None
+        start, end = span
+        if not all(type(when) in (int, float) for when in (start, end)):
+            return None
+        return float(start), float(end)
+
+    @property
+    def cut_by_time(self) -> bool:
+        """Whether its budget was spent by the clock: what a busy machine
+        has to do with as much as the conversation."""
+        return self._about.get("spent") == Spent.TIME.name
+
+    def noted(self, name: str) -> Any:
+        """What whoever saved it noted of it under a name, see save, none
+        where nothing was."""
+        return self._about.get(name)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "id": self.path.stem,
+            "made": self.made,
+            "title": self.title,
+            "header": list(self.header),
+            "figures": self.figures,
+            "flagged": self._about.get("flagged", {}),
+            "events": self.count,
+            "tally": self._about.get("tally", {}),
+            "agents": self.section(Section.AGENTS),
+            "turns": _turns_counted(self.section(Section.TURNS)),
+            "changes": _changes_counted(self.section(Section.CHANGES)),
+            "commands": self._about.get("commands", {}),
+            "told": self.section(Section.TOLD),
+            "timed": self._about.get("timed") or Timeline().timed(),
+            "why": self.why,
+        }
+
+    def section(self, name: Section) -> Any:
+        """A section of it, see Section: of a view that has none, one that
+        could not be made, what its collector says of no event."""
+        return self._about.get(name) or collectors()[name].said()
+
+    def _spans(self) -> list[tuple[int, int]]:
+        """The places each of its turns spans, from its first up to its
+        end, the first turn's first."""
+        turns = self.section(Section.TURNS)["turns"]
+        return [(turn["first"], turn["end"]) for turn in turns]
+
+    def chosen(self, choice: Choice) -> list[int]:
+        """The places of the events a choice takes, in the order they
+        happened."""
+        where, given = _chosen(choice, self._spans())
+        with self._lock:
+            rows = self._db.execute(
+                _select("place", "events", where, "ORDER BY place"), given
+            ).fetchall()
+        return [place for (place,) in rows]
+
+    def events(
+        self, choice: Choice, offset: int, limit: int, latest_first: bool = False
+    ) -> tuple[int, list[dict]]:
+        """How many events a choice takes, and as a list gives them, limit
+        of them from the one at offset, in the order they happened or the
+        latest first: past the last, none."""
+        where, given = _chosen(choice, self._spans())
+        way = "DESC" if latest_first else "ASC"
+        with self._lock:
+            (total,) = self._db.execute(
+                _select("count(*)", "events", where), given
+            ).fetchone()
+            rows = self._db.execute(
+                _select(
+                    "listed", "events", where, f"ORDER BY place {way} LIMIT ? OFFSET ?"
+                ),
+                [*given, limit, min(offset, total)],
+            ).fetchall()
+        return total, [json.loads(listed) for (listed,) in rows]
+
+    def event(self, place: int) -> dict | None:
+        """One event with all that is kept of it: its lines, with how many
+        more it has, and its values as --trace --json writes them, none
+        where they were past what is kept. None for a place that holds
+        none."""
+        if not 0 <= place < self.count:
+            return None
+        with self._lock:
+            row = self._db.execute(
+                "SELECT listed, kept, whole FROM events WHERE place = ?", (place,)
+            ).fetchone()
+        if row is None:
+            return None
+        listed, kept, whole = row
+        lines, alerts, more = json.loads(_inflated(kept))
+        return {
+            **json.loads(listed),
+            "lines": lines,
+            "more_lines": more,
+            "alerts": alerts,
+            "values": None if whole is None else json.loads(_inflated(whole)),
+        }
+
+    def commands(
+        self, query: CommandQuery, offset: int, limit: int
+    ) -> tuple[int, list[dict]]:
+        """How many of the commands it kept a query takes, and as a list
+        gives them, limit of them from the one at offset, in the order of
+        the query: past the last, none. Their places are put in order
+        first, then what a list gives of those of the page read: a sort
+        holds every row up to the page with what it selects, and a page
+        far down a long list would hold what all of them say."""
+        where, given, order = _queried(query)
+        with self._lock:
+            (total,) = self._db.execute(
+                _select("count(*)", "commands", where), given
+            ).fetchone()
+            places = [
+                place
+                for (place,) in self._db.execute(
+                    _select(
+                        "place", "commands", where, f"ORDER BY {order} LIMIT ? OFFSET ?"
+                    ),
+                    [*given, limit, min(offset, total)],
+                )
+            ]
+            among = f"WHERE place IN ({', '.join('?' * len(places))})"
+            said = dict(
+                self._db.execute(_select("place, said", "commands", among), places)
+            )
+        return total, [json.loads(said[place]) for place in places]
+
+    def save(self, file: Path, notes: Mapping[str, object]) -> None:
+        """Write the view to a file in the place of the one there, with
+        notes of whoever saves it in its about (see noted): whole under
+        another name in the same directory first, then given its own, so
+        that whoever reads one reads all of it."""
+        handle, making = tempfile.mkstemp(
+            prefix=SAVING_PREFIX, suffix=SAVING_SUFFIX, dir=file.parent
+        )
+        os.close(handle)
+        try:
+            with closing(sqlite3.connect(making)) as saved:
+                with self._lock:
+                    self._db.backup(saved)
+                saved.executemany(
+                    "INSERT OR REPLACE INTO about VALUES (?, ?)",
+                    [(name, json.dumps(value)) for name, value in notes.items()],
+                )
+                saved.commit()
+            os.replace(making, file)
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(making)
+            raise
+
+    @classmethod
+    def opened(cls, file: Path, path: Path) -> TraceView | None:
+        """The view of the conversation of a transcript saved to a file,
+        none where there is none, or what is there cannot be read as one.
+        Read as a file that does not change, see the module."""
+        address = f"file:{urllib.parse.quote(os.fspath(file))}?mode=ro&immutable=1"
+        try:
+            db = sqlite3.connect(address, uri=True, check_same_thread=False)
+        except sqlite3.Error:
+            return None
+        try:
+            db.execute(f"PRAGMA cache_size = -{STORED_CACHE_KIB}")
+            db.execute(PUT_ASIDE_IN_MEMORY)
+            about = _about_of(db)
+            float(about["made"])
+            int(about["events"])
+        except (sqlite3.Error, ValueError, KeyError, TypeError):
+            db.close()
+            return None
+        return cls(path, db, about, held=0)
+
+
+def _held_bytes(db: sqlite3.Connection) -> int:
+    """What a database in memory holds."""
+    (pages,) = db.execute("PRAGMA page_count").fetchone()
+    (size,) = db.execute("PRAGMA page_size").fetchone()
+    return int(pages) * int(size)
+
+
+def _finished(
+    path: Path, db: sqlite3.Connection, about: Mapping[str, Any]
+) -> TraceView:
+    db.executemany(
+        "INSERT INTO about VALUES (?, ?)",
+        [(name, json.dumps(value)) for name, value in about.items()],
+    )
+    db.commit()
+    return TraceView(path, db, about, _held_bytes(db))
+
+
+def made_view(
+    path: Path,
+    traced: SessionTrace,
+    made: float,
+    spent: Spent | None = None,
+    deflated: Worked[bytes, bytes] | None = None,
+) -> TraceView:
+    """The view of a trace, its events gone through once (see Tally and
+    Section), and why its budget was spent, none where it was not. With
+    deflated, the texts of its rows as they were deflated for the last
+    view made with it, kept in it for the next."""
+    db = _new_database()
+    session = path.stem
+    tally = Tally(proxied_containers(traced.events))
+    timeline = Timeline()
+    sections = collectors(traced.figures.cost, timeline)
+    ties = tied(traced.events)
+    rows: list[tuple[object, ...]] = []
+    kept = 0
+    with nullcontext() if deflated is None else deflated.making():
+        for place, event in enumerate(traced.events):
+            tally.add(event)
+            for collector in sections.values():
+                collector.add(place, event)
+            whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
+            kept += len(whole or "")
+            row = _event_row(place, shown_of(event), ties, whole, deflated)
+            rows.append(row)
+            if len(rows) >= ROWS_AT_ONCE:
+                db.executemany(EVENT_ADDED, rows)
+                rows.clear()
+    db.executemany(EVENT_ADDED, rows)
+    commands = made_commands(traced.events, ties)
+    db.executemany(
+        COMMAND_ADDED,
+        (_command_row(place, one) for place, one in enumerate(commands.kept)),
+    )
+    about = {
+        "made": made,
+        "header": list(traced.header),
+        "title": traced.title,
+        "figures": figures_said(traced.figures),
+        "flagged": flagged_said(traced.planted, traced.flagged, tally),
+        "events": len(traced.events),
+        "tally": tally.said(),
+        **{name.value: collector.said() for name, collector in sections.items()},
+        "timed": timeline.timed(),
+        "commands": commands.said(),
+        "settled": traced.settled,
+        "span": None if traced.span is None else list(traced.span),
+        "spent": None if spent is None else spent.name,
+        "why": "",
+    }
+    return _finished(path, db, about)
+
+
+def _changes_counted(changes: Mapping[str, Any]) -> dict[str, Any]:
+    """What a trace's summary says of the files it changed, which a page
+    asks for apart: how many, and the calls and lines of all of them."""
+    return {
+        "files": len(changes.get("files", [])),
+        **{
+            key: changes.get(key, 0)
+            for key in ("unlisted", "changes", "added", "removed")
+        },
+    }
+
+
+def _turns_counted(turns: Mapping[str, Any]) -> dict[str, Any]:
+    """What a trace's summary says of its turns, which a page asks for
+    apart: how many, the longest, and where all their time went."""
+    listed = turns.get("turns", [])
+    return {
+        "all": len(listed) + int(turns.get("more", 0)),
+        "longest": max((turn["took"] for turn in listed), default=0.0),
+        "interrupted": sum(bool(turn["interrupted"]) for turn in listed),
+        **{key: turns.get(key, 0.0) for key in ("took", "tools", "model", "waited")},
+    }
+
+
+def unmade_view(path: Path, made: float, why: str, spent: Spent | None) -> TraceView:
+    """The view of a trace that could not be made: why, and nothing else."""
+    about = {
+        "made": made,
+        "events": 0,
+        "spent": None if spent is None else spent.name,
+        "why": why,
+    }
+    return _finished(path, _new_database(), about)
+
+
+def trace_budget(seconds: float | None = None) -> Budget:
+    """What the trace of one conversation may take here, see TRACE_BYTES,
+    within so many seconds, TRACE_SECONDS unless told."""
+    within = TRACE_SECONDS if seconds is None else seconds
+    return Budget(within, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
+
+
+@dataclass
+class Remade:
+    """What the makings of the view of one conversation work out, kept
+    from one to the next: what its trace works out (see Remembered), and
+    the texts its rows hold, deflated. A view made with it is the view
+    made without, see Worked."""
+
+    trace: Remembered = field(default_factory=Remembered)
+    deflated: Worked[bytes, bytes] = field(default_factory=lambda: Worked(size=len))
+
+    @property
+    def bytes(self) -> int:
+        """What it holds, see Remembered.bytes."""
+        return self.trace.bytes + self.deflated.bytes
+
+
+def made_trace(
+    host: Host,
+    path: Path,
+    seconds: float | None = None,
+    remade: Remade | None = None,
+    ongoing: frozenset[str] = frozenset(),
+) -> TraceView:
+    """The view of the trace of a conversation, read within trace_budget:
+    of one that could not be traced, the view that says why. What its
+    making read is let go of once it is made, the view keeps nothing of
+    it, but what remade keeps of it for the next making. ongoing: the
+    containers known to run, see traced_session."""
+    now = time.time()
+    budget = trace_budget(seconds)
+    remembered = None if remade is None else remade.trace
+    try:
+        traced = traced_session(
+            path, host, True, budget, remembered=remembered, ongoing=ongoing
+        )
+    except Fatal as problem:
+        return unmade_view(path, now, str(problem), budget.spent)
+    deflated = None if remade is None else remade.deflated
+    return made_view(path, traced, now, budget.spent, deflated)

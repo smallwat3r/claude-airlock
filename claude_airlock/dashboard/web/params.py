@@ -31,8 +31,7 @@ from ..api import (
     numbers_of,
     switch_of,
 )
-from ..commands import CommandQuery, CommandSort
-from ..queries import (
+from ..data.queries import (
     CONVERSATION_ORDERS,
     LISTED,
     MOST_TEXTS,
@@ -44,7 +43,8 @@ from ..queries import (
     lowered,
     searched,
 )
-from ..traces import Choice
+from ..trace.sections.commands import CommandQuery, CommandSort
+from ..trace.traces import Choice
 
 # The most names a parameter takes
 MOST_NAMES = 50

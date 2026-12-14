@@ -14,7 +14,7 @@ from pathlib import Path
 
 from harness import LauncherTest, prompts_at
 
-from claude_airlock.dashboard import views
+from claude_airlock.dashboard.trace import views
 from claude_airlock.events import Event, Kind
 from claude_airlock.recording import records
 from claude_airlock.recording.proc.host_health import HealthRecord

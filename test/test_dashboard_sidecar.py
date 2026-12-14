@@ -19,7 +19,6 @@ import pytest
 from harness import LauncherTest, networks_env
 
 from claude_airlock import docker
-from claude_airlock.dashboard import sidecar
 from claude_airlock.dashboard.access import (
     CODE,
     TOKEN,
@@ -27,6 +26,7 @@ from claude_airlock.dashboard.access import (
     read_token,
     token_mark,
 )
+from claude_airlock.dashboard.host import sidecar
 from claude_airlock.errors import Fatal
 from claude_airlock.files import lock_file, private_dir
 from claude_airlock.notice import UserLeft

@@ -1,7 +1,7 @@
 """The views of the traces of conversations as the dashboard reads them
-(dashboard/views.py), as the launcher keeps them for it (dashboard/
-stored.py), and the maker that keeps them as a session runs (dashboard/
-maker.py)."""
+(dashboard/trace/views.py), as the launcher keeps them for it
+(dashboard/data/stored.py), and the maker that keeps them as a session runs
+(dashboard/host/maker.py)."""
 
 from __future__ import annotations
 
@@ -41,17 +41,13 @@ from transcribed import (
 )
 
 from claude_airlock.budget import Budget
-from claude_airlock.dashboard import (
-    conversations,
-    maker,
-    maker_start,
-    stored,
-    views,
-)
-from claude_airlock.dashboard.commands import CommandQuery
-from claude_airlock.dashboard.conversations import Conversations
-from claude_airlock.dashboard.traces import Choice
-from claude_airlock.dashboard.views import TraceView, made_view
+from claude_airlock.dashboard.data import conversations, stored
+from claude_airlock.dashboard.data.conversations import Conversations
+from claude_airlock.dashboard.host import maker, maker_start
+from claude_airlock.dashboard.trace import views
+from claude_airlock.dashboard.trace.sections.commands import CommandQuery
+from claude_airlock.dashboard.trace.traces import Choice
+from claude_airlock.dashboard.trace.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.files import Unreadable
 from claude_airlock.recording import records, started
@@ -80,7 +76,7 @@ PADDING = {"type": "padding", "text": "x" * stored.KEPT_FROM_BYTES}
 BOUNDED = """
 import sys
 sys.path.append(sys.argv[1])
-from claude_airlock.dashboard import maker
+from claude_airlock.dashboard.host import maker
 
 bounded = maker._bounded
 
@@ -888,19 +884,22 @@ class MadeByTest:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         package = tmp_path / "claude_airlock"
-        (package / "dashboard").mkdir(parents=True)
+        (package / "dashboard" / "trace").mkdir(parents=True)
+        (package / "dashboard" / "data").mkdir()
         for name, source in {
             "__init__.py": "",
             "dashboard/__init__.py": "",
-            "dashboard/views.py": "from ..events import Event\n",
-            "dashboard/stored.py": "from .views import made\n",
+            "dashboard/trace/__init__.py": "",
+            "dashboard/data/__init__.py": "",
+            "dashboard/trace/views.py": "from ...events import Event\n",
+            "dashboard/data/stored.py": "from ..trace.views import made\n",
             "events.py": "Event = 1\n",
-            "cli.py": "from .dashboard import stored\n",
+            "cli.py": "from .dashboard.data import stored\n",
         }.items():
             (package / name).write_text(source)
         monkeypatch.setattr(stored, "PACKAGE", package)
         first = stored.made_by.__wrapped__()
-        (package / "cli.py").write_text("from .dashboard import views\n")
+        (package / "cli.py").write_text("from .dashboard.trace import views\n")
         assert stored.made_by.__wrapped__() == first
         (package / "events.py").write_text("Event = 2\n")
         assert stored.made_by.__wrapped__() != first
@@ -929,14 +928,14 @@ class MadeByTest:
         assert {
             "__init__.py",
             "dashboard/__init__.py",
-            "dashboard/views.py",
-            "dashboard/stored.py",
-            "dashboard/traces.py",
-            "dashboard/commands.py",
+            "dashboard/trace/views.py",
+            "dashboard/data/stored.py",
+            "dashboard/trace/traces.py",
+            "dashboard/trace/sections/commands.py",
             "events.py",
             "report/session_trace.py",
         } <= names
-        assert "dashboard/maker.py" not in names
+        assert "dashboard/host/maker.py" not in names
 
 
 class MakerTest(LauncherTest):

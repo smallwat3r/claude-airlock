@@ -16,7 +16,7 @@ from starlette.types import ASGIApp
 
 from ..access import Access, Codes
 from ..api import Wired
-from ..live import MOST_SUBSCRIBERS
+from ..data.live import MOST_SUBSCRIBERS
 from . import problems
 from .dependencies import SERVED, Served
 from .guard import Guard

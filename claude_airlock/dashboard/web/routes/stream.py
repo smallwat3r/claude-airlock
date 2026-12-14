@@ -10,7 +10,7 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ...api import as_json
-from ...live import Message, Subscription
+from ...data.live import Message, Subscription
 from ..dependencies import ServedDep
 from ..responses import Json
 

@@ -15,8 +15,8 @@ import pytest
 from harness import LauncherTest
 
 from claude_airlock.dashboard import api
-from claude_airlock.dashboard.commands import made_commands
-from claude_airlock.dashboard.traces import Choice, Tally, figures_said
+from claude_airlock.dashboard.trace.sections.commands import made_commands
+from claude_airlock.dashboard.trace.traces import Choice, Tally, figures_said
 from claude_airlock.events import Event, Kind, Who, holds_unseen
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started

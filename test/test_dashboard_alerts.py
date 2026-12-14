@@ -1,13 +1,13 @@
 """What of a running session calls for a look at once (see
-dashboard/alerts.py), and of a request the egress proxy denied, the host
+dashboard/trace/alerts.py), and of a request the egress proxy denied, the host
 adding to its allowlist would let through."""
 
 from __future__ import annotations
 
 import pytest
 
-from claude_airlock.dashboard.alerts import alert_of, listable_host
-from claude_airlock.dashboard.traces import MOST_ALLOWABLE, Tally
+from claude_airlock.dashboard.trace.alerts import alert_of, listable_host
+from claude_airlock.dashboard.trace.traces import MOST_ALLOWABLE, Tally
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.net.egress_log import ProxyRequest
 from claude_airlock.report.brief import PREVIEW_WIDTH

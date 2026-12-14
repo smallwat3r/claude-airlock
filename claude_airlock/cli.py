@@ -20,8 +20,8 @@ from . import __version__
 from .action import Action
 from .chat import CHAT_ARGS, Handover, Sandbox, chat
 from .chat.terminal.resizing import kept_from_threads
-from .dashboard.maker_start import views_made
-from .dashboard.sidecar import dashboard, dashboard_held
+from .dashboard.host.maker_start import views_made
+from .dashboard.host.sidecar import dashboard, dashboard_held
 from .docker import RunArg, container_gone, docker_ok
 from .errors import Fatal
 from .notice import UserLeft, warn
@@ -675,7 +675,7 @@ def recorded_session(
         # with the rest
         run_args = planned.placed.checked_args([*planned.args, *agent_args, *api_args])
         # Once the maker of the views has read all it runs, which the
-        # session could change (see dashboard/maker.py)
+        # session could change (see dashboard/host/maker.py)
         maker.ready()
         try:
             planned.placed.refuse_moved()

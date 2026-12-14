@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from claude_airlock import settings
-from claude_airlock.dashboard import sidecar
+from claude_airlock.dashboard.host import sidecar
 from claude_airlock.sandbox.net.socket_proxy import PROXY_RULES
 
 DOCKERFILE_DIR = settings.DOCKERFILE_DIR

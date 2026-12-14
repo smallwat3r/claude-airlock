@@ -21,9 +21,9 @@ from dashboard_harness import (
     wait_until,
 )
 
-from claude_airlock.dashboard import conversations
-from claude_airlock.dashboard.containers import list_containers
-from claude_airlock.dashboard.views import TraceView
+from claude_airlock.dashboard.data import conversations
+from claude_airlock.dashboard.data.containers import list_containers
+from claude_airlock.dashboard.trace.views import TraceView
 from claude_airlock.dashboard.web.routes import conversations as conversation_routes
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.follow import Round

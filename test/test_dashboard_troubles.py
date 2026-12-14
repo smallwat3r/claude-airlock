@@ -1,11 +1,15 @@
 """What went wrong in a conversation as the dashboard says it (see
-dashboard/troubles.py): each event that tells of something wrong, those
-alike once with how many there were, by what each was and the line that
-says what went wrong."""
+dashboard/trace/sections/troubles.py): each event that tells of something
+wrong, those alike once with how many there were, by what each was and the
+line that says what went wrong."""
 
 from __future__ import annotations
 
-from claude_airlock.dashboard.troubles import MOST_TROUBLES, Troubles, cause_of
+from claude_airlock.dashboard.trace.sections.troubles import (
+    MOST_TROUBLES,
+    Troubles,
+    cause_of,
+)
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
 
 ESCAPES = "\x1b]8;;https://evil.test\x07\x1b[2J\u202e"

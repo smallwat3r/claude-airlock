@@ -24,17 +24,17 @@ from packets import (
 )
 from transcribed import PROJECT, call, events, hook
 
-from claude_airlock.dashboard import reach as reach_module
 from claude_airlock.dashboard.api import NO_PLACE, PLACE, numbers_of
-from claude_airlock.dashboard.catalogue import Project, Run, Status
-from claude_airlock.dashboard.reach import (
+from claude_airlock.dashboard.data import reach as reach_module
+from claude_airlock.dashboard.data.catalogue import Project, Run, Status
+from claude_airlock.dashboard.data.reach import (
     NOT_RECORDED,
     Captures,
     Logged,
     Reach,
     Reaches,
 )
-from claude_airlock.dashboard.traces import (
+from claude_airlock.dashboard.trace.traces import (
     LINE_KEPT,
     LINES_KEPT,
     LINES_LISTED,
@@ -46,7 +46,7 @@ from claude_airlock.dashboard.traces import (
     figures_said,
     shown_of,
 )
-from claude_airlock.dashboard.views import NEAR_EVENTS, made_view
+from claude_airlock.dashboard.trace.views import NEAR_EVENTS, made_view
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.net.capture import session_capture
 from claude_airlock.recording.net.connection import Went

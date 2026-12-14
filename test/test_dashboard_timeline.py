@@ -1,15 +1,15 @@
-"""The timeline of a conversation (see dashboard/timeline.py): when each
-call ran and for how long, Claude's own and its subagents', the model's
-steps, the connections opened and the moments marked, the first of each
-said and all counted, and what each tool's calls took in all."""
+"""The timeline of a conversation (see dashboard/trace/sections/timeline.py):
+when each call ran and for how long, Claude's own and its subagents', the
+model's steps, the connections opened and the moments marked, the first of
+each said and all counted, and what each tool's calls took in all."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from claude_airlock.dashboard import timeline as timeline_module
-from claude_airlock.dashboard.timeline import SLOWEST, Timeline
-from claude_airlock.dashboard.views import Section, made_view
+from claude_airlock.dashboard.trace.sections import timeline as timeline_module
+from claude_airlock.dashboard.trace.sections.timeline import SLOWEST, Timeline
+from claude_airlock.dashboard.trace.views import Section, made_view
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

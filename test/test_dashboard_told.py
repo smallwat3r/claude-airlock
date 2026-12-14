@@ -1,10 +1,10 @@
-"""What a conversation was told and how it was set (see dashboard/told.py):
-the files of instructions and the texts put before the model, the skills
-listed, the hooks by how their runs ended, the switches of mode and model,
-the errors of the API, the memory, what was published, and the signs of
-planted instructions by where each was read. And the entries of the
-transcript taken out or put in, as a trace's header flags them (see
-Tally)."""
+"""What a conversation was told and how it was set (see
+dashboard/trace/sections/told.py): the files of instructions and the texts
+put before the model, the skills listed, the hooks by how their runs ended,
+the switches of mode and model, the errors of the API, the memory, what was
+published, and the signs of planted instructions by where each was read. And
+the entries of the transcript taken out or put in, as a trace's header flags
+them (see Tally)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from pathlib import Path
 
 from transcribed import at, events, system
 
-from claude_airlock.dashboard.told import MOST_TOLD, Told
-from claude_airlock.dashboard.traces import Tally
-from claude_airlock.dashboard.views import made_view
+from claude_airlock.dashboard.trace.sections.told import MOST_TOLD, Told
+from claude_airlock.dashboard.trace.traces import Tally
+from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

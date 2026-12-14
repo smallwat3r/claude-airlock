@@ -14,7 +14,7 @@ from fastapi import Path as InPath
 
 from ..access import Access, Codes
 from ..api import SEGMENT, Dashboard
-from ..live import Hub, LiveFeed
+from ..data.live import Hub, LiveFeed
 
 # What the lifespan of the app names what it holds by, see factory.py
 SERVED = "served"

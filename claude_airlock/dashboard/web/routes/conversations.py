@@ -21,8 +21,8 @@ import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request
 
 from ...api import Stale
-from ...conversations import BeingRead
-from ...views import Section
+from ...data.conversations import BeingRead
+from ...trace.views import Section
 from ..dependencies import DashboardDep, Segment
 from ..params import CommandsAsked, EventAsked, EventsAsked
 from ..responses import Json, being_read

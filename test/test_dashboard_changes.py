@@ -1,13 +1,17 @@
-"""The files a conversation changed (see dashboard/changes.py): each with
-the calls that changed it, when, in which turn, why, the lines added and
-removed, and whether the call failed."""
+"""The files a conversation changed (see dashboard/trace/sections/changes.py):
+each with the calls that changed it, when, in which turn, why, the lines
+added and removed, and whether the call failed."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from claude_airlock.dashboard.changes import MOST_CHANGES, MOST_FILES, Changes
-from claude_airlock.dashboard.views import Section, TraceView, made_view
+from claude_airlock.dashboard.trace.sections.changes import (
+    MOST_CHANGES,
+    MOST_FILES,
+    Changes,
+)
+from claude_airlock.dashboard.trace.views import Section, TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

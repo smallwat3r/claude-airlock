@@ -160,7 +160,7 @@ def errors_in(log: IO[str]) -> Iterator[None]:
     its kind: for a thread that works behind a session, whose terminal
     the launcher's error output is. What docker says as it fetches an
     image or refuses a container would be written into Claude's screen
-    (see _bring_up of dashboard/sidecar.py)."""
+    (see _bring_up of dashboard/host/sidecar.py)."""
     before = getattr(_held, "errors", None)
     _held.errors = log
     try:

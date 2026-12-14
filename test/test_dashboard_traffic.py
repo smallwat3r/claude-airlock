@@ -1,5 +1,5 @@
 """What the dashboard draws of the traffic of a place over time (see
-Traffic of dashboard/destinations.py): in fixed buckets of a span, a
+Traffic of dashboard/trace/destinations.py): in fixed buckets of a span, a
 bucket where something was carried never drawn empty, within a bounded
 memory whatever a session did, and of the page of the network by the
 runs that reached each place (see said_over_time of reach.py)."""
@@ -8,14 +8,14 @@ import math
 
 import pytest
 
-from claude_airlock.dashboard.catalogue import Project, Run, Status
-from claude_airlock.dashboard.destinations import (
+from claude_airlock.dashboard.data.catalogue import Project, Run, Status
+from claude_airlock.dashboard.data.reach import Reach, said_over_time, summed
+from claude_airlock.dashboard.trace.destinations import (
     TRAFFIC,
     Destination,
     Traffic,
     add_told,
 )
-from claude_airlock.dashboard.reach import Reach, said_over_time, summed
 from claude_airlock.events import Event, Kind, Who
 
 START = 1_765_400_000.0

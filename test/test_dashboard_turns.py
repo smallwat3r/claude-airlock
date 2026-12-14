@@ -1,16 +1,16 @@
-"""The turns of a conversation (see dashboard/turns.py): each from a prompt
-to the next, where its time went, what it called, used, changed and
-reached, and its events chosen by turn:N."""
+"""The turns of a conversation (see dashboard/trace/sections/turns.py): each
+from a prompt to the next, where its time went, what it called, used,
+changed and reached, and its events chosen by turn:N."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from claude_airlock.dashboard.api import NO_TURN, TURN_NUMBER, numbers_of
-from claude_airlock.dashboard.traces import Choice
-from claude_airlock.dashboard.turns import MOST_TURNS, Turns, covered
-from claude_airlock.dashboard.values import SAID_WIDTH
-from claude_airlock.dashboard.views import Section, TraceView, made_view
+from claude_airlock.dashboard.trace.sections.turns import MOST_TURNS, Turns, covered
+from claude_airlock.dashboard.trace.traces import Choice
+from claude_airlock.dashboard.trace.values import SAID_WIDTH
+from claude_airlock.dashboard.trace.views import Section, TraceView, made_view
 from claude_airlock.events import Event, Kind, Stage, Who
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures

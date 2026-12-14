@@ -20,7 +20,11 @@ from urllib.parse import urlsplit
 from records import require
 
 from claude_airlock.dashboard.access import read_token
-from claude_airlock.dashboard.sidecar import DASHBOARD, DASHBOARD_DOCKER, TOKEN_FILE
+from claude_airlock.dashboard.host.sidecar import (
+    DASHBOARD,
+    DASHBOARD_DOCKER,
+    TOKEN_FILE,
+)
 from claude_airlock.settings import detect_host
 
 address = urlsplit(sys.argv[1])

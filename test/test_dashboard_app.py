@@ -23,7 +23,7 @@ from harness import LauncherTest
 from starlette.types import ASGIApp
 
 from claude_airlock.dashboard import __main__ as dashboard_main
-from claude_airlock.dashboard import sidecar, web
+from claude_airlock.dashboard import web
 from claude_airlock.dashboard.access import (
     CODE_SECONDS,
     IMPORT_MAP_HASH,
@@ -33,7 +33,8 @@ from claude_airlock.dashboard.access import (
     made_token,
 )
 from claude_airlock.dashboard.api import wired
-from claude_airlock.dashboard.live import MOST_SUBSCRIBERS
+from claude_airlock.dashboard.data.live import MOST_SUBSCRIBERS
+from claude_airlock.dashboard.host import sidecar
 from claude_airlock.dashboard.web import connections, guard
 from claude_airlock.dashboard.web.routes import pages, stream
 from claude_airlock.files import private_dir
