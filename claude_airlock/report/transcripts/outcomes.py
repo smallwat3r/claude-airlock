@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,7 +19,7 @@ from ...paths import is_within
 from ...recording.procwatch import Secrets
 from ...settings import CONTAINER_HOME
 from ..brief import PREVIEW_WIDTH
-from .entries import block_text, counted, every, local_time
+from .entries import DATED_AHEAD_WITHIN, block_text, counted, every, local_time
 from .kinds import Block
 from .planted import Planted, flagged, planted
 
@@ -471,6 +472,20 @@ def result_planted(tool: str, output: str, source: str = "") -> tuple[Planted, .
     return planted(output, source) if is_read(tool) else ()
 
 
+def took(started: datetime | None, finished: datetime | None) -> float | None:
+    """How long a call took, from when it was issued to when its result
+    was written: none where either does not say, where the result is
+    dated before its call, or after now by more than a clock drifts (see
+    DATED_AHEAD_WITHIN), past the end of any session. The times are the
+    session's to write, and a result dated thousands of years ahead says
+    nothing of how long its call took."""
+    if started is None or finished is None or finished < started:
+        return None
+    if finished.timestamp() > time.time() + DATED_AHEAD_WITHIN:
+        return None
+    return round((finished - started).total_seconds(), 3)
+
+
 def outcome(
     started: datetime | None,
     entry: dict,
@@ -508,11 +523,7 @@ def outcome(
     return Outcome(
         failed=failed,
         output=output,
-        seconds=(
-            round((finished - started).total_seconds(), 3)
-            if started and finished
-            else None
-        ),
+        seconds=took(started, finished),
         decision=_decided(entry),
         interrupted=noted.get("interrupted") is True,
         exit_meaning=meaning if isinstance(meaning, str) else "",

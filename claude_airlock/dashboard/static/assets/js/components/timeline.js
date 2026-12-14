@@ -160,22 +160,32 @@ const LANES = Object.freeze({
 /**
  * The spans of time something happened in, in order and joined where
  * they meet: the turns, the calls, and the steps, connections and marks,
- * each a moment
+ * each a moment. Each within the timeline's first event and its last, or
+ * when its transcript was last written where that is later, as a call
+ * whose result came last ran to it: a call's time is the session's to
+ * write, and one said to run thousands of years would have the axis run
+ * that far, all else drawn in its first pixels.
  * @param {TimelineAnswer} answer
+ * @param {number | null} [written] When its transcript was last written
  * @returns {[number, number][]}
  */
-export function activity(answer) {
-  /** @type {[number, number][]} */
+export function activity(answer, written = null) {
+  const start = answer.start ?? -Infinity;
+  const ends = [answer.end, written].filter(fmt.isNumber);
+  const end = ends.length ? Math.max(...ends) : Infinity;
+  /**
+   * @param {number} from
+   * @param {number} to
+   * @returns {[number, number]}
+   */
+  const within = (from, to) => [
+    Math.min(end, Math.max(start, from)),
+    Math.min(end, Math.max(start, to)),
+  ];
   const spans = [
-    ...answer.turns.map(
-      (turn) => /** @type {[number, number]} */ ([turn.start, turn.start + turn.took]),
-    ),
-    ...answer.calls.map(
-      (call) => /** @type {[number, number]} */ ([call.t, call.t + call.seconds]),
-    ),
-    ...[...answer.steps, ...answer.net, ...answer.marks].map(
-      (one) => /** @type {[number, number]} */ ([one.t, one.t]),
-    ),
+    ...answer.turns.map((turn) => within(turn.start, turn.start + turn.took)),
+    ...answer.calls.map((call) => within(call.t, call.t + call.seconds)),
+    ...[...answer.steps, ...answer.net, ...answer.marks].map((one) => within(one.t, one.t)),
   ];
   spans.sort((a, b) => a[0] - b[0]);
   /** @type {[number, number][]} */
@@ -949,10 +959,11 @@ function HealthAreas({ lanes, tops, health, axis }) {
 }
 
 /**
- * The timeline of a conversation, see the module
- * @param {{ answer: TimelineAnswer, agents: readonly TraceAgent[], health: readonly HealthPoint[], slug: string, id: string }} props
+ * The timeline of a conversation, see the module. written: when its
+ * transcript was last written, see activity.
+ * @param {{ answer: TimelineAnswer, agents: readonly TraceAgent[], health: readonly HealthPoint[], written: number | null, slug: string, id: string }} props
  */
-export function Timeline({ answer, agents, health, slug, id }) {
+export function Timeline({ answer, agents, health, written, slug, id }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
   const svg = useRef(/** @type {SVGSVGElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
@@ -961,7 +972,7 @@ export function Timeline({ answer, agents, health, slug, id }) {
   const [chosen, setChosen] = useState(/** @type {string | null} */ (null));
   const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
 
-  const spans = useMemo(() => activity(answer), [answer]);
+  const spans = useMemo(() => activity(answer, written), [answer, written]);
   const healthy = health.length > 1;
   const { lanes, laneOf } = useMemo(
     () => lanesOf(answer, agents, healthy),

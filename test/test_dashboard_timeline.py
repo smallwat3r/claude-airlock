@@ -5,7 +5,10 @@ each said and all counted, and what each tool's calls took in all."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+
+import transcribed
 
 from claude_airlock.dashboard.trace.sections import timeline as timeline_module
 from claude_airlock.dashboard.trace.sections.timeline import SLOWEST, Timeline
@@ -233,3 +236,28 @@ def test_a_view_holds_its_timeline_and_its_summary_what_each_tool_took():
     view = made_view(Path("c.jsonl"), trace, 5.0)
     assert [one["tool"] for one in view.section(Section.TIMELINE)["calls"]] == ["Bash"]
     assert view.summary()["timed"]["tools"][0]["seconds"] == 2.0
+
+
+def test_a_result_dated_ahead_or_before_its_call_took_no_time():
+    entries = [
+        transcribed.prompt("go"),
+        transcribed.call("t1", "SlowTool", 1, why="dated ahead"),
+        {**transcribed.result("t1", "done", 2), "timestamp": "8000-01-01T00:00:00Z"},
+        transcribed.call("t2", "BackTool", 3, why="dated back"),
+        {**transcribed.result("t2", "done", 4), "timestamp": "2001-01-01T00:00:00Z"},
+        transcribed.call("t3", "Bash", 5, command="make"),
+        transcribed.result("t3", "ok", 7),
+    ]
+    timeline = made(*transcribed.events(entries))
+    said = timeline.said()
+    start = datetime.fromisoformat(transcribed.at(0)).timestamp()
+    assert [
+        (one["t"] - start, one["tool"], one["seconds"]) for one in said["calls"]
+    ] == [
+        (1.0, "SlowTool", 0.0),
+        (3.0, "BackTool", 0.0),
+        (5.0, "Bash", 2.0),
+    ]
+    assert (said["start"] - start, said["end"] - start) == (0.0, 5.0)
+    slowest = timeline.timed()["slowest"]
+    assert [(one["tool"], one["seconds"]) for one in slowest] == [("Bash", 2.0)]

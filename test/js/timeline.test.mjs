@@ -72,6 +72,26 @@ test("what happened is joined where it meets, a moment its own span", () => {
   ]);
 });
 
+test("a call said to run past the timeline's end is drawn to its end, or to its last line", () => {
+  // A result the session dated in the year 8000
+  const ahead = { ...NOTHING, calls: [call(1500, 188491306414.2, "SlowTool")] };
+  assert.deepEqual(activity(ahead), [[1500, 2000]]);
+  const turned = { ...ahead, turns: [{ n: 1, start: 1000, took: 188491306914.2, prompt: "go" }] };
+  assert.deepEqual(activity(turned), [[1000, 2000]]);
+  const axis = foldedAxis(activity(turned), null, 0, 1000);
+  assert.deepEqual([axis.from, axis.to], [1000, 2000]);
+  assert.equal(axis.x(1500), 500);
+  // The last call, whose result came after the last event, runs to when
+  // its line was written
+  const last = { ...NOTHING, end: 1500, calls: [call(1500, 60, "Bash")] };
+  assert.deepEqual(activity(last, 1560), [[1500, 1560]]);
+  assert.deepEqual(activity(ahead, 2100), [[1500, 2100]]);
+  // A timeline that says no first or last event bounds nothing
+  assert.deepEqual(activity({ ...NOTHING, start: null, end: null, calls: [call(5, 2, "Read")] }), [
+    [5, 7],
+  ]);
+});
+
 test("a pause past a minute is folded to a narrow gap, the runs as wide as they were long", () => {
   const axis = foldedAxis(
     [

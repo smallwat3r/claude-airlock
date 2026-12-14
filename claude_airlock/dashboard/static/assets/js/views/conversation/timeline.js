@@ -28,6 +28,7 @@ export function TimelineSection({ slug, id, trace }) {
     answer,
     agents: trace.agents,
     health: trace.tally.health.points,
+    written: trace.figures.last,
     slug,
     id,
   });

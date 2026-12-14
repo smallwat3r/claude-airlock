@@ -2618,6 +2618,18 @@ class DuringTest:
         ]
         assert made_during([*ran, *back], 25) == ["(no call running)"]
 
+    def test_a_result_dated_ahead_or_before_its_call_says_no_time(self):
+        ran = transcribed.call("t1", "Bash", 10, command=self.CURL)
+        for stamp in ("8000-01-01T00:00:00.000Z", "2001-01-01T00:00:00.000Z"):
+            dated = {**transcribed.result("t1", "ok", 15), "timestamp": stamp}
+            (shown,) = events([ran, dated])
+            assert shown.details == [f"$ {self.CURL}", "result: ok, 1 line out"]
+            assert "seconds" not in shown.fields
+            # Nor is its call running for as long as that time would say
+            assert made_during([prompt("hi"), ran, dated], 25) == ["(no call running)"]
+        (shown,) = events([ran, transcribed.result("t1", "ok", 15)])
+        assert shown.details[1] == "result: ok, 5.0s, 1 line out"
+
     def test_a_line_dated_ahead_moves_no_line_after_it(self):
         ahead = {**prompt("later"), "timestamp": "2200-01-01T00:00:00Z"}
         ran = [
