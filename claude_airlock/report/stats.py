@@ -41,7 +41,7 @@ from .records.tally import RecordTally
 from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace
 from .transcripts.programs import programs
-from .transcripts.summary import Tokens
+from .transcripts.summary import Flag, Tokens, marked
 
 # Of each kind of thing counted by its name (a destination, a program, a
 # path), how many names are kept
@@ -296,12 +296,6 @@ class Network:
             self.uploaded += _count(event.fields.get("bytes_out"))
 
 
-def _marked(events: list[Event], field: str) -> int:
-    """How many events are marked by a field, see session_trace.py: what
-    was taken out of a transcript, or put in it."""
-    return sum(bool(event.fields.get(field)) for event in events)
-
-
 @dataclass
 class Stats:
     """The sums of the sessions added to it (see add): of a project, of
@@ -357,8 +351,8 @@ class Stats:
             outside_sandbox=traced.flagged.outside,
             secrets_calls=traced.flagged.secrets,
             outside_project=len(written.outside),
-            removed=_marked(traced.events, "removed"),
-            put_in=_marked(traced.events, "put_in"),
+            removed=traced.flagged_events(Flag.REMOVED),
+            put_in=traced.flagged_events(Flag.PUT_IN),
         )
         self.flags += flags
         # The containers that went out through the egress proxy, by its
@@ -393,8 +387,7 @@ class Stats:
         if (
             not event.call
             or values.get("tool") != COMMAND_TOOL
-            or values.get("removed")
-            or values.get("put_in")
+            or marked(event)
             or not isinstance(command, str)
         ):
             return

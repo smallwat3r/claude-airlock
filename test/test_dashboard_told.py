@@ -4,7 +4,7 @@ put before the model, the skills listed, the hooks by how their runs ended,
 the switches of mode and model, the errors of the API, the memory, what was
 published, and the signs of planted instructions by where each was read. And
 the entries of the transcript taken out or put in, as a trace's header flags
-them (see Tally)."""
+them (see flagged_said)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from transcribed import at, events, system
 
 from claude_airlock.dashboard.trace.sections.told import MOST_TOLD, Told
-from claude_airlock.dashboard.trace.traces import Tally
+from claude_airlock.dashboard.trace.traces import flagged_said
 from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.report.session_trace import SessionTrace
@@ -223,10 +223,13 @@ def test_a_change_published_and_a_pull_request_linked_say_its_number_alike():
 
 
 def test_what_was_taken_out_of_the_transcript_and_put_in_is_counted():
-    found = Tally()
-    for fields in [{"removed": True}, {"put_in": True}, {"removed": 1}]:
-        found.add(Event(1.0, Who.CLAUDE, Kind.REPLY, ["x"], fields))
-    assert (found.removed, found.put_in) == (1, 1)
+    found = [
+        Event(1.0, Who.CLAUDE, Kind.REPLY, ["x"], fields)
+        for fields in [{"removed": True}, {"put_in": True}, {"removed": 1}]
+    ]
+    trace = SessionTrace([], found, session_figures([], "/project"), "", 0, Flagged())
+    flagged = flagged_said(trace)
+    assert (flagged["removed"], flagged["put_in"]) == (1, 1)
 
 
 def test_what_the_session_wrote_is_said_on_one_line_and_each_list_bounded():

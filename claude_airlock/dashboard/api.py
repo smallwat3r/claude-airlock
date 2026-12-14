@@ -29,7 +29,8 @@ route reads, none changes anything.
                                              its records and the runs
                                              it was written in
   GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&q=...
-      &order=&offset=&limit=]                its events, those chosen,
+      &flag=&not_flag=&order=&offset=&limit=]
+                                             its events, those chosen,
                                              a page at a time, the
                                              latest first with order=desc
   GET .../ID/events/N[?made=MADE]            one event, whole: with made,

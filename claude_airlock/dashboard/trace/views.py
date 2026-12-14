@@ -13,7 +13,8 @@ database that a page asks a part of at a time.
             of it (see Shown.listed), the lines kept of it, its values as
             --trace --json writes them (none past MOST_KEPT_BYTES), and
             what a choice tells it by (see Choice): what ties it to
-            others among it (see ties.py)
+            others among it (see ties.py), and what it is flagged for as
+            the header counts what was flagged (see SessionTrace.flags)
   commands  each command it ran (see commands.py): what a list gives of
             it, and what a query tells it by and puts it in order by
 
@@ -59,6 +60,7 @@ from ...report.session_trace import (
     SessionTrace,
     traced_session,
 )
+from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
@@ -139,7 +141,7 @@ HELD_ABOUT = ("made", "events", "commands", "settled", "span", "spent", "why")
 SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
 # What adds an event and a command to a view
-EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
@@ -151,6 +153,7 @@ CREATE TABLE events (
     call INTEGER NOT NULL,
     wrong INTEGER NOT NULL,
     ties TEXT NOT NULL,
+    flags TEXT NOT NULL,
     listed TEXT NOT NULL,
     kept BLOB NOT NULL,
     text BLOB NOT NULL,
@@ -255,19 +258,27 @@ def _inflated(blob: bytes) -> str:
     return zlib.decompress(blob).decode("utf-8", "surrogatepass")
 
 
+def _between_commas(values: Iterable[str]) -> str:
+    """Values each between commas, for a query to find one by its name
+    with its commas, none of them as nothing."""
+    joined = "".join(f",{value}" for value in values)
+    return f"{joined}," if joined else ""
+
+
 def _event_row(
     place: int,
     shown: Shown,
     tied: Tied,
+    flags: Iterable[Flag],
     whole: str | None,
     worked: Worked[bytes, bytes] | None,
 ) -> tuple[object, ...]:
-    """An event as its row holds it: what ties it to others each between
-    commas, for a choice to find it by one (see ties.py), and as a list
-    gives it, with the value a page follows it by, and whether its link
-    ties it to no other event, said of those alone."""
+    """An event as its row holds it: what ties it to others and what it
+    is flagged for, each between commas, for a choice to find it by one
+    (see ties.py and SessionTrace.flags), and as a list gives it, with
+    the value a page follows it by, and whether its link ties it to no
+    other event, said of those alone."""
     kept = json.dumps([shown.lines, shown.alerts, shown.more])
-    ties = tied.ties[place]
     listed = {**shown.listed(place), "follow": tied.followed(place)}
     if tied.alone(shown.link):
         listed["alone"] = True
@@ -277,7 +288,8 @@ def _event_row(
         _held(shown.what),
         int(shown.call),
         shown.wrong,
-        "".join(f",{value}" for value in ties) + ("," if ties else ""),
+        _between_commas(tied.ties[place]),
+        _between_commas(sorted(flags)),
         json.dumps(listed),
         _deflated(kept, worked),
         _held(shown.text),
@@ -363,10 +375,21 @@ def _chosen(
     for text in choice.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))
-    if choice.links:
-        clauses.append(f"({' OR '.join(['instr(ties, ?) > 0'] * len(choice.links))})")
-        given += [f",{value}," for value in sorted(choice.links)]
+    for column, values, among in (
+        ("ties", choice.links, ""),
+        ("flags", choice.flags, ""),
+        ("flags", choice.not_flags, "NOT "),
+    ):
+        if values:
+            clauses.append(f"{among}({_any_of(column, len(values))})")
+            given += [f",{value}," for value in sorted(values)]
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), given
+
+
+def _any_of(column: str, count: int) -> str:
+    """The clause of the rows whose column holds any of so many values,
+    each given between commas, see _between_commas."""
+    return " OR ".join([f"instr({column}, ?) > 0"] * count)
 
 
 def _turns_spanned(
@@ -752,7 +775,8 @@ def made_view(
                 collector.add(place, event)
             whole = event_json(session, event) if kept < MOST_KEPT_BYTES else None
             kept += len(whole or "")
-            row = _event_row(place, shown_of(event), ties, whole, deflated)
+            flags = traced.flags(place)
+            row = _event_row(place, shown_of(event), ties, flags, whole, deflated)
             rows.append(row)
             if len(rows) >= ROWS_AT_ONCE:
                 db.executemany(EVENT_ADDED, rows)
@@ -768,7 +792,7 @@ def made_view(
         "header": list(traced.header),
         "title": traced.title,
         "figures": figures_said(traced.figures),
-        "flagged": flagged_said(traced.planted, traced.flagged, tally),
+        "flagged": flagged_said(traced),
         "events": len(traced.events),
         "tally": tally.said(),
         **{name.value: collector.said() for name, collector in sections.items()},

@@ -17,7 +17,7 @@ import dataclasses
 import functools
 import math
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,10 +66,13 @@ from .transcripts.planted import (
     signs_kept,
 )
 from .transcripts.summary import (
+    PUT_IN_FIELD,
+    REMOVED_FIELD,
     Figures,
+    Flag,
     Flagged,
-    flagged_shown,
-    planted_shown,
+    flagging,
+    marked,
     session_figures,
     summary,
 )
@@ -150,7 +153,9 @@ class SessionTrace:
     was over as its records were read (see Recorded): a trace made again
     once one that ran is over has what the launcher copied out of it.
     With the time its records were looked through for, from when to
-    when, none where none was (see _when_ran)."""
+    when, none where none was (see _when_ran), and the events each of
+    those counts of what was flagged counts, by their places (see
+    Flagging)."""
 
     header: list[str]
     events: list[Event]
@@ -160,6 +165,18 @@ class SessionTrace:
     flagged: Flagged
     settled: bool = True
     span: tuple[float, float] | None = None
+    counted: Mapping[int, frozenset[Flag]] = field(default_factory=dict)
+
+    def flags(self, place: int) -> frozenset[Flag]:
+        """What the event at a place is flagged for, as the header counts
+        what was flagged: what is counted of it (see Flagging), or what
+        it is marked as (see marked)."""
+        return self.counted.get(place, frozenset()) | marked(self.events[place])
+
+    def flagged_events(self, flag: Flag) -> int:
+        """How many of its events are flagged for flag, see flags: of an
+        entry taken out of a transcript or put in, how many there were."""
+        return sum(flag in self.flags(place) for place in range(len(self.events)))
 
 
 def trace_budget() -> Budget:
@@ -190,7 +207,7 @@ def removed_events(
     transcript still has, see taken_out_events: a result that was taken
     out or altered while its call was left is one of them."""
     events = taken_out_events(gone, left, project_dir, options)
-    return _marked(events, REMOVED, "removed")
+    return _marked(events, REMOVED, REMOVED_FIELD)
 
 
 def put_in_events(
@@ -202,7 +219,7 @@ def put_in_events(
     removed_events): a result put in the place of another is named after
     its call, and a call put in is told with its result."""
     events = taken_out_events(put_in, copied, project_dir, options)
-    return _marked(events, PUT_IN, "put_in")
+    return _marked(events, PUT_IN, PUT_IN_FIELD)
 
 
 def _marked(events: list[Event], said: str, field: str) -> list[Event]:
@@ -638,7 +655,7 @@ def _traced(
     # Counted from the events: what was read and called is looked
     # through once
     about = [event for side in sides for event in side.known]
-    planted, flagged = planted_shown(about), flagged_shown(about)
+    flagged = flagging(about)
     taken = [event for side in sides for event in side.taken]
     # Each transcript in the order of its lines, which says what of them
     # is dated back or ahead, for the header
@@ -671,7 +688,7 @@ def _traced(
         *_session_header(own, subagents, named, unread, taken),
         *_dated_header(placing),
         *_budget_header(reading, compared_short),
-        *summary(entries, project_dir, planted, flagged, figures),
+        *summary(entries, project_dir, flagged.planted, flagged.calls, figures),
         *(
             labelled("sandbox", start_summary(event))
             for event in noted
@@ -684,4 +701,14 @@ def _traced(
     placing.happened([*net_events, *noted])
     events = placing.ordered(Timeline(), chosen)
     settled = recorded is None or recorded.settled
-    return SessionTrace(header, events, figures, named, planted, flagged, settled, span)
+    return SessionTrace(
+        header,
+        events,
+        figures,
+        named,
+        flagged.planted,
+        flagged.calls,
+        settled,
+        span,
+        flagged.flags(events),
+    )

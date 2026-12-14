@@ -46,15 +46,15 @@ from ..data.queries import (
 from ..trace.sections.commands import CommandQuery, CommandSort
 from ..trace.traces import Choice
 
-# The most names a parameter takes, and of link, turn and near the most
-# values once split on commas, see EventsAsked.counted
+# The most names a parameter takes, and of link, turn, near, flag and
+# not_flag the most values once split on commas, see EventsAsked.counted
 MOST_NAMES = 50
 # The latest time a parameter takes, the year 5138: past any a run had
 MOST_WHEN = 1e11
 
 Names = Annotated[list[str], Field(max_length=MOST_NAMES)]
-# Of link, turn and near, which are counted once split on commas, as a
-# page writes them, see EventsAsked.counted
+# Of link, turn, near, flag and not_flag, which are counted once split on
+# commas, as a page writes them, see EventsAsked.counted
 Terms = list[str]
 Words = Annotated[list[str], Field(max_length=MOST_TEXTS)]
 Order = Literal["asc", "desc"]
@@ -212,9 +212,11 @@ class EventsAsked(Asked):
     for those that tell of something wrong and 0 for the others (see
     switch_of), the words they hold every one of (see searched), the
     values of what ties them (see links_of), the numbers of turns and
-    ranges of them (see turns_of), and the places of events those around
-    which are asked for (see numbers_of). In the order they happened
-    unless asked for the latest first."""
+    ranges of them (see turns_of), the places of events those around
+    which are asked for (see numbers_of), and what they are flagged for,
+    flag for any of those named and not_flag for none of them, each by
+    the name of a Flag of summary.py (see lowered). In the order they
+    happened unless asked for the latest first."""
 
     who: Names = []
     what: Names = []
@@ -223,6 +225,8 @@ class EventsAsked(Asked):
     link: Terms = []
     turn: Terms = []
     near: Terms = []
+    flag: Terms = []
+    not_flag: Terms = []
     call: Switch = None
     wrong: Switch = None
     q: Words = []
@@ -235,15 +239,17 @@ class EventsAsked(Asked):
         return self.order == "desc"
 
     def counted(self) -> None:
-        """Refuse more than MOST_NAMES values of link, turn or near once
-        split on commas, see OutOfBounds: each is an OR term of the query
-        of a view's database, which SQLite holds to a depth of 1000, and
-        the 16 KB of a request's head hold thousands. A range of turns is
-        one value, however many it holds."""
+        """Refuse more than MOST_NAMES values of link, turn, near, flag
+        or not_flag once split on commas, see OutOfBounds: each is an OR
+        term of the query of a view's database, which SQLite holds to a
+        depth of 1000, and the 16 KB of a request's head hold thousands.
+        A range of turns is one value, however many it holds."""
         for name, given, besides in (
             ("link", self.link, ""),
             ("turn", self.turn, ", a range of them such as 1-999 is one"),
             ("near", self.near, ""),
+            ("flag", self.flag, ""),
+            ("not_flag", self.not_flag, ""),
         ):
             count = sum(bool(part) for value in given for part in value.split(","))
             if count > MOST_NAMES:
@@ -266,4 +272,6 @@ class EventsAsked(Asked):
             turns=turns,
             turn_ranges=turn_ranges,
             near=numbers_of(self.near, PLACE, NO_PLACE),
+            flags=lowered(self.flag),
+            not_flags=lowered(self.not_flag),
         )

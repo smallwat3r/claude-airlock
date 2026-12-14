@@ -6,9 +6,10 @@ writes in its transcript, with what a session chooses in them (the paths
 it opens, the programs it runs, the names it looks up, the tools it names
 after the kinds of the record) and fields missing or of another type.
 
-The record is counted once for both (see RecordTally of tally.py): a
-count either side makes again on its own, without a guard the other has,
-is found here."""
+The record is counted once for both (see RecordTally of tally.py), and
+what a trace flagged by its events (see SessionTrace.flags): a count
+either side makes again on its own, without a guard the other has, is
+found here."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from collections.abc import Callable
 
 import pytest
 
-from claude_airlock.dashboard.trace.traces import Tally
+from claude_airlock.dashboard.trace.traces import Tally, flagged_said
 from claude_airlock.events import Event, Kind, Stage, Who, Wrong
 from claude_airlock.recording.doors import UNRECORDED
 from claude_airlock.recording.net.connection import Went
@@ -26,7 +27,12 @@ from claude_airlock.recording.proc import secrets
 from claude_airlock.report.records.predicates import proxied_containers
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Stats
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
+from claude_airlock.report.transcripts.summary import (
+    PUT_IN_FIELD,
+    REMOVED_FIELD,
+    Flagged,
+    session_figures,
+)
 from claude_airlock.settings import EGRESS_PORT
 
 # The seeds, and how many events each makes: thousands in all, within
@@ -80,6 +86,9 @@ NAMES = (*(kind.value for kind in Kind), "Bash", "Read", "Exec", "secret ", "doc
 # The kinds of a use of a door only counted, as SessionUses of doors.py
 # writes them, and some it does not
 COUNTED = ("sign", "refused sign", "refused", "GET /x", "refusedsign", " refused x")
+# What an event says of being taken out of a transcript or put in, as
+# session_trace.py marks one (True), and of other types
+MARKS = (True, True, 1, "yes", "true", False, None, [True])
 
 
 @dataclasses.dataclass
@@ -224,6 +233,21 @@ def hostile_events(seed: int) -> list[Event]:
     return [made.event(1000.0 + at) for at in range(EVENTS)]
 
 
+def marked(events: list[Event], seed: int) -> list[Event]:
+    """Those events, some of them marked as taken out of a transcript
+    or put in, or both, by a value of any type."""
+    rng = random.Random(-1 - seed)  # noqa: S311
+    for event in events:
+        for name in (REMOVED_FIELD, PUT_IN_FIELD):
+            if rng.random() < 0.1:
+                event.fields[name] = rng.choice(MARKS)
+    return events
+
+
+def traced(events: list[Event]) -> SessionTrace:
+    return SessionTrace([], events, session_figures([], "/p"), "", 0, Flagged())
+
+
 def both(events: list[Event]) -> tuple[dict, Stats]:
     """What the dashboard's view and --trace stats make of a trace of
     those events."""
@@ -231,8 +255,7 @@ def both(events: list[Event]) -> tuple[dict, Stats]:
     for event in events:
         tally.add(event)
     stats = Stats("/p")
-    figures = session_figures([], "/p")
-    stats.add("0a", SessionTrace([], events, figures, "", 0, Flagged()))
+    stats.add("0a", traced(events))
     return tally.said(), stats
 
 
@@ -259,3 +282,16 @@ class TalliesTest:
         made = totals["connections"] + totals["requests"] + network.inbound
         assert said["network"]["connections"] == made > 0
         assert said["network"]["denied"] == totals["denied"] > 0
+
+    def test_what_was_taken_out_and_put_in_is_counted_alike(self, seed):
+        trace = traced(marked(hostile_events(seed), seed))
+        stats = Stats("/p")
+        stats.add("0a", trace)
+        flagged = flagged_said(trace)
+        counted = (flagged["removed"], flagged["put_in"])
+        assert counted == (stats.flags.removed, stats.flags.put_in)
+        assert min(counted) > 0
+        # By the mark the trace gives them alone, True, not by a value
+        # that reads as true
+        for name, one in zip((REMOVED_FIELD, PUT_IN_FIELD), counted, strict=True):
+            assert one < sum(bool(event.fields.get(name)) for event in trace.events)

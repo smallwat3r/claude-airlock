@@ -9,6 +9,7 @@ events.py."""
 
 from __future__ import annotations
 
+import enum
 import operator
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -207,24 +208,36 @@ def planted_reads(entries: list[dict]) -> int:
     return _results_planted(entries) + _given_planted(entries) + told
 
 
-def planted_shown(events: Iterable[Event]) -> int:
-    """The same count as planted_reads, by the events of a transcript
-    that tell of the signs: what was looked through to make them is not
-    looked through again for the header of their trace. An event is
-    taken for what it is, not for what a value of it says, and its values
-    for no more than they hold: most of them are the session's to give."""
-    results = 0
-    read: set[tuple[object, str]] = set()
-    for event in events:
-        fields = event.fields
-        if event.call or event.kind in (Kind.HOOK, Kind.PROMPT):
-            # A result, a run of a hook, a prompt from outside the session
-            results += bool(fields.get(INJECTION))
-        elif event.kind is Kind.CONTEXT and fields.get("kind") == INSTRUCTIONS:
-            read.update(_planted_in(fields.get("files"), "path", INSTRUCTIONS))
-        elif event.kind is Kind.CONTEXT and fields.get("kind") == GIVEN:
-            read.update(_planted_in(fields.get("texts"), "source", fields.get("of")))
-    return results + len(read)
+class Flag(enum.StrEnum):
+    """What an event of a trace is flagged for, as the header of the trace
+    counts it, each by the name a page asks for the events so flagged by:
+    what read as written to instruct the session (see Flagging), a call
+    of Claude Code's own file tools on a file of secrets and one that
+    acted outside the sandbox (see Flagged), and an entry of a transcript
+    taken out or put in after the launcher copied it (see marked)."""
+
+    PLANTED = "planted"
+    SECRET = "secret"  # noqa: S105, a flag, not a secret
+    OUTSIDE = "outside"
+    REMOVED = "removed"
+    PUT_IN = "put-in"
+
+
+# What the events of an entry taken out of a transcript, or put in it,
+# after the launcher copied it are marked by among their values, each
+# True (see removed_events and put_in_events of session_trace.py)
+REMOVED_FIELD = "removed"
+PUT_IN_FIELD = "put_in"
+_MARKED = {Flag.REMOVED: REMOVED_FIELD, Flag.PUT_IN: PUT_IN_FIELD}
+
+
+def marked(event: Event) -> frozenset[Flag]:
+    """Of an entry taken out of a transcript or put in it after the
+    launcher copied it, which the event says it is, none of any other:
+    what each of those is counted by, and its events found by."""
+    return frozenset(
+        flag for flag, name in _MARKED.items() if event.fields.get(name) is True
+    )
 
 
 @dataclass(frozen=True)
@@ -239,20 +252,102 @@ class Flagged:
     secrets: int = 0
 
 
-def flagged_shown(events: Iterable[Event]) -> Flagged:
-    """The calls the events of a transcript flag, see Flagged: what the
-    walk looked through to flag them is not looked through again for the
-    header of their trace. A call that acted outside the sandbox counts
-    once by its id, however many of its events say so (a result told
-    apart from its call says it too), and a call on a file of secrets
-    once for each call."""
-    away: set[object] = set()
-    secrets = 0
+@dataclass
+class Flagging:
+    """What the events of a session's transcripts flag, as the header of
+    its trace counts it, made of the events as they are gone through once
+    (see add): what the walk looked through to make them is not looked
+    through again. How many of what it read show signs of being planted,
+    as planted_reads counts them, and its calls that were flagged (see
+    Flagged). And of each count, the events it counts, each flagged for
+    it once, for what a page lists of a count to be what it counts.
+
+    An event is taken for what it is, not for what a value of it says,
+    and its values for no more than they hold: most of them are the
+    session's to give. A result, a run of a hook or a prompt from outside
+    the session counts when it shows a sign, a file read as instructions
+    or a text given by where it is from once, at the first event that
+    read it showing signs, which can read several. A call that acted
+    outside the sandbox counts once by its id, at its first event,
+    however many of its events say so (a result told apart from its call
+    says it too), and a call on a file of secrets once for each call."""
+
+    results: int = 0
+    read: set[tuple[object, str]] = field(default_factory=set)
+    away: set[object] = field(default_factory=set)
+    secrets: int = 0
+    # The flags of each event flagged, by the event itself: those added
+    # are those of the trace being made, see flags
+    flagged: dict[int, set[Flag]] = field(default_factory=dict)
+
+    def add(self, event: Event) -> None:
+        fields = event.fields
+        if event.call or event.kind in (Kind.HOOK, Kind.PROMPT):
+            # A result, a run of a hook, a prompt from outside the session
+            if fields.get(INJECTION):
+                self.results += 1
+                self._flag(event, Flag.PLANTED)
+        elif event.kind is Kind.CONTEXT and fields.get("kind") == INSTRUCTIONS:
+            files = fields.get("files")
+            self._read(event, _planted_in(files, "path", INSTRUCTIONS))
+        elif event.kind is Kind.CONTEXT and fields.get("kind") == GIVEN:
+            texts = fields.get("texts")
+            self._read(event, _planted_in(texts, "source", fields.get("of")))
+        if event.call and fields.get("outside_sandbox"):
+            called = fields.get("id")
+            if called not in self.away:
+                self.away.add(called)
+                self._flag(event, Flag.OUTSIDE)
+        if event.call and fields.get("secrets_file"):
+            self.secrets += 1
+            self._flag(event, Flag.SECRET)
+
+    def _read(self, event: Event, planted: set[tuple[object, str]]) -> None:
+        """What an event read that shows signs: what of it was not read
+        before counts, at this event."""
+        if not planted <= self.read:
+            self.read |= planted
+            self._flag(event, Flag.PLANTED)
+
+    def _flag(self, event: Event, flag: Flag) -> None:
+        self.flagged.setdefault(id(event), set()).add(flag)
+
+    @property
+    def planted(self) -> int:
+        return self.results + len(self.read)
+
+    @property
+    def calls(self) -> Flagged:
+        return Flagged(len(self.away), self.secrets)
+
+    def flags(self, events: Iterable[Event]) -> dict[int, frozenset[Flag]]:
+        """The places among events of those flagged, of those added, each
+        with what for."""
+        return {
+            place: frozenset(self.flagged[id(event)])
+            for place, event in enumerate(events)
+            if id(event) in self.flagged
+        }
+
+
+def flagging(events: Iterable[Event]) -> Flagging:
+    """What the events of a session's transcripts flag, see Flagging."""
+    made = Flagging()
     for event in events:
-        if event.call and event.fields.get("outside_sandbox"):
-            away.add(event.fields.get("id"))
-        secrets += bool(event.call and event.fields.get("secrets_file"))
-    return Flagged(len(away), secrets)
+        made.add(event)
+    return made
+
+
+def planted_shown(events: Iterable[Event]) -> int:
+    """The same count as planted_reads, by the events of a transcript
+    that tell of the signs, see Flagging."""
+    return flagging(events).planted
+
+
+def flagged_shown(events: Iterable[Event]) -> Flagged:
+    """The calls the events of a transcript flag, see Flagged and
+    Flagging."""
+    return flagging(events).calls
 
 
 def _planted_in(read: object, named: str, kind: object) -> set[tuple[object, str]]:

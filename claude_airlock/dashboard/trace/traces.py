@@ -12,11 +12,11 @@ of session_trace.py), for its view of it (see views.py):
     stats counts it (what it looked up, what it ran, the files of
     secrets its processes opened that were not theirs to, its uses of
     the doors, those only counted too, and those refused, see
-    RecordTally of tally.py), how it used its memory and CPU, and the
-    entries of its transcripts taken out or put in after the launcher
-    copied them (see Tally).
+    RecordTally of tally.py), and how it used its memory and CPU (see
+    Tally).
   - The figures of its transcripts and what of them was flagged, as its
-    header says them."""
+    header says them, each count with the events it counts flagged for
+    it (see Flagging of summary.py), which a choice tells them by."""
 
 from __future__ import annotations
 
@@ -30,7 +30,8 @@ from ...events import Event, Kind, Who, Wrong, flat
 from ...report.records.predicates import part_of
 from ...report.records.reached import Place
 from ...report.records.tally import Listened, Opened, RecordTally
-from ...report.transcripts.summary import Figures, Flagged
+from ...report.session_trace import SessionTrace
+from ...report.transcripts.summary import Figures, Flag
 from ...report.unicode_known import known_lower
 from .alerts import listable_host
 from .destinations import Destination, add_told
@@ -160,12 +161,13 @@ class Choice:
     alone, those whose lines hold every one of some texts (see Shown),
     those tied to any of some values (see ties.py), those of any of some
     turns, by their numbers (see turns.py) or by ranges of them, each its
-    first and its last, and those around any of some events, by their
-    places (see NEAR_EVENTS). Each empty or none for any. And those of
-    none of some who, nor of some what: a page that wants all kinds but
-    one names that one, not every other, of which a session makes as
-    many as it names tools. A view takes them so, see _chosen of
-    views.py."""
+    first and its last, those around any of some events, by their places
+    (see NEAR_EVENTS), and those flagged for any of some flags, by their
+    names (see Flag of summary.py). Each empty or none for any. And those
+    of none of some who, nor of some what, nor flagged for any of some
+    flags: a page that wants all kinds but one names that one, not every
+    other, of which a session makes as many as it names tools. A view
+    takes them so, see _chosen of views.py."""
 
     who: frozenset[str] = frozenset()
     what: frozenset[str] = frozenset()
@@ -178,6 +180,8 @@ class Choice:
     turns: frozenset[int] = frozenset()
     turn_ranges: frozenset[tuple[int, int]] = frozenset()
     near: frozenset[int] = frozenset()
+    flags: frozenset[str] = frozenset()
+    not_flags: frozenset[str] = frozenset()
 
 
 def _number(value: object) -> float | None:
@@ -277,10 +281,7 @@ class Tally:
     out through the egress proxy, see proxied_containers, whose
     connections to it are counted by what they asked it for. What the
     rest of the launcher's record comes to is counted as --trace stats
-    counts it, see RecordTally, and said here. And the events of the
-    entries of its transcripts taken out, and put in, after the launcher
-    copied them, which they are flagged by (see removed_events of
-    session_trace.py)."""
+    counts it, see RecordTally, and said here."""
 
     proxied: AbstractSet[object] = frozenset()
     # The events by what they are, a call by the name of its tool, and by
@@ -300,13 +301,8 @@ class Tally:
     out_of_memory: int = 0
     first: float | None = None
     last: float | None = None
-    removed: int = 0
-    put_in: int = 0
 
     def add(self, event: Event) -> None:
-        values = event.fields
-        self.removed += values.get("removed") is True
-        self.put_in += values.get("put_in") is True
         self.whats[event.what] += 1
         kind = event.kind
         if kind is not None:
@@ -464,16 +460,20 @@ def figures_said(figures: Figures) -> dict:
     }
 
 
-def flagged_said(planted: int, flagged: Flagged, tally: Tally) -> dict:
+def flagged_said(traced: SessionTrace) -> dict:
     """What a trace's header says was flagged: what read as written to
     instruct the session, the calls flagged (see Flagged), and the
-    entries of its transcripts taken out and put in (see Tally)."""
+    entries of its transcripts taken out and put in (see marked of
+    summary.py). Each count is of the events flagged for it (see
+    SessionTrace.flags), but an event that read several things that show
+    signs at once is one event for each."""
+    flagged = traced.flagged
     return {
-        "injection": planted,
+        "injection": traced.planted,
         "outside_sandbox": flagged.outside,
         "secrets": flagged.secrets,
-        "removed": tally.removed,
-        "put_in": tally.put_in,
+        "removed": traced.flagged_events(Flag.REMOVED),
+        "put_in": traced.flagged_events(Flag.PUT_IN),
     }
 
 
