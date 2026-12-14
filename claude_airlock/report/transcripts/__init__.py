@@ -1,4 +1,5 @@
-"""The transcript Claude Code keeps of a session, read: where the
+"""The transcript Claude Code keeps of a session, read: the kinds of its
+entries and blocks the launcher reads by name (kinds.py), where the
 transcripts are and what an entry holds (entries.py), a transcript as
 events (transcript.py), its tool calls (calls.py) and how each ended
 (outcomes.py), what it holds besides (told.py, given.py, hooks.py), and

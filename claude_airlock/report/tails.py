@@ -66,6 +66,7 @@ from .records.net_events import (
 from .records.wire import Sent, Wire, answer_event, tunnel_to_model, upload_event
 from .shown import over, reached, size
 from .transcripts.entries import read_entries, title
+from .transcripts.kinds import Entry
 from .transcripts.transcript import Walk, WalkOptions
 
 # Seconds between two questions to a watcher on how its session is doing:
@@ -370,7 +371,7 @@ class TranscriptTail:
         return self._history(size)
 
     def _events(self, entry: dict) -> list[Event]:
-        if entry.get("type") == "ai-title":
+        if entry.get("type") == Entry.AI_TITLE:
             self._title = title([entry])
         return self._walk.take(entry)
 

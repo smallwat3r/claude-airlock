@@ -39,6 +39,7 @@ from ...recording.transcripts.copies import copy_path, copy_rank, length, put_as
 from ...settings import Host
 from ..brief import between
 from ..worked import Worked
+from .kinds import Block, Entry
 
 # The times an entry can say it was written at, as seconds since the
 # epoch: any other is not one a session ran at, and not one every
@@ -60,10 +61,10 @@ DATED_BACK_WITHIN = 3.0
 # from the host's, as Docker Desktop's can while the Mac sleeps. A time
 # further ahead is not one the session has run at yet.
 DATED_AHEAD_WITHIN = 3600.0
-# The kinds of line Claude Code writes out of the order of their times,
-# see written_order: what the user queued while claude worked, as an
-# entry and as the attachment it is given to the model in
-QUEUE_OPERATION = "queue-operation"
+# What Claude Code writes out of the order of its time, see
+# written_order: what the user queued while claude worked, as an entry
+# (Entry.QUEUE_OPERATION of kinds.py) and as the attachment it is given
+# to the model in
 QUEUED_COMMAND = "queued_command"
 # What a step of the model read, as the API counts it: not cached, newly
 # put in the cache, and read from it
@@ -609,7 +610,7 @@ def _queued(entry: dict) -> bool:
     given to the model with the next result, dated when it was queued: a
     prompt the user typed, a task that ended, what came from outside
     meanwhile, see typed_while_working of told.py."""
-    given = entry.get("attachment") if entry.get("type") == "attachment" else None
+    given = entry.get("attachment") if entry.get("type") == Entry.ATTACHMENT else None
     return isinstance(given, dict) and given.get("type") == QUEUED_COMMAND
 
 
@@ -629,9 +630,9 @@ def written_order(
 
     Claude Code writes two kinds of line out of the order of their times,
     which take no part in what is ahead of the next: what the user typed
-    while claude worked, as it was queued (QUEUE_OPERATION, dated then,
-    ahead of the lines of the step being written), and as it is given to
-    the model with the next result (see _queued), dated back to when it
+    while claude worked, as it was queued (Entry.QUEUE_OPERATION, dated
+    then, ahead of the lines of the step being written), and as it is given
+    to the model with the next result (see _queued), dated back to when it
     was typed. The second is said to be."""
     after = (time.time() if now is None else now) + DATED_AHEAD_WITHIN
     latest: float | None = None
@@ -651,7 +652,7 @@ def written_order(
         queued = _queued(entry)
         before = Dating(stamp, when, latest, dated, queued)
         yield before
-        takes_part = not queued and entry.get("type") != QUEUE_OPERATION
+        takes_part = not queued and entry.get("type") != Entry.QUEUE_OPERATION
         if dated is Dated.IN_ORDER and takes_part:
             latest = when if latest is None else max(latest, when)
 
@@ -689,7 +690,7 @@ def text_blocks(content: object) -> object:
     return [
         block
         for block in content
-        if isinstance(block, dict) and block.get("type") == "text"
+        if isinstance(block, dict) and block.get("type") == Block.TEXT
     ]
 
 
@@ -698,7 +699,7 @@ def content_blocks(entry: dict) -> list[dict]:
     as plain text becoming one text block."""
     content = message_content(entry)
     if isinstance(content, str):
-        return [{"type": "text", "text": content}]
+        return [{"type": Block.TEXT, "text": content}]
     if isinstance(content, list):
         return [block for block in content if isinstance(block, dict)]
     return []
@@ -787,7 +788,7 @@ def is_compact_summary(entry: dict) -> bool:
     """Whether an entry is the summary Claude Code puts before the model
     of a conversation it compacted: in the user's name and without
     isMeta, though the model wrote it, of all it had read."""
-    return entry.get("type") == "user" and bool(entry.get("isCompactSummary"))
+    return entry.get("type") == Entry.USER and bool(entry.get("isCompactSummary"))
 
 
 def is_prompt(entry: dict) -> bool:
@@ -798,7 +799,7 @@ def is_prompt(entry: dict) -> bool:
     its text blocks, not one that says a turn was stopped, see
     interrupt_of."""
     return (
-        entry.get("type") == "user"
+        entry.get("type") == Entry.USER
         and not entry.get("isMeta")
         and not entry.get("isSidechain")
         and not is_compact_summary(entry)
@@ -811,7 +812,7 @@ def interrupt_of(block: dict) -> str | None:
     stopped, when it is one of INTERRUPTS, none for any other: one that
     only starts as those do is a prompt like any."""
     text = block.get("text")
-    if block.get("type") != "text" or not isinstance(text, str):
+    if block.get("type") != Block.TEXT or not isinstance(text, str):
         return None
     return text if text in INTERRUPTS else None
 
@@ -821,7 +822,7 @@ def is_told(entry: dict) -> bool:
     from the user, of the session or of a subagent: one with an origin
     that is not theirs. Not what Claude Code puts in their name without
     one, which is no prompt (a caveat, what a skill holds)."""
-    return entry.get("type") == "user" and not origin_of(entry).users
+    return entry.get("type") == Entry.USER and not origin_of(entry).users
 
 
 def given_by_call(entry: dict) -> str | None:
@@ -830,7 +831,7 @@ def given_by_call(entry: dict) -> str | None:
     content of the skill, which Claude Code puts in the user's name with
     isMeta after the result and ties to the call. None for any other
     entry, and for one whose id is no text."""
-    if entry.get("type") != "user" or not entry.get("isMeta"):
+    if entry.get("type") != Entry.USER or not entry.get("isMeta"):
         return None
     if is_compact_summary(entry) or not origin_of(entry).users:
         return None
@@ -843,9 +844,9 @@ def tool_calls(entries: list[dict]) -> list[tuple[dict, dict]]:
     return [
         (entry, block)
         for entry in entries
-        if entry.get("type") == "assistant"
+        if entry.get("type") == Entry.ASSISTANT
         for block in content_blocks(entry)
-        if block.get("type") == "tool_use"
+        if block.get("type") == Block.TOOL_USE
     ]
 
 
@@ -864,9 +865,9 @@ def every_result(entries: list[dict]) -> list[tuple[dict, dict]]:
     return [
         (entry, block)
         for entry in entries
-        if entry.get("type") == "user"
+        if entry.get("type") == Entry.USER
         for block in content_blocks(entry)
-        if block.get("type") == "tool_result"
+        if block.get("type") == Block.TOOL_RESULT
     ]
 
 
@@ -889,7 +890,7 @@ def prompts(entries: list[dict]) -> list[str]:
         for entry in entries
         if is_prompt(entry)
         for block in content_blocks(entry)
-        if block.get("type") == "text" and interrupt_of(block) is None
+        if block.get("type") == Block.TEXT and interrupt_of(block) is None
     )
     return [text for text in texts if isinstance(text, str)]
 
@@ -927,7 +928,7 @@ def first_prompt(entries: list[dict]) -> str | None:
 def title(entries: list[dict]) -> str:
     """Claude's own title for the session, else the start of its first
     prompt, see first_prompt."""
-    titles = [e.get("aiTitle") for e in entries if e.get("type") == "ai-title"]
+    titles = [e.get("aiTitle") for e in entries if e.get("type") == Entry.AI_TITLE]
     first = first_prompt(entries)
     text = titles[-1] if titles else "(no prompt)" if first is None else first
     lines = clean(text).strip().splitlines() or [""]
@@ -943,7 +944,7 @@ def model_of(entry: dict) -> str | None:
     """The model that wrote an entry of Claude's, as the entry names it,
     none for one that names none or that Claude Code wrote itself."""
     message = entry.get("message")
-    if entry.get("type") != "assistant" or not isinstance(message, dict):
+    if entry.get("type") != Entry.ASSISTANT or not isinstance(message, dict):
         return None
     model = message.get("model")
     return model if isinstance(model, str) and model and model != SYNTHETIC else None
@@ -955,7 +956,7 @@ def step_of(entry: dict) -> str | None:
     model: what it thought, said and called before it was given results.
     Each of those is an entry of its own."""
     message = entry.get("message")
-    if entry.get("type") != "assistant" or not isinstance(message, dict):
+    if entry.get("type") != Entry.ASSISTANT or not isinstance(message, dict):
         return None
     step = message.get("id") or entry.get("requestId")
     return step if isinstance(step, str) else None

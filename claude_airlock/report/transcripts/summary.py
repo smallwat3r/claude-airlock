@@ -39,6 +39,7 @@ from .entries import (
 from .entries import MOST_LISTED as MOST_NAMED
 from .given import GIVEN, texts_read
 from .hooks import STOP_SUMMARY, hook_planted, summary_planted
+from .kinds import Entry
 from .outcomes import (
     OUTSIDE_FLAG,
     OUTSIDE_SANDBOX_FLAG,
@@ -146,7 +147,7 @@ def _results_planted(entries: list[dict]) -> int:
     server = (
         block
         for entry in entries
-        if entry.get("type") == "assistant"
+        if entry.get("type") == Entry.ASSISTANT
         for block in content_blocks(entry)
         if isinstance(block.get("type"), str) and block["type"] in SERVER_RESULTS
     )
@@ -196,7 +197,7 @@ def planted_reads(entries: list[dict]) -> int:
             hook_planted(attachment(entry))
             or entry_told_planted(entry)
             or (
-                entry.get("type") == "system"
+                entry.get("type") == Entry.SYSTEM
                 and entry.get("subtype") == STOP_SUMMARY
                 and summary_planted(entry)
             )
@@ -327,7 +328,7 @@ def _cost_state(entries: list[dict]) -> dict:
         (
             entry
             for entry in reversed(entries)
-            if entry.get("type") == "cost-state" and not entry.get("isSidechain")
+            if entry.get("type") == Entry.COST_STATE and not entry.get("isSidechain")
         ),
         {},
     )

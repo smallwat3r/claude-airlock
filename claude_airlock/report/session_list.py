@@ -34,6 +34,7 @@ from .transcripts.entries import (
     title,
     typed_command,
 )
+from .transcripts.kinds import Entry
 
 # Of each transcript, as much of its start as the list reads, for its
 # first prompt, and of its end, for when it last did something and
@@ -44,13 +45,10 @@ from .transcripts.entries import (
 # MB of them in 0.6 s, where it took 1.8 s to read them whole.
 LISTED_START = 256 << 10
 LISTED_END = 256 << 10
-# The kind of entry Claude's title of a session is in
-AI_TITLE = "ai-title"
 # The kind of entry Claude Code keeps the latest prompt of a session in,
 # as it is on one line and cut to 200 characters. Of the transcripts here
 # read in part, 144 of 196 have no prompt in what is read of their end,
 # and all but one of those have one of these there.
-LAST_PROMPT = "last-prompt"
 # Of a prompt, as much as is read for the line it is shown in: a run of
 # spaces in it is shown as one
 PROMPT_READ = 4096
@@ -231,10 +229,10 @@ def _latest_prompt(entries: list[dict]) -> str | None:
     """Of the entries read of the end of a transcript, the latest prompt
     the user gave that is no command of Claude Code's (see first_prompt):
     the last one there, or what Claude Code kept of a later one (see
-    LAST_PROMPT). None for neither."""
+    Entry.LAST_PROMPT of kinds.py). None for neither."""
     latest = None
     for entry in entries:
-        if entry.get("type") == LAST_PROMPT:
+        if entry.get("type") == Entry.LAST_PROMPT:
             kept = entry.get("lastPrompt")
             told = [kept] if isinstance(kept, str) else []
         else:
@@ -267,7 +265,7 @@ def _row(path: Path, host: Host | None, shown_id: str) -> SessionRow:
             read, ends, removed = copy, copied, True
     times = entry_times(ends.end) or entry_times(ends.start)
     # Claude's latest title of either, else the first prompt of the start
-    titles = [entry for entry in ends.end if entry.get("type") == AI_TITLE]
+    titles = [entry for entry in ends.end if entry.get("type") == Entry.AI_TITLE]
     named = title(ends.start if ends.whole else [*ends.start, *titles])
     if not ends.whole and named == title([]):
         named = NONE_READ

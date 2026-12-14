@@ -59,6 +59,7 @@ from ..report.layout import (
     together,
 )
 from ..report.transcripts.entries import content_blocks
+from ..report.transcripts.kinds import Block, Streamed
 from ..report.transcripts.transcript import bounded_id
 from ..settings import ThinkingShown
 from .glimpse import Glimpse
@@ -711,7 +712,7 @@ GLIMPSE = Voice("glimpse", THINKING, THINKING_STYLE)
 # An answer of claude's kept out of the conversation, see aside.py
 ASIDE = Voice("aside", "text")
 # By the type of a block
-_VOICES = {"text": REPLY, THINKING: THOUGHT}
+_VOICES: dict[str, Voice] = {Block.TEXT: REPLY, Block.THINKING: THOUGHT}
 
 
 # How claude's thinking is shown, by what the user chose of it
@@ -985,16 +986,16 @@ class ReplyStream:
         """Take in a piece of what claude is making, with the display of
         thinking Claude Code says it was made under, if it says one."""
         kind = event.get("type")
-        if kind == "message_start":
+        if kind == Streamed.MESSAGE_START:
             self._message = _message_id(event)
             self._owed.clear()
             self._block_before = None
             self._stop_glimpse()
-        elif kind == "message_stop":
+        elif kind == Streamed.MESSAGE_STOP:
             self._message = None
-        elif kind == "content_block_start":
+        elif kind == Streamed.BLOCK_START:
             block = event.get("content_block")
-            after_thinking = self._block_before == THINKING
+            after_thinking = self._block_before == Block.THINKING
             self._block_before = _block_type(block)
             voice = _voice_of(block, self._thinking, display, after_thinking)
             if voice is GLIMPSE:
@@ -1011,14 +1012,14 @@ class ReplyStream:
                 self._writer = voice.writer(self._page)
                 self._started = time.time()
                 self._holds_since = self._heard = time.monotonic()
-        elif kind == "content_block_delta" and self._glimpsing:
+        elif kind == Streamed.BLOCK_DELTA and self._glimpsing:
             given = event.get("delta")
             text = given.get(THINKING) if isinstance(given, dict) else None
             if isinstance(text, str):
                 self.glimpse.take(text)
-        elif kind == "content_block_delta" and self._writer:
+        elif kind == Streamed.BLOCK_DELTA and self._writer:
             self._piece_of(self._writer, event.get("delta"))
-        elif kind == "content_block_stop":
+        elif kind == Streamed.BLOCK_STOP:
             self._stop_glimpse()
             self.finish()
 
@@ -1060,7 +1061,7 @@ class ReplyStream:
         last_of, before = self._whole_before
         before = before if of is not None and of == last_of else None
         for block in content_blocks(message):
-            voice = _voice_of(block, self._thinking, display, before == THINKING)
+            voice = _voice_of(block, self._thinking, display, before == Block.THINKING)
             before = _block_type(block)
             self._whole_before = (of, before)
             text = block.get(voice.key) if voice else None

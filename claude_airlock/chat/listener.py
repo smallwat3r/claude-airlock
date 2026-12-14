@@ -15,6 +15,7 @@ from collections.abc import Callable
 from ..events import flat, labelled
 from ..recording.changes import note_change
 from ..report.layout import Layout, Shown
+from ..report.transcripts.kinds import Entry
 from .asking import NOT_ANSWERED
 from .commands.local import LOCAL
 from .followed import ASK_SETTLE
@@ -198,7 +199,7 @@ class Listener:
         parts.turns.current.heard(message)
         if self._brake:
             self._brake.heard(message)
-        if message.get("type") == "assistant" and own(message):
+        if message.get("type") == Entry.ASSISTANT and own(message):
             parts.session.replied(message)
             parts.usage.step(message)
             parts.replies.whole(message)

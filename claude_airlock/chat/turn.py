@@ -14,6 +14,7 @@ from ..events import flat, labelled
 from ..report import brief
 from ..report.layout import BOLD, BRIGHT_GREEN, together
 from ..report.transcripts.entries import INPUT_TOKENS, content_blocks, measured
+from ..report.transcripts.kinds import Block, Entry, Streamed
 from .drift import Drift
 from .said import NAME_KEPT, given, keep_open, kept_id, own
 from .terminal.page import Page
@@ -85,14 +86,14 @@ class Turn:
             return
         kind = message.get("type")
         for block in content_blocks(message):
-            if kind == "assistant" and block.get("type") == "tool_use":
+            if kind == Entry.ASSISTANT and block.get("type") == Block.TOOL_USE:
                 self.stepped()
                 self.said += 1
                 call = kept_id(block.get("id"))
                 if call is not None:
                     tool = flat(block.get("name", "?")).lower()[:NAME_KEPT]
                     keep_open(self.waiting, call, tool)
-            elif kind == "user" and block.get("type") == "tool_result":
+            elif kind == Entry.USER and block.get("type") == Block.TOOL_RESULT:
                 self.stepped()
                 call = kept_id(block.get("tool_use_id"))
                 if call is not None:
@@ -103,10 +104,10 @@ class Turn:
         that starts or ends is a step, and says whether claude thinks."""
         kind = event.get("type")
         block = event.get("content_block")
-        if kind == "content_block_start" and isinstance(block, dict):
-            self.thinking = block.get("type") == "thinking"
+        if kind == Streamed.BLOCK_START and isinstance(block, dict):
+            self.thinking = block.get("type") == Block.THINKING
             self.stepped()
-        elif kind == "content_block_stop":
+        elif kind == Streamed.BLOCK_STOP:
             self.thinking = False
             self.stepped()
 

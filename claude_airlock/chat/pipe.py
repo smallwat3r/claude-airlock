@@ -31,6 +31,7 @@ from ..events import clean
 from ..files import MOST_LINE_HELD, bounded_lines, held_object
 from ..notice import warn
 from ..report.layout import GUTTER
+from ..report.transcripts.kinds import Block, Entry
 from .said import given
 
 # What claude is run with: print mode, JSON Lines both ways, its questions
@@ -440,9 +441,9 @@ class Agent:
     def prompt(self, text: str, given_as: str = "") -> bool:
         """Give claude what the user asks, whether it could be, see
         send. With the id claude is to know it by, see rewind.py."""
-        content = [{"type": "text", "text": text}]
+        content = [{"type": Block.TEXT, "text": text}]
         message = {"role": "user", "content": content}
-        said = {"type": "user", "message": message}
+        said = {"type": Entry.USER, "message": message}
         return self.send({**said, "uuid": given_as} if given_as else said)
 
     def request(

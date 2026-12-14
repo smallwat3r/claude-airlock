@@ -71,6 +71,7 @@ from claude_airlock.report.transcripts import entries as entries_module
 from claude_airlock.report.transcripts.calls import call_details, call_label
 from claude_airlock.report.transcripts.entries import read_entries
 from claude_airlock.report.transcripts.heredocs import without_heredocs
+from claude_airlock.report.transcripts.kinds import Block
 from claude_airlock.report.transcripts.transcript import Renewed, WalkOptions
 from claude_airlock.sandbox import runtime
 
@@ -3052,7 +3053,7 @@ class NumbersTest(LauncherTest):
             fields = {"tool": "Bash", "id": said, **more}
             return Event(when, Who.AGENT, "bash", ["$ make"], fields, call=True)
 
-        upload = issued(1.0, "file_1", tool=calls.UPLOAD)
+        upload = issued(1.0, "file_1", tool=Block.CONTAINER_UPLOAD)
         ran = issued(2.0, "t1")
         ended = issued(3.0, "t1", stage=Stage.RESULT)
         # Of a call that is nowhere, of before what was copied

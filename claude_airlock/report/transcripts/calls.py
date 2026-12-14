@@ -39,6 +39,7 @@ from .entries import (
     tool_calls,
 )
 from .heredocs import without_heredocs
+from .kinds import Block, Entry
 from .outcomes import (
     AGENT_TOOLS,
     FILE_TOOLS,
@@ -92,7 +93,7 @@ PLUGIN_SAID = {"plugin": "plugin", "plugin_server": "plugin server"}
 # The blocks of a reply of the model that are calls Anthropic ran on its
 # side: of a tool of the API's own (a search of the web, code run in a
 # container of Anthropic's), and of an MCP server Anthropic reaches
-SERVER_CALLS = frozenset({"server_tool_use", "mcp_tool_use"})
+SERVER_CALLS = frozenset({Block.SERVER_TOOL_USE, Block.MCP_TOOL_USE})
 # What is said of such a call, under its arguments
 SERVER_SIDE = "ran on Anthropic's side"
 # What a call without arguments is told by: it is a call all the same
@@ -115,8 +116,6 @@ DESCRIBED_BY_FILE = {
 CODE_RUNNERS = frozenset(
     {"code_execution", "bash_code_execution", "text_editor_code_execution"}
 )
-# The block of a prompt that hands a file to that container
-UPLOAD = "container_upload"
 # What the connectors of a claude.ai account are named as, as tools
 CONNECTOR_START = "mcp__claude_ai_"
 # What each acts on outside the sandbox, as it is said
@@ -197,13 +196,13 @@ def outside_sandbox(block: dict) -> str:
     Anthropic's side, an MCP server it reaches, and a file handed to it.
     Not a search of the web, nor a page fetched there: those only read."""
     kind, name = block.get("type"), block.get("name")
-    if kind == UPLOAD:
+    if kind == Block.CONTAINER_UPLOAD:
         return UPLOADED
-    if kind == "mcp_tool_use":
+    if kind == Block.MCP_TOOL_USE:
         return SERVER_REACHED.format(shortened(flat(block.get("server_name", "?"))))
     if not isinstance(name, str):
         return ""
-    if kind == "server_tool_use":
+    if kind == Block.SERVER_TOOL_USE:
         return CODE_RUN if name in CODE_RUNNERS else ""
     return _tool_acts_away(name, call_input(block))
 
@@ -242,15 +241,20 @@ def outside_sandbox_calls(entries: list[dict]) -> list[tuple[str, str]]:
         for place, block in enumerate(content_blocks(entry)):
             kind, name = block.get("type"), flat(kept(block.get("name")))
             call = block.get("id")
-            if entry.get("type") == "assistant" and kind in ("tool_use", *SERVER_CALLS):
+            if entry.get("type") == Entry.ASSISTANT and kind in (
+                Block.TOOL_USE,
+                *SERVER_CALLS,
+            ):
                 tools[str(call)] = name
-            elif not (entry.get("type") == "user" and kind == UPLOAD):
+            elif not (
+                entry.get("type") == Entry.USER and kind == Block.CONTAINER_UPLOAD
+            ):
                 continue
             reaches = outside_sandbox(block)
             # By its id, or where it is when it has none
             key = str(call) if isinstance(call, str) else f"\0{at}.{place}"
             if reaches:
-                found.setdefault(key, (name or UPLOAD, reaches))
+                found.setdefault(key, (name or Block.CONTAINER_UPLOAD, reaches))
     for _, block in every_result(entries):
         call = str(block.get("tool_use_id"))
         if tools.get(call) != SEND_MESSAGE:
@@ -728,7 +732,9 @@ def _server_details(block: dict, tool_input: dict, verbose: bool) -> list[str]:
     server it reached, then its arguments as they are, by whatever name
     it has: a call named as one of Claude Code's tools is not one."""
     server = block.get("server_name")
-    named = [f"server: {flat(server)}"] if block.get("type") == "mcp_tool_use" else []
+    named = (
+        [f"server: {flat(server)}"] if block.get("type") == Block.MCP_TOOL_USE else []
+    )
     return named + _arguments(tool_input, verbose)
 
 
@@ -870,9 +876,10 @@ def server_call_event(
     is told as a call that has no result. Each by its arguments, that it
     ran there, and what it acts on outside the sandbox, flagged, see
     outside_sandbox."""
-    if block.get("type") == UPLOAD:
+    name: str
+    if block.get("type") == Block.CONTAINER_UPLOAD:
         file = block.get("file_id")
-        name, call, tool_input = UPLOAD, file, {"file_id": file}
+        name, call, tool_input = Block.CONTAINER_UPLOAD, file, {"file_id": file}
     else:
         # On one line, as of a call of Claude Code's
         name, call = flat(block.get("name", "?")), block.get("id")
@@ -924,7 +931,7 @@ def written_paths(entries: list[dict]) -> Iterator[tuple[str, str | None]]:
             if path is not None:
                 yield path, entry_cwd(entry)
     for entry in entries:
-        if entry.get("type") == "user":
+        if entry.get("type") == Entry.USER:
             for file in files_changed(entry, ""):
                 yield file.path, entry_cwd(entry)
 

@@ -20,6 +20,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from ..events import flat
+from ..report.transcripts.kinds import Entry
 
 # How deep the shape of a message is said, and how long it may be
 SHAPE_DEPTH = 3
@@ -40,9 +41,6 @@ MORE_KINDS = (
 # How much is kept as missed of one message, and by a reader nobody asks
 # what it missed
 MOST_MISSED = 50
-# The kind of what claude says of the session, whose subtypes are known
-# one by one: a new one is said as a new kind of message is
-SYSTEM = "system"
 
 
 def _shape(value: object, depth: int = SHAPE_DEPTH) -> str:
@@ -137,7 +135,7 @@ class Drift:
             new = self._new_kind(
                 f"a message line mode does not know, {flat(kind)[:NAME_WIDTH]}"
             )
-        elif kind == SYSTEM and system and subtype not in system:
+        elif kind == Entry.SYSTEM and system and subtype not in system:
             unknown = flat(subtype)[:NAME_WIDTH] if isinstance(subtype, str) else "none"
             new = self._new_kind(f"a system message line mode does not know, {unknown}")
         else:

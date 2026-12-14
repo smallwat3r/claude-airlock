@@ -19,6 +19,7 @@ from ...recording.procwatch import Secrets
 from ...settings import CONTAINER_HOME
 from ..brief import PREVIEW_WIDTH
 from .entries import block_text, counted, every, local_time
+from .kinds import Block
 from .planted import Planted, flagged, planted
 
 # The tools that write a file
@@ -66,14 +67,14 @@ _AGENT_ID_SAID = re.compile(
 # reply of the model next to its call, see server_output
 SERVER_RESULTS = frozenset(
     {
-        "web_search_tool_result",
-        "web_fetch_tool_result",
-        "code_execution_tool_result",
-        "bash_code_execution_tool_result",
-        "text_editor_code_execution_tool_result",
-        "tool_search_tool_result",
-        "mcp_tool_result",
-        "advisor_tool_result",
+        Block.WEB_SEARCH_RESULT,
+        Block.WEB_FETCH_RESULT,
+        Block.CODE_EXECUTION_RESULT,
+        Block.BASH_CODE_EXECUTION_RESULT,
+        Block.TEXT_EDITOR_CODE_EXECUTION_RESULT,
+        Block.TOOL_SEARCH_RESULT,
+        Block.MCP_TOOL_RESULT,
+        Block.ADVISOR_RESULT,
     }
 )
 # Of such a result, the values that hold what it gave the model to read,

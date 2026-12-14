@@ -28,7 +28,6 @@ from ..shown import size
 from ..unicode_known import known_lower
 from .calls import (
     SERVER_CALLS,
-    UPLOAD,
     call_event,
     call_label,
     server_call_event,
@@ -59,6 +58,7 @@ from .entries import (
     tool_results,
 )
 from .given import digest_of
+from .kinds import Block, Entry
 from .outcomes import (
     SERVER_RESULTS,
     ChangedFile,
@@ -143,7 +143,7 @@ ID_WIDTH = 200
 # Claude Code's. And what the launcher could not read, which is told by
 # the class of its entry and not by a kind, see Unreadable. The blocks of
 # the conversation it reads are those of BLOCK_READERS.
-READ_ENTRIES = frozenset({"user", "assistant", "attachment", "system"})
+READ_ENTRIES = frozenset({Entry.USER, Entry.ASSISTANT, Entry.ATTACHMENT, Entry.SYSTEM})
 READ_SUBTYPES = frozenset({"local_command"})
 # The kinds known to tell nothing worth a line, as Claude Code 2.1.326
 # names them: those that keep the transcript's own books (its title and
@@ -162,7 +162,7 @@ SILENT_ENTRIES = frozenset(
         "progress",
         "file-history-snapshot",
         "file-history-delta",
-        "last-prompt",
+        Entry.LAST_PROMPT,
         "continued-in",
         "resume-head-vouch",
         "content-replacement",
@@ -176,7 +176,7 @@ SILENT_ENTRIES = frozenset(
         "summary",
         "custom-title",
         "ended-by-model",
-        "ai-title",
+        Entry.AI_TITLE,
         "tag",
         "relocated",
         "agent-name",
@@ -194,8 +194,8 @@ SILENT_ENTRIES = frozenset(
         "atis-latch",
         "tools-used",
         "worktree-state",
-        "cost-state",
-        "queue-operation",
+        Entry.COST_STATE,
+        Entry.QUEUE_OPERATION,
         "observer-ref",
         "repl-mode",
     }
@@ -310,7 +310,9 @@ SILENT_ATTACHMENTS = frozenset(
     }
 )
 SILENT_SUBTYPES = frozenset({"turn_duration", "informational", "away_summary"})
-SILENT_BLOCKS = frozenset({"thinking", "redacted_thinking", "image", "document"})
+SILENT_BLOCKS = frozenset(
+    {Block.THINKING, Block.REDACTED_THINKING, Block.IMAGE, Block.DOCUMENT}
+)
 
 
 def command_said(content: str) -> list[str]:
@@ -431,13 +433,13 @@ def _untold_kind(entry: dict) -> list[str]:
         return [f"entry {kind_named(kind)}"]
     if kind not in READ_ENTRIES and kind not in OF_THE_SESSION:
         return [] if kind in SILENT_ENTRIES else [f"entry {kind_named(kind)}"]
-    if kind == "attachment":
+    if kind == Entry.ATTACHMENT:
         given = attachment(entry).get("type")
         known = isinstance(given, str) and (
             given in ATTACHED or given in SILENT_ATTACHMENTS
         )
         return [] if known else [f"attachment {kind_named(given)}"]
-    if kind == "system":
+    if kind == Entry.SYSTEM:
         subtype = entry.get("subtype")
         known = isinstance(subtype, str) and (
             subtype in OF_THE_SYSTEM
@@ -445,7 +447,7 @@ def _untold_kind(entry: dict) -> list[str]:
             or subtype in SILENT_SUBTYPES
         )
         return [] if known else [f"system {kind_named(subtype)}"]
-    if kind not in ("user", "assistant"):
+    if kind not in (Entry.USER, Entry.ASSISTANT):
         return []
     parts = (block.get("type") for block in content_blocks(entry))
     return [
@@ -883,9 +885,9 @@ class Walk:
         kind = entry.get("type")
         stamp = local_time(entry)
         self._when = stamp.timestamp() if stamp else self._when
-        if kind == "system" and entry.get("subtype") == "local_command":
+        if kind == Entry.SYSTEM and entry.get("subtype") == "local_command":
             return self._command(entry)
-        if kind not in ("user", "assistant"):
+        if kind not in (Entry.USER, Entry.ASSISTANT):
             return self._aside(entry)
         claude = claude_of(entry)
         events = self._went_on(claude, entry) + self._step(claude, entry)
@@ -906,7 +908,7 @@ class Walk:
         the summary of a compaction among them, and what a call gave the
         model in their name, the content of a skill. Nothing for an entry
         of the model's."""
-        if entry.get("type") != "user":
+        if entry.get("type") != Entry.USER:
             return []
         events = self._beside(self._asides.prompted(entry, self._when))
         if is_compact_summary(entry) and not origin_of(entry).outside:
@@ -1076,7 +1078,9 @@ class Walk:
         blocks = content_blocks({"message": {"content": typed}})
         events = []
         for block in blocks:
-            if block.get("type") != "text" or not isinstance(block.get("text"), str):
+            if block.get("type") != Block.TEXT or not isinstance(
+                block.get("text"), str
+            ):
                 continue
             for said in self._talk(Who.USER, block):
                 said.tag = TYPED_MEANWHILE
@@ -1300,13 +1304,13 @@ class Walk:
 # call. One more is one more here.
 type BlockReader = Callable[[Walk, Who, dict, dict], list[Event]]
 BLOCK_READERS: dict[tuple[str, str], BlockReader] = {
-    ("assistant", "text"): Walk._reply,
-    ("user", "text"): Walk._prompt,
-    ("assistant", "tool_use"): Walk._call,
-    **{("assistant", kind): Walk._server_call for kind in SERVER_CALLS},
-    **{("assistant", kind): Walk._result for kind in SERVER_RESULTS},
-    ("user", "tool_result"): Walk._result,
-    ("user", UPLOAD): Walk._uploaded,
+    (Entry.ASSISTANT, Block.TEXT): Walk._reply,
+    (Entry.USER, Block.TEXT): Walk._prompt,
+    (Entry.ASSISTANT, Block.TOOL_USE): Walk._call,
+    **{(Entry.ASSISTANT, kind): Walk._server_call for kind in SERVER_CALLS},
+    **{(Entry.ASSISTANT, kind): Walk._result for kind in SERVER_RESULTS},
+    (Entry.USER, Block.TOOL_RESULT): Walk._result,
+    (Entry.USER, Block.CONTAINER_UPLOAD): Walk._uploaded,
 }
 READ_BLOCKS = frozenset(kind for _, kind in BLOCK_READERS)
 

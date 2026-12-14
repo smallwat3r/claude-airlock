@@ -56,6 +56,7 @@ from .given import (
     texts_read,
 )
 from .hooks import HOOK_RUNS, STOP_SUMMARY, hook_event, summary_event
+from .kinds import Entry
 from .planted import MOST_SCANNED, Planted, flagged, planted
 
 # What a line of a language server's report is about, in the order of the
@@ -450,7 +451,7 @@ def skill_read(entry: dict) -> tuple[Held, str] | None:
 def attachment(entry: dict) -> dict:
     """What Claude Code attached to the conversation in an entry, empty
     for an entry that is no attachment."""
-    given = entry.get("attachment") if entry.get("type") == "attachment" else None
+    given = entry.get("attachment") if entry.get("type") == Entry.ATTACHMENT else None
     return given if isinstance(given, dict) else {}
 
 
@@ -489,7 +490,7 @@ def _prompt_given(entry: dict) -> tuple[Origin, object] | None:
     given = attachment(entry)
     if given.get("type") == "queued_command":
         return origin_of(given), given.get("prompt")
-    if entry.get("type") != "user":
+    if entry.get("type") != Entry.USER:
         return None
     return origin_of(entry), text_blocks(message_content(entry))
 
@@ -758,10 +759,10 @@ class Asides:
         """The events an entry adds, none for one that is not an aside."""
         kind = entry.get("type")
         given, readers = entry, OF_THE_SESSION
-        if kind == "attachment":
+        if kind == Entry.ATTACHMENT:
             given, readers = attachment(entry), ATTACHED
             kind = given.get("type")
-        elif kind == "system":
+        elif kind == Entry.SYSTEM:
             readers, kind = OF_THE_SYSTEM, entry.get("subtype")
         reader = readers.get(kind) if isinstance(kind, str) else None
         if reader is None:

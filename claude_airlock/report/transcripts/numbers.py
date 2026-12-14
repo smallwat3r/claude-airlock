@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ...events import Event, Stage
-from .calls import UPLOAD
+from .kinds import Block
 from .outcomes import SUBAGENT_ID_FIELD
 
 # The value of a call that says which subagent it started or spoke to,
@@ -111,7 +111,7 @@ def _is_numbered(event: Event) -> bool:
         event.call
         and isinstance(fields.get("id"), str)
         and fields.get("stage") != Stage.RESULT
-        and fields.get("tool") != UPLOAD
+        and fields.get("tool") != Block.CONTAINER_UPLOAD
     )
 
 

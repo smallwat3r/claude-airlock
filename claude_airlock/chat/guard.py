@@ -23,6 +23,7 @@ from ..events import clean, labelled
 from ..report.layout import ALERT, Layout, Shown
 from ..report.transcripts.calls import SERVER_CALLS
 from ..report.transcripts.entries import block_text, content_blocks
+from ..report.transcripts.kinds import Block, Entry
 from ..report.transcripts.outcomes import (
     SERVER_RESULTS,
     read_source,
@@ -42,7 +43,7 @@ from .turn import READY_STYLE, Turn
 # The blocks of what the model replied that are calls: of a tool of
 # Claude Code's, and of one that ran on Anthropic's side, whose result
 # comes in what the model replied too, next to it (see SERVER_RESULTS)
-CALLS = frozenset({"tool_use", *SERVER_CALLS})
+CALLS = frozenset({Block.TOOL_USE, *SERVER_CALLS})
 # Of where a call reads from that is kept to be said, see said_source: a
 # command can be of any length
 SOURCE_WIDTH = 1000
@@ -219,7 +220,7 @@ class Guard:
         Claude Code's in what claude is given, and of a call that ran on
         Anthropic's side in what the model replied, as the trace reads
         it (see server_output)."""
-        replied = message.get("type") == "assistant"
+        replied = message.get("type") == Entry.ASSISTANT
         found: list[Planted] = []
         for block in content_blocks(message):
             kind = block.get("type")
@@ -230,7 +231,7 @@ class Guard:
             elif replied and kind in SERVER_RESULTS:
                 output, _ = server_output(block)
                 found += self._given(block.get("tool_use_id"), output)
-            elif not replied and kind == "tool_result":
+            elif not replied and kind == Block.TOOL_RESULT:
                 self._given_any = True
                 output = block_text(block.get("content"))
                 found += self._given(block.get("tool_use_id"), output)
@@ -271,7 +272,7 @@ class Guard:
         one whose id cannot be kept: its result is looked at as that of a
         call that was not seen. Its tool no longer than a name is kept,
         a longer one is of no tool whose result is passed over."""
-        if block.get("type") == "tool_use":
+        if block.get("type") == Block.TOOL_USE:
             self._called = True
         call = kept_id(block.get("id"))
         if call is None:
