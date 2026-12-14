@@ -2567,6 +2567,19 @@ class CaptureSessionTest(LauncherTest):
             **env,
         )
 
+    def until(self, at: float) -> float:
+        """The time a transcript from self.now runs to for its trace to
+        take the latest session captured: at, or that session's end as its
+        record has it where that is later. A trace takes the sessions its
+        transcript's span meets, and on a slow machine a launch starts some
+        seconds past self.now, which its capture is written from."""
+        ends = [
+            session.end
+            for session in records.read_traced_sessions(self.host)
+            if session.end is not None
+        ]
+        return max(at, *ends[-1:])
+
     def test_the_session_joins_a_sidecar_that_captures(self):
         result = self.captured()
         assert f"--network=container:{self.SIDECAR}" in result.flags
@@ -2730,7 +2743,7 @@ class CaptureSessionTest(LauncherTest):
         assert (main.parent / (main.name + ".dns")).read_bytes() == dns.read_bytes()
         flows = main.parent / (main.name + ".flows")
         assert len(flows.read_bytes()) == 24
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         assert "lookup a.test" in self.launch("--trace", "--verbose").stdout
 
     def test_parts_whose_capture_was_let_go_of_are_let_go_of(self):
@@ -2749,7 +2762,7 @@ class CaptureSessionTest(LauncherTest):
             json.loads, (self.state / "net-sessions.jsonl").read_text().splitlines()
         )
         assert session["stopped"] == "dns (status 137)"
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         stdout = self.launch("--trace").stdout
         assert "INCOMPLETE, a recorder ended before the session did" in stdout
         assert "dns (status 137)" in stdout
@@ -2777,7 +2790,7 @@ class CaptureSessionTest(LauncherTest):
         (session,) = records.read_traced_sessions(self.host)
         assert session.dropped == 13
         # Said in a trace of the session, and when it ends
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         said = "its capture is INCOMPLETE, 13 packets came faster than they were taken"
         assert f"#   {said}: what they told of is missing\n" in (
             self.launch("--trace").stdout
@@ -2809,7 +2822,7 @@ class CaptureSessionTest(LauncherTest):
         (session,) = records.read_traced_sessions(self.host)
         assert (session.capture, session.capture_lost) == ("", True)
         # A trace tells it from a session that was not captured
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         stdout = self.launch("--trace").stdout
         assert "its capture was LOST as the session ended" in stdout
         assert "CLAUDE_AIRLOCK_NET_LOG=0" not in stdout
@@ -2839,7 +2852,7 @@ class CaptureSessionTest(LauncherTest):
         (main,) = (self.state / "captures").glob("*.pcap")
         for suffix in (".dns", ".latest"):
             assert (main.parent / (main.name + suffix)).read_bytes() == b""
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         stdout = self.launch("--trace").stdout
         for part in ("dns", "latest"):
             assert (
@@ -2878,7 +2891,7 @@ class CaptureSessionTest(LauncherTest):
         reader = PcapReader()
         times = [when for when, _, _ in reader.feed(latest.read_bytes())]
         assert times == pytest.approx([self.now + 20, self.now + 21], abs=1e-5)
-        self.write_transcript("0a", prompts_at(self.now, self.now + 30))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 30)))
         stdout = self.launch("--trace").stdout
         assert "tcp/https 192.0.2.20:443 x1" in stdout
         assert "tcp/https 192.0.2.21:443 x1" in stdout
@@ -2936,7 +2949,7 @@ class CaptureSessionTest(LauncherTest):
         (line,) = map(json.loads, record.read_text().splitlines())
         line.update(ended_early=self.now + 5, how_ended="exited 137, out of memory")
         record.write_text(json.dumps(line) + "\n")
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         stdout = self.launch("--trace").stdout
         at = datetime.fromtimestamp(self.now + 5)
         assert (
@@ -3158,7 +3171,7 @@ class CaptureSessionTest(LauncherTest):
 
     def trace(self, *args: str) -> str:
         self.captured()
-        self.write_transcript("0a", prompts_at(self.now, self.now + 10))
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         result = self.launch("--trace", *args)
         assert result.status == 0, result.stderr
         return result.stdout
@@ -3234,7 +3247,7 @@ class CaptureSessionTest(LauncherTest):
         ]
         self.capture_file.write_bytes(pcap_file(packets))
         self.captured()
-        first, last = prompts_at(self.now, self.now + 10)
+        first, last = prompts_at(self.now, self.until(self.now + 10))
         stamp = datetime.fromtimestamp
         ran: dict[str, object] = {"type": "tool_use", "id": "t1", "name": "Bash"}
         ran["input"] = {"command": "curl plain.test/a"}
