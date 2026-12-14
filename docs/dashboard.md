@@ -410,7 +410,8 @@ view of each conversation of its project whose transcripts hold 5 MB or
 more. A view is only used while its transcripts are unchanged, and is
 made again after they change. Shorter conversations are read as they
 are opened, in a fraction of a second. Problems making views are logged
-under `~/.local/state/claude-airlock/views`.
+under `~/.local/state/claude-airlock/views`, and a view that could not
+be made is not tried again until its transcripts change.
 
 ### The network
 
@@ -462,7 +463,8 @@ A query takes words, all of which must match, and keys with values:
   finds `tcp/https`.
 - `link` takes what `f` puts there: a call by its number (`link:7`,
   `link:a1.3`), a subagent (`link:a1`) or a connection (`link:n2`).
-- `turn` takes the number of a turn: `turn:3`.
+- `turn` takes the number of a turn, `turn:3`, or a range of them, both
+  ends included: `turn:1-4,7`.
 - `near` takes what `c` puts there, the place of an event in the
   conversation: `near:120`.
 
@@ -526,7 +528,8 @@ A query takes words, all of which must match, and keys with values:
   sessions remember, what is typed and copied in line mode, or the
   checks of what a session left behind.
 - **How it runs.** As you, with no capabilities, on a filesystem it
-  cannot write, with memory and process limits, and no core dumps. It
+  cannot write, with memory, process and open file limits, and no core
+  dumps. It
   reads a conversation within 768 MB and a minute, of which its
   transcripts take 576 MB at most: past that, the trace's header says
   `NOT ALL READ` and the figures say they were cut short. A session's
@@ -589,8 +592,10 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
   (`offset`).
 - Each key of a query takes a list, `status=running,ended`, and its
   opposite is `not_KEY`: `not_status=ended`. An unknown parameter or
-  sort, or a value out of bounds, is a 400. A value a key does not know
-  (`status=nothing`) matches nothing.
+  sort, or a value out of bounds, is a 400. So are more than 50 values
+  of `link`, `turn` or `near` once split on commas, a range of turns
+  counting as one. A value a key does not know (`status=nothing`)
+  matches nothing.
 - A project lists its latest 2,000 conversations, and `left_out` says
   how many it does not. Each can still be opened by its id. Each
   conversation has an `opens` field, false when the dashboard cannot
