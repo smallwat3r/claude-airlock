@@ -334,6 +334,9 @@ class StartTest(DashboardTest):
             "--read-only",
             # No core of what holds the token and read the transcripts
             "--ulimit=core=0",
+            # Not the daemon's 1024 soft, which a session's records can
+            # take up with the connections
+            f"--ulimit=nofile={sidecar.DASHBOARD_FILES}:{sidecar.DASHBOARD_FILES}",
             f"--memory={sidecar.DASHBOARD_MEMORY}m",
             f"--memory-swap={sidecar.DASHBOARD_MEMORY}m",
             f"--pids-limit={sidecar.DASHBOARD_PIDS}",

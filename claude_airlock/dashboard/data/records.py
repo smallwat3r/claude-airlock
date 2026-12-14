@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import errno
 import heapq
 import os
 import re
@@ -344,25 +345,49 @@ class _Named:
 @dataclass
 class _Count:
     """Of a walk through what a session named: the files of the kind
-    found, the names looked at and the directories gone into."""
+    found, the names looked at, the directories gone into, and whether a
+    name or a directory could not be looked at (see _missed)."""
 
     found: int = 0
     looked: int = 0
     directories: int = 0
+    missed: bool = False
+
+    @property
+    def full(self) -> bool:
+        """Whether as many names were looked at as are, see MOST_COUNTED."""
+        return self.looked >= MOST_COUNTED
 
     @property
     def whole(self) -> bool:
-        """Whether every name was looked at, see MOST_COUNTED."""
-        return self.looked < MOST_COUNTED
+        """Whether every name was looked at."""
+        return not self.full and not self.missed
 
 
-def _opened_in(parent: int, name: str) -> int | None:
+# Why a name listed in a walk may not be looked at an instant later, with
+# nothing of it left out: a session removed it, or put a file or a link
+# in its place, which the walk does not go into either (a link opened
+# with O_NOFOLLOW is ENOTDIR on Linux, ELOOP elsewhere)
+_GONE_SINCE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+
+
+def _missed(problem: OSError, count: _Count) -> None:
+    """Of a name or a directory a walk could not look at, why: one gone
+    since it was listed leaves nothing out, any other (denied, out of
+    descriptors) leaves the count not whole, so a page never says that is
+    all of them when it is not."""
+    if problem.errno not in _GONE_SINCE:
+        count.missed = True
+
+
+def _opened_in(parent: int, name: str, count: _Count) -> int | None:
     """A directory of a name in an open one, never through a link, none
-    when it cannot be gone into."""
+    when it cannot be gone into, see _missed."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         return os.open(name, flags, dir_fd=parent)
-    except OSError:
+    except OSError as problem:
+        _missed(problem, count)
         return None
 
 
@@ -375,7 +400,8 @@ def _gone_into(
     MOST_SUBAGENT_DEPTH of projects.py."""
     try:
         directory = entry.is_dir(follow_symlinks=False)
-    except OSError:
+    except OSError as problem:
+        _missed(problem, count)
         return False
     return (
         directory
@@ -386,22 +412,25 @@ def _gone_into(
 
 
 type Walked = tuple[tuple[str, ...], str]
-type Pending = list[tuple[int, tuple[str, ...]]]
 
 
 def _named_in(
-    descriptor: int,
-    below: tuple[str, ...],
-    named: _Named,
-    count: _Count,
-    pending: Pending,
+    descriptor: int, below: tuple[str, ...], named: _Named, count: _Count
 ) -> Iterator[Walked]:
-    """The files of a kind in an open directory, each by its path below
-    where the walk began and what it is, and the directories in it to be
-    gone into next, added to pending, see _gone_into."""
-    with os.scandir(descriptor) as entries:
+    """The files of a kind in an open directory and in those below it,
+    each by its path below where the walk began and what it is. Each
+    directory is gone into as it is met (see _gone_into) and closed once
+    looked through, so the walk holds a descriptor or two a level, never
+    one for each directory a session made side by side: a container's
+    limit of them is shared with every route and connection."""
+    try:
+        entries = os.scandir(descriptor)
+    except OSError as problem:
+        _missed(problem, count)
+        return
+    with entries:
         for entry in entries:
-            if not count.whole:
+            if count.full:
                 return
             count.looked += 1
             what = named.what(entry.name)
@@ -409,27 +438,23 @@ def _named_in(
                 count.found += 1
                 yield (*below, entry.name), what
             elif _gone_into(entry, len(below), named, count):
-                child = _opened_in(descriptor, entry.name)
-                if child is not None:
-                    count.directories += 1
-                    pending.append((child, (*below, entry.name)))
+                child = _opened_in(descriptor, entry.name, count)
+                if child is None:
+                    continue
+                count.directories += 1
+                try:
+                    yield from _named_in(child, (*below, entry.name), named, count)
+                finally:
+                    os.close(child)
 
 
 def _named_below(opened: int, named: _Named, count: _Count) -> Iterator[Walked]:
     """The files of a kind in an open directory and in those below it, see
-    _named_in: each directory closed once looked through, and those not
-    gone into when the walk stops."""
-    pending: Pending = [(opened, ())]
+    _named_in, the directory closed once the walk is over."""
     try:
-        while pending:
-            descriptor, below = pending.pop()
-            try:
-                yield from _named_in(descriptor, below, named, count, pending)
-            finally:
-                os.close(descriptor)
+        yield from _named_in(opened, (), named, count)
     finally:
-        for descriptor, _ in pending:
-            os.close(descriptor)
+        os.close(opened)
 
 
 @dataclass(frozen=True)
@@ -460,6 +485,7 @@ def _listed(top: Path, start: Path, named: _Named) -> _Listed | Record:
         first = heapq.nsmallest(MOST_LISTED, _named_below(opened, named, count))
     except OSError:
         first = []
+        count.missed = True
     return _Listed(
         tuple((start.joinpath(*parts), what) for parts, what in first),
         count.found,

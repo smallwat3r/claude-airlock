@@ -6,6 +6,7 @@ names below the directory of projects are a session's to choose."""
 from __future__ import annotations
 
 import dataclasses
+import errno
 import os
 import time
 import uuid
@@ -26,7 +27,7 @@ from claude_airlock.dashboard.data.records import (
     run_records,
     shown,
 )
-from claude_airlock.projects import SUBAGENTS_DIR
+from claude_airlock.projects import MOST_SUBAGENT_DEPTH, SUBAGENTS_DIR
 from claude_airlock.recording.net.capture import PARTS, CaptureSidecar
 from claude_airlock.recording.records import TracedSession, record_traced_session
 from claude_airlock.recording.started import Start
@@ -326,3 +327,99 @@ def test_a_conversation_never_reads_through_a_link_on_the_way(tmp_path: Path):
     transcripts = shelves[0]
     assert [one.found for one in transcripts.records] == [Found.LINK, Found.LINK]
     assert {one.note for one in transcripts.records} == {Why.LINK_ON_THE_WAY}
+
+
+def _subagents_of(tmp_path: Path) -> tuple[Host, Path, Path]:
+    """A host with a conversation's transcript, and the directory of its
+    subagents' made."""
+    home = tmp_path / "home"
+    project = home / ".claude" / "projects" / "-proj"
+    subagents = project / "s" / SUBAGENTS_DIR
+    subagents.mkdir(parents=True)
+    (project / "s.jsonl").write_text("{}\n")
+    host = Host(str(home), "/proj", str(home / ".config"), str(home / ".local/state"))
+    return host, project / "s.jsonl", subagents
+
+
+def _open_count() -> int:
+    """The descriptors this process holds, the one that lists them among
+    them: /dev/fd on Linux and macOS alike."""
+    return len(os.listdir("/dev/fd"))
+
+
+def test_directories_side_by_side_hold_a_descriptor_or_two_a_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A session makes many directories next to each other under its
+    subagents': the walk goes into each as it meets it, and never holds
+    one open for each, which the container's limit shares with every
+    route and connection."""
+    host, transcript, subagents = _subagents_of(tmp_path)
+    side_by_side = 60
+    for number in range(side_by_side):
+        deeper = subagents / f"d{number:02d}"
+        deeper.mkdir()
+        (deeper / "agent-x.jsonl").write_text("{}\n")
+    opened_in = records._opened_in
+    peak = 0
+
+    def counting(*given: object) -> int | None:
+        nonlocal peak
+        found = opened_in(*given)  # type: ignore[arg-type]
+        peak = max(peak, _open_count())
+        return found
+
+    monkeypatch.setattr(records, "_opened_in", counting)
+    before = _open_count()
+    transcripts = conversation_records(host, transcript)[0]
+    assert peak - before <= 2 * (MOST_SUBAGENT_DEPTH + 1)
+    assert len(transcripts.records) - 1 + transcripts.more == side_by_side
+    assert transcripts.counted
+    assert _open_count() == before
+
+
+def _failing_for(monkeypatch: pytest.MonkeyPatch, failures: dict[str, int]) -> None:
+    """Opening a directory of one of the names fails as the system would,
+    with the error given: of one a session removed or made a file of an
+    instant after it was listed, or with every descriptor taken."""
+    real = os.open
+
+    def opening(path: str, *given: object, **named: object) -> int:
+        if path in failures:
+            raise OSError(failures[path], os.strerror(failures[path]), path)
+        return real(path, *given, **named)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(records.os, "open", opening)
+
+
+def test_a_directory_gone_since_it_was_listed_leaves_nothing_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    host, transcript, subagents = _subagents_of(tmp_path)
+    for name in ("removed", "filed", "kept"):
+        (subagents / name).mkdir()
+        (subagents / name / "agent-x.jsonl").write_text("{}\n")
+    _failing_for(monkeypatch, {"removed": errno.ENOENT, "filed": errno.ENOTDIR})
+    transcripts = conversation_records(host, transcript)[0]
+    listed = [Path(one.path).parent.name for one in transcripts.records[1:]]
+    assert listed == ["kept"]
+    assert transcripts.counted
+
+
+def test_a_directory_that_could_not_be_gone_into_is_not_said_to_be_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Out of descriptors, or a directory the dashboard is denied: what is
+    in it is not counted, and the shelf says at least so many."""
+    host, transcript, subagents = _subagents_of(tmp_path)
+    for name in ("full", "denied", "kept"):
+        (subagents / name).mkdir()
+        (subagents / name / "agent-x.jsonl").write_text("{}\n")
+    for failure in ({"full": errno.EMFILE}, {"denied": errno.EACCES}):
+        with monkeypatch.context() as patched:
+            _failing_for(patched, failure)
+            transcripts = conversation_records(host, transcript)[0]
+        listed = {Path(one.path).parent.name for one in transcripts.records[1:]}
+        assert "kept" in listed
+        assert not listed & set(failure)
+        assert not transcripts.counted

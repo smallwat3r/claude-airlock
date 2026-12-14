@@ -171,6 +171,14 @@ ADDRESS_NAME = "airlock.localhost"
 # among them
 DASHBOARD_MEMORY = 2048
 DASHBOARD_PIDS = 256
+# The most files the dashboard's process holds open at once, soft as well
+# as hard. Docker leaves a container the daemon's own, 1024 soft on Docker
+# Engine 25 and later, which its connections (MOST_CONNECTIONS of
+# factory.py), the stored views it keeps open (MOST_TRACES_KEPT of
+# conversations.py), the transcripts and records a route reads and the
+# docker CLI it runs share: a route that finds none left fails, or says
+# less than there is
+DASHBOARD_FILES = 4096
 # Where the docker CLI keeps what it would write, the one place the
 # dashboard writes to
 SCRATCH = Tmpfs("/tmp", 16)  # noqa: S108, in the container
@@ -423,6 +431,7 @@ def _bounds() -> tuple[str, ...]:
         NO_NEW_PRIVILEGES,
         "--read-only",
         "--ulimit=core=0",
+        f"--ulimit=nofile={DASHBOARD_FILES}:{DASHBOARD_FILES}",
         f"--memory={memory}",
         f"--memory-swap={memory}",
         f"--pids-limit={DASHBOARD_PIDS}",
