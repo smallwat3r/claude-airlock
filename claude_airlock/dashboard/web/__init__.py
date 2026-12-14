@@ -24,7 +24,7 @@ in.
   guard.py          what every request passes first, and the headers of
                     every answer
   connections.py    a connection as uvicorn holds it, closed when it makes
-                    no request whole in time
+                    no request whole in time, or reads none of an answer
   dependencies.py   what the routes are given: the dashboard, the token
                     checked, the parts of a path
   params.py         what each list takes of a query, checked and made

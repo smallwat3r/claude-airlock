@@ -12,7 +12,7 @@ import select
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from email.message import Message
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -107,6 +107,7 @@ class AppTest(LauncherTest):
         options = {**options, "log_level": "critical", "timeout_graceful_shutdown": 1}
         del options["host"], options["port"]
         server = uvicorn.Server(uvicorn.Config(made, **options))
+        self.server = server
         thread = threading.Thread(
             target=server.run, kwargs={"sockets": [listening]}, daemon=True
         )
@@ -561,6 +562,7 @@ class ConnectionTest(AppTest):
         # Not the seconds a connection is given: the checks would wait
         # them out, each of them
         monkeypatch.setattr(connections, "REQUEST_SECONDS", 0.3)
+        monkeypatch.setattr(connections, "UNREAD_SECONDS", 0.3)
 
     def request(self, path: str = "/") -> bytes:
         return f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode()
@@ -570,6 +572,29 @@ class ConnectionTest(AppTest):
         self.cleanup.callback(made.close)
         made.sendall(sent)
         return made
+
+    def unread(self) -> socket.socket:
+        """A connection that asks for a file of the page over and over,
+        the ask of no token, and reads none of what it is sent, its
+        window small: the server soon has no room to send the rest."""
+        made = socket.socket()
+        self.cleanup.callback(made.close)
+        made.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        made.settimeout(self.WAITED)
+        made.connect(("127.0.0.1", self.port))
+        made.sendall(self.request("/assets/app.css") * 60)
+        return made
+
+    def until(self, holds: Callable[[], bool]) -> None:
+        """Wait for something of the server to be so, WAITED at the most."""
+        deadline = time.monotonic() + self.WAITED
+        while not holds():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+
+    def asked(self) -> int:
+        """How many requests the server has taken, on any connection."""
+        return self.server.server_state.total_requests
 
     @staticmethod
     def ended(connection: socket.socket) -> bytes:
@@ -630,6 +655,31 @@ class ConnectionTest(AppTest):
         )
         said = self.ended(self.connected(asked))
         assert said.count(b"HTTP/1.1 200 OK\r\n") == 1
+
+    def test_one_that_reads_none_of_its_answer_is_dropped(self):
+        self.unread()
+        # Its first request is taken, and its answer never read
+        self.until(lambda: self.asked() >= 1)
+        self.until(lambda: not self.server.server_state.connections)
+
+    def test_as_many_reading_nothing_shut_nobody_out_for_long(self):
+        # All the server holds but one, each with its answer taken in
+        # hand: the one left is the next ask's, which is turned away
+        # while they are held
+        for made in range(web.MOST_CONNECTIONS - 1):
+            self.unread()
+            self.until(lambda made=made: self.asked() > made)
+        self.until(lambda: self.ask("/").status == 200)
+
+    def test_an_answer_read_as_it_comes_is_read_whole(self):
+        # Its window small, the server runs out of room and has it back
+        # again many times over, and never waits long
+        said = b""
+        answered = self.unread()
+        while said.count(b"HTTP/1.1 200 OK\r\n") < 60:
+            chunk = answered.recv(65536)
+            assert chunk
+            said += chunk
 
     def test_a_stream_that_is_answered_is_never_cut(self):
         connection, response = self.open_stream()
