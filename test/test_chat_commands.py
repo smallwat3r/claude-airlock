@@ -27,6 +27,7 @@ from chat_harness import (
 )
 from harness import LauncherTest, reads_proc
 
+from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking, pipe, talk, turn
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import said as saying
@@ -373,7 +374,7 @@ class CommandsTest(LauncherTest):
             chat._listener.heard({**withdrawn, "request_id": ["not", "an", "id"]})
             chat._parts.asked.close()
         assert said == [("r3", "allow")]
-        assert "".join(lines).count(asking.WITHDRAWN) == 1
+        assert "".join(lines).count(claude_asked.WITHDRAWN) == 1
         # A message the chat knows
         assert not any("CHANGED" in line for line in lines)
 
@@ -401,13 +402,13 @@ class CommandsTest(LauncherTest):
         # waits for the user: what is past the bound is refused at once
         claude = AnsweredClaude()
         chat = a_chat(self.host, claude)
-        small = asking.waiting_size(ASKS)
+        small = claude_asked.waiting_size(ASKS)
         large = {**ASKS, "input": {"content": "x" * 4 * small}}
         asks = {"type": "control_request", "request": ASKS}
         with (
             written() as lines,
-            unittest.mock.patch.object(asking, "MOST_WAITING", 2),
-            unittest.mock.patch.object(asking, "MOST_WAITING_BYTES", 3 * small),
+            unittest.mock.patch.object(claude_asked, "MOST_WAITING", 2),
+            unittest.mock.patch.object(claude_asked, "MOST_WAITING_BYTES", 3 * small),
         ):
             # One alone is kept whatever its size, it is bounded as a line
             chat._listener.heard({**asks, "request_id": "r1", "request": large})
@@ -439,10 +440,10 @@ class CommandsTest(LauncherTest):
         assert (chat._parts.asked._kept, chat._parts.asked._kept_bytes) == (0, 0)
         # Counted no further than past the bound, a value at a time
         many = {"input": {"values": [0] * 1_000_000}}
-        assert asking.waiting_size(many, 1000) < 1000 + 2 * HELD_BY_VALUE
+        assert claude_asked.waiting_size(many, 1000) < 1000 + 2 * HELD_BY_VALUE
         # A text past ASCII as Python can keep it, at four bytes a character
-        narrow = asking.waiting_size({"text": "x" * 1000})
-        wide = asking.waiting_size({"text": "\U0001f600" + "x" * 999})
+        narrow = claude_asked.waiting_size({"text": "x" * 1000})
+        wide = claude_asked.waiting_size({"text": "\U0001f600" + "x" * 999})
         assert wide - narrow == (HELD_BY_WIDE_BYTE - HELD_BY_BYTE) * 1000
 
     def test_what_is_asked_under_an_id_that_is_none_is_not_answered(self):
@@ -529,7 +530,7 @@ class CommandsTest(LauncherTest):
             )
             chat._parts.asked.close()
         assert claude.said == [("r1", "allow"), ("r2", "refused")]
-        assert lines.count(f"# {labelled('chat', asking.NOT_ANSWERED)}") == 2
+        assert lines.count(f"# {labelled('chat', claude_asked.NOT_ANSWERED)}") == 2
 
     def typing(self, chat: talk.Chat, typed: Iterator[str | None]) -> list[str]:
         """Have a chat read the lines someone types, each when the one

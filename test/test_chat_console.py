@@ -19,6 +19,7 @@ import pytest
 from chat_harness import PATIENCE, written
 from harness import LauncherTest
 
+from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking
 from claude_airlock.chat import listener as listening
 from claude_airlock.chat import tasks as tasking
@@ -754,7 +755,7 @@ class ConsoleTest(LauncherTest):
             "# chat        a: not asked again in this session for every call of bash",
             "allow this call of bash? [y/a/N]",
         ]
-        assert decided == [asking.REFUSED]
+        assert decided == [claude_asked.REFUSED]
 
     def test_a_question_with_tabs_has_only_the_rows_it_takes_erased(self):
         # A terminal moves a tab to the next stop and at its edge by none:

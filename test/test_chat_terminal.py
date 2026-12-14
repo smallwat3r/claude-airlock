@@ -27,6 +27,7 @@ from chat_harness import (
 from harness import ROOT, Terminal
 
 from claude_airlock.chat import asking, pipe
+from claude_airlock.chat import questions as claude_questions
 from claude_airlock.chat.commands import hosts
 from claude_airlock.chat.terminal import console, plain
 from claude_airlock.chat.terminal import screen as screens
@@ -146,10 +147,10 @@ class TerminalTest(LineModeTest):
         waits = "# chat        1 more waits to be asked after question 3"
         said = self.at_a_terminal(
             ("> ", "questions\r"),
-            (asking.ONE_PICKED, self.let_ask),
+            (claude_questions.ONE_PICKED, self.let_ask),
             (waits, Paused("2\r")),
-            (asking.SEVERAL_PICKED, Paused("1, 3\r")),
-            (asking.IN_WORDS, Paused("fine\r")),
+            (claude_questions.SEVERAL_PICKED, Paused("1, 3\r")),
+            (claude_questions.IN_WORDS, Paused("fine\r")),
             ("allow this call of bash", Paused("n\r")),
             ("was told", "\x04"),
             LINES="30",
@@ -158,12 +159,13 @@ class TerminalTest(LineModeTest):
         # asked: they are above the question, its rows whole above the
         # prompt, and under them that one more waits
         shown = said[
-            : said.index(asking.ONE_PICKED, said.index(waits)) + len(asking.ONE_PICKED)
+            : said.index(claude_questions.ONE_PICKED, said.index(waits))
+            + len(claude_questions.ONE_PICKED)
         ]
         terminal = pyte.Screen(100, 30)
         pyte.Stream(terminal).feed(shown.replace("\n", "\r\n"))
         rows = [row.rstrip() for row in terminal.display]
-        end = rows.index(asking.ONE_PICKED.rstrip())
+        end = rows.index(claude_questions.ONE_PICKED.rstrip())
         assert rows[end - 8 : end] == [
             f"| {last}",
             "# question    1 of 3, claude asks:",
@@ -202,13 +204,13 @@ class TerminalTest(LineModeTest):
         said = self.at_a_terminal(
             ("> ", lambda: self.resized_again_and_again(entered="\r", bursts=30)),
             ("", "questions\r"),
-            (asking.ONE_PICKED, self.let_ask),
+            (claude_questions.ONE_PICKED, self.let_ask),
             ("line 1 of what", self.resized_again_and_again),
             ("1 more waits", Paused("2\r")),
-            (asking.SEVERAL_PICKED, Paused("1, 3")),
+            (claude_questions.SEVERAL_PICKED, Paused("1, 3")),
             ("1, 3", self.resized_again_and_again),
             ("", "\r"),
-            (asking.IN_WORDS, Paused("fine\r")),
+            (claude_questions.IN_WORDS, Paused("fine\r")),
             ("allow this call of bash", Paused("n\r")),
             ("was told", "\x04"),
             lone=True,
@@ -222,10 +224,10 @@ class TerminalTest(LineModeTest):
     def test_in_a_shell_buffer_of_emacs_a_question_of_claude_is_whole_once(self):
         said = self.at_a_terminal(
             ("> ", "questions\n"),
-            (asking.ONE_PICKED, self.let_ask),
+            (claude_questions.ONE_PICKED, self.let_ask),
             ("line 11 of what", Paused("2\n")),
-            (asking.SEVERAL_PICKED, Paused("1\n")),
-            (asking.IN_WORDS, Paused("fine\n")),
+            (claude_questions.SEVERAL_PICKED, Paused("1\n")),
+            (claude_questions.IN_WORDS, Paused("fine\n")),
             ("press Enter for the question", Paused("\n")),
             ("allow this call of bash", Paused("y\n")),
             ("was told", "\x04"),
@@ -237,14 +239,14 @@ class TerminalTest(LineModeTest):
         assert said.count("|   1. OAuth\n") == 1
         heading = "# question    1 of 3, claude asks:\n"
         first = "| Auth method: Which auth method should the API use?\n"
-        again = f"{heading}{first}{asking.ONE_PICKED}"
+        again = f"{heading}{first}{claude_questions.ONE_PICKED}"
         assert said.count(again) >= 2
         assert f"[a1] line 11 of what the subagent runs\n{again}" in said
         second = (
             "# question    2 of 3, claude asks:\n"
             "| Features: Which features do you want?\n"
             "# chat        1 more waits to be asked after question 3\n"
-            f"{asking.SEVERAL_PICKED}"
+            f"{claude_questions.SEVERAL_PICKED}"
         )
         assert second in said
         assert "# answer      question 2 of 3, Features: 1. Logging\n" in said

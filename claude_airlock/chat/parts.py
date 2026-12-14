@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 from ..projects import sandboxed_root
 from ..settings import Host
-from .asking import Asked, Asker
+from .asked import Asked
+from .asking import Asker
 from .commands.copied import Replies
 from .commands.whole import SeenCalls
 from .drift import Drift

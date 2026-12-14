@@ -16,7 +16,7 @@ from ..events import flat, labelled
 from ..recording.changes import note_change
 from ..report.layout import Layout, Shown
 from ..report.transcripts.kinds import Entry
-from .asking import NOT_ANSWERED
+from .asked import NOT_ANSWERED
 from .commands.local import LOCAL
 from .followed import ASK_SETTLE
 from .guard import Brake
@@ -51,7 +51,7 @@ NO_RESULTS = (
 )
 # What is said of what claude asks under an id that is none, and of a
 # call it asks about while as much of what it asked waits as may (see
-# MOST_WAITING of asking.py), which is refused without a question
+# MOST_WAITING of asked.py), which is refused without a question
 NO_ID = "claude asked under an id that is none, it cannot be answered"
 TOO_MUCH_ASKED = "as much of what claude asked waits for an answer as may"
 

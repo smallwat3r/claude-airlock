@@ -5,9 +5,10 @@ Three threads. The one the chat is run by reads the lines the user types,
 at any time, and does what each asks: a prompt typed while a turn runs is
 taken up by claude when it can. The second listens to claude and looks at
 what is followed, and writes. What claude asks the user is put by the
-third, one question at a time, and answered through the first (see
-asking.py): the second goes on listening meanwhile, a session whose
-subagents work on is not held up by a question nobody has answered yet.
+third, one question at a time (see asked.py), and answered through the
+first (see asking.py): the second goes on listening meanwhile, a session
+whose subagents work on is not held up by a question nobody has answered
+yet.
 
 What each of them does is not here: what claude says is taken in by
 listener.py, a turn is stopped for what claude was given to read by

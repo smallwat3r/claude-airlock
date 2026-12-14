@@ -623,7 +623,7 @@ def reply_lines_within(
     """A reply that is all there as its lines (see reply_lines), none
     when it has more of them than lines, or more characters on them than
     said: found as they are laid out, which stops there. For what is
-    refused when it is longer (see MOST_ASKED_ROWS of asking.py): a text
+    refused when it is longer (see MOST_ASKED_ROWS of asked.py): a text
     of millions of lines is the session's to give, and is not laid out
     to its end to be counted."""
     writer = ReplyWriter(width, colour)

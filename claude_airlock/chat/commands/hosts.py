@@ -40,7 +40,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from ...events import labelled
 from ...report.shown import PORT_USES
-from ..asking import ASKED_STYLE, LET_THROUGH, Asked, Asker, let_through, said_yes
+from ..asked import Asked
+from ..asking import ASKED_STYLE, LET_THROUGH, Asker, let_through, said_yes
 from ..terminal.page import Page
 
 if TYPE_CHECKING:
