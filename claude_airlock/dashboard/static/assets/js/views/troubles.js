@@ -169,7 +169,7 @@ function FlaggedRow({ flag, count, slug, id }) {
  */
 export function TroublesSection({ slug, id, trace, first }) {
   const reading = useTracePart(api.troubles, slug, id, trace);
-  const { most, more: showAll } = useFirst(reading.answer?.troubles.length ?? 0, first);
+  const { from, most, more: showAll } = useFirst(reading.answer?.troubles.length ?? 0, first);
   if (!reading.answer) return h(PartPending, { reading, label: "reading what went wrong" });
   const { troubles, more } = reading.answer;
   if (!troubles.length) return h(Empty, { text: "nothing went wrong" });
@@ -182,7 +182,9 @@ export function TroublesSection({ slug, id, trace, first }) {
       FLAGS.filter((flag) => trace.flagged[flag.key] > 0).map((flag) =>
         h(FlaggedRow, { key: flag.key, flag, count: trace.flagged[flag.key], slug, id }),
       ),
-      troubles.slice(0, most).map((one) => h(TroubleRow, { key: `${one.i}`, one, slug, id })),
+      troubles
+        .slice(from, from + most)
+        .map((one) => h(TroubleRow, { key: `${one.i}`, one, slug, id })),
     ),
     h(
       "div",

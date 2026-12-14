@@ -1,9 +1,10 @@
-// The pages of a list read a page at a time (components/paged.js): which
+// The pages of a list (components/pager.js, components/paged.js): which
 // are named under it as one is turned to, and how many rows it says it has.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listCount, pageSpan, pagesOf } from "/assets/js/components/paged.js";
+import { listCount } from "/assets/js/components/paged.js";
+import { pageSpan, pagesOf } from "/assets/js/components/pager.js";
 
 test("rows make as many pages as they fill, one of none", () => {
   assert.equal(pagesOf(0, 50), 1);

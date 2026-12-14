@@ -146,7 +146,15 @@ class TraceNamesTest:
         assert unclean(said) == []
         assert said["programs"] == [{"name": "gnp.exe", "count": 1}]
         assert said["secrets"] == [{"name": "/home/dwssap (a key[2J)", "count": 1}]
-        assert said["listening"] == [{"name": "0.0.0.0:8080", "count": 1}]
+        assert said["listening"] == [
+            {
+                "address": "0.0.0.0",
+                "open": False,
+                "ports": 1,
+                "count": 1,
+                "most": [{"name": "8080", "count": 1}],
+            }
+        ]
         (place,) = said["network"]["listed"]
         assert place["name"] == "page.test\\nforged"
 

@@ -52,6 +52,9 @@ MOST_LISTED = 200
 MOST_POINTS = 720
 # The most hosts said that adding to the allowlist would let through
 MOST_ALLOWABLE = 50
+# Of an address something listened at, the most of its ports named, those
+# listened on the most times first
+MOST_PORTS_NAMED = 6
 
 
 def _cut(text: str, most: int) -> str:
@@ -237,6 +240,34 @@ def _kinds(whats: Counter[str], kinds: Counter[Kind]) -> dict[str, int]:
 
 
 @dataclass
+class Listened:
+    """The sockets that waited for connections at one address: how many
+    times on each of its ports, and whether the address is past the
+    sandbox's loopback, which its network reaches (see Listener.open)."""
+
+    open: bool = False
+    ports: Counter[str] = field(default_factory=Counter)
+
+    def add(self, values: dict) -> None:
+        self.open |= values.get("open") is True
+        self.ports[str(values.get("port", "?"))] += 1
+
+    def rank(self) -> tuple[bool, int]:
+        """What puts the addresses in order: those past the loopback
+        first, then those of the most ports."""
+        return self.open, len(self.ports)
+
+    def said(self, address: str) -> dict:
+        return {
+            "address": flat(address),
+            "open": self.open,
+            "ports": len(self.ports),
+            "count": sum(self.ports.values()),
+            "most": largest(self.ports, MOST_PORTS_NAMED),
+        }
+
+
+@dataclass
 class Tally:
     """What the events of a trace come to, made as they are gone through
     once, see add. Its connections are those the trace takes for one,
@@ -265,7 +296,8 @@ class Tally:
     names: set[str] = field(default_factory=set)
     programs: Counter[str] = field(default_factory=Counter)
     secrets: Counter[str] = field(default_factory=Counter)
-    listening: Counter[str] = field(default_factory=Counter)
+    # The sockets that waited for connections, by their address
+    listening: dict[str, Listened] = field(default_factory=dict)
     doors: Counter[str] = field(default_factory=Counter)
     doors_denied: int = 0
     health: list[dict] = field(default_factory=list)
@@ -309,9 +341,8 @@ class Tally:
                 f"{values.get('path', '?')} ({values.get('secret', '?')})"
             ] += 1
         elif kind is Kind.LISTEN:
-            self.listening[
-                f"{values.get('address', '?')}:{values.get('port', '?')}"
-            ] += 1
+            address = str(values.get("address", "?"))
+            self.listening.setdefault(address, Listened()).add(values)
         elif kind is Kind.HEALTH:
             self._add_health(event)
         elif event.what in ("ssh-agent", "docker"):
@@ -343,6 +374,26 @@ class Tally:
             self.health.append(point)
         if event.fields.get("out_of_memory") or event.fields.get("gone"):
             self.out_of_memory += 1
+
+    def _listening_said(self) -> list[dict]:
+        """The addresses something listened at, in their order (see
+        Listened.rank), no more than MOST_LISTED of them."""
+        ranked = sorted(
+            self.listening.items(), key=lambda item: item[1].rank(), reverse=True
+        )
+        return [at.said(address) for address, at in ranked[:MOST_LISTED]]
+
+    def _listening_counted(self) -> dict:
+        """How many sockets waited for connections, how many times one
+        did, at how many addresses, and how many of those sockets were
+        past the loopback."""
+        listened = self.listening.values()
+        return {
+            "all": sum(len(at.ports) for at in listened),
+            "count": sum(sum(at.ports.values()) for at in listened),
+            "addresses": len(self.listening),
+            "open": sum(len(at.ports) for at in listened if at.open),
+        }
 
     def said(self) -> dict:
         destinations = sorted(
@@ -377,12 +428,12 @@ class Tally:
             },
             "programs": largest(self.programs, MOST_LISTED),
             "secrets": largest(self.secrets, MOST_LISTED),
-            "listening": largest(self.listening, MOST_LISTED),
+            "listening": self._listening_said(),
             "counted": {
                 "kinds": counted_of(self.whats),
                 "programs": counted_of(self.programs),
                 "secrets": counted_of(self.secrets),
-                "listening": counted_of(self.listening),
+                "listening": self._listening_counted(),
             },
             "doors": {"uses": dict(self.doors), "denied": self.doors_denied},
             "health": {

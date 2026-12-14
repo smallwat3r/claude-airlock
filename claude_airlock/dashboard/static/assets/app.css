@@ -4060,6 +4060,16 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .access__items {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.access__items .paged__more {
+  margin-inline: 0;
+}
+
+.access__lines {
   display: grid;
   gap: var(--space-0);
   margin: 0;
@@ -4068,9 +4078,11 @@ button.ev__link[aria-pressed="true"] {
   font-size: var(--text-sm);
 }
 
-.access__items > li {
+.access__lines > li {
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
   min-width: 0;
 }
 
@@ -4081,6 +4093,15 @@ button.ev__link[aria-pressed="true"] {
 
 .access__times {
   color: var(--color-text-tertiary);
+}
+
+/* Of an address, the ports listened on the most times */
+.access__more {
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
 
 .access__means {

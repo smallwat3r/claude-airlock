@@ -500,6 +500,18 @@ export interface NamedCount {
   count: number;
 }
 
+/** The sockets that waited for connections at one address. */
+export interface ListenedAt {
+  address: string;
+  /** Whether it is past the sandbox's loopback, which its network reaches. */
+  open: boolean;
+  /** How many ports, and how many times a socket waited there. */
+  ports: number;
+  count: number;
+  /** The ports it listened on the most times, the first few of them. */
+  most: NamedCount[];
+}
+
 /** Of a list given no more than its largest, how many names it has in all and what their counts come to. */
 export interface Counted {
   all: number;
@@ -668,13 +680,14 @@ export interface Tally {
   programs: NamedCount[];
   /** The files of secrets its processes opened. */
   secrets: NamedCount[];
-  /** What it listened on, address:port. */
-  listening: NamedCount[];
+  /** Where it listened, by address, those past its loopback first, then those of the most ports. */
+  listening: ListenedAt[];
   counted: {
     kinds: Counted;
     programs: Counted;
     secrets: Counted;
-    listening: Counted;
+    /** Of the sockets: at how many addresses, and how many of them past its loopback. */
+    listening: Counted & { addresses: number; open: number };
   };
   /** Its uses of the SSH agent and the Docker socket, by door. */
   doors: { uses: Counts; denied: number };

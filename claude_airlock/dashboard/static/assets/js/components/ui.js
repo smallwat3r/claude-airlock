@@ -5,9 +5,10 @@ import { useEffect, useId, useState } from "preact/hooks";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
 import { Icon } from "../icons.js";
+import { useHeldPages } from "./pager.js";
 import { copySaying } from "./toasts.js";
 
-/** @import { ComponentChildren } from "preact" */
+/** @import { ComponentChildren, RefObject } from "preact" */
 /** @import { ConversationRef, RunStatus } from "../types" */
 
 /** @typedef {"good" | "neutral" | "serious" | "warning" | "critical" | "accent"} Tone */
@@ -116,20 +117,42 @@ export function ShowAll({ all, first, total, onToggle, className }) {
 }
 
 /**
- * A list of total items shown by its first few at first: most, how many
- * of them to show, and more, the button that shows all of them or that
- * few again (see ShowAll), none where there are no more than first
+ * @typedef {object} FirstShown
+ * @property {RefObject<HTMLElement>} list What holds the list, see
+ *   useHeldPages
+ * @property {number} from The first of the items shown
+ * @property {number} most How many of them are shown
+ * @property {ComponentChildren} more The button that shows all of them or
+ *   that few again (see ShowAll), and the pages to turn to of all of them,
+ *   none where there are no more than first
+ * @property {() => void} reset Back to the first page of all of them
+ */
+
+/**
+ * A list of total items shown by its first few at first, then all of
+ * them a page at a time (see useHeldPages)
  * @param {number} total
  * @param {number} first
  * @param {string} [className] Of the button
- * @returns {{ most: number, more: ComponentChildren }}
+ * @returns {FirstShown}
  */
 export function useFirst(total, first, className) {
   const [all, setAll] = useState(false);
-  const cut = total > first;
+  const pages = useHeldPages(total);
+  const { list, reset } = pages;
+  if (total <= first) return { list, from: 0, most: total, more: null, reset };
+  const onToggle = () => {
+    setAll(!all);
+    reset();
+  };
+  const button = h(ShowAll, { all, first, total, onToggle, className });
+  if (!all) return { list, from: 0, most: first, more: button, reset };
   return {
-    most: cut && !all ? first : total,
-    more: cut ? h(ShowAll, { all, first, total, onToggle: () => setAll(!all), className }) : null,
+    list,
+    from: pages.from,
+    most: pages.most,
+    more: h("div", { class: "paged__foot" }, button, pages.pager),
+    reset,
   };
 }
 

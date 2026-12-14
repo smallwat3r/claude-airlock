@@ -12,7 +12,7 @@ import { api, isAbort } from "../api.js";
 import * as fmt from "../format.js";
 import { followQuery, turnQuery } from "../filters.js";
 import { diffKind } from "../components/events.js";
-import { dataTable, wrongRow } from "../components/table.js";
+import { heldRows, wrongRow } from "../components/table.js";
 import { Empty, ErrorState, Loading, Tag } from "../components/ui.js";
 import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "./parts.js";
 
@@ -234,7 +234,7 @@ export function ChangesTable({ slug, id, trace }) {
   if (!answer) return h(PartPending, { reading, label: "reading the changes" });
   const { made } = answer;
   return [
-    dataTable({
+    heldRows({
       caption: "The files changed",
       rows: answer.files,
       rowKey: (file) => file.path,

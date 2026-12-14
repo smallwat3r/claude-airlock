@@ -9,12 +9,14 @@
 // holds, in a row of its own under it, as wide as the table: what its
 // cells cut short or count, whole and wrapped. A row that leads nowhere
 // opens on a click anywhere on it too. With most, only so many of the
-// rows are shown, the first in the order chosen.
+// rows are shown, from the one at from in the order chosen: a page of
+// them, see useHeldPages.
 
 import { Fragment, h } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { cx, rowTarget } from "../dom.js";
 import { go } from "../router.js";
+import { useHeldPages } from "./pager.js";
 import { RowToggle, useFirst, useOpenRows } from "./ui.js";
 
 /** @import { ComponentChildren, FunctionComponent } from "preact" */
@@ -55,10 +57,13 @@ import { RowToggle, useFirst, useOpenRows } from "./ui.js";
  * @property {ComponentChildren} [empty] What the table says with no row
  * @property {boolean} [compact]
  * @property {(key: string, descending: boolean) => void} [onSort]
+ * @property {(key: string, descending: boolean) => void} [onOrder] Told of
+ *   a column chosen of rows it puts in order itself
  * @property {(row: R) => ComponentChildren} [detail] All a row holds, shown
  *   under it once opened
  * @property {number} [most] How many rows are shown, the first in the order
  *   chosen, all by default
+ * @property {number} [from] Where in that order the rows shown start
  */
 
 /** @typedef {string | number | boolean | null | undefined} SortValue */
@@ -143,8 +148,10 @@ export function DataTable({
   empty = "nothing here yet",
   compact = false,
   onSort,
+  onOrder,
   detail,
   most,
+  from = 0,
 }) {
   const opened = useOpenRows();
   const [order, setOrder] = useState({ key: sortBy ?? columns[0]?.id ?? "", down: descending });
@@ -166,7 +173,7 @@ export function DataTable({
       .sort(([left], [right]) => compare(left, right, order.down))
       .map(([, row]) => row);
   }, [rows, columns, order, onSort]);
-  const shown = most === undefined ? sorted : sorted.slice(0, Math.max(0, most));
+  const shown = most === undefined ? sorted : sorted.slice(from, from + Math.max(0, most));
 
   // The row the reader was on, moved or made again, keeps the focus
   const wasFocused = focusedRow(body.current);
@@ -183,6 +190,7 @@ export function DataTable({
       order.key === column.id ? !order.down : column.numeric !== false && column.text !== true;
     setOrder({ key: column.id, down });
     if (onSort) onSort(column.id, down);
+    if (onOrder) onOrder(column.id, down);
   };
 
   /** @param {R} row */
@@ -318,13 +326,19 @@ export function dataTable(props) {
 
 /**
  * A DataTable of its first rows, in the order the reader chose, as many as
- * first, under a button that shows all of them, or that many again
+ * first, under a button that shows all of them a page at a time, or that
+ * many again
  * @template R
  * @param {{ table: TableProps<R>, first: number }} props
  */
 function FirstRows({ table, first }) {
-  const { most, more } = useFirst(table.rows.length, first, "paged__more");
-  return [dataTable({ ...table, most }), more];
+  const { list, from, most, more, reset } = useFirst(table.rows.length, first, "paged__more");
+  return h(
+    "div",
+    { class: "paged", ref: list, "data-paged": "" },
+    dataTable({ ...table, from, most, onOrder: reset }),
+    more,
+  );
 }
 
 /**
@@ -338,4 +352,33 @@ export function firstRows(table, first) {
   /** @type {FunctionComponent<{ table: TableProps<R>, first: number }>} */
   const shown = FirstRows;
   return h(shown, { table, first });
+}
+
+/**
+ * A DataTable of rows the page holds whole, a page at a time where they
+ * are more than one, see useHeldPages: in the order the reader chose, the
+ * first page again once another is chosen
+ * @template R
+ * @param {{ table: TableProps<R> }} props
+ */
+function HeldRows({ table }) {
+  const { list, from, most, pager, reset } = useHeldPages(table.rows.length);
+  return h(
+    "div",
+    { class: "paged", ref: list, "data-paged": "" },
+    dataTable({ ...table, from, most, onOrder: reset }),
+    h("div", { class: "paged__foot" }, pager),
+  );
+}
+
+/**
+ * A DataTable of rows of the type its props say, a page at a time, see
+ * HeldRows
+ * @template R
+ * @param {TableProps<R>} table
+ */
+export function heldRows(table) {
+  /** @type {FunctionComponent<{ table: TableProps<R> }>} */
+  const shown = HeldRows;
+  return h(shown, { table });
 }

@@ -148,7 +148,8 @@ and its sandbox (health, record). The page opens on the overview: what
 went wrong and where its time went, one box above another, the
 timeline, the turns, the agents when it used subagents, and the tools. A click on a box's title
 folds it, and the page remembers that for the next conversation. Long
-lists show their first 5 rows, with a button for the rest. A click in
+lists show their first 5 rows, with a button for the rest, 50 to a
+page with the pages under them, as every list of more than 50 is. A click in
 the overview that shows events, such as a call on the timeline or a
 turn, opens the events tab with the filter that finds them, in place.
 
@@ -330,10 +331,11 @@ The other tabs:
 - **access**: what the sandbox reached past its work, a row for each
   thing looked for, saying what it means: the files of secrets its
   processes opened and the calls of Claude's file tools on them, each
-  use of the SSH agent or the Docker socket and those denied, the
-  sockets it listened on, and the calls that acted outside the sandbox.
-  A row that found something says it in the colour of its gravity, with
-  a link to its events.
+  use of the SSH agent or the Docker socket and those denied, where it
+  listened, a line for each address with its ports and those past its
+  loopback marked, and the calls that acted outside the sandbox. A row
+  that found something says it in the colour of its gravity, with a link
+  to its events.
 - **health**: memory, CPU and processes over the conversation's own
   span, as charts or a table. Once the sandbox had to wait for memory,
   a fourth chart says for how much of the time it did, which shows a

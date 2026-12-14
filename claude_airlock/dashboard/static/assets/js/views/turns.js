@@ -148,8 +148,8 @@ const SLOWEST_FIRST = 3;
  * @param {{ calls: readonly SlowCall[], slug: string, id: string }} props
  */
 export function SlowestCalls({ calls, slug, id }) {
-  const { most, more } = useFirst(calls.length, SLOWEST_FIRST);
-  const shown = calls.slice(0, most);
+  const { from, most, more } = useFirst(calls.length, SLOWEST_FIRST);
+  const shown = calls.slice(from, from + most);
   const list = h(
     "ol",
     { class: "turn-calls" },

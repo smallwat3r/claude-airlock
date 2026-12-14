@@ -10,7 +10,7 @@ import { h } from "preact";
 import * as fmt from "../format.js";
 import { RankedBars } from "../components/chart.js";
 import { EVENT_QUERY } from "../filters.js";
-import { dataTable, wrongRow } from "../components/table.js";
+import { heldRows, wrongRow } from "../components/table.js";
 import { Box, CopyButton, Tag } from "../components/ui.js";
 import { EventsLink } from "./parts.js";
 
@@ -176,7 +176,7 @@ const API_COLUMNS = [
  * @param {{ caption: string, rows: readonly R[], columns: readonly Column<R>[], rowKey: (row: R) => string, sortBy: string, descending?: boolean, wrong?: (row: R) => boolean, tone?: "critical" | "warning" }} props
  */
 function toldTable({ caption, rows, columns, rowKey, sortBy, descending = false, wrong, tone }) {
-  return dataTable({
+  return heldRows({
     caption,
     rows,
     rowKey,

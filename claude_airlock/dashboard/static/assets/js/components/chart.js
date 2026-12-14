@@ -8,6 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
+import { useHeldPages } from "./pager.js";
 import { wrongRow } from "./table.js";
 import { Tag } from "./ui.js";
 
@@ -571,8 +572,9 @@ export function LineChart({
 /**
  * The largest of a list, a line each: its name, a bar of its share of the
  * largest, and its figure, as a terminal histogram draws them. Past most,
- * the rest come on a click of the line that counts them, and go again on
- * another. open: whether they are shown at first, onOpen(open) told of a
+ * the rest come on a click of the line that counts them, a page at a time
+ * (see useHeldPages), and go again on another. open: whether they are
+ * shown at first, onOpen(open) told of a
  * click, for a list drawn again to keep them as they were. all: how many
  * there are, of a list given cut, those past it said at its end. An item
  * that went wrong is marked as a row of a table is, with a tag that says
@@ -590,6 +592,7 @@ export function RankedBars({
   all = items.length,
 }) {
   const [open, setOpen] = useState(opened);
+  const pages = useHeldPages(items.length);
   const toggle = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const folded = useRef(false);
   useEffect(() => {
@@ -603,10 +606,14 @@ export function RankedBars({
   const unlisted = all - items.length;
   const note = unlisted > 0 ? h("span", null, `${fmt.count(unlisted)} not listed`) : null;
   const cut = items.length > most;
-  const shown = cut && !open ? items.slice(0, most) : items;
+  const shown = !cut
+    ? items
+    : open
+      ? items.slice(pages.from, pages.from + pages.most)
+      : items.slice(0, most);
   return h(
     "ol",
-    { class: "ranked", "aria-label": label },
+    { class: "ranked", "aria-label": label, ref: pages.list, "data-paged": "" },
     shown.map((item) =>
       h(
         "li",
@@ -646,6 +653,7 @@ export function RankedBars({
                   onClick: () => {
                     folded.current = open;
                     setOpen(!open);
+                    pages.reset();
                     if (onOpen) onOpen(!open);
                   },
                 },
@@ -653,6 +661,7 @@ export function RankedBars({
               )
             : null,
           note,
+          cut && open ? pages.pager : null,
         )
       : null,
   );

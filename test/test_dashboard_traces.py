@@ -39,6 +39,7 @@ from claude_airlock.dashboard.traces import (
     LINES_KEPT,
     LINES_LISTED,
     MOST_LISTED,
+    MOST_PORTS_NAMED,
     MOST_SEARCHED,
     Choice,
     Tally,
@@ -470,7 +471,47 @@ class CountedTest:
             "kinds": {"all": 1, "count": 2 * (MOST_LISTED + 3)},
             "programs": {"all": MOST_LISTED + 3, "count": 2 * (MOST_LISTED + 3)},
             "secrets": {"all": 0, "count": 0},
-            "listening": {"all": 0, "count": 0},
+            "listening": {"all": 0, "count": 0, "addresses": 0, "open": 0},
+        }
+
+    def test_what_listened_is_said_by_its_address(self):
+        # Thousands of ports of the loopback, the test servers of a
+        # session, said in a line, after those past it its network reaches
+        tally = Tally()
+
+        def listened(address: str, port: int, *, open_: bool = False) -> None:
+            values = {"address": address, "port": port, "open": open_, "pids": [9]}
+            tally.add(Event(1.0, Who.SANDBOX, Kind.LISTEN, ["listen"], values))
+
+        for port in range(40000, 41297):
+            listened("127.0.0.1", port)
+        for _ in range(9):
+            listened("127.0.0.1", 29490)
+        listened("0.0.0.0", 5173, open_=True)
+        listened("0.0.0.0", 5173, open_=True)
+        listened("::1", 8080)
+        said = tally.said()
+        open_, loopback, own = said["listening"]
+        assert open_ == {
+            "address": "0.0.0.0",
+            "open": True,
+            "ports": 1,
+            "count": 2,
+            "most": [{"name": "5173", "count": 2}],
+        }
+        assert (loopback["address"], loopback["ports"], loopback["count"]) == (
+            "127.0.0.1",
+            1298,
+            1306,
+        )
+        assert len(loopback["most"]) == MOST_PORTS_NAMED
+        assert loopback["most"][0] == {"name": "29490", "count": 9}
+        assert (own["address"], own["open"]) == ("::1", False)
+        assert said["counted"]["listening"] == {
+            "all": 1300,
+            "count": 1309,
+            "addresses": 3,
+            "open": 1,
         }
 
     def test_the_kinds_past_the_most_listed(self):

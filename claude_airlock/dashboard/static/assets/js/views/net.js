@@ -6,7 +6,7 @@
 
 import { h } from "preact";
 import * as fmt from "../format.js";
-import { dataTable, wrongRow } from "../components/table.js";
+import { heldRows, wrongRow } from "../components/table.js";
 import { Sparkline, TrafficSaid } from "../components/traffic.js";
 import { Command, CopyButton, Empty, Facts, Stats, Tag } from "../components/ui.js";
 import { captureLater, filteredRun, ONCE_OVER } from "./live.js";
@@ -196,7 +196,7 @@ export function NetworkTab({ trace, live }) {
       ],
     }),
     h(AllowHint, { network }),
-    dataTable({
+    heldRows({
       caption: "Where the session connected",
       rows: network.listed,
       sortBy: "traffic",

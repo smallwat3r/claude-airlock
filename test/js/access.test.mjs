@@ -1,10 +1,11 @@
 // What a conversation's access tab looks for (views/access.js): each
 // thing says what came of it, in the colour of its gravity, with the
-// events it is of where something did, and plainly where nothing did.
+// events it is of where something did, and plainly where nothing did,
+// and where the sandbox listened, a line for each address.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checksOf } from "/assets/js/views/access.js";
+import { checksOf, listenedLine, listenedSaid } from "/assets/js/views/access.js";
 
 /**
  * A trace of what the tab reads, nothing reached past its work but what
@@ -16,7 +17,10 @@ function traceOf({ tally = {}, flagged = {} } = {}) {
     tally: {
       secrets: [],
       listening: [],
-      counted: { secrets: { all: 0, count: 0 }, listening: { all: 0, count: 0 } },
+      counted: {
+        secrets: { all: 0, count: 0 },
+        listening: { all: 0, count: 0, addresses: 0, open: 0 },
+      },
       doors: { uses: {}, denied: 0 },
       ...tally,
     },
@@ -45,8 +49,13 @@ test("what it reached is said in the colour of its gravity, with its events", ()
   const trace = traceOf({
     tally: {
       secrets: [{ name: "/home/me/.config/gh/hosts.yml, the login of gh", count: 2 }],
-      listening: [{ name: "tcp 0.0.0.0:8080, OPEN to its network", count: 1 }],
-      counted: { secrets: { all: 1, count: 2 }, listening: { all: 1, count: 1 } },
+      listening: [
+        { address: "0.0.0.0", open: true, ports: 1, count: 1, most: [{ name: "8080", count: 1 }] },
+      ],
+      counted: {
+        secrets: { all: 1, count: 2 },
+        listening: { all: 1, count: 1, addresses: 1, open: 1 },
+      },
       doors: { uses: { "ssh-agent": 2 }, denied: 1 },
     },
     flagged: { secrets: 1, outside_sandbox: 2 },
@@ -57,9 +66,56 @@ test("what it reached is said in the colour of its gravity, with its events", ()
     ["the SSH agent", "used 2 times", "warning", "who:sandbox what:ssh-agent"],
     ["the Docker socket", "not used", null, null],
     ["denied at a door", "1 use denied", "critical", "who:sandbox what:ssh-agent,docker is:wrong"],
-    ["listening", "on 1 socket", null, "who:sandbox what:listen"],
+    ["listening", "on 1 socket, 1 past its loopback", null, "who:sandbox what:listen"],
     ["outside the sandbox", "2 calls", "serious", '"outside sandbox"'],
   ]);
-  const [secrets] = checksOf(trace, false);
-  assert.deepEqual(secrets?.listed, { items: trace.tally.secrets, all: 1 });
+  const checks = checksOf(trace, false);
+  assert.deepEqual(checks[0]?.listed, {
+    lines: [{ name: "/home/me/.config/gh/hosts.yml, the login of gh", times: "2" }],
+    all: 1,
+  });
+  assert.deepEqual(checks[5]?.listed, {
+    lines: [{ name: "0.0.0.0", times: "1 port", more: "8080", open: true }],
+    all: 1,
+  });
+});
+
+test("an address says its ports, those listened on the most first, and how many more", () => {
+  const loopback = {
+    address: "127.0.0.1",
+    open: false,
+    ports: 1298,
+    count: 1306,
+    most: [
+      { name: "29490", count: 9 },
+      { name: "40000", count: 1 },
+    ],
+  };
+  assert.deepEqual(listenedLine(loopback), {
+    name: "127.0.0.1",
+    times: "1,298 ports",
+    more: "29490 ×9, 40000 and 1,296 more",
+    open: false,
+  });
+  const vite = {
+    address: "0.0.0.0",
+    open: true,
+    ports: 1,
+    count: 2,
+    most: [{ name: "5173", count: 2 }],
+  };
+  assert.deepEqual(listenedLine(vite), {
+    name: "0.0.0.0",
+    times: "1 port",
+    more: "5173 ×2",
+    open: true,
+  });
+});
+
+test("what came of listening says how many sockets were past the loopback", () => {
+  const counted = (all, open) => ({ all, count: all, addresses: 1, open });
+  assert.equal(listenedSaid(counted(0, 0), false), "nothing listened");
+  assert.equal(listenedSaid(counted(0, 0), true), "nothing so far");
+  assert.equal(listenedSaid(counted(1297, 0), false), "on 1,297 sockets, all on its loopback");
+  assert.equal(listenedSaid(counted(1300, 3), true), "on 1,300 sockets, 3 past its loopback");
 });
