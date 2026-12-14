@@ -7,11 +7,11 @@
 // markup, the words looked for marked in it.
 
 import { h } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, isAbort, isStale, Latest, Locked, MOST_NAMES, MOST_TEXTS, Stale } from "../api.js";
 import { cx, focusRow, keep, kept, scrollerOf, viewOf } from "../dom.js";
 import * as fmt from "../format.js";
-import { useNearEnd } from "../hooks.js";
+import { memo, useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
 import { EVENT_QUERY, followQuery, nearQuery, whatQuery } from "../filters.js";
 import { goLocked, pushQuery } from "../router.js";
@@ -333,12 +333,13 @@ function Whole({ event, answer, words }) {
 }
 
 /**
- * How an event of a list is read whole. read: all of the event at a place
- * of the trace the list is of. stale(): told that the trace was made
- * again since, for the list to be read again. listed: what changes as
- * the list is read again, for an event that waits for it to ask again.
+ * How an event of a list is read whole. read: all of an event of the
+ * list, at its place in the trace the list is of. stale(): told that the
+ * trace was made again since, for the list to be read again. listed: what
+ * changes as the list is read again, for an event that waits for it to
+ * ask again.
  * @typedef {object} WholeReader
- * @property {(index: number, signal: AbortSignal) => Promise<EventAnswer>} read
+ * @property {(event: TraceEvent, signal: AbortSignal) => Promise<EventAnswer>} read
  * @property {() => void} stale
  * @property {string} listed
  */
@@ -573,12 +574,12 @@ function AgentStrip({ agents, filter }) {
  * events around it, none where the list is not filtered. focal: whether
  * it is the event the list shows those around, which it marks. followed:
  * the link the list follows alone, whose buttons show pressed, a click
- * again showing all the events.
+ * again showing all the events. Drawn by the list as Row.
  * @param {{ event: TraceEvent, words: readonly string[], whole: WholeReader, gap?: number | null, onTie: (value: string, event: TraceEvent) => void, onContext?: (event: TraceEvent) => void, focal: boolean, followed: string | null }} props
  */
 function EventRow({ event, words, whole, gap, onTie, onContext, focal, followed }) {
   const [open, setOpen] = useState(false);
-  const read = useWholeEvent((signal) => whole.read(event.i, signal), {
+  const read = useWholeEvent((signal) => whole.read(event, signal), {
     asked: open,
     listed: whole.listed,
     stale: whole.stale,
@@ -729,6 +730,12 @@ function EventRow({ event, words, whole, gap, onTie, onContext, focal, followed 
     ),
   );
 }
+
+// An event of the log as the list draws it: again only as what it shows
+// changes, not for each page more or trace read again, which would draw
+// thousands of rows again each time (see memo). What the list gives it
+// stays the same while that holds.
+const Row = memo(EventRow);
 
 /**
  * The events of a list read so far: of how many the query takes (total),
@@ -1155,6 +1162,39 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
     ).finally(() => setRereads((count) => count + 1));
   };
 
+  // What a row asks of the list, as the list is drawn now: the rows are
+  // given calls through it that stay the same, for each to be drawn again
+  // for what it shows alone (see Row)
+  const asks = useRef({ tied, inContext, again });
+  asks.current = { tied, inContext, again };
+  const onTie = useCallback(
+    /** @type {(value: string, event: TraceEvent) => void} */
+    (value, event) => asks.current.tied(value, event),
+    [],
+  );
+  const onContext = useCallback(
+    /** @param {TraceEvent} event */ (event) => asks.current.inContext(event),
+    [],
+  );
+  // How a row reads its event whole, the same for every row however often
+  // the list is drawn: at its place in the list as it is now, which the
+  // events it still holds keep (see joined). One it no longer holds, read
+  // again as the row asked, may have another's place there: stale, for
+  // the row to ask again once the list is read again.
+  /** @type {WholeReader} */
+  const whole = useMemo(
+    () => ({
+      read: async (event, signal) => {
+        const now = latestShown.current;
+        if (!now.events.includes(event)) throw new Stale();
+        return eventAt(slug, id, event.i, now.made, signal);
+      },
+      stale: () => asks.current.again(),
+      listed: String(rereads),
+    }),
+    [slug, id, rereads],
+  );
+
   // Of a trace followed, the list brought up to each made again, once
   // for each: after what the list was reading, in the order it was read
   // in, and where it was read whole or failed to be brought up to the
@@ -1213,12 +1253,6 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
         : total
           ? `${fmt.count(Math.min(events.length, total))}/${fmt.count(total)} events${total !== all ? `, of ${fmt.count(all)}` : ""}`
           : `0/${fmt.count(all)} events`;
-  /** @type {WholeReader} */
-  const whole = {
-    read: (index, signal) => eventAt(slug, id, index, shown.made, signal),
-    stale: again,
-    listed: String(rereads),
-  };
   const rows = useMemo(() => listRows(events, shown.newest), [events, shown.newest]);
   const gaps = store.gaps.value;
 
@@ -1315,14 +1349,14 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
       rows.map((row) =>
         row.day
           ? h("li", { key: row.key, class: "evs__day" }, fmt.dayOf(row.event.t))
-          : h(EventRow, {
+          : h(Row, {
               key: row.key,
               event: row.event,
               words: shown.words,
               whole,
               gap: gaps ? row.gap : undefined,
-              onTie: tied,
-              onContext: placing ? inContext : undefined,
+              onTie,
+              onContext: placing ? onContext : undefined,
               focal: near.has(row.event.i),
               followed: filterAsked.followed,
             }),

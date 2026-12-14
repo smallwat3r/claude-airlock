@@ -1,15 +1,17 @@
 // What the pages do the same way as they are drawn: read the API, name
 // the tab they are in, follow a value no more often than they can draw
 // it, ask for more of a list as its end comes into view, measure how
-// wide a drawing has room to be, hold what a link goes to in view, and
-// scroll the page with the wheel past the top or end of a box.
+// wide a drawing has room to be, hold what a link goes to in view, scroll
+// the page with the wheel past the top or end of a box, and draw a row of
+// a long list again only as what it shows changes.
 
+import { Component, h } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Locked } from "./api.js";
 import { pageWheel, scrollerOf, viewOf } from "./dom.js";
 import { goLocked } from "./router.js";
 
-/** @import { RefObject } from "preact" */
+/** @import { FunctionComponent, RefObject } from "preact" */
 
 /**
  * @template T
@@ -240,4 +242,49 @@ export function useHeldAtTop(id, show) {
     for (const kind of HOLD.letGoOn) window.addEventListener(kind, stop, { passive: true });
     return stop;
   }, []);
+}
+
+/**
+ * Whether props differ from those before: any of them added, taken away,
+ * or not the very same value (===)
+ * @param {Readonly<Record<string, unknown>>} was
+ * @param {Readonly<Record<string, unknown>>} now
+ */
+function propsChanged(was, now) {
+  const names = Object.keys(now);
+  return (
+    names.length !== Object.keys(was).length ||
+    names.some((name) => !(name in was) || was[name] !== now[name])
+  );
+}
+
+/**
+ * A component drawn again only where its props changed (see
+ * propsChanged), or where its own state does: for the rows of a long
+ * list, which are not all drawn again for one of them, or for a page
+ * more. What its props hold is made once for it, a call through a ref, a
+ * value kept, or it is drawn each time all the same.
+ * @template {Record<string, unknown>} P
+ * @param {FunctionComponent<P>} draw
+ */
+export function memo(draw) {
+  /** @extends {Component<P, {}>} */
+  class Memo extends Component {
+    /**
+     * @override
+     * @param {Readonly<P>} next
+     */
+    shouldComponentUpdate(next) {
+      return propsChanged(this.props, next);
+    }
+
+    /**
+     * @override
+     * @param {P} props
+     */
+    render(props) {
+      return h(draw, props);
+    }
+  }
+  return Memo;
 }
