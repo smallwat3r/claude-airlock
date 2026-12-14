@@ -28,7 +28,12 @@ from ..mounts.history import own_names
 from ..mounts.home import CONFIG, SHARED_AGENT_MEMORY
 from .bounded import CHECK_SECONDS, NOT_ALL_LOOKED_AT, check_budget, entry_within
 from .build_files import build_fingerprint
-from .fingerprint import agent_memory_dirs, host_exec_fingerprint, project_names
+from .fingerprint import (
+    HOME_RUN_FILES,
+    agent_memory_dirs,
+    host_exec_fingerprint,
+    project_names,
+)
 from .git_config import home_git_configs
 from .tampered import (
     LIST_SUFFIX,
@@ -174,10 +179,16 @@ class HostCheck:
     def _dotfiles(self) -> list[str]:
         """The dotfiles of the home the check watches, see _home_dotfiles
         of fingerprint.py: what its fingerprint has directly in the home,
-        none in a check that does not watch them."""
+        and of HOME_RUN_FILES below it, none in a check that does not
+        watch them."""
         if not self.home:
             return []
-        return [path for path in self.before if os.path.dirname(path) == self.home]
+        below = {os.path.join(self.home, *name.split("/")) for name in HOME_RUN_FILES}
+        return [
+            path
+            for path in self.before
+            if os.path.dirname(path) == self.home or path in below
+        ]
 
     def _roots(self) -> list[str]:
         """Where what the check watches is: the mounted directories,

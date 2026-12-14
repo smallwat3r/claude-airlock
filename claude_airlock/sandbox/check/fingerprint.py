@@ -154,6 +154,30 @@ HOOKS_PATH = b"core.hookspath"
 # No more entries of the home are listed for its dotfiles than this, see
 # _home_dotfiles: a home holds some hundreds
 MOST_HOME_ENTRIES = 5000
+# No more entries are listed of a directory of hooks or templates the
+# user's git configs name out of a session's reach, see _files_reached: it
+# holds some tens
+MOST_HOOKS_ENTRIES = 1000
+# Files below the top of the home that run code on the host as they say,
+# by their paths from it, watched where a session could write them, see
+# _home_run_files: kept as links into a repository of dotfiles, a file a
+# link or a directory, as the dotfiles at the top of the home are (see
+# _home_dotfiles). The shells', the editors' and tmux's at their start,
+# direnv's and mise's in every project they load, and ssh's
+# (ProxyCommand, LocalCommand, Match exec).
+HOME_RUN_FILES = (
+    ".config/fish/config.fish",
+    *(".config/zsh/.zshenv", ".config/zsh/.zprofile", ".config/zsh/.zshrc"),
+    *(".config/nvim/init.lua", ".config/nvim/init.vim", ".vim/vimrc"),
+    *(".config/emacs/init.el", ".config/emacs/early-init.el"),
+    *(".emacs.d/init.el", ".emacs.d/early-init.el"),
+    *(".config/doom/init.el", ".config/doom/config.el", ".config/doom/packages.el"),
+    *(".doom.d/init.el", ".doom.d/config.el", ".doom.d/packages.el"),
+    ".config/tmux/tmux.conf",
+    *(".config/direnv/direnvrc", ".config/direnv/direnv.toml"),
+    ".config/mise/config.toml",
+    ".ssh/config",
+)
 # The entry that names the directory git makes every repository from
 # (git init, git clone), its hooks and its config with it, as git lists it
 TEMPLATE_DIR = b"init.templatedir"
@@ -833,9 +857,21 @@ def _user_hooks_files(
     whole = [value for value in user_hooks if os.path.isabs(value)]
     watched: list[str] = []
     # Git takes a whole path from no top, the root will do
-    for hooks in _hooks_dirs(os.sep, whole, directories, look):
+    reached = _hooks_dirs(os.sep, whole, directories, look)
+    for hooks in reached:
         watched += _hooks_files(hooks, directories, directories, fingerprint, look)
+    written = Written.of(directories)
+    for hooks in _out_of_reach(whole, reached):
+        watched += _files_reached(hooks, written, fingerprint, look, MOST_HOOKS_ENTRIES)
     return watched
+
+
+def _out_of_reach(whole: Iterable[str], reached: Sequence[str]) -> list[str]:
+    """Of some whole paths of directories the user's git configs name,
+    those out of a session's reach (not of reached), each once: their
+    files can still lead into it, a link each, see _files_reached."""
+    named = dict.fromkeys(os.path.normpath(value) for value in whole)
+    return [path for path in named if path not in reached]
 
 
 def _could_be_written(entry: os.DirEntry[str]) -> bool:
@@ -851,40 +887,78 @@ def _could_be_written(entry: os.DirEntry[str]) -> bool:
         return False
 
 
-def _home_dotfiles(
-    home: str, directories: Sequence[str], fingerprint: dict[str, str], look: Look
+def _files_reached(
+    directory: str,
+    written: Written,
+    fingerprint: dict[str, str],
+    look: Look,
+    most: int,
+    dotfiles: bool = False,
 ) -> list[str]:
-    """The dotfiles of the home a session could have written, by their
-    paths there: each file directly in it whose name starts with a dot
+    """The files directly in a directory out of a session's reach that a
+    session could have written all the same, by their paths there: each
     that is a link, or has more than one name, and leads to a plain file
-    a session given the directories can write, see Written.reaches of
-    withheld.py. ~/.zshrc, ~/.profile, ~/.vimrc or ~/.tmux.conf kept as
-    links into a repository of dotfiles, as the git config often is: a
-    line a session adds there runs in the next shell, editor or tmux on
-    the host. One listing of the home, no more of it than
-    MOST_HOME_ENTRIES, the rest said to be left out, and each entry
-    asked about a step of the work of the look. No directory: a link to
-    one is as often the project itself, which every ordinary edit
-    changes, and a check that names all of it is one nobody reads. Nor
-    what the fingerprint has already, the git config, which is compared
-    as git lists it."""
-    listing = look.listing(home, MOST_HOME_ENTRIES)
+    a session can write, see Written.reaches of withheld.py, as a
+    repository of dotfiles kept by rcm or stow --no-folding has them, a
+    link a file. Of those whose name starts with a dot alone, of
+    dotfiles. One listing, no more of it than most, the rest said to be
+    left out, and each entry asked about a step of the work of the look.
+    No directory, nor what the fingerprint has already."""
+    listing = look.listing(directory, most)
     if listing is None:
         return []
     if listing.more:
-        past = f"{home}: more than {MOST_HOME_ENTRIES} entries"
+        past = f"{directory}: more than {most} entries"
         fingerprint[past + LEFT_OUT] = UNWATCHED
-    written = Written.of(directories)
     found = []
     for entry in listing.entries:
-        if not entry.name.startswith(".") or not _could_be_written(entry):
+        if dotfiles and not entry.name.startswith("."):
             continue
-        if entry.path in fingerprint:
+        if not _could_be_written(entry) or entry.path in fingerprint:
             continue
         if not look.step():
             break
         if os.path.isfile(entry.path) and written.reaches(entry.path):
             found.append(entry.path)
+    return found
+
+
+def _home_dotfiles(
+    home: str, directories: Sequence[str], fingerprint: dict[str, str], look: Look
+) -> list[str]:
+    """The dotfiles of the home a session could have written, by their
+    paths there, see _files_reached: ~/.zshrc, ~/.profile, ~/.vimrc or
+    ~/.tmux.conf kept as links into a repository of dotfiles, as the git
+    config often is: a line a session adds there runs in the next shell,
+    editor or tmux on the host. No directory: a link to one is as often
+    the project itself, which every ordinary edit changes, and a check
+    that names all of it is one nobody reads. Nor what the fingerprint
+    has already, the git config, which is compared as git lists it. And
+    those of HOME_RUN_FILES, below the top of the home, see
+    _home_run_files."""
+    written = Written.of(directories)
+    found = _files_reached(
+        home, written, fingerprint, look, MOST_HOME_ENTRIES, dotfiles=True
+    )
+    return found + _home_run_files(home, written, fingerprint, look)
+
+
+def _home_run_files(
+    home: str, written: Written, fingerprint: dict[str, str], look: Look
+) -> list[str]:
+    """The files of HOME_RUN_FILES a session could have written, see
+    Written.reaches: a link of their own, or in a directory that is one,
+    ~/.config/nvim kept whole in a repository of dotfiles. Each asked
+    about a step of the work of the look, none once that is spent."""
+    found = []
+    for name in HOME_RUN_FILES:
+        path = os.path.join(home, *name.split("/"))
+        if path in fingerprint:
+            continue
+        if not look.step():
+            break
+        if os.path.isfile(path) and written.reaches(path):
+            found.append(path)
     return found
 
 
@@ -908,11 +982,26 @@ def _user_template_files(
     )
     whole = [value for value in dict.fromkeys(values) if os.path.isabs(value)]
     watched: list[str] = []
-    for template in _hooks_dirs(os.sep, whole, directories, look):
+    reached = _hooks_dirs(os.sep, whole, directories, look)
+    for template in reached:
         hooks = os.path.join(template, "hooks")
         watched += _hooks_files(hooks, directories, directories, fingerprint, look)
         config = os.path.join(template, "config")
         if os.path.lexists(config):
+            watched.append(config)
+    # One out of reach, with its hooks or its config a link into a
+    # directory a session was given, or its hooks a directory that is one
+    written = Written.of(directories)
+    for template in _out_of_reach(whole, reached):
+        hooks = os.path.join(template, "hooks")
+        if _hooks_dirs(os.sep, [hooks], directories, look):
+            watched += _hooks_files(hooks, directories, directories, fingerprint, look)
+        else:
+            watched += _files_reached(
+                hooks, written, fingerprint, look, MOST_HOOKS_ENTRIES
+            )
+        config = os.path.join(template, "config")
+        if os.path.isfile(config) and written.reaches(config):
             watched.append(config)
     return watched
 

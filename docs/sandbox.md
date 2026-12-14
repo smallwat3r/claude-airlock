@@ -315,7 +315,9 @@ It warns about changes to:
   for example `~/.gitconfig` or `~/.zshrc` as a link into a dotfiles
   repository you gave the session. That includes the hooks and scripts
   your git config points to, since git on the host runs them in every
-  repository.
+  repository, also when each is a link of its own, and the startup
+  files of fish, zsh, Neovim, Vim, Emacs, tmux, direnv, mise and ssh
+  under `~/.config` and the like.
 
 It also lists, separately, files to read before you build, test or
 commit:
