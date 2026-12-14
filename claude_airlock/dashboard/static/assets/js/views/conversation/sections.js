@@ -222,9 +222,11 @@ export function timelineCard(trace) {
 export function tabCards(trace, live) {
   const { tally, figures, commands, agents } = trace;
   const agentsFailed = agents.reduce((sum, one) => sum + one.failed, 0);
-  /** @type {Record<string, number>} */
-  const kinds = {};
-  for (const { kind } of agents) kinds[kind || "agent"] = (kinds[kind || "agent"] ?? 0) + 1;
+  // A kind is the session's to name: in a Map, "constructor" or
+  // "__proto__" is counted as any other is
+  /** @type {Map<string, number>} */
+  const kinds = new Map();
+  for (const { kind } of agents) kinds.set(kind || "agent", (kinds.get(kind || "agent") ?? 0) + 1);
   const topKinds = fmt.topSaid(ranked(kinds));
   const { network, health } = tally;
   const failedNet = network.refused + network.unanswered;

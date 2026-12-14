@@ -352,14 +352,16 @@ export function ListBox({
 }
 
 /**
- * Names and their counts, the most first
- * @param {Readonly<Record<string, number>>} counts
+ * Names and their counts, the most first, as the dashboard gave them or
+ * as the page counted them, in a Map
+ * @param {Readonly<Record<string, number>> | ReadonlyMap<string, number>} counts
  * @returns {NamedCount[]}
  */
 export const ranked = (counts) =>
-  Object.entries(counts)
-    .map(([name, count]) => ({ name, count }))
-    .sort((left, right) => right.count - left.count);
+  Array.from(counts instanceof Map ? counts : Object.entries(counts), ([name, count]) => ({
+    name,
+    count,
+  })).sort((left, right) => right.count - left.count);
 
 /**
  * Names and their counts, those outside the project marked as a row

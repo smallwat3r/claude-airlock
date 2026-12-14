@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokensDetail } from "/assets/js/views/conversation.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
-import { briefCards, timelineCard } from "/assets/js/views/conversation/sections.js";
+import { briefCards, tabCards, timelineCard } from "/assets/js/views/conversation/sections.js";
 
 const FIGURES = {
   prompts: 3,
@@ -90,6 +90,54 @@ test("the card of the timeline says its slowest call, in a tone where it failed"
   assert.equal(timelineCard(trace([{ ...slow, failed: true }])).tone, "serious");
   assert.deepEqual(timelineCard(trace([])), { detail: "no call timed" });
   assert.deepEqual(timelineCard(trace([], 0)), { detail: "no call" });
+});
+
+/**
+ * A trace of a conversation over, of nothing but these subagents, for
+ * what the cards of its tabs say
+ * @param {object[]} agents
+ */
+const traceOfAgents = (agents) =>
+  /** @type {never} */ ({
+    id: "c",
+    tally: {
+      wrong: 0,
+      network: { connections: 0, refused: 0, unanswered: 0, destinations: 0, denied: 0 },
+      health: { points: [], samples: 0, out_of_memory: false },
+      counted: { secrets: { all: 0 }, listening: { all: 0 } },
+      doors: { uses: {}, denied: 0 },
+    },
+    figures: {
+      prompts: 1,
+      calls: 0,
+      by_tool: {},
+      counted: {
+        written: { all: 0 },
+        written_outside: { all: 0 },
+        pages: { count: 0 },
+        read: { all: 0 },
+      },
+    },
+    flagged: { secrets: 0, outside_sandbox: 0 },
+    commands: { all: 0, flagged: 0, git: 0 },
+    changes: { changes: 0 },
+    turns: { all: 1, interrupted: 0, longest: 1 },
+    told: { planted: [], hooks: [], counted: {} },
+    timed: { slowest: [] },
+    agents,
+  });
+
+test("the subagents' kinds are counted whatever the session names them", () => {
+  const agents = (kinds) => kinds.map((kind) => ({ kind, failed: 0 }));
+  const cards = tabCards(
+    traceOfAgents(agents(["constructor", "__proto__", "toString", "__proto__", "Explore", ""])),
+    false,
+  );
+  assert.deepEqual(cards.agents, { detail: "__proto__ 2, constructor 1" });
+  assert.deepEqual(tabCards(traceOfAgents(agents(["toString", "", ""])), false).agents, {
+    detail: "agent 2, toString 1",
+  });
+  assert.deepEqual(tabCards(traceOfAgents([]), false).agents, { detail: "none" });
 });
 
 test("the tokens are said by those written and the share read from the cache", () => {
