@@ -63,7 +63,7 @@ import { TurnsSection } from "./turns.js";
 /** @import { Has, PartId, SectionId, TabId } from "./outline.js" */
 /** @import { Opened } from "./parts.js" */
 /** @import { Card } from "./sections.js" */
-/** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RecordShelf, RunRef, TraceAnswer, TraceRead } from "../types" */
+/** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RunRef, TraceAnswer, TraceRead } from "../types" */
 
 // The rows each section of the overview shows of its tables and lists at
 // first, the rest on a click
@@ -334,12 +334,65 @@ function WrittenIn({ runs }) {
   );
 }
 
+// How many of the sessions a conversation was written in its record tab
+// shows what was kept of, the latest, until the reader asks for them all
+const SESSIONS_SHOWN = 3;
+
+/**
+ * All that is kept of a conversation on the host, read as its tab opens
+ * and again as its trace is made anew (made): its own records, then
+ * those of each session it was written in, the latest first
+ * @param {{ slug: string, id: string, made: number }} props
+ */
+function KeptOnHost({ slug, id, made }) {
+  const { answer, problem, reload } = useAnswer(
+    (signal) => api.conversationRecords(slug, id, signal),
+    [slug, id, made],
+  );
+  const [whole, setWhole] = useState(false);
+  if (!answer)
+    return problem
+      ? h(Failed, { problem, retry: reload })
+      : h(Loading, { label: "reading where it is kept" });
+  const hidden = Math.max(0, answer.runs.length - SESSIONS_SHOWN);
+  const runs = whole ? answer.runs : answer.runs.slice(0, SESSIONS_SHOWN);
+  return [
+    h(RecordShelves, { shelves: answer.records }),
+    runs.map(({ run, records: shelves }) =>
+      h(
+        "section",
+        { key: run.id, class: "records__run" },
+        h(
+          "p",
+          { class: "ev__label" },
+          "of the session ",
+          h("a", { class: "link", href: link.run(run.id) }, run.container),
+          h("span", { class: "text-quiet" }, ` ${fmt.when(run.start)}`),
+        ),
+        h(RecordShelves, { shelves }),
+      ),
+    ),
+    hidden
+      ? h(
+          "button",
+          {
+            class: "btn btn--sm records__more",
+            type: "button",
+            "aria-expanded": whole ? "true" : "false",
+            onClick: () => setWhole((was) => !was),
+          },
+          whole ? "fewer" : `+${fmt.plural(hidden, "earlier session")}`,
+        )
+      : null,
+  ];
+}
+
 /**
  * Where a conversation was written and is kept, and the commands that
  * show its trace in a terminal, followed while live
- * @param {{ trace: TraceRead, project: ProjectRef, records: readonly RecordShelf[], runs: readonly RunRef[], slug: string, live: boolean }} props
+ * @param {{ trace: TraceRead, project: ProjectRef, runs: readonly RunRef[], slug: string, id: string, live: boolean }} props
  */
-function RecordTab({ trace, project, records, runs, slug, live }) {
+function RecordTab({ trace, project, runs, slug, id, live }) {
   const { tally } = trace;
   const who = Object.entries(tally.who)
     .map(([name, number]) => `${name} ${fmt.count(number)}`)
@@ -365,7 +418,7 @@ function RecordTab({ trace, project, records, runs, slug, live }) {
       ],
     }),
     h("p", { class: "ev__label" }, "where it is kept, on the host"),
-    h(RecordShelves, { shelves: records, slug }),
+    h(KeptOnHost, { slug, id, made: trace.made }),
     h("p", { class: "ev__label" }, "header, as --trace writes it"),
     h(
       "pre",
@@ -586,7 +639,7 @@ function useTrace(slug, id) {
  * @param {{ slug: string, id: string, answer: ReadAnswer, reading: TraceReadings, embedded: boolean, q: string, tab: string }} props
  */
 function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
-  const { trace, live, project, records: shelves, runs } = answer;
+  const { trace, live, project, runs } = answer;
   const { problem, reload, following, setFollowing } = reading;
   const opened = useRef(/** @type {Opened} */ (new Set())).current;
   // The same log while the trace is not read again, not drawn anew as
@@ -626,7 +679,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     },
     health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
     record: {
-      render: () => h(RecordTab, { trace, project, records: shelves, runs, slug, live }),
+      render: () => h(RecordTab, { trace, project, runs, slug, id, live }),
     },
   };
   return h(

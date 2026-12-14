@@ -426,20 +426,25 @@ class Dashboard:
         }
 
     def run(self, run_id: str) -> dict:
-        """A run, each of its conversations, and its records: where what
-        is kept of it is on the host, see records.py."""
+        """A run and each of its conversations."""
+        snapshot = self.catalogue.snapshot()
+        found = snapshot.run(run_id)
+        if found is None:
+            raise NotFound("no such run")
+        return {"schema": SCHEMA, "run": self.run_said(found, self._live(), whole=True)}
+
+    def records_of_run(self, run_id: str) -> dict:
+        """The records of a run: where what was recorded of its sandbox
+        and the launcher's lines of it are on the host, see records.py.
+        Those of its conversations are theirs, see
+        records_of_conversation."""
         snapshot = self.catalogue.snapshot()
         found = snapshot.run(run_id)
         if found is None:
             raise NotFound("no such run")
         host = found.project.host(self.catalogue.base)
-        paths = self.conversations.of_run(found)
-        records = run_records(host, found, paths, snapshot.at)
-        return {
-            "schema": SCHEMA,
-            "run": self.run_said(found, self._live(), whole=True),
-            "records": [shelf.said() for shelf in records],
-        }
+        records = run_records(host, found, snapshot.at)
+        return {"schema": SCHEMA, "records": [shelf.said() for shelf in records]}
 
     def _projects_said(self, snapshot: Snapshot) -> list[dict]:
         said = []
@@ -740,12 +745,11 @@ class Dashboard:
     def conversation(
         self, slug: str, conversation: str, wait: float | None = None
     ) -> dict:
-        """The trace of a conversation, its project, its records (see
-        records.py) and the runs it was written in, the latest first. Of
-        one a running
-        session may still write to, whether its transcripts changed since
-        its trace was made, and in how many seconds a newer one comes, see
-        Newer: a page that follows it asks again then."""
+        """The trace of a conversation, its project and the runs it was
+        written in, the latest first. Of one a running session may still
+        write to, whether its transcripts changed since its trace was
+        made, and in how many seconds a newer one comes, see Newer: a page
+        that follows it asks again then."""
         snapshot, project, path = self._found(slug, conversation)
         view, live = self._trace_of(snapshot, project, path, wait)
         host = project.host(self.catalogue.base)
@@ -754,11 +758,6 @@ class Dashboard:
             if live
             else None
         )
-        runs = [
-            run
-            for run in snapshot.runs_of(project)
-            if path in self.conversations.of_run(run)
-        ]
         return {
             "schema": SCHEMA,
             "trace": view.summary(),
@@ -766,8 +765,42 @@ class Dashboard:
             "live": live,
             "behind": newer is not None and newer.behind,
             "newer_in": None if newer is None else round(newer.seconds, 3),
+            "runs": [
+                _run_ref(run) for run in self._written_in(snapshot, project, path)
+            ],
+        }
+
+    def _written_in(
+        self, snapshot: Snapshot, project: Project, path: Path
+    ) -> list[Run]:
+        """The runs a conversation of a project was written in, the latest
+        first."""
+        return [
+            run
+            for run in snapshot.runs_of(project)
+            if path in self.conversations.of_run(run)
+        ]
+
+    def records_of_conversation(self, slug: str, conversation: str) -> dict:
+        """The records of a conversation, all that is kept of it on the
+        host (see records.py): its own, its transcripts with the
+        launcher's copies of them and its view, then those of each run it
+        was written in, the latest first. Read apart from its trace, which
+        a page that follows it reads again as it changes."""
+        snapshot, project, path = self._found(slug, conversation)
+        host = project.host(self.catalogue.base)
+        return {
+            "schema": SCHEMA,
             "records": [shelf.said() for shelf in conversation_records(host, path)],
-            "runs": [_run_ref(run) for run in runs],
+            "runs": [
+                {
+                    "run": _run_ref(run),
+                    "records": [
+                        shelf.said() for shelf in run_records(host, run, snapshot.at)
+                    ],
+                }
+                for run in self._written_in(snapshot, project, path)
+            ],
         }
 
     def conversation_brief(self, slug: str, conversation: str) -> dict:

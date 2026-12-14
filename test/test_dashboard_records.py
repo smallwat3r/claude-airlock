@@ -1,5 +1,6 @@
 """Where the dashboard says what a run and a conversation left on the host:
-each record with its path, what is there, and why where nothing is. The
+each record with its path, what is there, and why where nothing is, the
+records of a conversation with those of the runs it was written in. The
 names below the directory of projects are a session's to choose."""
 
 from __future__ import annotations
@@ -41,13 +42,14 @@ def _by_what(shelf: dict) -> dict[str, dict]:
 
 
 class RunRecordsTest(ServedTest):
-    """The records of a run as its page is answered them."""
+    """The records of a run as its page is answered them, apart from the
+    run: those of its conversations are theirs."""
 
     CONVERSATION = str(uuid.UUID(int=11))
 
     def _run(self) -> dict:
         (run,) = self.said("/runs")["runs"]
-        return self.said(f"/runs/{run['id']}")
+        return self.said(f"/runs/{run['id']}/records")
 
     def test_a_run_says_each_record_where_the_host_has_it(self):
         recorded_session(self, CONTAINER, self.CONVERSATION)
@@ -65,8 +67,8 @@ class RunRecordsTest(ServedTest):
         ):
             end = time.time()
             record_traced_session(self.host, dataclasses.replace(line, end=end))
-        said = self.said(f"/runs/{run['id']}")["records"]
-        sandbox, launcher, conversation = said
+        assert "records" not in self.said(f"/runs/{run['id']}")
+        sandbox, launcher = self.said(f"/runs/{run['id']}/records")["records"]
         found = _by_what(sandbox)
         assert found["capture"] == {
             "what": "capture",
@@ -93,19 +95,6 @@ class RunRecordsTest(ServedTest):
         lines = {one["what"]: one["lines"] for one in launcher["records"]}
         assert lines == {"starts": 2, "recorded": 2}
         assert launcher["records"][0]["path"] == self.host.state.starts.path
-        assert conversation["conversation"] == self.CONVERSATION
-        files = _by_what(conversation)
-        transcript = self.transcripts / f"{self.CONVERSATION}.jsonl"
-        assert files["transcript"]["path"] == str(transcript)
-        assert files["transcript"]["size"] == transcript.stat().st_size
-        copy = files["copy"]
-        assert copy["path"] == str(copy_path(self.host, transcript))
-        assert copy["found"] == "file"
-        view = files["view"]
-        assert view["found"] == "missing"
-        assert view["note"].startswith(
-            "none kept: a view is kept of a conversation of 5 MB"
-        )
 
     def test_what_was_not_recorded_is_said_off(self):
         noted_start(self, CONTAINER, net_log=False, proc_log=False)
@@ -134,12 +123,42 @@ class ConversationRecordsTest(ServedTest):
         self.subagents = self.transcript.with_suffix("") / SUBAGENTS_DIR
         self.subagents.mkdir(parents=True)
 
-    def _shelves(self) -> dict[str, dict]:
+    def _records(self) -> dict:
         (project,) = self.said("/projects")["projects"]
-        said = self.said(
+        path = f"/projects/{project['slug']}/conversations/{self.CONVERSATION}"
+        return self.said(f"{path}/records")
+
+    def _shelves(self) -> dict[str, dict]:
+        return {shelf["title"]: shelf for shelf in self._records()["records"]}
+
+    def test_its_own_and_those_of_the_runs_it_was_written_in_are_said(self):
+        own = self._shelves()
+        transcript = self.transcripts / f"{self.CONVERSATION}.jsonl"
+        (said,) = own["transcripts"]["records"]
+        assert (said["what"], said["path"]) == ("transcript", str(transcript))
+        assert said["size"] == transcript.stat().st_size
+        (copy,) = own["the launcher's copies"]["records"]
+        assert copy["path"] == str(copy_path(self.host, transcript))
+        assert copy["found"] == "file"
+        (view,) = own["its view"]["records"]
+        assert view["found"] == "missing"
+        assert view["note"].startswith(
+            "none kept: a view is kept of a conversation of 5 MB"
+        )
+        (run,) = self.said("/runs")["runs"]
+        (written,) = self._records()["runs"]
+        assert written["run"]["id"] == run["id"]
+        titles = [shelf["title"] for shelf in written["records"]]
+        assert titles == [
+            "recorded of its sandbox",
+            "lines of it in the launcher's records",
+        ]
+        # Read apart, not with its trace, which a page reads again as it changes
+        (project,) = self.said("/projects")["projects"]
+        trace = self.said(
             f"/projects/{project['slug']}/conversations/{self.CONVERSATION}"
         )
-        return {shelf["title"]: shelf for shelf in said["records"]}
+        assert "records" not in trace
 
     def test_hostile_names_are_shown_as_text_and_a_link_is_not_followed(self):
         (self.subagents / "agent-plain.jsonl").write_text("{}\n")
@@ -258,7 +277,7 @@ class RunningRecordsTest(ServedTest):
     def test_what_is_made_as_it_ends_is_not_yet_and_the_drop_is_covered(self):
         run = _running(self, api_log=True)
         host = run.project.host(self.host)
-        sandbox = run_records(host, run, [], time.time())[0]
+        sandbox = run_records(host, run, time.time())[0]
         said = {(one.what, one.found, one.note) for one in sandbox.records}
         drop = os.path.join(self.host.state.api_drop_dir, CONTAINER)
         assert said == {
@@ -273,7 +292,7 @@ class RunningRecordsTest(ServedTest):
     def test_the_egress_log_of_a_filtered_run_is_in_a_volume(self):
         run = _running(self, net_filter=True)
         host = run.project.host(self.host)
-        sandbox = run_records(host, run, [], time.time())[0]
+        sandbox = run_records(host, run, time.time())[0]
         (logged,) = [one for one in sandbox.records if one.volume]
         assert (logged.path, logged.volume) == ("access.log", "claude-egress-log")
         assert (logged.found, logged.note) == (Found.UNSEEN, Why.UNLOGGED)
@@ -282,7 +301,7 @@ class RunningRecordsTest(ServedTest):
         mounted.parent.mkdir()
         mounted.write_text("x" * 10)
         host = dataclasses.replace(host, egress_log=str(mounted))
-        sandbox = run_records(host, run, [], time.time())[0]
+        sandbox = run_records(host, run, time.time())[0]
         (logged,) = [one for one in sandbox.records if one.volume]
         assert (logged.path, logged.found, logged.size) == (
             "access.log",

@@ -109,17 +109,9 @@ conversation, a live log of what the session does stands in for it,
 filtered with `-what:health` as the health samples are drawn just below
 it. Clear the filter to see them.
 
-Its records, folded to one line until you open them, list what the
-session left on the host and where: its
-capture, its process record, its requests to the model, the egress
-proxy's log, and for each conversation the transcript, the launcher's
-copy and the dashboard's view. Each comes with its path, size, last
-write and, when it is missing, why: not recorded, not written yet,
-expired (`CLAUDE_AIRLOCK_KEEP_DAYS`), or out of the dashboard's reach.
-Names a session chose are shown as plain text, on one line. The
-conversations are one table, a line each with the size of its
-transcript, copy and view, that opens on their paths. Each list shows
-its first 3 lines, and `+N more` shows the rest.
+What the session left on the host is in its conversation's **record**
+tab. A session with no conversation to show has its own **record**
+instead, folded to one line until you open it.
 
 `sessions` lists them all, latest first, 50 to a page, with the pages
 under the list. A link or a reload opens the page you were on.
@@ -343,9 +335,16 @@ The other tabs:
   conversation left running may be what was killed.
 - **record**: the sessions the conversation was written in, the
   commands that show its trace in a terminal (with `--follow` while it
-  runs) and give it whole as JSON Lines, and where it is kept on the
-  host: its transcripts, the launcher's copies and the view, then the
-  trace's header.
+  runs) and give it whole as JSON Lines, and all it left on the host:
+  its transcripts, the launcher's copies and the view, then for each
+  session it was written in, the latest first, its capture, its process
+  record, its requests to the model, the egress proxy's log and the
+  launcher's lines of it. Each comes with its path, size, last write
+  and, when it is missing, why: not recorded, not written yet, expired
+  (`CLAUDE_AIRLOCK_KEEP_DAYS`), or out of the dashboard's reach. Names a
+  session chose are shown as plain text, on one line. Each list shows
+  its first 3 lines, and `+N more` shows the rest. Then the trace's
+  header.
 
 What went wrong has a bar at the left of its row and a tint, in the
 colour of its severity. Red for a failed event, a connection denied,
@@ -518,14 +517,16 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/meta` | the versions of the API and the dashboard, and when it started |
 | `GET /api/v1/overview` | the host, the totals, the sessions and the projects |
 | `GET /api/v1/runs[?slug=&status=&net=&project=&reached=&since=&q=...]` | the sessions a query matches, latest first. `since` and `not_since` take seconds since the epoch |
-| `GET /api/v1/runs/RUN` | one session, its conversations and its records |
+| `GET /api/v1/runs/RUN` | one session and its conversations |
+| `GET /api/v1/runs/RUN/records` | where what was recorded of a session is on the host |
 | `GET /api/v1/projects` | every project |
 | `GET /api/v1/projects/SLUG` | one project, and its conversations' totals |
 | `GET /api/v1/projects/SLUG/stats` | what its conversations did, summed: tools, files written, files read outside it, pages fetched |
 | `GET /api/v1/projects/SLUG/conversations[?q=...]` | its conversations a query matches, latest first |
 | `GET /api/v1/network[?slug=&project=&port=&protocol=&is=&q=...]` | the places the sessions reached |
 | `GET /api/v1/index` | what Ctrl-K searches, in brief |
-| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project, records and the sessions it was written in |
+| `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project and the sessions it was written in |
+| `GET .../ID/records` | all it left on the host: its transcripts, the launcher's copies and its view, then what was recorded of each session it was written in |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
 | `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |

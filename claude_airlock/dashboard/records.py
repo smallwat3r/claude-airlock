@@ -1,9 +1,10 @@
 """Where what is kept of a run or of a conversation is on the host: each
 record with what it is, its path, its size, when it was last written and
-whether it is there, and when it is not, why (see Record). For the page
-of a run (see run_records) and the record tab of a conversation (see
-conversation_records), from the run or the transcript a route found by
-the ids it was given, never from a path a page names.
+whether it is there, and when it is not, why (see Record). For the record
+tab of a conversation, its own (see conversation_records) and those of
+each run it was written in (see run_records), and for the page of a run
+that shows no conversation, its own. From the run or the transcript a
+route found by the ids it was given, never from a path a page names.
 
 The dashboard reads the state directory and Claude Code's transcripts at
 the paths the host has them at, with the host's HOME and XDG directories
@@ -54,7 +55,7 @@ from ..recording.notes import Notes
 from ..recording.proc.host_health import being_recorded
 from ..recording.proc.processes import ALOUD_DIR, said_aloud
 from ..recording.records import TracedSession, recorded_sessions
-from ..recording.started import MOST_WRITTEN_READ, start_record
+from ..recording.started import start_record
 from ..recording.transcripts.copies import (
     ASIDE_SUFFIX,
     SUBAGENTS_SUFFIX,
@@ -223,16 +224,14 @@ class Record:
 @dataclass(frozen=True)
 class Shelf:
     """Records of one kind, as a page lists them under a title: those
-    listed, how many more there are (more_of says of what), whether that
-    is all of them or as many as were counted (see MOST_COUNTED), and the
-    conversation they are of, by its id, empty for none."""
+    listed, how many more there are (more_of says of what), and whether
+    that is all of them or as many as were counted (see MOST_COUNTED)."""
 
     title: str
     records: tuple[Record, ...]
     more: int = 0
     more_of: str = ""
     counted: bool = True
-    conversation: str = ""
 
     def said(self) -> dict:
         return {
@@ -241,7 +240,6 @@ class Shelf:
             "more": self.more,
             "more_of": self.more_of,
             "counted": self.counted,
-            "conversation": self.conversation,
         }
 
 
@@ -766,15 +764,12 @@ def _noted(
     return found, calls
 
 
-def run_records(
-    host: Host, run: Run, transcripts: Sequence[Path], now: float
-) -> list[Shelf]:
+def run_records(host: Host, run: Run, now: float) -> list[Shelf]:
     """The records of a run, of the host of its project: what was recorded
     of its sandbox (its capture, its record of processes, its requests to
-    the model, the egress proxy's log of a filtered one), the lines of the
-    launcher's records that are of it, and the transcripts it wrote with
-    the launcher's copies of them and the views kept of them, the first
-    MOST_WRITTEN_READ of those."""
+    the model, the egress proxy's log of a filtered one) and the lines of
+    the launcher's records that are of it. Its conversations have their
+    own, see conversation_records."""
     until = run.over if run.over is not None else now
     lines = _run_lines(host, run, until)
     noted, calls = _noted(host, run, until, lines)
@@ -784,19 +779,7 @@ def run_records(
         *_requests(host, run, calls),
         *_egress_log(host, run),
     ]
-    top = projects_dir(host)
-    conversations = []
-    for path in transcripts[:MOST_WRITTEN_READ]:
-        copy = _copy(host, path)
-        own = _transcript(top, path, copy.found is Found.FILE)
-        conversations.append(
-            Shelf(path.stem, (own, copy, _view(host, path)), conversation=path.stem)
-        )
-    more = max(0, len(transcripts) - MOST_WRITTEN_READ)
-    if more:
-        conversations.append(Shelf("", (), more, "conversations"))
     return [
         Shelf("recorded of its sandbox", tuple(sandbox)),
         Shelf("lines of it in the launcher's records", tuple(noted)),
-        *conversations,
     ]

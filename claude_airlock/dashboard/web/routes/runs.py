@@ -1,4 +1,5 @@
-"""The runs of the machine or of a project, a page at a time, and one."""
+"""The runs of the machine or of a project, a page at a time, one, and
+the records of one, where what was recorded of it is kept on the host."""
 
 from __future__ import annotations
 
@@ -22,3 +23,8 @@ def runs(asked: Annotated[RunsAsked, Query()], dashboard: DashboardDep) -> Json:
 @router.get("/{run}")
 def run(run: Segment, dashboard: DashboardDep) -> Json:
     return Json(dashboard.run(run))
+
+
+@router.get("/{run}/records")
+def records(run: Segment, dashboard: DashboardDep) -> Json:
+    return Json(dashboard.records_of_run(run))

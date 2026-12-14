@@ -361,8 +361,6 @@ export interface RecordShelf {
   more_of: string;
   /** Whether more counts all of them, rather than as many as were looked at. */
   counted: boolean;
-  /** The id of the conversation they are of, empty for none. */
-  conversation: string;
 }
 
 /** A run as a conversation names the runs it was written in. */
@@ -378,8 +376,21 @@ export interface RunRef {
 export interface RunAnswer {
   schema: Schema;
   run: RunDetail;
-  /** Where what is kept of it is on the host. */
+}
+
+/** GET /runs/{id}/records: where what was recorded of its sandbox and the launcher's lines of it are on the host. */
+export interface RunRecords {
+  schema: Schema;
   records: RecordShelf[];
+}
+
+/** GET /projects/{slug}/conversations/{id}/records: all that is kept of a conversation on the host. */
+export interface ConversationRecords {
+  schema: Schema;
+  /** Its transcripts, the launcher's copies of them and its view. */
+  records: RecordShelf[];
+  /** Those of each run it was written in, the latest first. */
+  runs: { run: RunRef; records: RecordShelf[] }[];
 }
 
 /** GET /projects. */
@@ -936,8 +947,6 @@ export interface TraceAnswer {
   behind: boolean;
   /** Of a live one, in how many seconds a look gives a trace made anew, null for one that is not live. */
   newer_in: number | null;
-  /** Where its transcripts, the launcher's copies of them and its view are on the host. */
-  records: RecordShelf[];
   /** The runs it was written in, the latest first. */
   runs: RunRef[];
 }

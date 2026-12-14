@@ -324,7 +324,33 @@ function shownConversation(run) {
 export const showsLog = (run) => run.status === "running" && !shownConversation(run);
 
 /**
- * The conversation of a run, and every one of them when it has several
+ * Where what was recorded of a session is kept on the host, folded to its
+ * bar, for one whose page shows no conversation: the record tab of its
+ * conversation says it where there is one. Read as the page is, a file
+ * the session writes meanwhile is its size of then.
+ * @param {{ run: RunDetail }} props
+ */
+function RunRecord({ run }) {
+  const { answer, problem, reload } = useAnswer(
+    (signal) => api.runRecords(run.id, signal),
+    [run.id],
+  );
+  const shelves = answer?.records ?? [];
+  const kept = shelves.reduce((sum, shelf) => sum + shelf.records.length + shelf.more, 0);
+  return h(
+    Panel,
+    { title: "record", count: kept || null, folded: true },
+    answer
+      ? h(RecordShelves, { shelves })
+      : problem
+        ? h(Failed, { problem, retry: reload })
+        : h(Loading, { label: "reading where it is kept" }),
+  );
+}
+
+/**
+ * The conversation of a run, and every one of them when it has several,
+ * or what was recorded of it where it shows none
  * @param {{ run: RunDetail }} props
  */
 function RunConversations({ run }) {
@@ -359,7 +385,10 @@ function RunConversations({ run }) {
             tab: currentTab(),
           }),
         )
-      : h(Panel, { title: "conversation" }, h(Empty, { text, hint })),
+      : [
+          h(Panel, { key: "none", title: "conversation" }, h(Empty, { text, hint })),
+          h(RunRecord, { key: "record", run }),
+        ],
     run.all_conversations.length > 1
       ? h(
           Panel,
@@ -415,11 +444,8 @@ export function RunPage({ run: id }) {
         h(HealthBoard, { points, empty: healthMissing(run) }),
       )
     : null;
-  const shelves = answer?.records ?? [];
-  const kept = shelves.reduce((sum, shelf) => sum + shelf.records.length + shelf.more, 0);
-  // The session, as it runs what it does now and its health, where what
-  // is kept of it is, folded to its bar, then what it did, at the foot
-  // for its events to run as long as they go
+  // The session, as it runs what it does now and its health, then what
+  // it did, at the foot for its events to run as long as they go
   return [
     h(RunHeader, { run }),
     h(
@@ -459,17 +485,6 @@ export function RunPage({ run: id }) {
         : null,
     ),
     h("div", { class: "slot" }, health),
-    // Where what is kept of it is: read as the page was, a file the
-    // session writes meanwhile is its size of then
-    h(
-      "div",
-      null,
-      h(
-        Panel,
-        { title: "records", count: kept || null, folded: true },
-        h(RecordShelves, { shelves, slug: run.project.slug }),
-      ),
-    ),
     h("div", null, h(RunConversations, { run })),
   ];
 }

@@ -2401,6 +2401,12 @@ button.ev__link[aria-pressed="true"] {
   margin-bottom: var(--space-1);
 }
 
+/* What was recorded of each session a conversation was written in, under
+   the conversation's own records in its record tab */
+.records__run {
+  margin-top: var(--space-5);
+}
+
 /* The button under a shelf that shows the records it keeps back */
 .records__shelf {
   display: flex;

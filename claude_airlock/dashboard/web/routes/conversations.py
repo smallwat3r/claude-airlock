@@ -1,7 +1,8 @@
 """A conversation of a project: its trace, its events and the commands it
 ran a page at a time, the sections of its trace a page asks for apart
 (see SECTIONS), and one of its events whole. And what is known of it
-before its trace is read (see brief), which waits for nothing.
+before its trace is read (see brief) and where it is kept on the host
+(see records), which wait for nothing.
 
 Each needs the trace of the conversation, which is made as it is first
 asked for, on a thread of the dashboard's own, and can take a minute
@@ -86,6 +87,11 @@ async def conversation(
 @router.get("/brief")
 def brief(project: Segment, conversation: Segment, dashboard: DashboardDep) -> Json:
     return Json(dashboard.conversation_brief(project, conversation))
+
+
+@router.get("/records")
+def records(project: Segment, conversation: Segment, dashboard: DashboardDep) -> Json:
+    return Json(dashboard.records_of_conversation(project, conversation))
 
 
 @router.get("/events")

@@ -4,18 +4,15 @@
 // data, selectable, with a button that copies it. One the server had to
 // change to show it, a name a session chose with what a page does not
 // show or past the length shown, is not copied: it is not where the file
-// is. The conversations of a run are a table of their own, a row each
-// that says what of it is kept and opens on where.
+// is.
 
 import { h } from "preact";
 import { useState } from "preact/hooks";
 import { cx } from "../dom.js";
 import * as fmt from "../format.js";
-import { link } from "../router.js";
 import { dataTable } from "./table.js";
 import { CopyButton, Facts, Tag } from "./ui.js";
 
-/** @import { ComponentChildren } from "preact" */
 /** @import { Column } from "./table.js" */
 /** @import { Tone } from "./ui.js" */
 /** @import { Found, KeptRecord, RecordShelf } from "../types" */
@@ -154,22 +151,6 @@ function RecordDetail({ one }) {
   });
 }
 
-/**
- * What is said of a record after what is at its path: its size, when it
- * was last written, its lines and its note
- * @param {KeptRecord} one
- */
-export function keptSaid(one) {
-  return [
-    fmt.isNumber(one.size) ? fmt.bytes(one.size) : null,
-    fmt.isNumber(one.written) ? `written ${fmt.when(one.written)}` : null,
-    fmt.isNumber(one.lines) ? fmt.plural(one.lines, "line") : null,
-    noteOf(one) || null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 /** @type {Column<Placed>[]} */
 // In the order the server gives them, by kind: none sorts, the columns of
 // every shelf as wide as those of the others
@@ -269,11 +250,11 @@ function ShelfTitle({ shelf }) {
 }
 
 /**
- * The button under a shelf that shows the rows it keeps back, records or
- * conversations, or keeps them back again
- * @param {{ hidden: number, whole: boolean, onToggle: () => void, caption: string, noun?: string }} props
+ * The button under a shelf that shows the records it keeps back, or keeps
+ * them back again
+ * @param {{ hidden: number, whole: boolean, onToggle: () => void, caption: string }} props
  */
-function ShelfMore({ hidden, whole, onToggle, caption, noun = "record" }) {
+function ShelfMore({ hidden, whole, onToggle, caption }) {
   return h(
     "button",
     {
@@ -282,7 +263,7 @@ function ShelfMore({ hidden, whole, onToggle, caption, noun = "record" }) {
       "aria-expanded": whole ? "true" : "false",
       "aria-label": whole
         ? `${caption}: show the first ${FIRST_SHOWN} only`
-        : `${caption}: show ${fmt.plural(hidden, `more ${noun}`)}`,
+        : `${caption}: show ${fmt.plural(hidden, "more record")}`,
       onClick: onToggle,
     },
     whole ? "fewer" : `+${fmt.count(hidden)} more`,
@@ -326,167 +307,13 @@ function Shelf({ shelf }) {
 }
 
 /**
- * A conversation's records as a row of the table of them, with its place
- * among the others
- * @typedef {{ shelf: RecordShelf, at: number }} KeptRow
+ * Records, a table of each shelf
+ * @param {{ shelves: readonly RecordShelf[] }} props
  */
-
-/**
- * What the conversations keep, in the order their shelves first say it:
- * a column each
- * @param {readonly RecordShelf[]} shelves
- */
-export const keptKinds = (shelves) => [
-  ...new Set(shelves.flatMap((shelf) => shelf.records.map((one) => one.what))),
-];
-
-/**
- * When a conversation was last written: of the first of its records that
- * says, its transcript before the launcher's copy of it
- * @param {RecordShelf} shelf
- */
-export const writtenOf = (shelf) =>
-  shelf.records.find((one) => fmt.isNumber(one.written))?.written ?? null;
-
-/**
- * A record of a conversation in its row: its size where it is there,
- * what is at its path where not, with its note to hover
- * @param {{ one: KeptRecord | undefined }} props
- */
-function KeptCell({ one }) {
-  if (!one) return fmt.NONE;
-  const there = one.found === "file" || one.found === "directory";
-  return h(
-    "span",
-    { title: noteOf(one) || undefined },
-    there && fmt.isNumber(one.size) ? fmt.bytes(one.size) : h(FoundWord, { one }),
-  );
-}
-
-/**
- * All a conversation's row holds, as it opens: where each of its records
- * is, with what is said of it
- * @param {{ shelf: RecordShelf }} props
- */
-function KeptDetail({ shelf }) {
-  return [
-    h(Facts, {
-      rows: shelf.records.map((one) => {
-        const said = keptSaid(one);
-        /** @type {[string, ComponentChildren]} */
-        const row = [
-          one.what,
-          h(
-            "div",
-            null,
-            h(
-              "div",
-              { class: "record__path" },
-              h("code", { class: "record__whole" }, placeOf(one)),
-              h(CopyPath, { one }),
-            ),
-            h("div", { class: "text-quiet" }, h(FoundWord, { one }), said ? ` · ${said}` : null),
-          ),
-        ];
-        return row;
-      }),
-    }),
-    h(Unlisted, { shelf }),
-  ];
-}
-
-/**
- * The conversations of a run, a row each with what of it is kept, that
- * leads to its record tab and opens on where each record is: the first
- * few, then all of them once the reader asks
- * @param {{ shelves: readonly RecordShelf[], slug: string }} props
- */
-function Conversations({ shelves, slug }) {
-  const [whole, setWhole] = useState(false);
-  const rows = shelves.map((shelf, at) => ({ shelf, at }));
-  const hidden = Math.max(0, rows.length - FIRST_SHOWN);
-  const caption = "Conversations";
-  /** @type {Column<KeptRow>[]} */
-  const columns = [
-    {
-      id: "conversation",
-      label: "conversation",
-      sortable: false,
-      sort: (row) => row.at,
-      link: true,
-      data: true,
-      className: "col-what",
-      cell: (row) => fmt.shortId(row.shelf.conversation),
-    },
-    ...keptKinds(shelves).map(
-      (kind) =>
-        /** @type {Column<KeptRow>} */ ({
-          id: `kept ${kind}`,
-          label: kind,
-          numeric: true,
-          sortable: false,
-          className: "col-kept",
-          cell: (row) => h(KeptCell, { one: row.shelf.records.find((one) => one.what === kind) }),
-        }),
-    ),
-    {
-      id: "written",
-      label: "written",
-      data: true,
-      sortable: false,
-      className: "col-last",
-      cell: (row) => fmt.when(writtenOf(row.shelf)),
-    },
-  ];
-  return h(
-    "section",
-    { class: "records__shelf" },
-    h(
-      "h3",
-      { class: "box__title" },
-      "conversations",
-      h("span", { class: "box__count" }, fmt.count(rows.length)),
-    ),
-    dataTable({
-      caption,
-      rows,
-      rowKey: (row) => row.shelf.conversation,
-      sortBy: "conversation",
-      descending: false,
-      columns,
-      rowHref: (row) => link.conversation(slug, row.shelf.conversation, undefined, "record"),
-      detail: (row) => h(KeptDetail, { shelf: row.shelf }),
-      compact: true,
-      most: whole ? undefined : FIRST_SHOWN,
-    }),
-    hidden
-      ? h(ShelfMore, {
-          hidden,
-          whole,
-          caption,
-          noun: "conversation",
-          onToggle: () => setWhole((was) => !was),
-        })
-      : null,
-  );
-}
-
-/**
- * The records of a run or of a conversation, a table of each shelf, those
- * of the conversations of a run one table, where the first of them is.
- * slug: the project's, which a conversation leads to.
- * @param {{ shelves: readonly RecordShelf[], slug: string }} props
- */
-export function RecordShelves({ shelves, slug }) {
-  const talks = shelves.filter((shelf) => shelf.conversation);
+export function RecordShelves({ shelves }) {
   return h(
     "div",
     { class: "records" },
-    shelves.map((shelf, at) => {
-      if (!shelf.conversation) return h(Shelf, { key: `${at} ${shelf.title}`, shelf });
-      return shelf === talks[0]
-        ? h(Conversations, { key: "conversations", shelves: talks, slug })
-        : null;
-    }),
+    shelves.map((shelf, at) => h(Shelf, { key: `${at} ${shelf.title}`, shelf })),
   );
 }
