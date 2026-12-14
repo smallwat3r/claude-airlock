@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import unittest.mock
 from pathlib import Path
@@ -18,6 +19,7 @@ from harness import CHOSEN, FOLDS_CASE, LauncherTest, Result
 
 from claude_airlock import cli, notice, settings
 from claude_airlock.action import Action
+from claude_airlock.dashboard.host import sidecar
 from claude_airlock.docker import Mount, Origin, RunArg, covering, mount_arg, rendered
 from claude_airlock.errors import Fatal
 from claude_airlock.sandbox.ending import Ending
@@ -427,6 +429,25 @@ class ExtraDirsTest(LauncherTest):
         link.symlink_to(kept)
         result = self.launch("--add-dir", str(link))
         self.assert_refused(result, "is not a session's to have")
+
+    def test_the_dashboard_is_given_the_records_with_the_compiled_code_in_them(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The launcher keeps what it compiles of itself in its records: the
+        # dashboard, given those as its own, is given them whole, and a
+        # session neither, the compiled code by its own name once
+        # XDG_STATE_HOME moved the records away from it
+        top = self.host.state.top
+        refused = "is not a session's to have, it would defeat the sandbox"
+        monkeypatch.setattr(sys, "pycache_prefix", os.path.join(top, "pycache"))
+        assert top in sidecar.Read.of(self.host).places
+        with pytest.raises(Fatal, match=re.escape(f"{top} {refused}")):
+            withheld.refuse_unsafe_dir(top, self.host)
+        moved = self.work / "home-state" / "pycache"
+        monkeypatch.setattr(sys, "pycache_prefix", str(moved))
+        assert top in sidecar.Read.of(self.host).places
+        with pytest.raises(Fatal, match=re.escape(f"{moved} {refused}")):
+            withheld.refuse_unsafe_dir(str(moved.parent), self.host)
 
     def test_a_link_out_of_what_a_session_can_write_is_refused(self):
         # What a session could have left, to be given what it points to

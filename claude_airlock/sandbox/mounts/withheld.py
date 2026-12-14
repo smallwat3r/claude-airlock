@@ -63,15 +63,28 @@ def _kept_out(host: Host) -> list[str]:
     session needs of the last is mounted by the launcher, see home.py.
     And what the launcher's modules are compiled to, which it runs: in
     its records, unless XDG_STATE_HOME moves those (see compile_apart of
-    bin/claude-airlock)."""
-    return [
+    bin/claude-airlock). Named on its own only then: in them, whoever is
+    given the records as its own (the dashboard) is given it with them."""
+    kept = [
         os.path.join(host.home, ".ssh"),
         os.path.join(host.home, ".gnupg"),
         host.claude_dir,
         host.user_conf,
         host.state.top,
-        *([sys.pycache_prefix] if sys.pycache_prefix else []),
     ]
+    compiled = sys.pycache_prefix
+    if compiled and not _in_records(compiled, host):
+        kept.append(compiled)
+    return kept
+
+
+def _in_records(path: str, host: Host) -> bool:
+    """Whether a path is in the launcher's records as it is written and
+    by where it leads, so that what keeps them out keeps it out too."""
+    top = host.state.top
+    return is_within(path, top) and is_within(
+        os.path.realpath(path), os.path.realpath(top)
+    )
 
 
 def kept_out(path: str, host: Host, but: Sequence[str] = ()) -> str:
