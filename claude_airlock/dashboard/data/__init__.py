@@ -7,4 +7,6 @@ the running sessions do as they do it (live.py); the records each run
 and conversation left on the host (records.py) and where the sessions
 reached (reach.py). Of a query, what each list gives and in what order
 (queries.py), and what the conversations of a project did, summed
-(mix.py). What a trace says is the view's to say, see trace/."""
+(mix.py). What it holds of each at its worst, within the memory of its
+container (memory.py). What a trace says is the view's to say, see
+trace/."""

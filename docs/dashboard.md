@@ -423,9 +423,9 @@ sessions links to them. A project's page has its own network list.
 
 A session's capture is read once the session is over, in the background,
 and the page fills in as captures are read, a row of cells beside its
-note showing how many are done. The latest 2,000 sessions
-are covered. A capture too large to read within the dashboard's bounds
-(about 196,000 packets) is left out, and the page counts those.
+note showing how many are done. The latest 2,000 sessions are covered.
+A capture too large to read within the dashboard's bounds (about 98,000
+packets) is left out, and the page counts those.
 
 ## Searching
 
