@@ -70,6 +70,31 @@ it, locking out every browser that held the old one.
   ssh -L 29480:127.0.0.1:29480 you@host
   ```
 
+### Without a port
+
+To open the dashboard at `http://airlock.localhost`, put a web server on
+port 80 in front of it. With [Caddy](https://caddyserver.com) on Linux:
+
+1. Install Caddy from your distribution's packages.
+2. Put this in `/etc/caddy/Caddyfile`, in place of the example site it
+   comes with:
+
+   ```
+   http://airlock.localhost {
+       bind 127.0.0.1
+       reverse_proxy 127.0.0.1:29480
+   }
+   ```
+
+3. Start it, now and at every boot, with `sudo systemctl enable --now
+   caddy`. If it was already running, `sudo systemctl reload caddy`
+   picks up the change instead.
+4. Log in once at the address `--dashboard` prints. The browser then
+   sends the key to `http://airlock.localhost` too.
+
+If 29480 is taken when the dashboard starts, it moves to the next free
+port, and the Caddyfile has to follow.
+
 ## The pages
 
 Every page has an address of its own, its filter and the chosen tab
