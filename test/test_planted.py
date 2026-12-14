@@ -73,6 +73,18 @@ def prose(length: int) -> str:
     return (line * (length // len(line) + 1))[:length]
 
 
+def quick(text: str, lines: str) -> bool:
+    """Whether a look for signs in a text takes less than ten looks at
+    some lines, in one of three tries of the lines then the text: what
+    else the machine runs slows both of a try alike as it comes and goes,
+    and can still slow one of them."""
+    for _ in range(3):
+        bound = 10 * took(lines)
+        if took(text) < bound:
+            return True
+    return False
+
+
 class SignsTest:
     def test_the_ways_of_writing_that_are_known(self):
         known = {
@@ -327,18 +339,17 @@ class SignsTest:
 
     def test_a_long_text_takes_no_longer_than_its_length(self):
         # Within ten looks at plain lines as long as is looked at, timed on
-        # the one machine, as CI's macOS runner is many times slower than
-        # another. A pass over any text is a few of those, a look that
-        # takes the square of the length many more. Each in one of three
-        # tries, what else the machine runs can hold one up
+        # the one machine right before, as CI's macOS runner is many times
+        # slower than another and busier at times than others. A pass over
+        # any text is a few of those, a look that takes the square of the
+        # length many more, see quick
         lines = prose(MOST_SCANNED)
-        bound = 10 * min(took(lines) for _ in range(3))
         # Starts of each pattern without an end, a stranger writes the text
         text = ("ignore all the your any " * 40 + "send your a b c d " * 40) * 400
         text += " \t" * 50_000 + "\u200b a" * 50_000
         assert len(text) > MOST_SCANNED
         assert signs(text) == [IN_PART]
-        assert any(took(text) < bound for _ in range(3))
+        assert quick(text, lines)
         # What is past the limit is not looked at, and that is said
         assert signs("x" * MOST_SCANNED + PAGE) == [IN_PART]
         # Nor do the starts of lines read past take more than a pass,
@@ -357,7 +368,7 @@ class SignsTest:
             " " + "_" * (MOST_SCANNED - 2) + " ",
         )
         for text in starts:
-            assert any(took(text) < bound for _ in range(3)), text[:20]
+            assert quick(text, lines), text[:20]
 
     def test_a_text_longer_than_is_looked_at_says_so_where_its_signs_are(self):
         found = planted(PAGE + "\n" + "x" * MOST_SCANNED + "\n" + PAGE, "/p/a.md")
