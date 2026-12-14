@@ -476,7 +476,7 @@ class QuestionRows:
         page = self._page
         heading = page.above_prompt([labelled(QUESTION, self._asks.heading)])
         under = waiting_rows(page, behind, self._asks.after)
-        return page.question_room() - len(heading) - len(under)
+        return page.question_room(self._asks.prompt) - len(heading) - len(under)
 
     def copy(self) -> None:
         """Write it into the scroll whole, under what heads it, unless it

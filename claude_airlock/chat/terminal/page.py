@@ -49,7 +49,8 @@ PROMPT_COLUMNS = 2
 # has it, four options with two rows of what each means. Those rows are
 # erased and written again with each line written meanwhile, measured at
 # 0.4 ms and 900 bytes a line at 80 by 24, 1.1 ms and 2.8 kB with the 38
-# rows of 203 by 57
+# rows of 203 by 57. Nor more than the rows its prompt and what is typed
+# after it leave, with one for what comes
 QUESTION_PART = 3
 # Nor fewer rows than so many where the terminal has them, with a row for
 # the prompt and one for what comes: the row that says what it is, the
@@ -253,15 +254,21 @@ class Page:
         one at least."""
         return max(1, min(most, self.height // HEIGHT_PART))
 
-    def question_room(self) -> int:
+    def question_room(self, prompt: str) -> int:
         """How many rows a question may take above its prompt at a
         terminal, in place of the head: its part of the height (see
-        QUESTION_PART), FEWEST_QUESTION_ROWS where the terminal has them,
-        as many as it has otherwise, one at least. A row above the prompt
-        that scrolled off the top is not gone back to, it is left in the
-        scrollback once more with each line written."""
+        QUESTION_PART), no more than the prompt and what is typed after
+        it leave, with a row for what comes, FEWEST_QUESTION_ROWS where
+        the terminal has them, as many as it has otherwise, one at
+        least. A row above the prompt that scrolled off the top is not
+        gone back to, it is left in the scrollback once more with each
+        line written: a line of many rows typed or pasted as the question
+        waits takes them from it, as from what is said above the head,
+        see _room_above."""
         height = self.height
-        most = max(height - height // QUESTION_PART, FEWEST_QUESTION_ROWS)
+        part = height - height // QUESTION_PART
+        left = height - self._typed_rows(len(prompt)) - 1
+        most = max(min(part, left), FEWEST_QUESTION_ROWS)
         return max(1, min(most, height - 2))
 
     def working(self, line: str) -> None:
@@ -287,12 +294,17 @@ class Page:
     def _room_above(self) -> int:
         """How many rows the terminal has for what is said above the
         head: those it has, less the head and the rows the prompt takes
-        with what is typed after it, in the terminal that shows that
-        widest. None where those take them all."""
-        columns = max(1, self._console.columns())
-        typed = (" " * PROMPT_COLUMNS + self._console.typed()).split("\n")
-        below = sum(len(rows(line, columns, at_spaces=False)) for line in typed)
+        with what is typed after it, see _typed_rows. None where those
+        take them all."""
+        below = self._typed_rows(PROMPT_COLUMNS)
         return max(0, self.height - self._head_rows - below)
+
+    def _typed_rows(self, prompt: int) -> int:
+        """How many rows a prompt of so many columns takes with what is
+        typed after it, in the terminal that shows that widest."""
+        columns = max(1, self._console.columns())
+        typed = (" " * prompt + self._console.typed()).split("\n")
+        return sum(len(rows(line, columns, at_spaces=False)) for line in typed)
 
     def _above_head(self) -> None:
         """Have what is said above the head written there, see

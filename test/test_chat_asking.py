@@ -2020,6 +2020,63 @@ class AnswersTest:
             asked.close()
         assert puts[1:] == [["# answer      Auth method: 1. OAuth"]]
 
+    def test_a_question_has_no_more_rows_above_the_prompt_than_the_line_leaves(self):
+        # At 80 by 24 a line of 12 rows is being typed, or was pasted, as
+        # claude asks the most it asks at once. Its rows and those of the
+        # line would be more than the terminal has, the question's heading
+        # and text pushed into the scrollback again by each line written
+        # while it waits. It is written into the scroll whole, and above
+        # the prompt has the rows the line leaves, with one for what comes
+        out = io.StringIO()
+        screen = console.Console("/nowhere", out=out, columns=lambda: 80)
+        screen.interactive = screen._redrawn = True
+        screen._usual = screen._reading = "> "
+        screen.height = lambda: 24
+        asker = an_asker(Page(screen, Layout(compact=True)), screen)
+        clock = [100.0]
+        asked = claude_asked.Asked(asker, asker._page)
+        claude = AnsweredClaude()
+        most = {
+            "question": "Which library should we use for formatting dates in the"
+            " reports and the API, given what the project already depends on?",
+            "header": "Library",
+            "options": [
+                {"label": f"library-{number}", "description": "it does that " * 11}
+                for number in range(4)
+            ],
+        }
+        call = {"tool_name": "AskUserQuestion", "input": {"questions": [most]}}
+        puts = scrolled(asker._page)
+        line = "\n".join(f"line {number} of what I was typing" for number in range(12))
+        with (
+            unittest.mock.patch.object(asking.time, "monotonic", lambda: clock[0]),
+            unittest.mock.patch.object(console.readline, "get_line_buffer") as typed,
+        ):
+            typed.return_value = line
+            asked.start(claude)
+            assert asked.put("r1", call)
+            comes(asker, clock, asking.SEEN_TOO_SOON)
+            waited(lambda: screen._question is not None)
+            about = asked_now(screen).about
+            assert len(about) == 24 - 12 - 1
+            assert about[0] == "# question    claude asks:"
+            more = "# question    and 5 more rows: the question is whole above"
+            assert about[-1] == more
+            assert not asked_now(screen).stays
+            (copy,) = [rows for rows in puts if rows[0] == about[0]]
+            assert copy[1:3] == [*about[1:3]]
+            assert len(copy) == 15
+            # Typed on to fewer rows: its part of the terminal again, as
+            # much of it as there is room for, and never all of it
+            typed.return_value = "line 0 of what I was typing"
+            more = "# question    and 1 more row: the question is whole above"
+            waited(lambda: asked_now(screen).about[-1] == more)
+            assert asked_now(screen).about[1:-1] == tuple(copy[1:-1])
+            asker.give_up()
+            asked.close()
+            waited(lambda: asked._count == 0)
+        assert claude.said["r1"] == claude_asked.REFUSED
+
     def test_a_number_outside_the_bounds_at_a_terminal_is_said_and_asked_again(
         self,
     ):

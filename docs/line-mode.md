@@ -390,9 +390,10 @@ Each answer is repeated back as it is taken:
 - A question asking for a number says what it takes, such as `a number
   from 3 to 20 slides, in steps of 1, 8 if none is typed`. A number
   outside the bounds is not sent, and the question is asked again.
-- At a terminal a question takes two thirds of the rows at most. A
-  longer one is written out whole first, and the part above the prompt
-  says how many more rows there are.
+- At a terminal a question takes two thirds of the rows at most, fewer
+  while what you are typing takes several rows. One that does not fit,
+  or stops fitting while it waits, is written out whole, and the part
+  above the prompt then says how many more rows there are.
 - Ctrl-C at a question refuses the call, along with the answers already
   given to the questions before it.
 - A question that goes unanswered, because you left it, the turn was
