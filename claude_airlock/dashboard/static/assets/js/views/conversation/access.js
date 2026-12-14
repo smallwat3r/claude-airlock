@@ -141,7 +141,7 @@ export function checksOf(trace, yet) {
   if (doors.denied) {
     checks.push({
       what: "denied at a door",
-      means: "what the launcher does not let through of the SSH agent or the Docker socket",
+      means: "what the session was refused at the SSH agent or the Docker socket",
       came: `${fmt.plural(doors.denied, "use")} denied`,
       gravity: "critical",
       query: `${OF_THE_SANDBOX} ${whatQuery(...DOORS)} is:wrong`,

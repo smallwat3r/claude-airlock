@@ -363,7 +363,7 @@ The other tabs:
 - **access**: what the sandbox reached past its work, a row for each
   thing looked for, saying what it means: the files of secrets its
   processes opened and the calls of Claude's file tools on them, each
-  use of the SSH agent or the Docker socket and those denied, where it
+  use of the SSH agent or the Docker socket and those refused, where it
   listened, a line for each address with its ports and those past its
   loopback marked, and the calls that acted outside the sandbox. A row
   that found something says it in the colour of its gravity, with a link
