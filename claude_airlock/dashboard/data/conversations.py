@@ -66,6 +66,7 @@ from ...settings import Host
 from ..trace.views import Remade, TraceView, made_trace
 from .catalogue import Run
 from .kept import Grouped, Kept, Maker
+from .memory import MEMORY
 from .mix import Mix, mix_of
 from .stored import made_of_files, stored_view
 
@@ -104,38 +105,29 @@ LIVE_WAIT_SECONDS = 2.0
 # Seconds what the makings of a running run's conversation worked out is
 # held after the last, past the 15 s a page reads a trace again every and
 # the 30 s figures are kept. And the most held of all conversations, as a
-# Reading counts what it holds, and how many are held, those that hold
-# too much among them (see Remembering). Two of the largest conversations
-# here count 257 MB and 215 MB, and are each made again in under a second
-# while both are held, where each takes over two from nothing. What is
-# held is no more than what is counted, 0.92 times of it of nothing but
-# lines of a few bytes, about half of Claude Code's: it is held next to the
-# one reading that runs at a time, 660 MB at the most at its budget, a
-# full capture given up on as soon as it would pass it (see CAPTURE_HELD of
-# recorded.py), the views kept (MOST_TRACES_BYTES) and the 90 MB the
-# process takes before it reads anything, within the 2048 MB of the
-# dashboard (see TRACE_BYTES of views.py, which says what they come to
-# together).
+# Reading counts what it holds (see MEMORY of memory.py, with what else
+# the dashboard holds), and how many are held, those that hold too much
+# among them (see Remembering). Two of the largest conversations here
+# count 257 MB and 215 MB, and are each made again in under a second
+# while both are held, where each takes over two from nothing.
 REMEMBERED_SECONDS = 60.0
-MOST_REMEMBERED_BYTES = 512 << 20
+MOST_REMEMBERED_BYTES = MEMORY.remembered.counted
 MOST_REMEMBERED = 64
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
 # What the transcripts of one conversation may take as they are read for
 # its figures, as for its trace (see TRACE_BYTES of views.py): a long
 # session counts as much for one as for the other, and one reading runs
-# at a time. Past it the figures say they were cut. Figures are made of
-# no events: the worst transcripts built took at most 0.8 times their
-# count as their figures were read, 610 MB at this.
-FIGURES_BYTES = 768 << 20
+# at a time (see MEMORY of memory.py). Past it the figures say they were
+# cut.
+FIGURES_BYTES = MEMORY.figures.counted
 FIGURES_SECONDS = 30.0
 # The most bytes of the views kept in memory, as TraceView.bytes counts
-# them and STORED_HELD those the launcher kept, and the most views kept,
-# those the launcher kept among them, each of which holds a file open: the
-# least lately asked for let go first. The one just kept is kept past it,
-# alone, and a view made at the budget of its trace holds 164 MB at the
-# most of the worst transcripts built, within it too
-MOST_TRACES_BYTES = 256 << 20
+# them and STORED_HELD those the launcher kept (see MEMORY of memory.py),
+# and the most views kept, those the launcher kept among them, each of
+# which holds a file open: the least lately asked for let go first. The
+# one just kept is kept past it, alone
+MOST_TRACES_BYTES = MEMORY.views.counted
 MOST_TRACES_KEPT = 64
 # What a view the launcher kept holds in memory, as kept: what SQLite
 # keeps of its file once read, STORED_CACHE_KIB of views.py of pages,

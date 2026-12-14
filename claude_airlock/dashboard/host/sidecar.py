@@ -164,9 +164,11 @@ LOOPBACK = "127.0.0.1"
 # and still takes the page for a secure one, which copying to the
 # clipboard needs
 ADDRESS_NAME = "airlock.localhost"
-# Of the dashboard's container: the megabytes of memory it may use, the
-# traces it keeps of the conversations looked at the most of it, and the
-# most processes and threads, those of the docker CLI it runs among them
+# Of the dashboard's container: the megabytes of memory it may use, which
+# what it holds at the worst of each of its parts fits (see MEMORY of
+# data/memory.py, and test_dashboard_memory.py, which holds it to that),
+# and the most processes and threads, those of the docker CLI it runs
+# among them
 DASHBOARD_MEMORY = 2048
 DASHBOARD_PIDS = 256
 # Where the docker CLI keeps what it would write, the one place the

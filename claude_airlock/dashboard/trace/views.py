@@ -82,30 +82,14 @@ from .traces import Choice, Shown, Tally, figures_said, flagged_said, shown_of
 # What the transcripts of one conversation, then its captures, may take
 # as they are read for its trace, where --trace has TRACE_BYTES of
 # session_trace.py: the dashboard runs in a container of 2048 MB (see
-# DASHBOARD_MEMORY of sidecar.py), which this is held to. Counted as a
-# Reading counts what is read and held, with the events made of it (see
-# EVENT_HELD of session_trace.py), and a capture CAPTURE_HELD of
-# recorded.py for each of its packets. Measured, of resident memory as a
-# trace and its view are made, of the worst transcripts built (results
-# of a few bytes, a line each or a thousand to a line, prompts, calls, a
-# thousand subagents, results of 1 MB): at most 0.86 times its count,
-# 660 MB at this. Of a conversation counting 527 MB with a capture whose
-# every part is full, given up on as soon as it held more than what that
-# left (see TooManyPackets of pcap.py), the making took 513 MB.
-# Claude Code's take less than half of it: the largest conversation
-# here, 82 MB of transcripts, counts 478 MB with the launcher's copies
-# of them and takes 184 MB. One reading runs at a time (see
-# Conversations), next to what is remembered, held to 0.92 of its 512
-# MB, the views kept within 256 MB, each the launcher kept counted at
-# 1 MiB (see MOST_REMEMBERED_BYTES, MOST_TRACES_BYTES and STORED_HELD
-# of conversations.py), the reach of one run read for the page of the
-# network, 157 MB at the most (see REACH_BYTES of reach.py), and the 90
-# MB the process takes before it reads anything: about 1630 MB at the
-# worst of each. With what is remembered and kept at their bounds, the
-# worst readings of transcripts one after another took a process of 57
-# MB to 1370 MB. Past it the header of a trace says what was not read,
-# as --trace does. The seconds are for what no count foresees, several
-# times what a reading at its count takes.
+# DASHBOARD_MEMORY of sidecar.py), which this is held to with all else
+# it holds (see MEMORY of data/memory.py, with what a reading at this
+# takes). Counted as a Reading counts what is read and held, with the
+# events made of it (see EVENT_HELD of session_trace.py), and a capture
+# CAPTURE_HELD of recorded.py for each of its packets. Past it the header
+# of a trace says what was not read, as --trace does. The seconds are for
+# what no count foresees, several times what a reading at its count
+# takes.
 TRACE_BYTES = 768 << 20
 TRACE_SECONDS = 60.0
 # What SQLite keeps in memory of the file of a view the launcher kept, in
