@@ -48,9 +48,9 @@ reachable from the host](docs/img/architecture.excalidraw.png)
 - **Opt-in doors.** A domain allowlist, your SSH agent and the Docker
   socket, each closed until you open it.
 
-![The dashboard's overview: two running sessions with their memory,
-CPU, processes, calls, failures, cost and network, the sessions that
-ended, and a live log of what the running sessions
+![The dashboard's overview: four running sessions with their memory,
+CPU, processes, calls, failures, subagents, cost and network, the
+sessions that ended, and a live log of what the running sessions
 do](docs/img/dashboard-overview.png)
 
 Documentation:

@@ -7,10 +7,11 @@ conversation as `--trace` tells it: its events, network, tools, files
 and health. A network page lists every host the sessions reached, and
 which sessions reached each.
 
-![The overview: two running sessions with their uptime, memory, CPU,
-processes, calls, failures, cost and network, the sessions that ended,
-one of them cut short, and a live log of what the running sessions
-do](img/dashboard-overview.png)
+![The overview: four running sessions with their uptime, memory, CPU,
+processes, calls, failures, subagents, cost and network, the sessions
+that ended over the last days, one of them cut short, and a live log of
+what the running sessions do, their failures in
+red](img/dashboard-overview.png)
 
 It only reads what the launcher already records. It never starts, stops
 or changes a session.
@@ -132,10 +133,10 @@ problems, which are as of now.
 ### A session
 
 ![A running session: how its filtered sandbox was started, its memory,
-processes and CPU, its health over time, where each of its records is
-on the host, and its conversation's figures, its tabs and the overview
-they open on, with the build that failed and why, over the
-timeline](img/dashboard-session.png)
+processes and CPU now and over time, and its conversation's figures,
+its tabs and the overview they open on, with the two builds that failed
+and why, over the timeline with a lane for each of its four
+subagents](img/dashboard-session.png)
 
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened, and how many plugins
@@ -200,11 +201,12 @@ connections it made, each as it opened and as it closed, with the
 process behind it.
 
 ![A conversation's commands and their connections, under a button for
-each of its two subagents: a
-package install reaching pypi.org and files.pythonhosted.org, each
-connection on an open line and a close line under the process that made
-it, then a test run that fails, in red, with the three connections to a
-database it was refused](img/dashboard-conversation.png)
+each of its eight subagents: a call to an issue tracker's MCP server, a
+subagent's git log, a page fetched, a package install reaching pypi.org
+and files.pythonhosted.org, each connection on an open line and a close
+line under the process that made it, then a test run that fails, in
+red, with the three connections to a database it was
+refused](img/dashboard-conversation.png)
 
 The overview's boxes:
 
@@ -236,11 +238,12 @@ The overview's boxes:
   focused, the arrow keys step from one turn, call or connection to the
   next, and `Enter` does what a click does.
 
-  ![The timeline of a conversation of two turns: under the turns and the
-  model's steps, a lane for each tool with a long Agent call, a failed
-  Bash run of the tests in red, a lane for each of two subagents, the
-  connections with one refused in red, and the sandbox's memory and
-  CPU rising under the test runs](img/dashboard-timeline.png)
+  ![The timeline of a conversation of six turns, the pauses between them
+  folded: under the turns and the model's steps, a lane for each tool
+  with Agent calls running for minutes, failed Bash runs in red, a lane
+  for each of eight subagents, some side by side, the connections with
+  the refused ones in red, and the sandbox's memory and CPU rising under
+  the test runs](img/dashboard-timeline.png)
 
 - **turns**: one row for each of your prompts, from it to the next. How
   long Claude worked on it, and a bar of where that time went: the
