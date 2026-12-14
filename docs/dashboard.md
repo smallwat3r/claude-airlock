@@ -456,9 +456,16 @@ A query takes words, all of which must match, and keys with values:
   or a day (`2026-12-01`), and keeps the sessions that ran since then.
   `-since:3d` keeps those that did not.
 - `status` takes `running`, `ended` or `cut`, and `net` takes `open` or
-  `filtered`. `is` takes `call` and `wrong` in the events, `failed`,
-  `denied`, `flagged` or `inbound` in the network, and `project`,
-  `session`, `conversation` or `command` in Ctrl-K.
+  `filtered`. `is` takes `call`, `wrong`, `planted`, `secret`, `outside`,
+  `removed` and `put-in` in the events, `failed`, `denied`, `flagged` or
+  `inbound` in the network, and `project`, `session`, `conversation` or
+  `command` in Ctrl-K.
+- In the events, `is:planted` finds what read as written to instruct
+  the session, `is:secret` the calls on a file of secrets, `is:outside`
+  the calls that acted outside the sandbox, and `is:removed` and
+  `is:put-in` what was taken out of the transcript or put in after it
+  was copied. These are the events the conversation's flags count,
+  whatever their words say. The counts link there.
 - `project`, `reached` and `proto` match part of a name: `proto:https`
   finds `tcp/https`.
 - `link` takes what `f` puts there: a call by its number (`link:7`,
@@ -573,7 +580,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET /api/v1/projects/SLUG/conversations/ID` | a conversation's trace: its header, figures, totals, what it was told, its project and the sessions it was written in |
 | `GET .../ID/records` | all it left on the host: its transcripts, the launcher's copies and its view, then what was recorded of each session it was written in |
 | `GET .../ID/brief` | what is known of it before its trace is read: its title, figures, the tools it called most and the files it wrote and read. Never waits for the trace |
-| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event |
+| `GET .../ID/events[?who=&what=&not_who=&not_what=&call=&wrong=&link=&turn=&near=&flag=&not_flag=&q=&order=&offset=&limit=]` | its events, a page at a time, each with the value `link` follows it by (`follow`), and `alone` where its own link ties it to no other event. `flag` takes `planted`, `secret`, `outside`, `removed` or `put-in`, `not_flag` the same for the events without them |
 | `GET .../ID/events/N[?made=]` | one event, in full. With `made`, a 409 once the trace was read again |
 | `GET .../ID/troubles` | what went wrong, those alike once with how many times: what each was, the line that says what went wrong, whether it was flagged and no more, and the place and link of the latest |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the first lines and the last of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
@@ -593,9 +600,9 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 - Each key of a query takes a list, `status=running,ended`, and its
   opposite is `not_KEY`: `not_status=ended`. An unknown parameter or
   sort, or a value out of bounds, is a 400. So are more than 50 values
-  of `link`, `turn` or `near` once split on commas, a range of turns
-  counting as one. A value a key does not know (`status=nothing`)
-  matches nothing.
+  of `link`, `turn`, `near`, `flag` or `not_flag` once split on commas,
+  a range of turns counting as one. A value a key does not know
+  (`status=nothing`) matches nothing.
 - A project lists its latest 2,000 conversations, and `left_out` says
   how many it does not. Each can still be opened by its id. Each
   conversation has an `opens` field, false when the dashboard cannot
