@@ -289,7 +289,7 @@ You can type a line at any time, and claude takes it up when it can.
 | `/stop`, `/stop a2` | Stops one of claude's background tasks, or a subagent, by its number |
 | `/rewind` | Puts the files claude changed back as they were before an earlier prompt, see [Rewinding files](#rewinding-files) |
 | `/thinking live`, `/thinking on`, `/thinking off` | How claude's thinking shows: its latest lines above the prompt for a while, all of it among the lines, or only its progress notes |
-| `/resume`, `/resume ID` | Switches to an earlier session of the project, by its id or from a list of the latest 15, with each one's branch, title and latest prompt. Sessions started with `--unlisted` are left off the list |
+| `/resume`, `/resume ID` | Switches to an earlier session of the project, by its id or from a list of the latest 15, with each one's branch, title and latest prompt. Sessions started with `--unlisted` are left off the list. When the session that ends changed claude-airlock's own files, the chat ends instead, and says how to go on once you have read them |
 | `/mcp` | The session's MCP servers. With arguments it is Claude Code's own: `/mcp reconnect docs`, `/mcp enable docs` |
 | `/hosts`, `/hosts forget HOST:PORT` | Lists the hosts you allowed or refused with `CLAUDE_AIRLOCK_NET_ASK=1`, or takes an answer back, see [Allowing a host](#allowing-a-host) |
 | `/status`, `/statusline` | The status in full, see [The status](#the-status) |
