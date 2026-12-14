@@ -14,7 +14,7 @@ import unicodedata
 import pytest
 
 from claude_airlock.report.digest import destination_key
-from claude_airlock.report.records.net_events import asked_for
+from claude_airlock.report.records.predicates import asked_for
 from claude_airlock.report.session_trace import trace_budget
 from claude_airlock.report.transcripts.heredocs import without_heredocs
 from claude_airlock.report.transcripts.planted import planted

@@ -40,8 +40,9 @@ from claude_airlock.report import digest, follow, tails
 from claude_airlock.report.layout import Layout, json_time
 from claude_airlock.report.records import api_events, net_events, wire
 from claude_airlock.report.records.links import Links
-from claude_airlock.report.records.net_events import capture_events, part_of
+from claude_airlock.report.records.net_events import capture_events
 from claude_airlock.report.records.noted import noted_events
+from claude_airlock.report.records.predicates import part_of
 from claude_airlock.report.records.recorded import Recorded
 
 API = "160.79.104.10"

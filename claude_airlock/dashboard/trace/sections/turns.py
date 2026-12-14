@@ -24,7 +24,7 @@ import math
 from dataclasses import dataclass, field
 
 from ....events import Event, Kind, Stage, Who, Wrong
-from ....report.records.net_events import opens_connection
+from ....report.records.predicates import opens_connection
 from ....report.transcripts.calls import file_path
 from ....report.transcripts.entries import INPUT_TOKENS
 from ....report.transcripts.numbers import SUBAGENT_FIELD, agent_of

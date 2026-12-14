@@ -63,6 +63,7 @@ from claude_airlock.recording.reader import NotThis
 from claude_airlock.recording.transcripts.copier import Copier
 from claude_airlock.report import layout
 from claude_airlock.report.records import net_events
+from claude_airlock.report.records.predicates import part_of
 from claude_airlock.report.records.recorded import Recorded
 from claude_airlock.sandbox.net import egress_proxy
 
@@ -694,16 +695,16 @@ class ToldOfConnectionsTest:
         # Taken, it opened, and was still open as the capture ended
         made = "tcp IN from other.test (172.20.0.9) to its port 8080"
         assert opened.details == [f"{made}  opened"]
-        assert (opened.when, net_events.part_of(opened)) == (10.0, "open")
+        assert (opened.when, part_of(opened)) == (10.0, "open")
         assert taken.details == [f"{made}  left open"]
-        assert (taken.when, net_events.part_of(taken)) == (20.0, "left open")
+        assert (taken.when, part_of(taken)) == (20.0, "left open")
         assert taken.fields["inbound"] is True
         assert (taken.fields["port"], taken.fields["peer_port"]) == (8080, 50000)
         # Nothing went wrong for the session when it took none, which is
         # one line: it never opened
         assert refused.details == ["tcp IN from 172.20.0.77 to its port 9000  refused"]
         assert not layout.went_wrong(refused)
-        assert net_events.part_of(refused) is None
+        assert part_of(refused) is None
         said = net_events.capture_summary(capture, verbose=False)
         assert "  tcp IN from other.test (172.20.0.9) to its port 8080 x1" in said
         # The process that took it is the one that holds its socket
@@ -732,7 +733,7 @@ class ToldOfConnectionsTest:
         assert "stage" not in event.fields
         assert "closed after 21.0s" in event.details[0]
         assert "opened" not in event.details[0]
-        assert net_events.part_of(event) is None
+        assert part_of(event) is None
 
     def connected(self, *sent: bytes, port: int = 443, to: str = "") -> list:
         """A connection to a port and what the session then sent on it,

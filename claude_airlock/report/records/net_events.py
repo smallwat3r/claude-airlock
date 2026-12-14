@@ -1,6 +1,7 @@
 """The network's side of a trace: what the launcher kept of a session's
 network use and of its processes (see recorded.py, records.py, network.py
 and capture.py) as events, and as the lines of the header that sum it up.
+What each of those events is taken for is predicates.py's to say.
 
 What a session asked the network for is the session's to choose, so it is
 cleaned like what its transcript holds, see events.py. The records
@@ -8,15 +9,12 @@ themselves are the launcher's own."""
 
 from __future__ import annotations
 
-import enum
 import math
 import os
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterable, Mapping
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlsplit
 
 from ...events import Event, Kind, Stage, Who, Wrong, clean, flat, labelled
 from ...oldest import forget_oldest
@@ -51,7 +49,6 @@ from ...recording.procwatch import MOST_DESCRIPTORS
 from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
 from ...recording.records import TracedSession, read_traced_sessions
 from ...recording.started import stays_between
-from ...settings import EGRESS_PORT
 from ...state import TRACED_SESSIONS, LetGo
 from ..shown import (
     DROPPED,
@@ -68,7 +65,6 @@ from ..shown import (
     unread_parts,
     verdict,
 )
-from ..unicode_known import known_lower
 from .links import Links, links_of
 from .recorded import Recorded, Traced
 
@@ -178,140 +174,9 @@ def name_container(events: list[Event], name: str, shown: bool) -> None:
             event.tag = f"[{clean(name)}]"
 
 
-def made_connection(event: Event) -> bool:
-    """Whether an event is of a connection the session made, or of what
-    it sent another way than over TCP: those say how they were carried,
-    see _connection_event and _flow_event."""
-    return event.kind is Kind.NET and "transport" in event.fields
-
-
-def taken_connection(event: Event) -> bool:
-    """Whether an event is of a connection made to the session, see
-    _told_of."""
-    return event.kind is Kind.NET and event.fields.get("inbound") is True
-
-
 # What the line of a connection as it opened says, where the line of what
 # became of it says that
 OPENED = "opened"
-
-
-class Part(enum.StrEnum):
-    """Which part of a connection a line is, as a page tags it, see
-    part_of."""
-
-    OPEN = "open"
-    CLOSE = "close"
-    LEFT_OPEN = "left open"
-    # As it is followed, what became of one that never opened
-    REFUSED = "refused"
-    NO_ANSWER = "no answer"
-    SO_FAR = "so far"
-    UPLOAD = "upload"
-    ANSWER = "answer"
-
-
-# The part of the line of what became of a connection, by its outcome
-_PART_OF_OUTCOME: dict[object, Part] = {
-    Went.CLOSED: Part.CLOSE,
-    Went.OPEN: Part.LEFT_OPEN,
-    Went.REFUSED: Part.REFUSED,
-    Went.NO_ANSWER: Part.NO_ANSWER,
-}
-
-
-def part_of(event: Event) -> Part | None:
-    """Which part of a connection a line of the sandbox is: its opening,
-    what became of it, how far it got while open, or something sent
-    over it or an answer of the model. None for any other line, that of
-    a connection that never opened among them: its one line says how it
-    went."""
-    if event.who is not Who.SANDBOX or event.kind is not Kind.NET:
-        return None
-    values = event.fields
-    stage = values.get("stage")
-    if stage == Stage.OPEN:
-        return Part.OPEN
-    if stage == Stage.OUTCOME:
-        return _PART_OF_OUTCOME.get(values.get("outcome"))
-    if stage == Stage.PROGRESS:
-        return Part.SO_FAR
-    if values.get("upload") is True:
-        return Part.UPLOAD
-    if values.get("answer") is True:
-        return Part.ANSWER
-    return None
-
-
-def opens_connection(event: Event) -> bool:
-    """Whether an event of a connection is the one it is counted by: the
-    line that says it opened, or the one line of one that never opened
-    (see _connection_events). Not the line of what became of it, which
-    alone says what it carried and how it went, nor one of how far it
-    got while open."""
-    return event.fields.get("stage") not in (Stage.OUTCOME, Stage.PROGRESS)
-
-
-def proxy_request(event: Event) -> bool:
-    """Whether an event is of a request to the egress proxy, see
-    proxy_event."""
-    return event.kind is Kind.NET and "denied" in event.fields
-
-
-def asked_for(values: Mapping[str, object]) -> str:
-    """Where a request to the egress proxy asked to go, by the values of
-    its event: the host of its URL, or the host it asked to be connected
-    to, the URL itself when it names none. In small letters as the
-    Unicode of Python 3.13 has them, see known_lower."""
-    url = str(values.get("url"))
-    try:
-        host = _host_written(urlsplit(url if "//" in url else f"//{url}").netloc)
-    except ValueError:
-        host = ""
-    return known_lower(host or url)
-
-
-def _host_written(netloc: str) -> str:
-    """The host of the place a URL names, as the hostname of urlsplit
-    has it but as it is written: that is in small letters, by the Unicode
-    of the Python that reads it."""
-    _, _, place = netloc.rpartition("@")
-    _, bracketed, within = place.partition("[")
-    if bracketed:
-        return within.partition("]")[0]
-    return place.partition(":")[0]
-
-
-def proxied_containers(events: Iterable[Event]) -> set[object]:
-    """The containers that went out through the egress proxy, by the
-    requests to it the events have of them, see name_container."""
-    return {event.fields.get("container") for event in events if proxy_request(event)}
-
-
-def to_the_proxy(event: Event, proxied: AbstractSet[object]) -> bool:
-    """Whether an event is of a connection a proxied container made to the
-    egress proxy, and that went through to it: what it asked the proxy
-    for is told by the proxy's log, and counted by where it asked to go.
-    One that was refused or not answered asked the proxy for nothing, and
-    is counted as what it is."""
-    values = event.fields
-    return (
-        values.get("port") == EGRESS_PORT
-        and values.get("container") in proxied
-        and event.wrong is Wrong.NO
-    )
-
-
-def stands_out(event: Event) -> bool:
-    """Whether an event is of a connection or a lookup that stands out,
-    see _noticed_event and _flag_event."""
-    return event.kind in (Kind.NET, Kind.DNS) and bool(event.fields.get("flagged"))
-
-
-def opened_secret(event: Event) -> bool:
-    """Whether an event is of a file of secrets that a process opened
-    and that is not its own to read, see opened_events."""
-    return event.kind is Kind.SECRET and not event.fields.get("own")
 
 
 def _proxy_requests(recorded: Recorded) -> tuple[list[str], list[Event]]:

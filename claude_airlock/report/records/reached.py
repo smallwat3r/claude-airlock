@@ -7,7 +7,7 @@ in events of their own what stands out of it, a request of plain HTTP it
 carried, what was sent over it and what came back. And the connections of
 a filtered session go to the egress proxy, where each asked to go is in
 the proxy's log. So what an event tells of a place is said here once (see
-told_of), by what the events are made with (see net_events.py): whatever
+told_of), by what the events are taken for (see predicates.py): whatever
 counts places asks, and takes no event for a connection another way.
 
 The events of the network of some sessions are made here as their trace
@@ -21,10 +21,10 @@ from collections.abc import Set as AbstractSet
 from typing import NamedTuple
 
 from ...events import Event, Kind, Who, flat
-from .net_events import (
+from .net_events import network
+from .predicates import (
     asked_for,
     made_connection,
-    network,
     proxy_request,
     stands_out,
     taken_connection,

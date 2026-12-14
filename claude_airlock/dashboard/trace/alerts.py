@@ -14,7 +14,7 @@ from collections.abc import Mapping
 
 from ...events import Event, Kind, Who, Wrong, flat
 from ...report.brief import PREVIEW_WIDTH
-from ...report.records.net_events import asked_for
+from ...report.records.predicates import asked_for
 
 # What the egress proxy lets through to a host of its allowlist (see
 # docker/squid.conf): a request at these ports, and a tunnel at these

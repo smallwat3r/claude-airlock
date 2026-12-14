@@ -21,7 +21,11 @@ import enum
 from dataclasses import dataclass, field
 
 from ....events import Event, Kind, Stage, Who, Wrong
-from ....report.records.net_events import asked_for, opens_connection, proxy_request
+from ....report.records.predicates import (
+    asked_for,
+    opens_connection,
+    proxy_request,
+)
 from ....report.transcripts.numbers import agent_of
 from ....report.transcripts.told import INTERRUPTED
 from ..calls import Calls, Ran, Slow, keep_slowest, tool_of

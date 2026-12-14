@@ -27,8 +27,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..events import Event, Kind, Who, Wrong
-from .records.door_events import uses_of
-from .records.net_events import (
+from .records.predicates import (
     asked_for,
     made_connection,
     opened_secret,
@@ -38,6 +37,7 @@ from .records.net_events import (
     stands_out,
     taken_connection,
     to_the_proxy,
+    uses_of,
 )
 from .records.wire import is_upload, seen_on_the_wire, to_the_model
 from .session_trace import SessionTrace

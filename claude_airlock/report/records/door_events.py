@@ -1,5 +1,7 @@
 """The uses of the SSH agent and of the Docker socket that doors.py
-noted, as --trace and the lines said when a session ends show them."""
+noted, as --trace and the lines said when a session ends show them. How
+many uses an event stands for, and how many of them were refused, is
+predicates.py's to say."""
 
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from ...recording.doors import (
     read_uses,
 )
 from ...settings import Host
+from .predicates import unnoted_uses
 
 
 def unrecorded(said: dict) -> dict[str, int] | None:
@@ -38,35 +41,6 @@ def unrecorded(said: dict) -> dict[str, int] | None:
         for kind, number in counted.items()
         if isinstance(number, int) and number > 0
     }
-
-
-def unnoted_uses(event: Event) -> int:
-    """How many uses of a door an event says were counted and not noted
-    one by one: none of an event of a use, nor yet of the one that says
-    this began."""
-    return sum(event.fields.get(UNRECORDED, {}).values())
-
-
-def uses_of(event: Event) -> int:
-    """How many uses of a door an event stands for: one of a use, those
-    it counts of one that says they were not noted one by one."""
-    return unnoted_uses(event) if UNRECORDED in event.fields else 1
-
-
-def refused(event: Event) -> int:
-    """How many uses of a door an event stands for that the session was
-    refused, which the record keeps apart from what it was let do (see
-    SessionUses): one of a use the launcher, the agent or the session's
-    end refused, or the socket proxy denied, which is told as wrong, and
-    of one that says uses were not noted one by one, those it counts as
-    refused."""
-    if UNRECORDED not in event.fields:
-        return int(event.wrong is not Wrong.NO)
-    return sum(
-        number
-        for kind, number in event.fields[UNRECORDED].items()
-        if kind.partition(" ")[0] == REFUSED
-    )
 
 
 def _past(said: dict) -> Past | None:

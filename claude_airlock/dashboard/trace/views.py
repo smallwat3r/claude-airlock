@@ -52,7 +52,7 @@ from ...budget import Budget, Spent
 from ...errors import Fatal
 from ...events import Event, Wrong
 from ...report.layout import event_json
-from ...report.records.net_events import proxied_containers
+from ...report.records.predicates import proxied_containers
 from ...report.session_trace import (
     TRACE_STEPS,
     Remembered,

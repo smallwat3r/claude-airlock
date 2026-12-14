@@ -1,7 +1,8 @@
 """What the launcher recorded of a session, as events and as the lines
 of a header: read once for whatever tells of it (recorded.py), its
-network use and its processes (net_events.py, links.py), which of its
-events are a connection and where each went, for what sums a session up
+network use and its processes (net_events.py, links.py), what each of
+those events is taken for (predicates.py), which of them are a
+connection and where each went, for what sums a session up
 (reached.py), what it sent as
 its capture saw it go (wire.py), the commands no process was seen of
 (unseen.py), and what the launchers noted as it ran (noted.py), the uses

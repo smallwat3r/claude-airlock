@@ -18,8 +18,9 @@ from claude_airlock.recording.doors import (
     Past,
 )
 from claude_airlock.recording.proc import processes, secrets
-from claude_airlock.report.records.door_events import refused, use_event
+from claude_airlock.report.records.door_events import use_event
 from claude_airlock.report.records.net_events import opened_events
+from claude_airlock.report.records.predicates import refused
 from claude_airlock.report.stats import Network
 
 HOME = "/home/sandbox"

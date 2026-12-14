@@ -24,7 +24,7 @@ from claude_airlock.recording.records import read_traced_sessions
 from claude_airlock.report import stats, stats_shown, trace_args
 from claude_airlock.report.records import api_events, net_events
 from claude_airlock.report.records.door_events import use_event
-from claude_airlock.report.records.net_events import made_connection
+from claude_airlock.report.records.predicates import made_connection
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import programs, summary
 from claude_airlock.report.transcripts.entries import title

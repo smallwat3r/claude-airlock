@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from ...events import Event
 from ...recording.net.connection import Went
-from ...report.records.net_events import opens_connection, proxy_request
+from ...report.records.predicates import opens_connection, proxy_request
 from ...report.records.reached import Place, Tells, place_of, told_of
 
 

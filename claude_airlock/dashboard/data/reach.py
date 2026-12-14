@@ -35,7 +35,7 @@ from ...budget import Budget
 from ...errors import Fatal
 from ...recording.net.egress_log import ProxyLog, proxy_log
 from ...recording.records import TracedSession, read_traced_sessions, recorded_sessions
-from ...report.records.net_events import proxied_containers
+from ...report.records.predicates import proxied_containers
 from ...report.records.reached import Place, network_events
 from ...report.records.recorded import Recorded
 from ...settings import Host

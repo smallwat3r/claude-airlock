@@ -61,10 +61,9 @@ from claude_airlock.recording.started import Start
 from claude_airlock.report.records.net_events import (
     capture_events,
     name_container,
-    proxied_containers,
     proxy_event,
-    stands_out,
 )
+from claude_airlock.report.records.predicates import proxied_containers, stands_out
 from claude_airlock.report.records.recorded import CAPTURE_HELD
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.stats import Network

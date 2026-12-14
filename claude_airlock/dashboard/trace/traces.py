@@ -26,8 +26,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ...events import Event, Kind, Who, Wrong, flat
-from ...report.records.door_events import refused, uses_of
-from ...report.records.net_events import opened_secret, part_of, stands_out
+from ...report.records.predicates import (
+    opened_secret,
+    part_of,
+    refused,
+    stands_out,
+    uses_of,
+)
 from ...report.records.reached import Place
 from ...report.transcripts.summary import Figures, Flagged
 from ...report.unicode_known import known_lower
