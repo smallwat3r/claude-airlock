@@ -35,7 +35,7 @@ import {
   ProjectNav,
   RUN_COLUMNS,
   RUN_KEYS,
-  runAsk,
+  runAsker,
   RunRowDetail,
   runRowClass,
   useRunReloads,
@@ -349,6 +349,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
 /** @param {{ project: string, q: string }} props */
 export function ProjectPage({ project: slug, q }) {
   const filter = useFilter(q, { delay: TYPING_MS });
+  const [runAsk] = useState(runAsker);
   const {
     answer: said,
     problem,

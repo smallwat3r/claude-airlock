@@ -430,15 +430,15 @@ const DAY = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
 
 /**
  * The time a value of since: names, in seconds since the epoch, to the
- * minute before it for a query to stay the same within one: a span back
- * from now (30m, 2h, 3d, 1w), the start of today or of a day
- * (2026-12-01), as the browser's clock and zone have them. None for what
- * names no time.
+ * minute before it: a span back from now (30m, 2h, 3d, 1w), the start of
+ * today or of a day (2026-12-01), now by the dashboard's clock (see
+ * clock.js) and the days in the browser's zone. None for what names no
+ * time.
  * @param {string} word
  * @param {number} [now] In milliseconds
  * @returns {number | null}
  */
-export function sinceOf(word, now = Date.now()) {
+export function sinceOf(word, now = serverNow() * 1000) {
   const span = SPAN.exec(word);
   /** @type {number | null} */
   let at = null;
@@ -494,6 +494,23 @@ export function runAsk(text) {
     since: firstSince(terms.since),
     not_since: firstSince(against.since),
     q: free.slice(0, MOST_TEXTS),
+  };
+}
+
+/**
+ * What a list of runs asks the API for the text of its filter (see
+ * runAsk), worked out once for each text: since: names a time back from
+ * when the text was given, which the list read again as sessions start
+ * and end does not move, nor send it back to its first page. One for
+ * each list.
+ * @returns {(text: string) => Query}
+ */
+export function runAsker() {
+  /** @type {{ text: string, ask: Query } | null} */
+  let last = null;
+  return (text) => {
+    if (last?.text !== text) last = { text, ask: runAsk(text) };
+    return last.ask;
   };
 }
 

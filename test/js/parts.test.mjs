@@ -1,17 +1,20 @@
 // What several pages say of a run (views/parts.js): the command that
 // reaches its trace from a terminal, whose every part a session can name
 // is read whole by a shell, how gravely a place it reached went wrong,
-// what a link into a conversation's events says, and lists ranked.
+// what a link into a conversation's events says, lists ranked, and the
+// time since: names, by the dashboard's clock, once for a filter's text.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { test } from "node:test";
+import { afterEach, mock, test } from "node:test";
+import { toldAt } from "/assets/js/clock.js";
 import { wrongRow } from "/assets/js/components/table.js";
 import {
   eventsTitle,
   placeGravity,
   ranked,
   runAsk,
+  runAsker,
   shellQuoted,
   sinceOf,
   traceCommand,
@@ -167,4 +170,44 @@ test("names and their counts are ranked the most first", () => {
     { name: "docker", count: 2 },
   ]);
   assert.deepEqual(ranked({}), []);
+});
+
+// The browser's clock, stood still at a time of a day, and the
+// dashboard's as its answers tell it, so many seconds ahead (see clock.js)
+const BROWSER = new Date(2026, 11, 13, 15, 30, 30).getTime();
+/** @param {number} ahead */
+function dashboardAhead(ahead) {
+  for (let answers = 0; answers < 10; answers += 1) toldAt(Date.now() / 1000 + ahead);
+}
+
+afterEach(() => {
+  mock.timers.reset();
+  dashboardAhead(0);
+});
+
+test("since: counts back from the dashboard's time, not the browser's", () => {
+  mock.timers.enable({ apis: ["Date"], now: BROWSER });
+  dashboardAhead(7200);
+  const hourAgo = new Date(2026, 11, 13, 16, 30).getTime() / 1000;
+  assert.equal(sinceOf("1h"), hourAgo);
+  assert.equal(runAsk("since:1h").since, hourAgo);
+  // Today is the day it is by the dashboard's time, in the browser's zone
+  mock.timers.tick(8 * 3600 * 1000);
+  assert.equal(sinceOf("today"), new Date(2026, 11, 14).getTime() / 1000);
+});
+
+test("a list of runs asks the same for a text however long it is shown, anew for a new text", () => {
+  mock.timers.enable({ apis: ["Date"], now: BROWSER });
+  const ask = runAsker();
+  const first = ask("since:1d");
+  assert.equal(first.since, new Date(2026, 11, 12, 15, 30).getTime() / 1000);
+  // Ten minutes on, the list is read again as a session ends
+  mock.timers.tick(600 * 1000);
+  assert.equal(ask("since:1d"), first);
+  const other = ask("since:1d build");
+  assert.equal(other.since, new Date(2026, 11, 12, 15, 40).getTime() / 1000);
+  assert.deepEqual(other.q, ["build"]);
+  // Given again, it is a new text, its time taken then
+  assert.notEqual(ask("since:1d"), first);
+  assert.equal(ask("since:1d").since, other.since);
 });

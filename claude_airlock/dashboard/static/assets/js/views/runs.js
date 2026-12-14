@@ -15,7 +15,7 @@ import { PageHeader, Scanner } from "../components/ui.js";
 import {
   RUN_COLUMNS,
   RUN_KEYS,
-  runAsk,
+  runAsker,
   RunRowDetail,
   runRowClass,
   useRunReloads,
@@ -58,6 +58,7 @@ function reachNote(answer) {
 export function Runs({ q }) {
   useTitle("sessions");
   const filter = useFilter(q, { delay: TYPING_MS });
+  const [runAsk] = useState(runAsker);
   const [said, setSaid] = useState(
     /** @type {{ answer: RunsPage, reading: boolean } | null} */ (null),
   );
