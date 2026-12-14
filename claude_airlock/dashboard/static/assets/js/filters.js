@@ -3,6 +3,15 @@
 // it, the events of turns, of what they are and around one, and those a
 // page finds by what went wrong, was flagged or was told.
 
+// The flags of an event that is: finds it by, as the trace sets them on
+// the event itself, never by what its text says, which is the session's
+// to write: signs of planted instructions in what a call read (see FLAG
+// of planted.py), a call on a file of secrets, one that acted outside the
+// sandbox (the flags of outcomes.py), and an entry taken out of the
+// transcript, or put in it, after the launcher copied it (REMOVED and
+// PUT_IN of session_trace.py)
+export const EVENT_FLAGS = Object.freeze(["planted", "secret", "outside", "removed", "put-in"]);
+
 /**
  * The filter that follows an event to what is tied to it (see ties.py)
  * @param {string} value
@@ -52,18 +61,16 @@ export const whatQuery = (...whats) => `what:${whats.join(",")}`;
 
 // The filters the pages lead into the events with, by what they find:
 // all that went wrong and the calls that failed; what was flagged, by
-// what the line of each says (the phrase of each sign of planted
-// instructions, see FLAG of planted.py, the flags of outcomes.py, and
-// REMOVED and PUT_IN of session_trace.py); and what a conversation was
-// told and how it was set, by what each event is (see told.py)
+// the flag of each (see EVENT_FLAGS); and what a conversation was told
+// and how it was set, by what each event is (see told.py)
 export const EVENT_QUERY = Object.freeze({
   wrong: "is:wrong",
   failedCalls: "is:call is:wrong",
-  planted: '"possible injection"',
-  outsideSandbox: '"outside sandbox"',
-  secrets: '"secrets file"',
-  removed: '"removed from the transcript"',
-  putIn: '"put in the transcript later"',
+  planted: "is:planted",
+  outsideSandbox: "is:outside",
+  secrets: "is:secret",
+  removed: "is:removed",
+  putIn: "is:put-in",
   context: whatQuery("context"),
   skills: `${whatQuery("context")} "skills:"`,
   hooks: whatQuery("hook"),

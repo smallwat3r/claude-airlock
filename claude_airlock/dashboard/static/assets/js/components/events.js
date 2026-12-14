@@ -13,7 +13,7 @@ import { cx, focusRow, keep, kept, scrollerOf, viewOf } from "../dom.js";
 import * as fmt from "../format.js";
 import { memo, useNearEnd } from "../hooks.js";
 import { Icon } from "../icons.js";
-import { EVENT_QUERY, followQuery, nearQuery, whatQuery } from "../filters.js";
+import { EVENT_FLAGS, EVENT_QUERY, followQuery, nearQuery, whatQuery } from "../filters.js";
 import { goLocked, pushQuery } from "../router.js";
 import * as store from "../store.js";
 import { FilterInput, highlighted, isWrong, parseQuery, Presets, useFilter } from "./search.js";
@@ -171,10 +171,11 @@ function presetCount(preset, trace, live) {
 /**
  * What the API is asked for a query (see EventQuery of queries.py): who:
  * and what: as the lists they are, those with a minus as not_who and
- * not_what for the events of none of them, is:call and is:wrong, and the
- * words. The server leaves out what a minus names: the names of tools
- * are the session's, as many as it likes, and a list of all the others
- * made here would be cut short without a sign.
+ * not_what for the events of none of them, is:call and is:wrong, the
+ * flags of is: as flag and not_flag (see EVENT_FLAGS), and the words.
+ * The server leaves out what a minus names: the names of tools are the
+ * session's, as many as it likes, and a list of all the others made here
+ * would be cut short without a sign.
  * @param {string} text
  * @returns {{ ask: Query, free: string[] }}
  */
@@ -184,12 +185,16 @@ export function askOf(text) {
   const names = (list) => (list ?? []).slice(0, MOST_NAMES);
   const is = terms.is ?? [];
   const isNot = against.is ?? [];
+  /** @param {readonly string[]} list */
+  const flags = (list) => names(list.filter((one) => EVENT_FLAGS.includes(one)));
   /** @type {Query} */
   const ask = {
     who: names(terms.who),
     not_who: names(against.who),
     what: names(terms.what),
     not_what: names(against.what),
+    flag: flags(is),
+    not_flag: flags(isNot),
     link: names(terms.link),
     turn: names(terms.turn),
     near: names(terms.near),
@@ -1296,7 +1301,7 @@ export function Timeline({ slug, id, trace, live, tail = false, q = "" }) {
         filter,
         placeholder: "who:claude what:bash,read is:call -is:call is:wrong link:n2 words",
         label:
-          "Search the events: who:, what:, is:call, is:wrong, link: for what ties them, turn: for turns by their numbers or a range of them, near: for those around an event, a minus for the opposite, and words",
+          "Search the events: who:, what:, is:call, is:wrong, is: and a flag (planted, secret, outside, removed, put-in) for what was flagged so, link: for what ties them, turn: for turns by their numbers or a range of them, near: for those around an event, a minus for the opposite, and words",
       }),
       h(
         "div",

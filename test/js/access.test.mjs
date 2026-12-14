@@ -62,12 +62,12 @@ test("what it reached is said in the colour of its gravity, with its events", ()
   });
   assert.deepEqual(said(checksOf(trace, false)), [
     ["files of secrets", "1 file opened by its processes", "critical", "who:sandbox what:secret"],
-    ["Claude's tools on them", "1 call", "serious", '"secrets file"'],
+    ["Claude's tools on them", "1 call", "serious", "is:secret"],
     ["the SSH agent", "used 2 times", "warning", "who:sandbox what:ssh-agent"],
     ["the Docker socket", "not used", null, null],
     ["denied at a door", "1 use denied", "critical", "who:sandbox what:ssh-agent,docker is:wrong"],
     ["listening", "on 1 socket, 1 past its loopback", null, "who:sandbox what:listen"],
-    ["outside the sandbox", "2 calls", "serious", '"outside sandbox"'],
+    ["outside the sandbox", "2 calls", "serious", "is:outside"],
   ]);
   const checks = checksOf(trace, false);
   assert.deepEqual(checks[0]?.listed, {

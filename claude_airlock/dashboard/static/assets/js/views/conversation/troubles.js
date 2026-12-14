@@ -30,8 +30,8 @@ const KIND_SAID = {
 
 /**
  * What --trace flags of one kind: its count among the trace's, what one
- * and many of it are said as, and the events that find it by what the
- * line of each says (see EVENT_QUERY)
+ * and many of it are said as, and the events that find it by the flag of
+ * each (see EVENT_QUERY)
  * @typedef {{ key: keyof TraceFlagged, one: string, many: string, query: string }} Flag
  */
 

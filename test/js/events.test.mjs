@@ -28,7 +28,14 @@ import {
   whyOf,
   withPage,
 } from "/assets/js/components/events.js";
-import { followQuery, nearQuery, turnQuery, whatQuery } from "/assets/js/filters.js";
+import {
+  EVENT_FLAGS,
+  EVENT_QUERY,
+  followQuery,
+  nearQuery,
+  turnQuery,
+  whatQuery,
+} from "/assets/js/filters.js";
 
 const event = (i) => ({
   i,
@@ -217,6 +224,8 @@ test("a minus on who or what is asked of the server, not made into a list of all
     not_who: ["sandbox"],
     what: [],
     not_what: ["health"],
+    flag: [],
+    not_flag: [],
     link: [],
     turn: [],
     near: [],
@@ -232,6 +241,8 @@ test("what is asked for and what is left out are sent side by side", () => {
     not_who: [],
     what: ["bash"],
     not_what: ["read"],
+    flag: [],
+    not_flag: [],
     link: [],
     turn: [],
     near: [],
@@ -355,6 +366,40 @@ test("is:call and is:wrong ask for them, a minus for those that are not, neither
   for (const word of ["wrong", "failed", "flagged"]) {
     assert.equal(askOf(`is:${word}`).ask.wrong, "1");
     assert.equal(askOf(`-is:${word}`).ask.wrong, "0");
+  }
+});
+
+test("a flag of is: is asked for as flag, with a minus as not_flag, a word of no flag not at all", () => {
+  for (const flag of EVENT_FLAGS) {
+    assert.deepEqual(askOf(`is:${flag}`).ask.flag, [flag]);
+    assert.deepEqual(askOf(`-is:${flag}`).ask.not_flag, [flag]);
+  }
+  assert.equal(
+    query(askOf("is:secret,planted -is:put-in is:call").ask),
+    "?flag=secret&flag=planted&not_flag=put-in&call=1",
+  );
+  // A word of is: that is no flag asks for none
+  const { ask } = askOf("is:secrets -is:injection");
+  assert.deepEqual([ask.flag, ask.not_flag], [[], []]);
+  // As many as the server takes of a list
+  const many = Array.from({ length: 60 }, () => "planted").join(",");
+  assert.equal(askOf(`is:${many}`).ask.flag.length, 50);
+});
+
+test("the links of what was flagged find its events by their flags, not by a word they say", () => {
+  const flagged = {
+    planted: EVENT_QUERY.planted,
+    secret: EVENT_QUERY.secrets,
+    outside: EVENT_QUERY.outsideSandbox,
+    removed: EVENT_QUERY.removed,
+    "put-in": EVENT_QUERY.putIn,
+  };
+  assert.deepEqual(Object.keys(flagged).sort(), [...EVENT_FLAGS].sort());
+  for (const [flag, link] of Object.entries(flagged)) {
+    const { ask, free } = askOf(link);
+    assert.deepEqual(ask.flag, [flag]);
+    assert.deepEqual(ask.q, []);
+    assert.deepEqual(free, []);
   }
 });
 
