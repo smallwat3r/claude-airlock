@@ -49,6 +49,7 @@ from .records.wire import on_the_wire
 from .stream import EVERYTHING, Filter, Placing, Timeline
 from .transcripts.entries import (
     Dating,
+    EventsMade,
     Reading,
     entry_times,
     short_id,
@@ -72,7 +73,12 @@ from .transcripts.summary import (
     session_figures,
     summary,
 )
-from .transcripts.transcript import WalkOptions, entry_events, taken_out_events
+from .transcripts.transcript import (
+    READ_BLOCKS,
+    WalkOptions,
+    entry_events,
+    taken_out_events,
+)
 from .worked import Worked
 
 # What an event of what was taken out of a transcript says of itself, and
@@ -99,7 +105,7 @@ TRACE_SECONDS = 300.0
 TRACE_BYTES = 4 << 30
 TRACE_STEPS = 20_000_000
 # What each event a trace makes of an entry takes from its budget, over
-# what the line of the entry holds read (see each_event of Reading): the
+# what the line of the entry holds read (see EventsMade of entries.py): the
 # event, and the row of the dashboard's view of it. Of results of a few
 # bytes, a line takes 3 KB of resident memory as its trace and its view
 # are made, where it counts 1.8 KB read, and without this a transcript
@@ -109,6 +115,9 @@ TRACE_STEPS = 20_000_000
 # are long, counts 5% more. --trace, which makes no view, reads one
 # within 0.77 times its count, 3.1 GB at TRACE_BYTES
 EVENT_HELD = 2048
+# What the events a trace makes of its entries take, of the blocks a walk
+# makes an event of alone: of the rest of what a line holds, none is made
+EVENTS_MADE = EventsMade(EVENT_HELD, READ_BLOCKS)
 # Seconds each side of a conversation's span that the readings of its
 # sessions' health are kept from (see _recorded): one is made every
 # HEALTH_EVERY seconds, of what was used then and of the CPU used since
@@ -513,10 +522,10 @@ def traced_session(
     for the next. ongoing: the containers known to run, whose sessions'
     records are taken up to now, see Recorded.stay."""
     if remembered is None:
-        reading = Reading(budget, each_event=EVENT_HELD)
+        reading = Reading(budget, made=EVENTS_MADE)
         return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
     with remembered.making():
-        reading = Reading(budget, remembered.lines, EVENT_HELD)
+        reading = Reading(budget, remembered.lines, EVENTS_MADE)
         return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
 
 

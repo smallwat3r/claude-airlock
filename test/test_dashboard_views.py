@@ -796,11 +796,18 @@ class HeldToItsBudgetTest(LauncherTest):
         monkeypatch.setattr(views, "TRACE_BYTES", 16 << 20)
         view = views.made_trace(self.host, path)
         assert 0 < view.count <= views.TRACE_BYTES // session_trace.EVENT_HELD
-        # As many as it has parts, one for an entry of none
-        assert entries.events_of(many) == 1000
-        assert entries.events_of(prompt("go")) == 1
-        assert entries.events_of({"type": "user", "message": {"content": []}}) == 1
-        assert entries.events_of({"type": "system", "message": "go"}) == 1
+        # As many as it has blocks a walk makes an event of, one for an
+        # entry of none
+        kinds = session_trace.EVENTS_MADE.kinds
+        assert entries.events_of(many, kinds) == 1000
+        assert entries.events_of(prompt("go"), kinds) == 1
+        none = {"type": "user", "message": {"content": []}}
+        assert entries.events_of(none, kinds) == 1
+        assert entries.events_of({"type": "system", "message": "go"}, kinds) == 1
+        reply = [{"type": "thinking"}, {"type": "text"}, {"type": "tool_use"}, {}, []]
+        made = {"type": "assistant", "message": {"content": reply}}
+        assert entries.events_of(made, kinds) == 2
+        assert entries.events_of({**made, "type": "system"}, kinds) == 1
 
     def captured(self) -> Path:
         """A conversation of a session whose capture is kept."""
