@@ -1,16 +1,29 @@
 """What the conversations of a project did, summed (see dashboard/data/mix.py):
 of each conversation its most of each list, the files written outside the
-project first, the files read outside it, each name said on one line."""
+project first, the files read outside it, each name counted by the whole
+of it and said on one line and cut, as --trace stats counts and says it."""
 
 from __future__ import annotations
 
 import dataclasses
 from collections import Counter
 
-from claude_airlock.dashboard.data.mix import MOST_MIXED, MOST_SAID, Mixed, mix_of
+from claude_airlock.dashboard.data.mix import (
+    MOST_MIXED,
+    MOST_SAID,
+    Cut,
+    Mixed,
+    mix_of,
+)
+from claude_airlock.events import flat
+from claude_airlock.report import stats, stats_shown
+from claude_airlock.report.brief import PREVIEW_WIDTH, shortened
+from claude_airlock.report.session_trace import SessionTrace
+from claude_airlock.report.transcripts.outcomes import OUTSIDE_FLAG
 from claude_airlock.report.transcripts.summary import (
     Counted,
     Figures,
+    Flagged,
     session_figures,
 )
 
@@ -136,3 +149,70 @@ def test_a_conversation_says_its_tools_and_how_many_of_each_it_had_past_those_ke
     assert first["name"].startswith(f"tool{MOST_MIXED + 4}")
     assert first["count"] == MOST_MIXED + 5
     assert not any(character in first["name"] for character in "\x1b\x07\n\u202e")
+
+
+def trace_stats_rows(*each: Figures) -> list[str]:
+    """The rows of the files written and the pages fetched --trace stats
+    says of sessions of these figures."""
+    summed = stats.Stats("/p")
+    for at, one in enumerate(each):
+        summed.add(f"s{at}", SessionTrace([], [], one, "", 0, Flagged()))
+    lines = stats_shown.stats_lines(summed)
+    return [line for line in lines if line.startswith("  /")]
+
+
+def test_a_name_past_the_width_of_a_preview_is_kept_and_said_cut():
+    long = f"/etc/{ESCAPES}\n" + "a" * (50 * PREVIEW_WIDTH)
+    mix = mix_of(
+        figures(
+            written=Counted(Counter({long: 2}), {long}),
+            read=Counted(Counter({long: 1}), {long}),
+            pages=Counter({long: 3}),
+        )
+    )
+    cut = shortened(flat(long))
+    # Kept no longer than it is said, whatever its length
+    for kept in (*mix.written.counts, *mix.read_outside, *mix.pages):
+        assert isinstance(kept, Cut)
+        assert kept.said == cut
+    mixed = Mixed()
+    mixed.add(mix)
+    said = mixed.said()
+    assert said["written"] == [{"name": cut, "count": 2, "outside": True}]
+    assert said["read_outside"] == [{"name": cut, "count": 1}]
+    assert said["pages"] == [{"name": cut, "count": 3}]
+    assert not any(character in cut for character in "\x1b\x07\n\u202e")
+
+
+def test_names_alike_up_to_the_cut_are_summed_apart_as_trace_stats_sums_them():
+    # --trace stats counts each whole name, those of two sessions alike as
+    # one, and says each cut: two rows that read the same
+    alike = "/etc/" + "a" * PREVIEW_WIDTH
+    one, other = f"{alike}1", f"{alike}2"
+    first = figures(
+        written=Counted(Counter({one: 3, other: 1}), {one, other}),
+        pages=Counter({one: 2}),
+    )
+    second = figures(
+        written=Counted(Counter({one: 2}), {one}),
+        pages=Counter({other: 5}),
+    )
+    mixed = Mixed()
+    mixed.add(mix_of(first))
+    mixed.add(mix_of(second))
+    said = mixed.said()
+    cut = shortened(alike)
+    assert said["written"] == [
+        {"name": cut, "count": 5, "outside": True},
+        {"name": cut, "count": 1, "outside": True},
+    ]
+    assert said["pages"] == [{"name": cut, "count": 5}, {"name": cut, "count": 2}]
+    assert said["counted"]["written"] == {"all": 2, "count": 6}
+    assert said["counted"]["written_outside"] == {"all": 2, "count": 6}
+    assert said["counted"]["pages"] == {"all": 2, "count": 7}
+    rows = [
+        f"  {one['name']} x{one['count']}{OUTSIDE_FLAG if one['outside'] else ''}"
+        for one in said["written"]
+    ]
+    rows += [f"  {one['name']} x{one['count']}" for one in said["pages"]]
+    assert sorted(rows) == sorted(trace_stats_rows(first, second))

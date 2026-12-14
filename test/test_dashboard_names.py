@@ -7,6 +7,7 @@ turns a text round, shows nothing or drives a terminal is in none."""
 from __future__ import annotations
 
 import dataclasses
+import threading
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -17,10 +18,11 @@ from harness import LauncherTest
 from claude_airlock.dashboard import api
 from claude_airlock.dashboard.trace.sections.commands import made_commands
 from claude_airlock.dashboard.trace.traces import Choice, Tally, figures_said
-from claude_airlock.events import Event, Kind, Who, holds_unseen
+from claude_airlock.events import Event, Kind, Who, flat, holds_unseen
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.recording.transcripts.copies import copy_path
+from claude_airlock.report.brief import PREVIEW_WIDTH, shortened
 from claude_airlock.report.transcripts.summary import Counted, session_figures
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.settings import Settings
@@ -178,6 +180,109 @@ class TraceNamesTest:
         assert said["written_outside"] == ["/etc/dwssap"]
         assert said["pages"] == [{"name": "docs.test\\nforged", "count": 2}]
 
+    def test_a_name_past_the_width_of_a_preview_is_given_cut_as_the_trace_cuts_it(
+        self,
+    ):
+        # Of any length, with what drives a terminal before the cut
+        long = f"/etc/{ROUND}{CLEAR}\n" + "a" * (50 * PREVIEW_WIDTH)
+        figures = dataclasses.replace(
+            session_figures([], "/project"),
+            written=Counted(Counter([long]), {long}),
+            pages=Counter({long: 2}),
+            read=Counted(Counter([long]), {long}),
+            searched=Counted(Counter([long]), set()),
+        )
+        said = figures_said(figures)
+        assert unclean(said) == []
+        cut = shortened(flat(long))
+        assert len(cut) == PREVIEW_WIDTH + len("...")
+        assert said["written"] == [{"name": cut, "count": 1}]
+        assert said["written_outside"] == [cut]
+        assert said["pages"] == [{"name": cut, "count": 2}]
+        assert said["read"] == [{"name": cut, "count": 1, "outside": True}]
+        assert said["searched"] == [{"name": cut, "count": 1, "outside": False}]
+
+    def test_names_alike_up_to_the_cut_are_counted_apart_as_the_trace_counts_them(
+        self,
+    ):
+        # --trace counts each whole name and says each cut: two rows that
+        # read the same, each with its count
+        alike = "/etc/" + "a" * PREVIEW_WIDTH
+        one, other = f"{alike}1", f"{alike}2"
+        figures = dataclasses.replace(
+            session_figures([], "/project"),
+            written=Counted(Counter({one: 3, other: 1}), {one, other}),
+        )
+        said = figures_said(figures)
+        cut = shortened(alike)
+        assert said["written"] == [
+            {"name": cut, "count": 3},
+            {"name": cut, "count": 1},
+        ]
+        assert said["written_outside"] == [cut, cut]
+        assert said["counted"]["written"] == {"all": 2, "count": 4}
+
+
+def called(at: int, name: str, given: dict) -> list[dict]:
+    """The call of a tool and its result, as a transcript has them."""
+    return [
+        {
+            "type": "assistant",
+            "uuid": f"a{at}",
+            "timestamp": "2026-12-09T10:00:05Z",
+            "message": {
+                "id": f"m{at}",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": f"t{at}",
+                        "name": name,
+                        "input": given,
+                    }
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        },
+        {
+            "type": "user",
+            "uuid": f"r{at}",
+            "timestamp": "2026-12-09T10:00:07Z",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": f"t{at}",
+                        "content": f"done{CLEAR}",
+                    }
+                ],
+            },
+        },
+    ]
+
+
+def left(
+    test: LauncherTest, conversation: str, entries: list[dict]
+) -> tuple[api.Dashboard, str]:
+    """Leave a session as a launcher leaves it: its transcript, the copy
+    of it, and the notes of its start and its end. The dashboard that
+    reads it, and the slug of its project."""
+    start = started.Start.of(
+        Settings(), Runtime("runc"), "claude-airlock:0", [], ssh_agent=False
+    )
+    started.note_start(test.host, "claude-proj", start)
+    path = test.write_transcript(conversation, entries)
+    copy = copy_path(test.host, path)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(path.read_bytes())
+    name = transcript_dir_name(str(test.project))
+    started.note_end(test.host, "claude-proj", [f"{name}/{conversation}.jsonl"], 0)
+    dashboard = api.wired(test.host).dashboard
+    (slug,) = [one["slug"] for one in dashboard.projects()["projects"]]
+    return dashboard, slug
+
 
 class ConversationNamesTest(LauncherTest):
     """What the API says of a session whose transcript names tools, files
@@ -186,49 +291,8 @@ class ConversationNamesTest(LauncherTest):
 
     CONVERSATION = str(uuid.UUID(int=9))
 
-    def called(self, at: int, name: str, given: dict) -> list[dict]:
-        """The call of a tool and its result, as a transcript has them."""
-        return [
-            {
-                "type": "assistant",
-                "uuid": f"a{at}",
-                "timestamp": "2026-12-09T10:00:05Z",
-                "message": {
-                    "id": f"m{at}",
-                    "role": "assistant",
-                    "model": "claude-opus-5-5",
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": f"t{at}",
-                            "name": name,
-                            "input": given,
-                        }
-                    ],
-                    "usage": {"input_tokens": 10, "output_tokens": 5},
-                },
-            },
-            {
-                "type": "user",
-                "uuid": f"r{at}",
-                "timestamp": "2026-12-09T10:00:07Z",
-                "message": {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": f"t{at}",
-                            "content": f"done{CLEAR}",
-                        }
-                    ],
-                },
-            },
-        ]
-
     @pytest.fixture(autouse=True)
     def recorded(self, sandbox: None) -> None:
-        """A session as a launcher leaves it: its transcript, the copy
-        of it, and the notes of its start and its end."""
         prompt = {
             "type": "user",
             "uuid": "u1",
@@ -237,35 +301,20 @@ class ConversationNamesTest(LauncherTest):
         }
         entries = [
             prompt,
-            *self.called(
+            *called(
                 1,
                 "Write",
                 {"file_path": f"{self.project}/src/{ROUND}txt.exe", "content": "x"},
             ),
-            *self.called(
-                2, "Write", {"file_path": f"/etc/{ROUND}dwssap", "content": "x"}
-            ),
-            *self.called(3, f"mcp__x__to{ROUND}ol{UNSEEN}", {"a": f"b{CLEAR}"}),
-            *self.called(
+            *called(2, "Write", {"file_path": f"/etc/{ROUND}dwssap", "content": "x"}),
+            *called(3, f"mcp__x__to{ROUND}ol{UNSEEN}", {"a": f"b{CLEAR}"}),
+            *called(
                 4, "WebFetch", {"url": f"https://pa{UNSEEN}ge.test/x", "prompt": "p"}
             ),
-            *self.called(5, "Bash", {"command": f"echo safe {ROUND}# ~ fr- mr ;"}),
+            *called(5, "Bash", {"command": f"echo safe {ROUND}# ~ fr- mr ;"}),
             {"type": "ai-title", "aiTitle": f"Fix {ROUND}it{CLEAR}"},
         ]
-        start = started.Start.of(
-            Settings(), Runtime("runc"), "claude-airlock:0", [], ssh_agent=False
-        )
-        started.note_start(self.host, "claude-proj", start)
-        path = self.write_transcript(self.CONVERSATION, entries)
-        copy = copy_path(self.host, path)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(path.read_bytes())
-        name = transcript_dir_name(str(self.project))
-        started.note_end(
-            self.host, "claude-proj", [f"{name}/{self.CONVERSATION}.jsonl"], 0
-        )
-        self.dashboard = api.wired(self.host).dashboard
-        (self.slug,) = [one["slug"] for one in self.dashboard.projects()["projects"]]
+        self.dashboard, self.slug = left(self, self.CONVERSATION, entries)
 
     def test_no_name_of_the_conversation_is_given_as_the_session_wrote_it(self):
         trace = self.dashboard.conversation(self.slug, self.CONVERSATION)["trace"]
@@ -286,3 +335,45 @@ class ConversationNamesTest(LauncherTest):
             assert unclean(whole["event"] | {"values": None}) == []
         commands = self.dashboard.commands(self.slug, self.CONVERSATION)
         assert unclean(commands) == []
+
+
+class LongNamesTest(LauncherTest):
+    """What the API says of a session whose transcript names files past
+    the width of a preview: each cut as --trace cuts it, in what its
+    conversation and its project come to."""
+
+    CONVERSATION = str(uuid.UUID(int=10))
+
+    def test_a_name_past_the_width_of_a_preview_is_given_cut(self, sandbox: None):
+        long = f"/etc/{ROUND}{CLEAR}\n" + "a" * (50 * PREVIEW_WIDTH)
+        prompt = {
+            "type": "user",
+            "uuid": "u1",
+            "timestamp": "2026-12-09T10:00:00Z",
+            "message": {"role": "user", "content": "write it"},
+        }
+        entries = [
+            prompt,
+            *called(1, "Write", {"file_path": long, "content": "x"}),
+            *called(2, "Read", {"file_path": long}),
+            *called(3, "WebFetch", {"url": long, "prompt": "p"}),
+        ]
+        dashboard, slug = left(self, self.CONVERSATION, entries)
+        cut = shortened(flat(long))
+        figures = dashboard.conversation(slug, self.CONVERSATION)["trace"]["figures"]
+        assert figures["written"] == [{"name": cut, "count": 1}]
+        assert figures["written_outside"] == [cut]
+        assert figures["read"] == [{"name": cut, "count": 1, "outside": True}]
+        assert figures["pages"] == [{"name": cut, "count": 1}]
+        # The sums of the project, once the figures of its conversation
+        # are made
+        made = threading.Event()
+        dashboard.conversations.figures_maker.done = made.set
+        dashboard.project_stats(slug)
+        assert made.wait(30)
+        said = dashboard.project_stats(slug)
+        assert said["conversations"] == 1
+        assert said["written"] == [{"name": cut, "count": 1, "outside": True}]
+        assert said["read_outside"] == [{"name": cut, "count": 1}]
+        assert said["pages"] == [{"name": cut, "count": 1}]
+        assert unclean(said) == []

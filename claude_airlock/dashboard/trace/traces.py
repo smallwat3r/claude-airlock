@@ -33,7 +33,7 @@ from ...report.transcripts.summary import Figures, Flagged
 from ...report.unicode_known import known_lower
 from .alerts import listable_host
 from .destinations import Destination, add_told
-from .lists import counted_of, largest, most_of, outside_first
+from .lists import counted_of, cut, largest, most_of, outside_first
 
 # Of each event, the lines kept and how long each is kept, as --trace
 # cuts one without --verbose
@@ -451,7 +451,9 @@ class Tally:
 
 
 def figures_said(figures: Figures) -> dict:
-    """The figures of a session's transcripts, see Figures, as values."""
+    """The figures of a session's transcripts, see Figures, as values:
+    each list chosen and counted by the whole of its names, as --trace
+    counts them, and each name said as --trace says it, see cut."""
     tokens = figures.tokens
     written, read, searched = figures.written, figures.read, figures.searched
     return {
@@ -473,7 +475,7 @@ def figures_said(figures: Figures) -> dict:
         "agents": figures.subagents,
         "written": largest(written.counts, MOST_LISTED),
         "written_outside": [
-            flat(path) for path in sorted(written.outside)[:MOST_LISTED]
+            cut(path) for path in sorted(written.outside)[:MOST_LISTED]
         ],
         "pages": largest(figures.pages, MOST_LISTED),
         "read": outside_first(read, MOST_LISTED),
