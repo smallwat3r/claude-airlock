@@ -66,7 +66,7 @@ const FIRST_PROGRAMS = 6;
  * @param {string} text
  * @returns {Query}
  */
-function commandsAsked(text) {
+export function commandsAsked(text) {
   const { terms, against, free } = parseQuery(text, COMMAND_KEYS);
   return {
     is: (terms.is ?? []).slice(0, MOST_NAMES),
@@ -79,11 +79,17 @@ function commandsAsked(text) {
 
 /**
  * The word of a query that chooses the commands of a program: its name
- * in quotes where it holds what would end it or make a list of it
+ * in quotes where it holds what would end it or make a list of it. None
+ * for a name the query does not read back whole: the words have no way
+ * to write a quote within quotes, and a program's name is the session's.
  * @param {string} name
+ * @returns {string | null}
  */
-export const programWord = (name) =>
-  /[\s,"]/.test(name) ? `${PROGRAM_KEY}:"${name.replaceAll('"', "")}"` : `${PROGRAM_KEY}:${name}`;
+export function programWord(name) {
+  const word = /[\s,]/.test(name) ? `${PROGRAM_KEY}:"${name}"` : `${PROGRAM_KEY}:${name}`;
+  const read = parseQuery(word, COMMAND_KEYS).terms[PROGRAM_KEY] ?? [];
+  return read.length === 1 && read[0] === name.toLowerCase() ? word : null;
+}
 
 /**
  * How many times each program ran, the most first, a click on one
@@ -108,8 +114,11 @@ function ProgramsRun({ trace, filter, opened }) {
     picking: {
       picked,
       title: (name) => `The commands of ${name}, or all of them again`,
-      onPick: (name) =>
-        filter.set(toggledQuery(programWord(name), filter.typed.value, [PROGRAM_KEY])),
+      can: (name) => programWord(name) !== null,
+      onPick: (name) => {
+        const word = programWord(name);
+        if (word) filter.set(toggledQuery(word, filter.typed.value, [PROGRAM_KEY]));
+      },
     },
   });
 }

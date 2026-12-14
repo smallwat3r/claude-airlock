@@ -571,11 +571,13 @@ export function LineChart({
 
 /**
  * What picks an item of RankedBars by its name: the name picked, none for
- * none, what a name's button says it does, and what is told of a click
+ * none, what a name's button says it does, what is told of a click, and
+ * whether a name can be picked, every one where it does not say
  * @typedef {object} Picking
  * @property {string | null} picked
  * @property {(name: string) => string} title
  * @property {(name: string) => void} onPick
+ * @property {(name: string) => boolean} [can]
  */
 
 /**
@@ -647,7 +649,7 @@ export function RankedBars({
               h("span", { class: "cell-name" }, item.name),
               h(Tag, { tone: item.wrong.gravity }, item.wrong.tag),
             )
-          : picking
+          : picking && (picking.can?.(item.name) ?? true)
             ? h(
                 "button",
                 {
