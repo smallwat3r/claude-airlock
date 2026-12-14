@@ -56,3 +56,7 @@ class MemoryTest:
             streams=Bound(4, 1.0),
         )
         assert others.most == alone.most + 75 + 125 + 100 + 4
+        # A part that keeps the one thing given last past its count, alone,
+        # at the most that one thing counts
+        bigger = dataclasses.replace(others, views=Bound(100, 1.25, alone=200))
+        assert bigger.most == others.most + 125

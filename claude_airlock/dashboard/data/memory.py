@@ -22,15 +22,17 @@ from .live import MOST_QUEUED_BYTES
 class Bound:
     """A part of what the dashboard holds: the most bytes it is counted
     at, and the most it was measured to take of resident memory, as so
-    many times that."""
+    many times that. And of one that keeps the one thing it was given
+    last past that count, alone, the most that one thing counts."""
 
     counted: int
     worst: float
+    alone: int = 0
 
     @property
     def most(self) -> int:
         """The most bytes it takes."""
-        return math.ceil(self.counted * self.worst)
+        return math.ceil(max(self.counted, self.alone) * self.worst)
 
 
 @dataclass(frozen=True)
@@ -71,17 +73,18 @@ MEMORY = Memory(
     # Of resident memory as a trace and its view are made, of the worst
     # transcripts built (results of a few bytes, a line each or a thousand
     # to a line, prompts, calls, a thousand subagents, results of 1 MB):
-    # at most 0.86 times its count, 660 MB at it. Of a conversation
-    # counting 527 MB with a capture whose every part is full, given up on
-    # as soon as it held more than what that left (see TooManyPackets of
-    # pcap.py), the making took 513 MB. Claude Code's take less than half
-    # of it: the largest conversation here, 82 MB of transcripts, counts
-    # 478 MB with the launcher's copies of them and takes 184 MB. With
-    # what is remembered and kept at their bounds, the worst readings one
-    # after another took a process of 57 MB to 1370 MB. The bound is kept
-    # where the budget of a trace is made, as nothing of trace/ imports
-    # data/
-    trace=Bound(TRACE_BYTES, 0.86),
+    # at most 0.86 times its count. Its captures take more of theirs, and
+    # can take all the transcripts leave (see CAPTURES_SHARE of
+    # session_trace.py): of 300,000 packets each a place of its own,
+    # counting 586 MB, the making peaked at 605 MB, 1.03 times, 791 MB at
+    # this. Of a conversation counting 527 MB with a capture whose every
+    # part is full, given up on as soon as it held more than what that
+    # left (see TooManyPackets of pcap.py), the making took 513 MB. Claude
+    # Code's take less than half of it: the largest conversation here, 82
+    # MB of transcripts, counts 478 MB with the launcher's copies of them
+    # and takes 184 MB. The bound is kept where the budget of a trace is
+    # made, as nothing of trace/ imports data/
+    trace=Bound(TRACE_BYTES, 1.03),
     # Figures are made of no events: the worst transcripts built took at
     # most 0.8 times their count as their figures were read, 615 MB at it
     figures=Bound(768 << 20, 0.8),
@@ -90,21 +93,26 @@ MEMORY = Memory(
     remembered=Bound(512 << 20, 0.92),
     # As TraceView.bytes counts them, the pages of their databases, which
     # SQLite holds with 7% more: next to nothing else of a view is held,
-    # 4 kB of one of 1,000 turns. A view made at the budget of its trace
-    # counts 164 MB at the most, of the worst transcripts built, within
-    # this. No more, for the room of the projects followed: a view of a
-    # conversation that is not long is made again in a quarter of a
-    # second at the most, and one that is long the launcher keeps (see
-    # stored.py), which takes a look at its files to open again
-    views=Bound(192 << 20, 1.07),
-    # Measured, as the process grew, a capture of 300,000 packets, its
-    # connections, lookups and flows full, took 525 MB to rank its places,
-    # and one with every part full 919 MB. Within this, each is given up
-    # on as soon as it holds more packets than it takes (see
-    # TooManyPackets of pcap.py), at 146 MB and 157 MB, and one of 190,000
-    # packets read whole takes 371 MB: of 196,000, the most it reads,
-    # about as many megabytes as it counts
-    reach=Bound(384 << 20, 1.0),
+    # 4 kB of one of 1,000 turns. No more, for the room of the projects
+    # followed: a view of a conversation that is not long is made again in
+    # a quarter of a second at the most, and one that is long the launcher
+    # keeps (see stored.py), which takes a look at its files to open
+    # again. The one just kept is kept past it, alone: a view made at the
+    # budget of its trace counts 164 MB at the most of the worst
+    # transcripts built, and of captures whose every packet is a place of
+    # its own 157 MB of 586 MB counted, some 206 MB at the budget
+    views=Bound(192 << 20, 1.07, alone=206 << 20),
+    # Some 98,000 packets, as many as a trace of the dashboard keeps its
+    # captures (see CAPTURES_SHARE of session_trace.py), about one part of
+    # a capture at its limit (PACKET_LIMIT of pcap.py), where a capture
+    # holds a few thousand as a rule. No more, for the room of the
+    # projects followed. Measured, as the process grew, a capture of
+    # 300,000 packets, its connections, lookups and flows full, took 525
+    # MB to rank its places, and one with every part full 919 MB: past
+    # this, each is given up on as soon as it holds more packets than it
+    # takes (see TooManyPackets of pcap.py). One of 190,000 packets read
+    # whole took 371 MB, about as many megabytes as it counts
+    reach=Bound(192 << 20, 1.0),
     # Every page is told the same messages, each held once however many
     # queues hold it, and the queue of the page most behind holds all
     # those the others hold, as live.py counts it
@@ -115,5 +123,5 @@ MEMORY = Memory(
     # How many projects there is room for each with sessions running and
     # its follower at its worst: past them, at the worst of each part,
     # the container is ended
-    followed=3,
+    followed=4,
 )

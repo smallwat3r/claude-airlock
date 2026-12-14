@@ -53,7 +53,7 @@ MOST_PLACES = MOST_LISTED
 MOST_RUNS_READ = 2000
 # What reading the captures of one run may take, CAPTURE_HELD of
 # recorded.py for each packet, as the captures of a trace take from its
-# budget (see Recorded.traced): a capture of more than some 196,000
+# budget (see Recorded.traced): a capture of more than some 98,000
 # packets is not read. Runs are read on a thread of their own, next to a
 # conversation's making (see MEMORY of memory.py, with what a reading at
 # it takes). No deadline: what is read is kept while its lines are as
