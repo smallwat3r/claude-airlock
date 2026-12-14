@@ -67,7 +67,10 @@ ended: how it ended is its parent's to know, not the watcher's. The
 last, a note of the watcher's own: among them that it
 started, with how often it says it is still there, which it says aloud
 too, and how often at most its looks touch the record, whose time then
-tells when it last looked (see TOUCH_EVERY of watcher.py)."""
+tells when it last looked (see TOUCH_EVERY of watcher.py), and that the
+record is full, said aloud once as well. The fifth and the sixth are
+written in the room kept for what a session must not be rid of by the
+processes it starts, see Room of record.py."""
 
 from __future__ import annotations
 

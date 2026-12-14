@@ -15,9 +15,10 @@ from typing import Protocol
 # sidecar write
 MOST_BYTES = 20 * 1024 * 1024
 # Of that, what is kept for the connections and the sockets that wait for
-# them, once the processes have used up the rest: which process made a
-# connection is what the record is for, and a session that starts
-# processes without end must not be rid of it that way
+# them, and for how the session is doing, once the processes have used up
+# the rest: which process made a connection is what the record is for, and
+# a session that starts processes without end must not be rid of it, nor
+# of how it was doing then, that way
 RESERVED = 4 * 1024 * 1024
 # Of that again, what is kept for the record to say that it is full: its
 # last line, whichever part filled first
@@ -38,7 +39,8 @@ class Note(enum.StrEnum):
 
     # The first line: the watcher got as far as watching
     STARTED = "started"
-    # The record reached its size limit
+    # The record reached its size limit. Said aloud too, once, see
+    # Watch.note of watcher.py
     FULL = "full"
     # The watcher could not see which process holds a socket
     UNREADABLE = "unreadable"
@@ -112,10 +114,10 @@ def stamped_before(when: float) -> float:
 
 class Room:
     """The room a record has, see MOST_BYTES, in two parts: what is not
-    reserved (a process, how the session is doing, what is on the
-    session's own loopback) leaves RESERVED for what is (a connection, a
-    socket others can reach, a word of the watcher's own), a session must
-    not be rid of those by what it makes the others fill. The record says
+    reserved (a process, what is on the session's own loopback) leaves
+    RESERVED for what is (a connection, a socket others can reach, how the
+    session is doing, a word of the watcher's own), a session must not be
+    rid of those by what it makes the others fill. The record says
     that it is full when the first part is, and again as its last line
     when the reserved part is too, which a session can fill as well: one
     that ends without a word reads as a session with nothing more to

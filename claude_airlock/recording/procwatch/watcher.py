@@ -217,6 +217,11 @@ class Watch:
         self._of_starts = Voice(MOST_ALOUD_STARTED, Note.STARTS_HUSHED)
         self._of_opened = Voice(MOST_ALOUD_OPENED, Note.OPENED_HUSHED)
         self._of_waiting = Voice(MOST_ALOUD_WAITING, Note.LISTENERS_HUSHED)
+        # Of the lines the record has no room for, none, and in their
+        # place, once, the word that it is full: what reads what is said
+        # aloud as the session runs is told why the programs it starts
+        # stop there, see note
+        self._of_room = Voice(0, Note.FULL)
         # The connections and the sockets that wait for them that were
         # noted and are still there, see _new, and how often the holder
         # of each connection not noted yet was looked for
@@ -276,13 +281,18 @@ class Watch:
         the other, while there is room for it, see Room of record.py. A
         line said aloud goes to the file to say aloud to too, as its voice
         allows, no more of them than to the record. The word that the
-        record is full is the record's alone. Whether it was said aloud."""
+        record is full is said aloud too, once, as the first line it has
+        no room for is noted: a session that fills it is not to have the
+        programs it starts stop there without a word. Whether the line
+        was said aloud."""
         line = stamped(**said)
         fitted = self._room.fitted(line, reserved)
-        if fitted is None:
+        if fitted is not None:
+            self._write(fitted)
+        if fitted is not line:
+            self._speak(line, self._of_room)
             return False
-        self._write(fitted)
-        return aloud is not None and fitted is line and self._speak(line, aloud)
+        return aloud is not None and self._speak(line, aloud)
 
     def _write(self, line: str) -> None:
         """Write a line to the record, one that cannot be written counted
@@ -386,9 +396,13 @@ class Watch:
         return kept, len(ordered) - len(kept)
 
     def say(self, **said: object) -> None:
-        """Write a line to the record and say it aloud, see note. The
-        line does not use the reserved part of the record."""
-        self.note(reserved=False, aloud=self._always, **said)
+        """Write a line on how the session is doing to the record and say
+        it aloud, see note. Of the reserved part of the record, as the
+        launcher writes it of a session from outside (see host_health.py):
+        a session that fills the rest with processes is not to be rid of
+        how it was doing, nor of the processes ended for want of memory,
+        that way."""
+        self.note(reserved=True, aloud=self._always, **said)
 
     def start(self) -> None:
         """Note that the watcher got as far as to watch, and how it tells

@@ -778,6 +778,62 @@ class WatcherTest:
             watch.note(reserved=True, note=big)
         assert len(out.getvalue()) <= procwatch.record.MOST_BYTES
 
+    def test_how_the_session_is_doing_is_noted_once_its_processes_filled_theirs(self):
+        # A session starts programs with long command lines until the part
+        # of the record that is not reserved is full, some 20 s of work,
+        # one of them written to read as the word that it is
+        out, aloud = io.StringIO(), io.StringIO()
+        watch = watcher.Watch(out, aloud=aloud)
+        big = "x" * (procwatch.record.MOST_BYTES // 8)
+        forged = '\n{"t": 1.0, "note": "full"}\n'
+        for pid in range(100, 108):
+            watch.note(aloud=watch._of_starts, pid=pid, argv=[forged, big])
+        watch.say(health={"cpu": 95.0, "mem": [GIB, 16 * GIB]})
+        watch.say(oom=1, gone=[[812, GIB, "node"]])
+        watch.note(aloud=watch._of_starts, pid=200, argv=["late"])
+        watch.say(health={"cpu": 96.0})
+        kept = [json.loads(line) for line in out.getvalue().splitlines()]
+        said = [json.loads(line) for line in aloud.getvalue().splitlines()]
+        # How it was doing, and the process ended for want of memory, are
+        # in the record and said aloud all the same
+        for lines in (kept, said):
+            health = [line["health"]["cpu"] for line in lines if "health" in line]
+            assert health == [95.0, 96.0]
+            assert [line["oom"] for line in lines if "oom" in line] == [1]
+            assert 200 not in [line.get("pid") for line in lines]
+        # And that the record is full is said aloud, once, ahead of them,
+        # for a trace of the session as it runs to say its programs stop
+        full = [line for line in said if line.get("note") == "full"]
+        assert len(full) == 1
+        first_health = next(at for at, line in enumerate(said) if "health" in line)
+        assert said.index(full[0]) < first_health
+        assert noted(*said).full_at == full[0]["t"]
+        summary = net_events.watched_summary(noted(*said), verbose=False)
+        assert "  the record of them STOPPED at its size limit" in summary
+
+    def test_the_word_that_the_record_is_full_is_not_lost_to_a_full_disk(
+        self, tmp_path: Path
+    ):
+        given = tmp_path / "aloud.jsonl"
+        given.touch(mode=0o600)
+        aloud = watcher._aloud_to(str(given))
+        watch = watcher.Watch(io.StringIO(), aloud=aloud)
+        big = "x" * (procwatch.record.MOST_BYTES // 8)
+        for pid in range(100, 106):
+            watch.note(pid=pid, argv=[big])
+        # The disk of the launcher's state is full as the record fills,
+        # which a session that shares it brings about
+        with a_disk_that_fills():
+            watch.note(pid=106, argv=[big])
+        assert not watch._of_room.hushed
+        # It is said with the next line there is no room for, and no more
+        for pid in (107, 108):
+            watch.note(pid=pid, argv=["sh"])
+        aloud.close()
+        cut, *lines = given.read_text().splitlines()
+        assert len(cut) == 10
+        assert [json.loads(line).get("note") for line in lines] == ["full"]
+
     def test_running_into_the_limit_of_processes_is_noted_when_it_grows(self):
         with tempfile.TemporaryDirectory() as root:
             events = Path(root, "1", "root", "sys", "fs", "cgroup", "pids.events")

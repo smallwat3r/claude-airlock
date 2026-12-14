@@ -739,8 +739,10 @@ sandbox  exec  ended: after 42.3s, exit 2
 The sidecar looks 25 times a second, so a process that lived less than
 that can be missed, and how long one ran is right to within a look. The header says what the record lacks: `INCOMPLETE` (the
 sidecar stopped early), `NOT BE WRITTEN` (it could not write, as with a
-full disk), `GAPS` (its looks came a second or more apart) or
-`NOT LOOKED FOR` (a bound was reached).
+full disk), `GAPS` (its looks came a second or more apart),
+`NOT LOOKED FOR` (a bound was reached) or `STOPPED at its size limit`
+(once the record holds 16 MB, no more processes are noted, while health,
+connections and secrets files opened still are).
 
 A command during which no process at all was seen says
 `processes: none seen while it ran`. Most are short commands that ended
