@@ -47,7 +47,7 @@ from .report.follow import follow
 from .report.trace import trace
 from .report.unlisted import continued_args, new_session_id, note_unlisted
 from .sandbox.check.build_files import reaches_launcher
-from .sandbox.check.tamper import PendingCheck
+from .sandbox.check.tamper import Checked, PendingCheck
 from .sandbox.claude_args import (
     has_a_conversation,
     makes_a_session,
@@ -737,25 +737,46 @@ def named_session(
             # Of one that never started there is nothing to check,
             # whatever ended the launch first.
             if ending.session_was_run:
-                _checked(check, name, ending)
+                checked = _checked(check, name, ending)
+                if reaches_launcher(written):
+                    _hold_resumed(plan.handover, checked)
             else:
                 check.drop()
     return status
 
 
-def _checked(check: PendingCheck, name: str, ending: Ending) -> None:
+def _checked(check: PendingCheck, name: str, ending: Ending) -> Checked:
     """Run the check of a session that is over. Not of one whose container
     is still there, which could change what was just checked: its check
-    is left for the next launch, which runs it once it is gone."""
+    is left for the next launch, which runs it once it is gone. What came
+    of it."""
     ending.checking()
     if container_gone(name):
-        check.run()
-    else:
-        warn(
-            f"the container of the session {name} is not known to be"
-            " gone, it may still run: what it left behind is checked by the"
-            f" next launch, once docker rm --force {name} has ended it"
-        )
+        return check.run()
+    warn(
+        f"the container of the session {name} is not known to be"
+        " gone, it may still run: what it left behind is checked by the"
+        f" next launch, once docker rm --force {name} has ended it"
+    )
+    return Checked.NOT_RUN
+
+
+def _hold_resumed(handover: Handover | None, checked: Checked) -> None:
+    """Start no session the user asked a chat to go on with (/resume)
+    once one that could write the launcher's checkout is over, when its
+    check named files of the launcher that changed, or could not be run:
+    the next session is started and sandboxed by them, and its maker of
+    views runs them on the host as it starts (see dashboard/host). Said,
+    with how to go on once they are read."""
+    if handover is None or not handover.session or checked is Checked.RAN:
+        return
+    warn(
+        f"the session to go on with is not started: files of {NAME} itself"
+        " changed while this one ran, or could not be checked, see above.",
+        f"Read them (git diff in {CHECKOUT_DIR}), then go on with"
+        f" {NAME} --resume {handover.session}",
+    )
+    handover.session = ""
 
 
 def cli(usage: str = "") -> int:

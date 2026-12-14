@@ -9,6 +9,7 @@ tampered.py."""
 from __future__ import annotations
 
 import dataclasses
+import enum
 import json
 import os
 import time
@@ -69,6 +70,17 @@ def _fingerprint_of(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         raise TypeError("not a fingerprint")
     return {str(path): str(stamp) for path, stamp in value.items()}
+
+
+class Checked(enum.Enum):
+    """What came of the check of a session."""
+
+    # It could not be run now: what the session left is not known yet
+    NOT_RUN = enum.auto()
+    RAN = enum.auto()
+    # It ran, and named files of the launcher itself that changed, which
+    # start and sandbox the next session (see report_build_changes)
+    LAUNCHER_CHANGED = enum.auto()
 
 
 @dataclass(frozen=True)
@@ -242,7 +254,7 @@ class HostCheck:
             ended_before=tuple(dict.fromkeys(named[False])),
         )
 
-    def report(self, unchecked: str = "", listed_in: str = "") -> None:
+    def report(self, unchecked: str = "", listed_in: str = "") -> Checked:
         """Compare with how the files are now and say what changed, the
         fingerprints of now within one budget of work, as they were as
         the session started, see check_budget. And say where a look of
@@ -250,7 +262,7 @@ class HostCheck:
         check, see report_not_all_made. unchecked is the name of an
         earlier session that ended without this check, when the report
         is the late one for it. A list not named path by path is written
-        whole to the file listed_in, see Whose."""
+        whole to the file listed_in, see Whose. What came of it."""
         of = Whose(unchecked, self.next_to, self.ended_before, listed_in)
         work = check_budget()
         after = host_exec_fingerprint(
@@ -271,9 +283,10 @@ class HostCheck:
             self.shared_config,
         )
         build: dict[str, str] = {}
+        own = False
         if self.build is not None:
             build = build_fingerprint(self.watched, self.git_configs, work=work)
-            report_build_changes(self.build, build, of)
+            own = report_build_changes(self.build, build, of)
         report_not_all_made(
             not_all_looked_at(self.before, self.build or {}),
             not_all_looked_at(after, build),
@@ -284,6 +297,7 @@ class HostCheck:
                 self.projects, self.own_projects, self.claude_dir
             )
             report_projects(planted, of)
+        return Checked.LAUNCHER_CHANGED if own else Checked.RAN
 
 
 def _carried(
@@ -390,9 +404,9 @@ class PendingCheck:
         check."""
         self._file.unlink(missing_ok=True)
 
-    def run(self) -> None:
+    def run(self) -> Checked:
         """Run the check of the session, now over, see _run_kept."""
-        _run_kept(self._check, self._file, lists=self._lists)
+        return _run_kept(self._check, self._file, lists=self._lists)
 
 
 def _set_aside(file: Path) -> None:
@@ -415,7 +429,7 @@ def _run_kept(
     unchecked: str = "",
     read_as: tuple[int, int] | None = None,
     lists: str = "",
-) -> bool:
+) -> Checked:
     """Run the check kept in a file, of the session over now or of one
     that ended without it (unchecked), with a list of its report not
     named path by path written whole to a file of the directory lists,
@@ -426,16 +440,16 @@ def _run_kept(
     there. Whatever a session left that the check does not get through
     is said, and the file kept for the next launch to try again. Passed
     on, it would end this launch and every one after it, of any project,
-    and a session could have meant it to. Whether it ran."""
+    and a session could have meant it to. What came of it."""
     session = unchecked or file.stem
     listed_in = (
         os.path.join(lists, f"{session}-{time.time_ns()}{LIST_SUFFIX}") if lists else ""
     )
     try:
-        check.report(unchecked, listed_in)
+        checked = check.report(unchecked, listed_in)
     except UserLeft:
         # Said to nobody, it is kept for the next launch to say
-        return False
+        return Checked.NOT_RUN
     except Exception as problem:  # noqa: BLE001
         said = repr(problem)[:PROBLEM_WIDTH]
         warn(
@@ -447,13 +461,13 @@ def _run_kept(
             " and tried again by the next launch, remove the file to be"
             " rid of it.",
         )
-        return False
+        return Checked.NOT_RUN
     try:
         if read_as is None or file_id(file.stat()) == read_as:
             file.unlink()
     except FileNotFoundError:
         pass
-    return True
+    return checked
 
 
 def _pending_in(file: Path) -> tuple[Launcher, Earlier, tuple[int, int]] | None:
@@ -515,6 +529,6 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
             f" the next launch, and removing {file} drops it: what changed there"
             " is then yours to review (git status).",
         )
-        if not _run_kept(check, file, session, read_as, lists):
+        if _run_kept(check, file, session, read_as, lists) is Checked.NOT_RUN:
             pending.append(earlier._replace(going=False))
     return sorted(pending, key=lambda one: one.taken)

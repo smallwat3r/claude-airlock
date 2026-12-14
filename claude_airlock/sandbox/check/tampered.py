@@ -346,10 +346,11 @@ def _named(
 
 def report_build_changes(
     before: dict[str, str], after: dict[str, str], of: Whose = THIS_SESSION
-) -> None:
+) -> bool:
     """Name the files of build_fingerprint that differ, see _named for
     how, of the session of a Whose: the launcher's own, then those of
-    dotenv and direnv (see is_environment_file), then the rest."""
+    dotenv and direnv (see is_environment_file), then the rest. Whether
+    any of the launcher's own did."""
     differ = differing(before, after)
     whose = f"{of} started"
     own = [path for path in differ if is_launcher_file(path)]
@@ -382,7 +383,7 @@ def report_build_changes(
         )
     changed = [path for path in rest if path not in environment]
     if not changed:
-        return
+        return bool(own)
     heading = (
         f"since {whose}, these files that your tools run on the"
         " host (make, a package manager, a test runner, a hook manager, an"
@@ -394,6 +395,7 @@ def report_build_changes(
         *_whole(_named(before, after, changed), changed, heading, of),
         "Read them before you build, test or commit there outside the sandbox.",
     )
+    return bool(own)
 
 
 def report_left_out(*fingerprints: dict[str, str]) -> None:

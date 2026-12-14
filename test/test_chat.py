@@ -11,13 +11,16 @@ import re
 import subprocess
 import time
 
+import pytest
 from chat_harness import PATIENCE, SESSION, LineModeTest, turns
 from harness import LAUNCH
 from packets import answer, pcap_file, tcp
 
-from claude_airlock.chat import pipe
+from claude_airlock import cli
+from claude_airlock.chat import Handover, pipe
 from claude_airlock.chat import turn as turning
 from claude_airlock.sandbox import claude_args
+from claude_airlock.sandbox.check import tamper
 
 
 class ChatTest(LineModeTest):
@@ -337,6 +340,32 @@ class ChatTest(LineModeTest):
         assert re.search(r"#   1\. .*3fa9c0de +\d+ B\n#      hi\n", done.stdout)
         assert f"resuming {SESSION}" in done.stdout
         assert len([c for c in self.calls() if c[0] == "run"]) == 2
+
+
+class ResumeHeldTest:
+    """A session a chat goes on with is not started once one that could
+    write the launcher's checkout is over, when its check named files of
+    the launcher, or could not be run: they start and sandbox it."""
+
+    def test_it_is_said_with_how_to_go_on(self, capsys: pytest.CaptureFixture[str]):
+        for checked in (tamper.Checked.LAUNCHER_CHANGED, tamper.Checked.NOT_RUN):
+            handover = Handover(SESSION)
+            cli._hold_resumed(handover, checked)
+            assert handover.session == ""
+            said = capsys.readouterr().err
+            assert "the session to go on with is not started" in said
+            assert f"go on with claude-airlock --resume {SESSION}\n" in said
+
+    def test_nothing_is_held_of_a_check_that_named_none(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        handover = Handover(SESSION)
+        cli._hold_resumed(handover, tamper.Checked.RAN)
+        assert handover.session == SESSION
+        # Nor where none was asked for, or no chat ran
+        for asked in (Handover(), None):
+            cli._hold_resumed(asked, tamper.Checked.LAUNCHER_CHANGED)
+        assert capsys.readouterr().err == ""
 
 
 class ArgumentsTest:

@@ -1824,6 +1824,19 @@ class LauncherItselfTest:
         assert f"  {self.checkout}/Makefile\n" in tools
         assert "bin/claude-airlock" not in tools
 
+    def test_a_check_says_when_it_named_files_of_the_launcher(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        # For a chat, which goes on with no other session after it then
+        # (see _hold_resumed of cli.py)
+        check = tamper.HostCheck.take([str(self.checkout)], "", [], "")
+        assert check.report() is tamper.Checked.RAN
+        (self.checkout / "README.md").write_text("more\n")
+        assert check.report() is tamper.Checked.RAN
+        (self.checkout / "claude_airlock" / "cli.py").write_text("import os\n")
+        assert check.report() is tamper.Checked.LAUNCHER_CHANGED
+        assert "files of claude-airlock itself have changed" in capsys.readouterr().err
+
     def test_what_python_would_run_from_the_top_of_the_checkout_is_named(
         self, capsys: pytest.CaptureFixture[str]
     ):
