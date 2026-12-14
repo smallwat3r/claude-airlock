@@ -343,11 +343,11 @@ export function Meter({
       "aria-valuenow": known ? String(used) : "0",
       "aria-valuetext": text,
     },
-    h(
-      "span",
-      { class: "hbar__track", "aria-hidden": "true" },
-      h("span", { class: "hbar__fill", style: { width: `${(share * 100).toFixed(1)}%` } }),
-    ),
+    h("span", {
+      class: "hbar__track",
+      style: { "--share": String(share) },
+      "aria-hidden": "true",
+    }),
     h("span", { class: "hbar__text" }, text),
   );
 }
@@ -500,14 +500,11 @@ export function ErrorState({ problem, retry }) {
  */
 export function Scanner({ done, of }) {
   const known = fmt.isNumber(done) && fmt.isNumber(of) && of > 0;
-  return h(
-    "span",
-    { class: cx("scanner", known && "scanner--known"), "aria-hidden": "true" },
-    h("span", {
-      class: "scanner__run",
-      style: known ? { "--scan-share": String(Math.max(0, Math.min(1, done / of))) } : undefined,
-    }),
-  );
+  return h("span", {
+    class: cx("scanner", known && "scanner--known"),
+    style: known ? { "--scan-share": String(Math.max(0, Math.min(1, done / of))) } : undefined,
+    "aria-hidden": "true",
+  });
 }
 
 /** @param {{ label?: string }} props */

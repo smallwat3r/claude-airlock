@@ -623,14 +623,11 @@ export function RankedBars({
               h(Tag, { tone: item.wrong.gravity }, item.wrong.tag),
             )
           : h("span", { class: "ranked__name" }, item.name),
-        h(
-          "span",
-          { class: "ranked__track", "aria-hidden": "true" },
-          h("span", {
-            class: cx("ranked__fill", tone && `ranked__fill--${tone}`),
-            style: { width: `${Math.max(2, (item.value / top) * 100).toFixed(1)}%` },
-          }),
-        ),
+        h("span", {
+          class: cx("ranked__track", tone && `ranked__track--${tone}`),
+          style: { "--share": String(item.value / top) },
+          "aria-hidden": "true",
+        }),
         h("span", { class: "ranked__value" }, format(item.value)),
       ),
     ),

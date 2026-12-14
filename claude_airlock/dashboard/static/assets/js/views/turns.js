@@ -40,14 +40,14 @@ export const shareOf = (part, whole) => (whole > 0 ? fmt.percent((part / whole) 
 /**
  * A turn's bar: how much of its track it takes, as long as the longest
  * turn's the whole track, and how much of it is the model's, the rest
- * its calls', in percent
+ * its calls', each from 0 to 1
  * @param {{ took: number, model: number }} turn
  * @param {number} longest
  */
 export function splitOf(turn, longest) {
-  const width = longest > 0 ? Math.min(100, (turn.took / longest) * 100) : 0;
-  const model = turn.took > 0 ? (turn.model / turn.took) * 100 : 0;
-  return { width, model };
+  const share = longest > 0 ? Math.min(1, turn.took / longest) : 0;
+  const model = turn.took > 0 ? turn.model / turn.took : 0;
+  return { share, model };
 }
 
 /**
@@ -101,19 +101,15 @@ const toolsShare = (turn) => (turn.took > 0 ? turn.tools / turn.took : 0);
  * @param {{ turn: Turn, longest: number }} props
  */
 function TimeSplit({ turn, longest }) {
-  const { width, model } = splitOf(turn, longest);
+  const { share, model } = splitOf(turn, longest);
   const text = `the model ${fmt.gap(turn.model)}, its calls ${fmt.gap(turn.tools)}`;
   return h(
     "span",
     { class: "time-split", role: "img", "aria-label": text, title: text },
-    h(
-      "span",
-      { class: "time-split__track" },
-      h("span", {
-        class: "time-split__fill",
-        style: { width: `${width.toFixed(1)}%`, "--model": `${model.toFixed(1)}%` },
-      }),
-    ),
+    h("span", {
+      class: "time-split__track",
+      style: { "--share": String(share), "--model": String(model) },
+    }),
   );
 }
 

@@ -10,7 +10,17 @@ import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { openWhileShown, Stream } from "./api.js";
 import { serverNow, startClock } from "./clock.js";
-import { cx, focusRow, isShown, keep, kept, nextFitting, rowTarget, stepped } from "./dom.js";
+import {
+  cx,
+  focusRow,
+  followPixelRatio,
+  isShown,
+  keep,
+  kept,
+  nextFitting,
+  rowTarget,
+  stepped,
+} from "./dom.js";
 import * as fmt from "./format.js";
 import { followHash, go, goLocked, leaveLocked, link, route } from "./router.js";
 import * as store from "./store.js";
@@ -755,6 +765,7 @@ function start() {
   const root = document.getElementById("app");
   if (!root) return;
   followHash();
+  followPixelRatio(document.documentElement);
   startClock();
   render(h(App, null), root);
   // What the sessions did while the page was out of sight is not in its

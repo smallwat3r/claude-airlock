@@ -41,14 +41,11 @@ const toolColumns = (longest) => [
     label: "of the longest",
     sort: (one) => one.seconds,
     cell: (one) =>
-      h(
-        "span",
-        { class: "ranked__track tool-share", "aria-hidden": "true" },
-        h("span", {
-          class: "ranked__fill",
-          style: { width: `${longest > 0 ? ((one.seconds / longest) * 100).toFixed(1) : 0}%` },
-        }),
-      ),
+      h("span", {
+        class: "ranked__track tool-share",
+        style: { "--share": String(longest > 0 ? one.seconds / longest : 0) },
+        "aria-hidden": "true",
+      }),
   },
   {
     id: "each",

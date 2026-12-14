@@ -1328,6 +1328,39 @@ svg {
   color: var(--color-critical);
 }
 
+/* The cells of a meter, a ranked bar, a turn's time and the scanner,
+   each cell and gap a whole number of the screen's pixels (--dpr, see
+   followPixelRatio) for all of them to come out alike at any zoom: the
+   pitch nearest the tokens', of a gap of at least one pixel. A track
+   holds as many as fit in its room. Its cells are a mask over colours
+   that change between two cells, at the middle of a gap, so that no
+   cell is ever of two: filled up to the cells nearest its share
+   (--share), at least one of anything, empty after. Each cell has half
+   its gap on either side, the track starting and ending within one, and
+   the cells start a hair past that (--bar-start) for no pixel's centre
+   to fall on an edge of one, which the browser would then put on either
+   side as it rounds */
+
+:root {
+  --dpr: 1;
+  --bar-pitch: calc(round((var(--size-bar-cell) + var(--size-bar-gap)) * var(--dpr), 1px) / var(--dpr));
+  --bar-gap: calc(max(1px, round(down, var(--size-bar-gap) * var(--dpr), 1px)) / var(--dpr));
+  --bar-cell: calc(var(--bar-pitch) - var(--bar-gap));
+  --bar-start: calc(var(--bar-gap) / 2 + 0.01px);
+}
+
+:is(.hbar__track, .time-split__track, .ranked__track, .scanner) {
+  --cells-room: var(--size-bar-width);
+  --cells-fill: var(--color-series-1);
+  --share: 0;
+  --filled: max(sign(var(--share)) * var(--bar-pitch), round(nearest, var(--share) * 100%, var(--bar-pitch)));
+  display: inline-block;
+  width: round(down, var(--cells-room), var(--bar-pitch));
+  height: var(--size-bar);
+  background: linear-gradient(90deg, var(--cells-fill) 0 var(--filled), var(--color-bar-empty) 0);
+  mask-image: repeating-linear-gradient(90deg, transparent 0 var(--bar-start), #000 0 calc(var(--bar-start) + var(--bar-cell)), transparent 0 var(--bar-pitch));
+}
+
 /* A ratio against its limit, a cell for each step as top draws it */
 
 .hbar {
@@ -1338,27 +1371,12 @@ svg {
   vertical-align: middle;
 }
 
-.hbar__track {
-  position: relative;
-  display: inline-block;
-  width: var(--size-bar-width);
-  height: var(--size-bar);
-  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+.hbar--warning .hbar__track {
+  --cells-fill: var(--color-warning);
 }
 
-.hbar__fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  --bar-colour: var(--color-series-1);
-  background: repeating-linear-gradient(90deg, var(--bar-colour) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
-}
-
-.hbar--warning .hbar__fill {
-  --bar-colour: var(--color-warning);
-}
-
-.hbar--critical .hbar__fill {
-  --bar-colour: var(--color-critical);
+.hbar--critical .hbar__track {
+  --cells-fill: var(--color-critical);
 }
 
 .hbar__text {
@@ -1367,17 +1385,18 @@ svg {
 }
 
 .hbar--wide {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   width: 100%;
 }
 
 .hbar--wide .hbar__track {
-  flex: 1;
-  width: auto;
+  --cells-room: 100%;
 }
 
-/* The time of a turn, as long against the longest turn's: the model's,
-   then its calls', in cells as a bar of top is */
+/* The time of a turn, as long against the longest turn's: the model's
+   (--model, a share of the turn's), then its calls', in cells as a bar
+   of top is */
 
 .time-split {
   display: inline-flex;
@@ -1385,18 +1404,8 @@ svg {
 }
 
 .time-split__track {
-  position: relative;
-  display: inline-block;
-  width: var(--size-bar-width);
-  height: var(--size-bar);
-  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
-}
-
-.time-split__fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: linear-gradient(90deg, var(--color-kind-chat) 0 var(--model), var(--color-kind-tools) var(--model) 100%);
-  mask-image: repeating-linear-gradient(90deg, #000 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+  --model: 0;
+  background: linear-gradient(90deg, var(--color-kind-chat) 0 round(nearest, var(--model) * var(--filled), var(--bar-pitch)), var(--color-kind-tools) 0 var(--filled), var(--color-bar-empty) 0);
 }
 
 .turns-time {
@@ -2131,36 +2140,26 @@ button.ev__link[aria-pressed="true"] {
    them, a cell at a time, the cells of a meter (see .hbar__track). Where
    how much is done is known, the track is filled as far as that */
 .scanner {
-  --scan-pitch: calc(var(--size-bar-cell) + var(--size-bar-gap));
-  position: relative;
-  display: inline-block;
-  width: calc(var(--size-scan-cells) * var(--scan-pitch) - var(--size-bar-gap));
-  height: var(--size-bar);
+  --cells-room: calc(var(--size-scan-cells) * var(--bar-pitch));
+  --scan-run: calc(var(--size-scan-run) * var(--bar-pitch));
   margin-left: var(--space-2);
   vertical-align: middle;
-  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) var(--scan-pitch));
+  background: linear-gradient(var(--color-accent), var(--color-accent)) 0 0 / var(--scan-run) 100% no-repeat var(--color-bar-empty);
+  animation: scan var(--duration-scan) steps(calc(var(--size-scan-cells) - var(--size-scan-run) + 1), jump-none) infinite alternate;
 }
 
 .stat__value .scanner {
   margin-left: 0;
 }
 
-.scanner__run {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(var(--size-scan-run) * var(--scan-pitch) - var(--size-bar-gap));
-  background: repeating-linear-gradient(90deg, var(--color-accent) 0 var(--size-bar-cell), transparent var(--size-bar-cell) var(--scan-pitch));
-  animation: scan var(--duration-scan) steps(calc(var(--size-scan-cells) - var(--size-scan-run) + 1), jump-none) infinite alternate;
-}
-
-.scanner--known .scanner__run {
-  width: calc(round(var(--scan-share) * var(--size-scan-cells), 1) * var(--scan-pitch));
+.scanner--known {
+  --scan-run: calc(round(var(--scan-share) * var(--size-scan-cells), 1) * var(--bar-pitch));
   animation: none;
 }
 
 @keyframes scan {
   to {
-    transform: translateX(calc((var(--size-scan-cells) - var(--size-scan-run)) * var(--scan-pitch)));
+    background-position-x: calc((var(--size-scan-cells) - var(--size-scan-run)) * var(--bar-pitch));
   }
 }
 
@@ -2365,24 +2364,15 @@ button.ev__link[aria-pressed="true"] {
 }
 
 .ranked__track {
-  position: relative;
-  height: var(--size-bar);
-  background: repeating-linear-gradient(90deg, var(--color-bar-empty) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+  --cells-room: 100%;
 }
 
-.ranked__fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  --bar-colour: var(--color-series-1);
-  background: repeating-linear-gradient(90deg, var(--bar-colour) 0 var(--size-bar-cell), transparent var(--size-bar-cell) calc(var(--size-bar-cell) + var(--size-bar-gap)));
+.ranked__track--warning {
+  --cells-fill: var(--color-warning);
 }
 
-.ranked__fill--warning {
-  --bar-colour: var(--color-warning);
-}
-
-.ranked__fill--critical {
-  --bar-colour: var(--color-critical);
+.ranked__track--critical {
+  --cells-fill: var(--color-critical);
 }
 
 .ranked__value {
@@ -3387,8 +3377,9 @@ button.ev__link[aria-pressed="true"] {
 /* The time each tool took, its share of the longest's as a bar, where
    there is room beside the slowest calls over the programs run */
 .tool-share {
+  --cells-room: 100%;
   display: block;
-  min-width: var(--size-tool-share);
+  min-width: round(up, var(--size-tool-share), var(--bar-pitch));
 }
 
 .tools-grid {
@@ -3913,7 +3904,7 @@ button.ev__link[aria-pressed="true"] {
 
 @media (prefers-reduced-motion: reduce) {
   .st--live .st__glyph,
-  .scanner__run {
+  .scanner {
     animation: none;
   }
 
@@ -4250,14 +4241,21 @@ button.ev__link[aria-pressed="true"] {
 }
 
 @media (forced-colors: active) {
-  .hbar__fill,
-  .ranked__fill {
-    background: CanvasText;
+  /* A meter as a bar filled as far as its share, outlined, in the
+     colours of the system: they drop the gradients it is drawn with
+     unless it keeps its own */
+  :is(.hbar__track, .time-split__track, .ranked__track, .scanner) {
+    forced-color-adjust: none;
+    border: var(--size-hairline) solid CanvasText;
+    mask-image: none;
   }
 
-  .hbar__track,
-  .ranked__track {
-    border: var(--size-hairline) solid CanvasText;
+  :is(.hbar__track, .time-split__track, .ranked__track) {
+    background: linear-gradient(90deg, CanvasText 0 var(--filled), Canvas 0);
+  }
+
+  .scanner {
+    background: linear-gradient(CanvasText, CanvasText) 0 0 / var(--scan-run) 100% no-repeat Canvas;
   }
 
   .nav__link[aria-current="page"],

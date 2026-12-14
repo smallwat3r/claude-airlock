@@ -1,7 +1,8 @@
 // What the pages share of the browser: an element's list of classes, the
-// clipboard, what is kept in its storage, which it may refuse, what of a
-// row of a list takes the focus, the box a list scrolls in, and where the
-// wheel over it goes on to the page.
+// clipboard, what is kept in its storage, which it may refuse, the
+// screen's pixels to a CSS pixel, what of a row of a list takes the
+// focus, the box a list scrolls in, and where the wheel over it goes on
+// to the page.
 
 /**
  * The classes of an element, those given as false, null or undefined
@@ -50,6 +51,23 @@ export function keep(key, value) {
   } catch {
     // Storage refused
   }
+}
+
+/**
+ * Keep the screen's pixels to a CSS pixel in the --dpr of the page, for
+ * the cells of a meter to fall on whole pixels of it (see .hbar__track),
+ * as the page is zoomed or taken to another screen
+ * @param {HTMLElement} page
+ */
+export function followPixelRatio(page) {
+  const follow = () => {
+    const ratio = window.devicePixelRatio;
+    page.style.setProperty("--dpr", String(ratio));
+    window
+      .matchMedia(`(resolution: ${ratio}dppx)`)
+      .addEventListener("change", follow, { once: true });
+  };
+  follow();
 }
 
 // What marks a box that scrolls what it holds, as the panel of a

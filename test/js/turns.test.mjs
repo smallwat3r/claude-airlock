@@ -22,11 +22,11 @@ import {
 } from "/assets/js/views/turns.js";
 
 test("a turn's bar is as long against the longest, the model's share of it first", () => {
-  assert.deepEqual(splitOf({ took: 20, model: 5 }, 40), { width: 50, model: 25 });
-  assert.deepEqual(splitOf({ took: 40, model: 40 }, 40), { width: 100, model: 100 });
+  assert.deepEqual(splitOf({ took: 20, model: 5 }, 40), { share: 0.5, model: 0.25 });
+  assert.deepEqual(splitOf({ took: 40, model: 40 }, 40), { share: 1, model: 1 });
   // A turn that took no time, or turns none of which did
-  assert.deepEqual(splitOf({ took: 0, model: 0 }, 40), { width: 0, model: 0 });
-  assert.deepEqual(splitOf({ took: 0, model: 0 }, 0), { width: 0, model: 0 });
+  assert.deepEqual(splitOf({ took: 0, model: 0 }, 40), { share: 0, model: 0 });
+  assert.deepEqual(splitOf({ took: 0, model: 0 }, 0), { share: 0, model: 0 });
 });
 
 test("where the time went is said with the share of each, and the wait when there was one", () => {
