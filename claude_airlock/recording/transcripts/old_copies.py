@@ -5,6 +5,7 @@ let_go_of_old_copies."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import time
@@ -189,17 +190,16 @@ def _let_go_of_old(top: Path, kept: Path, there: Places, oldest: float) -> None:
     gone, a note of it is made next to its copy (see GONE_SUFFIX), and
     it is one of those: its copies are counted from then. Found there
     again, the note goes, a transcript removed later is counted from
-    then. A file that is of no copy goes by its own time."""
+    then. A file that is of no copy goes by its own time, and so do the
+    copies of one too long to have the note, see _noted_gone."""
     for copy, files in _copies_in(kept).items():
         gone = Path(f"{copy}{GONE_SUFFIX}")
         try:
             if not there.gone(copy.name):
                 gone.unlink(missing_ok=True)
                 continue
-            if copy.name.endswith(TRANSCRIPT_SUFFIX) and gone not in files:
-                # Never in place of one that is there, it says when it
-                # was first found gone
-                write_whole(str(gone), repr(time.time()), replace=False)
+            needs_note = copy.name.endswith(TRANSCRIPT_SUFFIX) and gone not in files
+            if needs_note and _noted_gone(gone):
                 continue
             if max(file.stat().st_mtime for file in files) >= oldest:
                 continue
@@ -207,6 +207,24 @@ def _let_go_of_old(top: Path, kept: Path, there: Places, oldest: float) -> None:
                 file.unlink(missing_ok=True)
         except OSError:
             continue
+
+
+def _noted_gone(gone: Path) -> bool:
+    """Note that a transcript was first found gone now, next to its copy
+    (gone is where), never in the place of a note another launcher made:
+    whether there is one now. Not of a copy whose name is too long for
+    the note's, which no launcher copies now (see MOST_NAME of copies.py)
+    and an earlier one may have: its copies go by their own latest time,
+    nothing would let go of them otherwise. Raises OSError when it cannot
+    be written for another reason, a session can fill the disk for a
+    moment, and a later launch notes it."""
+    try:
+        write_whole(str(gone), repr(time.time()), replace=False)
+    except OSError as problem:
+        if problem.errno == errno.ENAMETOOLONG:
+            return False
+        raise
+    return True
 
 
 def _copies_in(kept: Path) -> dict[Path, list[Path]]:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import re
@@ -1142,6 +1143,37 @@ class RecorderTest(LauncherTest):
         assert all(file.exists() for file in [*kept, gone])
         assert self.launch(CLAUDE_AIRLOCK_KEEP_DAYS="7").status == 0
         assert not any(file.exists() for file in [*kept, gone])
+
+    def test_a_copy_named_too_long_to_be_noted_gone_goes_by_its_own_time(self):
+        # An earlier launcher copied what a session named past what the note
+        # that it is gone can be named, and one that can, and the session
+        # removed both
+        line = json.dumps(prompts_at(self.now)[0]) + "\n"
+        too_long = self.transcripts / ("x" * 244 + ".jsonl")
+        noted = self.transcripts / ("y" * 235 + ".jsonl")
+        copies = [self.host_copy(too_long), self.host_copy(noted)]
+        for copy in copies:
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_text(line)
+        let_go_of_old_copies(self.host, DAYS)
+        assert all(copy.exists() for copy in copies)
+        long_ago = time.time() - (DAYS + 1) * 86400
+        for copy in copies:
+            os.utime(copy, (long_ago, long_ago))
+        let_go_of_old_copies(self.host, DAYS)
+        # The one that could be noted is counted from then
+        assert [copy.exists() for copy in copies] == [False, True]
+        # A note that cannot be written for a full disk, which a session
+        # can bring about, is not taken for one that never can
+        copier_module.catch_up(self.transcript, self.copy)
+        self.transcript.unlink()
+        os.utime(self.copy, (long_ago, long_ago))
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with unittest.mock.patch.object(
+            old_copies_module, "write_whole", side_effect=full
+        ):
+            let_go_of_old_copies(self.host, DAYS)
+        assert self.copy.exists()
 
     def test_the_copies_a_session_that_runs_removed_stay_however_long_it_runs(self):
         # Its check was taken as it started, weeks ago, and it removed its
