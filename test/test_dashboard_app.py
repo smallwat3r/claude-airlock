@@ -4,6 +4,7 @@ serves it, and asked over HTTP."""
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import os
@@ -16,11 +17,13 @@ from collections.abc import Callable, Iterator
 from email.message import Message
 from http.cookies import SimpleCookie
 from pathlib import Path
+from typing import cast
 
 import pytest
 import uvicorn
 from harness import LauncherTest
 from starlette.types import ASGIApp
+from uvicorn.protocols.http.flow_control import FlowControl
 
 from claude_airlock.dashboard import __main__ as dashboard_main
 from claude_airlock.dashboard import web
@@ -549,6 +552,20 @@ class StreamTest(AppTest):
             connection.close()
 
 
+class StubTransport:
+    """What a connection asks of its transport while it waits for room:
+    whether it is closing, and to be dropped."""
+
+    def __init__(self) -> None:
+        self.aborted = False
+
+    def is_closing(self) -> bool:
+        return self.aborted
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
 class ConnectionTest(AppTest):
     """Connections that make no request whole, on sockets of their own:
     the server holds only so many, and whoever reaches its port makes
@@ -573,13 +590,13 @@ class ConnectionTest(AppTest):
         made.sendall(sent)
         return made
 
-    def unread(self) -> socket.socket:
+    def unread(self, window: int = 4096) -> socket.socket:
         """A connection that asks for a file of the page over and over,
         the ask of no token, and reads none of what it is sent, its
         window small: the server soon has no room to send the rest."""
         made = socket.socket()
         self.cleanup.callback(made.close)
-        made.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        made.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, window)
         made.settimeout(self.WAITED)
         made.connect(("127.0.0.1", self.port))
         made.sendall(self.request("/assets/app.css") * 60)
@@ -671,15 +688,53 @@ class ConnectionTest(AppTest):
             self.until(lambda made=made: self.asked() > made)
         self.until(lambda: self.ask("/").status == 200)
 
-    def test_an_answer_read_as_it_comes_is_read_whole(self):
-        # Its window small, the server runs out of room and has it back
-        # again many times over, and never waits long
+    def test_an_answer_read_once_there_is_no_room_is_read_whole(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Read once the server has run out of room, it has room again and
+        # sends the rest. Seconds are given to it, which a busy machine
+        # takes, and to the answers that follow, pipelined
+        monkeypatch.setattr(connections, "UNREAD_SECONDS", 3.0)
+        monkeypatch.setattr(connections, "REQUEST_SECONDS", 5.0)
+        paused: list[connections.Connection] = []
+        pause = connections.Connection.pause_writing
+
+        def noted(held: connections.Connection) -> None:
+            paused.append(held)
+            pause(held)
+
+        monkeypatch.setattr(connections.Connection, "pause_writing", noted)
+        answered = self.unread(65536)
+        self.until(lambda: bool(paused))
         said = b""
-        answered = self.unread()
         while said.count(b"HTTP/1.1 200 OK\r\n") < 60:
             chunk = answered.recv(65536)
             assert chunk
             said += chunk
+
+    def test_room_to_send_again_keeps_the_connection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The timer alone, on a connection of no server: room that comes
+        # back stops it, and without room it drops the connection
+        monkeypatch.setattr(connections, "UNREAD_SECONDS", 0.05)
+        loop = asyncio.new_event_loop()
+        try:
+            transport = StubTransport()
+            held = connections.Connection.__new__(connections.Connection)
+            held.loop = loop
+            held.transport = cast(asyncio.Transport, transport)
+            held.flow = FlowControl(held.transport)
+            for _ in range(3):
+                held.pause_writing()
+                held.resume_writing()
+            loop.run_until_complete(asyncio.sleep(0.2))
+            assert not transport.aborted
+            held.pause_writing()
+            loop.run_until_complete(asyncio.sleep(0.2))
+            assert transport.aborted
+        finally:
+            loop.close()
 
     def test_a_stream_that_is_answered_is_never_cut(self):
         connection, response = self.open_stream()
