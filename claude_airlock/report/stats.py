@@ -241,7 +241,8 @@ class Network:
         elif is_upload(event):
             self._add_upload(event)
         elif opened_secret(event):
-            self.secrets.add(Opened(str(values.get("path")), str(values.get("said"))))
+            opened = Opened(str(values.get("path")), str(values.get("said")))
+            self.secrets.add(opened, opened=1)
         elif event.kind is Kind.EXEC:
             self.processes += 1
         elif event.kind in (Kind.SSH_AGENT, Kind.DOCKER):

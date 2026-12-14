@@ -20,6 +20,7 @@ from transcribed import call, prompt, result
 from claude_airlock.errors import Fatal
 from claude_airlock.events import Event, Kind, Who, labelled
 from claude_airlock.recording.net.egress_log import ProxyRequest
+from claude_airlock.recording.proc import processes, secrets
 from claude_airlock.recording.records import read_traced_sessions
 from claude_airlock.report import stats, stats_shown, trace_args
 from claude_airlock.report.records import api_events, net_events
@@ -220,6 +221,39 @@ class TallyTest:
         assert labelled("doors", "used: docker 4, ssh-agent 6") in (
             stats_shown._network_lines(network)
         )
+
+    def test_each_file_of_secrets_opened_is_said_with_how_often_it_was(self):
+        record = processes.ProcessRecord()
+        home = "/home/sandbox"
+        claude = {"exe": secrets.CLAUDE_PROGRAM, "argv": ["claude"]}
+        key, login = f"{home}/.ssh/id_rsa", f"{home}/.config/gh/hosts.yml"
+        lines = [
+            {"t": 1.0, "note": "started"},
+            {"t": 1.0, "pid": 2, "ppid": 1, **claude},
+            {"t": 2.0, "pid": 7, "ppid": 2, "exe": "/bin/cat", "argv": ["cat"]},
+            # Claude Code reading its own login, which is no sign of anything
+            {
+                "t": 3.0,
+                "opened": f"{home}/.claude/.credentials.json",
+                "secret": "claude",
+                "pids": [2],
+            },
+            {"t": 4.0, "opened": key, "secret": "ssh", "pids": [7]},
+            {"t": 5.0, "opened": key, "secret": "ssh", "pids": [7]},
+            {"t": 6.0, "opened": login, "secret": "gh", "pids": [7]},
+        ]
+        for line in lines:
+            record.take(json.dumps(line))
+        summed = stats.Stats("/p")
+        events = net_events.opened_events(record)
+        summed.add("0a", dataclasses.replace(traced([]), events=events))
+        assert stats_shown._network_lines(summed.network) == [
+            labelled("secrets", "2 files of secrets opened"),
+            f"  {key}, {secrets.said('ssh')} x2",
+            f"  {login}, {secrets.said('gh')} x1",
+        ]
+        opened = json.loads(stats_shown.stats_json(summed))["secrets_opened"]
+        assert [one["opened"] for one in opened] == [2, 1]
 
     def test_a_request_to_the_model_is_counted_once_it_is_seen_on_the_wire(self):
         said = {"t": 10.0, "session": "claude-proj", "answered": True, "sent": 900}

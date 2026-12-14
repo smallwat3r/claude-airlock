@@ -242,10 +242,12 @@ def _network_lines(network: Network) -> list[str]:
             f"{door} {count}" for door, count in sorted(network.doors.items())
         )
         lines.append(labelled("doors", f"used: {used}"))
-    if network.secrets:
-        opened = network.secrets.totals["opened"]
-        lines.append(labelled("secrets", f"{opened} files of secrets opened"))
-        lines += _listed(network.secrets, by("opened"), _opened_said)
+    secrets = network.secrets
+    if secrets:
+        # Each file once, as the header of a trace counts them, how many
+        # times each was opened in its line
+        lines.append(labelled("secrets", f"{len(secrets)} files of secrets opened"))
+        lines += _listed(secrets, by("opened"), _opened_said)
     return lines
 
 
