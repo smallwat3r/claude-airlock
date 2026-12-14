@@ -86,10 +86,32 @@ selected features/*.Dockerfile, then tail.Dockerfile.
 # it imports, sitecustomize before the first line of this file.
 
 import os
+import pwd
 import sys
 
 # The oldest Python the package runs on, as pyproject.toml has it
 OLDEST_PYTHON = (3, 13)
+
+
+# Where Python is told to keep what it compiles of the package when it
+# keeps none of it: under a file, where no directory can be made, so that
+# nothing is read from there either
+NOWHERE = os.path.join(os.devnull, "claude-airlock")
+
+
+def own_home() -> str:
+    """The user's home as the password database has it, so long as HOME
+    says the same, empty otherwise: a project's .envrc can set HOME as it
+    can XDG_STATE_HOME, which is not read here. A home of its own that a
+    check gives the launcher keeps nothing compiled."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return ""
+    said = os.environ.get("HOME")
+    if said and os.path.realpath(said) != os.path.realpath(home):
+        return ""
+    return home
 
 
 def compile_apart() -> None:
@@ -98,21 +120,21 @@ def compile_apart() -> None:
     session that has the checkout mounted, to work on the launcher itself,
     could leave compiled code there for the next launch to run, with every
     module as it was and nothing for the check of what it changed to name.
-    The directory is in the launcher's records, which no session is given
-    (see kept_out of sandbox/mounts/withheld.py), made for the user alone
-    as they are. Not when the command line says where (-X
-    pycache_prefix=DIR). PYTHONPYCACHEPREFIX is not read (see isolate): an
-    .envrc of a project could point it there, for a session to leave the
-    compiled code in."""
+    The directory is in the launcher's records under the user's home,
+    which no session is given (see kept_out of sandbox/mounts/withheld.py),
+    made for the user alone as they are. Not where the environment says:
+    Python runs what it finds compiled there whatever the source says, and
+    a project's .envrc could point it into the project. So not by
+    PYTHONPYCACHEPREFIX either (see isolate), and when the home cannot be
+    told, nothing is kept. Where the command line says, when it does (-X
+    pycache_prefix=DIR)."""
     if sys.pycache_prefix is not None:
         return
-    home = os.environ.get("HOME") or os.path.expanduser("~")
-    # A relative one is ignored, as the XDG spec has it and the package
-    # does (see _base_dir of settings.py): it would lead from the project
-    state = os.environ.get("XDG_STATE_HOME", "")
-    if not os.path.isabs(state):
-        state = os.path.join(home, ".local", "state")
-    kept = os.path.join(state, "claude-airlock", "pycache")
+    home = own_home()
+    if not home:
+        sys.pycache_prefix = NOWHERE
+        return
+    kept = os.path.join(home, ".local", "state", "claude-airlock", "pycache")
     missing = []
     directory = kept
     while directory and not os.path.isdir(directory):

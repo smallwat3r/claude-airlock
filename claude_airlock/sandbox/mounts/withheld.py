@@ -11,6 +11,7 @@ import errno
 import os
 import shutil
 import stat
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -59,13 +60,17 @@ def _kept_out(host: Host) -> list[str]:
     nor anything in them or around them: the user's keys, and what
     decides how the next session is sandboxed and what it is told, the
     launcher's settings and records and Claude's own directory. What a
-    session needs of the last is mounted by the launcher, see home.py."""
+    session needs of the last is mounted by the launcher, see home.py.
+    And what the launcher's modules are compiled to, which it runs: in
+    its records, unless XDG_STATE_HOME moves those (see compile_apart of
+    bin/claude-airlock)."""
     return [
         os.path.join(host.home, ".ssh"),
         os.path.join(host.home, ".gnupg"),
         host.claude_dir,
         host.user_conf,
         host.state.top,
+        *([sys.pycache_prefix] if sys.pycache_prefix else []),
     ]
 
 

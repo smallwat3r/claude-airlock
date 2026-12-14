@@ -230,7 +230,8 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
 - **The environment wins**, so you can override the file for one
   session. An empty value counts as unset, unless the tables above say
   what empty means. The launch tells you when the environment loosens a
-  restriction the file sets.
+  restriction the file sets, or moves this file or the launcher's records
+  away from your home (`XDG_CONFIG_HOME`, `XDG_STATE_HOME`).
 - **Values are taken literally**: no quotes, no spaces around `=`, and
   comments on their own line. A leading `~` means your home directory.
 - **Mistakes stop the launcher** rather than silently leave something

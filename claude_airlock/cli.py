@@ -125,6 +125,7 @@ from .settings import (
     detect_host,
     load_settings,
     loosened,
+    moved,
     settings_help,
 )
 from .state import Lock
@@ -257,8 +258,9 @@ def _main(argv: list[str], usage: str = "") -> int:
         return rebuild_image(image, host)
     if action is Action.PRUNE:
         return prune_images(image.tag)
-    # What the environment switched off or widened of the config file
-    for line in loosened(env, config):
+    # What the environment switched off or widened of the config file, or
+    # moved of it and of the records
+    for line in (*loosened(env, config), *moved(env, host)):
         warn(line)
 
     # Before anything is remembered of it: a project that is refused is

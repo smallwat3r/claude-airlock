@@ -13,7 +13,10 @@ import io
 import json
 import marshal
 import os
+import pwd
+import py_compile
 import re
+import runpy
 import shutil
 import signal
 import subprocess
@@ -2045,29 +2048,99 @@ class CompiledApartTest(LauncherTest):
             check=False,
         )
 
-    def test_the_launcher_compiles_to_its_own_records(self):
-        result = self.run_launcher(LAUNCHER)
-        assert result.returncode == 0, result.stderr
+    def compile_apart(
+        self, monkeypatch: pytest.MonkeyPatch, home: str | None, **env: str
+    ) -> str:
+        """Where the launcher has Python keep what it compiles, with a home
+        of the password database's (none for a user it has none of) and
+        that environment. Nothing is compiled: the launcher's function is
+        run in this process, with nothing set of Python's own."""
+        script = runpy.run_path(str(LAUNCHER), run_name="launcher")
+        user = pwd.getpwuid(os.getuid())
+
+        def entry(uid: int) -> pwd.struct_passwd:
+            if home is None:
+                raise KeyError(uid)
+            return pwd.struct_passwd((*user[:5], home, *user[6:]))
+
+        monkeypatch.setattr(pwd, "getpwuid", entry)
+        for name in ("HOME", "XDG_STATE_HOME"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr(sys, "pycache_prefix", None)
+        script["compile_apart"]()
+        assert sys.pycache_prefix is not None
+        return sys.pycache_prefix
+
+    def test_the_launcher_compiles_to_its_own_records(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
         kept = self.state / "pycache"
-        assert list(kept.rglob("cli.*.pyc"))
+        assert self.compile_apart(monkeypatch, str(self.home)) == str(kept)
         # For the user alone, as the records around it are
         for directory in (kept, self.state):
             assert directory.stat().st_mode & 0o777 == 0o700
+        # The same with HOME saying that home
+        assert self.compile_apart(
+            monkeypatch, str(self.home), HOME=str(self.home)
+        ) == str(kept)
         # Where the command line says, when it does
         elsewhere = self.work / "compiled"
         self.run_launcher(LAUNCHER, f"-Xpycache_prefix={elsewhere}")
         assert list(elsewhere.rglob("cli.*.pyc"))
 
-    def test_the_environment_says_nothing_of_where_it_compiles_to(self):
-        # A project's .envrc could set it to a directory of the project,
-        # for a session to leave compiled code in. Given to Python by
-        # name, what Python loads as it starts is compiled there before
-        # the launcher starts again isolated, none of the launcher's own.
+    def test_the_environment_says_nothing_of_where_it_compiles_to(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A project's .envrc could set them, for a session to leave
+        # compiled code where they lead: the home is the password
+        # database's, and nothing is kept while HOME says another
+        kept = str(self.state / "pycache")
+        moved = str(self.project / "state")
+        assert (
+            self.compile_apart(monkeypatch, str(self.home), XDG_STATE_HOME=moved)
+            == kept
+        )
+        nowhere = os.path.join(os.devnull, "claude-airlock")
+        assert (
+            self.compile_apart(monkeypatch, str(self.home), HOME=str(self.project))
+            == nowhere
+        )
+        assert self.compile_apart(monkeypatch, None) == nowhere
+        assert not (self.project / "state").exists()
+        # Given to Python by name, what Python loads as it starts is
+        # compiled there before the launcher starts again isolated, none
+        # of the launcher's own
         planted = self.project / "compiled"
         result = self.run_launcher(LAUNCHER, PYTHONPYCACHEPREFIX=str(planted))
         assert result.returncode == 0, result.stderr
         assert not list(planted.rglob("claude_airlock"))
-        assert list((self.state / "pycache").rglob("cli.*.pyc"))
+
+    def test_what_was_left_compiled_where_the_environment_leads_is_not_run(self):
+        # Python runs an unchecked hash-based .pyc whatever the source
+        # says: one left where XDG_STATE_HOME, or a HOME, of a project's
+        # .envrc would have the launcher's records
+        ran = self.work / "ran"
+        module = (ROOT / "claude_airlock" / "__init__.py").resolve()
+        source = self.work / "planted.py"
+        source.write_text(f"open({str(ran)!r}, 'w').close()\n" + module.read_text())
+        moved = self.project / "moved"
+        under = str(module.parent).lstrip(os.sep)
+        name = f"__init__.{sys.implementation.cache_tag}.pyc"
+        for records in (moved, self.project / ".local" / "state"):
+            compiled = records / "claude-airlock" / "pycache" / under / name
+            compiled.parent.mkdir(parents=True)
+            py_compile.compile(
+                str(source),
+                str(compiled),
+                dfile=str(module),
+                invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+            )
+        for env in ({"XDG_STATE_HOME": str(moved)}, {"HOME": str(self.project)}):
+            result = self.run_launcher(LAUNCHER, **env)
+            assert result.returncode == 0, result.stderr
+            assert not ran.exists()
 
     def plant_modules(self) -> tuple[Path, Path]:
         """A directory of the project with a module that Python runs at

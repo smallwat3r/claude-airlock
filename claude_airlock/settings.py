@@ -836,3 +836,38 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
                 " and wins: unset it if it is not yours"
             )
     return lines
+
+
+def moved(env: Mapping[str, str], host: Host) -> list[str]:
+    """What is said of each of the launcher's own directories that the
+    environment moves away from the one of the home where the user's
+    are, a line each, none where it moves none: XDG_CONFIG_HOME, of the
+    config file, and XDG_STATE_HOME, of the records. As loosened, for a
+    .env a session wrote and a terminal loaded: a config elsewhere, or
+    none, restricts the session as it says, and records elsewhere know
+    nothing of what earlier sessions were given or of what their checks
+    left to name. Not for one of the user's own that holds them, the
+    home's then holds none."""
+    lines = []
+    for variable, used, base, what in (
+        (
+            "XDG_CONFIG_HOME",
+            host.user_conf,
+            os.path.join(host.home, ".config"),
+            "read its config from",
+        ),
+        (
+            "XDG_STATE_HOME",
+            host.state.top,
+            os.path.join(host.home, ".local", "state"),
+            "keep its records in",
+        ),
+    ):
+        yours = os.path.join(base, NAME)
+        if os.path.isdir(yours) and os.path.realpath(used) != os.path.realpath(yours):
+            lines.append(
+                f"{variable}={env.get(variable, '')} of the environment has the"
+                f" launcher {what} {used}, not {yours}: unset it if it is not"
+                " yours"
+            )
+    return lines

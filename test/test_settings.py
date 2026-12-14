@@ -103,6 +103,14 @@ class SettingsListTest(LauncherTest):
         # And nothing of what the environment leaves as the file has it
         quiet = self.launch(CLAUDE_AIRLOCK_NET_FILTER="1", CLAUDE_AIRLOCK_DASHBOARD="0")
         assert "of the environment restricts" not in quiet.stderr
+        # A config file the environment moves away from is said: none is
+        # read in its place, and what it restricts is not
+        moved = self.launch(
+            XDG_CONFIG_HOME="/nonexistent", CLAUDE_AIRLOCK_DASHBOARD="0"
+        )
+        assert moved.status == 0
+        said = "XDG_CONFIG_HOME=/nonexistent of the environment has the launcher"
+        assert said in moved.stderr
 
     def test_a_choice_is_read_as_what_it_names_and_no_other_is_taken(self):
         missing = str(self.work / "no-config")
@@ -286,7 +294,8 @@ class BaseDirectoryTest(LauncherTest):
     """The directories of the XDG spec the launcher reads its config from
     and keeps its records in: as the environment sets them when absolute,
     the defaults when not, as the spec has it. Taken as they are, relative
-    ones would lead from the project, which a session can write."""
+    ones would lead from the project, which a session can write. What an
+    absolute one moves away from the home's is said at each launch."""
 
     @pytest.fixture(autouse=True)
     def in_the_project(self, sandbox: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -318,23 +327,63 @@ class BaseDirectoryTest(LauncherTest):
                 assert host.config_home == str(self.home / ".config")
                 assert host.state_home == str(self.home / ".local" / "state")
 
-    def test_the_launcher_compiles_to_its_records_whatever_a_relative_one_says(self):
-        environment = {
+    def test_the_launcher_compiles_to_no_directory_they_name(self):
+        # Not a relative one, nor an absolute one, which a project's .envrc
+        # could point into the project (see CompiledApartTest)
+        for said in ("state", str(self.project / "state")):
+            environment = {
+                "HOME": str(self.home),
+                "PATH": os.environ["PATH"],
+                "XDG_STATE_HOME": said,
+            }
+            result = subprocess.run(
+                [sys.executable, str(LAUNCHER), "--help"],
+                cwd=self.project,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert result.returncode == 0, result.stderr
+            assert not (self.project / "state").exists()
+
+    def test_what_they_move_of_the_launchers_own_is_said(self):
+        # As a .env a session wrote could: the config read from elsewhere,
+        # or from nowhere, and records that know nothing of the earlier
+        # sessions'
+        yours = self.home / ".config" / "claude-airlock"
+        yours.mkdir(parents=True, exist_ok=True)
+        self.state.mkdir(parents=True, exist_ok=True)
+        elsewhere = self.work / "elsewhere"
+        env = {
             "HOME": str(self.home),
-            "PATH": os.environ["PATH"],
-            "XDG_STATE_HOME": "state",
+            "XDG_CONFIG_HOME": "/nonexistent",
+            "XDG_STATE_HOME": str(elsewhere),
         }
-        result = subprocess.run(
-            [sys.executable, str(LAUNCHER), "--help"],
-            cwd=self.project,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
+        config = (
+            "XDG_CONFIG_HOME=/nonexistent of the environment has the launcher"
+            " read its config from /nonexistent/claude-airlock, not"
+            f" {yours}: unset it if it is not yours"
         )
-        assert result.returncode == 0, result.stderr
-        assert list((self.state / "pycache").rglob("cli.*.pyc"))
-        assert not (self.project / "state").exists()
+        records = (
+            f"XDG_STATE_HOME={elsewhere} of the environment has the launcher"
+            f" keep its records in {elsewhere / 'claude-airlock'}, not"
+            f" {self.state}: unset it if it is not yours"
+        )
+        assert settings.moved(env, settings.detect_host(env)) == [config, records]
+        # Not where they lead where the home's are, by a link too
+        linked = self.work / "linked"
+        linked.symlink_to(self.home / ".config")
+        same = {
+            "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(linked),
+            "XDG_STATE_HOME": str(self.home / ".local" / "state"),
+        }
+        assert settings.moved(same, settings.detect_host(same)) == []
+        # Nor where the home holds none of the launcher's: the user's own
+        # are where they lead
+        other = {**env, "HOME": str(self.work / "other")}
+        assert settings.moved(other, settings.detect_host(other)) == []
 
 
 class ConfigWrittenTest(LauncherTest):
