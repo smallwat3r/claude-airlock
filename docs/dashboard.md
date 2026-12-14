@@ -393,9 +393,7 @@ refused or unanswered, or a command that rewrites history or throws work
 away. Orange for what was flagged and stopped nothing, such as a call
 that read what looks like planted instructions, a flagged connection,
 or a command that changes what is trusted. Amber for a command that
-sends something out, or a file written outside the project. Each says
-so in words too. The lists of turns, tools and subagents leave their
-rows plain and show only their count of failures in red.
+sends something out, or a file written outside the project.
 
 The page of a conversation that a running session still writes to
 follows it: its calls, files written, pages fetched and programs run
