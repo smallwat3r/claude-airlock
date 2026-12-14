@@ -1136,8 +1136,8 @@ you are most likely to meet:
 | Plain HTTP requests of a capture | 10,000 | `NOT KEPT` |
 | A name looked up, names under one parent, under one domain | 255 bytes, 30, 100 | `FLAGGED` |
 | What a launcher copies of a transcript | 512 MB, 2 GB of all of a session's | `NOT ALL COPIED` |
-| All the transcripts of a trace | 4 GB and five minutes, the session's own first | `NOT ALL READ`, `NOT COMPARED` |
-| The captures of a trace | What the transcripts left of the same budget | `NOT READ` |
+| All the transcripts of a trace | 3 GB and five minutes, the session's own first | `NOT ALL READ`, `NOT COMPARED` |
+| The captures of a trace | 1 GB kept for them, with what the transcripts left of their 3 GB, within the same five minutes | `NOT READ` |
 | Subagents' transcripts of a session | 1000 | `NOT ALL READ` |
 | Lines of a transcript compared | 1,000,000 | `NOT COMPARED` |
 | Secrets files a process opens | 500 noted of each kind | `NOT NOTED` |

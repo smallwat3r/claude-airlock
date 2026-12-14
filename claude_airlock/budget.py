@@ -17,7 +17,14 @@ bytes or steps foresaw: where two looks are compared, as the check
 compares the start of a session with its end, counts cut both at the same
 place, a clock does not, and what the clock cut is to be said as such.
 The user can stop the work too (see stop), as a second Ctrl-C does with
-what can be skipped as a session ends."""
+what can be skipped as a session ends.
+
+Where the work that comes first is the session's to make as large as it
+likes and what comes after is not, a part of the budget can be kept for
+the second (see short_of): a trace reads the transcripts, which the
+session writes, before the capture, which is the record taken from
+outside it, and a transcript written to spend the budget must not leave
+the capture unread."""
 
 from __future__ import annotations
 
@@ -63,13 +70,16 @@ class Budget:
         # Set from a handler of a signal, which may come between any two
         # lines of the work: an assignment, read at the next take
         self._stopped = False
+        # The budget this one is a part of, see short_of: none for one
+        # that is not
+        self._whole: Budget | None = None
 
     @property
     def spent(self) -> Spent | None:
         """Why the budget is spent, none while it is not: once it is, it
-        stays so."""
+        stays so. A part (see short_of) is stopped with its whole."""
         if self._spent is None:
-            if self._stopped:
+            if self._stopped or (self._whole is not None and self._whole._stopped):
                 self._spent = Spent.STOPPED
             elif self._clock() >= self._deadline:
                 self._spent = Spent.TIME
@@ -80,7 +90,7 @@ class Budget:
         steps, before it is done. Whether it is within the budget, and is
         to be done: not once the budget is spent, nor when this piece
         would spend it, which is then left out with all that comes after
-        it."""
+        it. What a part takes, its whole takes too."""
         if self.spent is not None:
             return False
         if self.most_bytes is not None and self._bytes + size > self.most_bytes:
@@ -89,9 +99,32 @@ class Budget:
         if self.most_steps is not None and self._steps + steps > self.most_steps:
             self._spent = Spent.STEPS
             return False
+        if self._whole is not None and not self._whole.take(size=size, steps=steps):
+            self._spent = self._whole.spent
+            return False
         self._bytes += size
         self._steps += steps
         return True
+
+    def short_of(self, kept: int) -> Budget:
+        """A part of this budget for the work that comes first, which
+        stops so many bytes short of what is left of it: those are kept
+        for the work after, which takes from this one and has them
+        however much the first wanted. What the part takes this one takes
+        too. It has all the steps left, and is spent apart by its bytes
+        and its steps: past them the work after goes on. It is past the
+        same deadline as this one, and stopped with it."""
+        left = self.bytes_left()
+        steps = None if self.most_steps is None else self.most_steps - self._steps
+        part = Budget(
+            self.seconds,
+            most_bytes=None if left is None else max(0, left - kept),
+            most_steps=steps,
+            clock=self._clock,
+        )
+        part._deadline = self._deadline
+        part._whole = self
+        return part
 
     def fits(self, size: int) -> bool:
         """Whether so many bytes could be taken now, without taking them:

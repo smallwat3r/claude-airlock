@@ -95,15 +95,29 @@ NO_TIME = (
 # notes it, see Start.of
 READ_ONLY_NOTED = " (ro)"
 # What the trace of a session may take, of all its transcripts together
-# (see Reading) and the diffs of their Edits (see Sides), before what is
-# left is said to be: what is read and held, more than ten times what the
-# largest session here takes (51 MB of transcripts, 330 MB read and held
-# with its copies), the steps of comparing, about two seconds of them and
-# more than a hundred times what that session's Edits took, and a time
-# for what neither foresees, a hundred times what tracing it takes
+# (see Reading), the diffs of their Edits (see Sides) and its captures,
+# before what is left is said to be: what is read and held, of which the
+# transcripts have all but the captures' share (see CAPTURES_SHARE),
+# 3 GB, nine times what the largest session here takes (51 MB of
+# transcripts, 330 MB read and held with its copies), the steps of
+# comparing, about two seconds of them and more than a hundred times what
+# that session's Edits took, and a time for what neither foresees, a
+# hundred times what tracing it takes
 TRACE_SECONDS = 300.0
 TRACE_BYTES = 4 << 30
 TRACE_STEPS = 20_000_000
+# The share of a trace's bytes its transcripts stop short of, one in so
+# many, kept for its captures, which are read after them: a session can
+# write its transcripts to spend all they are given, and is not to leave
+# unread with it the record taken from outside the sandbox. Of
+# TRACE_BYTES, 1 GB, which reads 520,000 packets at CAPTURE_HELD of
+# recorded.py: a capture holds a few thousand as a rule, and 930,000 with
+# every part at its packet limit. Of the dashboard's 768 MB, 192 MB, which
+# reads 98,000, about one part at its limit (PACKET_LIMIT of pcap.py), and
+# leaves its transcripts 576 MB, more than the largest conversation here
+# counts (see TRACE_BYTES of views.py). The captures have what the
+# transcripts left of theirs too.
+CAPTURES_SHARE = 4
 # What each event a trace makes of an entry takes from its budget, over
 # what the line of the entry holds read (see EventsMade of entries.py): the
 # event, and the row of the dashboard's view of it. Of results of a few
@@ -152,6 +166,14 @@ def trace_budget() -> Budget:
     """What the trace of one session may take, see TRACE_BYTES: one for
     each trace, of each session where several are traced."""
     return Budget(TRACE_SECONDS, most_bytes=TRACE_BYTES, most_steps=TRACE_STEPS)
+
+
+def transcripts_budget(budget: Budget) -> Budget:
+    """The part of a trace's budget its transcripts are read within, and
+    the sides of their Edits compared: all of what is left of it but the
+    share kept for its captures, see CAPTURES_SHARE."""
+    left = budget.bytes_left()
+    return budget.short_of(0 if left is None else left // CAPTURES_SHARE)
 
 
 def removed_events(
@@ -477,9 +499,10 @@ def _recorded(
     conversation is live (see _trace_of of api.py): it may be the one the
     session writes, which can go a while without an entry. So is one the
     session left for another, until the session is over. Their captures
-    are read within the trace's budget, after its transcripts, see
-    Recorded.traced. ongoing: the containers known to run, see
-    Recorded.stay."""
+    are read within the trace's budget, after its transcripts, of which
+    they have the share kept for them and what the transcripts left, see
+    CAPTURES_SHARE and Recorded.traced. ongoing: the containers known to
+    run, see Recorded.stay."""
     recorded = Recorded.between(host, first, last, ongoing)
     until = last + HEALTH_MARGIN if recorded.settled else math.inf
     health = (first - HEALTH_MARGIN, until)
@@ -514,18 +537,20 @@ def traced_session(
     happened. The header is of the whole session, the events are the
     chosen ones. Without lines, the events are for their values alone,
     see WalkOptions. Its transcripts are read, and the sides of their
-    Edits compared, within the budget (see trace_budget), and the header
-    says what that left out: the session's own first, then those of its
+    Edits compared, within the budget (see trace_budget) but the share
+    kept for its captures (see transcripts_budget), and the header says
+    what that left out: the session's own first, then those of its
     subagents. Fatal for a budget spent before the session's own is
     read. With remembered, what the last trace made with it worked out
     is not worked out again, and what this one works out is kept in it
     for the next. ongoing: the containers known to run, whose sessions'
     records are taken up to now, see Recorded.stay."""
+    transcripts = transcripts_budget(budget)
     if remembered is None:
-        reading = Reading(budget, made=EVENTS_MADE)
+        reading = Reading(transcripts, made=EVENTS_MADE)
         return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
     with remembered.making():
-        reading = Reading(budget, remembered.lines, EVENTS_MADE)
+        reading = Reading(transcripts, remembered.lines, EVENTS_MADE)
         return _traced(path, host, verbose, budget, chosen, lines, reading, ongoing)
 
 
@@ -540,10 +565,13 @@ def _traced(
     ongoing: frozenset[str] = frozenset(),
 ) -> SessionTrace:
     """The trace of a session as traced_session makes it, its
-    transcripts read by reading."""
+    transcripts read by reading, within the part of the budget it was
+    given (see transcripts_budget), its captures within the whole."""
+    transcripts = reading.budget
     own = _read_within(host, path, reading)
     if own is None:
-        raise Fatal(f"the transcript of {short_id(path)} was not read: {budget.said()}")
+        said = transcripts.said()
+        raise Fatal(f"the transcript of {short_id(path)} was not read: {said}")
     project_dir = project_root(path, host)
     # What its subagents did is in a transcript of each, see subagent_files
     of_subagents = [*subagent_files(path), *removed_subagents(host, path)]
@@ -568,10 +596,10 @@ def _traced(
         # the directories they were started with.
         noted_rows, noted = noted_events(host, *recorded.stay)
     secrets = traced_secrets(host, _mounted(noted))
-    walked = WalkOptions(verbose, lines=lines, secrets=secrets, budget=budget)
+    walked = WalkOptions(verbose, lines=lines, secrets=secrets, budget=transcripts)
     # Spent from here to the end of the walk, the budget was spent by
     # comparing the sides of Edits, or while they were compared
-    spent = budget.spent
+    spent = transcripts.spent
     sides = [_transcript_side(read, project_dir, walked) for read in (own, *subagents)]
     # Before they are placed: a connection names the call it was made
     # during by its number
@@ -582,7 +610,7 @@ def _traced(
             for read, side in zip(subagents, sides[1:], strict=True)
         ],
     )
-    compared_short = lines and spent is None and budget.spent is not None
+    compared_short = lines and spent is None and transcripts.spent is not None
     told = [event for side in sides for event in side.events]
     # Counted from the events: what was read and called is looked
     # through once

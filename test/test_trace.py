@@ -2838,17 +2838,23 @@ class BudgetTest(LauncherTest):
             + events.held * entries_module.events_of(json.loads(line), events.kinds)
             for line in lines
         )
-        budget = Budget(300, most_bytes=room)
+        # And the captures' share, which the transcripts stop short of
+        kept = room // (session_trace.CAPTURES_SHARE - 1)
+        budget = Budget(300, most_bytes=room + kept)
         traced = session_trace.traced_session(own, self.host, False, budget)
         assert self.commands(traced) == ["$ make", "$ echo agent0"]
+        limit = f"past its limit of {room:,} bytes"
         said = (
-            f"NOT ALL READ, past its limit of {room:,} bytes: 1 in part, 2 not"
-            " at all, what is past that is not told"
+            f"NOT ALL READ, {limit}: 1 in part, 2 not at all, what is past that"
+            " is not told"
         )
         assert labelled("transcripts", said) in traced.header
         # Where it stopped, as the trace shows it
-        taken = entries_module.NOT_ALL_TAKEN.format(budget.said())
+        taken = entries_module.NOT_ALL_TAKEN.format(limit)
         assert any(event.fields.get("text") == taken for event in traced.events)
+        # The rest is the captures', which the session that ran then had
+        # none of
+        assert budget.spent is None
         # One budget for each trace, which reads them all
         whole = session_trace.traced_session(own, self.host, False, trace_budget())
         assert len(self.commands(whole)) == 5

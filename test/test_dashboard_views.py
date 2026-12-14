@@ -897,8 +897,9 @@ class HeldToItsBudgetTest(LauncherTest):
         assert entries.events_of(made, kinds) == 2
         assert entries.events_of({**made, "type": "system"}, kinds) == 1
 
-    def captured(self) -> Path:
-        """A conversation of a session whose capture is kept."""
+    def captured(self, between: tuple[dict, ...] = ()) -> Path:
+        """A conversation of a session whose capture is kept, of two
+        prompts with what the session wrote between them."""
         now = time.time() - 600
         captures = Path(self.host.state.captures_dir)
         captures.mkdir(parents=True, exist_ok=True)
@@ -907,7 +908,8 @@ class HeldToItsBudgetTest(LauncherTest):
             "claude-proj", str(self.project), now, capture=CAPTURED, end=now + 60
         )
         records.record_traced_session(self.host, session)
-        return self.write_transcript(CONVERSATION, prompts_at(now + 1, now + 2))
+        entries = [*prompts_at(now + 1), *between, *prompts_at(now + 2)]
+        return self.write_transcript(CONVERSATION, entries)
 
     def counted(self, path: Path, most: int | None = None) -> tuple[int, SessionTrace]:
         """What a trace of a conversation took from a budget of so many
@@ -940,9 +942,33 @@ class HeldToItsBudgetTest(LauncherTest):
             "its capture is NOT READ, the trace is past its limit of" in line
             for line in traced.header
         )
-        # Nor once the transcripts spent the budget
-        _, traced = self.counted(path, without // 2)
-        assert not any(event.kind == Kind.NET for event in traced.events)
+
+    def test_a_capture_is_read_however_the_transcripts_spent_theirs(
+        self, sandbox: None
+    ):
+        # A session writes its transcript to take all a trace has, a line
+        # of a thousand tiny results, each an event, and what it sent from
+        # the sandbox is to be told all the same
+        results = [result(f"t{n}", "x") for n in range(1000)]
+        parts = [part for line in results for part in line["message"]["content"]]
+        junk = {"type": "user", "message": {"role": "user", "content": parts}}
+        path = self.captured((junk,))
+        packets = read_parts(Path(self.host.state.captures_dir, CAPTURED)).packets
+        # The line takes more than the captures' share of a budget it fills
+        assert len(parts) > session_trace.CAPTURES_SHARE * packets
+        whole, traced = self.counted(path)
+        assert any(event.kind == Kind.NET for event in traced.events)
+        # Within what the transcripts alone take: they are read within
+        # all of it but the captures' share, the capture within the rest
+        most = whole - recorded.CAPTURE_HELD * packets
+        took, traced = self.counted(path, most)
+        assert took <= most
+        assert any(event.kind == Kind.NET for event in traced.events)
+        assert not any("its capture is NOT READ" in line for line in traced.header)
+        (said,) = [line for line in traced.header if "NOT ALL READ" in line]
+        part = session_trace.transcripts_budget(Budget(600, most_bytes=most))
+        assert part.most_bytes == most - most // session_trace.CAPTURES_SHARE
+        assert f"past its limit of {part.bytes_said()}: 1 in part" in said
 
 
 class MadeByTest:

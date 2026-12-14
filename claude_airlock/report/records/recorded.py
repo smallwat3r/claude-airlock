@@ -153,7 +153,10 @@ class Recorded:
         takes, see read_capture of pcap.py. What that one held, a read of
         a file past it at the most, is all a capture holds past the
         budget, however full: the captures are as many as the sessions
-        that ran with the conversation, and each can fill its parts."""
+        that ran with the conversation, and each can fill its parts. Of
+        a trace, the budget is the whole of it, whose transcripts were
+        read within all but a share kept for the captures, see
+        CAPTURES_SHARE of session_trace.py."""
         budget = self.budget
         if budget is None or not session.capture:
             return session_capture(self.host, session), ""
