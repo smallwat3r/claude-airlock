@@ -2338,10 +2338,49 @@ button.ev__link[aria-pressed="true"] {
   align-items: center;
 }
 
+/* Bars side by side, as many columns as fit, read across: of a list as
+   wide as the page */
+.ranked--columns {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-ranked-column)), 1fr));
+  column-gap: var(--space-6);
+}
+
+.ranked--columns > .ranked__item {
+  grid-column: auto;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--size-spark-width), 1fr) auto;
+  column-gap: var(--space-3);
+}
+
 .ranked__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A name that picks its item, in the colour of a link, the one picked
+   pressed as a button of the events is */
+.ranked__pick {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 var(--space-1);
+  margin-inline: calc(-1 * var(--space-1));
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ranked__pick:hover {
+  color: var(--color-accent-hover);
+  border-color: currentColor;
+}
+
+.ranked__pick[aria-pressed="true"] {
+  border-color: currentColor;
+  background: var(--color-accent-wash);
 }
 
 /* An item that went wrong, as a row of a table: its bar and its tint as
@@ -3381,7 +3420,7 @@ button.ev__link[aria-pressed="true"] {
 }
 
 /* The time each tool took, its share of the longest's as a bar, where
-   there is room beside the slowest calls over the programs run */
+   there is room beside the slowest calls */
 .tool-share {
   --cells-room: 100%;
   display: block;
@@ -3397,11 +3436,8 @@ button.ev__link[aria-pressed="true"] {
 
 @media (min-width: 72rem) {
   .tools-grid {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  }
-
-  .tools-grid > :first-child {
-    grid-row: span 2;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
   }
 }
 

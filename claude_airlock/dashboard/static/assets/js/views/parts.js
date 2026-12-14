@@ -25,7 +25,7 @@ import { Box, ErrorState, Facts, Loading, Status, Tag, TRACE_ALONE } from "../co
 import { sectionsOf, TABS } from "./outline.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { RankedItem } from "../components/chart.js" */
+/** @import { Picking, RankedItem } from "../components/chart.js" */
 /** @import { Column, Gravity } from "../components/table.js" */
 /** @import { Tone } from "../components/ui.js" */
 /** @import { Query } from "../api.js" */
@@ -317,8 +317,8 @@ const FIRST_LISTED = 12;
  * on a click, as the reader last left it (see Opened). all: how many
  * there are, of a list the API gives cut. wrong: how an item went wrong,
  * where it did. level: that of its title's heading, 3 unless within a
- * box of level 3.
- * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, first?: number, level?: 3 | 4 }} props
+ * box of level 3. picking and columns: see RankedBars.
+ * @param {{ title: string, items: readonly (NamedCount & Pick<RankedItem, "wrong">)[], opened: Opened, all?: number, tone?: Tone, empty: string, first?: number, level?: 3 | 4, picking?: Picking, columns?: boolean }} props
  */
 export function ListBox({
   title,
@@ -329,6 +329,8 @@ export function ListBox({
   empty,
   first = FIRST_LISTED,
   level = 3,
+  picking,
+  columns,
 }) {
   return h(
     Box,
@@ -342,6 +344,8 @@ export function ListBox({
           all,
           open: opened.has(title),
           onOpen: (open) => (open ? opened.add(title) : opened.delete(title)),
+          picking,
+          columns,
         })
       : null,
   );

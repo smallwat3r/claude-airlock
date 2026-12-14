@@ -239,9 +239,9 @@ The overview's boxes:
   events.
 - **tools**: the time each tool's calls took: how many there were, how
   many failed, their total, the average and the longest, each row
-  showing that tool's calls in the events. Then the three slowest calls
-  of the conversation, with why they were made and a button for the
-  rest, and the programs run.
+  showing that tool's calls in the events. Beside it, the three slowest
+  calls of the conversation, with why they were made and a button for
+  the rest.
 
 The other tabs:
 
@@ -279,7 +279,9 @@ The other tabs:
   - After `f` or `c`, the browser's Back returns to the list as it was.
   - `]` and `[` move to the next and the previous row that went wrong.
 - **commands**: every program the sandbox started, with its command
-  line, directory, parent, and where it connected. For a git or `gh`
+  line, directory, parent, and where it connected. Above them, how many
+  times each program ran: click one to list its commands alone, which
+  puts `program:NAME` in the filter, and again to list all of them. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and
   marks those that reach a remote, which `is:remote` lists. Git and `gh`
   commands worth a look are flagged: those that send something out (a
@@ -543,7 +545,7 @@ curl -sH "Authorization: Bearer $TOKEN" http://127.0.0.1:29480/api/v1/overview |
 | `GET .../ID/turns` | its turns, each from a prompt to the next: where its time went, its slowest calls, what it used, changed and reached, and the first lines and the last of what Claude answered last. Also its context over them: what each step read, its compactions and the misses of the cache |
 | `GET .../ID/timeline` | when each call ran and for how long, Claude's own and each subagent's, its steps and the model of each, the runs of each model, the connections it opened, its prompts, compactions and errors of the API, and the span of each turn. The first 4,000 calls and steps are drawn, all counted |
 | `GET .../ID/changes` | the files it changed, each with the calls that changed it and the lines they added and removed. What each changed is in its event |
-| `GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust`, `reached` or `failed` |
+| `GET .../ID/commands[?is=&not_is=&program=&not_program=&q=&sort=&order=&offset=&limit=]` | the programs it started, a page at a time, each with the call it ran under. `is` takes `git`, `remote`, `flagged`, `out`, `rewrite`, `trust`, `reached` or `failed`, `program` the name of a program |
 | `GET /api/v1/stream` | server-sent events of what the running sessions do |
 
 - Every route only reads. Values mean what `--trace` means by them.

@@ -1,6 +1,6 @@
 // What a conversation's tools took, as a section of its overview shows
 // it: the time of each tool's calls, a row each leading to its events,
-// the slowest calls of all, and the programs its sandbox ran.
+// beside the slowest calls of all.
 
 import { h } from "preact";
 import * as fmt from "../format.js";
@@ -8,12 +8,10 @@ import { link } from "../router.js";
 import { whatQuery } from "../filters.js";
 import { firstRows, wrongRow } from "../components/table.js";
 import { Box } from "../components/ui.js";
-import { programsLive } from "./live.js";
-import { FailedCount, ListBox } from "./parts.js";
+import { FailedCount } from "./parts.js";
 import { SlowestCalls } from "./turns.js";
 
 /** @import { Column } from "../components/table.js" */
-/** @import { Opened } from "./parts.js" */
 /** @import { ToolTimed, TraceRead } from "../types" */
 
 // The level of the titles of the section's boxes, within its own of 3
@@ -60,12 +58,10 @@ const toolColumns = (longest) => [
 /**
  * What the tools took, see the module: the first so many of each list,
  * then all on a click
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened, first: number }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
  */
-export function ToolsSection({ slug, id, trace, live, opened, first }) {
-  const { tally, timed } = trace;
-  // Of a session whose programs show as it runs, none so far
-  const yet = programsLive(trace.id, live);
+export function ToolsSection({ slug, id, trace, first }) {
+  const { timed } = trace;
   const longest = Math.max(0, ...timed.tools.map((one) => one.seconds));
   return h(
     "div",
@@ -99,14 +95,5 @@ export function ToolsSection({ slug, id, trace, live, opened, first }) {
       { title: "slowest calls", level: BOX_LEVEL, empty: "no call took any time" },
       timed.slowest.length ? h(SlowestCalls, { calls: timed.slowest, slug, id }) : null,
     ),
-    h(ListBox, {
-      title: "programs run",
-      items: tally.programs,
-      opened,
-      all: tally.counted.programs.all,
-      empty: yet ? "none yet" : "none recorded (CLAUDE_AIRLOCK_PROC_LOG)",
-      first,
-      level: BOX_LEVEL,
-    }),
   );
 }

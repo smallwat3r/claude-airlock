@@ -1,6 +1,8 @@
 // The programs a conversation's sandbox started, as its commands tab
-// lists them a page at a time, filtered by a query (is:git is:flagged
-// and words of the command line or its directory): each with its command
+// lists them a page at a time under how many times each program ran, a
+// click on one choosing its commands, filtered by a query (is:git
+// is:flagged program:node and words of the command line or its
+// directory): each with its command
 // line, why the call it ran under was made and how that ended, the
 // directory it started in, the program that started it, where it
 // connected, and of git and gh what calls for a look. A row opens on all
@@ -15,21 +17,24 @@ import { link } from "../router.js";
 import { followQuery } from "../filters.js";
 import { Lines, outcomeOf } from "../components/events.js";
 import { listCount, pagedTable } from "../components/paged.js";
-import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
+import { FilterInput, parseQuery, Presets, toggledQuery, useFilter } from "../components/search.js";
 import { wrongRow } from "../components/table.js";
 import { Empty, ErrorState, Facts, Loading, Tag } from "../components/ui.js";
 import { programsLive } from "./live.js";
 import { destinationName, DestinationNotes } from "./net.js";
-import { CutShort, EventsLink, eventsTitle, shellQuoted } from "./parts.js";
+import { CutShort, EventsLink, eventsTitle, ListBox, shellQuoted } from "./parts.js";
 
 /** @import { Query } from "../api.js" */
+/** @import { Filter } from "../components/search.js" */
 /** @import { Column, Gravity } from "../components/table.js" */
+/** @import { Opened } from "./parts.js" */
 /** @import { Command, CommandCounts, CommandFlag, CommandsPage, Destination, EventAnswer, RanUnder, TraceRead } from "../types" */
 
 const TYPING_MS = 220;
-// The key of the query of the commands, and the choices its presets
+// The keys of the query of the commands, and the choices its presets
 // write, each with how many it finds as the trace counts them
-const COMMAND_KEYS = ["is"];
+const PROGRAM_KEY = "program";
+const COMMAND_KEYS = ["is", PROGRAM_KEY];
 /** @type {readonly { label: string, query: string, count: (counts: CommandCounts) => number }[]} */
 const COMMAND_PRESETS = [
   { label: "all", query: "", count: (counts) => counts.all },
@@ -46,6 +51,8 @@ const FLAG_TONES = Object.freeze({ out: "warning", rewrite: "critical", trust: "
 const GRAVEST_FIRST = ["critical", "serious", "warning"];
 // The most places a command's cell names, the others counted after them
 const MOST_PLACES_NAMED = 2;
+// The programs named at first above the commands, the rest on a click
+const FIRST_PROGRAMS = 6;
 
 /**
  * What the API is asked for a query of the commands, see CommandQuery of
@@ -58,8 +65,47 @@ function commandsAsked(text) {
   return {
     is: (terms.is ?? []).slice(0, MOST_NAMES),
     not_is: (against.is ?? []).slice(0, MOST_NAMES),
+    program: (terms[PROGRAM_KEY] ?? []).slice(0, MOST_NAMES),
+    not_program: (against[PROGRAM_KEY] ?? []).slice(0, MOST_NAMES),
     q: free.slice(0, MOST_TEXTS),
   };
+}
+
+/**
+ * The word of a query that chooses the commands of a program: its name
+ * in quotes where it holds what would end it or make a list of it
+ * @param {string} name
+ */
+export const programWord = (name) =>
+  /[\s,"]/.test(name) ? `${PROGRAM_KEY}:"${name.replaceAll('"', "")}"` : `${PROGRAM_KEY}:${name}`;
+
+/**
+ * How many times each program ran, the most first, a click on one
+ * choosing its commands in the filter, and again letting go of them
+ * @param {{ trace: TraceRead, filter: Filter, opened: Opened }} props
+ */
+function ProgramsRun({ trace, filter, opened }) {
+  const { programs, counted } = trace.tally;
+  const asked = parseQuery(filter.text, COMMAND_KEYS).terms[PROGRAM_KEY] ?? [];
+  const picked =
+    asked.length === 1
+      ? (programs.find((one) => one.name.toLowerCase() === asked[0])?.name ?? null)
+      : null;
+  return h(ListBox, {
+    title: "programs run",
+    items: programs,
+    opened,
+    all: counted.programs.all,
+    empty: "none recorded",
+    first: FIRST_PROGRAMS,
+    columns: true,
+    picking: {
+      picked,
+      title: (name) => `The commands of ${name}, or all of them again`,
+      onPick: (name) =>
+        filter.set(toggledQuery(programWord(name), filter.typed.value, [PROGRAM_KEY])),
+    },
+  });
 }
 
 /**
@@ -476,9 +522,9 @@ function useReadsSince(made) {
 
 /**
  * The programs the sandbox started, see the module
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened }} props
  */
-export function CommandsTab({ slug, id, trace, live }) {
+export function CommandsTab({ slug, id, trace, live, opened }) {
   const filter = useFilter("", { delay: TYPING_MS, kept: false });
   const [said, setSaid] = useState(/** @type {{ answer: CommandsPage } | null} */ (null));
   const reloads = useReadsSince(trace.made);
@@ -491,6 +537,7 @@ export function CommandsTab({ slug, id, trace, live }) {
           hint: "the programs a session starts are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
         });
   return [
+    h(ProgramsRun, { trace, filter, opened }),
     h(
       "div",
       { class: "toolbar" },
@@ -505,9 +552,9 @@ export function CommandsTab({ slug, id, trace, live }) {
       }),
       h(FilterInput, {
         filter,
-        placeholder: "is:git is:flagged is:failed is:reached -is:git words",
+        placeholder: "is:git is:flagged is:failed program:node -is:git words",
         label:
-          "Filter the commands: is:git, remote, flagged, failed, out, rewrite, trust or reached, a minus for the opposite, and words of the command line or its directory",
+          "Filter the commands: is:git, remote, flagged, failed, out, rewrite, trust or reached, program: and the name of a program, a minus for the opposite, and words of the command line or its directory",
       }),
       h(
         "div",

@@ -171,10 +171,13 @@ class PlacesAsked(PageAsked):
 
 class CommandsAsked(PageAsked):
     """What GET .../commands takes, see CommandQuery: in the order they
-    ran unless asked otherwise."""
+    ran unless asked otherwise. A program is named as a tool is, a name
+    with a comma in it whole too (see names)."""
 
     is_: Annotated[Names, Field(alias="is")] = []
     not_is: Names = []
+    program: Names = []
+    not_program: Names = []
     q: Words = []
     sort: Annotated[str, _sorted_by(frozenset(CommandSort))] = CommandSort.WHEN
     order: Order = "asc"
@@ -183,6 +186,8 @@ class CommandsAsked(PageAsked):
         return CommandQuery(
             is_=lowered(self.is_),
             not_is=lowered(self.not_is),
+            programs=names(self.program),
+            not_programs=names(self.not_program),
             texts=searched(self.q),
             sort=self.sort,
             descending=self.descending,

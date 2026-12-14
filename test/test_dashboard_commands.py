@@ -123,3 +123,23 @@ def test_a_page_far_down_a_long_list_is_given_with_no_room_to_write(tmp_path: Pa
                     pids = first[::-1] if descending and sort in ordered else last
                     assert total == SPILLED
                     assert [one["pid"] for one in said] == pids, (sort, descending)
+
+
+def test_commands_are_chosen_by_the_name_of_their_program():
+    events = [
+        ran(10, 1, "node", "server.js"),
+        ran(11, 1, "npm", "run", "node-build", when=2.0),
+        ran(12, 1, "Node", "x.js", when=3.0),
+        ran(13, 1, "bash", "-c", "true", when=4.0),
+    ]
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    view = made_view(Path("c.jsonl"), trace, 9.0)
+
+    def chosen(query: CommandQuery) -> list[int]:
+        return [one["pid"] for one in view.commands(query, 0, 100)[1]]
+
+    # By the program, not by a word of its command line, in either case
+    assert chosen(CommandQuery(programs=frozenset({"node"}))) == [10, 12]
+    assert chosen(CommandQuery(programs=frozenset({"node", "bash"}))) == [10, 12, 13]
+    assert chosen(CommandQuery(not_programs=frozenset({"node"}))) == [11, 13]
+    assert chosen(CommandQuery(programs=frozenset({"nothing"}))) == []

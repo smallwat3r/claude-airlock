@@ -404,6 +404,10 @@ def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
         clause, values = _command_is(what)
         clauses.append(f"NOT ({clause})")
         given += values
+    for programs, among in ((query.programs, "IN"), (query.not_programs, "NOT IN")):
+        if programs:
+            clauses.append(f"name {among} ({', '.join('?' * len(programs))})")
+            given += [_held(known_lower(name)) for name in sorted(programs)]
     for text in query.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))

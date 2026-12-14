@@ -251,8 +251,10 @@ class CommandSort(enum.StrEnum):
 @dataclass(frozen=True)
 class CommandQuery:
     """What a list of the commands of a conversation takes: those that
-    are each of is (see CommandIs), those not of each, and with every text
-    in their command line, their directory or their why (see Command.text).
+    are each of is (see CommandIs), those not of each, those of any of
+    the programs and of none of not_programs, by their name for short (see
+    program_name), and with every text in their command line, their
+    directory or their why (see Command.text).
     In the order of sort, see CommandSort, the order they ran in by
     default. Those the order does not tell apart in the order they ran,
     and those without what it is by last, whichever way, as ordered of
@@ -260,6 +262,8 @@ class CommandQuery:
 
     is_: frozenset[str] = frozenset()
     not_is: frozenset[str] = frozenset()
+    programs: frozenset[str] = frozenset()
+    not_programs: frozenset[str] = frozenset()
     texts: tuple[str, ...] = ()
     sort: str = CommandSort.WHEN
     descending: bool = False

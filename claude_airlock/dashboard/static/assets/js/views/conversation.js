@@ -661,13 +661,13 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     },
     tools: {
       count: trace.figures.calls,
-      render: () => h(ToolsSection, { slug, id, trace, live, opened, first: FIRST_ROWS }),
+      render: () => h(ToolsSection, { slug, id, trace, first: FIRST_ROWS }),
     },
   };
   /** @type {Record<PanelId, TabBody>} */
   const panels = {
     events: { count: trace.events, keep: true, render: () => timeline },
-    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live }) },
+    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live, opened }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
     files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
     network: {

@@ -570,6 +570,15 @@ export function LineChart({
 }
 
 /**
+ * What picks an item of RankedBars by its name: the name picked, none for
+ * none, what a name's button says it does, and what is told of a click
+ * @typedef {object} Picking
+ * @property {string | null} picked
+ * @property {(name: string) => string} title
+ * @property {(name: string) => void} onPick
+ */
+
+/**
  * The largest of a list, a line each: its name, a bar of its share of the
  * largest, and its figure, as a terminal histogram draws them. Past most,
  * the rest come on a click of the line that counts them, a page at a time
@@ -578,8 +587,10 @@ export function LineChart({
  * click, for a list drawn again to keep them as they were. all: how many
  * there are, of a list given cut, those past it said at its end. An item
  * that went wrong is marked as a row of a table is, with a tag that says
- * how.
- * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number }} props
+ * how. With picking, each name is a button that picks its item, the one
+ * picked pressed, see Picking. columns: the lines side by side, as many
+ * as fit, for a list as wide as the page.
+ * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number, picking?: Picking, columns?: boolean }} props
  */
 export function RankedBars({
   items,
@@ -590,6 +601,8 @@ export function RankedBars({
   open: opened = false,
   onOpen,
   all = items.length,
+  picking,
+  columns = false,
 }) {
   const [open, setOpen] = useState(opened);
   const pages = useHeldPages(items.length);
@@ -613,7 +626,12 @@ export function RankedBars({
       : items.slice(0, most);
   return h(
     "ol",
-    { class: "ranked", "aria-label": label, ref: pages.list, "data-paged": "" },
+    {
+      class: cx("ranked", columns && "ranked--columns"),
+      "aria-label": label,
+      ref: pages.list,
+      "data-paged": "",
+    },
     shown.map((item) =>
       h(
         "li",
@@ -629,7 +647,19 @@ export function RankedBars({
               h("span", { class: "cell-name" }, item.name),
               h(Tag, { tone: item.wrong.gravity }, item.wrong.tag),
             )
-          : h("span", { class: "ranked__name" }, item.name),
+          : picking
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "ranked__name ranked__pick",
+                  "aria-pressed": String(picking.picked === item.name),
+                  title: picking.title(item.name),
+                  onClick: () => picking.onPick(item.name),
+                },
+                item.name,
+              )
+            : h("span", { class: "ranked__name" }, item.name),
         h("span", {
           class: cx("ranked__track", tone && `ranked__track--${tone}`),
           style: { "--share": String(item.value / top) },
