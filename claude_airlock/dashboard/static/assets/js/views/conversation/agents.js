@@ -8,7 +8,7 @@ import { cx } from "../../dom.js";
 import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { followQuery } from "../../filters.js";
-import { firstRows, wrongRow } from "../../components/table.js";
+import { firstRows } from "../../components/table.js";
 import { Facts } from "../../components/ui.js";
 import { EventsLink, FailedCount, SaidStart } from "../parts.js";
 
@@ -151,7 +151,6 @@ export function AgentsSection({ slug, id, trace, first }) {
       descending: false,
       columns: AGENT_COLUMNS,
       rowHref: (one) => link.events(slug, id, followQuery(one.link)),
-      rowClass: (one) => wrongRow(one.failed ? "critical" : null),
       detail: (one) => h(AgentDetail, { one, slug, id }),
       empty: "no subagent",
       compact: true,

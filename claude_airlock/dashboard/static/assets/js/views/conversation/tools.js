@@ -6,7 +6,7 @@ import { h } from "preact";
 import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { whatQuery } from "../../filters.js";
-import { firstRows, wrongRow } from "../../components/table.js";
+import { firstRows } from "../../components/table.js";
 import { Box } from "../../components/ui.js";
 import { FailedCount } from "../parts.js";
 import { SlowestCalls } from "./turns.js";
@@ -83,7 +83,6 @@ export function ToolsSection({ slug, id, trace, first }) {
           sortBy: "seconds",
           columns: toolColumns(longest),
           rowHref: (one) => link.events(slug, id, whatQuery(one.what)),
-          rowClass: (one) => wrongRow(one.failed ? "critical" : null),
           empty: "no tool was called",
           compact: true,
         },

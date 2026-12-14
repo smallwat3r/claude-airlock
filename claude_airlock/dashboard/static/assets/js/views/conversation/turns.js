@@ -14,7 +14,7 @@ import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { LineChart } from "../../components/chart.js";
 import { followQuery, turnQuery } from "../../filters.js";
-import { firstRows, wrongRow } from "../../components/table.js";
+import { firstRows } from "../../components/table.js";
 import { Empty, Facts, Tag, useFirst } from "../../components/ui.js";
 import {
   CutShort,
@@ -476,7 +476,6 @@ export function TurnsSection({ slug, id, trace, first }) {
         descending: false,
         columns: turnColumns(longest),
         rowHref: (turn) => link.events(slug, id, turnQuery(turn.n)),
-        rowClass: (turn) => wrongRow(turn.failed ? "critical" : turn.wrong ? "serious" : null),
         detail: (turn) => h(TurnDetail, { turn, slug, id }),
         empty: "no turn",
         compact: true,
