@@ -158,6 +158,12 @@ SETTING = variable("dashboard")
 PORT = 29480
 PORTS_TRIED = 20
 LOOPBACK = "127.0.0.1"
+# The name the address to open is printed with, one under localhost (see
+# UNDER_LOCALHOST of access.py): the browser keeps the dashboard's cookie
+# for that name alone, where one of 127.0.0.1 goes to every port of it,
+# and still takes the page for a secure one, which copying to the
+# clipboard needs
+ADDRESS_NAME = "airlock.localhost"
 # Of the dashboard's container: the megabytes of memory it may use, the
 # traces it keeps of the conversations looked at the most of it, and the
 # most processes and threads, those of the docker CLI it runs among them
@@ -469,7 +475,7 @@ def _way_in(host: Host, port: int) -> str:
         raise Fatal(
             f"the dashboard's address cannot be made, no code is kept in {kept}: {why}"
         ) from None
-    return entry_url(LOOPBACK, port, code)
+    return entry_url(ADDRESS_NAME, port, code)
 
 
 def _free_port() -> int:

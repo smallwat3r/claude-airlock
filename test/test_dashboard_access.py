@@ -45,7 +45,18 @@ class AccessTest:
         assert access.host_name(header) == name
 
     @pytest.mark.parametrize(
-        "header", ["localhost:29480", "127.0.0.1:29480", "[::1]:29480", "LOCALHOST"]
+        "header",
+        [
+            "localhost:29480",
+            "127.0.0.1:29480",
+            "[::1]:29480",
+            "LOCALHOST",
+            # Names under localhost, which browsers take to the loopback
+            "airlock.localhost:29480",
+            "Airlock.LocalHost",
+            "claude.airlock.localhost",
+            "a-1.localhost:80",
+        ],
     )
     def test_a_name_of_the_loopback_is_answered(self, header: str):
         assert Access(GIVEN, PORT).allowed_host(header)
@@ -56,7 +67,17 @@ class AccessTest:
             # A name an attacker has resolve to the loopback (DNS rebinding)
             "127.0.0.1.nip.io:29480",
             "localhost.evil.example",
+            "airlock.localhost.evil.example",
             "evil.example",
+            # What is not a name under localhost
+            ".localhost",
+            "airlock..localhost",
+            "-airlock.localhost",
+            "airlock-.localhost",
+            "air_lock.localhost",
+            "airlocklocalhost",
+            "airlock.localhost.",
+            "a" * 64 + ".localhost",
             # Docker Desktop's name of the host, which a session reaches
             "host.docker.internal:29480",
             "0.0.0.0:29480",

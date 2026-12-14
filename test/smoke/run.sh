@@ -351,7 +351,7 @@ dashboard() {
     kill -0 "${launcher}" 2>/dev/null; do
     sleep 1
     waited=$((waited + 1))
-    address="$(grep -o 'http://127\.0\.0\.1:[0-9]*/?code=[A-Za-z0-9_-]*' "${said}" || true)"
+    address="$(grep -o 'http://airlock\.localhost:[0-9]*/?code=[A-Za-z0-9_-]*' "${said}" || true)"
   done
   if [ -z "${address}" ]; then
     fail "--dashboard printed no address, see below"

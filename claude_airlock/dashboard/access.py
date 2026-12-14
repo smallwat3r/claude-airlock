@@ -62,6 +62,11 @@ MOST_CODE_FILE = 64
 # forwarded over SSH (ssh -L) reaches the dashboard from a port of the
 # user's choice
 LOOPBACK_NAMES = frozenset(("localhost", "127.0.0.1", "[::1]"))
+# A name under localhost, such as airlock.localhost, is one of the
+# loopback's too: browsers take such names there themselves, and no DNS
+# server answers for them (RFC 6761), so no site can make its own lead
+# there. Labels of letters, digits and hyphens alone, as DNS has them
+UNDER_LOCALHOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost")
 # The cookie lasts thirty days: the token outlives the dashboard's
 # container, which comes and goes with the sessions
 COOKIE_SECONDS = 30 * 24 * 3600
@@ -256,8 +261,11 @@ class Access:
 
     def allowed_host(self, header: str | None) -> bool:
         """Whether a request was made to a name of the loopback, see
-        LOOPBACK_NAMES."""
-        return host_name(header) in LOOPBACK_NAMES
+        LOOPBACK_NAMES and UNDER_LOCALHOST."""
+        name = host_name(header)
+        if name is None:
+            return False
+        return name in LOOPBACK_NAMES or UNDER_LOCALHOST.fullmatch(name) is not None
 
     def authorised(self, authorization: str | None, cookie: str | None) -> bool:
         """Whether a request has the token, by its Authorization and its

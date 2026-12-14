@@ -22,6 +22,7 @@ from claude_airlock import docker
 from claude_airlock.dashboard.access import (
     CODE,
     TOKEN,
+    Access,
     Codes,
     read_token,
     token_mark,
@@ -145,7 +146,7 @@ class DashboardTest(LauncherTest):
 
     def way_in(self, said: str, port: str) -> str:
         """The code of the one address something said, of the port."""
-        head = f"http://127.0.0.1:{port}/?code="
+        head = f"http://{sidecar.ADDRESS_NAME}:{port}/?code="
         assert said.count(head) == 1, said
         code = said.split(head)[1][:43]
         assert CODE.fullmatch(code)
@@ -316,6 +317,11 @@ class StartTest(DashboardTest):
         published = [arg for arg in run if arg.startswith(("--publish", "-p"))]
         assert published == [f"--publish=127.0.0.1:{port}:{sidecar.PORT}"]
         assert f"--network={sidecar.DASHBOARD_WEB}" in run
+
+    def test_the_name_it_is_printed_with_is_one_it_answers(self):
+        assert Access("A" * 43, sidecar.PORT).allowed_host(
+            f"{sidecar.ADDRESS_NAME}:{sidecar.PORT}"
+        )
 
     def test_confined(self):
         self.wanted()
@@ -1096,7 +1102,7 @@ class CommandTest(DashboardTest):
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
         out, err = capfd.readouterr()
         code = self.way_in(out, port)
-        assert out == f"http://127.0.0.1:{port}/?code={code}\n"
+        assert out == f"http://{sidecar.ADDRESS_NAME}:{port}/?code={code}\n"
         assert Codes(str(self.place(sidecar.CODES))).take(code)
         assert self.token() not in out + err
         assert "lets one browser in, once and within 60 seconds" in err
@@ -1124,7 +1130,10 @@ class CommandTest(DashboardTest):
         assert sidecar.dashboard(always, self.host, ["--url"]) == 0
         port = self.run_of(DASHBOARD)[-1].removeprefix("--port=")
         out, err = capfd.readouterr()
-        assert out == f"http://127.0.0.1:{port}/?code={self.way_in(out, port)}\n"
+        assert (
+            out
+            == f"http://{sidecar.ADDRESS_NAME}:{port}/?code={self.way_in(out, port)}\n"
+        )
         assert "It stays up after the last session" in err
         calls = self.calls()
         started = calls.index(self.run_of(DASHBOARD))

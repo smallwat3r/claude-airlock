@@ -24,10 +24,10 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
 ```
 
 `--dashboard` prints an address such as
-`http://127.0.0.1:29480/?code=...`. Open it within a minute: the code
-lets one browser in, once, and the browser then keeps the dashboard's
-key as a cookie for 30 days, so a bookmark of `http://127.0.0.1:29480`
-works. A page left open longer than that says it is locked, and
+`http://airlock.localhost:29480/?code=...`. Open it within a minute: the
+code lets one browser in, once, and the browser then keeps the
+dashboard's key as a cookie for 30 days, so a bookmark of
+`http://airlock.localhost:29480` works. A page left open longer than that says it is locked, and
 recovers once you open a fresh address from `--dashboard` in another
 tab.
 
@@ -56,8 +56,13 @@ it, locking out every browser that held the old one.
   with `--dashboard`. It is rebuilt when the checkout changes, which
   restarts the dashboard and cuts off the pages that are open. Errors
   at its start are in `~/.local/state/claude-airlock/dashboard/log`.
-- **Where.** On the host's loopback only, at `http://127.0.0.1:29480`,
-  or the next free port up to 29499.
+- **Where.** On the host's loopback only, at
+  `http://airlock.localhost:29480`, or the next free port up to 29499.
+  Any other name ending in `.localhost` works too, as do `localhost` and
+  `127.0.0.1`, but the browser keeps the key for the name you opened.
+  Chrome, Edge and Firefox find these names by themselves. If yours says
+  it cannot find the server, add `127.0.0.1 airlock.localhost` to
+  `/etc/hosts`.
 - **From another machine**, forward the port over SSH and open the
   address `--dashboard` printed:
 

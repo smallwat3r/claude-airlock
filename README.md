@@ -317,8 +317,8 @@ claude-airlock --dashboard --new-key # a new key, locking out browsers that had 
   seconds, and the last session to end removes it, unless `--dashboard`
   is holding it open. `CLAUDE_AIRLOCK_DASHBOARD=always` leaves it up
   after the last session, `0` keeps sessions from starting it.
-- **Where.** On the host's loopback only, at `http://127.0.0.1:29480` or
-  the next free port. The address `--dashboard` prints lets one browser
+- **Where.** On the host's loopback only, at
+  `http://airlock.localhost:29480` or the next free port. The address `--dashboard` prints lets one browser
   in, once, within a minute.
 - **Kept apart from the sessions.** It runs in its own container, on
   networks no session is on, and its key is stored where no session can
