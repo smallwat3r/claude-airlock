@@ -199,7 +199,11 @@ _FILLERS_SPACED = f"{_EMPHASIS}{_UNSHOWN}{_NOT_SPACING}"
 # looked at behind it: a pattern that started ahead of the run would be
 # tried at every character of a text, and one that looked for a word
 # character around each _ would take the square of the length of a run.
-_UNDERLINED = re.compile(r"_(?:(?<=[^\W_]_)_*(?!\w)|(?<!\w_)(?:_*(?=[^\W_])|_+(?!\w)))")
+# The rest of a run is taken whole and not given back a _ at a time, as
+# only its end can be followed by anything but a _.
+_UNDERLINED = re.compile(
+    r"_(?:(?<=[^\W_]_)_*+(?!\w)|(?<!\w_)(?:_*+(?=[^\W_])|_++(?!\w)))"
+)
 # The same as the fillers but for what a path is written with, which is
 # left where what was found is shown (see _as_shown): a ~ ahead of the
 # first / of a path, a * next to a /, and a _ at either end of a name
