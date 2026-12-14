@@ -16,6 +16,7 @@ import os
 import re
 import time
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -103,6 +104,9 @@ NOT_ALL_HELD = "(the rest of the transcript was not read, it holds too much to k
 # all the transcripts of a whole left, with why as its budget says it, see
 # Reading
 NOT_ALL_TAKEN = "(the rest of the transcript was not read, the reading is {})"
+# The kinds of entry whose blocks a walk makes events of, see events_of:
+# a prompt or a result, and a reply
+OF_BLOCKS = (Entry.USER, Entry.ASSISTANT)
 # Of a session id, as much as names it in a line
 SHORT_ID = 8
 # Of the title of a session, as much as is shown
@@ -369,15 +373,15 @@ def _entries_in(
     budget: Budget | None = None,
     start: int = 0,
     worked: Worked[bytes, tuple[dict | None, int]] | None = None,
-    each_event: int = 0,
+    made: EventsMade | None = None,
 ) -> tuple[TranscriptRead, bool]:
     """The entries of an open transcript as read_transcript has them, of
     the lines after the one the byte before start is in, with whether
     the budget left some unread. With a budget each line takes from it
     what it holds once read (see held_size), or how far the reading went
     past it when that is more, of one too long to hold that is read
-    through all the same, and each_event for each event its entry is
-    made into (see events_of): once that would spend it, an entry says
+    through all the same, and what the events its entry is made into
+    take, as made counts them: once that would spend it, an entry says
     the rest was not read and why, see NOT_ALL_TAKEN. The entry of each
     line as worked has it, see _worked_entry_of."""
     entries: list[dict] = []
@@ -392,8 +396,8 @@ def _entries_in(
             entries.append(Unreadable(NOT_ALL_HELD))
             return TranscriptRead(entries, False), False
         moved, at = file.tell() - at, file.tell()
-        made = each_event * events_of(entry) if entry else 0
-        if budget is not None and not budget.take(size=max(moved, takes) + made):
+        events = made.held * events_of(entry, made.kinds) if made and entry else 0
+        if budget is not None and not budget.take(size=max(moved, takes) + events):
             entries.append(Unreadable(NOT_ALL_TAKEN.format(budget.said())))
             return TranscriptRead(entries, False), True
         if entry:
@@ -408,12 +412,30 @@ def _entries_in(
     return TranscriptRead(entries, True), False
 
 
-def events_of(entry: dict) -> int:
-    """About how many events a trace makes of an entry: one for each part
-    of its message, one for an entry of none."""
-    message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    return max(1, len(content)) if isinstance(content, list) else 1
+@dataclass(frozen=True)
+class EventsMade:
+    """What a reading whose entries are made into events takes from its
+    budget for those, over what each line holds read (see Reading): held
+    for each event, and the kinds of block a walk makes an event of,
+    those of BLOCK_READERS of transcript.py, see events_of."""
+
+    held: int
+    kinds: frozenset[str]
+
+
+def events_of(entry: dict, kinds: frozenset[str]) -> int:
+    """About how many events a trace makes of an entry: one for each
+    block of its message of one of those kinds, one for an entry of
+    none. A walk reads the blocks of the entries of OF_BLOCKS alone, by
+    their kind, as _untold_kind of transcript.py tells them, and makes
+    nothing of the rest of what a message holds: a line of a million {}
+    is to take from a budget what it holds read, not a million events.
+    Every line read is counted, in one pass over its blocks."""
+    content = message_content(entry)
+    if not isinstance(content, list) or entry.get("type") not in OF_BLOCKS:
+        return 1
+    told = (block.get("type") for block in content if isinstance(block, dict))
+    return max(1, sum(isinstance(kind, str) and kind in kinds for kind in told))
 
 
 class Taken(NamedTuple):
@@ -445,21 +467,21 @@ class Reading:
 
     With worked, the entry of a line read before is taken as it was
     read, see _worked_entry_of: each line takes from the budget all the
-    same. With each_event, each line takes that too for each event its
-    entry is made into (see events_of), for a reading that makes them:
-    what a line holds read does not bound them, a line of many small
-    parts is made into as many events, each of which takes more than its
-    part of the line."""
+    same. With made, each line takes too what the events its entry is
+    made into take (see EventsMade), for a reading that makes them: what
+    a line holds read does not bound them, a line of many small blocks
+    is made into as many events, each of which takes more than its part
+    of the line."""
 
     def __init__(
         self,
         budget: Budget,
         worked: Worked[bytes, tuple[dict | None, int]] | None = None,
-        each_event: int = 0,
+        made: EventsMade | None = None,
     ) -> None:
         self.budget = budget
         self._worked = worked
-        self._each_event = each_event
+        self._made = made
         self._files: set[tuple[int, int]] = set()
         self.left = 0
         self.cut = 0
@@ -512,7 +534,7 @@ class Reading:
                 budget=self.budget,
                 start=start,
                 worked=self._worked,
-                each_event=self._each_event,
+                made=self._made,
             )
         self.cut += cut
         return Taken(read.entries, read.whole, cut)
