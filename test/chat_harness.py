@@ -50,10 +50,13 @@ RESIZES = 100
 BURST = 3
 SIZES = ((80, 24), (50, 20), (120, 30), (40, 16), (203, 57), (60, 24))
 RESIZE_GAP = 0.01
-# Seconds read after a line entered between two bursts: more than the
-# console waits for the rest of a paste, a line entered sooner after the
-# last would be pasted with it
-ENTERED_GAP = 2 * console.PASTE_WAIT
+# What a chat writes once it reads the next line, after one entered
+# between two bursts: its prompt on a row of its own, under the head,
+# with either library. The next is entered once that is seen, not after a
+# pause: the console takes what comes right after a line for the rest of
+# a paste, and at a machine that holds the chat up for longer, the next
+# line would be pasted with the last, and each one after it
+PROMPTED_AGAIN = "\r\n> "
 # Seconds between two resizes of a window dragged on without a pause, see
 # Resizable.dragged_until: less than readline takes to start reading a line
 DRAG_STEP = 0.0005
@@ -756,15 +759,17 @@ class LineModeTest(LauncherTest):
         """For a step at a terminal: its window made larger and smaller
         again and again, as one that is dragged (see RESIZES), reading
         what is written meanwhile as a terminal does, and what is given
-        to enter typed after each burst. At the end 100 columns wide, as
+        to enter typed after each burst, the next burst once the chat
+        reads again (see PROMPTED_AGAIN). At the end 100 columns wide, as
         at_a_terminal has it."""
         for burst in range(bursts):
             for size in range(BURST):
                 self.terminal.resize(*SIZES[(burst + size) % len(SIZES)])
             self.terminal.read_for(RESIZE_GAP)
             if entered:
+                typed = len(self.terminal.seen)
                 self.terminal.type(entered)
-                self.terminal.read_for(ENTERED_GAP)
+                self.terminal.read_until(PROMPTED_AGAIN, typed)
         self.terminal.resize(100, 24)
 
     def session_calls(self) -> list[list[str]]:
