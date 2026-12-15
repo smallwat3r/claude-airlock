@@ -18,6 +18,8 @@ import {
   pointedAt,
   pointedHref,
   pointedSaid,
+  runOn,
+  secondsPerPixel,
   timelineSaid,
   timeTicks,
   turnZoom,
@@ -92,6 +94,58 @@ test("a call said to run past the timeline's end is drawn to its end, or to its 
   assert.deepEqual(activity({ ...NOTHING, start: null, end: null, calls: [call(5, 2, "Read")] }), [
     [5, 7],
   ]);
+});
+
+test("a session that runs has its timeline run on to now, what still runs with it", () => {
+  const answer = {
+    ...NOTHING,
+    end: 1200,
+    turns: [
+      { n: 1, start: 1000, took: 50, prompt: "go" },
+      { n: 2, start: 1100, took: 100, prompt: "build" },
+    ],
+    calls: [call(1110, 20, "Read"), call(1150, 50, "Bash", { running: true })],
+  };
+  const on = runOn(answer, 1500);
+  assert.equal(on.end, 1500);
+  // The call whose result has not come, and its turn with it
+  assert.deepEqual(
+    on.calls.map((one) => one.seconds),
+    [20, 350],
+  );
+  assert.deepEqual(
+    on.turns.map((turn) => turn.took),
+    [50, 400],
+  );
+  // The axis ends at now, the last moments before it a run of their own
+  // where nothing happened since a pause before them
+  assert.deepEqual(activity(on, null, 1500).at(-1), [1100, 1500]);
+  const idle = runOn({ ...answer, calls: [call(1110, 20, "Read")] }, 1500);
+  assert.deepEqual(
+    idle.turns.map((turn) => turn.took),
+    [50, 100],
+  );
+  const spans = activity(idle, null, 1500);
+  assert.deepEqual(spans.at(-1), [1494, 1500]);
+  const axis = foldedAxis(spans, null, 0, 1000);
+  assert.equal(axis.to, 1500);
+  assert.equal(axis.folds.length, 1);
+  // A call of an earlier turn that still runs does not have the last
+  // run on with it
+  const older = { ...answer, calls: [call(1010, 20, "Bash", { running: true })] };
+  assert.deepEqual(
+    runOn(older, 1500).turns.map((turn) => turn.took),
+    [50, 100],
+  );
+  // As made, of a time not past its end
+  assert.equal(runOn(answer, 1200), answer);
+  assert.equal(runOn({ ...answer, end: null }, 1500).end, null);
+});
+
+test("the end of a live timeline moves on by a pixel, a second at the least", () => {
+  assert.equal(secondsPerPixel(foldedAxis([[0, 1200]], null, 0, 100)), 12);
+  assert.equal(secondsPerPixel(foldedAxis([[0, 10]], null, 0, 100)), 1);
+  assert.equal(secondsPerPixel({ runs: [] }), 1);
 });
 
 test("a pause past a minute is folded to a narrow gap, the runs as wide as they were long", () => {

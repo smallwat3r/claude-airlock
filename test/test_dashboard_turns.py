@@ -194,6 +194,25 @@ def test_a_call_still_running_takes_until_the_last_event():
     assert (turn["calls"], turn["took"], turn["tools"]) == (1, 9.0, 6.0)
 
 
+def test_a_call_told_whole_with_no_result_runs_on_in_the_last_turn_alone():
+    stuck = call(3.0, "1", "Bash", None)
+    stuck.fields["no_result"] = True
+    (turn,) = turns_of(prompt(0.0, "go"), stuck, step(8.0, 1, 1, 0))
+    assert turn["running"] is True
+    assert (turn["calls"], turn["took"], turn["tools"]) == (1, 8.0, 5.0)
+    # A prompt after it: it ran no further than its turn's work
+    first, second = turns_of(
+        prompt(0.0, "go"),
+        call(1.0, "2", "Read", 1.0),
+        stuck,
+        step(8.0, 1, 1, 0),
+        prompt(20.0, "again"),
+    )
+    assert first["running"] is False
+    assert (first["took"], first["tools"]) == (8.0, 6.0)
+    assert second["running"] is False
+
+
 def test_a_call_told_apart_from_its_result_is_said_by_the_call():
     called = call(1.0, "1", "Bash", None)
     called.fields["stage"] = Stage.CALL

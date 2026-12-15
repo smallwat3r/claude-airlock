@@ -206,13 +206,17 @@ class Turn:
 
     def ended(self, end: int, until: float | None) -> None:
         """Its events end before the place given. A call whose result has
-        not come ran until the last of the trace, until."""
+        not come ran until the last of the trace, until, and runs on. Of a
+        turn another came after, until none, it ran no further than the
+        turn's own work, and runs no more."""
         self.end = end
         last = max(self.worked, until if until is not None else self.worked)
         for ran in self.running.left(last):
             if not agent_of(ran.link):
                 self.spans.append((ran.started.began, last))
             self.worked = last
+        if until is None:
+            self.running = Calls()
 
     def said(self, next_start: float | None, per_priced: float | None) -> dict:
         """What it is, see the module: its cost by what a token read anew

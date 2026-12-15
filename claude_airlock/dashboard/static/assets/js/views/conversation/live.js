@@ -5,7 +5,7 @@
 
 import * as store from "../../store.js";
 
-/** @import { Run } from "../../types" */
+/** @import { HealthPoint, Run } from "../../types" */
 
 // What a session's capture holds shows once it is over, as its launcher
 // copies it out of its sidecar and notes it: none of it while it runs,
@@ -52,6 +52,20 @@ export const records = (run, what) => (run?.started?.recorded ?? []).includes(wh
  * @param {boolean} live
  */
 export const programsLive = (id, live) => live && records(runningOf(id), "processes");
+
+/**
+ * The health of a session as its trace has it, then the points the
+ * stream said of it since, of one that runs: the trace is not read again
+ * for those (see useTrace of conversation.js)
+ * @param {readonly HealthPoint[]} traced
+ * @param {readonly HealthPoint[]} streamed
+ * @returns {readonly HealthPoint[]}
+ */
+export function healthOn(traced, streamed) {
+  const last = traced.at(-1)?.t ?? -Infinity;
+  const since = streamed.filter((point) => point.t > last);
+  return since.length ? [...traced, ...since] : traced;
+}
 
 /**
  * What is said of the capture of a filtered session that runs, after

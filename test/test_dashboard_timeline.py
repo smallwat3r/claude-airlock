@@ -82,6 +82,30 @@ def test_a_call_whose_result_has_not_come_runs_until_the_last_event():
     assert timeline.timed()["tools"][0]["seconds"] == 15.0
 
 
+def test_a_call_told_whole_with_no_result_runs_no_further_than_its_turn():
+    def prompt(when: float) -> Event:
+        return Event(when, Who.USER, Kind.PROMPT, ["go"], {})
+
+    def stuck(when: float, link: str) -> Event:
+        event = call(when, link, "Bash")
+        event.fields["no_result"] = True
+        return event
+
+    timeline = made(
+        prompt(0.0),
+        stuck(10.0, "1"),
+        Event(25.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
+        prompt(90.0),
+        stuck(100.0, "2"),
+        Event(130.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
+    )
+    said = [
+        (one["t"], one["seconds"], one["running"]) for one in timeline.said()["calls"]
+    ]
+    # Stopped by the next prompt at the latest, the last runs on
+    assert said == [(10.0, 15.0, False), (100.0, 30.0, True)]
+
+
 def test_a_subagent_s_calls_and_steps_are_on_its_lane():
     said = made(
         call(1.0, "a3.1", "Read", Stage.CALL, who=Who.AGENT),

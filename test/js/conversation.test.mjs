@@ -3,11 +3,13 @@
 // already made say, that each of the others is being read; what the card
 // of its timeline says; how its tokens are said (views/conversation.js);
 // the sections of its overview it has and the tab a link opens it on
-// (views/conversation/outline.js).
+// (views/conversation/outline.js); the health of a session that runs, as
+// its trace and the stream have it (views/conversation/live.js).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokensDetail } from "/assets/js/views/conversation.js";
+import { healthOn } from "/assets/js/views/conversation/live.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
 import { briefCards, tabCards, timelineCard } from "/assets/js/views/conversation/sections.js";
 
@@ -168,4 +170,29 @@ test("the overview has what went wrong, the turns and the subagents only where t
     "tools",
   ]);
   assert.deepEqual(ids({ wrong: false, turns: false, agents: false }), ["timeline", "tools"]);
+});
+
+test("the health of a session that runs is its trace's, then what the stream said since", () => {
+  /** @param {number} t */
+  const point = (t) => ({
+    t,
+    memory: 1,
+    memory_limit: null,
+    pids: null,
+    pids_limit: null,
+    cpu: 1,
+    cpus: null,
+    stalled: null,
+    flagged: "",
+  });
+  const traced = [point(10), point(20)];
+  assert.deepEqual(
+    healthOn(traced, [point(15), point(20), point(30)]).map((one) => one.t),
+    [10, 20, 30],
+  );
+  assert.equal(healthOn(traced, [point(5)]), traced);
+  assert.deepEqual(
+    healthOn([], [point(5), point(6)]).map((one) => one.t),
+    [5, 6],
+  );
 });

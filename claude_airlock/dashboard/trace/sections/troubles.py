@@ -23,7 +23,7 @@ import enum
 import re
 from dataclasses import dataclass, field
 
-from ....events import Event, Kind, Who, Wrong, clean
+from ....events import Event, Kind, Stage, Who, Wrong, clean
 from ....report.brief import shortened
 from ..calls import Calls
 
@@ -186,9 +186,11 @@ class Troubles:
         line = event.lines[0] if event.lines else ""
         if event.call:
             ran = self.running.add(place, event)
-            if ran is None:
+            if ran is not None:
+                line = ran.started.line or line
+            elif event.fields.get("stage") == Stage.CALL:
+                # Its result, told apart, says how it went
                 return
-            line = ran.started.line or line
         if event.wrong <= Wrong.NO:
             return
         kind = _kind(event)

@@ -720,10 +720,13 @@ def tell_result(
     ends: tuple[int, int] = VERBOSE_OUTPUT,
 ) -> None:
     """Add to an event the lines for how a tool call ended, see
-    _result_details, and whether that tells of something gone wrong."""
+    _result_details, and whether that tells of something gone wrong. Of
+    a call no result was recorded of, the value no_result says so."""
     for line, alert in _result_details(ended, verbose, ends):
         event.say(line, alert)
-    if ended is not None and ended.wrong:
+    if ended is None:
+        event.fields["no_result"] = True
+    elif ended.wrong:
         event.went_wrong()
 
 

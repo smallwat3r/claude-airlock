@@ -401,11 +401,13 @@ sends something out, or a file written outside the project.
 The page of a conversation that a running session still writes to
 follows it: its calls, files written, pages fetched and programs run
 show a second or two after the session writes them, and the events stay
-at their newest end while you are there. Untick `follow` to hold the
-page still, `refresh` reads it once more. Its health tab follows the
-sandbox live, and for a filtered session the net tab shows its requests
-through the egress proxy. Its other connections show once the session is
-over, see [The key, and what it reaches](#the-key-and-what-it-reaches).
+at their newest end while you are there. Its timeline runs on to now,
+with the calls still running and the sandbox's memory and CPU. Untick
+`follow` to hold the page still, `refresh` reads it once more. Its
+health tab follows the sandbox live, and for a filtered session the
+net tab shows its requests through the egress proxy. Its other
+connections show once the session is over, see [The key, and what it
+reaches](#the-key-and-what-it-reaches).
 
 Long conversations open at once: a session that starts the dashboard
 has the launcher prepare, in the background and at low priority, a

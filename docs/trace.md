@@ -395,7 +395,8 @@ nothing cut short, for `jq` or a database:
   `text`, `output`, `prompt`) is as its transcript has it.
 - A tool call or its result has `tool` and `id`, which no other object
   has: the session names its tools, and could call one `net` or
-  `record`, so check `tool`. One that started a subagent, or spoke to
+  `record`, so check `tool`. A call with no result recorded, because it
+  was interrupted or is still running, has `no_result`. One that started a subagent, or spoke to
   one, has `subagent_id`, the id Claude Code gave the subagent, and in
   a trace `subagent`, its number (`a2`).
 - What stands out has a value of its own: `failed`, `refused`,

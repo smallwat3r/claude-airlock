@@ -653,7 +653,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
   /** @type {Record<SectionId, SectionBody>} */
   const sections = {
     wrong: { render: () => h(TroublesSection, { slug, id, trace, first: FIRST_ROWS }) },
-    timeline: { render: () => h(TimelineSection, { slug, id, trace }) },
+    timeline: { render: () => h(TimelineSection, { slug, id, trace, live: tail }) },
     turns: { render: () => h(TurnsSection, { slug, id, trace, first: FIRST_ROWS }) },
     agents: {
       count: trace.agents.length,

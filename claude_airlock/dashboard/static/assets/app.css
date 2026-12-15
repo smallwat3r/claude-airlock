@@ -3333,6 +3333,13 @@ button.ev__link[aria-pressed="true"] {
   stroke-dasharray: 3 2;
 }
 
+/* The end of the timeline of a session that runs: now, which it runs on
+   to with the clock */
+.timeline__now {
+  stroke: var(--color-good);
+  stroke-width: var(--size-hairline);
+}
+
 .timeline__glyph--compact {
   fill: var(--color-warning);
 }

@@ -168,6 +168,21 @@ def test_a_result_told_apart_is_said_by_its_call():
     )
 
 
+def test_a_call_with_no_result_is_said_by_itself():
+    call = Event(
+        1.0,
+        Who.CLAUDE,
+        "read",
+        ["read: /project/.env", "result: none recorded"],
+        {"tool": "Read", "no_result": True, "secrets_file": "env"},
+        "4",
+        call=True,
+        wrong=Wrong.PART,
+    )
+    (said,) = said_of(call)["troubles"]
+    assert (said["head"], said["i"]) == ("read: /project/.env", 0)
+
+
 def test_what_else_was_flagged_says_its_first_alert():
     planted = Event(
         1.0,

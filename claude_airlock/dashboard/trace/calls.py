@@ -5,10 +5,11 @@ the slowest of them kept.
 A call whose result is told apart from it starts at its own event and
 ends at its result's, or after as long as the result says it took. A
 call told whole with its result starts at its event and runs for as long
-as the result says. A result whose call is not in the trace ran up to it,
-for as long as it says. Each is said by the place of its call's event
-and the first line of it, which say what it was: those of a result say
-how it ended."""
+as the result says, and one told whole with none, interrupted or still
+running, runs on as one whose result has not come. A result whose call
+is not in the trace ran up to it, for as long as it says. Each is said
+by the place of its call's event and the first line of it, which say
+what it was: those of a result say how it ended."""
 
 from __future__ import annotations
 
@@ -73,8 +74,8 @@ class Slow:
 @dataclass(frozen=True)
 class Ran:
     """A call that ran, by its number, as it started, for how long, and
-    whether it failed. Or one whose result has not come, running on past
-    the last event of the trace."""
+    whether it failed. Of one whose result has not come, for how long up
+    to a time, and whether it runs on past it."""
 
     link: str
     started: Started
@@ -119,10 +120,10 @@ class Calls:
     def add(self, place: int, event: Event) -> Ran | None:
         """The event of a call, or of its result told apart from it, at its
         place in the trace: what ran, see the module, none for a call whose
-        result is told apart and has not come."""
+        result has not come."""
         values = event.fields
         stage = values.get("stage")
-        if stage == Stage.CALL:
+        if stage == Stage.CALL or values.get("no_result") is True:
             self.running[event.link] = Started.of(place, event)
             return None
         seconds = took_of(values.get("seconds"))
@@ -135,11 +136,11 @@ class Calls:
             started = Started.of(place, event)
         return Ran(event.link, started, seconds, values.get("failed") is True)
 
-    def left(self, until: float) -> list[Ran]:
-        """The calls whose result has not come, each running until a time,
-        in the order they started."""
+    def left(self, until: float, running: bool = True) -> list[Ran]:
+        """The calls whose result has not come, each having run until a
+        time, and running on past it or not, in the order they started."""
         return [
-            Ran(link, started, max(0.0, until - started.began), False, running=True)
+            Ran(link, started, max(0.0, until - started.began), False, running)
             for link, started in self.running.items()
         ]
 

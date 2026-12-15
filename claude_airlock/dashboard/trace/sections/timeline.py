@@ -86,8 +86,12 @@ class Timeline:
     in_run: dict[str | None, dict] = field(default_factory=dict)
 
     def add(self, place: int, event: Event) -> None:
-        """One of the trace's events, at its place in it."""
+        """One of the trace's events, at its place in it. A prompt ends the
+        turn before: a call of it whose result has not come ran until the
+        last event before the prompt, and runs no more."""
         when = event.when
+        if self.running and self.last is not None and starts_turn(event):
+            self._left(self.last, running=False)
         self.first = when if self.first is None else min(self.first, when)
         self.last = when if self.last is None else max(self.last, when)
         if event.who is Who.SANDBOX:
@@ -178,10 +182,15 @@ class Timeline:
         """The trace's events have all been added: a call whose result
         has not come ran until the last of them, and is said to run on.
         Once: past it, nothing more is ended."""
-        for ran in self.running.left(self.last if self.last is not None else 0.0):
+        self._left(self.last if self.last is not None else 0.0)
+        self.calls.items.sort(key=lambda call: call["t"])
+
+    def _left(self, until: float, running: bool = True) -> None:
+        """The calls whose result has not come, as having run until a
+        time, running on past it or not, and no more of them left."""
+        for ran in self.running.left(until, running):
             self._ran(ran)
         self.running = Calls()
-        self.calls.items.sort(key=lambda call: call["t"])
 
     def said(self) -> dict:
         """The timeline, see the module, ended first (see ended)."""
