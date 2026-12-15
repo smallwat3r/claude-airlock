@@ -18,6 +18,7 @@ model every step of it."""
 from __future__ import annotations
 
 import enum
+import math
 from dataclasses import dataclass, field
 
 from ....events import Event, Kind, Stage, Who, Wrong
@@ -81,17 +82,15 @@ class Timeline:
     tools: dict[str, _Tool] = field(default_factory=dict)
     slowest: list[Slow] = field(default_factory=list)
     running: Calls = field(default_factory=Calls)
+    # When the model last took a step, Claude's own or a subagent's
+    worked: float = -math.inf
     # The run of a model each lane is in, Claude's own and each
     # subagent's, which a step of that model goes on
     in_run: dict[str | None, dict] = field(default_factory=dict)
 
     def add(self, place: int, event: Event) -> None:
-        """One of the trace's events, at its place in it. A prompt ends the
-        turn before: a call of it whose result has not come ran until the
-        last event before the prompt, and runs no more."""
+        """One of the trace's events, at its place in it."""
         when = event.when
-        if self.running and self.last is not None and starts_turn(event):
-            self._left(self.last, running=False)
         self.first = when if self.first is None else min(self.first, when)
         self.last = when if self.last is None else max(self.last, when)
         if event.who is Who.SANDBOX:
@@ -104,9 +103,14 @@ class Timeline:
             lane = agent_of(event.link)
             model = one_line(event.fields.get("model")) or None
             self.steps.add({"t": when, "lane": lane, "model": model})
+            self.worked = max(self.worked, when)
             if model is not None:
                 self._model(lane, when, model)
         elif (mark := _mark_of(event)) is not None:
+            if mark is Mark.PROMPT:
+                # The turn before is over: a call of it whose result has
+                # not come ran no further than its last step, and no more
+                self._left(self.worked, running=False)
             self.marks.add({"t": when, "kind": mark.value, "i": place})
 
     def _model(self, lane: str | None, when: float, model: str) -> None:

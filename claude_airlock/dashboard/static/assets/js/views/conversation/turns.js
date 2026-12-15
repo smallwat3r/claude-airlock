@@ -116,17 +116,20 @@ function TimeSplit({ turn, longest }) {
 
 /**
  * What a turn's prompt is said with: that it came from outside, that the
- * user stopped it, that a call of it runs still
- * @param {{ turn: Turn }} props
+ * user stopped it, that a call of it has no result, which of a session
+ * that runs (live) runs still
+ * @param {{ turn: Turn, live: boolean }} props
  */
-function TurnTags({ turn }) {
+function TurnTags({ turn, live }) {
   return [
     turn.outside
       ? h(Tag, { title: "Its prompt came from outside the session, not from you" }, "outside")
       : null,
     turn.interrupted ? h(Tag, { tone: "warning", title: "You stopped it" }, "stopped") : null,
     turn.running
-      ? h(Tag, { tone: "accent", title: "A call of it has no result yet" }, "running")
+      ? live
+        ? h(Tag, { tone: "accent", title: "A call of it has no result yet" }, "running")
+        : h(Tag, { title: "A call of it has no result recorded" }, "no result")
       : null,
   ];
 }
@@ -190,10 +193,11 @@ const namesSaid = (names, more) =>
 /**
  * All a turn holds, as its row opens: its prompt and what Claude answered
  * last, when it ran, where its time went, its slowest calls, what it did
- * and used, what it changed and reached, and the way to its events
- * @param {{ turn: Turn, slug: string, id: string }} props
+ * and used, what it changed and reached, and the way to its events.
+ * live: whether its session runs
+ * @param {{ turn: Turn, slug: string, id: string, live: boolean }} props
  */
-function TurnDetail({ turn, slug, id }) {
+function TurnDetail({ turn, slug, id, live }) {
   const { tokens } = turn;
   /** @type {ComponentChildren[]} */
   const did = [
@@ -208,7 +212,7 @@ function TurnDetail({ turn, slug, id }) {
         [
           turn.prompt || h("span", { class: "text-quiet" }, "none said"),
           " ",
-          h(TurnTags, { turn }),
+          h(TurnTags, { turn, live }),
         ],
       ],
       turn.answer ? ["answer", h(SaidStart, { said: turn.answer, slug, id })] : null,
@@ -253,11 +257,13 @@ function TurnDetail({ turn, slug, id }) {
 }
 
 /**
- * The columns of the turns, each row leading to its events
+ * The columns of the turns, each row leading to its events. live:
+ * whether their session runs
  * @param {number} longest
+ * @param {boolean} live
  * @returns {Column<Turn>[]}
  */
-const turnColumns = (longest) => [
+const turnColumns = (longest, live) => [
   {
     id: "n",
     label: "turn",
@@ -276,7 +282,7 @@ const turnColumns = (longest) => [
         "span",
         { class: "cell-line" },
         h("span", { class: "cell-name", title: turn.prompt }, turn.prompt || fmt.NONE),
-        h(TurnTags, { turn }),
+        h(TurnTags, { turn, live }),
       ),
   },
   { id: "took", label: "worked", numeric: true, cell: (turn) => fmt.gap(turn.took) },
@@ -423,10 +429,11 @@ function ContextChart({ context, turns, told }) {
 /**
  * The turns of a conversation, read apart and again as its trace is, a
  * row each in their order, which opens on where its time went and leads
- * to its events: the first so many of them, then all on a click
- * @param {{ slug: string, id: string, trace: TraceRead, first: number }} props
+ * to its events: the first so many of them, then all on a click. live:
+ * whether its session runs
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, first: number }} props
  */
-export function TurnsSection({ slug, id, trace, first }) {
+export function TurnsSection({ slug, id, trace, live, first }) {
   const reading = useTracePart(api.turns, slug, id, trace);
   const { answer } = reading;
   if (!answer) return h(PartPending, { reading, label: "reading the turns" });
@@ -464,9 +471,9 @@ export function TurnsSection({ slug, id, trace, first }) {
         rowKey: (turn) => String(turn.n),
         sortBy: "n",
         descending: false,
-        columns: turnColumns(longest),
+        columns: turnColumns(longest, live),
         rowHref: (turn) => link.events(slug, id, turnQuery(turn.n)),
-        detail: (turn) => h(TurnDetail, { turn, slug, id }),
+        detail: (turn) => h(TurnDetail, { turn, slug, id, live }),
         empty: "no turn",
         compact: true,
       },

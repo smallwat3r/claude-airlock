@@ -1052,7 +1052,7 @@ export interface Turn {
   model: number;
   /** How long the next prompt was waited for, null of the last. */
   waited: number | null;
-  /** Whether a call of it still runs, its result not come: of the last turn alone. */
+  /** Whether a call of it has no result yet, of the last turn alone: it runs still, of a session that runs. */
   running: boolean;
   /** Whether the user stopped it. */
   interrupted: boolean;
@@ -1135,7 +1135,7 @@ export interface TimelineCall {
   /** The subagent it is of, a3, empty of Claude's own. */
   lane: string;
   failed: boolean;
-  /** Whether it runs on past the end, its result not come: a turn after it stopped it. */
+  /** Whether its result has not come and it runs on past the end, which a turn after it ends. */
   running: boolean;
   /** The place of its event, and its number, which the events follow it by. */
   i: number;
@@ -1186,6 +1186,8 @@ export interface TimelineTurn {
   start: number;
   took: number;
   prompt: string;
+  /** Whether a call of it has no result yet, see Turn. */
+  running: boolean;
 }
 
 /** GET .../timeline: when the calls of a conversation ran, its steps came and its connections were opened, the first of each said and all of them counted. */

@@ -34,7 +34,7 @@ import { AccessChecks } from "./conversation/access.js";
 import { AgentsSection } from "./conversation/agents.js";
 import { ChangesTable } from "./conversation/changes.js";
 import { CommandsTab } from "./conversation/commands.js";
-import { ONCE_OVER, programsLive, records, runningOf } from "./conversation/live.js";
+import { ONCE_OVER, programsLive, records, runningOf, useHealth } from "./conversation/live.js";
 import { NotFound } from "./locked.js";
 import { NetworkTab } from "./conversation/net.js";
 import { sectionsOf, TABS, tabOpened } from "./conversation/outline.js";
@@ -47,7 +47,6 @@ import {
   samplesSaid,
   traceCommand,
   Unlisted,
-  useLiveHealth,
   useProjectName,
 } from "./parts.js";
 import { briefCards, Sections, tabCards } from "./conversation/sections.js";
@@ -63,7 +62,7 @@ import { TurnsSection } from "./conversation/turns.js";
 /** @import { Has, PartId, SectionId, TabId } from "./conversation/outline.js" */
 /** @import { Opened } from "./parts.js" */
 /** @import { Card } from "./conversation/sections.js" */
-/** @import { ConversationBrief, Figures, ListedFigures, ProjectRef, RunRef, TraceAnswer, TraceRead } from "../types" */
+/** @import { ConversationBrief, Figures, HealthPoint, ListedFigures, ProjectRef, RunRef, TraceAnswer, TraceRead } from "../types" */
 
 // The rows each section of the overview shows of its tables and lists at
 // first, the rest on a click
@@ -259,13 +258,12 @@ function FilesTab({ slug, id, trace, opened }) {
 }
 
 /**
- * The health of a running session, as the stream says it, drawn no more
- * often than the page of the session draws it
- * @param {{ id: string }} props
+ * The health of a running session whose trace has none, as the stream
+ * says it (see useHealth)
+ * @param {{ id: string, points: readonly HealthPoint[] }} props
  */
-function LiveHealth({ id }) {
+function LiveHealth({ id, points }) {
   const run = runningOf(id);
-  const points = useLiveHealth(run);
   if (!run)
     return h(Empty, {
       text: `the health shows ${ONCE_OVER}`,
@@ -284,9 +282,10 @@ function LiveHealth({ id }) {
 /** @param {{ trace: TraceRead, live: boolean }} props */
 function HealthTab({ trace, live }) {
   const health = trace.tally.health;
+  const points = useHealth(trace, live);
   if (!health.samples) {
     return live
-      ? h(LiveHealth, { id: trace.id })
+      ? h(LiveHealth, { id: trace.id, points })
       : h(Empty, {
           text: "no health recorded",
           hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
@@ -308,7 +307,7 @@ function HealthTab({ trace, live }) {
         )
       : null,
     h("p", { class: "text-quiet" }, `${fmt.plural(health.samples, "sample")}${drawn}`),
-    h(HealthBoard, { points: health.points }),
+    h(HealthBoard, { points }),
   ];
 }
 
@@ -653,8 +652,8 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
   /** @type {Record<SectionId, SectionBody>} */
   const sections = {
     wrong: { render: () => h(TroublesSection, { slug, id, trace, first: FIRST_ROWS }) },
-    timeline: { render: () => h(TimelineSection, { slug, id, trace, live: tail }) },
-    turns: { render: () => h(TurnsSection, { slug, id, trace, first: FIRST_ROWS }) },
+    timeline: { render: () => h(TimelineSection, { slug, id, trace, live, tail }) },
+    turns: { render: () => h(TurnsSection, { slug, id, trace, live, first: FIRST_ROWS }) },
     agents: {
       count: trace.agents.length,
       render: () => h(AgentsSection, { slug, id, trace, first: FIRST_ROWS }),

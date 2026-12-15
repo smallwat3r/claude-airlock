@@ -328,9 +328,9 @@ class ListRoutesTest(RecordedTest):
         assert trace["turns"]["all"] == 1
         timeline = self.said(f"{self.of_conversation}/timeline")
         assert timeline["made"] == trace["made"]
-        assert [(turn["n"], turn["prompt"]) for turn in timeline["turns"]] == [
-            (1, "fix the build")
-        ]
+        assert [
+            (turn["n"], turn["prompt"], turn["running"]) for turn in timeline["turns"]
+        ] == [(1, "fix the build", False)]
         assert timeline["counted"]["calls"] == len(timeline["calls"]) == 1
         assert trace["timed"]["counted"]["tools"] == 1
         changes = self.said(f"{self.of_conversation}/changes")

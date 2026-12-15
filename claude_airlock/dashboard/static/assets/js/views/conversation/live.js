@@ -3,9 +3,11 @@
 // own conversation of, whether its network is filtered, and what the
 // launcher records of it, which says what its trace has as it runs.
 
+import { useMemo } from "preact/hooks";
 import * as store from "../../store.js";
+import { useLiveHealth } from "../parts.js";
 
-/** @import { HealthPoint, Run } from "../../types" */
+/** @import { HealthPoint, Run, TraceRead } from "../../types" */
 
 // What a session's capture holds shows once it is over, as its launcher
 // copies it out of its sidecar and notes it: none of it while it runs,
@@ -65,6 +67,18 @@ export function healthOn(traced, streamed) {
   const last = traced.at(-1)?.t ?? -Infinity;
   const since = streamed.filter((point) => point.t > last);
   return since.length ? [...traced, ...since] : traced;
+}
+
+/**
+ * The health of a conversation's session, see healthOn: as its trace has
+ * it, and of one followed live as the stream says it since
+ * @param {TraceRead} trace
+ * @param {boolean} live
+ */
+export function useHealth(trace, live) {
+  const streamed = useLiveHealth(live ? runningOf(trace.id) : null);
+  const traced = trace.tally.health.points;
+  return useMemo(() => healthOn(traced, streamed), [traced, streamed]);
 }
 
 /**

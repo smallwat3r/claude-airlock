@@ -4,10 +4,11 @@
 // call a bar from when it started for as long as it ran, Claude's own on
 // a lane of its tool and a subagent's on a lane of its own. Under them,
 // the connections opened and the sandbox's memory and CPU, for what ran
-// to be seen beside what it used. What failed is red, what still runs is
-// hatched. A pause longer than FOLD.after, as between turns, is folded to
-// a narrow gap that says how long it was. Of a session that runs, it runs
-// on to now with the clock, what still runs with it (see runOn).
+// to be seen beside what it used. What failed is red, what has no result
+// is hatched: it runs still, of a session that runs. A pause longer than
+// FOLD.after, as between turns, is folded to a narrow gap that says how
+// long it was. Of a session that runs, followed, it runs on to now with
+// the clock, what still runs with it (see runOn).
 //
 // Dragging across it, or a click on a turn, zooms in on that time, with
 // a link to the events of the turns it shows. A pointer over what is
@@ -18,6 +19,7 @@
 
 import { h } from "preact";
 import { useMemo, useRef, useState } from "preact/hooks";
+import { useComputed } from "@preact/signals";
 import { now } from "../clock.js";
 import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
@@ -167,16 +169,16 @@ const LANES = Object.freeze({
  * whose result came last ran to it: a call's time is the session's to
  * write, and one said to run thousands of years would have the axis run
  * that far, all else drawn in its first pixels. Of a timeline that runs
- * on, to until, with the last LEAST_RUN seconds before it a span of their
- * own, so that the axis ends there.
+ * on (see runOn), its last LEAST_RUN seconds are a span of their own, so
+ * that the axis ends at its end.
  * @param {TimelineAnswer} answer
  * @param {number | null} [written] When its transcript was last written
- * @param {number | null} [until] Now, of a session that runs
+ * @param {boolean} [runsOn] Whether it runs on to now
  * @returns {[number, number][]}
  */
-export function activity(answer, written = null, until = null) {
+export function activity(answer, written = null, runsOn = false) {
   const start = answer.start ?? -Infinity;
-  const ends = [answer.end, written, until].filter(fmt.isNumber);
+  const ends = [answer.end, written].filter(fmt.isNumber);
   const end = ends.length ? Math.max(...ends) : Infinity;
   /**
    * @param {number} from
@@ -191,7 +193,7 @@ export function activity(answer, written = null, until = null) {
     ...answer.turns.map((turn) => within(turn.start, turn.start + turn.took)),
     ...answer.calls.map((call) => within(call.t, call.t + call.seconds)),
     ...[...answer.steps, ...answer.net, ...answer.marks].map((one) => within(one.t, one.t)),
-    ...(fmt.isNumber(until) ? [within(until - LEAST_RUN, until)] : []),
+    ...(runsOn && fmt.isNumber(answer.end) ? [within(answer.end - LEAST_RUN, answer.end)] : []),
   ];
   spans.sort((a, b) => a[0] - b[0]);
   /** @type {[number, number][]} */
@@ -207,8 +209,8 @@ export function activity(answer, written = null, until = null) {
 /**
  * A timeline of a session that runs, as it is at a later time than its
  * answer was made: each call whose result has not come runs on to then,
- * and the last turn with them while one of its own does. The answer as
- * it is of a time not past its end.
+ * and the last turn with them while a call of it does. The answer as it
+ * is of a time not past its end.
  * @param {TimelineAnswer} answer
  * @param {number} until
  * @returns {TimelineAnswer}
@@ -219,42 +221,23 @@ export function runOn(answer, until) {
     call.running ? { ...call, seconds: Math.max(call.seconds, until - call.t) } : call,
   );
   const last = answer.turns.at(-1);
-  const busy = last && answer.calls.some((call) => call.running && call.t >= last.start);
-  const turns = busy
+  const turns = last?.running
     ? [...answer.turns.slice(0, -1), { ...last, took: Math.max(last.took, until - last.start) }]
     : answer.turns;
   return { ...answer, end: until, calls, turns };
 }
 
 /**
- * How many seconds a pixel of an axis is, of what happened: once a second
- * at the least
- * @param {Pick<Axis, "runs">} axis
+ * The time a timeline that runs on runs to: now by the dashboard's clock
+ * (see clock.js), in steps of the seconds a pixel of the axis last drawn
+ * is, so that it is drawn again only as what it draws moves. None of one
+ * that does not run on.
+ * @param {boolean} runsOn
+ * @param {{ readonly current: number }} perPixel
  */
-export function secondsPerPixel(axis) {
-  const seconds = axis.runs.reduce((sum, run) => sum + (run.to - run.from), 0);
-  const pixels = axis.runs.reduce((sum, run) => sum + (run.x1 - run.x0), 0);
-  return pixels > 0 ? Math.max(1, seconds / pixels) : 1;
-}
-
-/**
- * The time a live timeline runs to: now by the dashboard's clock (see
- * clock.js), moved on once at least step seconds went by, so that what is
- * drawn moves a pixel at a time, and once a second at the most. None of
- * one that does not run, which does not follow the clock.
- * @param {boolean} live
- * @param {number} step
- */
-function useUntil(live, step) {
-  const shown = useRef(/** @type {number | null} */ (null));
-  if (!live) {
-    shown.current = null;
-    return null;
-  }
-  const at = now.value;
-  if (shown.current === null || at < shown.current || at - shown.current >= step)
-    shown.current = at;
-  return shown.current;
+function useUntil(runsOn, perPixel) {
+  const stepped = useComputed(() => Math.floor(now.value / perPixel.current) * perPixel.current);
+  return runsOn ? stepped.value : null;
 }
 
 /**
@@ -278,7 +261,8 @@ export function across(knots, at) {
  * The axis of time across so many pixels, from left: the runs of what
  * happened within the zoom, each as wide as it was long, the pauses
  * longer than FOLD.after between them folded. x gives where a time is
- * drawn, a time in a fold across it, and t the time drawn at a place.
+ * drawn, a time in a fold across it, t the time drawn at a place, and
+ * scale how many pixels a second of a run is.
  * @param {readonly [number, number][]} spans
  * @param {readonly [number, number] | null} zoom
  * @param {number} left
@@ -338,7 +322,7 @@ export function foldedAxis(spans, zoom, left, width) {
   const x = (t) => across(knots, Math.min(to, Math.max(from, t))) ?? left;
   /** @param {number} place */
   const t = (place) => across(places, Math.min(x1, Math.max(x0, place))) ?? lo;
-  return { x, t, runs: drawn, folds: gaps, from, to };
+  return { x, t, runs: drawn, folds: gaps, from, to, scale };
 }
 
 /** @typedef {ReturnType<typeof foldedAxis>} Axis */
@@ -349,9 +333,7 @@ export function foldedAxis(spans, zoom, left, width) {
  * @param {Axis} axis
  */
 export function timeTicks(axis) {
-  const seconds = axis.runs.reduce((sum, run) => sum + (run.to - run.from), 0);
-  const pixels = axis.runs.reduce((sum, run) => sum + (run.x1 - run.x0), 0);
-  const least = pixels > 0 ? (seconds * LABEL.room) / pixels : seconds;
+  const least = axis.scale > 0 ? LABEL.room / axis.scale : axis.to - axis.from;
   const step = STEPS.find((one) => one >= least) ?? Math.ceil(least / 86400) * 86400;
   /** @type {number[]} */
   const ticks = [];
@@ -549,13 +531,15 @@ export function pointedHref(pointed, turns, slug, id) {
 }
 
 /**
- * What the tooltip says of something pointed: its title and its lines
+ * What the tooltip says of something pointed: its title and its lines.
+ * live: whether its session runs, and a call with no result with it
  * @param {Pointed} pointed
  * @param {number} first
  * @param {number} last
+ * @param {boolean} live
  * @returns {{ title: string, rows: [string, string][], tone?: "critical" }}
  */
-export function pointedSaid(pointed, first, last) {
+export function pointedSaid(pointed, first, last, live) {
   const at = (/** @type {number} */ t) => fmt.timeAmong(t, first, last);
   switch (pointed.kind) {
     case "call": {
@@ -564,7 +548,10 @@ export function pointedSaid(pointed, first, last) {
         title: `${call.tool}${call.lane ? ` of ${call.lane}` : ""}${call.failed ? ", failed" : ""}`,
         rows: [
           ["started", at(call.t)],
-          [call.running ? "running for" : "took", fmt.gap(call.seconds)],
+          [
+            call.running ? (live ? "running for" : "no result after") : "took",
+            fmt.gap(call.seconds),
+          ],
           ...(call.line ? [/** @type {[string, string]} */ (["", call.line])] : []),
         ],
         ...(call.failed ? { tone: /** @type {const} */ ("critical") } : {}),
@@ -840,9 +827,9 @@ export const turnsSaid = (turns) =>
  * The head of a timeline: its title, what it holds, its legend, and,
  * zoomed in, a link to the events of the turns it shows and a button
  * that zooms out
- * @param {{ answer: TimelineAnswer, summary: string, folded: boolean, zoom: readonly [number, number] | null, slug: string, id: string, onZoomOut: () => void }} props
+ * @param {{ answer: TimelineAnswer, summary: string, folded: boolean, zoom: readonly [number, number] | null, live: boolean, slug: string, id: string, onZoomOut: () => void }} props
  */
-function TimelineHead({ answer, summary, folded, zoom, slug, id, onZoomOut }) {
+function TimelineHead({ answer, summary, folded, zoom, live, slug, id, onZoomOut }) {
   const failed = answer.calls.some((call) => call.failed) || answer.net.some((one) => one.failed);
   const running = answer.calls.some((call) => call.running);
   const zoomed = zoom ? turnsIn(answer.turns, zoom) : [];
@@ -861,7 +848,7 @@ function TimelineHead({ answer, summary, folded, zoom, slug, id, onZoomOut }) {
       item("step", "step"),
       item("call", "call"),
       failed ? item("failed", "failed") : null,
-      running ? item("running", "running") : null,
+      running ? item("running", live ? "running" : "no result") : null,
       answer.net.length ? item("net", "connection") : null,
       folded ? item("fold", "pause folded") : null,
     ),
@@ -1028,11 +1015,12 @@ function HealthAreas({ lanes, tops, health, axis }) {
 /**
  * The timeline of a conversation, see the module. written: when its
  * transcript was last written, see activity. live: whether its session
- * runs, and its trace is read again as the session writes it: it then
- * runs on to now (see runOn), its lanes as its answer has them.
- * @param {{ answer: TimelineAnswer, agents: readonly TraceAgent[], health: readonly HealthPoint[], written: number | null, live: boolean, slug: string, id: string }} props
+ * runs. tail: whether its trace is read again as the session writes it:
+ * it then runs on to now (see runOn), but while zoomed in, its lanes as
+ * its answer has them.
+ * @param {{ answer: TimelineAnswer, agents: readonly TraceAgent[], health: readonly HealthPoint[], written: number | null, live: boolean, tail: boolean, slug: string, id: string }} props
  */
-export function Timeline({ answer: made, agents, health, written, live, slug, id }) {
+export function Timeline({ answer: made, agents, health, written, live, tail, slug, id }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
   const svg = useRef(/** @type {SVGSVGElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
@@ -1040,13 +1028,13 @@ export function Timeline({ answer: made, agents, health, written, live, slug, id
   // What the tooltip says, by its key: pointed at, or stepped to by keys
   const [chosen, setChosen] = useState(/** @type {string | null} */ (null));
   const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
-  // How far the end of a live timeline moves before it is drawn again,
-  // as the axis last drawn had it
-  const step = useRef(1);
-  const until = useUntil(live, step.current);
+  // How many seconds a pixel is, as the axis last drawn had it
+  const perPixel = useRef(1);
+  const until = useUntil(tail && !zoom, perPixel);
+  const runsOn = until !== null;
   const answer = useMemo(() => (until === null ? made : runOn(made, until)), [made, until]);
 
-  const spans = useMemo(() => activity(answer, written, until), [answer, written, until]);
+  const spans = useMemo(() => activity(answer, written, runsOn), [answer, written, runsOn]);
   const healthy = health.length > 1;
   const { lanes, laneOf } = useMemo(() => lanesOf(made, agents, healthy), [made, agents, healthy]);
   const { tops, height: lanesHeight } = useMemo(() => laneTops(lanes), [lanes]);
@@ -1057,7 +1045,7 @@ export function Timeline({ answer: made, agents, health, written, live, slug, id
     () => foldedAxis(spans, zoom, names, plotWidth),
     [spans, zoom, names, plotWidth],
   );
-  step.current = secondsPerPixel(axis);
+  perPixel.current = axis.scale > 0 ? 1 / axis.scale : 1;
   const drawn = useMemo(
     () => drawnOf(answer, lanes, laneOf, health, axis),
     [answer, lanes, laneOf, health, axis],
@@ -1176,7 +1164,7 @@ export function Timeline({ answer: made, agents, health, written, live, slug, id
     setChosen(steppable[stepped(steppable.length, at, step)]?.key ?? null);
   };
 
-  const tip = shown ? pointedSaid(shown, first, last) : null;
+  const tip = shown ? pointedSaid(shown, first, last, live) : null;
   const lane = shown ? lanes[shown.lane] : undefined;
   const cut = cutSaid(answer);
 
@@ -1188,6 +1176,7 @@ export function Timeline({ answer: made, agents, health, written, live, slug, id
       summary,
       folded: axis.folds.length > 0,
       zoom,
+      live,
       slug,
       id,
       onZoomOut: () => setZoom(null),
@@ -1215,7 +1204,7 @@ export function Timeline({ answer: made, agents, health, written, live, slug, id
         },
         h(LaneBands, { lanes, tops, width, letters }),
         h(AxisMarks, { axis, labels, marks: answer.marks, height: lanesHeight }),
-        until !== null && answer.end !== null && answer.end <= axis.to
+        runsOn && answer.end !== null && answer.end <= axis.to
           ? h("line", {
               class: "timeline__now",
               x1: axis.x(answer.end),

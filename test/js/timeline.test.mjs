@@ -19,7 +19,6 @@ import {
   pointedHref,
   pointedSaid,
   runOn,
-  secondsPerPixel,
   timelineSaid,
   timeTicks,
   turnZoom,
@@ -101,8 +100,8 @@ test("a session that runs has its timeline run on to now, what still runs with i
     ...NOTHING,
     end: 1200,
     turns: [
-      { n: 1, start: 1000, took: 50, prompt: "go" },
-      { n: 2, start: 1100, took: 100, prompt: "build" },
+      { n: 1, start: 1000, took: 50, prompt: "go", running: false },
+      { n: 2, start: 1100, took: 100, prompt: "build", running: true },
     ],
     calls: [call(1110, 20, "Read"), call(1150, 50, "Bash", { running: true })],
   };
@@ -119,33 +118,27 @@ test("a session that runs has its timeline run on to now, what still runs with i
   );
   // The axis ends at now, the last moments before it a run of their own
   // where nothing happened since a pause before them
-  assert.deepEqual(activity(on, null, 1500).at(-1), [1100, 1500]);
-  const idle = runOn({ ...answer, calls: [call(1110, 20, "Read")] }, 1500);
+  assert.deepEqual(activity(on, null, true).at(-1), [1100, 1500]);
+  // Where nothing runs, the turns stay as they were
+  const done = answer.turns.map((turn) => ({ ...turn, running: false }));
+  const idle = runOn({ ...answer, turns: done, calls: [call(1110, 20, "Read")] }, 1500);
   assert.deepEqual(
     idle.turns.map((turn) => turn.took),
     [50, 100],
   );
-  const spans = activity(idle, null, 1500);
+  const spans = activity(idle, null, true);
   assert.deepEqual(spans.at(-1), [1494, 1500]);
   const axis = foldedAxis(spans, null, 0, 1000);
   assert.equal(axis.to, 1500);
   assert.equal(axis.folds.length, 1);
-  // A call of an earlier turn that still runs does not have the last
-  // run on with it
-  const older = { ...answer, calls: [call(1010, 20, "Bash", { running: true })] };
-  assert.deepEqual(
-    runOn(older, 1500).turns.map((turn) => turn.took),
-    [50, 100],
-  );
   // As made, of a time not past its end
   assert.equal(runOn(answer, 1200), answer);
   assert.equal(runOn({ ...answer, end: null }, 1500).end, null);
 });
 
-test("the end of a live timeline moves on by a pixel, a second at the least", () => {
-  assert.equal(secondsPerPixel(foldedAxis([[0, 1200]], null, 0, 100)), 12);
-  assert.equal(secondsPerPixel(foldedAxis([[0, 10]], null, 0, 100)), 1);
-  assert.equal(secondsPerPixel({ runs: [] }), 1);
+test("an axis says how many pixels a second of what happened is", () => {
+  assert.equal(foldedAxis([[0, 1200]], null, 0, 120).scale, 0.1);
+  assert.equal(foldedAxis([[0, 1200]], null, 0, 0).scale, 0);
 });
 
 test("a pause past a minute is folded to a narrow gap, the runs as wide as they were long", () => {
@@ -343,6 +336,7 @@ test("the tooltip says a call's tool, its subagent, when it started, how long it
     }),
     1000,
     1100,
+    true,
   );
   assert.equal(said.title, "Read of a2, failed");
   assert.equal(said.tone, "critical");
@@ -355,8 +349,17 @@ test("the tooltip says a call's tool, its subagent, when it started, how long it
     /** @type {never} */ ({ kind: "call", of: call(1000, 4, "Bash", { running: true }) }),
     1000,
     1100,
+    true,
   );
   assert.equal(running.rows[1]?.[0], "running for");
+  // Of a session that is over, it never had a result
+  const over = pointedSaid(
+    /** @type {never} */ ({ kind: "call", of: call(1000, 4, "Bash", { running: true }) }),
+    1000,
+    1100,
+    false,
+  );
+  assert.equal(over.rows[1]?.[0], "no result after");
 });
 
 test("a step says the model that took it, a run of a model when it ran and for how many steps", () => {
@@ -364,9 +367,15 @@ test("a step says the model that took it, a run of a model when it ran and for h
     /** @type {never} */ ({ kind: "step", of: { t: 1000, model: "claude-opus-5-5" } }),
     1000,
     1100,
+    true,
   );
   assert.deepEqual(step.rows[1], ["model", "claude-opus-5-5"]);
-  const unnamed = pointedSaid(/** @type {never} */ ({ kind: "step", of: { t: 1000 } }), 1000, 1100);
+  const unnamed = pointedSaid(
+    /** @type {never} */ ({ kind: "step", of: { t: 1000 } }),
+    1000,
+    1100,
+    true,
+  );
   assert.equal(unnamed.rows.length, 1);
   const run = pointedSaid(
     /** @type {never} */ ({
@@ -382,6 +391,7 @@ test("a step says the model that took it, a run of a model when it ran and for h
     }),
     1000,
     1100,
+    true,
   );
   assert.equal(run.title, "claude-sonnet-5-5");
   assert.deepEqual(

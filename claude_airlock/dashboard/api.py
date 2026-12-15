@@ -871,12 +871,12 @@ class Dashboard:
         files it changed, each with the calls that changed it (see
         changes.py). Of its timeline, when its calls ran, its steps came
         and its connections were opened (see timeline.py), with the span
-        of each of its turns."""
+        of each of its turns and whether a call of it runs still."""
         view, _ = self._trace(slug, conversation, wait)
         said = {"schema": SCHEMA, "made": view.made, **view.section(name)}
         if name is Section.TIMELINE:
             said["turns"] = [
-                {key: turn[key] for key in ("n", "start", "took", "prompt")}
+                {key: turn[key] for key in ("n", "start", "took", "prompt", "running")}
                 for turn in view.section(Section.TURNS)["turns"]
             ]
         return said

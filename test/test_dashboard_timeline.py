@@ -95,6 +95,8 @@ def test_a_call_told_whole_with_no_result_runs_no_further_than_its_turn():
         prompt(0.0),
         stuck(10.0, "1"),
         Event(25.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
+        # The sandbox goes on while the user is away, the turn does not
+        Event(80.0, Who.SANDBOX, Kind.HEALTH, ["health"], {}),
         prompt(90.0),
         stuck(100.0, "2"),
         Event(130.0, Who.CLAUDE, Kind.STEP, ["step"], {}),
@@ -102,7 +104,7 @@ def test_a_call_told_whole_with_no_result_runs_no_further_than_its_turn():
     said = [
         (one["t"], one["seconds"], one["running"]) for one in timeline.said()["calls"]
     ]
-    # Stopped by the next prompt at the latest, the last runs on
+    # Up to the last step of its turn, the last runs on
     assert said == [(10.0, 15.0, False), (100.0, 30.0, True)]
 
 

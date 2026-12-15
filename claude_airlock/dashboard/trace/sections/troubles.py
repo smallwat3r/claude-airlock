@@ -25,7 +25,6 @@ from dataclasses import dataclass, field
 
 from ....events import Event, Kind, Stage, Who, Wrong, clean
 from ....report.brief import shortened
-from ..calls import Calls
 
 # The most troubles said, the first: the events of the others are counted
 MOST_TROUBLES = 50
@@ -175,22 +174,21 @@ class Troubles:
 
     alike: dict[tuple[str, ...], _Said] = field(default_factory=dict)
     more: int = 0
-    # The calls whose result has not come: a result told apart from its
-    # call says how it ended, the first line of its call what it was
-    running: Calls = field(default_factory=Calls)
+    # The first line of each call whose result, told apart from it, has
+    # not come: the result says how it ended, the line what it was
+    called: dict[str, str] = field(default_factory=dict)
 
     def add(self, place: int, event: Event) -> None:
         """An event at its place in the trace: of those that tell of
-        something wrong, one more trouble, see the module. Of a call, it
-        is paired with its result, see calls.py."""
+        something wrong, one more trouble, see the module. A call whose
+        result is told apart is said with its result, by its own line."""
         line = event.lines[0] if event.lines else ""
-        if event.call:
-            ran = self.running.add(place, event)
-            if ran is not None:
-                line = ran.started.line or line
-            elif event.fields.get("stage") == Stage.CALL:
-                # Its result, told apart, says how it went
-                return
+        stage = event.fields.get("stage") if event.call else None
+        if stage == Stage.CALL:
+            self.called[event.link] = line
+            return
+        if stage == Stage.RESULT:
+            line = self.called.pop(event.link, "") or line
         if event.wrong <= Wrong.NO:
             return
         kind = _kind(event)

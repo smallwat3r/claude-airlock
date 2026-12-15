@@ -229,9 +229,10 @@ The overview's boxes:
   first, and each subagent gets a lane of its own. Under them are the
   connections and the sandbox's memory and CPU, so a spike sits under
   what caused it. Failed calls and refused connections are red, calls
-  still running are dashed. A pause of over a minute, such as Claude
-  waiting for your next prompt, is folded to a narrow grey gap that
-  says how long it was where there is room. Drag across the chart, or click a turn, to zoom
+  still running, or that never got a result, are dashed. A pause of
+  over a minute, such as Claude waiting for your next prompt, is folded
+  to a narrow grey gap that says how long it was where there is room.
+  Drag across the chart, or click a turn, to zoom
   in, then a link shows the events of the turns in view, and `zoom out`
   or `Escape` shows it all again. Pointing at a bar
   says what it was, and a click shows it in the events. With the chart
