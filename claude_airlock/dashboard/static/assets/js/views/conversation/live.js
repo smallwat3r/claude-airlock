@@ -3,9 +3,10 @@
 // own conversation of, whether its network is filtered, and what the
 // launcher records of it, which says what its trace has as it runs.
 
-import { useMemo } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
+import { useComputed } from "@preact/signals";
 import * as store from "../../store.js";
-import { useLiveHealth } from "../parts.js";
+import { NO_POINTS, useChartPoints } from "../parts.js";
 
 /** @import { HealthPoint, Run, TraceRead } from "../../types" */
 
@@ -71,12 +72,26 @@ export function healthOn(traced, streamed) {
 
 /**
  * The health of a conversation's session, see healthOn: as its trace has
- * it, and of one followed live as the stream says it since
+ * it, then of one that runs as the stream says it since, while the page
+ * follows it (follow). Not followed, what the stream said stays, for the
+ * page to hold still. Drawn again as the stream says a newer sample, not
+ * as it says anything else of the session.
  * @param {TraceRead} trace
- * @param {boolean} live
+ * @param {boolean} follow
  */
-export function useHealth(trace, live) {
-  const streamed = useLiveHealth(live ? runningOf(trace.id) : null);
+export function useHealth(trace, follow) {
+  // What the stream said, the same points until it says a newer one
+  const said = useRef(NO_POINTS);
+  const latest = useComputed(() => {
+    const points = runningOf(trace.id)?.live?.health ?? NO_POINTS;
+    if (points.at(-1)?.t !== said.current.at(-1)?.t) said.current = points;
+    return said.current;
+  });
+  // Read while followed alone, for nothing the stream says to draw the
+  // page again otherwise
+  const held = useRef(NO_POINTS);
+  if (follow) held.current = latest.value;
+  const streamed = useChartPoints(held.current);
   const traced = trace.tally.health.points;
   return useMemo(() => healthOn(traced, streamed), [traced, streamed]);
 }

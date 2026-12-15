@@ -61,17 +61,22 @@ export function conversationName(conversation) {
 // How often the charts of a running run are drawn again, at the most
 const CHARTS_EVERY = 5000;
 /** @type {readonly HealthPoint[]} */
-const NO_POINTS = Object.freeze([]);
+export const NO_POINTS = Object.freeze([]);
 
 /**
- * The health of a run as the stream says it while it runs, given to its
- * charts no more often than CHARTS_EVERY: none for a run that does not
- * run, or none at all
+ * Samples of a run's health as its charts are given them, no more often
+ * than CHARTS_EVERY
+ * @param {readonly HealthPoint[]} points
+ */
+export const useChartPoints = (points) => useThrottled(points, CHARTS_EVERY);
+
+/**
+ * The health of a run as the stream says it while it runs, see
+ * useChartPoints: none for a run that does not run, or none at all
  * @param {Pick<Run, "status" | "live"> | null} run
  */
 export function useLiveHealth(run) {
-  const points = run?.status === "running" ? (run.live?.health ?? NO_POINTS) : NO_POINTS;
-  return useThrottled(points, CHARTS_EVERY);
+  return useChartPoints(run?.status === "running" ? (run.live?.health ?? NO_POINTS) : NO_POINTS);
 }
 
 /**
