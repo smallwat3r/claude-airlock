@@ -156,13 +156,20 @@ class ConversationRecordsTest(ServedTest):
         (copy,) = own["the launcher's copies"]["records"]
         assert copy["path"] == str(copy_path(self.host, transcript))
         assert copy["found"] == "file"
-        (view,) = own["its view"]["records"]
-        assert view["found"] == "missing"
-        assert view["note"] == (
-            "none kept: a view is kept of a conversation of 5 MB or more, or"
-            " whose sessions recorded 4 MB or more, another is read as it is"
-            " opened"
+        # Of one too short for its view to be kept, its figures alone
+        (figures,) = own["its view"]["records"]
+        kept = stored.figures_file(self.host, transcript)
+        assert (figures["what"], figures["path"]) == ("figures", str(kept))
+        assert figures["found"] == "missing"
+        assert figures["note"] == (
+            "not made yet: a view is kept of a conversation of 5 MB or more, or"
+            " whose sessions recorded 4 MB or more, of another its figures"
+            " alone, which the next session of the project that starts the"
+            " dashboard makes"
         )
+        assert stored.store_figures(self.host, transcript)
+        (figures,) = self._shelves()["its view"]["records"]
+        assert figures["found"] == "file"
         (run,) = self.said("/runs")["runs"]
         (written,) = self._records()["runs"]
         assert written["run"]["id"] == run["id"]

@@ -413,12 +413,13 @@ view of each conversation of its project whose transcripts hold 5 MB or
 more, or whose sessions recorded 4 MB or more of network traffic and
 programs run. A view is only used while its transcripts are unchanged
 and none of its sessions' records has been removed since it was made,
-and is made again once either changes. It also holds the conversation's
-figures, so a dashboard that starts again lists those at once. Other
-conversations are read as they are opened, in a fraction of a second.
-Problems making views are logged under
-`~/.local/state/claude-airlock/views`, and a view that could not be made
-is not tried again until its transcripts change.
+and is made again once either changes. Other conversations are read as
+they are opened, in a fraction of a second, and the launcher keeps only
+their figures. With those and the figures each view holds, a dashboard
+that starts again lists every conversation at once. Problems making
+views or figures are logged under `~/.local/state/claude-airlock/views`,
+and a view that could not be made is not tried again until its
+transcripts change.
 
 ### The network
 

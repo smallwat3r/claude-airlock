@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from claude_airlock.dashboard.data import conversations, reach
+from claude_airlock.dashboard.data import conversations, figures, reach
 from claude_airlock.dashboard.data.live import MOST_QUEUED_BYTES
 from claude_airlock.dashboard.data.memory import MEMORY, Bound, Memory
 from claude_airlock.dashboard.host.sidecar import DASHBOARD_MEMORY
@@ -23,7 +23,7 @@ class MemoryTest:
 
     def test_the_dashboard_holds_to_the_bounds_counted(self):
         assert MEMORY.trace.counted == TRACE_BYTES
-        assert MEMORY.figures.counted == conversations.FIGURES_BYTES
+        assert MEMORY.figures.counted == figures.FIGURES_BYTES
         # Within what a trace reads its transcripts in, so that what one
         # reads whole the other does
         assert MEMORY.figures.counted == transcripts_bytes(TRACE_BYTES)

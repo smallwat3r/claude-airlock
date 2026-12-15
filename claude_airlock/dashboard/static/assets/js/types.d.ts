@@ -387,7 +387,7 @@ export interface RunRecords {
 /** GET /projects/{slug}/conversations/{id}/records: all that is kept of a conversation on the host. */
 export interface ConversationRecords {
   schema: Schema;
-  /** Its transcripts, the launcher's copies of them and its view. */
+  /** Its transcripts, the launcher's copies of them and its view, or its figures. */
   records: RecordShelf[];
   /** Those of each run it was written in, the latest first. */
   runs: { run: RunRef; records: RecordShelf[] }[];

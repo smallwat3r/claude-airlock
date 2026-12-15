@@ -1,26 +1,78 @@
-"""What the dashboard keeps of the figures of a conversation for its
-lists (see FiguresMade): what a list says of them, and what they add to
-their project's sums (see Mix). Made of the figures as the dashboard
-reads them (see FiguresMaker of conversations.py), or as the launcher
-made them with the view it kept (see stored.py), which notes them as
-JSON: a dashboard started again then has those of every view kept, and
+"""The figures of a conversation as the dashboard reads them (see
+light_figures), and what it keeps of them for its lists (see
+FiguresMade): what a list says of them, and what they add to their
+project's sums (see Mix). Made by the dashboard (see FiguresMaker of
+conversations.py), or by the launcher, with the view it kept or alone
+(see stored.py), which notes them as JSON: a dashboard started again
+then has those of every conversation the launcher made them of, and
 reads the transcripts of none of them for their entries, only digests
-them to tell the view is the one to give."""
+them to tell they are the ones to give. Here, the code that reads them
+is among what tells the launcher's from another's (see made_by of
+stored.py)."""
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from pathlib import Path
 from typing import NamedTuple
 
-from ...report.transcripts.summary import Figures
+from ...budget import Budget
+from ...projects import project_root
+from ...report.session_trace import EVENTS_MADE, transcripts_read
+from ...report.transcripts.entries import Reading
+from ...report.transcripts.summary import Figures, session_figures
+from ...report.worked import Worked
+from ...settings import Host
+from .memory import MEMORY
 from .mix import CUT_DIGEST, Cut, Mix, Name, Written, mix_of
+
+# What the transcripts of one conversation may take as they are read for
+# its figures, as for its trace, whose transcripts are read within all
+# but the captures' share of TRACE_BYTES of views.py (see
+# transcripts_bytes of session_trace.py): a long session counts as much
+# for one as for the other, so that its figures are cut where its trace
+# says NOT ALL READ, and one reading runs at a time (see MEMORY of
+# memory.py). Past it the figures say they were cut.
+FIGURES_BYTES = MEMORY.figures.counted
+FIGURES_SECONDS = 30.0
+
+
+def figures_budget() -> Budget:
+    """What the figures of one conversation may take, see FIGURES_BYTES."""
+    return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
+
+
+def figures_reading(
+    worked: Worked[bytes, tuple[dict | None, int]] | None = None,
+) -> Reading:
+    """The reading of a conversation's transcripts for its figures, within
+    figures_budget: each line taking what the events of its trace would,
+    as the reading of its trace's transcripts takes it (see EVENTS_MADE of
+    session_trace.py), so that the one is cut where the other is. With
+    worked, see Remembering of conversations.py."""
+    return Reading(figures_budget(), worked, EVENTS_MADE)
+
+
+def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
+    """The figures of a conversation's transcripts as the header of its
+    trace says them, without the rest of a trace: of its own and of its
+    subagents', those still there and those the launcher has a copy of
+    that a session removed, read as its trace reads them (see
+    transcripts_read of session_trace.py). Read within the budget of a
+    reading, which then says what it left out, the dashboard's own
+    without one (see figures_reading)."""
+    reading = reading or figures_reading()
+    own, subagents = transcripts_read(host, path, reading)
+    read = [] if own is None else [own, *subagents]
+    entries = [entry for transcript in read for entry in transcript.known]
+    return session_figures(entries, project_root(path, host))
 
 
 def figures_brief(figures: Figures, cut: bool = False) -> dict:
     """What a list says of the figures of a conversation, and whether
     they are of a part of its transcripts alone, the rest past what is
-    read of them (see FIGURES_BYTES of conversations.py)."""
+    read of them (see FIGURES_BYTES)."""
     tokens = figures.tokens
     return {
         "prompts": figures.prompts,

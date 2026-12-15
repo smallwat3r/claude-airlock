@@ -68,6 +68,9 @@ from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Host, Settings
 
+# Where the dashboard reads the bound of a reading for figures, see figures.py
+FIGURES_BYTES_OF = "claude_airlock.dashboard.data.figures.FIGURES_BYTES"
+
 
 class HubTest:
     def test_no_page_past_the_most(self):
@@ -567,7 +570,7 @@ class BoundedReadingTest(LauncherTest):
         path = self.padded()
         whole = self.figures_of(path)
         assert (whole["calls"], whole["cut"]) == (2, False)
-        monkeypatch.setattr(conversations, "FIGURES_BYTES", self.SMALL)
+        monkeypatch.setattr(FIGURES_BYTES_OF, self.SMALL)
         cut = self.figures_of(path)
         assert (cut["calls"], cut["cut"]) == (1, True)
 
@@ -627,7 +630,7 @@ class BoundedReadingTest(LauncherTest):
                 if transcripts_bytes(most) == within
             )
             monkeypatch.setattr(views, "TRACE_BYTES", trace_bytes)
-            monkeypatch.setattr(conversations, "FIGURES_BYTES", within)
+            monkeypatch.setattr(FIGURES_BYTES_OF, within)
             figures = self.figures_of(path)
             trace = views.made_trace(self.host, path).view
             cut = [line for line in trace.header if "NOT ALL READ" in line]

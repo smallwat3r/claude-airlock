@@ -12,7 +12,8 @@ while the files it was made of are as they were (see stamp):
     Figures of summary.py). Of the whole transcript and its subagents',
     so made one at a time on a thread of their own (see FiguresMaker),
     and a page is given them once they are there. Those the launcher
-    noted with the view it kept while it is the one to give.
+    kept, alone or with the view it kept, while they are the ones to
+    give.
   - the view of its trace, whole (see views.py). The one the launcher
     kept while it is the one to give (see stored.py), else made when a
     page asks for it, one at a time on a thread of its own (see
@@ -49,9 +50,8 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...budget import Budget
 from ...files import stat_stamp
-from ...projects import listed_transcripts, project_root
+from ...projects import listed_transcripts
 from ...recording.transcripts.copies import (
     CopyTimes,
     copy_path,
@@ -59,14 +59,12 @@ from ...recording.transcripts.copies import (
     removed_transcripts,
 )
 from ...report.session_list import SessionRow, session_rows
-from ...report.session_trace import EVENTS_MADE, transcripts_read
 from ...report.transcripts.entries import Reading
-from ...report.transcripts.summary import Figures, session_figures
-from ...report.worked import Worked
+from ...report.transcripts.summary import Figures
 from ...settings import Host
 from ..trace.views import Remade, TraceView, made_trace
 from .catalogue import Run
-from .figures import FiguresMade, figures_made
+from .figures import FiguresMade, figures_made, figures_reading, light_figures
 from .kept import Grouped, Kept, Maker
 from .memory import MEMORY
 from .stored import (
@@ -122,15 +120,6 @@ MOST_REMEMBERED_BYTES = MEMORY.remembered.counted
 MOST_REMEMBERED = 64
 # Seconds the figures of a conversation that is written to are kept
 LIVE_FIGURES_SECONDS = 30.0
-# What the transcripts of one conversation may take as they are read for
-# its figures, as for its trace, whose transcripts are read within all
-# but the captures' share of TRACE_BYTES of views.py (see
-# transcripts_bytes of session_trace.py): a long session counts as much
-# for one as for the other, so that its figures are cut where its trace
-# says NOT ALL READ, and one reading runs at a time (see MEMORY of
-# memory.py). Past it the figures say they were cut.
-FIGURES_BYTES = MEMORY.figures.counted
-FIGURES_SECONDS = 30.0
 # The most bytes of the views kept in memory, as TraceView.bytes counts
 # them and STORED_HELD those the launcher kept (see MEMORY of memory.py),
 # and the most views kept, those the launcher kept among them, each of
@@ -207,37 +196,6 @@ def conversation_files(host: Host) -> tuple[list[Path], int]:
     ranked = functools.partial(copy_rank, host)
     latest = heapq.nlargest(MOST_LISTED, files, key=ranked)
     return latest, len(files) - len(latest)
-
-
-def figures_budget() -> Budget:
-    """What the figures of one conversation may take, see FIGURES_BYTES."""
-    return Budget(FIGURES_SECONDS, most_bytes=FIGURES_BYTES)
-
-
-def figures_reading(
-    worked: Worked[bytes, tuple[dict | None, int]] | None = None,
-) -> Reading:
-    """The reading of a conversation's transcripts for its figures, within
-    figures_budget: each line taking what the events of its trace would,
-    as the reading of its trace's transcripts takes it (see EVENTS_MADE of
-    session_trace.py), so that the one is cut where the other is. With
-    worked, see Remembering."""
-    return Reading(figures_budget(), worked, EVENTS_MADE)
-
-
-def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
-    """The figures of a conversation's transcripts as the header of its
-    trace says them, without the rest of a trace: of its own and of its
-    subagents', those still there and those the launcher has a copy of
-    that a session removed, read as its trace reads them (see
-    transcripts_read of session_trace.py). Read within the budget of a
-    reading, which then says what it left out, the dashboard's own
-    without one (see figures_reading)."""
-    reading = reading or figures_reading()
-    own, subagents = transcripts_read(host, path, reading)
-    read = [] if own is None else [own, *subagents]
-    entries = [entry for transcript in read for entry in transcript.known]
-    return session_figures(entries, project_root(path, host))
 
 
 class Remembering:
@@ -325,10 +283,9 @@ class FiguresMaker(Maker[FiguresMade]):
     name it gave a tool. reading is held while one is read:
     what else reads a conversation whole takes it too. Of a running
     run's, read with what the last making of it worked out, its trace's
-    or its figures', see Remembering. Of another, those the launcher noted
-    with the view it kept while that is the one to give (see
-    stored_figures): its transcripts are then digested to tell that, and
-    not read for their entries."""
+    or its figures', see Remembering. Of another, those the launcher kept
+    while they are the ones to give (see stored_figures): its transcripts
+    are then digested to tell that, and not read for their entries."""
 
     def __init__(
         self,
@@ -362,7 +319,7 @@ class FiguresMaker(Maker[FiguresMade]):
 
     def _read(self, host: Host, path: Path, live: bool) -> tuple[Reading, Figures]:
         """The figures of a conversation and the reading they were read
-        by, see light_figures: of a running run's, each line read before
+        by, see light_figures of figures.py: of a running run's, each line read before
         as it was then, see Remembering. The same figures as from
         nothing, the lines take from the budget all the same."""
         key = str(path)
