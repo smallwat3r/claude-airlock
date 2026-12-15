@@ -5,14 +5,18 @@
 // context as each step read it, how much of it was cached, and where it
 // was compacted, the cache missed, the mode or the model was switched or
 // the API failed. Read apart from the trace, again as it is (see
-// Dashboard.section of api.py), each row leads to the turn's events.
+// Dashboard.section of api.py), each row leads to the turn's events. Of a
+// session followed as it runs, the turn that runs works on to now by the
+// dashboard's clock between readings, as the timeline draws it.
 
 import { h } from "preact";
 import { useMemo } from "preact/hooks";
 import { api } from "../../api.js";
+import { now } from "../../clock.js";
 import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { LineChart } from "../../components/chart.js";
+import { workedBy } from "../../components/timeline.js";
 import { followQuery, turnQuery } from "../../filters.js";
 import { firstRows } from "../../components/table.js";
 import { Empty, Facts, Tag, useFirst } from "../../components/ui.js";
@@ -29,7 +33,7 @@ import {
 /** @import { ComponentChildren } from "preact" */
 /** @import { Mark, MarkKind, Series } from "../../components/chart.js" */
 /** @import { Column } from "../../components/table.js" */
-/** @import { CacheMiss, Compaction, SlowCall, Told, ToldApiError, ToldSwitch, TraceRead, Turn, TurnsContext, TurnsCounted, TurnsTime } from "../../types" */
+/** @import { CacheMiss, Compaction, SlowCall, Told, ToldApiError, ToldSwitch, TraceRead, Turn, TurnsAnswer, TurnsContext, TurnsCounted, TurnsTime } from "../../types" */
 
 /**
  * A part of a whole, as a share of it, none of no whole
@@ -49,6 +53,18 @@ export function splitOf(turn, longest) {
   const share = longest > 0 ? Math.min(1, turn.took / longest) : 0;
   const model = turn.took > 0 ? turn.model / turn.took : 0;
   return { share, model };
+}
+
+/**
+ * A turn as it is at a later time than it was read: one that runs works
+ * on to then (see workedBy), the time past what was read its calls'
+ * @param {Turn} turn
+ * @param {number} until
+ * @returns {Turn}
+ */
+export function turnBy(turn, until) {
+  const took = workedBy(turn, until);
+  return took === turn.took ? turn : { ...turn, took, tools: turn.tools + took - turn.took };
 }
 
 /**
@@ -428,25 +444,44 @@ function ContextChart({ context, turns, told }) {
 
 /**
  * The turns of a conversation, read apart and again as its trace is, a
- * row each in their order, which opens on where its time went and leads
- * to its events: the first so many of them, then all on a click. live:
- * whether its session runs
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, first: number }} props
+ * row each, which opens on where its time went and leads to its events:
+ * the first so many of them, then all on a click. live: whether its
+ * session runs, tail: whether it is followed as it does
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail: boolean, first: number }} props
  */
-export function TurnsSection({ slug, id, trace, live, first }) {
+export function TurnsSection({ slug, id, trace, live, tail, first }) {
   const reading = useTracePart(api.turns, slug, id, trace);
   const { answer } = reading;
   if (!answer) return h(PartPending, { reading, label: "reading the turns" });
   if (!answer.turns.length)
     return h(Empty, { text: "no prompt", hint: "a turn starts at a prompt of yours" });
-  const longest = Math.max(...answer.turns.map((turn) => turn.took));
   const { context } = answer;
   return [
     context.steps ? h(ContextChart, { context, turns: answer.turns, told: trace.told }) : null,
+    h(TurnsWorked, { answer, slug, id, live, tail, first }),
+  ];
+}
+
+/**
+ * Where the time of the turns went, then a row each, see TurnsSection:
+ * of a session followed as it runs (tail), as they are by the dashboard's
+ * clock (see turnBy), drawn again as it ticks while a turn runs, the
+ * chart over them not
+ * @param {{ answer: TurnsAnswer, slug: string, id: string, live: boolean, tail: boolean, first: number }} props
+ */
+function TurnsWorked({ answer, slug, id, live, tail, first }) {
+  // The clock is read while a turn runs alone, for the rows not to be
+  // drawn again with it otherwise
+  const until = tail && answer.turns.some((turn) => turn.running) ? now.value : null;
+  const turns = until === null ? answer.turns : answer.turns.map((turn) => turnBy(turn, until));
+  const more = turns.reduce((sum, turn, at) => sum + turn.took - (answer.turns[at]?.took ?? 0), 0);
+  const time = { ...answer, took: answer.took + more, tools: answer.tools + more };
+  const longest = Math.max(...turns.map((turn) => turn.took));
+  return [
     h(
       "p",
       { class: "turns-time" },
-      h("span", null, `Claude ${timeSaid(answer)}`),
+      h("span", null, `Claude ${timeSaid(time)}`),
       h(
         "span",
         { class: "turns-time__legend", "aria-hidden": "true" },
@@ -467,7 +502,7 @@ export function TurnsSection({ slug, id, trace, live, first }) {
     firstRows(
       {
         caption: "Turns",
-        rows: answer.turns,
+        rows: turns,
         rowKey: (turn) => String(turn.n),
         sortBy: "n",
         columns: turnColumns(longest, live),

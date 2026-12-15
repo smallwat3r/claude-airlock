@@ -1,7 +1,7 @@
 // What the page says of the turns of a conversation (views/conversation/turns.js):
-// where their time went, how long the bar of each is, what the card of
-// their tab says, and what the chart of the context marks across it
-// (marksAt of components/chart.js).
+// where their time went, how long the bar of each is, how the one that
+// runs works on to now, what the card of their tab says, and what the
+// chart of the context marks across it (marksAt of components/chart.js).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,6 +18,7 @@ import {
   splitOf,
   switchSaid,
   timeSaid,
+  turnBy,
   turnsCard,
 } from "/assets/js/views/conversation/turns.js";
 
@@ -27,6 +28,15 @@ test("a turn's bar is as long against the longest, the model's share of it first
   // A turn that took no time, or turns none of which did
   assert.deepEqual(splitOf({ took: 0, model: 0 }, 40), { share: 0, model: 0 });
   assert.deepEqual(splitOf({ took: 0, model: 0 }, 0), { share: 0, model: 0 });
+});
+
+test("a turn that runs works on to a later time, the time past what was read its calls'", () => {
+  const turn = { n: 3, start: 1000, took: 40, model: 15, tools: 25, running: true };
+  assert.deepEqual(turnBy(turn, 1100), { ...turn, took: 100, tools: 85 });
+  // Not before what was read of it, nor one that does not run
+  assert.equal(turnBy(turn, 1030), turn);
+  const over = { ...turn, running: false };
+  assert.equal(turnBy(over, 1100), over);
 });
 
 test("where the time went is said with the share of each, and the wait when there was one", () => {

@@ -207,10 +207,20 @@ export function activity(answer, written = null, runsOn = false) {
 }
 
 /**
+ * How long a turn has worked by a later time than it was read: one a
+ * call of which has no result yet, of a session that runs, works on to
+ * then, as the timeline and the turns draw it
+ * @param {{ start: number, took: number, running: boolean }} turn
+ * @param {number} until
+ */
+export const workedBy = (turn, until) =>
+  turn.running ? Math.max(turn.took, until - turn.start) : turn.took;
+
+/**
  * A timeline of a session that runs, as it is at a later time than its
  * answer was made: each call whose result has not come runs on to then,
- * and the last turn with them while a call of it does. The answer as it
- * is of a time not past its end.
+ * and the last turn with them while a call of it does (see workedBy).
+ * The answer as it is of a time not past its end.
  * @param {TimelineAnswer} answer
  * @param {number} until
  * @returns {TimelineAnswer}
@@ -222,7 +232,7 @@ export function runOn(answer, until) {
   );
   const last = answer.turns.at(-1);
   const turns = last?.running
-    ? [...answer.turns.slice(0, -1), { ...last, took: Math.max(last.took, until - last.start) }]
+    ? [...answer.turns.slice(0, -1), { ...last, took: workedBy(last, until) }]
     : answer.turns;
   return { ...answer, end: until, calls, turns };
 }
