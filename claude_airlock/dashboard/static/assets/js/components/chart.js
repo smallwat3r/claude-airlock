@@ -586,7 +586,10 @@ export function LineChart({
  * the rest come on a click of the line that counts them, a page at a time
  * (see useHeldPages), and go again on another. open: whether they are
  * shown at first, onOpen(open) told of a
- * click, for a list drawn again to keep them as they were. all: how many
+ * click, for a list drawn again to keep them as they were. paged: most
+ * a page from the first instead, with the pages to turn under them, the
+ * last as long as the others for its buttons to stay where they are, of
+ * a list in a box beside others, as high as they are. all: how many
  * there are, of a list given cut, those past it said at its end. An item
  * that went wrong is marked as a row of a table is, with a tag that says
  * how. With picking, each name is a button that picks its item, the one
@@ -594,7 +597,7 @@ export function LineChart({
  * as fit, for a list as wide as the page. Each figure has the room of the
  * widest of the whole list, for every bar to be as long as the others,
  * side by side and from one page to the next.
- * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number, picking?: Picking, columns?: boolean }} props
+ * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, paged?: boolean, all?: number, picking?: Picking, columns?: boolean }} props
  */
 export function RankedBars({
   items,
@@ -604,12 +607,13 @@ export function RankedBars({
   tone,
   open: opened = false,
   onOpen,
+  paged = false,
   all = items.length,
   picking,
   columns = false,
 }) {
   const [open, setOpen] = useState(opened);
-  const pages = useHeldPages(items.length);
+  const pages = useHeldPages(items.length, paged ? most : undefined);
   const toggle = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const folded = useRef(false);
   useEffect(() => {
@@ -627,9 +631,10 @@ export function RankedBars({
   const cut = items.length > most;
   const shown = !cut
     ? items
-    : open
+    : open || paged
       ? items.slice(pages.from, pages.from + pages.most)
       : items.slice(0, most);
+  const blank = cut && paged ? most - shown.length : 0;
   return h(
     "ol",
     {
@@ -675,11 +680,20 @@ export function RankedBars({
         h("span", { class: "ranked__value" }, format(item.value)),
       ),
     ),
+    // The lines a last page lacks, left blank for its pages to turn to to
+    // stay where they are, keyed by number apart from the items' names
+    Array.from({ length: blank }, (_, at) =>
+      h(
+        "li",
+        { key: at, class: "ranked__item", "aria-hidden": "true" },
+        h("span", { class: "ranked__name" }, "\u00a0"),
+      ),
+    ),
     cut || note
       ? h(
           "li",
           { key: "more", class: "ranked__more" },
-          cut
+          cut && !paged
             ? h(
                 "button",
                 {
@@ -698,7 +712,7 @@ export function RankedBars({
               )
             : null,
           note,
-          cut && open ? pages.pager : null,
+          cut && (open || paged) ? pages.pager : null,
         )
       : null,
   );

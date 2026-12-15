@@ -235,8 +235,11 @@ Object.assign(globalThis, {
     createTextNode: (data) => new Text(data),
     addEventListener() {},
     removeEventListener() {},
+    documentElement: new Element(null, "html"),
   },
   window: { addEventListener() {}, removeEventListener() {}, scrollBy() {} },
+  // Of a page laid out, the styles read back: none set
+  getComputedStyle: () => new Style(),
   HTMLElement: Element,
   ResizeObserver: Observer,
   IntersectionObserver: Observer,

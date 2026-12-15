@@ -2310,11 +2310,18 @@ button.ev__link[aria-pressed="true"] {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.boxes--wide .ranked {
+/* Boxes two to a row at most, of lists that hold paths among others:
+   each at least 40% of the row, which three never fit in */
+.boxes--pairs {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--size-box-min), 40%)), 1fr));
+}
+
+/* Their names in the room the bars leave, a path whole on more lines */
+:is(.boxes--wide, .boxes--pairs) .ranked {
   grid-template-columns: minmax(0, 1fr) minmax(var(--size-spark-width), 10rem) auto;
 }
 
-.boxes--wide .ranked__name {
+:is(.boxes--wide, .boxes--pairs) .ranked__name {
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -3885,11 +3892,11 @@ button.ev__link[aria-pressed="true"] {
     border-right: var(--size-hairline) solid var(--color-border-control);
   }
 
-  .boxes--wide .ranked {
+  :is(.boxes--wide, .boxes--pairs) .ranked {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .boxes--wide .ranked__name {
+  :is(.boxes--wide, .boxes--pairs) .ranked__name {
     grid-column: 1 / -1;
   }
 

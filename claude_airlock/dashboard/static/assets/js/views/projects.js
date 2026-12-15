@@ -52,8 +52,7 @@ const PENDING_TRIES = 12;
 // The rows of a page of each list of a project's page
 const PAGE = 25;
 const TYPING_MS = 220;
-// The bars each box of what a project's conversations did shows, the
-// rest on a click
+// The bars of a page of each box of what a project's conversations did
 const MOST_BARS = 10;
 // The most of each list the figures of one conversation keep, see
 // MOST_MIXED of mix.py
@@ -251,7 +250,7 @@ function SumBox({ title, items, all, empty }) {
   return h(
     Box,
     { title, listed: items.length, all, empty },
-    items.length ? h(RankedBars, { items, label: title, most: MOST_BARS, all }) : null,
+    items.length ? h(RankedBars, { items, label: title, most: MOST_BARS, paged: true, all }) : null,
   );
 }
 
@@ -304,7 +303,7 @@ function ProjectStatsPanel({ slug, root, reloads }) {
       ),
       h(
         "div",
-        { class: "boxes" },
+        { class: "boxes boxes--pairs" },
         h(SumBox, {
           title: "tool calls",
           items: answer.by_tool.map(({ name, count }) => ({ name, value: count })),
