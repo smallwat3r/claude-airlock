@@ -163,40 +163,40 @@ def _size(path: Path) -> int | None:
         return None
 
 
-def transcripts_bytes(host: Host, transcript: Path) -> int:
-    """What the transcripts of a conversation hold, as its trace reads
-    them: its own and those of its subagents, or the launcher's copy of
-    one that is gone, and the copies of those of its subagents a session
-    removed."""
+def transcripts_bytes(made_of: MadeOf) -> int:
+    """What the transcripts of a conversation hold, by its files (see
+    made_of_files), as its trace reads them: its own and those of its
+    subagents, or the launcher's copy of one that is gone, and the copies
+    of those of its subagents a session removed."""
+    count = len(made_of.transcripts)
+    copies = made_of.copies
     total = 0
-    for path in (transcript, *subagent_files(transcript)):
+    for path, copy in zip(made_of.transcripts, copies[:count], strict=True):
         size = _size(path)
-        total += size if size is not None else _size(copy_path(host, path)) or 0
-    for path in removed_subagents(host, transcript):
-        total += _size(copy_path(host, path)) or 0
-    return total
+        total += size if size is not None else _size(copy) or 0
+    return total + sum(_size(copy) or 0 for copy in copies[count:])
 
 
-def digestible(host: Host, transcript: Path) -> bool:
-    """Whether the transcripts of a conversation hold no more than
-    MOST_DIGESTED, as the dashboard reads them to tell what is kept of it
-    is the one to give (see view_held): of one that holds more, nothing
-    is kept."""
-    transcripts, _ = made_of_files(host, transcript)
-    return sum(_size(path) or 0 for path in transcripts) <= MOST_DIGESTED
+def digestible(made_of: MadeOf) -> bool:
+    """Whether the transcripts of a conversation, by its files (see
+    made_of_files), hold no more than MOST_DIGESTED, as the dashboard
+    reads them to tell what is kept of it is the one to give (see
+    view_held): of one that holds more, nothing is kept."""
+    return sum(_size(path) or 0 for path in made_of.transcripts) <= MOST_DIGESTED
 
 
-def long_to_make(host: Host, transcript: Path, records: RecordsHeld) -> bool:
-    """Whether the view of a conversation is long to make: whether its
-    transcripts hold KEPT_FROM_BYTES, or the records of the sessions that
-    ran in its time KEPT_FROM_RECORDED_BYTES (see RecordsHeld). What its
-    making takes follows how many events it has, which only its reading
-    tells, and their length goes with that: a look at its files tells it,
-    where making the view of a short one to find out would cost what
-    keeping it saves."""
+def long_to_make(made_of: MadeOf, records: RecordsHeld) -> bool:
+    """Whether the view of a conversation is long to make, by its files
+    (see made_of_files): whether its transcripts hold KEPT_FROM_BYTES, or
+    the records of the sessions that ran in its time
+    KEPT_FROM_RECORDED_BYTES (see RecordsHeld). What its making takes
+    follows how many events it has, which only its reading tells, and
+    their length goes with that: a look at its files tells it, where
+    making the view of a short one to find out would cost what keeping it
+    saves."""
     return (
-        transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
-        or records.of(transcript) >= KEPT_FROM_RECORDED_BYTES
+        transcripts_bytes(made_of) >= KEPT_FROM_BYTES
+        or records.of(made_of) >= KEPT_FROM_RECORDED_BYTES
     )
 
 
@@ -216,19 +216,17 @@ class RecordsHeld:
         # What the files of each session hold, by its place among them
         self._held: dict[int, int] = {}
 
-    def of(self, transcript: Path) -> int:
+    def of(self, made_of: MadeOf) -> int:
         """What the records of the sessions that ran in the time of a
-        conversation hold: from when to when the launcher copied its
-        transcripts, as its trace looks for them (see _when_ran of
-        session_trace.py), by the launcher's clock. None of one it copied
-        none of, which ran outside the sandbox."""
+        conversation hold, by its files (see made_of_files): from when to
+        when the launcher copied its transcripts, as its trace looks for
+        them (see _when_ran of session_trace.py), by the launcher's clock.
+        None of one it copied none of, which ran outside the sandbox."""
         if not self._sessions:
             return 0
-        transcripts, _ = made_of_files(self._host, transcript)
-        removed = removed_subagents(self._host, transcript)
         times = [
             when
-            for path in (*transcripts, *removed)
+            for path in (*made_of.transcripts, *made_of.removed)
             for when in self._copies.copied(path) or ()
         ]
         if not times:
@@ -255,14 +253,26 @@ def _recorded_bytes(host: Host, session: TracedSession) -> int:
     return sum(_size(file) or 0 for file in session_files(host, session))
 
 
-def made_of_files(host: Host, transcript: Path) -> tuple[list[Path], list[Path]]:
+class MadeOf(NamedTuple):
+    """The files the trace of a conversation is made of, see
+    made_of_files: its transcripts, its own and those of its subagents,
+    which a session writes, those of its subagents a session removed, by
+    where each was, and the launcher's copies of each of those, in that
+    order."""
+
+    transcripts: list[Path]
+    removed: list[Path]
+    copies: list[Path]
+
+
+def made_of_files(host: Host, transcript: Path) -> MadeOf:
     """The files the trace of a conversation is made of, as traced_session
-    of session_trace.py reads them: its transcripts, its own and those of
-    its subagents, which a session writes, and the launcher's copies of
-    each and of those of its subagents a session removed."""
+    of session_trace.py reads them, see MadeOf. Listed as they are now:
+    a session adds the transcripts of its subagents as it runs."""
     transcripts = [transcript, *subagent_files(transcript)]
     removed = removed_subagents(host, transcript)
-    return transcripts, [copy_path(host, path) for path in (*transcripts, *removed)]
+    copies = [copy_path(host, path) for path in (*transcripts, *removed)]
+    return MadeOf(transcripts, removed, copies)
 
 
 def _stamped(path: Path, top: Path) -> list[str | int]:
@@ -271,16 +281,18 @@ def _stamped(path: Path, top: Path) -> list[str | int]:
     return [path.relative_to(top).as_posix(), *(stamp_of(path) or ())]
 
 
-def view_stamps(host: Host, transcript: Path) -> Stamps:
-    """The stamps of the files the view of a conversation is made of (see
-    made_of_files), as values a view keeps: the transcripts by their
-    names below the directory of the conversation's own, the copies
-    below that of the copies."""
-    transcripts, copies = made_of_files(host, transcript)
+def view_stamps(host: Host, transcript: Path, made_of: MadeOf | None = None) -> Stamps:
+    """The stamps of the files the view of a conversation is made of, as
+    listed in made_of, else as they are now (see made_of_files), as
+    values a view keeps: the transcripts by their names below the
+    directory of the conversation's own, the copies below that of the
+    copies."""
+    if made_of is None:
+        made_of = made_of_files(host, transcript)
     copied = Path(host.state.transcript_copies_dir)
     return [
-        *(_stamped(path, transcript.parent) for path in transcripts),
-        *(_stamped(path, copied) for path in copies),
+        *(_stamped(path, transcript.parent) for path in made_of.transcripts),
+        *(_stamped(path, copied) for path in made_of.copies),
     ]
 
 
@@ -530,47 +542,59 @@ def stored_view(host: Host, transcript: Path) -> TraceView | None:
     return None
 
 
-def stored_figures(host: Host, transcript: Path) -> FiguresMade | None:
+def stored_figures(
+    host: Host, transcript: Path, made_of: MadeOf | None = None
+) -> FiguresMade | None:
     """The figures kept of the conversation of a transcript (see
     store_figures), as its lists say them (see FiguresMade), while they
-    are the ones to give, see the module: as the dashboard tells it. None
+    are the ones to give, see the module: as the dashboard tells it, of
+    its files as listed in made_of, else as they are now. None
     without."""
     noted = _noted(figures_file(host, transcript))
-    if noted is None or not _as_noted(host, transcript, noted.get):
+    if noted is None or not _as_noted(host, transcript, noted.get, made_of):
         return None
     return FiguresMade.read(noted.get(LISTED))
 
 
-def _as_noted(host: Host, transcript: Path, noted: Callable[[str], object]) -> bool:
+def _as_noted(
+    host: Host,
+    transcript: Path,
+    noted: Callable[[str], object],
+    made_of: MadeOf | None = None,
+) -> bool:
     """Whether what is kept of the conversation of a transcript is as
     noted, by what noted gives of each of its notes, as the dashboard
     tells it: made by this code, of files that are as they were by what
     of their stamps holds across systems, and of transcripts that hold
-    what they held."""
+    what they held. Of its files as listed in made_of, else as they are
+    now."""
     if noted(MADE_BY) != made_by():
         return False
-    made_of = _across(noted(MADE_OF))
-    if made_of is None or made_of != _across(view_stamps(host, transcript)):
+    if made_of is None:
+        made_of = made_of_files(host, transcript)
+    stamps = _across(noted(MADE_OF))
+    if stamps is None or stamps != _across(view_stamps(host, transcript, made_of)):
         return False
     # Read last, the stamps tell most changes at the cost of a look
-    transcripts, _ = made_of_files(host, transcript)
     held = noted(HELD)
-    return held is not None and held == view_held(transcripts)
+    return held is not None and held == view_held(made_of.transcripts)
 
 
-def kept_as_made(host: Host, transcript: Path) -> bool:
+def kept_as_made(host: Host, transcript: Path, stamps: Stamps | None = None) -> bool:
     """Whether the view kept of the conversation of a transcript is the
     one to give, as the maker tells it, which has the files as the host
-    does: by their stamps whole, see view_stamps and NotedRecords.holds. A
-    view it keeps is of a time every session of which was over (see
-    store_view)."""
+    does: by their stamps whole, those given, else as they are now (see
+    view_stamps), and NotedRecords.holds. A view it keeps is of a time
+    every session of which was over (see store_view)."""
     view = TraceView.opened(view_file(host, transcript), transcript)
     if view is None:
         return False
     with closing(view):
         if view.noted(MADE_BY) != made_by():
             return False
-        if view.noted(MADE_OF) != view_stamps(host, transcript):
+        if stamps is None:
+            stamps = view_stamps(host, transcript)
+        if view.noted(MADE_OF) != stamps:
             return False
         records = NotedRecords.read(view.noted(RECORDS))
         return records is not None and records.holds(host, whole=True)
@@ -622,14 +646,19 @@ def _noted(file: Path) -> dict | None:
     return noted
 
 
-def _noted_of(host: Host, transcript: Path, file: Path) -> dict | None:
+def _noted_of(
+    host: Host, transcript: Path, file: Path, stamps: Stamps | None
+) -> dict | None:
     """What the maker noted of the conversation of a transcript (see
     _noted), while it was of its files as they are, by their stamps
-    whole as the host has them (see view_stamps). None otherwise."""
+    whole as the host has them: those given, else taken now (see
+    view_stamps). None otherwise."""
     noted = _noted(file)
-    if noted is None or noted.get(MADE_OF) != view_stamps(host, transcript):
+    if noted is None:
         return None
-    return noted
+    if stamps is None:
+        stamps = view_stamps(host, transcript)
+    return noted if noted.get(MADE_OF) == stamps else None
 
 
 def note_unsettled(
@@ -642,15 +671,16 @@ def note_unsettled(
     _note(unsettled_file(host, transcript), {MADE_OF: made_of, SPAN: list(span)})
 
 
-def still_unsettled(host: Host, transcript: Path) -> bool:
+def still_unsettled(host: Host, transcript: Path, stamps: Stamps | None = None) -> bool:
     """Whether the view of a conversation that was made and not kept (see
     note_unsettled) would not be kept if it were made again: by the same
     code, of the files as they were, and a session that ran in its time
     still runs, as the records the trace reads say, see Recorded. It is
     not made again for nothing meanwhile, which can take minutes: a
     session can run for days, and one whose launcher was killed is over
-    only once another takes the name of its container."""
-    noted = _noted_of(host, transcript, unsettled_file(host, transcript))
+    only once another takes the name of its container. Of the files by
+    their stamps given, else taken now, see view_stamps."""
+    noted = _noted_of(host, transcript, unsettled_file(host, transcript), stamps)
     if noted is None:
         return False
     span = noted.get(SPAN)
@@ -679,11 +709,13 @@ def note_failed(host: Host, transcript: Path, made_of: Stamps) -> None:
         _note(failed_file(host, transcript), {MADE_OF: made_of})
 
 
-def failed_before(host: Host, transcript: Path) -> bool:
+def failed_before(host: Host, transcript: Path, stamps: Stamps | None = None) -> bool:
     """Whether the making of the view of a conversation failed (see
-    note_failed) by the same code, of the files as they are: it is not
-    made again until either changes."""
-    return _noted_of(host, transcript, failed_file(host, transcript)) is not None
+    note_failed) by the same code, of the files as they are, by their
+    stamps given, else taken now (see view_stamps): it is not made again
+    until either changes."""
+    failed = failed_file(host, transcript)
+    return _noted_of(host, transcript, failed, stamps) is not None
 
 
 def _taken_before(host: Host, transcript: Path) -> tuple[Stamps, list[str]] | None:
@@ -691,9 +723,9 @@ def _taken_before(host: Host, transcript: Path) -> tuple[Stamps, list[str]] | No
     it, taken before it is made: their stamps (see view_stamps), then
     what its transcripts hold (see view_held). None of transcripts past
     MOST_DIGESTED, of which nothing is kept."""
-    made_of = view_stamps(host, transcript)
-    transcripts, _ = made_of_files(host, transcript)
-    held = view_held(transcripts)
+    files = made_of_files(host, transcript)
+    made_of = view_stamps(host, transcript, files)
+    held = view_held(files.transcripts)
     return None if held is None else (made_of, held)
 
 
@@ -762,11 +794,15 @@ def store_figures(host: Host, transcript: Path) -> bool:
     return _note(figures_file(host, transcript), noted)
 
 
-def figures_kept_as_made(host: Host, transcript: Path) -> bool:
+def figures_kept_as_made(
+    host: Host, transcript: Path, stamps: Stamps | None = None
+) -> bool:
     """Whether the figures kept of the conversation of a transcript are
     the ones to give, as the maker tells it, which has the files as the
-    host does: by their stamps whole, see view_stamps."""
-    return _noted_of(host, transcript, figures_file(host, transcript)) is not None
+    host does: by their stamps whole, those given, else taken now (see
+    view_stamps)."""
+    figures = figures_file(host, transcript)
+    return _noted_of(host, transcript, figures, stamps) is not None
 
 
 def _saving(name: str) -> bool:

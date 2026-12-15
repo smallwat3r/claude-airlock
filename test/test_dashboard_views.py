@@ -141,6 +141,11 @@ def written_over(path: Path, was: bytes, now: bytes) -> None:
     )
 
 
+def files_of(case: LauncherTest, path: Path) -> stored.MadeOf:
+    """The files of a conversation as they are now, see made_of_files."""
+    return stored.made_of_files(case.host, path)
+
+
 def figures_read(host: Host, path: Path) -> FiguresMade:
     """The figures of a conversation as the dashboard reads them, see
     FiguresMaker of conversations.py."""
@@ -439,9 +444,9 @@ class StoredTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = long_session(self, "claude-proj")
-        assert stored.digestible(self.host, path)
+        assert stored.digestible(files_of(self, path))
         monkeypatch.setattr(stored, "MOST_DIGESTED", stored.KEPT_FROM_BYTES)
-        assert not stored.digestible(self.host, path)
+        assert not stored.digestible(files_of(self, path))
         assert not stored.store_view(self.host, path, 30.0)
         assert not stored.store_figures(self.host, path)
         assert maker.make_views(self.host) == maker.Kept(views=0, figures=0)
@@ -1456,39 +1461,41 @@ class MakerTest(LauncherTest):
     def test_what_a_conversation_holds_is_of_all_its_transcripts(self, sandbox: None):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         own = path.stat().st_size
-        assert stored.transcripts_bytes(self.host, path) == own
+        assert stored.transcripts_bytes(files_of(self, path)) == own
         theirs = path.with_suffix("") / "subagents" / "agent-a1.jsonl"
         theirs.parent.mkdir(parents=True)
         theirs.write_bytes(b"{}\n" * 10)
-        assert stored.transcripts_bytes(self.host, path) == own + 30
+        assert stored.transcripts_bytes(files_of(self, path)) == own + 30
         # Those gone, by the launcher's copies of them
         for transcript in (path, theirs):
             copy = copy_path(self.host, transcript)
             copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_bytes(transcript.read_bytes())
             transcript.unlink()
-        assert stored.transcripts_bytes(self.host, path) == own + 30
-        assert not stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.transcripts_bytes(files_of(self, path)) == own + 30
+        assert not stored.long_to_make(
+            files_of(self, path), stored.RecordsHeld(self.host)
+        )
         copy_path(self.host, path).write_bytes(b"x" * stored.KEPT_FROM_BYTES)
-        assert stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.long_to_make(files_of(self, path), stored.RecordsHeld(self.host))
 
     def test_what_is_recorded_of_a_conversation_is_of_the_sessions_of_its_time(
         self, sandbox: None
     ):
         path = recorded_session(self, "claude-proj", CONVERSATION)
-        assert stored.RecordsHeld(self.host).of(path) == 0
+        assert stored.RecordsHeld(self.host).of(files_of(self, path)) == 0
         captures = Path(self.host.state.captures_dir)
         captures.mkdir(parents=True, exist_ok=True)
         main, part, *_ = capture_files(captures / CAPTURED)
         main.write_bytes(b"x" * 100)
         part.write_bytes(b"x" * 20)
         a_session_recorded(self, path, 30, capture=CAPTURED)
-        assert stored.RecordsHeld(self.host).of(path) == 120
+        assert stored.RecordsHeld(self.host).of(files_of(self, path)) == 120
         processes = Path(self.host.state.process_records_dir)
         processes.mkdir(parents=True, exist_ok=True)
         (processes / "claude-proj.jsonl").write_bytes(b"x" * 3)
         a_session_recorded(self, path, 30, processes="claude-proj.jsonl")
-        assert stored.RecordsHeld(self.host).of(path) == 123
+        assert stored.RecordsHeld(self.host).of(files_of(self, path)) == 123
         # Not those of a session over before the conversation began, nor
         # of one whose files are gone, nor of another project's
         (captures / "before.pcap").write_bytes(b"x" * 1000)
@@ -1499,11 +1506,11 @@ class MakerTest(LauncherTest):
             "claude-other", "/elsewhere", copied - 30, capture=CAPTURED, end=copied
         )
         records.record_traced_session(self.host, elsewhere)
-        assert stored.RecordsHeld(self.host).of(path) == 123
+        assert stored.RecordsHeld(self.host).of(files_of(self, path)) == 123
         # Nor any of a conversation the launcher has no copy of: it ran
         # outside the sandbox
         copy_path(self.host, path).unlink()
-        assert stored.RecordsHeld(self.host).of(path) == 0
+        assert stored.RecordsHeld(self.host).of(files_of(self, path)) == 0
 
     def test_the_view_of_one_whose_sessions_recorded_much_is_kept(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
@@ -1511,10 +1518,12 @@ class MakerTest(LauncherTest):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         capture = a_capture(self, path).stat().st_size
         monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture + 1)
-        assert not stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
+        assert not stored.long_to_make(
+            files_of(self, path), stored.RecordsHeld(self.host)
+        )
         assert maker.make_views(self.host).views == 0
         monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture)
-        assert stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.long_to_make(files_of(self, path), stored.RecordsHeld(self.host))
         assert maker.make_views(self.host).views == 1
         view = stored.stored_view(self.host, path)
         assert view is not None

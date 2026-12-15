@@ -74,6 +74,7 @@ from .stored import (
     failed_file,
     figures_file,
     long_to_make,
+    made_of_files,
     unsettled_file,
     view_file,
 )
@@ -575,7 +576,7 @@ def _view(host: Host, transcript: Path) -> Record:
         missing = Why.FAILED
     elif os.path.lexists(unsettled_file(host, transcript)):
         missing = Why.UNSETTLED
-    elif not long_to_make(host, transcript, RecordsHeld(host)):
+    elif not long_to_make(made_of_files(host, transcript), RecordsHeld(host)):
         missing = (
             f"none kept: a view is kept of a conversation of"
             f" {KEPT_FROM_BYTES >> 20} MB or more, or whose sessions recorded"

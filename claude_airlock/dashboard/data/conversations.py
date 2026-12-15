@@ -68,6 +68,7 @@ from .kept import Grouped, Kept, Maker
 from .memory import MEMORY
 from .stored import (
     RECORDS,
+    MadeOf,
     NotedRecords,
     made_of_files,
     stored_figures,
@@ -172,12 +173,17 @@ def run_stamps(host: Host) -> tuple[Stamp, Stamp]:
     )
 
 
-def all_stamps(host: Host, path: Path) -> tuple[tuple[Path, Stamp], ...]:
+def all_stamps(
+    host: Host, path: Path, made_of: MadeOf | None = None
+) -> tuple[tuple[Path, Stamp], ...]:
     """The stamps of every file the trace and the figures of a
-    conversation are made of, see made_of_files, each with its path: a
-    later session can write those of its subagents."""
-    transcripts, copies = made_of_files(host, path)
-    return tuple((file, stamp(file)) for file in (*transcripts, *copies))
+    conversation are made of, as listed in made_of, else as they are now
+    (see made_of_files), each with its path: a later session can write
+    those of its subagents."""
+    if made_of is None:
+        made_of = made_of_files(host, path)
+    files = (*made_of.transcripts, *made_of.copies)
+    return tuple((file, stamp(file)) for file in files)
 
 
 def every_conversation(host: Host) -> list[Path]:
@@ -303,8 +309,9 @@ class FiguresMaker(Maker[FiguresMade]):
 
         def make() -> tuple[object, FiguresMade]:
             if not live:
-                made_of = all_stamps(host, path)
-                stored = stored_figures(host, path)
+                files = made_of_files(host, path)
+                made_of = all_stamps(host, path, files)
+                stored = stored_figures(host, path, files)
                 if stored is not None:
                     return made_of, stored
             with self._reading:

@@ -48,13 +48,16 @@ from ...report.session_trace import TRACE_SECONDS
 from ...settings import Host
 from ..data.conversations import conversation_files, opens
 from ..data.stored import (
+    MadeOf,
     RecordsHeld,
+    Stamps,
     digestible,
     failed_before,
     figures_kept_as_made,
     kept_as_made,
     long_to_make,
     made_by,
+    made_of_files,
     note_failed,
     pruned_views,
     still_unsettled,
@@ -106,12 +109,22 @@ def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
     conversation, and opens few. Of one a page cannot open (see opens of
     conversations.py, which bounds its name so that every name made of
     it fits), or whose transcripts hold more than the dashboard digests
-    (see digestible), nothing. Stopped between two once stop is set. One
-    that cannot be made is said to the log and passed over."""
+    (see digestible), nothing. The files of each are listed once a pass,
+    see made_of_files. Stopped between two once stop is set. One that
+    cannot be made is said to the log and passed over."""
     files, _ = conversation_files(host)
     records = RecordsHeld(host)
-    figured = [path for path in files if opens(path.stem) and digestible(host, path)]
-    viewed = [path for path in figured if long_to_make(host, path, records)]
+    figured: dict[Path, MadeOf] = {}
+    for path in files:
+        if opens(path.stem):
+            made_of = made_of_files(host, path)
+            if digestible(made_of):
+                figured[path] = made_of
+    viewed = {
+        path: made_of
+        for path, made_of in figured.items()
+        if long_to_make(made_of, records)
+    }
     pruned_views(host, viewed, figured)
     figures = _kept(host, figured, stop, _figures_made)
     return Kept(_kept(host, viewed, stop, _view_made), figures)
@@ -119,56 +132,57 @@ def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
 
 def _kept(
     host: Host,
-    paths: list[Path],
+    listed: dict[Path, MadeOf],
     stop: threading.Event | None,
-    made: Callable[[Host, Path], bool],
+    made: Callable[[Host, Path, Stamps], bool],
 ) -> int:
-    """Make what made makes of each conversation, in turn, until stop is
-    set, see make_views. How many it kept."""
+    """Make what made makes of each conversation listed, in turn, until
+    stop is set, see make_views: given the stamps of its files as they
+    are then, see view_stamps. How many it kept."""
     kept = 0
-    for path in paths:
+    for path, made_of in listed.items():
         if stop is not None and stop.is_set():
             break
-        kept += made(host, path)
+        kept += made(host, path, view_stamps(host, path, made_of))
     return kept
 
 
-def _figures_made(host: Host, path: Path) -> bool:
+def _figures_made(host: Host, path: Path, stamps: Stamps) -> bool:
     """Whether the figures of a conversation were made and kept, see
-    store_figures: none of those kept as made. One whose making failed is
-    made again at the next pass: its reading is bounded as the
-    dashboard's is, see figures_budget of figures.py."""
-    if figures_kept_as_made(host, path):
+    store_figures: none of those kept as made of its files as their
+    stamps are. One whose making failed is made again at the next pass:
+    its reading is bounded as the dashboard's is, see figures_budget of
+    figures.py."""
+    if figures_kept_as_made(host, path, stamps):
         return False
     said = "the figures of {} were not made"
     return bool(_tried(said, path, lambda: store_figures(host, path)))
 
 
-def _passed_over(host: Host, path: Path) -> bool:
-    """Whether the view of a conversation is not to be made: it is kept as
-    made, it would not be kept for the same reason as the last time it
-    was made (see still_unsettled), or its making failed of its files as
-    they are, see failed_before."""
+def _passed_over(host: Host, path: Path, stamps: Stamps) -> bool:
+    """Whether the view of a conversation is not to be made, of its files
+    as their stamps are: it is kept as made, it would not be kept for the
+    same reason as the last time it was made (see still_unsettled), or
+    its making failed of those files, see failed_before."""
     return (
-        kept_as_made(host, path)
-        or still_unsettled(host, path)
-        or failed_before(host, path)
+        kept_as_made(host, path, stamps)
+        or still_unsettled(host, path, stamps)
+        or failed_before(host, path, stamps)
     )
 
 
-def _view_made(host: Host, path: Path) -> bool:
+def _view_made(host: Host, path: Path, stamps: Stamps) -> bool:
     """Whether the view of a conversation was made and kept, see
     store_view: none of one passed over, see _passed_over. One whose
-    making failed is noted, of its files as they were before (see
-    note_failed), and not made again until they change."""
-    if _passed_over(host, path):
+    making failed is noted, of its files as their stamps were before
+    (see note_failed), and not made again until they change."""
+    if _passed_over(host, path, stamps):
         return False
-    made_of = view_stamps(host, path)
     said = "the view of {} was not made"
     made = _tried(said, path, lambda: store_view(host, path, MAKING_SECONDS))
     if made is None:
         with suppress(MemoryError):
-            note_failed(host, path, made_of)
+            note_failed(host, path, stamps)
     return bool(made)
 
 
