@@ -33,6 +33,7 @@ from ..recording.net.answers import OVER, Answer
 from ..recording.net.capture import (
     PARTS,
     CaptureSidecar,
+    capture_files,
     captured_since,
     cut_short,
     died_so_far,
@@ -568,14 +569,10 @@ class CaptureTail:
         sidecar.py: the last connections, uploads and answers of the
         session, which the sidecar, stopped, no longer gives. All of it,
         nothing more comes."""
-        read = {}
-        for part in PARTS:
-            file = (
-                copied
-                if part is PARTS[0]
-                else copied.with_name(copied.name + part.suffix)
-            )
-            read[part.file] = _read_from(file, self._offsets[part.name])
+        read = {
+            part.file: _read_from(file, self._offsets[part.name])
+            for part, file in zip(PARTS, capture_files(copied), strict=True)
+        }
         self._take(read, whole=True, over=True)
         return self._events(over=True)
 

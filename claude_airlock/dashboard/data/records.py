@@ -51,7 +51,7 @@ from ...projects import (
 from ...recording.api_calls import Call, call_record
 from ...recording.changes import change_record
 from ...recording.doors import door_record
-from ...recording.net.capture import PARTS
+from ...recording.net.capture import PARTS, capture_files
 from ...recording.notes import Notes
 from ...recording.proc.host_health import being_recorded
 from ...recording.proc.processes import ALOUD_DIR, said_aloud
@@ -670,11 +670,11 @@ def _captures(host: Host, run: Run, lines: Sequence[TracedSession]) -> list[Reco
         if line.capture_lost:
             found.append(Record(What.CAPTURE, directory, Found.MISSING, note=Why.LOST))
         elif line.capture:
-            main = os.path.join(directory, line.capture)
-            found.append(_kept(host, What.CAPTURE, main, Why.LET_GO))
+            main, *others = capture_files(Path(directory, line.capture))
+            found.append(_kept(host, What.CAPTURE, str(main), Why.LET_GO))
             parts = (
-                _kept(host, f"{What.CAPTURE}: {part.name}", main + part.suffix, "")
-                for part in PARTS[1:]
+                _kept(host, f"{What.CAPTURE}: {part.name}", str(file), "")
+                for part, file in zip(PARTS[1:], others, strict=True)
             )
             found += [part for part in parts if part.found is not Found.MISSING]
     if found:

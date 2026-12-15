@@ -91,10 +91,9 @@ ICMP_ECHO: dict[int, int] = {Protocol.ICMP: 8, Protocol.ICMP6: 128}
 
 class TcpFlag:
     """The flags of a TCP packet that tell how a connection starts and
-    ends, each a bit of the int a packet has them in. Plain ints rather
-    than an enum.IntFlag, whose operators and tests run as Python code:
-    a capture has up to hundreds of thousands of packets, each tested
-    for several of them."""
+    ends, each a bit of the int a packet has them in, tested and joined
+    as ints are: a capture has up to hundreds of thousands of packets,
+    each tested for several of them."""
 
     FIN: Final = 0x01
     SYN: Final = 0x02
@@ -102,14 +101,9 @@ class TcpFlag:
     ACK: Final = 0x10
 
 
-# The flags of a packet as they are read, by the byte of the header that
-# has them: the others are dropped. Worked out once, a capture has up to
-# hundreds of thousands of packets.
-_TCP_FLAGS = tuple(
-    byte & (TcpFlag.FIN | TcpFlag.SYN | TcpFlag.RST | TcpFlag.ACK)
-    for byte in range(256)
-)
-_NO_FLAGS = _TCP_FLAGS[0]
+# The flags of the byte of the header that has them that are read, the
+# others are dropped
+_TCP_FLAGS_READ = TcpFlag.FIN | TcpFlag.SYN | TcpFlag.RST | TcpFlag.ACK
 
 # Where the sequence numbers of TCP start over: they are of 32 bits
 SEQUENCE_SPACE = 1 << 32
@@ -298,7 +292,7 @@ def parse_packet(when: float, link_type: int, frame: bytes) -> Packet:
         captured = max(len(frame) - transport_at, 0)
         length = captured if ip.length is None else ip.length
         source_port = port = sequence = acknowledgement = 0
-        tcp_flags = _NO_FLAGS
+        tcp_flags = 0
         if ip.protocol == Protocol.TCP:
             if ip.later_fragment:
                 raise NotThis
@@ -306,8 +300,7 @@ def parse_packet(when: float, link_type: int, frame: bytes) -> Packet:
                 _TCP.unpack_from(frame, transport_at)
             )
             tcp_header_length = (offset >> 4) * 4
-            # The flags that are not read are dropped
-            tcp_flags = _TCP_FLAGS[flags]
+            tcp_flags = flags & _TCP_FLAGS_READ
             payload = frame[transport_at + tcp_header_length :]
             # As the IP header has it, the capture cuts a long payload short
             length = (

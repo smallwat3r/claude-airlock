@@ -23,6 +23,7 @@ from __future__ import annotations
 import bisect
 import ipaddress
 import math
+import operator
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -83,6 +84,9 @@ MOST_REQUESTS = 10_000
 # to be looked at again than this, and no more often than so many times
 MOST_UNPLACED = 256
 LATE_TRIES = 2
+# When a connection was made, what the connections of a key are searched
+# by for each packet past a connection's start (see Capture.connection_at)
+_MADE_WHEN = operator.attrgetter("when")
 
 
 @dataclass
@@ -133,16 +137,6 @@ class _Waiting(NamedTuple):
     when: float
     connection: Connection
     looks: int
-
-
-class _OfKey(NamedTuple):
-    """The connections of one key in the order they were made, and when
-    each was made: what Capture.connection_at searches for each packet
-    past a connection's start, by a list of times bisect takes as it is
-    rather than through a function called for each step."""
-
-    whens: list[float]
-    connections: list[Connection]
 
 
 class PartEnded(NamedTuple):
@@ -233,7 +227,7 @@ class Capture:
     _open: dict[Key, Connection] = field(default_factory=dict, repr=False)
     # Every connection by what it is known by, see Connection.key, those
     # of one key in the order they were made: a port is used again
-    _by_key: dict[Key, _OfKey] = field(default_factory=dict, repr=False)
+    _by_key: dict[Key, list[Connection]] = field(default_factory=dict, repr=False)
     _flows: dict[tuple[int, str, int], Flow] = field(default_factory=dict, repr=False)
     # The server name the first TLS hello to each address asked for, what
     # the session says it was after, see dns for what it looked up
@@ -398,8 +392,8 @@ class Capture:
         known = self._by_key.get(key)
         if not known:
             return None
-        at = bisect.bisect_right(known.whens, when)
-        return known.connections[at - 1] if at else None
+        at = bisect.bisect_right(known, when, key=_MADE_WHEN)
+        return known[at - 1] if at else None
 
     def connection_of(self, key: Key, when: float) -> Connection | None:
         """The connection something was sent on at a time, see
@@ -515,9 +509,7 @@ class Capture:
                 own_told=self.sends_known,
             )
             self.connections.append(connection)
-        of_key = self._by_key.setdefault(key, _OfKey([], []))
-        of_key.whens.append(connection.when)
-        of_key.connections.append(connection)
+        self._by_key.setdefault(key, []).append(connection)
         self._open[key] = connection
 
     def _of(self, key: Key, when: float) -> Connection | None:

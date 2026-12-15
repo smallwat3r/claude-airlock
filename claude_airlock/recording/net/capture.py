@@ -583,8 +583,7 @@ class CaptureSidecar(Sidecar):
         main = super().copy_out(directory)
         if main is None:
             return None
-        for part in PARTS[1:]:
-            target = main.with_name(main.name + part.suffix)
+        for part, target in zip(PARTS[1:], capture_files(main)[1:], strict=True):
             if part.ring:
                 copied = self._ring_copied(part, target)
             else:
@@ -628,9 +627,8 @@ class CaptureSidecar(Sidecar):
         its kind as they came, the last of the session in any of them.
         Not one that could not be copied out, whose empty file is of now."""
         latest = super().last_wrote(copied)
-        for part in PARTS[1:]:
+        for other in capture_files(copied)[1:]:
             with suppress(OSError):
-                other = copied.with_name(copied.name + part.suffix)
                 if other.stat().st_size:
                     latest = max(latest, super().last_wrote(other))
         return latest
@@ -835,7 +833,8 @@ def read_parts(
     hellos are held against what was looked up, which takes all the
     lookups (see Capture.look_at_hellos). With most_packets, raises
     TooManyPackets as soon as it holds more, see read_capture."""
-    capture = read_capture(main, capture_files(main)[1:], most_packets)
+    _, *others = capture_files(main)
+    capture = read_capture(main, others, most_packets)
     capture.lookups_whole = whole and lookups_whole(capture)
     capture.look_at_hellos(over=True)
     return capture
