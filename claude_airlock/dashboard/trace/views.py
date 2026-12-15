@@ -47,7 +47,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from ...budget import Budget, Spent
 from ...errors import Fatal
@@ -60,7 +60,7 @@ from ...report.session_trace import (
     SessionTrace,
     traced_session,
 )
-from ...report.transcripts.summary import Flag
+from ...report.transcripts.summary import Figures, Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
@@ -708,6 +708,11 @@ class TraceView:
                 os.unlink(making)
             raise
 
+    def close(self) -> None:
+        """Let go of its database: of one opened from a file, the file."""
+        with self._lock:
+            self._db.close()
+
     @classmethod
     def opened(cls, file: Path, path: Path) -> TraceView | None:
         """The view of the conversation of a transcript saved to a file,
@@ -864,6 +869,16 @@ class Remade:
         return self.trace.bytes + self.deflated.bytes
 
 
+class MadeTrace(NamedTuple):
+    """A view as made_figured makes it, with the figures of the trace it
+    was made of and whether those are of a part of its transcripts alone
+    (see SessionTrace.cut): none of one that could not be traced."""
+
+    view: TraceView
+    figures: Figures | None = None
+    cut: bool = False
+
+
 def made_trace(
     host: Host,
     path: Path,
@@ -876,6 +891,17 @@ def made_trace(
     making read is let go of once it is made, the view keeps nothing of
     it, but what remade keeps of it for the next making. ongoing: the
     containers known to run, see traced_session."""
+    return made_figured(host, path, seconds, remade, ongoing).view
+
+
+def made_figured(
+    host: Host,
+    path: Path,
+    seconds: float | None = None,
+    remade: Remade | None = None,
+    ongoing: frozenset[str] = frozenset(),
+) -> MadeTrace:
+    """made_trace, with the figures of the trace, see MadeTrace."""
     now = time.time()
     budget = trace_budget(seconds)
     remembered = None if remade is None else remade.trace
@@ -884,6 +910,7 @@ def made_trace(
             path, host, True, budget, remembered=remembered, ongoing=ongoing
         )
     except Fatal as problem:
-        return unmade_view(path, now, str(problem), budget.spent)
+        return MadeTrace(unmade_view(path, now, str(problem), budget.spent))
     deflated = None if remade is None else remade.deflated
-    return made_view(path, traced, now, budget.spent, deflated)
+    view = made_view(path, traced, now, budget.spent, deflated)
+    return MadeTrace(view, traced.figures, traced.cut)

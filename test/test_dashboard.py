@@ -44,6 +44,7 @@ from claude_airlock.dashboard.data import (
 from claude_airlock.dashboard.data.catalogue import Catalogue, Project, Run, Status
 from claude_airlock.dashboard.data.containers import Listing, list_containers
 from claude_airlock.dashboard.data.conversations import Conversations
+from claude_airlock.dashboard.data.figures import figures_brief
 from claude_airlock.dashboard.data.reach import Reach, summed
 from claude_airlock.dashboard.trace import traces, views
 from claude_airlock.dashboard.trace.sections import commands
@@ -745,7 +746,7 @@ class FiguresTest(LauncherTest):
         figures = self.made(made, own, True)
         assert [line and json.loads(line) for line in read] == added
         fresh = conversations.light_figures(self.host, own)
-        assert figures == conversations.figures_brief(fresh)
+        assert figures == figures_brief(fresh)
         assert figures["calls"] == 4
         # As far as what it wrote since its trace was made too, the trace
         # as far as what it wrote since its figures were

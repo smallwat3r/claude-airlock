@@ -23,7 +23,8 @@ from typing import Any
 from ...report.session_list import SessionRow
 from ...settings import Host
 from .catalogue import Run, Status
-from .conversations import Conversations, FiguresMade
+from .conversations import Conversations
+from .figures import FiguresMade
 from .mix import Mix
 from .reach import Reach, Reached
 

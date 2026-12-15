@@ -11,7 +11,8 @@ while the files it was made of are as they were (see stamp):
   - its figures: prompts, calls, what failed, tokens and cost (see
     Figures of summary.py). Of the whole transcript and its subagents',
     so made one at a time on a thread of their own (see FiguresMaker),
-    and a page is given them once they are there.
+    and a page is given them once they are there. Those the launcher
+    noted with the view it kept while it is the one to give.
   - the view of its trace, whole (see views.py). The one the launcher
     kept while it is the one to give (see stored.py), else made when a
     page asks for it, one at a time on a thread of its own (see
@@ -47,7 +48,6 @@ from concurrent import futures
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
 
 from ...budget import Budget
 from ...files import stat_stamp
@@ -66,10 +66,10 @@ from ...report.worked import Worked
 from ...settings import Host
 from ..trace.views import Remade, TraceView, made_trace
 from .catalogue import Run
+from .figures import FiguresMade, figures_made
 from .kept import Grouped, Kept, Maker
 from .memory import MEMORY
-from .mix import Mix, mix_of
-from .stored import made_of_files, stored_view
+from .stored import made_of_files, stored_figures, stored_view
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
@@ -234,29 +234,6 @@ def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Fig
     return session_figures(entries, project_root(path, host))
 
 
-def figures_brief(figures: Figures, cut: bool = False) -> dict:
-    """What a list says of the figures of a conversation, and whether
-    they are of a part of its transcripts alone, the rest past what is
-    read of them (see FIGURES_BYTES)."""
-    tokens = figures.tokens
-    return {
-        "prompts": figures.prompts,
-        "calls": sum(figures.calls.values()),
-        "failed": figures.outcomes.failed,
-        "refused": figures.outcomes.refused,
-        "tokens": {
-            "out": tokens.out,
-            "in": tokens.read,
-            "cached": tokens.cached,
-            "steps": tokens.steps,
-        },
-        "cost": figures.cost,
-        "agents": figures.subagents,
-        "last": figures.last.timestamp() if figures.last else None,
-        "cut": cut,
-    }
-
-
 class Remembering:
     """What the makings of running runs' conversations worked out (see
     Remade), their traces' and their figures', kept for the next making
@@ -333,25 +310,18 @@ class Remembering:
             self._thread = None
 
 
-class FiguresMade(NamedTuple):
-    """What is kept of the figures of a conversation as they were made:
-    what a list says of them (see figures_brief), and what they add to
-    their project's sums (see Mix)."""
-
-    brief: dict
-    mix: Mix
-
-
 class FiguresMaker(Maker[FiguresMade]):
     """Makes the figures of conversations one at a time, on a thread of
-    its own, and keeps what a list says of them (see figures_brief) and
+    its own, and keeps what a list says of them (see FiguresMade) and
     what they add to their project's sums (see Mix): a page is given
     those that are there, and told once more are, by done. Not the
     Figures themselves, which hold every file a session wrote and every
     name it gave a tool. reading is held while one is read:
     what else reads a conversation whole takes it too. Of a running
     run's, read with what the last making of it worked out, its trace's
-    or its figures', see Remembering."""
+    or its figures', see Remembering. Of another, those the launcher noted
+    with the view it kept while that is the one to give (see
+    stored_figures), and its transcripts are not read for them."""
 
     def __init__(
         self,
@@ -369,11 +339,15 @@ class FiguresMaker(Maker[FiguresMade]):
         written to no more often than LIVE_FIGURES_SECONDS."""
 
         def make() -> tuple[object, FiguresMade]:
+            if not live:
+                made_of = all_stamps(host, path)
+                stored = stored_figures(host, path)
+                if stored is not None:
+                    return made_of, stored
             with self._reading:
                 made_of = all_stamps(host, path)
                 reading, figures = self._read(host, path, live)
-            brief = figures_brief(figures, bool(reading.cut or reading.left))
-            return made_of, FiguresMade(brief, mix_of(figures))
+            return made_of, figures_made(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         made_of = all_stamps(host, path)

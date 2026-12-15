@@ -1,9 +1,10 @@
 """The views of the conversations as the launcher keeps them for the
 dashboard (see views.py): a file of each in the state directory, made by
 the maker each session starts (see maker.py), which the dashboard gives a
-page rather than make it as the page waits (see stored_view). Of a long
-conversation alone (see worth_keeping): a short one is made in less time
-than a page takes to be drawn.
+page rather than make it as the page waits (see stored_view), with the
+figures its lists say of it (see stored_figures). Of a long conversation
+alone (see worth_keeping): a short one is made in less time than a page
+takes to be drawn.
 
 A view kept is the one to give while:
 
@@ -41,7 +42,7 @@ import os
 import tempfile
 import unicodedata
 from collections.abc import Collection, Iterator
-from contextlib import suppress
+from contextlib import closing, suppress
 from pathlib import Path
 
 from ...files import NotRead, json_object, private_dir, read_plain, stat_stamp
@@ -61,8 +62,9 @@ from ..trace.views import (
     SAVING_SUFFIX,
     TRACE_BYTES,
     TraceView,
-    made_trace,
+    made_figured,
 )
+from .figures import FiguresMade, figures_made
 
 # What the file of a view ends with
 VIEW_SUFFIX = ".sqlite"
@@ -77,6 +79,8 @@ KEPT_FROM_BYTES = 5 << 20
 MADE_BY = "made_by"
 MADE_OF = "made_of"
 HELD = "held"
+# And the figures of its trace as its lists say them, see stored_figures
+LISTED = "listed"
 # The package (two up from here), and the modules whose code makes and
 # reads a view, by their names in it: with what they import of it, see
 # made_by
@@ -339,6 +343,19 @@ def stored_view(host: Host, transcript: Path) -> TraceView | None:
     return view
 
 
+def stored_figures(host: Host, transcript: Path) -> FiguresMade | None:
+    """The figures the view kept of the conversation of a transcript
+    notes, as its lists say them (see FiguresMade), while it is the one
+    to give (see stored_view): of the same transcripts, read within the
+    same bound, as the dashboard would read them for those. None without
+    one, and of one whose trace could not be made."""
+    view = stored_view(host, transcript)
+    if view is None:
+        return None
+    with closing(view):
+        return FiguresMade.read(view.noted(LISTED))
+
+
 def kept_as_made(host: Host, transcript: Path) -> bool:
     """Whether the view kept of the conversation of a transcript is the
     one to give, as the maker tells it, which has the files as the host
@@ -453,16 +470,18 @@ def failed_before(host: Host, transcript: Path) -> bool:
 def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     """Make the view of the conversation of a transcript, within so many
     seconds, and keep it in the place of the one kept, unless it is not
-    to be given (see the module). Whether it was kept. What it notes of
-    its files is taken before it is made, and their stamps again after:
-    one written to meanwhile has it made again. One not kept as a session
-    of its time still ran is noted so, see note_unsettled."""
+    to be given (see the module), noting the figures of its trace as its
+    lists say them (see stored_figures). Whether it was kept. What it
+    notes of its files is taken before it is made, and their stamps again
+    after: one written to meanwhile has it made again. One not kept as a
+    session of its time still ran is noted so, see note_unsettled."""
     made_of = view_stamps(host, transcript)
     transcripts, _ = made_of_files(host, transcript)
     held = view_held(transcripts)
     if held is None:
         return False
-    view = made_trace(host, transcript, seconds)
+    made = made_figured(host, transcript, seconds)
+    view = made.view
     file = view_file(host, transcript)
     private_dir(str(file.parent))
     if not view.settled and view.span is not None:
@@ -471,7 +490,10 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
         return False
     if view_stamps(host, transcript) != made_of:
         return False
-    view.save(file, {MADE_BY: made_by(), MADE_OF: made_of, HELD: held})
+    notes: dict[str, object] = {MADE_BY: made_by(), MADE_OF: made_of, HELD: held}
+    if made.figures is not None:
+        notes[LISTED] = figures_made(made.figures, made.cut).as_json()
+    view.save(file, notes)
     for noted in (unsettled_file(host, transcript), failed_file(host, transcript)):
         with suppress(FileNotFoundError):
             os.unlink(noted)

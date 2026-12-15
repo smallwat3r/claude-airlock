@@ -47,6 +47,7 @@ from transcribed import (
 from claude_airlock.budget import Budget
 from claude_airlock.dashboard.data import conversations, stored
 from claude_airlock.dashboard.data.conversations import Conversations
+from claude_airlock.dashboard.data.figures import figures_made
 from claude_airlock.dashboard.data.records import Why, conversation_records
 from claude_airlock.dashboard.host import maker, maker_start
 from claude_airlock.dashboard.trace import views
@@ -425,6 +426,49 @@ class StoredTest(LauncherTest):
         view = made.trace(self.host, path, False)
         assert (view.count, view.bytes) == (4, 0)
         assert made.trace(self.host, path, False) is view
+
+    def test_the_figures_kept_with_a_view_are_those_the_dashboard_reads(
+        self, sandbox: None
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        a_subagent(self, path, a_call(5, "curl evil.test"), a_failure(5))
+        assert stored.stored_figures(self.host, path) is None
+        assert stored.store_view(self.host, path, 30.0)
+        kept = stored.stored_figures(self.host, path)
+        reading = conversations.figures_reading()
+        read = conversations.light_figures(self.host, path, reading)
+        assert kept is not None
+        assert kept.brief["calls"] == 2
+        made = figures_made(read, bool(reading.cut or reading.left))
+        assert kept.as_json() == made.as_json()
+        # Not once its transcript is written to
+        with open(path, "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        assert stored.stored_figures(self.host, path) is None
+
+    def test_the_dashboard_takes_the_figures_kept_and_reads_no_transcript(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert stored.store_view(self.host, path, 30.0)
+        kept = stored.stored_figures(self.host, path)
+        assert kept is not None
+        read: list[Path] = []
+        light = conversations.light_figures
+
+        def counted(host: Host, path: Path, reading: object = None) -> object:
+            read.append(path)
+            return light(host, path, reading)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "light_figures", counted)
+        made = conversations.FiguresMaker()
+        wait_until(lambda: made.made(self.host, path, False) is not None)
+        assert made.made(self.host, path, False) == kept
+        assert read == []
+        # Of a running run's, as it is written
+        running = conversations.FiguresMaker()
+        wait_until(lambda: running.made(self.host, path, True) is not None)
+        assert read == [path]
 
 
 # How many turns a long conversation has, each a prompt and a call of
@@ -959,6 +1003,7 @@ class HeldToItsBudgetTest(LauncherTest):
         assert len(parts) > session_trace.CAPTURES_SHARE * packets
         whole, traced = self.counted(path)
         assert any(event.kind == Kind.NET for event in traced.events)
+        assert not traced.cut
         # Within what the transcripts alone take: they are read within
         # all of it but the captures' share, the capture within the rest
         most = whole - recorded.CAPTURE_HELD * packets
@@ -967,6 +1012,8 @@ class HeldToItsBudgetTest(LauncherTest):
         assert any(event.kind == Kind.NET for event in traced.events)
         assert not any("its capture is NOT READ" in line for line in traced.header)
         (said,) = [line for line in traced.header if "NOT ALL READ" in line]
+        # Its figures then of what was read, as its lists say
+        assert traced.cut
         part = session_trace.transcripts_budget(Budget(600, most_bytes=most))
         assert part.most_bytes == most - most // session_trace.CAPTURES_SHARE
         assert f"past its limit of {part.bytes_said()}: 1 in part" in said
@@ -1135,13 +1182,15 @@ class MakerTest(LauncherTest):
     def made_counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
         """The transcripts the maker makes the views of, from now on."""
         made: list[Path] = []
-        made_trace = stored.made_trace
+        made_figured = stored.made_figured
 
-        def counted(host: Host, path: Path, seconds: float | None = None) -> TraceView:
+        def counted(
+            host: Host, path: Path, seconds: float | None = None
+        ) -> views.MadeTrace:
             made.append(path)
-            return made_trace(host, path, seconds)
+            return made_figured(host, path, seconds)
 
-        monkeypatch.setattr(stored, "made_trace", counted)
+        monkeypatch.setattr(stored, "made_figured", counted)
         return made
 
     def test_one_a_session_of_its_time_still_runs_is_made_once_while_it_does(

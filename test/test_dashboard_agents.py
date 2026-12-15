@@ -11,7 +11,7 @@ import transcribed
 from harness import LauncherTest
 from transcribed import prompt
 
-from claude_airlock.dashboard.data.conversations import figures_brief
+from claude_airlock.dashboard.data.figures import figures_brief
 from claude_airlock.dashboard.trace.sections.agents import Agents
 from claude_airlock.dashboard.trace.views import made_view
 from claude_airlock.events import Event, Who
