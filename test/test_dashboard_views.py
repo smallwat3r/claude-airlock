@@ -1365,8 +1365,8 @@ class MadeByTest:
         self, monkeypatch: pytest.MonkeyPatch
     ):
         # The maker runs the launcher's Python, 3.13 or later, the
-        # dashboard its image's 3.13: a view made with the tables of 3.14
-        # or 3.15 is given, one made with later tables is not
+        # dashboard its image's 3.15: a view made with the tables of any
+        # of them is given, one made with later tables is not
         def made_with(version: str) -> str:
             monkeypatch.setattr(
                 stored, "unicodedata", types.SimpleNamespace(unidata_version=version)

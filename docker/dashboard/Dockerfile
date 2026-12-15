@@ -5,7 +5,7 @@
 #
 # The base is pinned by digest and the packages by their hashes, both
 # refreshed by docker/update-pins.py.
-FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 # Debian's docker CLI, for docker ps alone: the socket proxy it is pointed
 # at lets nothing else through (docker/dashboard-socket-proxy.cfg)

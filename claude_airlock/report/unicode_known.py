@@ -1,7 +1,7 @@
 """What a text holds as the Unicode of Python 3.13 knows it, whichever
 Python reads it. The view of a conversation is made on the host, by the
 launcher's Python, 3.13 or later, and given by the dashboard, whose image
-runs 3.13 (see stored.py of the dashboard): what is found in a text, a
+runs 3.15 (see stored.py of the dashboard): what is found in a text, a
 sign of planted.py, a word a search finds, is of the Unicode tables of
 the Python that looks, and a view made with one is given by the other
 only when the two find alike.

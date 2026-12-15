@@ -379,7 +379,7 @@ def _unicode() -> bytes:
     made_by tells it: none from that of the oldest the launcher runs on
     to the newest whose characters are known (see unicode_known.py),
     which read a text alike, else its version. The maker runs the
-    launcher's Python, the dashboard its image's 3.13."""
+    launcher's Python, the dashboard its image's 3.15."""
     version = unicodedata.unidata_version
     return b"" if alike(version) else version.encode()
 
