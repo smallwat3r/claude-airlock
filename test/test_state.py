@@ -457,8 +457,10 @@ class ProjectRecordsTest(LauncherTest):
         assert said.endswith(
             " is no longer kept: the record keeps the latest 2 of the project's"
         )
-        # Nothing of a span from after what went
-        rows, _ = noted_events(self.host, until + 0.001, time.time())
+        # Nothing of a span from after what went. Two milliseconds on: a
+        # start is floored to the millisecond (see stamped), and the float
+        # of until + 0.001 floors back to until itself about once in three
+        rows, _ = noted_events(self.host, until + 0.002, time.time())
         assert not [said for _, said in rows if "INCOMPLETE" in said]
         # A record that cannot be read is said so
         Path(self.host.state.door_uses.path).chmod(0)
