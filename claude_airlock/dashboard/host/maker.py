@@ -87,10 +87,9 @@ def _passed_over(host: Host, path: Path, records: RecordsHeld) -> bool:
     """Whether the view of a conversation is not to be made: no page can
     open it (see opens of conversations.py, which bounds its name so that
     every name made of it fits), it is not worth keeping (see
-    worth_keeping, by what the records hold), it is kept as made, it
-    would not be kept for the same reason as the last time it was made
-    (see still_unsettled), or its making failed of its files as they
-    are, see failed_before."""
+    worth_keeping), it is kept as made, it would not be kept for the same
+    reason as the last time it was made (see still_unsettled), or its
+    making failed of its files as they are, see failed_before."""
     return (
         not opens(path.stem)
         or not worth_keeping(host, path, records)

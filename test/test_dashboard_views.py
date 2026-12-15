@@ -65,7 +65,11 @@ from claude_airlock.report import session_trace
 from claude_airlock.report.records import recorded
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries, planted
-from claude_airlock.report.transcripts.summary import Flagged, session_figures
+from claude_airlock.report.transcripts.summary import (
+    Figures,
+    Flagged,
+    session_figures,
+)
 from claude_airlock.report.worked import ENTRY_HELD
 from claude_airlock.settings import DashboardRuns, Host, Settings
 
@@ -446,7 +450,7 @@ class StoredTest(LauncherTest):
             transcript.write(json.dumps(a_call(2)) + "\n")
         assert stored.stored_figures(self.host, path) is None
 
-    def test_the_dashboard_takes_the_figures_kept_and_reads_no_transcript(
+    def test_the_dashboard_takes_the_figures_kept_and_makes_none(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = recorded_session(self, "claude-proj", CONVERSATION)
@@ -456,9 +460,11 @@ class StoredTest(LauncherTest):
         read: list[Path] = []
         light = conversations.light_figures
 
-        def counted(host: Host, path: Path, reading: object = None) -> object:
+        def counted(
+            host: Host, path: Path, reading: entries.Reading | None = None
+        ) -> Figures:
             read.append(path)
-            return light(host, path, reading)  # type: ignore[arg-type]
+            return light(host, path, reading)
 
         monkeypatch.setattr(conversations, "light_figures", counted)
         made = conversations.FiguresMaker()
@@ -469,6 +475,46 @@ class StoredTest(LauncherTest):
         running = conversations.FiguresMaker()
         wait_until(lambda: running.made(self.host, path, True) is not None)
         assert read == [path]
+
+    def test_the_figures_kept_of_transcripts_read_in_part_say_so(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION, many_turns(50))
+        most = 64 << 10
+        monkeypatch.setattr(views, "TRACE_BYTES", most)
+        figures_bytes = session_trace.transcripts_bytes(most)
+        monkeypatch.setattr(conversations, "FIGURES_BYTES", figures_bytes)
+        assert stored.store_view(self.host, path, 30.0)
+        kept = stored.stored_figures(self.host, path)
+        reading = conversations.figures_reading()
+        read = conversations.light_figures(self.host, path, reading)
+        assert kept is not None
+        assert kept.brief["cut"]
+        made = figures_made(read, bool(reading.cut or reading.left))
+        assert kept.as_json() == made.as_json()
+
+    def test_the_figures_of_a_view_kept_without_them_are_read(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # As of one whose trace could not be made
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        made_figured = stored.made_figured
+
+        def unfigured(host: Host, path: Path, seconds: float) -> views.MadeTrace:
+            return views.MadeTrace(made_figured(host, path, seconds).view)
+
+        monkeypatch.setattr(stored, "made_figured", unfigured)
+        assert stored.store_view(self.host, path, 30.0)
+        assert stored.stored_view(self.host, path) is not None
+        assert stored.stored_figures(self.host, path) is None
+        made = conversations.FiguresMaker()
+        wait_until(lambda: made.made(self.host, path, False) is not None)
+        found = made.made(self.host, path, False)
+        assert found is not None
+        assert (
+            found.brief
+            == figures_made(conversations.light_figures(self.host, path)).brief
+        )
 
 
 # How many turns a long conversation has, each a prompt and a call of
@@ -1138,9 +1184,9 @@ class MakerTest(LauncherTest):
     def a_session_recorded(
         self, path: Path, since: float, capture: str = "", processes: str = ""
     ) -> None:
-        """A session of the record, from so many seconds before the
-        launcher copied the transcript of a conversation to a minute
-        after that, with that capture or record of its processes."""
+        """A session of the record that started so many seconds before
+        the launcher copied the transcript of a conversation and was over
+        a minute later, with that capture or record of its processes."""
         copied = copy_path(self.host, path).stat().st_mtime
         start = copied - since
         session = TracedSession(
@@ -1171,11 +1217,20 @@ class MakerTest(LauncherTest):
         self.a_session_recorded(path, 30, processes="claude-proj.jsonl")
         assert stored.RecordsHeld(self.host).of(path) == 123
         # Not those of a session over before the conversation began, nor
-        # one whose files are gone
+        # of one whose files are gone, nor of another project's
         (captures / "before.pcap").write_bytes(b"x" * 1000)
         self.a_session_recorded(path, 3600, capture="before.pcap")
         self.a_session_recorded(path, 30, capture="gone.pcap")
+        copied = copy_path(self.host, path).stat().st_mtime
+        elsewhere = TracedSession(
+            "claude-other", "/elsewhere", copied - 30, capture=CAPTURED, end=copied
+        )
+        records.record_traced_session(self.host, elsewhere)
         assert stored.RecordsHeld(self.host).of(path) == 123
+        # Nor any of a conversation the launcher has no copy of: it ran
+        # outside the sandbox
+        copy_path(self.host, path).unlink()
+        assert stored.RecordsHeld(self.host).of(path) == 0
 
     def test_the_view_of_one_whose_sessions_recorded_much_is_kept(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch

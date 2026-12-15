@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from dashboard_harness import SESSION, ServedTest, noted_start, recorded_session
 
-from claude_airlock.dashboard.data import records
+from claude_airlock.dashboard.data import records, stored
 from claude_airlock.dashboard.data.catalogue import Project, Run, Status
 from claude_airlock.dashboard.data.records import (
     CUT,
@@ -132,6 +132,21 @@ class ConversationRecordsTest(ServedTest):
     def _shelves(self) -> dict[str, dict]:
         return {shelf["title"]: shelf for shelf in self._records()["records"]}
 
+    def test_its_view_is_to_be_made_where_its_sessions_recorded_much(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        captures = Path(self.host.state.captures_dir)
+        captures.mkdir(parents=True, exist_ok=True)
+        (captures / "much.pcap").write_bytes(b"x" * 10)
+        copied = copy_path(self.host, self.transcript).stat().st_mtime
+        session = TracedSession(
+            CONTAINER, self.host.project_dir, copied - 30, capture="much.pcap"
+        )
+        record_traced_session(self.host, dataclasses.replace(session, end=copied))
+        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", 10)
+        (view,) = self._shelves()["its view"]["records"]
+        assert (view["found"], view["note"]) == ("missing", Why.NOT_MADE)
+
     def test_its_own_and_those_of_the_runs_it_was_written_in_are_said(self):
         own = self._shelves()
         transcript = self.transcripts / f"{self.CONVERSATION}.jsonl"
@@ -143,8 +158,10 @@ class ConversationRecordsTest(ServedTest):
         assert copy["found"] == "file"
         (view,) = own["its view"]["records"]
         assert view["found"] == "missing"
-        assert view["note"].startswith(
-            "none kept: a view is kept of a conversation of 5 MB"
+        assert view["note"] == (
+            "none kept: a view is kept of a conversation of 5 MB or more, or"
+            " whose sessions recorded 4 MB or more, another is read as it is"
+            " opened"
         )
         (run,) = self.said("/runs")["runs"]
         (written,) = self._records()["runs"]

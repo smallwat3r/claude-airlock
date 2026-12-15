@@ -4,7 +4,8 @@ their project's sums (see Mix). Made of the figures as the dashboard
 reads them (see FiguresMaker of conversations.py), or as the launcher
 made them with the view it kept (see stored.py), which notes them as
 JSON: a dashboard started again then has those of every view kept, and
-reads the transcripts of none of them for their figures."""
+reads the transcripts of none of them for their entries, only digests
+them to tell the view is the one to give."""
 
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ class FiguresMade(NamedTuple):
         outside = mix.written.outside
         return {
             "brief": self.brief,
-            "by_tool": [[name, count] for name, count in mix.by_tool.items()],
+            "by_tool": _counts_json(mix.by_tool),
             "written": [
                 [_name_json(name), count, name in outside]
                 for name, count in mix.written.counts.items()
@@ -119,7 +120,8 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _counts_json(counts: Counter[Name]) -> list[list[object]]:
+def _counts_json[Named: Name](counts: Counter[Named]) -> list[list[object]]:
+    """Names with their counts as JSON holds them, in their order."""
     return [[_name_json(name), count] for name, count in counts.items()]
 
 
@@ -156,12 +158,10 @@ def _written_read(value: object) -> Written | None:
     for each in value:
         if not isinstance(each, list) or len(each) != 3:
             return None
-        name, count = _name_read(each[0]), _count(each[1])
-        if name is None or count is None or name in counts:
-            return None
-        if not isinstance(each[2], bool):
+        name, count, away = _name_read(each[0]), _count(each[1]), each[2]
+        if name is None or count is None or name in counts or type(away) is not bool:
             return None
         counts[name] = count
-        if each[2]:
+        if away:
             outside.add(name)
     return Written(counts, frozenset(outside))

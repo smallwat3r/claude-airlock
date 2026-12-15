@@ -159,18 +159,22 @@ def transcripts_bytes(host: Host, transcript: Path) -> int:
 
 
 def worth_keeping(host: Host, transcript: Path, records: RecordsHeld) -> bool:
-    """Whether the view of a conversation is worth keeping: whether its
+    """Whether the view of a conversation is worth keeping: whether it is
+    long to make (see long_to_make), and its transcripts hold no more
+    than MOST_DIGESTED."""
+    transcripts, _ = made_of_files(host, transcript)
+    own = sum(_size(path) or 0 for path in transcripts)
+    return own <= MOST_DIGESTED and long_to_make(host, transcript, records)
+
+
+def long_to_make(host: Host, transcript: Path, records: RecordsHeld) -> bool:
+    """Whether the view of a conversation is long to make: whether its
     transcripts hold KEPT_FROM_BYTES, or the records of the sessions that
     ran in its time KEPT_FROM_RECORDED_BYTES (see RecordsHeld). What its
     making takes follows how many events it has, which only its reading
     tells, and their length goes with that: a look at its files tells it,
     where making the view of a short one to find out would cost what
-    keeping it saves. Not one whose transcripts hold more than
-    MOST_DIGESTED."""
-    transcripts, _ = made_of_files(host, transcript)
-    own = sum(_size(path) or 0 for path in transcripts)
-    if own > MOST_DIGESTED:
-        return False
+    keeping it saves."""
     return (
         transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
         or records.of(transcript) >= KEPT_FROM_RECORDED_BYTES
@@ -179,19 +183,19 @@ def worth_keeping(host: Host, transcript: Path, records: RecordsHeld) -> bool:
 
 class RecordsHeld:
     """What the records of a project's sessions hold, by when each ran:
-    its captures and the record of its processes, as they are as this is
-    made. For every conversation of a pass of the maker, of which the
-    records are read once, and the copies of each directory of
-    transcripts listed once (see CopyTimes)."""
+    its captures and the record of its processes. Of the conversations
+    of a pass of the maker, or of the one the dashboard lists the records
+    of: the record of the sessions is read once, as this is made, the
+    copies of each directory of transcripts listed once (see CopyTimes),
+    and the files of a session looked at once, as it is first of a
+    conversation's time."""
 
     def __init__(self, host: Host) -> None:
         self._host = host
         self._copies = CopyTimes(host)
-        self._sessions = [
-            (session.start, session.until, held)
-            for session in recorded_sessions(host, 0.0, math.inf)
-            if (held := _recorded_bytes(host, session))
-        ]
+        self._sessions = recorded_sessions(host, 0.0, math.inf)
+        # What the files of each session hold, by its place among them
+        self._held: dict[int, int] = {}
 
     def of(self, transcript: Path) -> int:
         """What the records of the sessions that ran in the time of a
@@ -199,6 +203,8 @@ class RecordsHeld:
         transcripts, as its trace looks for them (see _when_ran of
         session_trace.py), by the launcher's clock. None of one it copied
         none of, which ran outside the sandbox."""
+        if not self._sessions:
+            return 0
         transcripts, _ = made_of_files(self._host, transcript)
         removed = removed_subagents(self._host, transcript)
         times = [
@@ -210,10 +216,18 @@ class RecordsHeld:
             return 0
         first, last = min(times), max(times)
         return sum(
-            held
-            for start, until, held in self._sessions
-            if start <= last and until >= first
+            self._held_by(at)
+            for at, session in enumerate(self._sessions)
+            if session.start <= last and session.until >= first
         )
+
+    def _held_by(self, at: int) -> int:
+        """What the files of the session at a place hold, see
+        _recorded_bytes."""
+        held = self._held.get(at)
+        if held is None:
+            held = self._held[at] = _recorded_bytes(self._host, self._sessions[at])
+        return held
 
 
 def _recorded_bytes(host: Host, session: TracedSession) -> int:
@@ -412,8 +426,8 @@ def stored_figures(host: Host, transcript: Path) -> FiguresMade | None:
     """The figures the view kept of the conversation of a transcript
     notes, as its lists say them (see FiguresMade), while it is the one
     to give (see stored_view): of the same transcripts, read within the
-    same bound, as the dashboard would read them for those. None without
-    one, and of one whose trace could not be made."""
+    same bound of bytes, as the dashboard would read them for those.
+    None without one, and of one whose trace could not be made."""
     view = stored_view(host, transcript)
     if view is None:
         return None

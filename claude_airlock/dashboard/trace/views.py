@@ -870,9 +870,9 @@ class Remade:
 
 
 class MadeTrace(NamedTuple):
-    """A view as made_figured makes it, with the figures of the trace it
-    was made of and whether those are of a part of its transcripts alone
-    (see SessionTrace.cut): none of one that could not be traced."""
+    """A view with the figures of the trace it was made of and whether
+    those are of a part of its transcripts alone (see SessionTrace.cut):
+    none of one that could not be traced."""
 
     view: TraceView
     figures: Figures | None = None
@@ -886,11 +886,7 @@ def made_trace(
     remade: Remade | None = None,
     ongoing: frozenset[str] = frozenset(),
 ) -> TraceView:
-    """The view of the trace of a conversation, read within trace_budget:
-    of one that could not be traced, the view that says why. What its
-    making read is let go of once it is made, the view keeps nothing of
-    it, but what remade keeps of it for the next making. ongoing: the
-    containers known to run, see traced_session."""
+    """The view of the trace of a conversation, see made_figured."""
     return made_figured(host, path, seconds, remade, ongoing).view
 
 
@@ -901,7 +897,12 @@ def made_figured(
     remade: Remade | None = None,
     ongoing: frozenset[str] = frozenset(),
 ) -> MadeTrace:
-    """made_trace, with the figures of the trace, see MadeTrace."""
+    """The view of the trace of a conversation, read within trace_budget,
+    with the figures of the trace (see MadeTrace): of one that could not
+    be traced, the view that says why. What its making read is let go of
+    once it is made, the view keeps nothing of it, but what remade keeps
+    of it for the next making. ongoing: the containers known to run, see
+    traced_session."""
     now = time.time()
     budget = trace_budget(seconds)
     remembered = None if remade is None else remade.trace

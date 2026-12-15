@@ -321,7 +321,8 @@ class FiguresMaker(Maker[FiguresMade]):
     run's, read with what the last making of it worked out, its trace's
     or its figures', see Remembering. Of another, those the launcher noted
     with the view it kept while that is the one to give (see
-    stored_figures), and its transcripts are not read for them."""
+    stored_figures): its transcripts are then digested to tell that, and
+    not read for their entries."""
 
     def __init__(
         self,
@@ -751,7 +752,7 @@ class Conversations:
 
     def figures(self, host: Host, path: Path, live: bool) -> dict | None:
         """What a list says of the figures of a conversation, see
-        figures_brief, none before they were made."""
+        figures_brief of figures.py, none before they were made."""
         made = self.made(host, path, live)
         return None if made is None else made.brief
 
