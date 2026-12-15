@@ -81,10 +81,31 @@ class Text extends Node {
   }
 }
 
+// The style of an element, the custom properties a component sets kept
+// to be read back
+class Style {
+  cssText = "";
+  /** @type {Map<string, string>} */
+  #properties = new Map();
+
+  /** @param {string} name */
+  getPropertyValue(name) {
+    return this.#properties.get(name) ?? "";
+  }
+
+  /**
+   * @param {string} name
+   * @param {unknown} value
+   */
+  setProperty(name, value) {
+    this.#properties.set(name, String(value));
+  }
+}
+
 export class Element extends Node {
   nodeType = 1;
   offsetParent = null;
-  style = { cssText: "", setProperty() {} };
+  style = new Style();
   /** @type {Map<string, string>} */
   #attributes = new Map();
   /** @type {Map<string, Set<(event: object) => void>>} */

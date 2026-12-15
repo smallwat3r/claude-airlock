@@ -2414,8 +2414,10 @@ button.ev__link[aria-pressed="true"] {
   --cells-fill: var(--color-critical);
 }
 
+/* As wide as the widest figure of its list (--ranked-figure), whose
+   lines in columns are each a grid of their own */
 .ranked__value {
-  min-width: 4ch;
+  min-width: max(4ch, var(--ranked-figure, 0ch));
   color: var(--color-text-secondary);
   text-align: right;
 }

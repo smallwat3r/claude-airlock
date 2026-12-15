@@ -591,7 +591,9 @@ export function LineChart({
  * that went wrong is marked as a row of a table is, with a tag that says
  * how. With picking, each name is a button that picks its item, the one
  * picked pressed, see Picking. columns: the lines side by side, as many
- * as fit, for a list as wide as the page.
+ * as fit, for a list as wide as the page. Each figure has the room of the
+ * widest of the whole list, for every bar to be as long as the others,
+ * side by side and from one page to the next.
  * @param {{ items: readonly RankedItem[], format?: (value: number) => string, label: string, most?: number, tone?: Tone, open?: boolean, onOpen?: (open: boolean) => void, all?: number, picking?: Picking, columns?: boolean }} props
  */
 export function RankedBars({
@@ -618,6 +620,8 @@ export function RankedBars({
 
   // Of the whole list, for a bar not to change as the rest come
   const top = Math.max(1, ...items.map((item) => item.value));
+  // In characters, the figures being in the monospace face of data
+  const widest = Math.max(0, ...items.map((item) => format(item.value).length));
   const unlisted = all - items.length;
   const note = unlisted > 0 ? h("span", null, `${fmt.count(unlisted)} not listed`) : null;
   const cut = items.length > most;
@@ -630,6 +634,7 @@ export function RankedBars({
     "ol",
     {
       class: cx("ranked", columns && "ranked--columns"),
+      style: { "--ranked-figure": `${widest}ch` },
       "aria-label": label,
       ref: pages.list,
       "data-paged": "",
