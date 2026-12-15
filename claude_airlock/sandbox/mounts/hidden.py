@@ -176,9 +176,9 @@ def names_secrets(name: str, patterns: Sequence[str]) -> bool:
     where the file system folds them, as macOS does, .ENV is the file
     dotenv reads as .env, and where it does not, a .ENV is hidden all the
     same. Not a template (see SHADOW_EXEMPT), in any case either."""
-    if folded(name) in _EXEMPT_FOLDED:
+    if matched(name, patterns) is None:
         return False
-    return matched(name, patterns) is not None
+    return folded(name) not in _EXEMPT_FOLDED
 
 
 def _led_to(link: str, roots: Sequence[str]) -> list[str]:

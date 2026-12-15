@@ -65,7 +65,8 @@ def _globs(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], re.Pattern[str]]
     of its glob, and a match is of the first one that matches, which is
     the group it closes last (lastgroup). One match of each for a name, in
     place of two of fnmatch for each glob: the launcher asks it of every
-    name in a project, see hidden.py. Kept, the globs are few."""
+    name in a project, see hidden.py. The same expression twice where
+    the globs fold to themselves. Kept, the globs are few."""
 
     def either(globs: Iterable[str]) -> re.Pattern[str]:
         return re.compile(
@@ -75,7 +76,11 @@ def _globs(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], re.Pattern[str]]
             )
         )
 
-    return either(map(folded, patterns)), either(patterns)
+    folded_globs = tuple(map(folded, patterns))
+    as_written = either(patterns)
+    if folded_globs == patterns:
+        return as_written, as_written
+    return either(folded_globs), as_written
 
 
 def matched(name: str, patterns: Iterable[str]) -> str | None:
@@ -91,10 +96,15 @@ def matched(name: str, patterns: Iterable[str]) -> str | None:
     if not globs:
         return None
     by_folded, as_written = _globs(globs)
+    folded_name = folded(name)
+    found = [by_folded.match(folded_name)]
+    # Of the name as written, unless that is the same match
+    if name != folded_name or as_written is not by_folded:
+        found.append(as_written.match(name))
     places = [
-        int(found.lastgroup.removeprefix(_GLOB))
-        for found in (by_folded.match(folded(name)), as_written.match(name))
-        if found is not None and found.lastgroup is not None
+        int(one.lastgroup.removeprefix(_GLOB))
+        for one in found
+        if one is not None and one.lastgroup is not None
     ]
     return globs[min(places)] if places else None
 
@@ -167,6 +177,8 @@ class Secrets:
         }
         self._passed = tuple(passed)
         self._names = dict(names or {})
+        # Those globs, as matched is given them for each name
+        self._globs = tuple(self._names)
         self._exempt = frozenset(exempt)
         # As a name is held against them, see folded
         self._exempt_folded = frozenset(folded(name) for name in self._exempt)
@@ -286,10 +298,12 @@ class Secrets:
             if path.startswith(directory):
                 passed = any(fnmatch.fnmatchcase(name, one) for one in self._passed)
                 return None if passed else (kind, False)
-        if not path.startswith(self._roots) or folded(name) in self._exempt_folded:
+        if not path.startswith(self._roots):
             return None
-        pattern = matched(name, self._names)
-        return None if pattern is None else (self._names[pattern], True)
+        pattern = matched(name, self._globs)
+        if pattern is None or folded(name) in self._exempt_folded:
+            return None
+        return self._names[pattern], True
 
 
 class Telling(enum.Enum):
