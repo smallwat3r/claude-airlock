@@ -819,6 +819,13 @@ def lookups_whole(capture: Capture) -> bool:
     return not LOOKUP_PARTS.intersection(stopped)
 
 
+def capture_files(main: Path) -> list[Path]:
+    """The files of a capture, by its main one: that, then those of its
+    other parts next to it, each named after it (see copy_out), whether
+    or not they are there."""
+    return [main, *(main.with_name(main.name + part.suffix) for part in PARTS[1:])]
+
+
 def read_parts(
     main: Path, whole: bool = True, most_packets: int | None = None
 ) -> Capture:
@@ -828,8 +835,7 @@ def read_parts(
     hellos are held against what was looked up, which takes all the
     lookups (see Capture.look_at_hellos). With most_packets, raises
     TooManyPackets as soon as it holds more, see read_capture."""
-    others = [main.with_name(main.name + part.suffix) for part in PARTS[1:]]
-    capture = read_capture(main, others, most_packets)
+    capture = read_capture(main, capture_files(main)[1:], most_packets)
     capture.lookups_whole = whole and lookups_whole(capture)
     capture.look_at_hellos(over=True)
     return capture

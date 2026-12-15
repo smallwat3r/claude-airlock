@@ -3,8 +3,8 @@ dashboard (see views.py): a file of each in the state directory, made by
 the maker each session starts (see maker.py), which the dashboard gives a
 page rather than make it as the page waits (see stored_view), with the
 figures its lists say of it (see stored_figures). Of a long conversation
-alone (see worth_keeping): a short one is made in less time than a page
-takes to be drawn.
+alone, or one whose sessions recorded much (see worth_keeping): a short
+one is made in less time than a page takes to be drawn.
 
 A view kept is the one to give while:
 
@@ -38,6 +38,7 @@ import ast
 import functools
 import hashlib
 import json
+import math
 import os
 import tempfile
 import unicodedata
@@ -52,7 +53,9 @@ from ...projects import (
     own_transcript_dirs,
     subagent_files,
 )
-from ...recording.transcripts.copies import copy_path, removed_subagents
+from ...recording.net.capture import capture_files
+from ...recording.records import TracedSession, recorded_sessions
+from ...recording.transcripts.copies import CopyTimes, copy_path, removed_subagents
 from ...report.records.recorded import Recorded
 from ...report.transcripts.entries import read_digest
 from ...report.unicode_known import alike
@@ -73,6 +76,13 @@ VIEW_SUFFIX = ".sqlite"
 # project: every one whose view took more than a quarter of a second to
 # make held more than this, 48 of them did, and the median took 12 ms
 KEPT_FROM_BYTES = 5 << 20
+# What the records of the sessions that ran in a conversation's time hold
+# at the least for its view to be kept as well, see worth_keeping: their
+# captures and the records of their processes, which its trace reads
+# whole. Measured here, a capture is read at some 40 ms a MB and a record
+# of processes at some 60 ms, so these take as long as the transcripts of
+# KEPT_FROM_BYTES, about a quarter of a second
+KEPT_FROM_RECORDED_BYTES = 4 << 20
 # What a view kept notes of itself, see TraceView.noted: the code that
 # made it, the stamps of the files it was made of, and what its
 # transcripts held
@@ -148,18 +158,73 @@ def transcripts_bytes(host: Host, transcript: Path) -> int:
     return total
 
 
-def worth_keeping(host: Host, transcript: Path) -> bool:
+def worth_keeping(host: Host, transcript: Path, records: RecordsHeld) -> bool:
     """Whether the view of a conversation is worth keeping: whether its
-    transcripts hold KEPT_FROM_BYTES. What its making takes follows how
-    many events it has, which only its reading tells, and their length
-    goes with that: a look at its files tells it, where making the view
-    of a short one to find out would cost what keeping it saves. Not
-    one whose transcripts hold more than MOST_DIGESTED."""
+    transcripts hold KEPT_FROM_BYTES, or the records of the sessions that
+    ran in its time KEPT_FROM_RECORDED_BYTES (see RecordsHeld). What its
+    making takes follows how many events it has, which only its reading
+    tells, and their length goes with that: a look at its files tells it,
+    where making the view of a short one to find out would cost what
+    keeping it saves. Not one whose transcripts hold more than
+    MOST_DIGESTED."""
     transcripts, _ = made_of_files(host, transcript)
     own = sum(_size(path) or 0 for path in transcripts)
+    if own > MOST_DIGESTED:
+        return False
     return (
-        own <= MOST_DIGESTED and transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
+        transcripts_bytes(host, transcript) >= KEPT_FROM_BYTES
+        or records.of(transcript) >= KEPT_FROM_RECORDED_BYTES
     )
+
+
+class RecordsHeld:
+    """What the records of a project's sessions hold, by when each ran:
+    its captures and the record of its processes, as they are as this is
+    made. For every conversation of a pass of the maker, of which the
+    records are read once, and the copies of each directory of
+    transcripts listed once (see CopyTimes)."""
+
+    def __init__(self, host: Host) -> None:
+        self._host = host
+        self._copies = CopyTimes(host)
+        self._sessions = [
+            (session.start, session.until, held)
+            for session in recorded_sessions(host, 0.0, math.inf)
+            if (held := _recorded_bytes(host, session))
+        ]
+
+    def of(self, transcript: Path) -> int:
+        """What the records of the sessions that ran in the time of a
+        conversation hold: from when to when the launcher copied its
+        transcripts, as its trace looks for them (see _when_ran of
+        session_trace.py), by the launcher's clock. None of one it copied
+        none of, which ran outside the sandbox."""
+        transcripts, _ = made_of_files(self._host, transcript)
+        removed = removed_subagents(self._host, transcript)
+        times = [
+            when
+            for path in (*transcripts, *removed)
+            for when in self._copies.copied(path) or ()
+        ]
+        if not times:
+            return 0
+        first, last = min(times), max(times)
+        return sum(
+            held
+            for start, until, held in self._sessions
+            if start <= last and until >= first
+        )
+
+
+def _recorded_bytes(host: Host, session: TracedSession) -> int:
+    """What is kept of a session that a trace reads whole: the files of
+    its capture and the record of its processes, those that are there."""
+    files: list[Path] = []
+    if session.capture:
+        files += capture_files(Path(host.state.captures_dir, session.capture))
+    if session.processes:
+        files.append(Path(host.state.process_records_dir, session.processes))
+    return sum(_size(file) or 0 for file in files)
 
 
 def made_of_files(host: Host, transcript: Path) -> tuple[list[Path], list[Path]]:

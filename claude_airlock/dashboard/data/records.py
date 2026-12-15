@@ -69,6 +69,8 @@ from ...state import Lines
 from .catalogue import Run
 from .stored import (
     KEPT_FROM_BYTES,
+    KEPT_FROM_RECORDED_BYTES,
+    RecordsHeld,
     failed_file,
     transcripts_bytes,
     unsettled_file,
@@ -567,11 +569,15 @@ def _view(host: Host, transcript: Path) -> Record:
         missing = Why.FAILED
     elif os.path.lexists(unsettled_file(host, transcript)):
         missing = Why.UNSETTLED
-    elif transcripts_bytes(host, transcript) < KEPT_FROM_BYTES:
+    elif (
+        transcripts_bytes(host, transcript) < KEPT_FROM_BYTES
+        and RecordsHeld(host).of(transcript) < KEPT_FROM_RECORDED_BYTES
+    ):
         missing = (
             f"none kept: a view is kept of a conversation of"
-            f" {KEPT_FROM_BYTES >> 20} MB or more, a shorter one is read as it is"
-            " opened"
+            f" {KEPT_FROM_BYTES >> 20} MB or more, or whose sessions recorded"
+            f" {KEPT_FROM_RECORDED_BYTES >> 20} MB or more, another is read as it"
+            " is opened"
         )
     else:
         missing = Why.NOT_MADE

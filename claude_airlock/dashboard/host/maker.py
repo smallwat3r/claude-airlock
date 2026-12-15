@@ -46,6 +46,7 @@ from ...report.session_trace import TRACE_SECONDS
 from ...settings import Host
 from ..data.conversations import conversation_files, opens
 from ..data.stored import (
+    RecordsHeld,
     failed_before,
     kept_as_made,
     made_by,
@@ -82,16 +83,17 @@ STDOUT = 1
 MOST_MEMORY = 2 << 30
 
 
-def _passed_over(host: Host, path: Path) -> bool:
+def _passed_over(host: Host, path: Path, records: RecordsHeld) -> bool:
     """Whether the view of a conversation is not to be made: no page can
     open it (see opens of conversations.py, which bounds its name so that
-    every name made of it fits), it is not worth keeping, it is kept as
-    made, it would not be kept for the same reason as the last time it
-    was made (see still_unsettled), or its making failed of its files as
-    they are, see failed_before."""
+    every name made of it fits), it is not worth keeping (see
+    worth_keeping, by what the records hold), it is kept as made, it
+    would not be kept for the same reason as the last time it was made
+    (see still_unsettled), or its making failed of its files as they
+    are, see failed_before."""
     return (
         not opens(path.stem)
-        or not worth_keeping(host, path)
+        or not worth_keeping(host, path, records)
         or kept_as_made(host, path)
         or still_unsettled(host, path)
         or failed_before(host, path)
@@ -108,10 +110,11 @@ def make_views(host: Host, stop: threading.Event | None = None) -> int:
     kept = 0
     files, _ = conversation_files(host)
     pruned_views(host, files)
+    records = RecordsHeld(host)
     for path in files:
         if stop is not None and stop.is_set():
             break
-        if _passed_over(host, path):
+        if _passed_over(host, path, records):
             continue
         made = _made(host, path)
         if made is None:
