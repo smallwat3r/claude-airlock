@@ -470,7 +470,6 @@ export function TurnsSection({ slug, id, trace, live, first }) {
         rows: answer.turns,
         rowKey: (turn) => String(turn.n),
         sortBy: "n",
-        descending: false,
         columns: turnColumns(longest, live),
         rowHref: (turn) => link.events(slug, id, turnQuery(turn.n)),
         detail: (turn) => h(TurnDetail, { turn, slug, id, live }),

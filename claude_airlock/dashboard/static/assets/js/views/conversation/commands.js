@@ -582,7 +582,6 @@ export function CommandsTab({ slug, id, trace, live, opened }) {
       reloads: reloads + stales,
       caption: "The programs the sandbox started",
       sortBy: "when",
-      descending: false,
       columns: commandColumns(slug, id),
       rowClass: (one) => wrongRow(gravestFlag(one)),
       detail: (one) => h(CommandDetail, { one, slug, id, made: said?.answer.made ?? null, stale }),

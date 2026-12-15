@@ -175,7 +175,7 @@ const API_COLUMNS = [
  * @template R
  * @param {{ caption: string, rows: readonly R[], columns: readonly Column<R>[], rowKey: (row: R) => string, sortBy: string, descending?: boolean, wrong?: (row: R) => boolean, tone?: "critical" | "warning" }} props
  */
-function toldTable({ caption, rows, columns, rowKey, sortBy, descending = false, wrong, tone }) {
+function toldTable({ caption, rows, columns, rowKey, sortBy, descending = true, wrong, tone }) {
   return heldRows({
     caption,
     rows,
@@ -235,6 +235,7 @@ export function ToldTab({ slug, id, told }) {
             columns: FILE_COLUMNS,
             rowKey: (one) => one.path,
             sortBy: "path",
+            descending: false,
             wrong: (one) => one.planted > 0,
             tone: "critical",
           })
@@ -258,7 +259,6 @@ export function ToldTab({ slug, id, told }) {
             columns: TEXT_COLUMNS,
             rowKey: (one) => `${one.of} ${one.source}`,
             sortBy: "t",
-            descending: true,
             wrong: (one) => one.planted > 0,
             tone: "critical",
           })
@@ -282,7 +282,6 @@ export function ToldTab({ slug, id, told }) {
             columns: HOOK_COLUMNS,
             rowKey: (one) => `${one.event} ${one.name} ${one.command}`,
             sortBy: "last",
-            descending: true,
             wrong: (one) => notOk(one) > 0,
           })
         : null,
