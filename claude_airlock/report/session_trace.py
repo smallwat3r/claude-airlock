@@ -41,6 +41,7 @@ from ..recording.transcripts.compared import Compared
 from ..recording.transcripts.copies import copied_between, removed_subagents
 from ..settings import Host, Settings, load_settings
 from .records.api_events import place_calls
+from .records.looked import RecordsLooked, lines_let_go, records_looked
 from .records.net_events import network
 from .records.noted import noted_events
 from .records.recorded import ReadTranscript, Recorded
@@ -155,9 +156,11 @@ class SessionTrace:
     With the time its records were looked through for, from when to
     when, none where none was (see _when_ran), the events each of those
     counts of what was flagged counts, by their places (see Flagging),
-    and whether its transcripts were read in part alone, or some of them
-    not at all, for the budget (see Reading): its figures are then of
-    what was read."""
+    whether its transcripts were read in part alone, or some of them not
+    at all, for the budget (see Reading): its figures are then of what
+    was read. And what it looked at of the launcher's records, as it was
+    before it read them (see RecordsLooked), none where it looked at
+    none: a trace made again once that changed has none of what went."""
 
     header: list[str]
     events: list[Event]
@@ -169,6 +172,7 @@ class SessionTrace:
     span: tuple[float, float] | None = None
     counted: Mapping[int, frozenset[Flag]] = field(default_factory=dict)
     cut: bool = False
+    looked: RecordsLooked | None = None
 
     def flags(self, place: int) -> frozenset[Flag]:
         """What the event at a place is flagged for, as the header counts
@@ -632,8 +636,12 @@ def _traced(
     noted_rows: list[tuple[str, str]] = []
     noted: list[Event] = []
     span = _when_ran(host, [own, *subagents])
+    # What the records of Lines let go of, before any of them is read
+    let_go = lines_let_go(host) if span else ()
     recorded = _recorded(host, *span, budget, ongoing) if span else None
+    looked: RecordsLooked | None = None
     if recorded is not None:
+        looked = records_looked(host, recorded, let_go)
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in
         # the directories they were started with.
@@ -715,4 +723,5 @@ def _traced(
         span,
         flagged.flags(events),
         bool(reading.cut or reading.left),
+        looked,
     )

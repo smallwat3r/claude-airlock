@@ -23,6 +23,11 @@ A view kept is the one to give while:
   - every session that ran in its time was over as it was made, see
     SessionTrace.settled: what the launcher records of a session that
     runs is copied out as it ends.
+  - what its trace read of the launcher's records is as it was, see
+    records_as_noted: the launcher lets go of the oldest of them, and a
+    trace made again then has none of what went (see looked.py of
+    report/records). Its figures are of its transcripts alone, and given
+    whatever the records hold now, see stored_figures.
 
 None is kept that the clock cut short (see TraceView.cut_by_time): the
 maker runs at the lowest priority, as long as the machine is busy, and
@@ -53,10 +58,10 @@ from ...projects import (
     own_transcript_dirs,
     subagent_files,
 )
-from ...recording.net.capture import capture_files
 from ...recording.records import TracedSession, recorded_sessions
 from ...recording.transcripts.copies import CopyTimes, copy_path, removed_subagents
-from ...report.records.recorded import Recorded
+from ...report.records.looked import RecordsLooked, lines_let_go
+from ...report.records.recorded import Recorded, session_files
 from ...report.transcripts.entries import read_digest
 from ...report.unicode_known import alike
 from ...settings import Host
@@ -84,11 +89,18 @@ KEPT_FROM_BYTES = 5 << 20
 # KEPT_FROM_BYTES, about a quarter of a second
 KEPT_FROM_RECORDED_BYTES = 4 << 20
 # What a view kept notes of itself, see TraceView.noted: the code that
-# made it, the stamps of the files it was made of, and what its
-# transcripts held
+# made it, the stamps of the files it was made of, what its transcripts
+# held, and what its trace looked at of the launcher's records (see
+# records_note): from when, what each record of Lines let go of into that
+# time, the stamps of the files, and whether each directory is there
 MADE_BY = "made_by"
 MADE_OF = "made_of"
 HELD = "held"
+RECORDS = "records"
+SINCE = "since"
+LET_GO = "let_go"
+FILES = "files"
+DIRS = "dirs"
 # And the figures of its trace as its lists say them, see stored_figures
 LISTED = "listed"
 # The package (two up from here), and the modules whose code makes and
@@ -231,14 +243,9 @@ class RecordsHeld:
 
 
 def _recorded_bytes(host: Host, session: TracedSession) -> int:
-    """What is kept of a session that a trace reads whole: the files of
-    its capture and the record of its processes, those that are there."""
-    files: list[Path] = []
-    if session.capture:
-        files += capture_files(Path(host.state.captures_dir, session.capture))
-    if session.processes:
-        files.append(Path(host.state.process_records_dir, session.processes))
-    return sum(_size(file) or 0 for file in files)
+    """What is kept of a session that a trace reads whole, see
+    session_files: of the files that are there."""
+    return sum(_size(file) or 0 for file in session_files(host, session))
 
 
 def made_of_files(host: Host, transcript: Path) -> tuple[list[Path], list[Path]]:
@@ -404,22 +411,83 @@ def made_by() -> str:
     return digest.hexdigest()[:16]
 
 
+def records_note(host: Host, looked: RecordsLooked | None) -> dict[str, object]:
+    """What a view notes of what its trace looked at of the launcher's
+    records (see RecordsLooked), as values it keeps: from when, what each
+    record of Lines let go of into that time, its time, how many in all
+    and the days kept, the stamps of the files (see Stamps), and whether
+    each directory is there, each by its name below the state directory.
+    Since none for a trace that looked at none."""
+    if looked is None:
+        return {SINCE: None, LET_GO: [], FILES: [], DIRS: []}
+    top = Path(host.state.top)
+    return {
+        SINCE: looked.since,
+        LET_GO: [
+            None if one is None else [one.until, one.count, one.days]
+            for one in looked.let_go
+        ],
+        FILES: [
+            [path.relative_to(top).as_posix(), *(stamp or ())]
+            for path, stamp in looked.files
+        ],
+        DIRS: [
+            [path.relative_to(top).as_posix(), there] for path, there in looked.dirs
+        ],
+    }
+
+
+def _names(noted: object) -> list[str] | None:
+    """The names a list of what records_note notes of each file or
+    directory begins with, none for what is no such list."""
+    if not isinstance(noted, list):
+        return None
+    names = [
+        each[0]
+        for each in noted
+        if isinstance(each, list) and each and isinstance(each[0], str)
+    ]
+    return names if len(names) == len(noted) else None
+
+
+def records_now(host: Host, noted: object) -> RecordsLooked | None:
+    """What a view notes its trace looked at of the launcher's records
+    (see records_note), as it is now. None for a trace that looked at
+    none, and for what is no such note."""
+    if not isinstance(noted, dict) or not isinstance(noted.get(SINCE), float):
+        return None
+    files, dirs = _names(noted.get(FILES)), _names(noted.get(DIRS))
+    if files is None or dirs is None:
+        return None
+    top = Path(host.state.top)
+    return RecordsLooked.taken(
+        noted[SINCE],
+        lines_let_go(host),
+        (top / name for name in files),
+        (top / name for name in dirs),
+    )
+
+
+def records_as_noted(host: Host, noted: object, whole: bool = False) -> bool:
+    """Whether what the trace of a view looked at of the launcher's
+    records is as the view notes it (see records_note): no record of
+    Lines let go of more of its time, and its files and directories are
+    as they were, the files by their stamps whole as the maker tells
+    them (whole), else by what of them holds across systems, as the
+    dashboard does (see _across)."""
+    looked = records_now(host, noted)
+    now = records_note(host, looked)
+    if looked is None or whole or not isinstance(noted, dict):
+        return now == noted
+    files = _across(now.pop(FILES)) == _across(noted.get(FILES))
+    return files and now == {key: value for key, value in noted.items() if key != FILES}
+
+
 def stored_view(host: Host, transcript: Path) -> TraceView | None:
     """The view kept of the conversation of a transcript, while it is the
     one to give, see the module: as the dashboard tells it, through a
     mount. None without one."""
-    view = TraceView.opened(view_file(host, transcript), transcript)
-    if view is None or view.noted(MADE_BY) != made_by() or not view.settled:
-        return None
-    made_of = _across(view.noted(MADE_OF))
-    if made_of is None or made_of != _across(view_stamps(host, transcript)):
-        return None
-    # Read last, the stamps tell most changes at the cost of a look
-    transcripts, _ = made_of_files(host, transcript)
-    held = view.noted(HELD)
-    if held is None or held != view_held(transcripts):
-        return None
-    return view
+    return _stored(host, transcript, records=True)
 
 
 def stored_figures(host: Host, transcript: Path) -> FiguresMade | None:
@@ -427,25 +495,60 @@ def stored_figures(host: Host, transcript: Path) -> FiguresMade | None:
     notes, as its lists say them (see FiguresMade), while it is the one
     to give (see stored_view): of the same transcripts, read within the
     same bound of bytes, as the dashboard would read them for those.
-    None without one, and of one whose trace could not be made."""
-    view = stored_view(host, transcript)
+    Whatever the records its trace looked at hold now, the figures are
+    of its transcripts alone. None without one, and of one whose trace
+    could not be made."""
+    view = _stored(host, transcript, records=False)
     if view is None:
         return None
     with closing(view):
         return FiguresMade.read(view.noted(LISTED))
 
 
+def _stored(host: Host, transcript: Path, records: bool) -> TraceView | None:
+    """The view kept of the conversation of a transcript while it is the
+    one to give, see stored_view: whatever the records its trace looked
+    at hold now, unless records. None without one."""
+    view = TraceView.opened(view_file(host, transcript), transcript)
+    if view is None:
+        return None
+    if _given(host, transcript, view, records):
+        return view
+    view.close()
+    return None
+
+
+def _given(host: Host, transcript: Path, view: TraceView, records: bool) -> bool:
+    """Whether a view kept of the conversation of a transcript is the one
+    to give, see _stored."""
+    if view.noted(MADE_BY) != made_by() or not view.settled:
+        return False
+    made_of = _across(view.noted(MADE_OF))
+    if made_of is None or made_of != _across(view_stamps(host, transcript)):
+        return False
+    if records and not records_as_noted(host, view.noted(RECORDS)):
+        return False
+    # Read last, the stamps tell most changes at the cost of a look
+    transcripts, _ = made_of_files(host, transcript)
+    held = view.noted(HELD)
+    return held is not None and held == view_held(transcripts)
+
+
 def kept_as_made(host: Host, transcript: Path) -> bool:
     """Whether the view kept of the conversation of a transcript is the
     one to give, as the maker tells it, which has the files as the host
-    does: by their stamps whole, see view_stamps. A view it keeps is of
-    a time every session of which was over (see store_view)."""
+    does: by their stamps whole, see view_stamps and records_as_noted. A
+    view it keeps is of a time every session of which was over (see
+    store_view)."""
     view = TraceView.opened(view_file(host, transcript), transcript)
-    return (
-        view is not None
-        and view.noted(MADE_BY) == made_by()
-        and view.noted(MADE_OF) == view_stamps(host, transcript)
-    )
+    if view is None:
+        return False
+    with closing(view):
+        return (
+            view.noted(MADE_BY) == made_by()
+            and view.noted(MADE_OF) == view_stamps(host, transcript)
+            and records_as_noted(host, view.noted(RECORDS), whole=True)
+        )
 
 
 def unsettled_file(host: Host, transcript: Path) -> Path:
@@ -550,10 +653,12 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     """Make the view of the conversation of a transcript, within so many
     seconds, and keep it in the place of the one kept, unless it is not
     to be given (see the module), noting the figures of its trace as its
-    lists say them (see stored_figures). Whether it was kept. What it
+    lists say them (see stored_figures), and what it looked at of the
+    launcher's records (see records_note). Whether it was kept. What it
     notes of its files is taken before it is made, and their stamps again
-    after: one written to meanwhile has it made again. One not kept as a
-    session of its time still ran is noted so, see note_unsettled."""
+    after, as of the records: one written to or let go of meanwhile has
+    it made again. One not kept as a session of its time still ran is
+    noted so, see note_unsettled."""
     made_of = view_stamps(host, transcript)
     transcripts, _ = made_of_files(host, transcript)
     held = view_held(transcripts)
@@ -567,9 +672,17 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
         note_unsettled(host, transcript, made_of, view.span)
     if not view.settled or view.cut_by_time:
         return False
-    if view_stamps(host, transcript) != made_of:
+    records = records_note(host, made.looked)
+    if view_stamps(host, transcript) != made_of or not records_as_noted(
+        host, records, whole=True
+    ):
         return False
-    notes: dict[str, object] = {MADE_BY: made_by(), MADE_OF: made_of, HELD: held}
+    notes: dict[str, object] = {
+        MADE_BY: made_by(),
+        MADE_OF: made_of,
+        HELD: held,
+        RECORDS: records,
+    }
     if made.figures is not None:
         notes[LISTED] = figures_made(made.figures, made.cut).as_json()
     view.save(file, notes)
@@ -591,11 +704,12 @@ def _saving(name: str) -> bool:
 def pruned_views(host: Host, listed: Collection[Path]) -> int:
     """Remove the views kept of a project's conversations and what was
     noted of those not kept (see note_unsettled and note_failed), but
-    those of the transcripts listed (see conversation_files of
-    conversations.py): of a conversation past the latest, or gone. And
-    what a saving cut short left (see _saving), none of which is
-    underway: by the lock of the project's makers, see maker.py. How many
-    were removed."""
+    those of the transcripts listed, the latest worth keeping (see
+    make_views of maker.py): of a conversation past the latest, gone, or
+    no longer worth keeping (see worth_keeping), whose view may hold what
+    the launcher let go of since. And what a saving cut short left (see
+    _saving), none of which is underway: by the lock of the project's
+    makers, see maker.py. How many were removed."""
     kept = {view_file(host, path) for path in listed}
     kept |= {unsettled_file(host, path) for path in listed}
     kept |= {failed_file(host, path) for path in listed}

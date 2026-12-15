@@ -50,7 +50,7 @@ class NoteKind:
             said = f"its record CANNOT BE READ, {unread}: what it holds is not told"
             return [(self.about, said)]
         let_go = record.let_go()
-        if let_go is None or let_go.until is None or let_go.until < start:
+        if let_go is None or let_go.until is None or not let_go.reaches(start):
             return []
         keeps = (
             f"the latest {record.kept.lines} of the project's"

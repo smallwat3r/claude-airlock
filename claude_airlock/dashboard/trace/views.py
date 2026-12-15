@@ -53,6 +53,7 @@ from ...budget import Budget, Spent
 from ...errors import Fatal
 from ...events import Event, Wrong
 from ...report.layout import event_json
+from ...report.records.looked import RecordsLooked
 from ...report.records.predicates import proxied_containers
 from ...report.session_trace import (
     TRACE_STEPS,
@@ -870,13 +871,15 @@ class Remade:
 
 
 class MadeTrace(NamedTuple):
-    """A view with the figures of the trace it was made of and whether
-    those are of a part of its transcripts alone (see SessionTrace.cut):
-    none of one that could not be traced."""
+    """A view with the figures of the trace it was made of, whether those
+    are of a part of its transcripts alone (see SessionTrace.cut), and
+    what the trace looked at of the launcher's records (see
+    SessionTrace.looked): none of one that could not be traced."""
 
     view: TraceView
     figures: Figures | None = None
     cut: bool = False
+    looked: RecordsLooked | None = None
 
 
 def made_trace(
@@ -914,4 +917,4 @@ def made_figured(
         return MadeTrace(unmade_view(path, now, str(problem), budget.spent))
     deflated = None if remade is None else remade.deflated
     view = made_view(path, traced, now, budget.spent, deflated)
-    return MadeTrace(view, traced.figures, traced.cut)
+    return MadeTrace(view, traced.figures, traced.cut, traced.looked)

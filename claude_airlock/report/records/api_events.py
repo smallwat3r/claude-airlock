@@ -9,6 +9,7 @@ import enum
 import functools
 import os
 from collections.abc import Callable, Collection, Iterable
+from pathlib import Path
 
 from ...events import COUNT_COMES, Event, Kind, Who, Wrong
 from ...recording.api_calls import (
@@ -238,8 +239,7 @@ def call_events(
     moment after its answer is in the transcript, which is where a span
     of time ends for a session that is not over: those noted within
     NOTED_WITHIN of the end are of that span too."""
-    record = call_record(host)
-    noted = record.read(host.project_dir, start, end + NOTED_WITHIN, session)
+    noted = _noted_calls(host, start, end, session)
 
     @functools.cache
     def still_kept(directory: str) -> bool:
@@ -247,6 +247,31 @@ def call_events(
 
     events = [event for said in noted if (event := call_event(said, still_kept))]
     return (_summary(host, events), events) if events else ([], [])
+
+
+def bodies_named(host: Host, start: float, end: float) -> list[Path]:
+    """Where the bodies of the requests this project's sessions made to
+    the model between two times are kept, as call_events looks for them:
+    a directory of each session's, whether or not it still is."""
+    named = dict.fromkeys(
+        Call.from_note(said).kept.partition("/")[0]
+        for said in _noted_calls(host, start, end)
+        if unrecorded(said) is None
+    )
+    return [
+        Path(host.state.api_bodies_dir, directory) for directory in named if directory
+    ]
+
+
+def _noted_calls(
+    host: Host, start: float, end: float, session: str | None = None
+) -> list[dict]:
+    """The lines of the record of the requests this project's sessions
+    made to the model between two times, of one session when it is
+    named, as call_events takes them: those noted within NOTED_WITHIN of
+    the end too."""
+    record = call_record(host)
+    return record.read(host.project_dir, start, end + NOTED_WITHIN, session)
 
 
 def place_calls(

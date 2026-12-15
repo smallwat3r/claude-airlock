@@ -83,17 +83,20 @@ STDOUT = 1
 MOST_MEMORY = 2 << 30
 
 
-def _passed_over(host: Host, path: Path, records: RecordsHeld) -> bool:
-    """Whether the view of a conversation is not to be made: no page can
-    open it (see opens of conversations.py, which bounds its name so that
-    every name made of it fits), it is not worth keeping (see
-    worth_keeping), it is kept as made, it would not be kept for the same
-    reason as the last time it was made (see still_unsettled), or its
-    making failed of its files as they are, see failed_before."""
+def _worth_making(host: Host, path: Path, records: RecordsHeld) -> bool:
+    """Whether the view of a conversation may be kept: a page can open it
+    (see opens of conversations.py, which bounds its name so that every
+    name made of it fits), and it is worth keeping, see worth_keeping."""
+    return opens(path.stem) and worth_keeping(host, path, records)
+
+
+def _passed_over(host: Host, path: Path) -> bool:
+    """Whether the view of a conversation worth making is not to be made:
+    it is kept as made, it would not be kept for the same reason as the
+    last time it was made (see still_unsettled), or its making failed of
+    its files as they are, see failed_before."""
     return (
-        not opens(path.stem)
-        or not worth_keeping(host, path, records)
-        or kept_as_made(host, path)
+        kept_as_made(host, path)
         or still_unsettled(host, path)
         or failed_before(host, path)
     )
@@ -104,16 +107,18 @@ def make_views(host: Host, stop: threading.Event | None = None) -> int:
     worth keeping and has none to give, the latest first (see
     conversation_files), and keep those that are to be kept (see
     store_view), once those of the others are let go of (see
-    pruned_views). Stopped between two once stop is set. How many were
-    kept. One that cannot be made is said to the log and passed over."""
+    pruned_views), of one no longer worth keeping among them. Stopped
+    between two once stop is set. How many were kept. One that cannot be
+    made is said to the log and passed over."""
     kept = 0
     files, _ = conversation_files(host)
-    pruned_views(host, files)
     records = RecordsHeld(host)
-    for path in files:
+    worth = [path for path in files if _worth_making(host, path, records)]
+    pruned_views(host, worth)
+    for path in worth:
         if stop is not None and stop.is_set():
             break
-        if _passed_over(host, path, records):
+        if _passed_over(host, path):
             continue
         made = _made(host, path)
         if made is None:

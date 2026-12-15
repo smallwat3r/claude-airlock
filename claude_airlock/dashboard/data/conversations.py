@@ -58,18 +58,25 @@ from ...recording.transcripts.copies import (
     copy_rank,
     removed_transcripts,
 )
+from ...report.records.looked import RecordsLooked
 from ...report.session_list import SessionRow, session_rows
 from ...report.session_trace import EVENTS_MADE, transcripts_read
 from ...report.transcripts.entries import Reading
 from ...report.transcripts.summary import Figures, session_figures
 from ...report.worked import Worked
 from ...settings import Host
-from ..trace.views import Remade, TraceView, made_trace
+from ..trace.views import Remade, TraceView, made_figured
 from .catalogue import Run
 from .figures import FiguresMade, figures_made
 from .kept import Grouped, Kept, Maker
 from .memory import MEMORY
-from .stored import made_of_files, stored_figures, stored_view
+from .stored import (
+    RECORDS,
+    made_of_files,
+    records_now,
+    stored_figures,
+    stored_view,
+)
 
 # What a conversation's id is, the name of its transcript: Claude Code
 # names one by a UUID, and a page names one by it. Nothing else is
@@ -381,9 +388,10 @@ class BeingRead(Exception):
 class _KeptTrace:
     """A view kept: how much it holds in memory, when its making ended or
     it was found kept by the launcher, by the clock that never goes back,
-    how long its making took, and the stamps of the files it is of and of
-    the records of the runs as they were then (see all_stamps and
-    run_stamps)."""
+    how long its making took, the stamps of the files it is of and of the
+    records of the runs as they were then (see all_stamps and
+    run_stamps), and what its trace looked at of the launcher's records
+    (see RecordsLooked), none where it looked at none."""
 
     view: TraceView
     bytes: int
@@ -391,9 +399,11 @@ class _KeptTrace:
     took: float
     made_of: object
     runs: object = None
+    looked: RecordsLooked | None = None
 
     def fresh(
         self,
+        host: Host,
         made_of: object,
         runs: object,
         live: bool,
@@ -407,15 +417,21 @@ class _KeptTrace:
         of the runs are as they were too: once that session is over, what
         the launcher copied out of it is in the next, and its health no
         longer runs to the time it was made. Not for each look until
-        then, a session whose launcher was killed is never noted over.
-        None is made again sooner than its making took: a trace that
-        takes long would be in the making for good, and never given."""
+        then, a session whose launcher was killed is never noted over. Of
+        one made once they were over, while what its trace looked at of
+        the launcher's records is as it was: what the launcher let go of
+        since is not in the next. None is made again sooner than its
+        making took: a trace that takes long would be in the making for
+        good, and never given."""
         if live:
             return now < self.renewed(self.changed(made_of, written_at))
         if now - self.at < self.took:
             return True
-        same = self.made_of == made_of
-        return same and (self.view.settled or self.runs == runs)
+        if self.made_of != made_of:
+            return False
+        if not self.view.settled:
+            return self.runs == runs
+        return self.looked is None or self.looked.again(host) == self.looked
 
     def changed(self, made_of: object, written_at: float) -> bool:
         """Whether a running run's view is behind: the files it was made of
@@ -578,16 +594,19 @@ class TraceMaker:
             kept = self._kept.get(key)
             if kept is not None:
                 self._kept.move_to_end(key)
-                now = time.monotonic()
-                if kept.fresh(made_of, runs, live, now, ongoing.written_at):
-                    return kept.view
-        # Read with no lock held: a file to open, which a disk can be slow
-        # to give
+        # Looked at with no lock held, as the launcher's is read: files to
+        # look at, which a disk can be slow to give
+        now = time.monotonic()
+        if kept is not None and kept.fresh(
+            host, made_of, runs, live, now, ongoing.written_at
+        ):
+            return kept.view
         stored = None if live else stored_view(host, path)
+        looked = None if stored is None else records_now(host, stored.noted(RECORDS))
         with self._lock:
             if stored is not None:
                 found = _KeptTrace(
-                    stored, STORED_HELD, time.monotonic(), 0.0, made_of, runs
+                    stored, STORED_HELD, time.monotonic(), 0.0, made_of, runs, looked
                 )
                 self._keep(key, found)
                 return stored
@@ -631,7 +650,7 @@ class TraceMaker:
                 began = time.monotonic()
                 made_of = all_stamps(asked.host, asked.path)
                 runs = run_stamps(asked.host)
-                view = made_trace(
+                made = made_figured(
                     asked.host, asked.path, remade=remade, ongoing=asked.ongoing
                 )
                 now = time.monotonic()
@@ -640,7 +659,10 @@ class TraceMaker:
                 del self._asked[key]
             asked.making.set_exception(problem)
             return
-        kept = _KeptTrace(view, view.bytes, now, now - began, made_of, runs)
+        view = made.view
+        kept = _KeptTrace(
+            view, view.bytes, now, now - began, made_of, runs, made.looked
+        )
         if remade is not None:
             self._remembering.kept(key, remade)
         with self._lock:

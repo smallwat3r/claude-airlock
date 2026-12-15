@@ -23,7 +23,7 @@ from dashboard_harness import (
 
 from claude_airlock.dashboard.data import conversations
 from claude_airlock.dashboard.data.containers import list_containers
-from claude_airlock.dashboard.trace.views import TraceView
+from claude_airlock.dashboard.trace.views import MadeTrace
 from claude_airlock.dashboard.web.params import MOST_NAMES
 from claude_airlock.dashboard.web.routes import conversations as conversation_routes
 from claude_airlock.events import Event, Kind, Who
@@ -52,13 +52,13 @@ class TraceRoutesTest(RecordedTest):
         self, monkeypatch: pytest.MonkeyPatch
     ):
         let = threading.Event()
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def slow(*given: object, **named: object) -> TraceView:
+        def slow(*given: object, **named: object) -> MadeTrace:
             let.wait(30)
-            return made_trace(*given, **named)  # type: ignore[arg-type]
+            return made_figured(*given, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "made_figured", slow)
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)
         for route in (
             "",
@@ -95,13 +95,13 @@ class TraceRoutesTest(RecordedTest):
             lambda: self.said(f"{self.of_conversation}/brief")["figures"] is not None
         )
         let = threading.Event()
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def slow(*given: object, **named: object) -> TraceView:
+        def slow(*given: object, **named: object) -> MadeTrace:
             let.wait(30)
-            return made_trace(*given, **named)  # type: ignore[arg-type]
+            return made_figured(*given, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "made_figured", slow)
         monkeypatch.setattr(conversation_routes, "TRACE_WAIT_SECONDS", 0.05)
         try:
             assert self.with_token(f"/api/v1{self.of_conversation}").status == 503

@@ -1285,14 +1285,24 @@ def shown_alike(
     return shown + (f" and {more} more" if more > 0 else "")
 
 
-def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:
-    """The record of a session's processes, with how the sidecar that
-    wrote it ended, none when it has none or it is no longer kept."""
+def record_path(host: Host, session: TracedSession) -> Path | None:
+    """Where the record of a session's processes is, or what its watcher
+    said aloud so far of one that runs (see said_aloud), whether or not
+    it is still there. None for a session without one."""
     if not session.processes:
         return None
     directory = _aloud_dir(host) if session.aloud else host.state.process_records_dir
+    return Path(directory, session.processes)
+
+
+def session_record(host: Host, session: TracedSession) -> ProcessRecord | None:
+    """The record of a session's processes, with how the sidecar that
+    wrote it ended, none when it has none or it is no longer kept."""
+    path = record_path(host, session)
+    if path is None:
+        return None
     try:
-        record = read_record(Path(directory, session.processes))
+        record = read_record(path)
     except OSError:
         return None
     record.sidecar_ended(session)

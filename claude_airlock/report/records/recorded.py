@@ -19,12 +19,17 @@ from functools import cached_property
 from pathlib import Path
 
 from ...budget import Budget
-from ...recording.net.capture import session_capture
+from ...recording.net.capture import capture_files, session_capture
 from ...recording.net.egress_log import ProxyLog, ProxyRequest, proxy_log, requests_made
 from ...recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces
 from ...recording.net.pcap import Capture, TooManyPackets
 from ...recording.proc.host_health import being_recorded
-from ...recording.proc.processes import ProcessRecord, said_aloud, session_record
+from ...recording.proc.processes import (
+    ProcessRecord,
+    record_path,
+    said_aloud,
+    session_record,
+)
 from ...recording.records import TracedSession, recorded_sessions
 from ...recording.started import Stay, stay_between, stays_between
 from ...recording.transcripts.compared import Compared
@@ -282,6 +287,20 @@ class Recorded:
         if stay is None:
             return ANTHROPIC_ONLY
         return ModelPlaces(frozenset(stay.model_hosts))
+
+
+def session_files(host: Host, session: TracedSession) -> list[Path]:
+    """The files of what was recorded of a session that a trace reads
+    whole, whether or not they are still kept: those of its capture (see
+    session_capture), and the record of its processes (see
+    session_record)."""
+    files: list[Path] = []
+    if session.capture:
+        files += capture_files(Path(host.state.captures_dir, session.capture))
+    processes = record_path(host, session)
+    if processes is not None:
+        files.append(processes)
+    return files
 
 
 def health_within(record: ProcessRecord, first: float, last: float) -> ProcessRecord:

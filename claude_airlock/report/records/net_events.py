@@ -1364,7 +1364,7 @@ def gone_from_record(recorded: Recorded) -> list[str]:
     let go of what was noted then, by its age or past the lines it keeps:
     what was recorded then is not known, not even whether it was."""
     let_go = recorded.host.state.traced_sessions.let_go()
-    if let_go is None or let_go.until is None or let_go.until < recorded.stay[0]:
+    if let_go is None or let_go.until is None or not let_go.reaches(recorded.stay[0]):
         return []
     until = datetime.fromtimestamp(let_go.until)
     said = (

@@ -56,7 +56,7 @@ from claude_airlock.dashboard.trace.traces import Choice
 from claude_airlock.dashboard.trace.views import TraceView, made_view
 from claude_airlock.events import Event, Kind, Who
 from claude_airlock.files import Unreadable
-from claude_airlock.recording import records, started
+from claude_airlock.recording import api_calls, records, started
 from claude_airlock.recording.net.capture import capture_files, read_parts
 from claude_airlock.recording.records import TracedSession
 from claude_airlock.recording.transcripts.copier import Copier
@@ -72,6 +72,7 @@ from claude_airlock.report.transcripts.summary import (
 )
 from claude_airlock.report.worked import ENTRY_HELD
 from claude_airlock.settings import DashboardRuns, Host, Settings
+from claude_airlock.state import DAY
 
 CONVERSATION = str(uuid.UUID(int=7))
 # The name the capture of a session is kept by
@@ -159,6 +160,46 @@ EVENTS = (
     # What a session writes is its own, a lone surrogate among it
     Event(4.0, Who.CLAUDE, "bash", ["echo a\udc80b"], {}, call=True),
 )
+
+
+def a_session_recorded(
+    case: LauncherTest,
+    path: Path,
+    since: float,
+    capture: str = "",
+    processes: str = "",
+) -> None:
+    """A session of the record that started so many seconds before the
+    launcher copied the transcript of a conversation and was over a
+    minute later, with that capture or record of its processes."""
+    copied = copy_path(case.host, path).stat().st_mtime
+    start = copied - since
+    session = TracedSession(
+        "claude-proj",
+        str(case.project),
+        start,
+        capture=capture,
+        processes=processes,
+        end=start + 60,
+    )
+    records.record_traced_session(case.host, session)
+
+
+def a_capture(case: LauncherTest, path: Path) -> Path:
+    """The capture of a session that ran in the time of a conversation
+    (see sample_capture), with its line of the record: its main file,
+    as the launcher keeps it."""
+    captures = Path(case.host.state.captures_dir)
+    captures.mkdir(parents=True, exist_ok=True)
+    copied = copy_path(case.host, path).stat().st_mtime
+    (captures / CAPTURED).write_bytes(sample_capture(copied - 30))
+    a_session_recorded(case, path, 30, capture=CAPTURED)
+    return captures / CAPTURED
+
+
+def reached(view: TraceView) -> bool:
+    """Whether a view tells of what the session of a_capture reached."""
+    return any("good.test" in line for line in view.header)
 
 
 class SavedTest:
@@ -422,10 +463,10 @@ class StoredTest(LauncherTest):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         assert stored.store_view(self.host, path, 30.0)
 
-        def unmade(*_given: object) -> TraceView:
+        def unmade(*_given: object) -> views.MadeTrace:
             raise AssertionError("made where one was kept")
 
-        monkeypatch.setattr(conversations, "made_trace", unmade)
+        monkeypatch.setattr(conversations, "made_figured", unmade)
         made = Conversations(self.host)
         view = made.trace(self.host, path, False)
         assert (view.count, view.bytes) == (4, 0)
@@ -520,6 +561,141 @@ class StoredTest(LauncherTest):
 # How many turns a long conversation has, each a prompt and a call of
 # Bash that failed: its turns and its timeline say megabytes, which a view
 # held whole in Python as it was kept, near twice what it was counted at
+class RecordsLetGoTest(LauncherTest):
+    """A view is given while what its trace read of the launcher's records
+    is as it was: the launcher lets go of the oldest of them, and a trace
+    made again then has none of what went."""
+
+    def test_a_trace_looks_at_the_records_of_the_sessions_of_its_time(
+        self, sandbox: None
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        capture = a_capture(self, path)
+        processes = Path(self.host.state.process_records_dir, "claude-proj.jsonl")
+        a_session_recorded(self, path, 30, processes=processes.name)
+        bodies = Path(self.host.state.api_bodies_dir, "claude-proj-1")
+        bodies.mkdir(parents=True)
+        calls = api_calls.call_record(self.host)
+        calls.add(str(self.project), "claude-proj", kept=f"{bodies.name}/000001")
+        looked = views.made_figured(self.host, path).looked
+        assert looked is not None
+        # Whether or not each is there: those of the capture's other
+        # parts, and the record of the processes, are not
+        files = [*capture_files(capture), processes]
+        assert [file for file, _ in looked.files] == files
+        there = [stamp is not None for _, stamp in looked.files]
+        assert there == [True, *[False] * (len(files) - 1)]
+        assert looked.dirs == ((bodies, True),)
+        assert set(looked.let_go) == {None}
+        assert looked.again(self.host) == looked
+
+    def test_not_once_a_capture_of_its_time_is_let_go_of(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        capture = a_capture(self, path)
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        assert reached(view)
+        capture.unlink()
+        assert stored.stored_view(self.host, path) is None
+        assert not stored.kept_as_made(self.host, path)
+        # Its figures are of its transcripts alone
+        assert stored.stored_figures(self.host, path) is not None
+        assert stored.store_view(self.host, path, 30.0)
+        again = stored.stored_view(self.host, path)
+        assert again is not None
+        assert not reached(again)
+
+    def test_nor_once_the_record_of_the_sessions_let_go_of_lines_of_its_time(
+        self, sandbox: None
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        a_capture(self, path)
+        assert stored.store_view(self.host, path, 30.0)
+        self.host.state.traced_sessions.let_go_of_older(time.time() + 10 * DAY, 1)
+        assert stored.stored_view(self.host, path) is None
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        assert not reached(view)
+        assert any("INCOMPLETE" in line for line in view.header)
+
+    def test_but_once_it_let_go_of_older_lines_alone(self, sandbox: None):
+        record = self.host.state.traced_sessions
+        old = time.time() - 30 * DAY
+        before = TracedSession("claude-old", str(self.project), old, ip="10.0.0.9")
+        Path(record.path).parent.mkdir(parents=True, exist_ok=True)
+        Path(record.path).write_text(json.dumps({**before.as_line(), "t": old}) + "\n")
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        a_capture(self, path)
+        assert stored.store_view(self.host, path, 30.0)
+        record.let_go_of_older(old + DAY, 1)
+        assert record.let_go() is not None
+        assert len(record.read()) == 1
+        assert stored.stored_view(self.host, path) is not None
+        assert stored.kept_as_made(self.host, path)
+
+    def test_nor_once_the_bodies_of_its_requests_are_let_go_of(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        bodies = Path(self.host.state.api_bodies_dir, "claude-proj-1")
+        bodies.mkdir(parents=True)
+        calls = api_calls.call_record(self.host)
+        calls.add(str(self.project), "claude-proj", kept=f"{bodies.name}/000001")
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        assert any(f"bodies kept in {bodies}" in line for line in view.header)
+        bodies.rmdir()
+        assert stored.stored_view(self.host, path) is None
+        assert stored.store_view(self.host, path, 30.0)
+        again = stored.stored_view(self.host, path)
+        assert again is not None
+        assert any("NO LONGER KEPT" in line for line in again.header)
+
+    def test_the_dashboard_tells_them_by_what_holds_across_systems(self, sandbox: None):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        a_capture(self, path)
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        noted = view.noted(stored.RECORDS)
+        elsewhere = []
+        for name, *stamp in noted[stored.FILES]:
+            if stamp:
+                device, inode, size, written, changed = stamp
+                within = written // 1_000_000 * 1_000_000 + 999_999
+                stamp = [device + 1, inode + 1, size, within, changed + 7]
+            elsewhere.append([name, *stamp])
+        file = stored.view_file(self.host, path)
+        view.save(file, {stored.RECORDS: {**noted, stored.FILES: elsewhere}})
+        assert stored.stored_view(self.host, path) is not None
+        # Which the maker, that has them as the host does, makes again
+        assert not stored.kept_as_made(self.host, path)
+
+    def test_the_dashboard_makes_again_one_it_holds_once_they_are_let_go_of(
+        self, sandbox: None
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        capture = a_capture(self, path)
+        made = Conversations(self.host)
+        first = made.trace(self.host, path, False, wait=30)
+        assert reached(first)
+        capture.unlink()
+        wait_until(lambda: made.trace(self.host, path, False, wait=30) is not first)
+        assert not reached(made.trace(self.host, path, False, wait=30))
+        # And the one the launcher kept, once taken
+        a_capture(self, path)
+        assert stored.store_view(self.host, path, 30.0)
+        made = Conversations(self.host)
+        kept = made.trace(self.host, path, False, wait=30)
+        assert kept.bytes == 0
+        assert reached(kept)
+        capture.unlink()
+        again = made.trace(self.host, path, False, wait=30)
+        assert again is not kept
+        assert not reached(again)
+
+
 TURNS = 500
 # What Python may hold of a view kept, as a share of what it is counted
 # at: the rest is SQLite's, its database in memory or its cache of a file
@@ -1181,24 +1357,6 @@ class MakerTest(LauncherTest):
         copy_path(self.host, path).write_bytes(b"x" * stored.KEPT_FROM_BYTES)
         assert stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
 
-    def a_session_recorded(
-        self, path: Path, since: float, capture: str = "", processes: str = ""
-    ) -> None:
-        """A session of the record that started so many seconds before
-        the launcher copied the transcript of a conversation and was over
-        a minute later, with that capture or record of its processes."""
-        copied = copy_path(self.host, path).stat().st_mtime
-        start = copied - since
-        session = TracedSession(
-            "claude-proj",
-            str(self.project),
-            start,
-            capture=capture,
-            processes=processes,
-            end=start + 60,
-        )
-        records.record_traced_session(self.host, session)
-
     def test_what_is_recorded_of_a_conversation_is_of_the_sessions_of_its_time(
         self, sandbox: None
     ):
@@ -1209,18 +1367,18 @@ class MakerTest(LauncherTest):
         main, part, *_ = capture_files(captures / CAPTURED)
         main.write_bytes(b"x" * 100)
         part.write_bytes(b"x" * 20)
-        self.a_session_recorded(path, 30, capture=CAPTURED)
+        a_session_recorded(self, path, 30, capture=CAPTURED)
         assert stored.RecordsHeld(self.host).of(path) == 120
         processes = Path(self.host.state.process_records_dir)
         processes.mkdir(parents=True, exist_ok=True)
         (processes / "claude-proj.jsonl").write_bytes(b"x" * 3)
-        self.a_session_recorded(path, 30, processes="claude-proj.jsonl")
+        a_session_recorded(self, path, 30, processes="claude-proj.jsonl")
         assert stored.RecordsHeld(self.host).of(path) == 123
         # Not those of a session over before the conversation began, nor
         # of one whose files are gone, nor of another project's
         (captures / "before.pcap").write_bytes(b"x" * 1000)
-        self.a_session_recorded(path, 3600, capture="before.pcap")
-        self.a_session_recorded(path, 30, capture="gone.pcap")
+        a_session_recorded(self, path, 3600, capture="before.pcap")
+        a_session_recorded(self, path, 30, capture="gone.pcap")
         copied = copy_path(self.host, path).stat().st_mtime
         elsewhere = TracedSession(
             "claude-other", "/elsewhere", copied - 30, capture=CAPTURED, end=copied
@@ -1236,21 +1394,28 @@ class MakerTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = recorded_session(self, "claude-proj", CONVERSATION)
-        captures = Path(self.host.state.captures_dir)
-        captures.mkdir(parents=True, exist_ok=True)
-        copied = copy_path(self.host, path).stat().st_mtime
-        capture = sample_capture(copied - 30)
-        (captures / CAPTURED).write_bytes(capture)
-        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", len(capture) + 1)
-        self.a_session_recorded(path, 30, capture=CAPTURED)
+        capture = a_capture(self, path).stat().st_size
+        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture + 1)
         assert not stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
         assert maker.make_views(self.host) == 0
-        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", len(capture))
+        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture)
         assert stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
         assert maker.make_views(self.host) == 1
         view = stored.stored_view(self.host, path)
         assert view is not None
-        assert any("good.test" in line for line in view.header)
+        assert reached(view)
+
+    def test_the_view_of_one_no_longer_worth_keeping_is_let_go_of(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # It holds what the launcher let go of
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        capture = a_capture(self, path)
+        monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture.stat().st_size)
+        assert maker.make_views(self.host) == 1
+        capture.unlink()
+        assert maker.make_views(self.host) == 0
+        assert not stored.view_file(self.host, path).exists()
 
     def test_a_pass_makes_the_views_not_kept(self, sandbox: None):
         path = long_session(self, "claude-proj")

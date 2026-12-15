@@ -411,8 +411,9 @@ Long conversations open at once: a session that starts the dashboard
 has the launcher prepare, in the background and at low priority, a
 view of each conversation of its project whose transcripts hold 5 MB or
 more, or whose sessions recorded 4 MB or more of network traffic and
-programs run. A view is only used while its transcripts are unchanged,
-and is made again after they change. It also holds the conversation's
+programs run. A view is only used while its transcripts are unchanged
+and all its sessions' records are still kept, and is made again after
+either changes. It also holds the conversation's
 figures, so a dashboard that starts again lists those at once. Other
 conversations are read as they are opened, in a fraction of a second.
 Problems making views are logged under

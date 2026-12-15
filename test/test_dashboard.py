@@ -575,17 +575,17 @@ class BoundedReadingTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = self.padded()
-        whole = conversations.made_trace(self.host, path)
+        whole = views.made_trace(self.host, path)
         assert whole.figures["calls"] == 2
         assert not [line for line in whole.header if "NOT ALL READ" in line]
         monkeypatch.setattr(views, "TRACE_BYTES", self.SMALL)
-        cut = conversations.made_trace(self.host, path)
+        cut = views.made_trace(self.host, path)
         assert cut.figures["calls"] == 1
         (said,) = [line for line in cut.header if "NOT ALL READ" in line]
         assert "past its limit of 49,152 bytes: 1 in part" in said
         # Nothing of it read: the view says why, and nothing else
         monkeypatch.setattr(views, "TRACE_SECONDS", 0.0)
-        unread = conversations.made_trace(self.host, path)
+        unread = views.made_trace(self.host, path)
         assert "was not read: past its limit of 0 seconds" in unread.why
         assert unread.count == 0
         assert unread.cut_by_time
@@ -629,7 +629,7 @@ class BoundedReadingTest(LauncherTest):
             monkeypatch.setattr(views, "TRACE_BYTES", trace_bytes)
             monkeypatch.setattr(conversations, "FIGURES_BYTES", within)
             figures = self.figures_of(path)
-            trace = conversations.made_trace(self.host, path)
+            trace = views.made_trace(self.host, path)
             cut = [line for line in trace.header if "NOT ALL READ" in line]
             assert figures["cut"] is bool(cut)
             said[within] = figures["cut"], figures["calls"], trace.figures["calls"]
@@ -697,7 +697,7 @@ class FiguresTest(LauncherTest):
         Copier(self.host, time.time() - 60).look()
         theirs.unlink()
         listed = conversations.light_figures(self.host, own)
-        traced = conversations.made_trace(self.host, own)
+        traced = views.made_trace(self.host, own)
         assert sum(listed.calls.values()) == traced.figures["calls"] == 3
         # And of a session whose own transcript is gone too
         own.unlink()
@@ -774,14 +774,14 @@ class TraceMakerTest(LauncherTest):
         path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
         let = threading.Event()
         makers: list[str] = []
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def slow(*given: object, **named: object) -> views.TraceView:
+        def slow(*given: object, **named: object) -> views.MadeTrace:
             makers.append(threading.current_thread().name)
             let.wait(30)
-            return made_trace(*given, **named)  # type: ignore[arg-type]
+            return made_figured(*given, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "made_figured", slow)
         made = Conversations(self.host)
         for _ in range(2):
             with pytest.raises(conversations.BeingRead, match="is being read"):
@@ -803,14 +803,14 @@ class TraceMakerTest(LauncherTest):
             self.write_transcript(str(uuid.UUID(int=number)), [a_call(number)])
             for number in (1, 2)
         )
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def failing(host: Host, path: Path, **named: object) -> views.TraceView:
+        def failing(host: Host, path: Path, **named: object) -> views.MadeTrace:
             if path == broken:
                 raise RuntimeError("no trace of this one")
-            return made_trace(host, path, **named)  # type: ignore[arg-type]
+            return made_figured(host, path, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", failing)
+        monkeypatch.setattr(conversations, "made_figured", failing)
         made = Conversations(self.host)
         with pytest.raises(RuntimeError, match="no trace of this one"):
             made.trace(self.host, broken, False)
@@ -824,13 +824,13 @@ class TraceMakerTest(LauncherTest):
         made = Conversations(self.host)
         first = made.trace(self.host, path, True, wait=30)
         let = threading.Event()
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def slow(*given: object, **named: object) -> views.TraceView:
+        def slow(*given: object, **named: object) -> views.MadeTrace:
             let.wait(30)
-            return made_trace(*given, **named)  # type: ignore[arg-type]
+            return made_figured(*given, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "made_figured", slow)
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(2)) + "\n")
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
@@ -849,18 +849,18 @@ class TraceMakerTest(LauncherTest):
             for number in (1, 2)
         )
         given: list[views.Remade | None] = []
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
         def noted(
             host: Host,
             path: Path,
             remade: views.Remade | None = None,
             ongoing: frozenset[str] = frozenset(),
-        ) -> views.TraceView:
+        ) -> views.MadeTrace:
             given.append(remade)
-            return made_trace(host, path, remade=remade, ongoing=ongoing)
+            return made_figured(host, path, remade=remade, ongoing=ongoing)
 
-        monkeypatch.setattr(conversations, "made_trace", noted)
+        monkeypatch.setattr(conversations, "made_figured", noted)
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
         made = Conversations(self.host)
         first = made.trace(self.host, path, True, wait=30)
@@ -884,18 +884,18 @@ class TraceMakerTest(LauncherTest):
         name of its conversation, and the making of every trace asked
         for again at once."""
         given: list[tuple[str, object]] = []
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
         def noted(
             host: Host,
             path: Path,
             remade: views.Remade | None = None,
             ongoing: frozenset[str] = frozenset(),
-        ) -> views.TraceView:
+        ) -> views.MadeTrace:
             given.append((path.stem, remade))
-            return made_trace(host, path, remade=remade, ongoing=ongoing)
+            return made_figured(host, path, remade=remade, ongoing=ongoing)
 
-        monkeypatch.setattr(conversations, "made_trace", noted)
+        monkeypatch.setattr(conversations, "made_figured", noted)
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
         return given
 
@@ -1013,11 +1013,11 @@ class TraceMakerTest(LauncherTest):
         first = made.trace(self.host, path, True, wait=30)
         tried = threading.Event()
 
-        def failing(*_given: object, **_named: object) -> views.TraceView:
+        def failing(*_given: object, **_named: object) -> views.MadeTrace:
             tried.set()
             raise RuntimeError("no trace of this one")
 
-        monkeypatch.setattr(conversations, "made_trace", failing)
+        monkeypatch.setattr(conversations, "made_figured", failing)
         monkeypatch.setattr(conversations, "LIVE_TRACE_CHANGED_SECONDS", 0.0)
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(2)) + "\n")
@@ -1035,29 +1035,29 @@ class TraceMakerTest(LauncherTest):
         quick = conversations._KeptTrace(view, 0, 100.0, 0.1, "as it was")
         slow = conversations._KeptTrace(view, 0, 100.0, 40.0, "as it was")
         # Of a session that is over: as long as its files are as they were
-        assert quick.fresh("as it was", None, False, 9000.0)
-        assert not quick.fresh("changed", None, False, 101.0)
+        assert quick.fresh(self.host, "as it was", None, False, 9000.0)
+        assert not quick.fresh(self.host, "changed", None, False, 101.0)
         # Of a running one: made anew soon once its files changed, or once
         # its run wrote since its making began, which its sandbox records
         # without its transcripts. Else now and then all the same: the
         # readings of its health grow it too
         changed = 100.0 + conversations.LIVE_TRACE_CHANGED_SECONDS
         kept = 100.0 + conversations.LIVE_TRACE_SECONDS
-        assert quick.fresh("changed", None, True, changed - 0.5)
-        assert not quick.fresh("changed", None, True, changed + 0.5)
-        assert not quick.fresh("as it was", None, True, changed + 0.5, 100.0)
-        assert quick.fresh("as it was", None, True, changed + 0.5, 99.9)
-        assert quick.fresh("as it was", None, True, kept - 1)
-        assert not quick.fresh("as it was", None, True, kept + 1)
+        assert quick.fresh(self.host, "changed", None, True, changed - 0.5)
+        assert not quick.fresh(self.host, "changed", None, True, changed + 0.5)
+        assert not quick.fresh(self.host, "as it was", None, True, changed + 0.5, 100.0)
+        assert quick.fresh(self.host, "as it was", None, True, changed + 0.5, 99.9)
+        assert quick.fresh(self.host, "as it was", None, True, kept - 1)
+        assert not quick.fresh(self.host, "as it was", None, True, kept + 1)
         # One that took long to make is given for as long, whatever
         # changed: it would be in the making for good, and never given.
         # Of a running one, for so many times as long: a page that follows
         # it asks for it as soon as its session writes
-        assert slow.fresh("changed", "other runs", False, 139.0)
-        assert not slow.fresh("changed", None, False, 141.0)
+        assert slow.fresh(self.host, "changed", "other runs", False, 139.0)
+        assert not slow.fresh(self.host, "changed", None, False, 141.0)
         every = 100.0 + 40.0 * conversations.LIVE_MADE_EVERY
-        assert slow.fresh("changed", None, True, every - 1)
-        assert not slow.fresh("changed", None, True, every + 1)
+        assert slow.fresh(self.host, "changed", None, True, every - 1)
+        assert not slow.fresh(self.host, "changed", None, True, every + 1)
 
     def test_a_page_is_told_when_a_running_runs_next_trace_comes(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
@@ -1093,13 +1093,13 @@ class TraceMakerTest(LauncherTest):
         assert not made.newer(self.host, path, later).behind
         # One in the making, in about as long as the last took
         let = threading.Event()
-        made_trace = conversations.made_trace
+        made_figured = conversations.made_figured
 
-        def slow(*given: object, **named: object) -> views.TraceView:
+        def slow(*given: object, **named: object) -> views.MadeTrace:
             let.wait(30)
-            return made_trace(*given, **named)  # type: ignore[arg-type]
+            return made_figured(*given, **named)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "made_figured", slow)
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(3)) + "\n")
         assert made.trace(self.host, path, True, wait=0) is later
