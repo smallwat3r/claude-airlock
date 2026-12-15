@@ -752,14 +752,31 @@ class TraceTest(LauncherTest):
         with pytest.raises(calls.TooAlike):
             calls.Sides(old, new, trace_budget()).get_matching_blocks()
         edit = {"old_string": "\n".join(old), "new_string": "\n".join(new)}
-        began = time.monotonic()
         diff = calls.edit_diff(edit, trace_budget())
-        assert time.monotonic() - began < 2
         # Shown all the same, as what any two sides are: one for the other,
         # under a line that says so, which the start of a diff shows
         assert diff[0] == calls.NOT_COMPARED
         assert diff[1] == f"@@ -1,{2 * half} +1,{2 * half} @@"
         assert diff[2:] == [f"-{line}" for line in old] + [f"+{line}" for line in new]
+
+        # An edit of a thousand lines that is changed all over is compared,
+        # in less than half the steps that tell those sides are too alike:
+        # they take less than ten times as long, where difflib alone would
+        # take some hundreds. Timed against it on the one machine, as CI's
+        # macOS runner is many times slower than another, in one of three
+        # tries of the edit then the sides, as what else the machine runs
+        # can slow one of a try
+        file = [f"line {at}" for at in range(1200)]
+        changed = [f"{line}!" if at % 3 == 0 else line for at, line in enumerate(file)]
+        assert calls.NOT_COMPARED not in calls.unified(file, changed, trace_budget())
+        compared = {"old_string": "\n".join(file), "new_string": "\n".join(changed)}
+
+        def diff_took(sides: dict) -> float:
+            began = time.monotonic()
+            calls.edit_diff(sides, trace_budget())
+            return time.monotonic() - began
+
+        assert any(10 * diff_took(compared) > diff_took(edit) for _ in range(3))
 
         # Nor does a step take longer for what a line holds: the steps of
         # sides of long lines run out as soon as those of short ones alike
@@ -791,10 +808,6 @@ class TraceTest(LauncherTest):
         began = time.monotonic()
         assert calls.edit_diff(edit, trace_budget())[0] == calls.NOT_COMPARED
         assert time.monotonic() - began < 20
-        # An edit of a thousand lines that is changed all over is compared
-        file = [f"line {at}" for at in range(1200)]
-        changed = [f"{line}!" if at % 3 == 0 else line for at, line in enumerate(file)]
-        assert calls.NOT_COMPARED not in calls.unified(file, changed, trace_budget())
 
     def test_what_an_edit_changes_is_not_compared_where_no_line_is_shown(self):
         edit = self.call("e1", "Edit", file_path="a", old_string="a", new_string="b")
