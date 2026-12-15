@@ -135,6 +135,16 @@ class _Waiting(NamedTuple):
     looks: int
 
 
+class _OfKey(NamedTuple):
+    """The connections of one key in the order they were made, and when
+    each was made: what Capture.connection_at searches for each packet
+    past a connection's start, by a list of times bisect takes as it is
+    rather than through a function called for each step."""
+
+    whens: list[float]
+    connections: list[Connection]
+
+
 class PartEnded(NamedTuple):
     """How a part of a capture ended that was not read to its end, see
     Ended: after how many packets, and when the last of them was
@@ -223,7 +233,7 @@ class Capture:
     _open: dict[Key, Connection] = field(default_factory=dict, repr=False)
     # Every connection by what it is known by, see Connection.key, those
     # of one key in the order they were made: a port is used again
-    _by_key: dict[Key, list[Connection]] = field(default_factory=dict, repr=False)
+    _by_key: dict[Key, _OfKey] = field(default_factory=dict, repr=False)
     _flows: dict[tuple[int, str, int], Flow] = field(default_factory=dict, repr=False)
     # The server name the first TLS hello to each address asked for, what
     # the session says it was after, see dns for what it looked up
@@ -305,13 +315,13 @@ class Capture:
             # What the session does within itself, at its own address too
             return
         flags = packet.tcp_flags
-        if TcpFlag.SYN in flags:
+        if flags & TcpFlag.SYN:
             # The start of a connection has SYN alone, the answer to it
             # SYN and ACK. One the session sends is a connection it
             # makes, one that comes in is made to it from outside, and
             # the answer comes from the other side than the start.
             known = self._open.get(key)
-            if TcpFlag.ACK not in flags:
+            if not flags & TcpFlag.ACK:
                 self._add_connection(packet, key)
             elif known and packet.sent == known.inbound:
                 known.answer(packet.sequence)
@@ -388,8 +398,8 @@ class Capture:
         known = self._by_key.get(key)
         if not known:
             return None
-        at = bisect.bisect_right(known, when, key=lambda connection: connection.when)
-        return known[at - 1] if at else None
+        at = bisect.bisect_right(known.whens, when)
+        return known.connections[at - 1] if at else None
 
     def connection_of(self, key: Key, when: float) -> Connection | None:
         """The connection something was sent on at a time, see
@@ -505,7 +515,9 @@ class Capture:
                 own_told=self.sends_known,
             )
             self.connections.append(connection)
-        self._by_key.setdefault(key, []).append(connection)
+        of_key = self._by_key.setdefault(key, _OfKey([], []))
+        of_key.whens.append(connection.when)
+        of_key.connections.append(connection)
         self._open[key] = connection
 
     def _of(self, key: Key, when: float) -> Connection | None:
@@ -548,7 +560,7 @@ class Capture:
         acknowledges, how much it had got: of a connection that is reset
         the count is known too, as far as the packet tells."""
         connection.ended = packet.when
-        closing = TcpFlag.FIN in packet.tcp_flags
+        closing = packet.tcp_flags & TcpFlag.FIN
         # From the side that was asked, the session's of one made to it
         refusing = packet.sent == connection.inbound
         if not connection.answered and not closing and refusing:

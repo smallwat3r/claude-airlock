@@ -342,15 +342,15 @@ class Connection:
             sender, other = other, sender
         sent = self.outgoing.reached if self.outgoing else 0
         if sender is not None and not sender.closed:
-            ending = TcpFlag.FIN in flags
+            ending = bool(flags & TcpFlag.FIN)
             sender.reach(packet.carried_to, packet.when, ending)
             sender.closed = ending
         told = packet.sent or not self.own_told
-        if other is not None and not other.closed and TcpFlag.ACK in flags and told:
+        if other is not None and not other.closed and flags & TcpFlag.ACK and told:
             other.reach(packet.acknowledgement, packet.when)
         if self.outgoing and self.outgoing.reached > sent:
             self._sent_after(packet.when)
-        if TcpFlag.RST in flags:
+        if flags & TcpFlag.RST:
             self.was_reset(packet.when)
         if packet.sent and flags & (TcpFlag.FIN | TcpFlag.RST):
             self.own_end = True

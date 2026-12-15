@@ -10,7 +10,7 @@ import enum
 import functools
 import socket
 import struct
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from ..reader import Cursor, NotThis
 
@@ -89,21 +89,24 @@ PORTED_TRANSPORTS = (Protocol.UDP, Protocol.DCCP, Protocol.SCTP, Protocol.UDPLIT
 ICMP_ECHO: dict[int, int] = {Protocol.ICMP: 8, Protocol.ICMP6: 128}
 
 
-class TcpFlag(enum.IntFlag):
+class TcpFlag:
     """The flags of a TCP packet that tell how a connection starts and
-    ends."""
+    ends, each a bit of the int a packet has them in. Plain ints rather
+    than an enum.IntFlag, whose operators and tests run as Python code:
+    a capture has up to hundreds of thousands of packets, each tested
+    for several of them."""
 
-    FIN = 0x01
-    SYN = 0x02
-    RST = 0x04
-    ACK = 0x10
+    FIN: Final = 0x01
+    SYN: Final = 0x02
+    RST: Final = 0x04
+    ACK: Final = 0x10
 
 
 # The flags of a packet as they are read, by the byte of the header that
 # has them: the others are dropped. Worked out once, a capture has up to
 # hundreds of thousands of packets.
 _TCP_FLAGS = tuple(
-    TcpFlag(byte & (TcpFlag.FIN | TcpFlag.SYN | TcpFlag.RST | TcpFlag.ACK))
+    byte & (TcpFlag.FIN | TcpFlag.SYN | TcpFlag.RST | TcpFlag.ACK)
     for byte in range(256)
 )
 _NO_FLAGS = _TCP_FLAGS[0]
@@ -132,8 +135,8 @@ class Packet(NamedTuple):
     # the first of its datagram
     source_port: int
     port: int
-    # None of them unless TCP
-    tcp_flags: TcpFlag
+    # None of them unless TCP, see TcpFlag
+    tcp_flags: int
     # As far as it was captured: of TCP and UDP what they carry, of
     # another protocol all that IP carries
     payload: bytes
@@ -158,7 +161,7 @@ class Packet(NamedTuple):
         sequence number, or the one after for a SYN, which takes one of
         its own (what it carries is the first of the stream, TCP Fast
         Open)."""
-        syn = 1 if TcpFlag.SYN in self.tcp_flags else 0
+        syn = 1 if self.tcp_flags & TcpFlag.SYN else 0
         return (self.sequence + syn) % SEQUENCE_SPACE
 
     @property

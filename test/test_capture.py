@@ -1487,9 +1487,7 @@ class ToldOfConnectionsTest:
             ports = (40000, 53)
             if not sent:
                 ends, ports = ends[::-1], ports[::-1]
-            return pcap.Packet(
-                when, sent, 17, *ends, *ports, pcap.TcpFlag(0), payload, length=1
-            )
+            return pcap.Packet(when, sent, 17, *ends, *ports, 0, payload, length=1)
 
         dns = lookups_module.Lookups()
         query = dns_message_of(dns_query("good.test"))

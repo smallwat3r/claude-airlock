@@ -281,7 +281,7 @@ class Lookups:
         elif packet.protocol == Protocol.TCP and is_dns(packet):
             # A start before what it carries, the first of its stream, an
             # end after what it carries, the last
-            if TcpFlag.SYN in packet.tcp_flags:
+            if packet.tcp_flags & TcpFlag.SYN:
                 self._ended(packet)
             for message in self._over_tcp(packet) if packet.payload else ():
                 self._take(packet, message)
