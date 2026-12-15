@@ -52,11 +52,30 @@ def folded(name: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
 
 
-@functools.lru_cache(maxsize=1024)
-def _folded_glob(pattern: str) -> str:
-    """A glob folded, see folded: its special characters are ASCII, which
-    stay as they are. Kept, the globs are few and asked of every name."""
-    return folded(pattern)
+# The start of the name of the group of each glob, see _globs
+_GLOB = "glob"
+
+
+@functools.lru_cache(maxsize=64)
+def _globs(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Some globs of fnmatch as two expressions that match a name whole,
+    each glob an alternative of both in its place: of one folded (see
+    folded, its special characters are ASCII, which stay as they are), of
+    the other as written. An alternative is a group named for the place
+    of its glob, and a match is of the first one that matches, which is
+    the group it closes last (lastgroup). One match of each for a name, in
+    place of two of fnmatch for each glob: the launcher asks it of every
+    name in a project, see hidden.py. Kept, the globs are few."""
+
+    def either(globs: Iterable[str]) -> re.Pattern[str]:
+        return re.compile(
+            "|".join(
+                f"(?P<{_GLOB}{place}>{fnmatch.translate(glob)})"
+                for place, glob in enumerate(globs)
+            )
+        )
+
+    return either(map(folded, patterns)), either(patterns)
 
 
 def matched(name: str, patterns: Iterable[str]) -> str | None:
@@ -65,17 +84,19 @@ def matched(name: str, patterns: Iterable[str]) -> str | None:
     system folds them, .ENV is the file dotenv reads as .env, and where it
     does not, holding .ENV for one errs on the safe side. Or as both are
     written: a letter can fold to two (ß to ss), which a ? or a class of
-    the glob as written matches. A pattern of fnmatch takes no more than a
-    pass over a name, which can be the session's to choose."""
-    folded_name = folded(name)
-    for pattern in patterns:
-        folded_pattern = _folded_glob(pattern)
-        if fnmatch.fnmatchcase(folded_name, folded_pattern):
-            return pattern
-        as_written = (name, pattern) != (folded_name, folded_pattern)
-        if as_written and fnmatch.fnmatchcase(name, pattern):
-            return pattern
-    return None
+    the glob as written matches. A glob of fnmatch takes no more than a
+    pass over a name, which can be the session's to choose, and all of
+    them no more than a pass each."""
+    globs = tuple(patterns)
+    if not globs:
+        return None
+    by_folded, as_written = _globs(globs)
+    places = [
+        int(found.lastgroup.removeprefix(_GLOB))
+        for found in (by_folded.match(folded(name)), as_written.match(name))
+        if found is not None and found.lastgroup is not None
+    ]
+    return globs[min(places)] if places else None
 
 
 def _longest_ascii(texts: Iterable[str]) -> str:

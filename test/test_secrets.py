@@ -177,6 +177,11 @@ class SecretsTest:
         assert matched("straße", ["stra?e"]) == "stra?e"
         assert matched("main.py", [".env", "*.pem"]) is None
         assert matched(".ENV.local", [".netrc", ".env.*"]) == ".env.*"
+        assert matched("#.ENV.bak#", ["*.pem", "#.env*#"]) == "#.env*#"
+        assert matched(".env", []) is None
+        # The first glob that matches either way, whichever way that is
+        assert matched("straße", ["stra?e", "strasse"]) == "stra?e"
+        assert matched("straße", ["strasse", "stra?e"]) == "strasse"
 
     def test_the_watcher_is_given_the_same_as_the_launcher_has(self):
         rules = session_secrets(shadow=("*.pem",))
