@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from dashboard_harness import (
+    FIGURES_BYTES_OF,
     SESSION,
     Followed,
     a_call,
@@ -67,9 +68,6 @@ from claude_airlock.sandbox.net.networks import EGRESS_PROXY, PROXY_NAMES
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Host, Settings
-
-# Where the dashboard reads the bound of a reading for figures, see figures.py
-FIGURES_BYTES_OF = "claude_airlock.dashboard.data.figures.FIGURES_BYTES"
 
 
 class HubTest:

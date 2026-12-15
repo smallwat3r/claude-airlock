@@ -1106,7 +1106,7 @@ going first:
 | `captures` | Each session's network capture | A few hundred kB as a rule, 0.6 GB at most. The latest 2000 sessions, 10 GB in all |
 | `processes` | What ran in each session | A few hundred kB as a rule, 20 MB at most. The latest 2000 sessions, 4 GB in all |
 | `transcripts` | The launcher's copy of each transcript | 2 GB a session at most |
-| `views` | The dashboard's view of each long conversation, and the figures of each other one, see [A project, and a conversation](dashboard.md#a-project-and-a-conversation) | About a third of the long transcripts' size, and a few kB for each other conversation. The latest 2,000 conversations of each project |
+| `views` | The dashboard's view of each long conversation, and the figures of each conversation, see [A project, and a conversation](dashboard.md#a-project-and-a-conversation) | About a third of the long transcripts' size, and a few kB for each conversation. The latest 2,000 conversations of each project |
 | `api-log` | With `CLAUDE_AIRLOCK_API_LOG=1`, each session's requests to the model and the answers | 1 GB a session, 4 GB in all |
 | `net-sessions.jsonl` | A line per recorded session, of every project | The latest 6000 |
 | `records/PROJECT/` | Per project: the uses of the doors, how each session started, the unlisted sessions, the requests to the model, changes in what Claude Code says, and the destinations the project is known to reach | The latest few thousand lines of each |

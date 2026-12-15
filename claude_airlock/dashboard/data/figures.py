@@ -2,8 +2,8 @@
 light_figures), and what it keeps of them for its lists (see
 FiguresMade): what a list says of them, and what they add to their
 project's sums (see Mix). Made by the dashboard (see FiguresMaker of
-conversations.py), or by the launcher, with the view it kept or alone
-(see stored.py), which notes them as JSON: a dashboard started again
+conversations.py), or by the launcher (see store_figures of stored.py),
+which notes them as JSON: a dashboard started again
 then has those of every conversation the launcher made them of, and
 reads the transcripts of none of them for their entries, only digests
 them to tell they are the ones to give. Here, the code that reads them
@@ -101,8 +101,8 @@ class FiguresMade(NamedTuple):
     mix: Mix
 
     def as_json(self) -> dict:
-        """As the view the launcher keeps notes it, see read. Each list in
-        its order, which the sums keep among names counted alike."""
+        """As the launcher notes it, see read. Each list in its order,
+        which the sums keep among names counted alike."""
         mix = self.mix
         outside = mix.written.outside
         return {

@@ -111,8 +111,6 @@ class What(enum.StrEnum):
     SUBAGENT_COPY = "subagent's copy"
     SUBAGENT_EARLIER = "subagent's earlier"
     VIEW = "view"
-    # Of a conversation whose view is not kept, see store_figures of
-    # stored.py
     FIGURES = "figures"
     CAPTURE = "capture"
     PROCESSES = "process record"
@@ -197,6 +195,10 @@ class Why(enum.StrEnum):
     NOT_MADE = (
         "not made yet: the next session of the project that starts the"
         " dashboard makes it"
+    )
+    FIGURES_NOT_MADE = (
+        "not made yet: the next session of the project that starts the"
+        " dashboard makes them"
     )
     FAILED = (
         "not made: its making failed, the log of the views says why, it is"
@@ -567,38 +569,36 @@ def _copy(host: Host, transcript: Path) -> Record:
 
 def _view(host: Host, transcript: Path) -> Record:
     """The view the launcher kept of a conversation for the dashboard, or
-    of one whose view is not kept the figures it kept alone, or why there
-    is none, see stored.py."""
+    why there is none, see stored.py."""
     missing: str
     if os.path.lexists(failed_file(host, transcript)):
         missing = Why.FAILED
     elif os.path.lexists(unsettled_file(host, transcript)):
         missing = Why.UNSETTLED
     elif not long_to_make(host, transcript, RecordsHeld(host)):
-        figures = str(figures_file(host, transcript))
-        return _kept(host, What.FIGURES, figures, _figures_alone_missing())
+        missing = (
+            f"none kept: a view is kept of a conversation of"
+            f" {KEPT_FROM_BYTES >> 20} MB or more, or whose sessions recorded"
+            f" {KEPT_FROM_RECORDED_BYTES >> 20} MB or more, another is read as it"
+            " is opened"
+        )
     else:
         missing = Why.NOT_MADE
     return _kept(host, What.VIEW, str(view_file(host, transcript)), missing)
 
 
-def _figures_alone_missing() -> str:
-    """Why there are no figures kept alone of a conversation whose view is
-    not kept."""
-    return (
-        f"not made yet: a view is kept of a conversation of"
-        f" {KEPT_FROM_BYTES >> 20} MB or more, or whose sessions recorded"
-        f" {KEPT_FROM_RECORDED_BYTES >> 20} MB or more, of another its figures"
-        " alone, which the next session of the project that starts the"
-        " dashboard makes"
-    )
+def _figures(host: Host, transcript: Path) -> Record:
+    """The figures the launcher kept of a conversation for the dashboard's
+    lists, see store_figures of stored.py."""
+    figures = str(figures_file(host, transcript))
+    return _kept(host, What.FIGURES, figures, Why.FIGURES_NOT_MADE)
 
 
 def conversation_records(host: Host, transcript: Path) -> list[Shelf]:
     """The records of a conversation, by its transcript: the transcript
     and those of its subagents, the launcher's copies of each, those put
-    aside and of the subagents' a session removed, and the view the
-    launcher kept of it, or its figures. Of the subagents', the first
+    aside and of the subagents' a session removed, and the view and the
+    figures the launcher kept of it. Of the subagents', the first
     MOST_LISTED of each, see the module."""
     top = projects_dir(host)
     copy = _copy(host, transcript)
@@ -634,7 +634,10 @@ def conversation_records(host: Host, transcript: Path) -> list[Shelf]:
             subagent_copy,
             "copies of subagents'",
         ),
-        Shelf("its view", (_view(host, transcript),)),
+        Shelf(
+            "kept for the dashboard",
+            (_view(host, transcript), _figures(host, transcript)),
+        ),
     ]
 
 

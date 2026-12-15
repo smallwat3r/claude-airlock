@@ -12,8 +12,7 @@ while the files it was made of are as they were (see stamp):
     Figures of summary.py). Of the whole transcript and its subagents',
     so made one at a time on a thread of their own (see FiguresMaker),
     and a page is given them once they are there. Those the launcher
-    kept, alone or with the view it kept, while they are the ones to
-    give.
+    kept while they are the ones to give (see stored.py).
   - the view of its trace, whole (see views.py). The one the launcher
     kept while it is the one to give (see stored.py), else made when a
     page asks for it, one at a time on a thread of its own (see

@@ -144,7 +144,7 @@ class ConversationRecordsTest(ServedTest):
         )
         record_traced_session(self.host, dataclasses.replace(session, end=copied))
         monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", 10)
-        (view,) = self._shelves()["its view"]["records"]
+        view, _ = self._shelves()["kept for the dashboard"]["records"]
         assert (view["found"], view["note"]) == ("missing", Why.NOT_MADE)
 
     def test_its_own_and_those_of_the_runs_it_was_written_in_are_said(self):
@@ -156,19 +156,18 @@ class ConversationRecordsTest(ServedTest):
         (copy,) = own["the launcher's copies"]["records"]
         assert copy["path"] == str(copy_path(self.host, transcript))
         assert copy["found"] == "file"
-        # Of one too short for its view to be kept, its figures alone
-        (figures,) = own["its view"]["records"]
+        view, figures = own["kept for the dashboard"]["records"]
+        assert view["found"] == "missing"
+        assert view["note"] == (
+            "none kept: a view is kept of a conversation of 5 MB or more, or"
+            " whose sessions recorded 4 MB or more, another is read as it is"
+            " opened"
+        )
         kept = stored.figures_file(self.host, transcript)
         assert (figures["what"], figures["path"]) == ("figures", str(kept))
-        assert figures["found"] == "missing"
-        assert figures["note"] == (
-            "not made yet: a view is kept of a conversation of 5 MB or more, or"
-            " whose sessions recorded 4 MB or more, of another its figures"
-            " alone, which the next session of the project that starts the"
-            " dashboard makes"
-        )
+        assert (figures["found"], figures["note"]) == ("missing", Why.FIGURES_NOT_MADE)
         assert stored.store_figures(self.host, transcript)
-        (figures,) = self._shelves()["its view"]["records"]
+        _, figures = self._shelves()["kept for the dashboard"]["records"]
         assert figures["found"] == "file"
         (run,) = self.said("/runs")["runs"]
         (written,) = self._records()["runs"]

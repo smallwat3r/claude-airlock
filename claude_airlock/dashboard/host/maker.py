@@ -1,10 +1,10 @@
 """The launcher's maker of the views of the conversations of a project
 (see stored.py): a process of its own, which each session starts with
-the dashboard (see maker_start.py). It makes the view of each of the
+the dashboard (see maker_start.py). It makes the figures of each of the
 project's latest conversations that has none to give, the latest first,
-and the figures alone of each other one, then, once the session is
-over, those of what it wrote, and ends. The dashboard gives a page those
-rather than make them as the page waits.
+then the view of each long one, then, once the session is over, those
+of what it wrote, and ends. The dashboard gives a page those rather
+than make them as the page waits.
 
 A process of its own, at the lowest priority (NICENESS): a long
 conversation takes seconds of a CPU to make the view of, and the
@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import IO, NamedTuple
@@ -52,6 +53,7 @@ from ..data.stored import (
     failed_before,
     figures_kept_as_made,
     kept_as_made,
+    long_to_make,
     made_by,
     note_failed,
     pruned_views,
@@ -59,7 +61,6 @@ from ..data.stored import (
     store_figures,
     store_view,
     view_stamps,
-    worth_keeping,
 )
 from .maker_start import HOST_FIELDS, LOCK_SUFFIX, OVER, READY, STARTED, project_file
 
@@ -87,18 +88,67 @@ STDOUT = 1
 MOST_MEMORY = 2 << 30
 
 
-def _worth_making(host: Host, path: Path, records: RecordsHeld) -> bool:
-    """Whether the view of a conversation may be kept: a page can open it
-    (see opens of conversations.py, which bounds its name so that every
-    name made of it fits), and it is worth keeping, see worth_keeping."""
-    return opens(path.stem) and worth_keeping(host, path, records)
+class Kept(NamedTuple):
+    """What a pass of the maker kept: how many views, and of how many
+    conversations the figures."""
+
+    views: int
+    figures: int
+
+
+def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
+    """Make the figures of each of a project's latest conversations that
+    have none to give, the latest first (see conversation_files), and
+    keep them (see store_figures), then the view of each that is long to
+    make (see long_to_make), and keep those that are to be kept (see
+    store_view), once what was kept of the others is let go of (see
+    pruned_views). The figures first: a dashboard that starts lists every
+    conversation, and opens few. Of one a page cannot open (see opens of
+    conversations.py, which bounds its name so that every name made of
+    it fits), or whose transcripts hold more than the dashboard digests
+    (see digestible), nothing. Stopped between two once stop is set. One
+    that cannot be made is said to the log and passed over."""
+    files, _ = conversation_files(host)
+    records = RecordsHeld(host)
+    figured = [path for path in files if opens(path.stem) and digestible(host, path)]
+    viewed = [path for path in figured if long_to_make(host, path, records)]
+    pruned_views(host, viewed, figured)
+    figures = _kept(host, figured, stop, _figures_made)
+    return Kept(_kept(host, viewed, stop, _view_made), figures)
+
+
+def _kept(
+    host: Host,
+    paths: list[Path],
+    stop: threading.Event | None,
+    made: Callable[[Host, Path], bool],
+) -> int:
+    """Make what made makes of each conversation, in turn, until stop is
+    set, see make_views. How many it kept."""
+    kept = 0
+    for path in paths:
+        if stop is not None and stop.is_set():
+            break
+        kept += made(host, path)
+    return kept
+
+
+def _figures_made(host: Host, path: Path) -> bool:
+    """Whether the figures of a conversation were made and kept, see
+    store_figures: none of those kept as made. One whose making failed is
+    made again at the next pass: its reading is bounded as the
+    dashboard's is, see figures_budget of figures.py."""
+    if figures_kept_as_made(host, path):
+        return False
+    said = "the figures of {} were not made"
+    return bool(_tried(said, path, lambda: store_figures(host, path)))
 
 
 def _passed_over(host: Host, path: Path) -> bool:
-    """Whether the view of a conversation worth making is not to be made:
-    it is kept as made, it would not be kept for the same reason as the
-    last time it was made (see still_unsettled), or its making failed of
-    its files as they are, see failed_before."""
+    """Whether the view of a conversation is not to be made: it is kept as
+    made, it would not be kept for the same reason as the last time it
+    was made (see still_unsettled), or its making failed of its files as
+    they are, see failed_before."""
     return (
         kept_as_made(host, path)
         or still_unsettled(host, path)
@@ -106,118 +156,54 @@ def _passed_over(host: Host, path: Path) -> bool:
     )
 
 
-class Kept(NamedTuple):
-    """What a pass of the maker kept: how many views, and how many
-    conversations' figures alone."""
-
-    views: int
-    figures: int
-
-
-def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
-    """Make the view of each of a project's latest conversations that is
-    worth keeping and has none to give, the latest first (see
-    conversation_files), and keep those that are to be kept (see
-    store_view), then the figures alone of each other one a page can open
-    whose transcripts the dashboard would digest (see store_figures),
-    once those of the others are let go of (see pruned_views), of one no
-    longer worth keeping among them. Stopped between two once stop is
-    set. One that cannot be made is said to the log and passed over."""
-    files, _ = conversation_files(host)
-    records = RecordsHeld(host)
-    worth = [path for path in files if _worth_making(host, path, records)]
-    viewed = set(worth)
-    figured = [
-        path
-        for path in files
-        if path not in viewed and opens(path.stem) and digestible(host, path)
-    ]
-    pruned_views(host, worth, figured)
-    views = _views_kept(host, worth, stop)
-    return Kept(views, _figures_kept(host, figured, stop))
+def _view_made(host: Host, path: Path) -> bool:
+    """Whether the view of a conversation was made and kept, see
+    store_view: none of one passed over, see _passed_over. One whose
+    making failed is noted, of its files as they were before (see
+    note_failed), and not made again until they change."""
+    if _passed_over(host, path):
+        return False
+    made_of = view_stamps(host, path)
+    said = "the view of {} was not made"
+    made = _tried(said, path, lambda: store_view(host, path, MAKING_SECONDS))
+    if made is None:
+        with suppress(MemoryError):
+            note_failed(host, path, made_of)
+    return bool(made)
 
 
-def _views_kept(host: Host, worth: list[Path], stop: threading.Event | None) -> int:
-    """Make the views worth keeping, see make_views. How many were kept."""
-    kept = 0
-    for path in worth:
-        if stop is not None and stop.is_set():
-            break
-        if _passed_over(host, path):
-            continue
-        made = _made(host, path)
-        if made is None:
-            _said_too_large("the view of {} was not made", path)
-        kept += bool(made)
-    return kept
-
-
-def _figures_kept(host: Host, figured: list[Path], stop: threading.Event | None) -> int:
-    """Make the figures alone of the conversations figured that have none
-    to give, see make_views. How many were kept. One whose making failed
-    is made again at the next pass: its reading is bounded as the
-    dashboard's is, see figures_budget of figures.py."""
-    kept = 0
-    for path in figured:
-        if stop is not None and stop.is_set():
-            break
-        if figures_kept_as_made(host, path):
-            continue
-        made: bool | None
-        try:
-            made = store_figures(host, path)
-        except MemoryError:
-            made = None
-        except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
-            made = _said_not_made("the figures of {} were not made", path)
-        if made is None:
-            _said_too_large("the figures of {} were not made", path)
-        kept += bool(made)
-    return kept
-
-
-def _said_too_large(said: str, path: Path) -> None:
-    """Say to the log that what was being made of a conversation, said of
-    its path, takes more memory than the maker may, once what its making
-    held is let go of: what saying it takes could fail too until then."""
+def _tried(said: str, path: Path, making: Callable[[], bool]) -> bool | None:
+    """What a making of a conversation's figures or view gave, whether
+    they were kept, see making. None where it failed, said to the log of
+    its path (see said) with why, or, where that takes more memory than
+    the maker may, that it does: once what the making held is let go of,
+    saying it could fail too until then."""
+    try:
+        return making()
+    except MemoryError:
+        pass
+    except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
+        if _said_why(said, path):
+            return None
     with suppress(MemoryError):
         print(
             f"{time.ctime()}: {said.format(path)}, it takes more memory than"
             " the maker may",
             file=sys.stderr,
         )
+    return None
 
 
-def _made(host: Host, path: Path) -> bool | None:
-    """Whether the view of a conversation was kept, see store_view. None
-    for one whose making took more memory than the maker may, which is
-    said once what the making held is let go of: what saying it takes
-    could fail too until then. One that cannot be made otherwise is said
-    to the log with why, and passed over. Either is noted then, of its
-    files as they were before (see note_failed), and not made again
-    until they change."""
-    made_of = view_stamps(host, path)
-    try:
-        return store_view(host, path, MAKING_SECONDS)
-    except MemoryError:
-        failed = None
-    except Exception:  # noqa: BLE001, what a transcript holds is the session's to write
-        failed = _said_not_made("the view of {} was not made", path)
-    with suppress(MemoryError):
-        note_failed(host, path, made_of)
-    return failed
-
-
-def _said_not_made(said: str, path: Path) -> bool | None:
+def _said_why(said: str, path: Path) -> bool:
     """Say to the log that what was being made of a conversation, said of
-    its path, was not made, and why: False, or None where saying it takes
-    more memory than the maker may, see _made."""
+    its path, was not made, and why. Whether it was: not where that takes
+    more memory than the maker may, see _tried."""
     try:
         print(f"{time.ctime()}: {said.format(path)}", file=sys.stderr)
         traceback.print_exc()
     except MemoryError:
-        return None
-    return False
+        return False
+    return True
 
 
 def _bounded(most: int) -> None:

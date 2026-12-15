@@ -156,11 +156,9 @@ class SessionTrace:
     With the time its records were looked through for, from when to
     when, none where none was (see _when_ran), the events each of those
     counts of what was flagged counts, by their places (see Flagging),
-    whether its transcripts were read in part alone, or some of them not
-    at all, for the budget (see Reading): its figures are then of what
-    was read. And what it looked at of the launcher's records, as it was
-    before it read them (see RecordsLooked), none where it looked at
-    none: a trace made again once that changed has none of what went."""
+    and what it looked at of the launcher's records, as it was before it
+    read them (see RecordsLooked), none where it looked at none: a trace
+    made again once that changed has none of what went."""
 
     header: list[str]
     events: list[Event]
@@ -171,7 +169,6 @@ class SessionTrace:
     settled: bool = True
     span: tuple[float, float] | None = None
     counted: Mapping[int, frozenset[Flag]] = field(default_factory=dict)
-    cut: bool = False
     looked: RecordsLooked | None = None
 
     def flags(self, place: int) -> frozenset[Flag]:
@@ -724,6 +721,5 @@ def _traced(
         settled,
         span,
         flagged.flags(events),
-        bool(reading.cut or reading.left),
         looked,
     )

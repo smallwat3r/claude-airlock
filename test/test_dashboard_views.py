@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 from dashboard_harness import (
+    FIGURES_BYTES_OF,
+    FIGURES_SECONDS_OF,
     SESSION,
     a_call,
     a_failure,
@@ -47,7 +49,7 @@ from transcribed import (
 from claude_airlock.budget import Budget
 from claude_airlock.dashboard.data import conversations, stored
 from claude_airlock.dashboard.data.conversations import Conversations
-from claude_airlock.dashboard.data.figures import figures_made
+from claude_airlock.dashboard.data.figures import FiguresMade, figures_made
 from claude_airlock.dashboard.data.records import Why, conversation_records
 from claude_airlock.dashboard.host import maker, maker_start
 from claude_airlock.dashboard.trace import views
@@ -75,9 +77,6 @@ from claude_airlock.settings import DashboardRuns, Host, Settings
 from claude_airlock.state import DAY
 
 CONVERSATION = str(uuid.UUID(int=7))
-# Where the dashboard reads the bounds of a reading for figures, see figures.py
-FIGURES_BYTES_OF = "claude_airlock.dashboard.data.figures.FIGURES_BYTES"
-FIGURES_SECONDS_OF = "claude_airlock.dashboard.data.figures.FIGURES_SECONDS"
 # The name the capture of a session is kept by
 CAPTURED = "claude-proj.pcap"
 # An entry no trace has an event of, for a transcript to hold as much as
@@ -140,6 +139,14 @@ def written_over(path: Path, was: bytes, now: bytes) -> None:
         about.st_size,
         about.st_mtime_ns,
     )
+
+
+def figures_read(host: Host, path: Path) -> FiguresMade:
+    """The figures of a conversation as the dashboard reads them, see
+    FiguresMaker of conversations.py."""
+    reading = conversations.figures_reading()
+    read = conversations.light_figures(host, path, reading)
+    return figures_made(read, bool(reading.cut or reading.left))
 
 
 def a_view(*events: Event) -> TraceView:
@@ -432,11 +439,12 @@ class StoredTest(LauncherTest):
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = long_session(self, "claude-proj")
-        assert stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.digestible(self.host, path)
         monkeypatch.setattr(stored, "MOST_DIGESTED", stored.KEPT_FROM_BYTES)
-        assert not stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert not stored.digestible(self.host, path)
         assert not stored.store_view(self.host, path, 30.0)
-        assert maker.make_views(self.host).views == 0
+        assert not stored.store_figures(self.host, path)
+        assert maker.make_views(self.host) == maker.Kept(views=0, figures=0)
 
     def test_one_other_code_made_is_not_given(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
@@ -475,30 +483,40 @@ class StoredTest(LauncherTest):
         assert (view.count, view.bytes) == (4, 0)
         assert made.trace(self.host, path, False) is view
 
-    def test_the_figures_kept_with_a_view_are_those_the_dashboard_reads(
-        self, sandbox: None
-    ):
-        path = recorded_session(self, "claude-proj", CONVERSATION)
-        a_subagent(self, path, a_call(5, "curl evil.test"), a_failure(5))
-        assert stored.stored_figures(self.host, path) is None
-        assert stored.store_view(self.host, path, 30.0)
-        kept = stored.stored_figures(self.host, path)
-        reading = conversations.figures_reading()
-        read = conversations.light_figures(self.host, path, reading)
-        assert kept is not None
-        assert kept.brief["calls"] == 2
-        made = figures_made(read, bool(reading.cut or reading.left))
-        assert kept.as_json() == made.as_json()
-        # Not once its transcript is written to
-        with open(path, "a") as transcript:
-            transcript.write(json.dumps(a_call(2)) + "\n")
-        assert stored.stored_figures(self.host, path) is None
-
-    def test_the_dashboard_takes_the_figures_kept_and_makes_none(
+    def test_the_figures_kept_are_those_the_dashboard_reads(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         path = recorded_session(self, "claude-proj", CONVERSATION)
-        assert stored.store_view(self.host, path, 30.0)
+        theirs = a_subagent(self, path, a_call(5, "curl evil.test"), a_failure(5))
+        assert stored.stored_figures(self.host, path) is None
+        assert stored.store_figures(self.host, path)
+        assert not stored.view_file(self.host, path).exists()
+        assert stored.figures_kept_as_made(self.host, path)
+        kept = stored.stored_figures(self.host, path)
+        assert kept is not None
+        assert kept.brief["calls"] == 2
+        assert kept.as_json() == figures_read(self.host, path).as_json()
+        # Not once its transcript is written over, its times put back
+        written_over(path, b"make test", b"make lint")
+        assert stored.stored_figures(self.host, path) is None
+        assert not stored.figures_kept_as_made(self.host, path)
+        assert stored.store_figures(self.host, path)
+        assert stored.stored_figures(self.host, path) is not None
+        # Nor once the launcher's copy of a subagent's is written to
+        copy = copy_path(self.host, theirs)
+        copy.write_bytes(copy.read_bytes() + b"\n")
+        assert stored.stored_figures(self.host, path) is None
+        assert stored.store_figures(self.host, path)
+        # Nor those of other code
+        monkeypatch.setattr(stored, "made_by", lambda: "other code")
+        assert stored.stored_figures(self.host, path) is None
+        assert not stored.figures_kept_as_made(self.host, path)
+
+    def test_the_dashboard_takes_the_figures_kept_and_reads_none(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = recorded_session(self, "claude-proj", CONVERSATION)
+        assert stored.store_figures(self.host, path)
         kept = stored.stored_figures(self.host, path)
         assert kept is not None
         read: list[Path] = []
@@ -520,77 +538,6 @@ class StoredTest(LauncherTest):
         wait_until(lambda: running.made(self.host, path, True) is not None)
         assert read == [path]
 
-    def test_the_figures_kept_of_transcripts_read_in_part_say_so(
-        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
-    ):
-        path = recorded_session(self, "claude-proj", CONVERSATION, many_turns(50))
-        most = 64 << 10
-        monkeypatch.setattr(views, "TRACE_BYTES", most)
-        figures_bytes = session_trace.transcripts_bytes(most)
-        monkeypatch.setattr(FIGURES_BYTES_OF, figures_bytes)
-        assert stored.store_view(self.host, path, 30.0)
-        kept = stored.stored_figures(self.host, path)
-        reading = conversations.figures_reading()
-        read = conversations.light_figures(self.host, path, reading)
-        assert kept is not None
-        assert kept.brief["cut"]
-        made = figures_made(read, bool(reading.cut or reading.left))
-        assert kept.as_json() == made.as_json()
-
-    def test_the_figures_kept_alone_are_those_the_dashboard_reads(
-        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
-    ):
-        path = recorded_session(self, "claude-proj", CONVERSATION)
-        theirs = a_subagent(self, path, a_call(5, "curl evil.test"), a_failure(5))
-        assert stored.stored_figures(self.host, path) is None
-        assert stored.store_figures(self.host, path)
-        assert not stored.view_file(self.host, path).exists()
-        assert stored.figures_kept_as_made(self.host, path)
-        kept = stored.stored_figures(self.host, path)
-        reading = conversations.figures_reading()
-        read = conversations.light_figures(self.host, path, reading)
-        assert kept is not None
-        assert kept.brief["calls"] == 2
-        made = figures_made(read, bool(reading.cut or reading.left))
-        assert kept.as_json() == made.as_json()
-        # Not once its transcript is written over, its times put back
-        written_over(path, b"make test", b"make lint")
-        assert stored.stored_figures(self.host, path) is None
-        assert not stored.figures_kept_as_made(self.host, path)
-        assert stored.store_figures(self.host, path)
-        assert stored.stored_figures(self.host, path) is not None
-        # Nor once the launcher's copy of a subagent's is written to
-        copy = copy_path(self.host, theirs)
-        copy.write_bytes(copy.read_bytes() + b"\n")
-        assert stored.stored_figures(self.host, path) is None
-        assert stored.store_figures(self.host, path)
-        # Nor those of other code
-        monkeypatch.setattr(stored, "made_by", lambda: "other code")
-        assert stored.stored_figures(self.host, path) is None
-        assert not stored.figures_kept_as_made(self.host, path)
-
-    def test_the_dashboard_takes_the_figures_kept_alone_and_reads_none(
-        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
-    ):
-        path = recorded_session(self, "claude-proj", CONVERSATION)
-        assert stored.store_figures(self.host, path)
-        kept = stored.stored_figures(self.host, path)
-        assert kept is not None
-        read: list[Path] = []
-        light = conversations.light_figures
-
-        def counted(
-            host: Host, path: Path, reading: entries.Reading | None = None
-        ) -> Figures:
-            read.append(path)
-            return light(host, path, reading)
-
-        monkeypatch.setattr(conversations, "light_figures", counted)
-        made = conversations.FiguresMaker()
-        wait_until(lambda: made.made(self.host, path, False) is not None)
-        assert made.made(self.host, path, False) == kept
-        assert read == []
-
     def test_figures_the_clock_cut_short_are_not_kept(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
@@ -607,32 +554,7 @@ class StoredTest(LauncherTest):
         kept = stored.stored_figures(self.host, path)
         assert kept is not None
         assert kept.brief["cut"]
-        reading = conversations.figures_reading()
-        read = conversations.light_figures(self.host, path, reading)
-        assert kept.as_json() == figures_made(read, True).as_json()
-
-    def test_the_figures_of_a_view_kept_without_them_are_read(
-        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
-    ):
-        # As of one whose trace could not be made
-        path = recorded_session(self, "claude-proj", CONVERSATION)
-        made_trace = stored.made_trace
-
-        def unfigured(host: Host, path: Path, seconds: float) -> views.MadeTrace:
-            return views.MadeTrace(made_trace(host, path, seconds).view)
-
-        monkeypatch.setattr(stored, "made_trace", unfigured)
-        assert stored.store_view(self.host, path, 30.0)
-        assert stored.stored_view(self.host, path) is not None
-        assert stored.stored_figures(self.host, path) is None
-        made = conversations.FiguresMaker()
-        wait_until(lambda: made.made(self.host, path, False) is not None)
-        found = made.made(self.host, path, False)
-        assert found is not None
-        assert (
-            found.brief
-            == figures_made(conversations.light_figures(self.host, path)).brief
-        )
+        assert kept.as_json() == figures_read(self.host, path).as_json()
 
 
 class RecordsLetGoTest(LauncherTest):
@@ -669,6 +591,7 @@ class RecordsLetGoTest(LauncherTest):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         capture = a_capture(self, path)
         assert stored.store_view(self.host, path, 30.0)
+        assert stored.store_figures(self.host, path)
         view = stored.stored_view(self.host, path)
         assert view is not None
         assert reached(view)
@@ -1368,7 +1291,6 @@ class HeldToItsBudgetTest(LauncherTest):
         assert len(parts) > session_trace.CAPTURES_SHARE * packets
         whole, traced = self.counted(path)
         assert any(event.kind == Kind.NET for event in traced.events)
-        assert not traced.cut
         # Within what the transcripts alone take: they are read within
         # all of it but the captures' share, the capture within the rest
         most = whole - recorded.CAPTURE_HELD * packets
@@ -1377,8 +1299,6 @@ class HeldToItsBudgetTest(LauncherTest):
         assert any(event.kind == Kind.NET for event in traced.events)
         assert not any("its capture is NOT READ" in line for line in traced.header)
         (said,) = [line for line in traced.header if "NOT ALL READ" in line]
-        # Its figures then of what was read, as its lists say
-        assert traced.cut
         part = session_trace.transcripts_budget(Budget(600, most_bytes=most))
         assert part.most_bytes == most - most // session_trace.CAPTURES_SHARE
         assert f"past its limit of {part.bytes_said()}: 1 in part" in said
@@ -1476,7 +1396,7 @@ class MakerTest(LauncherTest):
     """The launcher's maker of the views of a project's conversations."""
 
     def test_the_view_of_a_short_conversation_is_not_kept(self, sandbox: None):
-        # Made at once as it is asked for, its figures kept alone
+        # Made at once as it is asked for, its figures kept
         path = recorded_session(self, "claude-proj", CONVERSATION)
         assert maker.make_views(self.host) == maker.Kept(views=0, figures=1)
         assert not stored.view_file(self.host, path).exists()
@@ -1489,11 +1409,10 @@ class MakerTest(LauncherTest):
         stop.set()
         assert maker.make_views(self.host, stop).figures == 0
         assert maker.make_views(self.host).figures == 1
-        # Let go of once its view is kept, which holds them
+        # Those of a long one too, with its view
         with open(path, "a") as transcript:
             transcript.write(json.dumps(PADDING) + "\n")
-        assert maker.make_views(self.host) == maker.Kept(views=1, figures=0)
-        assert not stored.figures_file(self.host, path).exists()
+        assert maker.make_views(self.host) == maker.Kept(views=1, figures=1)
         assert stored.stored_figures(self.host, path) is not None
 
     def test_the_figures_of_conversations_no_longer_listed_are_let_go_of(
@@ -1549,9 +1468,9 @@ class MakerTest(LauncherTest):
             copy.write_bytes(transcript.read_bytes())
             transcript.unlink()
         assert stored.transcripts_bytes(self.host, path) == own + 30
-        assert not stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert not stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
         copy_path(self.host, path).write_bytes(b"x" * stored.KEPT_FROM_BYTES)
-        assert stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
 
     def test_what_is_recorded_of_a_conversation_is_of_the_sessions_of_its_time(
         self, sandbox: None
@@ -1592,16 +1511,16 @@ class MakerTest(LauncherTest):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         capture = a_capture(self, path).stat().st_size
         monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture + 1)
-        assert not stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert not stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
         assert maker.make_views(self.host).views == 0
         monkeypatch.setattr(stored, "KEPT_FROM_RECORDED_BYTES", capture)
-        assert stored.worth_keeping(self.host, path, stored.RecordsHeld(self.host))
+        assert stored.long_to_make(self.host, path, stored.RecordsHeld(self.host))
         assert maker.make_views(self.host).views == 1
         view = stored.stored_view(self.host, path)
         assert view is not None
         assert reached(view)
 
-    def test_the_view_of_one_no_longer_worth_keeping_is_let_go_of(
+    def test_the_view_of_one_no_longer_long_to_make_is_let_go_of(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):
         # It holds what the launcher let go of
@@ -1649,6 +1568,7 @@ class MakerTest(LauncherTest):
             place / "notes.txt",
             place / "x.making-journal",
             stored.view_file(self.host, path),
+            stored.figures_file(self.host, path),
         }
         assert other.exists()
         # Nor once the transcript is gone, while the launcher has its copy:
@@ -1766,7 +1686,7 @@ class MakerTest(LauncherTest):
         for _ in range(3):
             assert maker.make_views(self.host).views == 0
         assert tried == [path]
-        (view,) = conversation_records(self.host, path)[2].records
+        view, _ = conversation_records(self.host, path)[2].records
         assert view.note == Why.FAILED
         with open(path, "a") as transcript:
             transcript.write(json.dumps(a_call(2)) + "\n")
@@ -1830,7 +1750,7 @@ class MakerTest(LauncherTest):
             transcript.write(json.dumps(a_call(2)) + "\n")
         # As one whose failure cannot be said for want of it
         monkeypatch.setattr(maker, "store_view", lambda *_: 1 / 0)
-        monkeypatch.setattr(maker, "_said_not_made", lambda *_: None)
+        monkeypatch.setattr(maker, "_said_why", lambda *_: False)
         assert maker.make_views(self.host).views == 0
         said = capsys.readouterr().err
         assert f"the view of {other} was not made, it takes more memory" in said
@@ -1867,8 +1787,13 @@ class MakerTest(LauncherTest):
         assert f"the view of {hostile} was not made, it takes more memory" in said
         assert stored.stored_view(self.host, path) is not None
         kept = stored.view_file(self.host, path)
+        figures = stored.figures_file(self.host, path)
         failed = stored.failed_file(self.host, hostile)
-        assert {one.name for one in kept.parent.iterdir()} == {kept.name, failed.name}
+        assert {one.name for one in kept.parent.iterdir()} == {
+            kept.name,
+            figures.name,
+            failed.name,
+        }
         assert stored.failed_before(self.host, hostile)
 
     def test_it_ends_once_told_the_session_is_over_with_the_views_made(
@@ -1884,7 +1809,7 @@ class MakerTest(LauncherTest):
         assert process.wait(60) == 0
         log = Path(maker_start.project_file(self.host, maker_start.LOG_SUFFIX))
         said = log.read_text()
-        assert f"{maker_start.STARTED}, 1 views and the figures of 0" in said
+        assert f"{maker_start.STARTED}, 1 views and the figures of 1" in said
         assert f"{maker_start.OVER}, 0 views and the figures of 0" in said
         assert Path(self.host.state.views_dir).stat().st_mode & 0o077 == 0
 

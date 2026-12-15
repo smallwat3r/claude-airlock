@@ -22,6 +22,11 @@ from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
 from claude_airlock.settings import Settings
 
+# Where the dashboard reads the bounds of a reading for figures, see
+# figures.py
+FIGURES_BYTES_OF = "claude_airlock.dashboard.data.figures.FIGURES_BYTES"
+FIGURES_SECONDS_OF = "claude_airlock.dashboard.data.figures.FIGURES_SECONDS"
+
 
 def wait_until(holds: Callable[[], bool], seconds: float = 30.0) -> None:
     """Wait for what another thread does, by a deadline and not a sleep:

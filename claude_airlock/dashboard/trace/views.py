@@ -61,7 +61,7 @@ from ...report.session_trace import (
     SessionTrace,
     traced_session,
 )
-from ...report.transcripts.summary import Figures, Flag
+from ...report.transcripts.summary import Flag
 from ...report.unicode_known import known_lower
 from ...report.worked import Worked
 from ...settings import Host
@@ -871,14 +871,11 @@ class Remade:
 
 
 class MadeTrace(NamedTuple):
-    """A view with the figures of the trace it was made of, whether those
-    are of a part of its transcripts alone (see SessionTrace.cut), and
-    what the trace looked at of the launcher's records (see
-    SessionTrace.looked): none of one that could not be traced."""
+    """A view with what the trace it was made of looked at of the
+    launcher's records (see SessionTrace.looked): none of one that could
+    not be traced."""
 
     view: TraceView
-    figures: Figures | None = None
-    cut: bool = False
     looked: RecordsLooked | None = None
 
 
@@ -890,11 +887,11 @@ def made_trace(
     ongoing: frozenset[str] = frozenset(),
 ) -> MadeTrace:
     """The view of the trace of a conversation, read within trace_budget,
-    with its figures and what it looked at of the launcher's records (see
-    MadeTrace): of one that could not be traced, the view that says why.
-    What its making read is let go of once it is made, the view keeps
-    nothing of it, but what remade keeps of it for the next making.
-    ongoing: the containers known to run, see traced_session."""
+    with what it looked at of the launcher's records (see MadeTrace): of
+    one that could not be traced, the view that says why. What its making
+    read is let go of once it is made, the view keeps nothing of it, but
+    what remade keeps of it for the next making. ongoing: the containers
+    known to run, see traced_session."""
     now = time.time()
     budget = trace_budget(seconds)
     remembered = None if remade is None else remade.trace
@@ -906,4 +903,4 @@ def made_trace(
         return MadeTrace(unmade_view(path, now, str(problem), budget.spent))
     deflated = None if remade is None else remade.deflated
     view = made_view(path, traced, now, budget.spent, deflated)
-    return MadeTrace(view, traced.figures, traced.cut, traced.looked)
+    return MadeTrace(view, traced.looked)
