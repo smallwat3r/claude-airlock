@@ -68,6 +68,21 @@ export function turnBy(turn, until) {
 }
 
 /**
+ * The turns of an answer as they are at a later time than it was made,
+ * as they were of none (see turnBy): each, where their time went in all,
+ * and how long the longest worked
+ * @param {TurnsAnswer} answer
+ * @param {number | null} until
+ * @returns {{ turns: Turn[], time: TurnsTime, longest: number }}
+ */
+export function turnsOf(answer, until) {
+  const turns = until === null ? answer.turns : answer.turns.map((turn) => turnBy(turn, until));
+  const more = turns.reduce((sum, turn, at) => sum + turn.took - (answer.turns[at]?.took ?? 0), 0);
+  const time = { ...answer, took: answer.took + more, tools: answer.tools + more };
+  return { turns, time, longest: Math.max(0, ...turns.map((turn) => turn.took)) };
+}
+
+/**
  * Where the time of turns went, in a line: worked, of that the model's
  * and the calls', then waited for the next prompts
  * @param {TurnsTime} time
@@ -473,10 +488,7 @@ function TurnsWorked({ answer, slug, id, live, tail, first }) {
   // The clock is read while a turn runs alone, for the rows not to be
   // drawn again with it otherwise
   const until = tail && answer.turns.some((turn) => turn.running) ? now.value : null;
-  const turns = until === null ? answer.turns : answer.turns.map((turn) => turnBy(turn, until));
-  const more = turns.reduce((sum, turn, at) => sum + turn.took - (answer.turns[at]?.took ?? 0), 0);
-  const time = { ...answer, took: answer.took + more, tools: answer.tools + more };
-  const longest = Math.max(...turns.map((turn) => turn.took));
+  const { turns, time, longest } = turnsOf(answer, until);
   return [
     h(
       "p",

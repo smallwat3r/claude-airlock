@@ -20,6 +20,7 @@ import {
   timeSaid,
   turnBy,
   turnsCard,
+  turnsOf,
 } from "/assets/js/views/conversation/turns.js";
 
 test("a turn's bar is as long against the longest, the model's share of it first", () => {
@@ -37,6 +38,33 @@ test("a turn that runs works on to a later time, the time past what was read its
   assert.equal(turnBy(turn, 1030), turn);
   const over = { ...turn, running: false };
   assert.equal(turnBy(over, 1100), over);
+});
+
+test("the turns by a later time: the one that runs works on, the time of all and the longest with it", () => {
+  const answer = /** @type {never} */ ({
+    took: 100,
+    tools: 60,
+    model: 40,
+    waited: 5,
+    turns: [
+      { n: 1, start: 0, took: 60, model: 30, tools: 30, running: false },
+      { n: 2, start: 1000, took: 40, model: 10, tools: 30, running: true },
+    ],
+  });
+  const later = turnsOf(answer, 1100);
+  assert.deepEqual(
+    later.turns.map((turn) => turn.took),
+    [60, 100],
+  );
+  assert.deepEqual(
+    [later.time.took, later.time.tools, later.time.model, later.time.waited],
+    [160, 120, 40, 5],
+  );
+  assert.equal(later.longest, 100);
+  // As they were read, of no later time
+  const read = turnsOf(answer, null);
+  assert.equal(read.turns, answer.turns);
+  assert.deepEqual([read.time.took, read.time.tools, read.longest], [100, 60, 60]);
 });
 
 test("where the time went is said with the share of each, and the wait when there was one", () => {
