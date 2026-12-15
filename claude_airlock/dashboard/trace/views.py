@@ -888,24 +888,13 @@ def made_trace(
     seconds: float | None = None,
     remade: Remade | None = None,
     ongoing: frozenset[str] = frozenset(),
-) -> TraceView:
-    """The view of the trace of a conversation, see made_figured."""
-    return made_figured(host, path, seconds, remade, ongoing).view
-
-
-def made_figured(
-    host: Host,
-    path: Path,
-    seconds: float | None = None,
-    remade: Remade | None = None,
-    ongoing: frozenset[str] = frozenset(),
 ) -> MadeTrace:
     """The view of the trace of a conversation, read within trace_budget,
-    with the figures of the trace (see MadeTrace): of one that could not
-    be traced, the view that says why. What its making read is let go of
-    once it is made, the view keeps nothing of it, but what remade keeps
-    of it for the next making. ongoing: the containers known to run, see
-    traced_session."""
+    with its figures and what it looked at of the launcher's records (see
+    MadeTrace): of one that could not be traced, the view that says why.
+    What its making read is let go of once it is made, the view keeps
+    nothing of it, but what remade keeps of it for the next making.
+    ongoing: the containers known to run, see traced_session."""
     now = time.time()
     budget = trace_budget(seconds)
     remembered = None if remade is None else remade.trace

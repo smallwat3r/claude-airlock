@@ -1361,12 +1361,14 @@ def _lines_kept(let_go: LetGo | None) -> str:
 
 def gone_from_record(recorded: Recorded) -> list[str]:
     """What is said of the time of the sessions when the record of them
-    let go of what was noted then, by its age or past the lines it keeps:
-    what was recorded then is not known, not even whether it was."""
+    let go of what was noted then (see Recorded.lines_span), by its age
+    or past the lines it keeps: what was recorded then is not known, not
+    even whether it was."""
     let_go = recorded.host.state.traced_sessions.let_go()
-    if let_go is None or let_go.until is None or not let_go.reaches(recorded.stay[0]):
+    within = None if let_go is None else let_go.within(*recorded.lines_span)
+    if within is None:
         return []
-    until = datetime.fromtimestamp(let_go.until)
+    until = datetime.fromtimestamp(within)
     said = (
         f"INCOMPLETE, what was recorded up to {until:%Y-%m-%d %H:%M:%S} is no"
         f" longer kept: the record keeps {_lines_kept(let_go)}"

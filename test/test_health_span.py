@@ -130,7 +130,7 @@ class HealthSpanTest(LauncherTest):
         assert "OUT OF MEMORY, a process was ended for it 1 times" in header
         # As the dashboard's view of it, its figures of the health with it,
         # and as --trace shows it
-        view = views.made_trace(self.host, path)
+        view = views.made_trace(self.host, path).view
         assert view.summary()["tally"]["health"]["samples"] == len(read)
         assert view.count == len(traced.events)
         shown = self.launch("--trace", "c1").stdout
@@ -153,7 +153,7 @@ class HealthSpanTest(LauncherTest):
         assert not traced.settled
         read, _ = health_of(traced)
         assert read == [start + HEALTH_EVERY * count for count in range(41)]
-        view = views.made_trace(self.host, path)
+        view = views.made_trace(self.host, path).view
         assert view.summary()["tally"]["health"]["samples"] == 41
         # Once it is over, those of the conversation's span alone
         record.keep(self.host, start + 1200)

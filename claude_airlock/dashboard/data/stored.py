@@ -24,7 +24,7 @@ A view kept is the one to give while:
     SessionTrace.settled: what the launcher records of a session that
     runs is copied out as it ends.
   - what its trace read of the launcher's records is as it was, see
-    records_as_noted: the launcher lets go of the oldest of them, and a
+    NotedRecords: the launcher lets go of the oldest of them, and a
     trace made again then has none of what went (see looked.py of
     report/records). Its figures are of its transcripts alone, and given
     whatever the records hold now, see stored_figures.
@@ -50,8 +50,9 @@ import unicodedata
 from collections.abc import Collection, Iterator
 from contextlib import closing, suppress
 from pathlib import Path
+from typing import NamedTuple
 
-from ...files import NotRead, json_object, private_dir, read_plain, stat_stamp
+from ...files import NotRead, json_object, private_dir, read_plain, stamp_of
 from ...projects import (
     TRANSCRIPT_SUFFIX,
     own_dir_name,
@@ -70,7 +71,7 @@ from ..trace.views import (
     SAVING_SUFFIX,
     TRACE_BYTES,
     TraceView,
-    made_figured,
+    made_trace,
 )
 from .figures import FiguresMade, figures_made
 
@@ -91,16 +92,11 @@ KEPT_FROM_RECORDED_BYTES = 4 << 20
 # What a view kept notes of itself, see TraceView.noted: the code that
 # made it, the stamps of the files it was made of, what its transcripts
 # held, and what its trace looked at of the launcher's records (see
-# records_note): from when, what each record of Lines let go of into that
-# time, the stamps of the files, and whether each directory is there
+# NotedRecords)
 MADE_BY = "made_by"
 MADE_OF = "made_of"
 HELD = "held"
 RECORDS = "records"
-SINCE = "since"
-LET_GO = "let_go"
-FILES = "files"
-DIRS = "dirs"
 # And the figures of its trace as its lists say them, see stored_figures
 LISTED = "listed"
 # The package (two up from here), and the modules whose code makes and
@@ -261,12 +257,7 @@ def made_of_files(host: Host, transcript: Path) -> tuple[list[Path], list[Path]]
 def _stamped(path: Path, top: Path) -> list[str | int]:
     """The stamp of a file (see Stamps), by its name below top. Not
     through a link."""
-    name = path.relative_to(top).as_posix()
-    try:
-        about = os.stat(path, follow_symlinks=False)
-    except OSError:
-        return [name]
-    return [name, *stat_stamp(about)]
+    return [path.relative_to(top).as_posix(), *(stamp_of(path) or ())]
 
 
 def view_stamps(host: Host, transcript: Path) -> Stamps:
@@ -411,76 +402,102 @@ def made_by() -> str:
     return digest.hexdigest()[:16]
 
 
-def records_note(host: Host, looked: RecordsLooked | None) -> dict[str, object]:
-    """What a view notes of what its trace looked at of the launcher's
-    records (see RecordsLooked), as values it keeps: from when, what each
-    record of Lines let go of into that time, its time, how many in all
-    and the days kept, the stamps of the files (see Stamps), and whether
-    each directory is there, each by its name below the state directory.
-    Since none for a trace that looked at none."""
-    if looked is None:
-        return {SINCE: None, LET_GO: [], FILES: [], DIRS: []}
-    top = Path(host.state.top)
-    return {
-        SINCE: looked.since,
-        LET_GO: [
-            None if one is None else [one.until, one.count, one.days]
-            for one in looked.let_go
-        ],
-        FILES: [
-            [path.relative_to(top).as_posix(), *(stamp or ())]
-            for path, stamp in looked.files
-        ],
-        DIRS: [
-            [path.relative_to(top).as_posix(), there] for path, there in looked.dirs
-        ],
-    }
-
-
 def _names(noted: object) -> list[str] | None:
-    """The names a list of what records_note notes of each file or
-    directory begins with, none for what is no such list."""
+    """The names a list of what NotedRecords notes of each file or
+    directory begins with, none for what is no such list, or names one
+    by its absolute path, as none below the state directory is."""
     if not isinstance(noted, list):
         return None
     names = [
         each[0]
         for each in noted
-        if isinstance(each, list) and each and isinstance(each[0], str)
+        if isinstance(each, list)
+        and each
+        and isinstance(each[0], str)
+        and not Path(each[0]).is_absolute()
     ]
     return names if len(names) == len(noted) else None
 
 
-def records_now(host: Host, noted: object) -> RecordsLooked | None:
-    """What a view notes its trace looked at of the launcher's records
-    (see records_note), as it is now. None for a trace that looked at
-    none, and for what is no such note."""
-    if not isinstance(noted, dict) or not isinstance(noted.get(SINCE), float):
-        return None
-    files, dirs = _names(noted.get(FILES)), _names(noted.get(DIRS))
-    if files is None or dirs is None:
-        return None
-    top = Path(host.state.top)
-    return RecordsLooked.taken(
-        noted[SINCE],
-        lines_let_go(host),
-        (top / name for name in files),
-        (top / name for name in dirs),
-    )
+def _time(value: object) -> bool:
+    """Whether a value read from JSON is a time."""
+    return type(value) in (int, float)
 
 
-def records_as_noted(host: Host, noted: object, whole: bool = False) -> bool:
-    """Whether what the trace of a view looked at of the launcher's
-    records is as the view notes it (see records_note): no record of
-    Lines let go of more of its time, and its files and directories are
-    as they were, the files by their stamps whole as the maker tells
-    them (whole), else by what of them holds across systems, as the
-    dashboard does (see _across)."""
-    looked = records_now(host, noted)
-    now = records_note(host, looked)
-    if looked is None or whole or not isinstance(noted, dict):
-        return now == noted
-    files = _across(now.pop(FILES)) == _across(noted.get(FILES))
-    return files and now == {key: value for key, value in noted.items() if key != FILES}
+class NotedRecords(NamedTuple):
+    """What a view notes of what its trace looked at of the launcher's
+    records (see RecordsLooked), as values it keeps: over what span of
+    time, how far each record of Lines let go of what was noted then, the
+    stamps of the files (see Stamps), and whether each directory is
+    there, each by its name below the state directory. Of a trace that
+    looked at none, no span and nothing else."""
+
+    span: list[float] | None
+    let_go: list[float | None]
+    files: Stamps
+    dirs: list[list[str | bool]]
+
+    @classmethod
+    def of(cls, host: Host, looked: RecordsLooked | None) -> NotedRecords:
+        """What a view notes of what its trace looked at."""
+        if looked is None:
+            return cls(None, [], [], [])
+        top = Path(host.state.top)
+        return cls(
+            list(looked.span),
+            list(looked.let_go),
+            [
+                [path.relative_to(top).as_posix(), *(stamp or ())]
+                for path, stamp in looked.files
+            ],
+            [[path.relative_to(top).as_posix(), there] for path, there in looked.dirs],
+        )
+
+    @classmethod
+    def read(cls, noted: object) -> NotedRecords | None:
+        """What a view noted, as _asdict gives it, none for anything else."""
+        if not isinstance(noted, dict) or noted.keys() != set(cls._fields):
+            return None
+        span, let_go, files, dirs = (noted[name] for name in cls._fields)
+        if span is None:
+            valid = all(one == [] for one in (let_go, files, dirs))
+        else:
+            valid = (
+                isinstance(span, list)
+                and len(span) == 2
+                and all(_time(when) for when in span)
+                and isinstance(let_go, list)
+                and all(one is None or _time(one) for one in let_go)
+                and _names(files) is not None
+                and _across(files) is not None
+                and _names(dirs) is not None
+                and all(len(one) == 2 and isinstance(one[1], bool) for one in dirs)
+            )
+        return cls(span, let_go, files, dirs) if valid else None
+
+    def holds(self, host: Host, whole: bool = False) -> bool:
+        """Whether what the trace looked at of the launcher's records is
+        as noted: no record of Lines let go of more of its time, and its
+        files and directories are as they were, the files by their stamps
+        whole as the maker tells them (whole), else by what of them holds
+        across systems, as the dashboard does (see _across)."""
+        if self.span is None:
+            return True
+        top = Path(host.state.top)
+        start, end = self.span
+        now = NotedRecords.of(
+            host,
+            RecordsLooked.taken(
+                (start, end),
+                lines_let_go(host),
+                (top / str(name) for name, *_ in self.files),
+                (top / str(name) for name, _ in self.dirs),
+            ),
+        )
+        if whole:
+            return now == self
+        files = _across(now.files) == _across(self.files)
+        return files and now._replace(files=[]) == self._replace(files=[])
 
 
 def stored_view(host: Host, transcript: Path) -> TraceView | None:
@@ -526,8 +543,10 @@ def _given(host: Host, transcript: Path, view: TraceView, records: bool) -> bool
     made_of = _across(view.noted(MADE_OF))
     if made_of is None or made_of != _across(view_stamps(host, transcript)):
         return False
-    if records and not records_as_noted(host, view.noted(RECORDS)):
-        return False
+    if records:
+        noted = NotedRecords.read(view.noted(RECORDS))
+        if noted is None or not noted.holds(host):
+            return False
     # Read last, the stamps tell most changes at the cost of a look
     transcripts, _ = made_of_files(host, transcript)
     held = view.noted(HELD)
@@ -537,18 +556,19 @@ def _given(host: Host, transcript: Path, view: TraceView, records: bool) -> bool
 def kept_as_made(host: Host, transcript: Path) -> bool:
     """Whether the view kept of the conversation of a transcript is the
     one to give, as the maker tells it, which has the files as the host
-    does: by their stamps whole, see view_stamps and records_as_noted. A
+    does: by their stamps whole, see view_stamps and NotedRecords.holds. A
     view it keeps is of a time every session of which was over (see
     store_view)."""
     view = TraceView.opened(view_file(host, transcript), transcript)
     if view is None:
         return False
     with closing(view):
-        return (
-            view.noted(MADE_BY) == made_by()
-            and view.noted(MADE_OF) == view_stamps(host, transcript)
-            and records_as_noted(host, view.noted(RECORDS), whole=True)
-        )
+        if view.noted(MADE_BY) != made_by():
+            return False
+        if view.noted(MADE_OF) != view_stamps(host, transcript):
+            return False
+        records = NotedRecords.read(view.noted(RECORDS))
+        return records is not None and records.holds(host, whole=True)
 
 
 def unsettled_file(host: Host, transcript: Path) -> Path:
@@ -612,7 +632,7 @@ def still_unsettled(host: Host, transcript: Path) -> bool:
     if not isinstance(span, list) or len(span) != 2:
         return False
     start, end = span
-    if not all(type(when) in (int, float) for when in (start, end)):
+    if not all(_time(when) for when in (start, end)):
         return False
     if noted.get(MADE_OF) != view_stamps(host, transcript):
         return False
@@ -654,7 +674,7 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     seconds, and keep it in the place of the one kept, unless it is not
     to be given (see the module), noting the figures of its trace as its
     lists say them (see stored_figures), and what it looked at of the
-    launcher's records (see records_note). Whether it was kept. What it
+    launcher's records (see NotedRecords). Whether it was kept. What it
     notes of its files is taken before it is made, and their stamps again
     after, as of the records: one written to or let go of meanwhile has
     it made again. One not kept as a session of its time still ran is
@@ -664,7 +684,7 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
     held = view_held(transcripts)
     if held is None:
         return False
-    made = made_figured(host, transcript, seconds)
+    made = made_trace(host, transcript, seconds)
     view = made.view
     file = view_file(host, transcript)
     private_dir(str(file.parent))
@@ -672,16 +692,14 @@ def store_view(host: Host, transcript: Path, seconds: float) -> bool:
         note_unsettled(host, transcript, made_of, view.span)
     if not view.settled or view.cut_by_time:
         return False
-    records = records_note(host, made.looked)
-    if view_stamps(host, transcript) != made_of or not records_as_noted(
-        host, records, whole=True
-    ):
+    records = NotedRecords.of(host, made.looked)
+    if view_stamps(host, transcript) != made_of or not records.holds(host, whole=True):
         return False
     notes: dict[str, object] = {
         MADE_BY: made_by(),
         MADE_OF: made_of,
         HELD: held,
-        RECORDS: records,
+        RECORDS: records._asdict(),
     }
     if made.figures is not None:
         notes[LISTED] = figures_made(made.figures, made.cut).as_json()

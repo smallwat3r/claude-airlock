@@ -293,11 +293,15 @@ class LetGo:
             days if type(days) is int and days > 0 else None,
         )
 
-    def reaches(self, when: float) -> bool:
-        """Whether what was let go of reaches a time: lines added from
-        then on may be among it. Those added later than until are all
-        kept."""
-        return self.until is not None and self.until >= when
+    def within(self, start: float, end: float) -> float | None:
+        """How far what was let go of reaches into a span of time: when the
+        latest of it was added, none where that is before start as a line
+        is stamped (see stamped), end where it is past it. Lines added
+        from start on and up to then may be among it, those added later
+        are all kept."""
+        if self.until is None or self.until < stamped(start):
+            return None
+        return min(self.until, end)
 
     def line(self) -> bytes:
         """The line that says it, first in the record."""

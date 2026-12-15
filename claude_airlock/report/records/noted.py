@@ -39,10 +39,10 @@ class NoteKind:
     # What a summary row about the record itself is about
     about: str
 
-    def not_whole(self, host: Host, start: float) -> list[tuple[str, str]]:
-        """The summary row that says what of the time from start on the
+    def not_whole(self, host: Host, start: float, end: float) -> list[tuple[str, str]]:
+        """The summary row that says what of the time from start to end the
         record does not tell: it cannot be read, or it let go of what was
-        noted then (see Lines.let_go), by its age or past the lines it
+        noted then (see LetGo.within), by its age or past the lines it
         keeps, whichever it last let go by. None when it tells all of it."""
         record = self.record(host).record
         unread = record.unread()
@@ -50,14 +50,15 @@ class NoteKind:
             said = f"its record CANNOT BE READ, {unread}: what it holds is not told"
             return [(self.about, said)]
         let_go = record.let_go()
-        if let_go is None or let_go.until is None or not let_go.reaches(start):
+        within = None if let_go is None else let_go.within(start, end)
+        if let_go is None or within is None:
             return []
         keeps = (
             f"the latest {record.kept.lines} of the project's"
             if let_go.days is None
             else f"what was noted in the last {let_go.days} days"
         )
-        until = datetime.fromtimestamp(let_go.until)
+        until = datetime.fromtimestamp(within)
         said = (
             f"INCOMPLETE, what was noted up to {until:%Y-%m-%d %H:%M:%S}"
             f" is no longer kept: the record keeps {keeps}"
@@ -74,17 +75,24 @@ KINDS = (
 
 
 def noted_events(
-    host: Host, start: float, end: float, session: str | None = None
+    host: Host,
+    start: float,
+    end: float,
+    session: str | None = None,
+    noted_over: tuple[float, float] | None = None,
 ) -> Noted:
     """What was noted of this project's sessions between two times, as
     summary rows and as events. Of one session when it is named, by its
-    container. With a row for each record that does not tell all of that
-    time, see NoteKind.not_whole."""
+    container. With a row for each record that does not tell all of what
+    was noted over that time (see NoteKind.not_whole), or over noted_over
+    where given: a trace reads what was noted of the sessions that ran
+    from start on, from when each began (see Recorded.lines_span)."""
     rows: list[tuple[str, str]] = []
     events: list[Event] = []
+    over = (start, end) if noted_over is None else noted_over
     for kind in KINDS:
         some_rows, some_events = kind.between(host, start, end, session)
-        rows += some_rows + kind.not_whole(host, start)
+        rows += some_rows + kind.not_whole(host, *over)
         events += some_events
     return rows, events
 

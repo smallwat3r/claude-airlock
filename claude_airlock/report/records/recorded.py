@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+import math
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
@@ -87,6 +88,10 @@ class Recorded:
     # The containers known to run now: the stay of the session of each
     # is up to now, see stay
     ongoing: frozenset[str] = field(default=frozenset(), kw_only=True)
+    # When the first of the lines of the record of the sessions they were
+    # read from began, as it says, see lines_span: the line of an address
+    # begins before the session it is held to, see _held_to_stays
+    noted_from: float = field(default=math.inf, kw_only=True)
 
     @classmethod
     def between(
@@ -105,10 +110,16 @@ class Recorded:
         running += said_aloud(
             host, [(stay.container, stay.start) for stay in stays if stay.over is None]
         )
-        kept = _held_to_stays(recorded_sessions(host, start, end), stays, start)
+        held = _held_to_stays(recorded_sessions(host, start, end), stays, start)
         settled = not running and all(stay.over is not None for stay in stays)
         return cls(
-            host, [*kept, *running], start, end, settled=settled, ongoing=ongoing
+            host,
+            [*(kept for _, kept in held), *running],
+            start,
+            end,
+            settled=settled,
+            ongoing=ongoing,
+            noted_from=min((line.start for line, _ in held), default=math.inf),
         )
 
     @cached_property
@@ -132,6 +143,20 @@ class Recorded:
             min([first, *(session.start for session in self.sessions)]),
             max([last, *ends]),
         )
+
+    @cached_property
+    def lines_span(self) -> tuple[float, float]:
+        """From when to when what a trace reads of the launcher's records
+        of Lines that tell of these sessions was noted: over all of their
+        stay (see stay), from when each session of the record of starts
+        there began (see starts), which a trace tells of from its start,
+        and from when the first of the lines of the record of the
+        sessions they were read from began (noted_from). None of it was
+        noted after the stay: the end of a session is noted once what was
+        recorded of it is copied out."""
+        first, last = self.stay
+        began = (stay.start for stay in self.starts)
+        return min([first, self.noted_from, *began]), last
 
     @cached_property
     def traced(self) -> list[Traced]:
@@ -318,11 +343,11 @@ def health_within(record: ProcessRecord, first: float, last: float) -> ProcessRe
 
 def _held_to_stays(
     lines: list[TracedSession], stays: list[Stay], start: float
-) -> list[TracedSession]:
+) -> list[tuple[TracedSession, TracedSession]]:
     """The lines of the record of the sessions that ran at some point
     from start on (see recorded_sessions), as a trace of that time reads
-    them: each as it is, but those that tell of the address of a filtered
-    session, which have no end.
+    them, each after the line it was read from: each as it is, but those
+    that tell of the address of a filtered session, which have no end.
 
     An address is noted as its session starts and is over only once it
     is given again, which may be never: its line is then among those of
@@ -339,12 +364,12 @@ def _held_to_stays(
     held = []
     for line in lines:
         if line.end is not None:
-            held.append(line)
+            held.append((line, line))
         elif not stays:
-            held.append(dataclasses.replace(line, start=max(line.start, start)))
+            held.append((line, dataclasses.replace(line, start=max(line.start, start))))
         else:
             asked = (stay.asked_from(line) for stay in stays)
-            held += [of_stay for of_stay in asked if of_stay is not None]
+            held += [(line, of_stay) for of_stay in asked if of_stay is not None]
     return held
 
 

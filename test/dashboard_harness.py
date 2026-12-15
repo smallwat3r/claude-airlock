@@ -143,13 +143,15 @@ def recorded_session(
     container: str,
     conversation: str,
     entries: tuple[dict, ...] = SESSION,
+    **given: object,
 ) -> Path:
-    """A session as a launcher leaves it: the note of its start, its
-    transcript and the copy the launcher keeps of it, and the note of its
-    end. Started before its transcript is copied, as a session is: the
-    trace looks for starts within the times of the copy."""
+    """A session as a launcher leaves it: the note of its start, with
+    those settings, its transcript and the copy the launcher keeps of it,
+    and the note of its end. Started before its transcript is copied, as
+    a session is: the trace looks for starts within the times of the
+    copy."""
     host = case.host
-    noted_start(case, container)
+    noted_start(case, container, **given)
     path = case.write_transcript(conversation, list(entries))
     copy = copy_path(host, path)
     copy.parent.mkdir(parents=True, exist_ok=True)

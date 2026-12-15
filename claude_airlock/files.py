@@ -696,6 +696,15 @@ def stat_stamp(about: os.stat_result) -> tuple[int, ...]:
     return (*file_id(about), about.st_size, about.st_mtime_ns, about.st_ctime_ns)
 
 
+def stamp_of(path: str | os.PathLike[str]) -> tuple[int, ...] | None:
+    """The stamp of a file (see stat_stamp), none where it is not there or
+    cannot be looked at. Not through a link."""
+    try:
+        return stat_stamp(os.stat(path, follow_symlinks=False))
+    except OSError:
+        return None
+
+
 def stamp_settled(about: os.stat_result) -> bool:
     """Whether the stamp of a file tells it from what may be written next:
     it last changed longer ago than STAMP_SETTLES_NS. One that did not is

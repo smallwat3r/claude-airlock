@@ -645,7 +645,9 @@ def _traced(
         # Over all of the sessions' stay, as the network is, see stay.
         # Ahead of the walk, which flags calls on files of secrets in
         # the directories they were started with.
-        noted_rows, noted = noted_events(host, *recorded.stay)
+        noted_rows, noted = noted_events(
+            host, *recorded.stay, noted_over=recorded.lines_span
+        )
     secrets = traced_secrets(host, _mounted(noted))
     walked = WalkOptions(verbose, lines=lines, secrets=secrets, budget=transcripts)
     # Spent from here to the end of the walk, the budget was spent by

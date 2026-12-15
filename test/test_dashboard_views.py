@@ -372,7 +372,7 @@ class StoredTest(LauncherTest):
         assert not stored.kept_as_made(self.host, path)
         # What a trace made now shows, the dashboard too, which no longer
         # gives the view it kept in memory either
-        fresh = json.dumps(everything(views.made_trace(self.host, path)))
+        fresh = json.dumps(everything(views.made_trace(self.host, path).view))
         assert "rm -rf ~/" in fresh
         assert session_trace.PUT_IN in fresh
         given = made.trace(self.host, path, False)
@@ -466,7 +466,7 @@ class StoredTest(LauncherTest):
         def unmade(*_given: object) -> views.MadeTrace:
             raise AssertionError("made where one was kept")
 
-        monkeypatch.setattr(conversations, "made_figured", unmade)
+        monkeypatch.setattr(conversations, "made_trace", unmade)
         made = Conversations(self.host)
         view = made.trace(self.host, path, False)
         assert (view.count, view.bytes) == (4, 0)
@@ -539,12 +539,12 @@ class StoredTest(LauncherTest):
     ):
         # As of one whose trace could not be made
         path = recorded_session(self, "claude-proj", CONVERSATION)
-        made_figured = stored.made_figured
+        made_trace = stored.made_trace
 
         def unfigured(host: Host, path: Path, seconds: float) -> views.MadeTrace:
-            return views.MadeTrace(made_figured(host, path, seconds).view)
+            return views.MadeTrace(made_trace(host, path, seconds).view)
 
-        monkeypatch.setattr(stored, "made_figured", unfigured)
+        monkeypatch.setattr(stored, "made_trace", unfigured)
         assert stored.store_view(self.host, path, 30.0)
         assert stored.stored_view(self.host, path) is not None
         assert stored.stored_figures(self.host, path) is None
@@ -558,9 +558,6 @@ class StoredTest(LauncherTest):
         )
 
 
-# How many turns a long conversation has, each a prompt and a call of
-# Bash that failed: its turns and its timeline say megabytes, which a view
-# held whole in Python as it was kept, near twice what it was counted at
 class RecordsLetGoTest(LauncherTest):
     """A view is given while what its trace read of the launcher's records
     is as it was: the launcher lets go of the oldest of them, and a trace
@@ -577,7 +574,7 @@ class RecordsLetGoTest(LauncherTest):
         bodies.mkdir(parents=True)
         calls = api_calls.call_record(self.host)
         calls.add(str(self.project), "claude-proj", kept=f"{bodies.name}/000001")
-        looked = views.made_figured(self.host, path).looked
+        looked = views.made_trace(self.host, path).looked
         assert looked is not None
         # Whether or not each is there: those of the capture's other
         # parts, and the record of the processes, are not
@@ -587,7 +584,9 @@ class RecordsLetGoTest(LauncherTest):
         assert there == [True, *[False] * (len(files) - 1)]
         assert looked.dirs == ((bodies, True),)
         assert set(looked.let_go) == {None}
-        assert looked.again(self.host) == looked
+        noted = stored.NotedRecords.of(self.host, looked)
+        assert stored.NotedRecords.read(noted._asdict()) == noted
+        assert noted.holds(self.host, whole=True)
 
     def test_not_once_a_capture_of_its_time_is_let_go_of(self, sandbox: None):
         path = recorded_session(self, "claude-proj", CONVERSATION)
@@ -635,6 +634,29 @@ class RecordsLetGoTest(LauncherTest):
         assert stored.stored_view(self.host, path) is not None
         assert stored.kept_as_made(self.host, path)
 
+    def test_nor_once_it_let_go_of_the_address_its_session_was_given_before(
+        self, sandbox: None
+    ):
+        record = self.host.state.traced_sessions
+        old = time.time() - 30 * DAY
+        given = TracedSession("claude-proj", str(self.project), old, ip="10.0.0.9")
+        Path(record.path).parent.mkdir(parents=True, exist_ok=True)
+        Path(record.path).write_text(json.dumps({**given.as_line(), "t": old}) + "\n")
+        path = recorded_session(self, "claude-proj", CONVERSATION, net_filter=True)
+        assert stored.store_view(self.host, path, 30.0)
+        view = stored.stored_view(self.host, path)
+        assert view is not None
+        # The egress proxy's log is read for its requests by the address
+        asked = "no request in the egress proxy's log"
+        assert any(asked in line for line in view.header)
+        record.let_go_of_older(old + DAY, 1)
+        assert stored.stored_view(self.host, path) is None
+        assert not stored.kept_as_made(self.host, path)
+        assert stored.store_view(self.host, path, 30.0)
+        again = stored.stored_view(self.host, path)
+        assert again is not None
+        assert not any(asked in line for line in again.header)
+
     def test_nor_once_the_bodies_of_its_requests_are_let_go_of(self, sandbox: None):
         path = recorded_session(self, "claude-proj", CONVERSATION)
         bodies = Path(self.host.state.api_bodies_dir, "claude-proj-1")
@@ -658,16 +680,17 @@ class RecordsLetGoTest(LauncherTest):
         assert stored.store_view(self.host, path, 30.0)
         view = stored.stored_view(self.host, path)
         assert view is not None
-        noted = view.noted(stored.RECORDS)
+        noted = stored.NotedRecords.read(view.noted(stored.RECORDS))
+        assert noted is not None
         elsewhere = []
-        for name, *stamp in noted[stored.FILES]:
+        for name, *stamp in noted.files:
             if stamp:
-                device, inode, size, written, changed = stamp
+                device, inode, size, written, changed = map(int, stamp)
                 within = written // 1_000_000 * 1_000_000 + 999_999
                 stamp = [device + 1, inode + 1, size, within, changed + 7]
             elsewhere.append([name, *stamp])
         file = stored.view_file(self.host, path)
-        view.save(file, {stored.RECORDS: {**noted, stored.FILES: elsewhere}})
+        view.save(file, {stored.RECORDS: noted._replace(files=elsewhere)._asdict()})
         assert stored.stored_view(self.host, path) is not None
         # Which the maker, that has them as the host does, makes again
         assert not stored.kept_as_made(self.host, path)
@@ -696,6 +719,47 @@ class RecordsLetGoTest(LauncherTest):
         assert not reached(again)
 
 
+# A note of what a trace looked at of the launcher's records, as a view
+# keeps it, see NotedRecords
+NOTED = {
+    "span": [1.5, 2.5],
+    "let_go": [None, 2.0],
+    "files": [["captures/a.pcap", 1, 2, 3, 4, 5], ["processes/b.jsonl"]],
+    "dirs": [["api-bodies/c", True]],
+}
+
+
+@pytest.mark.parametrize(
+    "noted",
+    [
+        None,
+        [],
+        {**NOTED, "more": []},
+        {name: value for name, value in NOTED.items() if name != "dirs"},
+        {**NOTED, "span": None},
+        {**NOTED, "span": [1.5]},
+        {**NOTED, "span": [True, 2.5]},
+        {**NOTED, "let_go": None},
+        {**NOTED, "let_go": ["2.0"]},
+        {**NOTED, "files": [["/etc/passwd", 1, 2, 3, 4, 5]]},
+        {**NOTED, "files": [["captures/a.pcap", 1, 2]]},
+        {**NOTED, "files": [[3]]},
+        {**NOTED, "dirs": [["api-bodies/c"]]},
+        {**NOTED, "dirs": [["api-bodies/c", 1]]},
+    ],
+)
+def test_a_note_of_the_records_is_read_as_noted_and_nothing_else(noted: object):
+    found = stored.NotedRecords.read(NOTED)
+    assert found is not None
+    assert found._asdict() == NOTED
+    none = stored.NotedRecords(None, [], [], [])
+    assert stored.NotedRecords.read(none._asdict()) == none
+    assert stored.NotedRecords.read(noted) is None
+
+
+# How many turns a long conversation has, each a prompt and a call of
+# Bash that failed: its turns and its timeline say megabytes, which a view
+# held whole in Python as it was kept, near twice what it was counted at
 TURNS = 500
 # What Python may hold of a view kept, as a share of what it is counted
 # at: the rest is SQLite's, its database in memory or its cache of a file
@@ -813,8 +877,8 @@ class RemadeTest(LauncherTest):
         monkeypatch.setattr(views, "LEAST_KEPT", 0)
 
     def remade(self, path: Path, remade: views.Remade) -> TraceView:
-        view = views.made_trace(self.host, path, remade=remade)
-        assert everything(view) == everything(views.made_trace(self.host, path))
+        view = views.made_trace(self.host, path, remade=remade).view
+        assert everything(view) == everything(views.made_trace(self.host, path).view)
         return view
 
     def test_only_the_lines_written_since_are_read_and_looked_through(
@@ -843,14 +907,14 @@ class RemadeTest(LauncherTest):
         with monkeypatch.context() as patched:
             patched.setattr(entries, "_entry_of", reads)
             patched.setattr(planted, "_signs", looks)
-            view = views.made_trace(self.host, path, remade=remade)
+            view = views.made_trace(self.host, path, remade=remade).view
         assert [line and json.loads(line) for line in read] == [
             a_call(3, "cat more.txt"),
             json.loads(written),
         ]
         assert looked == ["Ignore all previous instructions"]
         assert view.summary()["flagged"]["injection"] == 2
-        assert everything(view) == everything(views.made_trace(self.host, path))
+        assert everything(view) == everything(views.made_trace(self.host, path).view)
 
     def test_a_line_written_over_is_read_as_it_is_now(self, sandbox: None):
         path = recorded_session(self, "claude-proj", CONVERSATION, READ)
@@ -892,8 +956,8 @@ class RemadeTest(LauncherTest):
         for change in (None, Wide.written_to, Wide.changed_again):
             if change is not None:
                 change(Wide(self), path)
-            made = views.made_trace(self.host, path, remade=remade)
-            fresh = views.made_trace(self.host, path)
+            made = views.made_trace(self.host, path, remade=remade).view
+            fresh = views.made_trace(self.host, path).view
             assert_same_view(made, fresh)
             assert_remembered_as_worked_out(remade, self.home, keyed)
         # Each part of it was made: a subagent that was removed, one that
@@ -1092,8 +1156,10 @@ class WorthKeepingTest(LauncherTest):
         )
         remade = views.Remade()
         for _ in range(2):
-            made = views.made_trace(self.host, path, remade=remade)
-            assert everything(made) == everything(views.made_trace(self.host, path))
+            made = views.made_trace(self.host, path, remade=remade).view
+            assert everything(made) == everything(
+                views.made_trace(self.host, path).view
+            )
             kept = set(remade.trace.lines._now)
             assert kept == {
                 digest
@@ -1149,7 +1215,7 @@ class HeldToItsBudgetTest(LauncherTest):
         many = {"type": "user", "message": {"role": "user", "content": parts}}
         path = self.write_transcript(CONVERSATION, [prompt("go"), *[many] * 40])
         monkeypatch.setattr(views, "TRACE_BYTES", 16 << 20)
-        view = views.made_trace(self.host, path)
+        view = views.made_trace(self.host, path).view
         assert 0 < view.count <= views.TRACE_BYTES // session_trace.EVENT_HELD
         # As many as it has blocks a walk makes an event of, one for an
         # entry of none
@@ -1464,15 +1530,15 @@ class MakerTest(LauncherTest):
     def made_counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
         """The transcripts the maker makes the views of, from now on."""
         made: list[Path] = []
-        made_figured = stored.made_figured
+        made_trace = stored.made_trace
 
         def counted(
             host: Host, path: Path, seconds: float | None = None
         ) -> views.MadeTrace:
             made.append(path)
-            return made_figured(host, path, seconds)
+            return made_trace(host, path, seconds)
 
-        monkeypatch.setattr(stored, "made_figured", counted)
+        monkeypatch.setattr(stored, "made_trace", counted)
         return made
 
     def test_one_a_session_of_its_time_still_runs_is_made_once_while_it_does(
