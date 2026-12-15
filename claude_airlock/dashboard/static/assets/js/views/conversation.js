@@ -34,7 +34,14 @@ import { AccessChecks } from "./conversation/access.js";
 import { AgentsSection } from "./conversation/agents.js";
 import { ChangesTable } from "./conversation/changes.js";
 import { CommandsTab } from "./conversation/commands.js";
-import { ONCE_OVER, programsLive, records, runningOf, useHealth } from "./conversation/live.js";
+import {
+  ONCE_OVER,
+  programsLive,
+  records,
+  runningOf,
+  samplesOf,
+  useHealth,
+} from "./conversation/live.js";
 import { NotFound } from "./locked.js";
 import { NetworkTab } from "./conversation/net.js";
 import { sectionsOf, TABS, tabOpened } from "./conversation/outline.js";
@@ -279,10 +286,13 @@ function LiveHealth({ id, points }) {
   ];
 }
 
-/** @param {{ trace: TraceRead, live: boolean }} props */
-function HealthTab({ trace, live }) {
+/**
+ * The health of a conversation's session. points: as the page shows them,
+ * see useHealth
+ * @param {{ trace: TraceRead, live: boolean, points: readonly HealthPoint[] }} props
+ */
+function HealthTab({ trace, live, points }) {
   const health = trace.tally.health;
-  const points = useHealth(trace, live);
   if (!health.samples) {
     return live
       ? h(LiveHealth, { id: trace.id, points })
@@ -291,8 +301,8 @@ function HealthTab({ trace, live }) {
           hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
         });
   }
-  const drawn =
-    health.points.length < health.samples ? `, ${fmt.count(health.points.length)} drawn` : "";
+  const samples = samplesOf(health, points);
+  const drawn = points.length < samples ? `, ${fmt.count(points.length)} drawn` : "";
   return [
     health.out_of_memory
       ? h(
@@ -306,7 +316,7 @@ function HealthTab({ trace, live }) {
           ),
         )
       : null,
-    h("p", { class: "text-quiet" }, `${fmt.plural(health.samples, "sample")}${drawn}`),
+    h("p", { class: "text-quiet" }, `${fmt.plural(samples, "sample")}${drawn}`),
     h(HealthBoard, { points }),
   ];
 }
@@ -645,6 +655,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
   // the stream says more of the session. Followed, it is brought up to
   // each trace as it is read
   const tail = live && following;
+  const health = useHealth(trace, tail);
   const timeline = useMemo(
     () => h(Timeline, { slug, id, trace, live, tail, q }),
     [slug, id, trace, live, tail, q],
@@ -676,7 +687,10 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     access: {
       render: () => h(AccessChecks, { trace, slug, id, yet: programsLive(trace.id, live) }),
     },
-    health: { count: trace.tally.health.samples, render: () => h(HealthTab, { trace, live }) },
+    health: {
+      count: samplesOf(trace.tally.health, health),
+      render: () => h(HealthTab, { trace, live, points: health }),
+    },
     record: {
       render: () => h(RecordTab, { trace, project, runs, slug, id, live }),
     },
@@ -684,7 +698,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
   return h(
     ConversationTabs,
     {
-      cards: tabCards(trace, live),
+      cards: tabCards(trace, live, health),
       has: {
         wrong: trace.tally.wrong > 0,
         turns: trace.turns.all > 0,

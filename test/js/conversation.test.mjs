@@ -4,12 +4,13 @@
 // of its timeline says; how its tokens are said (views/conversation.js);
 // the sections of its overview it has and the tab a link opens it on
 // (views/conversation/outline.js); the health of a session that runs, as
-// its trace and the stream have it (views/conversation/live.js).
+// its trace and the stream have it (views/conversation/live.js), counted
+// and its peak said with what the stream said.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokensDetail } from "/assets/js/views/conversation.js";
-import { healthOn } from "/assets/js/views/conversation/live.js";
+import { healthOn, samplesOf } from "/assets/js/views/conversation/live.js";
 import { sectionsOf, tabOpened } from "/assets/js/views/conversation/outline.js";
 import { briefCards, tabCards, timelineCard } from "/assets/js/views/conversation/sections.js";
 
@@ -172,19 +173,24 @@ test("the overview has what went wrong, the turns and the subagents only where t
   assert.deepEqual(ids({ wrong: false, turns: false, agents: false }), ["timeline", "tools"]);
 });
 
+/**
+ * A sample of a session's health
+ * @param {number} t
+ * @param {number} [memory]
+ */
+const point = (t, memory = 1) => ({
+  t,
+  memory,
+  memory_limit: null,
+  pids: null,
+  pids_limit: null,
+  cpu: 1,
+  cpus: null,
+  stalled: null,
+  flagged: "",
+});
+
 test("the health of a session that runs is its trace's, then what the stream said since", () => {
-  /** @param {number} t */
-  const point = (t) => ({
-    t,
-    memory: 1,
-    memory_limit: null,
-    pids: null,
-    pids_limit: null,
-    cpu: 1,
-    cpus: null,
-    stalled: null,
-    flagged: "",
-  });
   const traced = [point(10), point(20)];
   assert.deepEqual(
     healthOn(traced, [point(15), point(20), point(30)]).map((one) => one.t),
@@ -195,4 +201,20 @@ test("the health of a session that runs is its trace's, then what the stream sai
     healthOn([], [point(5), point(6)]).map((one) => one.t),
     [5, 6],
   );
+});
+
+test("the samples of a session that runs are those its trace counts, then those the stream said", () => {
+  // A trace of 1000 samples draws 720 of them
+  const traced = Array.from({ length: 720 }, (_, at) => point(at));
+  const health = { points: traced, samples: 1000, out_of_memory: 0 };
+  assert.equal(samplesOf(health, healthOn(traced, [point(719), point(800), point(801)])), 1002);
+  assert.equal(samplesOf(health, traced), 1000);
+});
+
+test("the card of the health says its peak with what the stream said since", () => {
+  const trace = traceOfAgents([]);
+  trace.tally.health = { points: [point(10, 2 ** 30)], samples: 1, out_of_memory: 0 };
+  assert.deepEqual(tabCards(trace, true).health, { detail: "peak 1.0G" });
+  const shown = healthOn(trace.tally.health.points, [point(20, 3 * 2 ** 30)]);
+  assert.deepEqual(tabCards(trace, true, shown).health, { detail: "peak 3.0G" });
 });

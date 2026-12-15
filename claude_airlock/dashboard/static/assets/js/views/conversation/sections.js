@@ -20,7 +20,7 @@ import { turnsCard } from "./turns.js";
 /** @import { ComponentChildren } from "preact" */
 /** @import { Tone } from "../../components/ui.js" */
 /** @import { PartId, SectionId } from "./outline.js" */
-/** @import { ConversationBrief, TraceRead } from "../../types" */
+/** @import { ConversationBrief, HealthPoint, TraceRead } from "../../types" */
 
 /**
  * What the card of a tab says of its panel, and in what tone
@@ -214,12 +214,14 @@ export function timelineCard(trace) {
 }
 
 /**
- * The cards of the tabs and sections, by the id of each
+ * The cards of the tabs and sections, by the id of each. health: the
+ * session's as the page shows it, see useHealth
  * @param {TraceRead} trace
  * @param {boolean} live
+ * @param {readonly HealthPoint[]} [health]
  * @returns {Record<PartId, Card>}
  */
-export function tabCards(trace, live) {
+export function tabCards(trace, live, health = trace.tally.health.points) {
   const { tally, figures, commands, agents } = trace;
   const agentsFailed = agents.reduce((sum, one) => sum + one.failed, 0);
   // A kind is the session's to name: in a Map, "constructor" or
@@ -228,7 +230,7 @@ export function tabCards(trace, live) {
   const kinds = new Map();
   for (const { kind } of agents) kinds.set(kind || "agent", (kinds.get(kind || "agent") ?? 0) + 1);
   const topKinds = fmt.topSaid(ranked(kinds));
-  const { network, health } = tally;
+  const { network } = tally;
   const failedNet = network.refused + network.unanswered;
   const topTools = fmt.topSaid(ranked(figures.by_tool));
   const written = figures.counted.written.all;
@@ -237,7 +239,7 @@ export function tabCards(trace, live) {
   const fetched = pages ? `${fmt.plural(pages, "page")} fetched` : null;
   const reads = figures.counted.read.all;
   const read = reads ? `${fmt.plural(reads, "file")} read` : null;
-  const peak = Math.max(0, ...health.points.map((point) => point.memory).filter(fmt.isNumber));
+  const peak = Math.max(0, ...health.map((point) => point.memory).filter(fmt.isNumber));
   const once = live ? "once over" : "none recorded";
   // Of a live session, no count until it is over: not one of nothing
   const unknown = live ? { count: null } : {};
@@ -282,8 +284,8 @@ export function tabCards(trace, live) {
             ? `${linesSaid(trace.changes)} lines`
             : (read ?? fetched ?? "none written"),
         },
-    health: health.samples
-      ? health.out_of_memory
+    health: tally.health.samples
+      ? tally.health.out_of_memory
         ? { detail: "out of memory", tone: "critical" }
         : { detail: `peak ${fmt.memory(peak)}` }
       : { ...unknown, detail: live && runningOf(trace.id) ? "live" : once },

@@ -82,6 +82,15 @@ export function useHealth(trace, live) {
 }
 
 /**
+ * How many samples of a session's health there are, see useHealth: those
+ * its trace counts, of which it draws fewer once there are many, then
+ * those the stream said since
+ * @param {TraceRead["tally"]["health"]} health
+ * @param {readonly HealthPoint[]} points
+ */
+export const samplesOf = (health, points) => health.samples + points.length - health.points.length;
+
+/**
  * What is said of the capture of a filtered session that runs, after
  * what its trace has so far: nothing for one not captured
  * @param {Run} run
