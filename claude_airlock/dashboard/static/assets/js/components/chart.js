@@ -599,7 +599,8 @@ export function LineChart({
  * click, for a list drawn again to keep them as they were. paged: most
  * a page from the first instead, with the pages to turn under them, the
  * last as long as the others for its buttons to stay where they are, of
- * a list in a box beside others, as high as they are. all: how many
+ * a list in a box beside others, as high as they are: nothing to open
+ * then, open and onOpen do nothing. all: how many
  * there are, of a list given cut, those past it said at its end. An item
  * that went wrong is marked as a row of a table is, with a tag that says
  * how. With picking, each name is a button that picks its item, the one
@@ -623,7 +624,7 @@ export function RankedBars({
   columns = false,
 }) {
   const [open, setOpen] = useState(opened);
-  const pages = useHeldPages(items.length, paged ? most : undefined);
+  const pages = useHeldPages(items.length, paged ? most : undefined, label);
   const toggle = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const folded = useRef(false);
   useEffect(() => {
@@ -690,13 +691,16 @@ export function RankedBars({
         h("span", { class: "ranked__value" }, format(item.value)),
       ),
     ),
-    // The lines a last page lacks, left blank for its pages to turn to to
-    // stay where they are, keyed by number apart from the items' names
+    // The lines a last page lacks, as a line is but not shown, for its
+    // pages to turn to to stay where they are, keyed by number apart from
+    // the items' names
     Array.from({ length: blank }, (_, at) =>
       h(
         "li",
-        { key: at, class: "ranked__item", "aria-hidden": "true" },
+        { key: at, class: "ranked__item ranked__item--blank", "aria-hidden": "true" },
         h("span", { class: "ranked__name" }, "\u00a0"),
+        h("span", { class: "ranked__track" }),
+        h("span", { class: "ranked__value" }, "\u00a0"),
       ),
     ),
     cut || note

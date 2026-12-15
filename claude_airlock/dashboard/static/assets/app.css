@@ -2390,6 +2390,11 @@ button.ev__link[aria-pressed="true"] {
   background: var(--color-accent-wash);
 }
 
+/* A line that fills out the last page of a paged list, as high as one */
+.ranked__item--blank {
+  visibility: hidden;
+}
+
 /* An item that went wrong, as a row of a table: its bar and its tint as
    wide as its box */
 .ranked__item.row--wrong {

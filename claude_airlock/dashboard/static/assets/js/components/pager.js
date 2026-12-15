@@ -64,11 +64,12 @@ export function backToTop(list) {
  * The pages of a list to turn to, under it: those around the one shown
  * (see pageSpan), the one before and the one after, which n and p press
  * (see app.js), and the rows of the one shown of how many. toward: the
- * page turned to and not shown yet, 0 for none. Nothing for a list of
- * one page.
- * @param {{ at: number, toward?: number, total: number, page: number, onTurn: (at: number) => void }} props
+ * page turned to and not shown yet, 0 for none. of: what the list is,
+ * which names its pages among those of others. Nothing for a list of one
+ * page.
+ * @param {{ at: number, toward?: number, total: number, page: number, onTurn: (at: number) => void, of?: string }} props
  */
-export function Pager({ at, toward = 0, total, page, onTurn }) {
+export function Pager({ at, toward = 0, total, page, onTurn, of }) {
   const last = pagesOf(total, page);
   if (last < 2) return null;
   const now = toward || at;
@@ -95,7 +96,7 @@ export function Pager({ at, toward = 0, total, page, onTurn }) {
     );
   return h(
     "nav",
-    { class: "pager", "aria-label": "pages" },
+    { class: "pager", "aria-label": of ? `pages of ${of}` : "pages" },
     h(
       "span",
       { class: "log-status" },
@@ -141,12 +142,13 @@ export function Pager({ at, toward = 0, total, page, onTurn }) {
  * A list of total items the page holds whole, shown a page at a time: as
  * many pages as PagedTable would read of the API, the same buttons to
  * turn them. The page shown stays the last there is as the list gets
- * shorter.
+ * shorter. of: what the list is, see Pager.
  * @param {number} total
  * @param {number} [page]
+ * @param {string} [of]
  * @returns {HeldPages}
  */
-export function useHeldPages(total, page = PAGE) {
+export function useHeldPages(total, page = PAGE, of) {
   const [at, setAt] = useState(1);
   const [turned, setTurned] = useState(0);
   const list = useRef(/** @type {HTMLElement | null} */ (null));
@@ -164,7 +166,7 @@ export function useHeldPages(total, page = PAGE) {
     list: /** @type {RefObject<HTMLElement>} */ (list),
     from: (shown - 1) * page,
     most: page,
-    pager: h(Pager, { at: shown, total, page, onTurn: turn }),
+    pager: h(Pager, { at: shown, total, page, onTurn: turn, of }),
     reset: () => setAt(1),
   };
 }

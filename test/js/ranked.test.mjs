@@ -95,3 +95,22 @@ test("paged, a list of one page has no pages to turn nor lines left blank", () =
   assert.deepEqual(linesOf(list), ["program0", "program1", "program2"]);
   assert.equal(found(list, (element) => element.getAttribute("data-turn") !== null).length, 0);
 });
+
+test("paged, a list that gets shorter shows its last page left, as long as the others", async () => {
+  const values = (length) => Array.from({ length }, (_, at) => 100 - at);
+  const list = listOf(values(23), 10, true);
+  turn(list, "next");
+  await until(() => linesOf(list)[0] === "program10", "the second page");
+  turn(list, "next");
+  await until(() => linesOf(list)[0] === "program20", "the last page");
+  listOf(values(15), 10, true);
+  await until(() => linesOf(list)[0] === "program10", "the last page left");
+  assert.deepEqual(linesOf(list), [
+    ...Array.from({ length: 5 }, (_, at) => `program${10 + at}`),
+    ...Array(5).fill(null),
+  ]);
+  // A blank line has the cells of a line, for it to be as high at any width
+  const [blank] = found(list, (element) => hasClass(element, "ranked__item--blank"));
+  assert.ok(blank);
+  assert.equal(blank.childNodes.length, 3);
+});

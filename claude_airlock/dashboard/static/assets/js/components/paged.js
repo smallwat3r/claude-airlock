@@ -340,7 +340,16 @@ export function PagedTable({
         },
         still ? [still, h(Scanner, null)] : null,
       ),
-      answered ? h(Pager, { at, toward, total, page, onTurn: (to) => pages.turn(to) }) : null,
+      answered
+        ? h(Pager, {
+            at,
+            toward,
+            total,
+            page,
+            onTurn: (to) => pages.turn(to),
+            of: table.caption,
+          })
+        : null,
     ),
     h(
       "div",

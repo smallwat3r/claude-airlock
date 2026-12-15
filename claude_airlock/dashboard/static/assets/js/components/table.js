@@ -362,7 +362,11 @@ export function firstRows(table, first) {
  * @param {{ table: TableProps<R> }} props
  */
 function HeldRows({ table }) {
-  const { list, from, most, pager, reset } = useHeldPages(table.rows.length);
+  const { list, from, most, pager, reset } = useHeldPages(
+    table.rows.length,
+    undefined,
+    table.caption,
+  );
   return h(
     "div",
     { class: "paged", ref: list, "data-paged": "" },
