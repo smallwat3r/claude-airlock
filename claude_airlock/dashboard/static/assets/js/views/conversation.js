@@ -266,10 +266,11 @@ function FilesTab({ slug, id, trace, opened }) {
 
 /**
  * The health of a running session whose trace has none, as the stream
- * says it (see useHealth)
- * @param {{ id: string, points: readonly HealthPoint[] }} props
+ * says it (see useHealth), its time running on to now while followed
+ * (tail)
+ * @param {{ id: string, points: readonly HealthPoint[], tail: boolean }} props
  */
-function LiveHealth({ id, points }) {
+function LiveHealth({ id, points, tail }) {
   const run = runningOf(id);
   if (!run)
     return h(Empty, {
@@ -282,20 +283,20 @@ function LiveHealth({ id, points }) {
       { class: "text-quiet" },
       `${samplesSaid(points.length)}, the whole of its health shows ${ONCE_OVER}`,
     ),
-    h(HealthBoard, { points, empty: healthMissing(run) }),
+    h(HealthBoard, { points, empty: healthMissing(run), runsOn: tail }),
   ];
 }
 
 /**
  * The health of a conversation's session. points: as the page shows them,
- * see useHealth
- * @param {{ trace: TraceRead, live: boolean, points: readonly HealthPoint[] }} props
+ * see useHealth, their time running on to now while it is followed (tail)
+ * @param {{ trace: TraceRead, live: boolean, tail: boolean, points: readonly HealthPoint[] }} props
  */
-function HealthTab({ trace, live, points }) {
+function HealthTab({ trace, live, tail, points }) {
   const health = trace.tally.health;
   if (!health.samples) {
     return live
-      ? h(LiveHealth, { id: trace.id, points })
+      ? h(LiveHealth, { id: trace.id, points, tail })
       : h(Empty, {
           text: "no health recorded",
           hint: "memory, CPU and processes are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
@@ -317,7 +318,7 @@ function HealthTab({ trace, live, points }) {
         )
       : null,
     h("p", { class: "text-quiet" }, `${fmt.plural(samples, "sample")}${drawn}`),
-    h(HealthBoard, { points }),
+    h(HealthBoard, { points, runsOn: tail }),
   ];
 }
 
@@ -689,7 +690,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     },
     health: {
       count: samplesOf(trace.tally.health, health),
-      render: () => h(HealthTab, { trace, live, points: health }),
+      render: () => h(HealthTab, { trace, live, tail, points: health }),
     },
     record: {
       render: () => h(RecordTab, { trace, project, runs, slug, id, live }),

@@ -4,7 +4,7 @@
 // machine the two clocks differ, and every time a page is given was read
 // off the dashboard's.
 
-import { signal } from "@preact/signals";
+import { signal, useComputed } from "@preact/signals";
 
 // How many of the latest differences between the two clocks are kept,
 // and below how many seconds they are taken for one clock: an answer is
@@ -22,6 +22,19 @@ let ahead = 0;
 export const serverNow = () => Date.now() / 1000 + ahead;
 
 export const now = signal(serverNow());
+
+/**
+ * The time a drawing that runs on runs to: now, in steps of the seconds
+ * a pixel of its axis is, as it was last drawn, so that it is drawn again
+ * only as what it draws moves. None of one that does not run on, which
+ * is not drawn again as the clock ticks.
+ * @param {boolean} runsOn
+ * @param {{ readonly current: number }} perPixel
+ */
+export function useRunTo(runsOn, perPixel) {
+  const stepped = useComputed(() => Math.floor(now.value / perPixel.current) * perPixel.current);
+  return runsOn ? stepped.value : null;
+}
 
 /**
  * Told when the dashboard made an answer, by its own clock. An answer

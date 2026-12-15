@@ -446,7 +446,7 @@ export function RunPage({ run: id }) {
           title: "health",
           count: h("span", null, samplesSaid(points.length)),
         },
-        h(HealthBoard, { points, empty: healthMissing(run) }),
+        h(HealthBoard, { points, empty: healthMissing(run), runsOn: true }),
       )
     : null;
   // The session, as it runs what it does now and its health, then what

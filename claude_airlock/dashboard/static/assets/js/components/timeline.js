@@ -19,8 +19,7 @@
 
 import { h } from "preact";
 import { useMemo, useRef, useState } from "preact/hooks";
-import { useComputed } from "@preact/signals";
-import { now } from "../clock.js";
+import { useRunTo } from "../clock.js";
 import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
@@ -235,19 +234,6 @@ export function runOn(answer, until) {
     ? [...answer.turns.slice(0, -1), { ...last, took: workedBy(last, until) }]
     : answer.turns;
   return { ...answer, end: until, calls, turns };
-}
-
-/**
- * The time a timeline that runs on runs to: now by the dashboard's clock
- * (see clock.js), in steps of the seconds a pixel of the axis last drawn
- * is, so that it is drawn again only as what it draws moves. None of one
- * that does not run on.
- * @param {boolean} runsOn
- * @param {{ readonly current: number }} perPixel
- */
-function useUntil(runsOn, perPixel) {
-  const stepped = useComputed(() => Math.floor(now.value / perPixel.current) * perPixel.current);
-  return runsOn ? stepped.value : null;
 }
 
 /**
@@ -1040,7 +1026,7 @@ export function Timeline({ answer: made, agents, health, written, live, tail, sl
   const [drag, setDrag] = useState(/** @type {{ x0: number, x1: number } | null} */ (null));
   // How many seconds a pixel is, as the axis last drawn had it
   const perPixel = useRef(1);
-  const until = useUntil(tail && !zoom, perPixel);
+  const until = useRunTo(tail && !zoom, perPixel);
   const runsOn = until !== null;
   const answer = useMemo(() => (until === null ? made : runOn(made, until)), [made, until]);
 
