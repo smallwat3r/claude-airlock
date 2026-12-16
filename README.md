@@ -346,7 +346,7 @@ What a session gets:
 | `CLAUDE_AIRLOCK_RW_CONFIG` | `0` | `1` makes Claude's configuration in `~/.claude` writable (`settings.json`, `CLAUDE.md`, `hooks`...) |
 | `CLAUDE_AIRLOCK_SHARED_HISTORY` | `0` | `1` lets a session see Claude Code's history for every project, not just its own |
 | `CLAUDE_AIRLOCK_CACHE` | `1` | `~/.cache` persists per project. `0` makes it a tmpfs of at most 2g |
-| `CLAUDE_AIRLOCK_PASS_ENV=GH_TOKEN:GITLAB_TOKEN` | `ANTHROPIC_API_KEY:GH_TOKEN` | Variables of your environment to pass in, each when it is set, and listed as open when the session starts. A list replaces the default, empty passes none. Name them in the config file and set the tokens per project, with direnv say: the launch tells you when the environment names more. The sandbox's own names and Claude Code's (`CLAUDE_*`, `ANTHROPIC_*`...) are refused, but for its logins. `gh` logs in with `GH_TOKEN` |
+| `CLAUDE_AIRLOCK_PASS_ENV` | `ANTHROPIC_API_KEY`, `GH_TOKEN` | Variables of your environment to pass in when they are set, such as `GH_TOKEN:GITLAB_TOKEN`. A list replaces the default, empty passes none. Each one passed is listed as open when the session starts. Names of the sandbox and of Claude Code are refused, but for its logins. See [tokens per project](#the-config-file) |
 
 The doors, all closed by default:
 
@@ -418,6 +418,10 @@ CLAUDE_AIRLOCK_SHARED_DIR=/home/me/scratch
   link into a dotfiles repository, but the launch stops once a session
   can write there, since that session could rewrite the next one's
   settings. The same goes for `features.txt` and your own features.
+- **Tokens per project**: name them here in `CLAUDE_AIRLOCK_PASS_ENV`,
+  and set the tokens themselves in each project, with direnv say. Only
+  those set are passed, and the launch tells you when the environment
+  names more than this file.
 - `CLAUDE_AIRLOCK_EXTRA_DIRS` and `CLAUDE_AIRLOCK_EXTRA_DIRS_RO` belong
   to one project, so the file does not take them. For
   `CLAUDE_AIRLOCK_SHADOW` and `CLAUDE_AIRLOCK_PROTECT`, the file and the
