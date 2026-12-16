@@ -464,10 +464,12 @@ def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
         if programs:
             clauses.append(f"name {among} ({', '.join('?' * len(programs))})")
             given += [_held(known_lower(name)) for name in sorted(programs)]
-    if query.trees:
-        trees = sorted(query.trees)
-        clauses.append(f"({' OR '.join(['instr(tree, ?) > 0'] * len(trees))})")
-        given += [f",{place}," for place in trees]
+    for trees, among in ((query.trees, ""), (query.not_trees, "NOT ")):
+        if trees:
+            places = sorted(trees)
+            either = " OR ".join(["instr(tree, ?) > 0"] * len(places))
+            clauses.append(f"{among}({either})")
+            given += [f",{place}," for place in places]
     for text in query.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))

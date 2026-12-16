@@ -239,11 +239,14 @@ class TurnRangesTest(ServedTest):
         near = ",".join(str(place) for place in range(MOST_NAMES))
         assert len(self.prompted(f"near={near}")) >= MOST_NAMES
         # So of the trees of the commands, each an OR term too
-        for query in (f"tree={many}", apart.format(name="tree")):
-            answer = self.with_token(f"/api/v1{self.of_conversation}/commands?{query}")
-            assert answer.status == 400, query
-            said = answer.json()["error"]
-            assert said.startswith(f"tree takes {MOST_NAMES} values at the most")
+        for name in ("tree", "not_tree"):
+            for query in (f"{name}={many}", apart.format(name=name)):
+                answer = self.with_token(
+                    f"/api/v1{self.of_conversation}/commands?{query}"
+                )
+                assert answer.status == 400, query
+                said = answer.json()["error"]
+                assert said.startswith(f"{name} takes {MOST_NAMES} values at the most")
         trees = ",".join(str(place) for place in range(MOST_NAMES))
         assert self.said(f"{self.of_conversation}/commands?tree={trees}")["total"] == 0
 

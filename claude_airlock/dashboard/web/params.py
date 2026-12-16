@@ -210,17 +210,19 @@ class CommandsAsked(PageAsked):
     program: Names = []
     not_program: Names = []
     tree: Terms = []
+    not_tree: Terms = []
     q: Words = []
     sort: Annotated[str, _sorted_by(frozenset(CommandSort))] = CommandSort.WHEN
     order: Order = "asc"
 
     def counted(self) -> None:
-        """Refuse more than MOST_NAMES values of tree once split on
-        commas, see OutOfBounds: each is an OR term of the query of a
+        """Refuse more than MOST_NAMES values of tree or not_tree once
+        split on commas, see OutOfBounds: each is a term of the query of a
         view's database, as of the events (see EventsAsked.counted)."""
-        count = sum(bool(part) for value in self.tree for part in value.split(","))
-        if count > MOST_NAMES:
-            raise OutOfBounds(f"tree takes {MOST_NAMES} values at the most")
+        for name, given in (("tree", self.tree), ("not_tree", self.not_tree)):
+            count = sum(bool(part) for value in given for part in value.split(","))
+            if count > MOST_NAMES:
+                raise OutOfBounds(f"{name} takes {MOST_NAMES} values at the most")
 
     def query(self) -> CommandQuery:
         """The query of the commands asked for, see counted."""
@@ -231,6 +233,7 @@ class CommandsAsked(PageAsked):
             programs=names(self.program),
             not_programs=names(self.not_program),
             trees=numbers_of(self.tree, PLACE, NO_PLACE),
+            not_trees=numbers_of(self.not_tree, PLACE, NO_PLACE),
             sort=self.sort,
             descending=self.descending,
         )

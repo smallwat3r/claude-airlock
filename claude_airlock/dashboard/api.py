@@ -40,8 +40,8 @@ route reads, none changes anything.
                                              latest first with order=desc
   GET .../ID/events/N[?made=MADE]            one event, whole: with made,
                                              of the trace made then alone
-  GET .../ID/commands[?is=&not_is=&program=&not_program=&tree=&q=
-      &sort=&order=&offset=&limit=]
+  GET .../ID/commands[?is=&not_is=&program=&not_program=&tree=&not_tree=
+      &q=&sort=&order=&offset=&limit=]
                                              the programs it started,
                                              those chosen, a page at a
                                              time

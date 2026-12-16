@@ -250,6 +250,9 @@ def test_a_tree_of_commands_is_a_program_and_all_it_started(tmp_path: Path):
         cc = CommandQuery(trees=frozenset({0}), programs=frozenset({"cc"}))
         assert chosen(cc) == [10]
         assert chosen(CommandQuery(trees=frozenset({-1}))) == []
+        # And all but some trees
+        assert chosen(CommandQuery(not_trees=frozenset({1}))) == [7, 11]
+        assert chosen(CommandQuery(not_trees=frozenset({2, 4}))) == [7, 8]
         tree = view.section(Section.PROCESSES)
         assert [one["up"] for one in tree["programs"]] == [None, 0, 1, 2, 0]
 
