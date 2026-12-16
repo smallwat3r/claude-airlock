@@ -1,6 +1,6 @@
 // Where the sessions' traffic went: a flow from each project on the left
 // to each host on the right, each band as thick as what went between
-// them, by the bytes both ways or by the connections, the share of its
+// them, by the connections or by the bytes both ways, the share of its
 // connections that failed or were denied in red at its foot. Past the
 // most of a side the rest are one node that counts them, the hosts where
 // something went wrong kept first among those shown. A pointer over a
@@ -626,7 +626,7 @@ export function FlowChart({ flows, title = "projects to hosts", picking }) {
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
   const width = useWidth(body) || FIRST_WIDTH;
   const [asked, setAsked] = useState(
-    /** @returns {FlowBy} */ () => (kept(BY_KEY) === "connections" ? "connections" : "bytes"),
+    /** @returns {FlowBy} */ () => (kept(BY_KEY) === "bytes" ? "bytes" : "connections"),
   );
   const [pointed, setPointed] = useState(/** @type {FlowPointed} */ (null));
   const layout = useMemo(() => flowLayout(flows, asked, width), [flows, asked, width]);
@@ -636,7 +636,7 @@ export function FlowChart({ flows, title = "projects to hosts", picking }) {
   /** @param {FlowBy} next */
   const choose = (next) => {
     setAsked(next);
-    keep(BY_KEY, next === "bytes" ? null : "connections");
+    keep(BY_KEY, next === "connections" ? null : "bytes");
   };
 
   const nodes = [...layout.left, ...layout.right];
@@ -687,8 +687,8 @@ export function FlowChart({ flows, title = "projects to hosts", picking }) {
         "div",
         { class: "segs flow__by", role: "group", "aria-label": "Draw the bands as thick as" },
         /** @type {const} */ ([
-          ["bytes", "bytes", "As thick as the bytes sent and received"],
           ["connections", "conns", "As thick as the connections"],
+          ["bytes", "bytes", "As thick as the bytes sent and received"],
         ]).map(([value, label, said]) =>
           h(
             "button",

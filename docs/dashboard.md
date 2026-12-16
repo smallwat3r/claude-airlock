@@ -444,8 +444,8 @@ chart of traffic over time, and when it was last reached. Its count of
 sessions links to them. A project's page has its own network list.
 
 Above the list, a diagram shows which projects reached which hosts.
-Each band runs from a project to a host, as thick as the traffic between
-them, in bytes or in connections, and what failed or was denied is red.
+Each band runs from a project to a host, as thick as the connections
+between them, or the bytes, and what failed or was denied is red.
 Pointing at a band or a host says what went there, and a click on a
 project or a host filters the list to it. The diagram follows the
 filter, so `is:failed` draws only where things went wrong.
