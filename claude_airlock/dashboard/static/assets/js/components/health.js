@@ -353,6 +353,26 @@ export function runningIn({ programs, children, above }, from, to, end) {
 }
 
 /**
+ * Programs of the same call, name and command line as one, with how many
+ * ran: the workers of a test run are one line, not all the lines there
+ * are room for. In the order the first of each came
+ * @param {readonly TreeProgram[]} running
+ */
+export function alikeOf(running) {
+  /** @type {Map<string, { one: TreeProgram, times: number, failed: boolean }>} */
+  const alike = new Map();
+  for (const one of running) {
+    const key = JSON.stringify([one.call, one.name, one.line]);
+    const seen = alike.get(key);
+    if (seen) {
+      seen.times += 1;
+      seen.failed = seen.failed || one.failed;
+    } else alike.set(key, { one, times: 1, failed: one.failed });
+  }
+  return [...alike.values()];
+}
+
+/**
  * What a value is against its limit, as the tooltip says it
  * @param {Row} row
  * @param {number} value
@@ -636,10 +656,11 @@ function HealthTable({ points, rows, first, last }) {
  * @param {{ point: HealthPoint, rows: readonly Row[], running: readonly TreeProgram[] | null, span: number, calls: ProcessesAnswer["calls"], first: number, last: number }} props
  */
 function TimeTold({ point, rows, running, span, calls, first, last }) {
-  const told = running?.slice(0, RUNNING_TOLD) ?? [];
-  /** @type {Map<string, TreeProgram[]>} */
+  const alike = running ? alikeOf(running) : [];
+  const told = alike.slice(0, RUNNING_TOLD);
+  /** @type {Map<string, typeof told>} */
   const byCall = new Map();
-  for (const one of told) byCall.set(one.call, [...(byCall.get(one.call) ?? []), one]);
+  for (const one of told) byCall.set(one.one.call, [...(byCall.get(one.one.call) ?? []), one]);
   return [
     h("div", { class: "tooltip__title" }, fmt.timeAmong(point.t, first, last)),
     rows.map((row) => {
@@ -681,22 +702,22 @@ function TimeTold({ point, rows, running, span, calls, first, last }) {
               "div",
               { key: call || "none" },
               why ? h("div", { class: "why health__why" }, why) : null,
-              programs.map((one, place) =>
+              programs.map(({ one, times, failed }, place) =>
                 h(
                   "div",
                   { key: place, class: "health__program" },
                   h(
                     "span",
-                    { class: cx("health__program-name", one.failed && "text-critical") },
-                    one.name,
+                    { class: cx("health__program-name", failed && "text-critical") },
+                    times > 1 ? `${one.name} ×${fmt.count(times)}` : one.name,
                   ),
                   h("span", { class: "health__program-line" }, one.line),
                 ),
               ),
             );
           }),
-          running.length > told.length
-            ? h("div", { class: "text-quiet" }, `${fmt.count(running.length - told.length)} more`)
+          alike.length > told.length
+            ? h("div", { class: "text-quiet" }, `${fmt.count(alike.length - told.length)} more`)
             : null,
         ),
   ];

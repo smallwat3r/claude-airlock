@@ -16,6 +16,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { h, render } from "preact";
 import { now } from "/assets/js/clock.js";
 import {
+  alikeOf,
   HealthBoard,
   levelOf,
   levelStops,
@@ -343,4 +344,29 @@ test("of a sample's span, the programs that ran with nothing under them, not tho
   assert.deepEqual(names(250, 260), []);
   // Of one whose end is not known, to the end of what is known
   assert.deepEqual(names(390, 400), ["npm"]);
+});
+
+test("programs of one call alike are told as one, with how many ran", () => {
+  /** @param {string} call @param {string} line @param {boolean} failed */
+  const ran = (call, line, failed = false) => ({
+    ...program(1, 0, 1, line.split(" ")[0] ?? ""),
+    call,
+    line,
+    failed,
+  });
+  const told = alikeOf([
+    ran("c1", "python3 -c work"),
+    ran("c1", "git status"),
+    ran("c1", "python3 -c work", true),
+    ran("c2", "python3 -c work"),
+    ran("c1", "python3 -c work"),
+  ]);
+  assert.deepEqual(
+    told.map(({ one, times, failed }) => [one.call, one.line, times, failed]),
+    [
+      ["c1", "python3 -c work", 3, true],
+      ["c1", "git status", 1, false],
+      ["c2", "python3 -c work", 1, false],
+    ],
+  );
 });

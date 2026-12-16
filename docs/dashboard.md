@@ -390,7 +390,8 @@ The other tabs:
   line turns amber past 75% of the limit and red past 90%. Beside each
   row, its latest value and its peak against its limit. Pointing at a
   moment says every value then, and which commands ran in the 30
-  seconds before it, under why Claude ran them. Drag across the rows to
+  seconds before it, under why Claude ran them, those alike as one line
+  with how many ran. Drag across the rows to
   zoom in, Escape zooms out, and quiet stretches with no samples are
   folded. Once the sandbox had to wait for memory, a fourth row says
   for how much of the time it did, which shows a sandbox short of
