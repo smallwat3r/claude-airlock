@@ -1600,6 +1600,162 @@ class MakerTest(LauncherTest):
         monkeypatch.setattr(stored, "made_trace", counted)
         return made
 
+    def figures_counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        """The transcripts the maker makes the figures of, from now on."""
+        made: list[Path] = []
+        store_figures = maker.store_figures
+
+        def counted(host: Host, path: Path) -> bool:
+            made.append(path)
+            return store_figures(host, path)
+
+        monkeypatch.setattr(maker, "store_figures", counted)
+        return made
+
+    def kept_bytes(self, path: Path) -> int:
+        """What the maker keeps of the conversation of a transcript takes on
+        disk."""
+        kept = stored.kept_files(self.host, path, True)
+        return sum(file.stat().st_size for file in kept if file.exists())
+
+    def test_a_file_of_many_names_is_made_once_a_pass(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # A session gives a long transcript more names by hard link, at no
+        # cost of disk, as conversations and as a subagent of another: each
+        # would be read, made and kept apart. Its latest name alone is
+        path = long_session(self, "claude-proj")
+        names = [
+            path.with_name(f"{uuid.UUID(int=number)}.jsonl") for number in range(20, 25)
+        ]
+        for name in names:
+            os.link(path, name)
+        latest = names[-1]
+        copy = copy_path(self.host, latest)
+        copy.write_bytes(path.read_bytes())
+        later = copy_path(self.host, path).stat().st_mtime + 60
+        os.utime(copy, (later, later))
+        other = self.write_transcript(str(uuid.UUID(int=30)), list(SESSION))
+        theirs = other.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        theirs.parent.mkdir(parents=True)
+        os.link(path, theirs)
+        viewed = self.made_counted(monkeypatch)
+        figured = self.figures_counted(monkeypatch)
+        kept = maker.make_views(self.host)
+        assert kept == maker.Kept(views=1, figures=1, named_again=6)
+        assert viewed == figured == [latest]
+        store = Path(self.host.state.views_dir)
+        assert {one for one in store.rglob("*") if one.is_file()} == {
+            stored.view_file(self.host, latest),
+            stored.figures_file(self.host, latest),
+        }
+        # Nor at the next pass, which says so once, not a line a name
+        maker._passed(self.host, None, maker_start.OVER)
+        said = capsys.readouterr().err
+        assert said.count("nothing kept of 6 conversations whose files are") == 1
+        assert viewed == figured == [latest]
+        # The dashboard makes the view and the figures of another name as a
+        # page asks for them, as of a short conversation
+        assert stored.stored_view(self.host, path) is None
+        assert stored.stored_figures(self.host, path) is None
+        made = Conversations(self.host)
+        view = made.trace(self.host, path, False)
+        assert view.bytes > 0
+        fresh = views.made_trace(self.host, path).view
+        assert json.dumps(everything(view)) == json.dumps(everything(fresh))
+        wait_until(lambda: made.made(self.host, path, False) is not None)
+        assert made.made(self.host, path, False) == figures_read(self.host, path)
+
+    def test_what_is_kept_past_the_room_of_a_project_is_let_go_of(
+        self,
+        sandbox: None,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # A session writes as many long conversations as it likes, each
+        # made into a view: the latest kept first, and none made past them
+        paths = [
+            recorded_session(
+                self,
+                f"claude-{number}",
+                str(uuid.UUID(int=number)),
+                (*SESSION, PADDING),
+            )
+            for number in range(1, 5)
+        ]
+        copied = [copy_path(self.host, path).stat().st_mtime for path in paths]
+        assert copied == sorted(set(copied))
+        assert maker.make_views(self.host) == maker.Kept(views=4, figures=4)
+        latest, second, *older = reversed(paths)
+        held = {path: self.kept_bytes(path) for path in paths}
+        bound = held[latest] + held[second] // 2
+        every = stored.MOST_STORED.every
+        monkeypatch.setattr(stored, "MOST_STORED", stored.StoreBound(bound, every))
+        with open(older[-1], "a") as transcript:
+            transcript.write(json.dumps(a_call(2)) + "\n")
+        made = self.made_counted(monkeypatch)
+        assert maker.make_views(self.host) == maker.Kept(views=0, figures=0, past=2)
+        assert made == []
+        assert [self.kept_bytes(path) for path in older] == [0, 0]
+        for path in (latest, second):
+            assert stored.stored_view(self.host, path) is not None
+            assert stored.stored_figures(self.host, path) is not None
+        # Past its bound by the last one kept alone
+        place = stored.view_file(self.host, latest).parent
+        assert sum(one.stat().st_size for one in place.iterdir()) - held[second] < bound
+        # A later one is made, and the oldest kept let go of, said
+        newest = recorded_session(
+            self, "claude-5", str(uuid.UUID(int=5)), (*SESSION, PADDING)
+        )
+        maker._passed(self.host, None, maker_start.OVER)
+        assert made == [newest]
+        assert self.kept_bytes(second) == 0
+        for path in (newest, latest):
+            assert stored.stored_view(self.host, path) is not None
+        said = capsys.readouterr().err
+        assert "1 views and the figures of 1 conversations kept" in said
+        assert "nothing kept of 3 conversations past the latest" in said
+
+    def test_other_projects_stores_give_room_the_longest_written_first(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        # As many projects as the user has: past the room of all, what a
+        # project no session ran in lately keeps goes first, the one whose
+        # session runs has the room of one
+        path = long_session(self, "claude-proj")
+        elsewhere = Path(self.host.state.views_dir, "-elsewhere")
+        elsewhere.mkdir(parents=True)
+        files = [
+            elsewhere / f"{uuid.UUID(int=number)}{suffix}"
+            for number, suffix in enumerate(stored.STORED_SUFFIXES, 40)
+        ]
+        # Nor what is not kept of a conversation, or a saving underway
+        others = [elsewhere / "notes.txt", elsewhere / f".x{views.SAVING_SUFFIX}"]
+        began = time.time() - 3600
+        for at, file in enumerate((*others, *files)):
+            file.write_bytes(b"x" * 1000)
+            os.utime(file, (began + at, began + at))
+        most = 1 << 30
+        room = stored.StoreBound(most, most + 2500)
+        monkeypatch.setattr(stored, "MOST_STORED", room)
+        kept = maker.make_views(self.host)
+        assert kept == maker.Kept(views=1, figures=1, elsewhere=2)
+        assert [file.exists() for file in (*others, *files)] == [
+            True,
+            True,
+            False,
+            False,
+            True,
+            True,
+        ]
+        assert stored.stored_view(self.host, path) is not None
+        said = maker._not_kept(kept)
+        assert len(said) == 1
+        assert said[0].startswith("2 files of other projects' views and figures")
+
     def test_one_a_session_of_its_time_still_runs_is_made_once_while_it_does(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):

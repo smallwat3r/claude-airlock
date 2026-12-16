@@ -41,7 +41,14 @@ and the dashboard would give for good what a busier hour left out. Of a
 view not kept as a session of its time still ran, the maker notes as
 much, and does not make it again while that holds (see
 still_unsettled). Nor one whose making failed, while its files are as
-they were (see failed_before)."""
+they were (see failed_before).
+
+What is kept is bounded on disk, of a project and of all of them, the
+latest kept first (see MOST_STORED and pruned_views), and is kept of a
+file once, by the latest of its names (see identities): a session gives
+a transcript as many names as it likes at no cost of disk. The dashboard
+makes what is not kept as a page asks for it, as it does of a short
+conversation."""
 
 from __future__ import annotations
 
@@ -53,13 +60,14 @@ import math
 import os
 import tempfile
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import closing, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from ...budget import Spent
-from ...files import NotRead, json_object, private_dir, read_plain, stamp_of
+from ...files import NotRead, file_id, json_object, private_dir, read_plain, stamp_of
 from ...projects import (
     TRANSCRIPT_SUFFIX,
     own_dir_name,
@@ -81,6 +89,17 @@ from ..trace.views import (
     made_trace,
 )
 from .figures import FiguresMade, figures_made, figures_reading, light_figures
+
+
+@dataclass(frozen=True)
+class StoreBound:
+    """The most bytes what the maker keeps takes on disk, see
+    pruned_views: of a project, its views, the figures of its
+    conversations and what it noted of them, and of every project."""
+
+    project: int
+    every: int
+
 
 # What the file of a view ends with
 VIEW_SUFFIX = ".sqlite"
@@ -137,6 +156,21 @@ SQLITE_BESIDE = ("-journal", "-wal", "-shm")
 # a trace (see TRACE_BYTES of views.py): the view of one that holds more
 # is not kept, giving it would have the dashboard read all of that
 MOST_DIGESTED = TRACE_BYTES
+# The most what the maker keeps takes on disk, see StoreBound. Measured
+# on nine long conversations here, a view takes 0.05 to 0.52 times what
+# its transcripts hold, 0.3 of all of them: the project with the most
+# has 59 long conversations of 1.3 GB, whose views would take some 400
+# MB, 680 MB at the most. A project's is held to three times that, and
+# all of them to four of those, the latest kept first: the dashboard
+# makes the view of another as a page opens it, as it does of a short
+# one. A session can write what makes views of three times its bytes,
+# calls of Bash and their results: it fills its project's with 700 MB
+# of transcripts of its own
+MOST_STORED = StoreBound(project=2 << 30, every=8 << 30)
+# What the names of what the maker keeps of a conversation end with: its
+# view, what it noted of one not kept or whose making failed, and its
+# figures
+STORED_SUFFIXES = (VIEW_SUFFIX, UNSETTLED_SUFFIX, FAILED_SUFFIX, FIGURES_SUFFIX)
 
 # Of each file, its name below its place, then its stamp as stat_stamp
 # has it, none where it is not there: [name, device, inode, length,
@@ -273,6 +307,21 @@ def made_of_files(host: Host, transcript: Path) -> MadeOf:
     removed = removed_subagents(host, transcript)
     copies = [copy_path(host, path) for path in (*transcripts, *removed)]
     return MadeOf(transcripts, removed, copies)
+
+
+def identities(made_of: MadeOf) -> frozenset[tuple[int, int]]:
+    """Which files the transcripts of a conversation are, by its files (see
+    made_of_files): the device and inode of each that is there (see
+    file_id of files.py), not through a link. A session gives a file as
+    many names as it likes, in its directory of transcripts and in those
+    of its subagents, at no cost of disk, each listed as a conversation or
+    a subagent of its own. The launcher's copies are its own, one of each
+    name."""
+    found: set[tuple[int, int]] = set()
+    for path in made_of.transcripts:
+        with suppress(OSError):
+            found.add(file_id(os.stat(path, follow_symlinks=False)))
+    return frozenset(found)
 
 
 def _stamped(path: Path, top: Path) -> list[str | int]:
@@ -814,42 +863,158 @@ def _saving(name: str) -> bool:
     )
 
 
+def kept_files(host: Host, transcript: Path, viewed: bool) -> tuple[Path, ...]:
+    """Where what the maker keeps of the conversation of a transcript is:
+    its figures, and of one whose view it makes (viewed), that view and
+    what it notes of one not kept or whose making failed."""
+    figures = figures_file(host, transcript)
+    if not viewed:
+        return (figures,)
+    made = (unsettled_file(host, transcript), failed_file(host, transcript))
+    return (figures, view_file(host, transcript), *made)
+
+
+class Room:
+    """The room the store of a project leaves what the maker keeps of its
+    conversations, see MOST_STORED: of each in turn, the latest first,
+    while what is kept of those before it takes less than
+    MOST_STORED.project. The latest is kept whole, past that if it must
+    be: one past it alone would be made at each pass and let go of at
+    the next. Of the conversations whose view is made, viewed."""
+
+    def __init__(self, host: Host, viewed: Collection[Path]) -> None:
+        self._host = host
+        self._viewed = viewed
+        # What is kept of the conversations taken so far
+        self.held = 0
+
+    @property
+    def left(self) -> bool:
+        """Whether the next conversation is kept."""
+        return self.held < MOST_STORED.project
+
+    def files(self, transcript: Path) -> tuple[Path, ...]:
+        """Where what is kept of the conversation of a transcript is, see
+        kept_files."""
+        return kept_files(self._host, transcript, transcript in self._viewed)
+
+    def took(self, transcript: Path) -> tuple[Path, ...]:
+        """Count what is kept of the conversation of a transcript as it is
+        now, the next in turn, and where it is."""
+        files = self.files(transcript)
+        self.held += sum(_size(file) or 0 for file in files)
+        return files
+
+
+class Pruned(NamedTuple):
+    """What pruned_views let go of: how many files, of how many of the
+    conversations listed nothing is kept past the room of their project's
+    store (see Room), and how many files of other projects' stores were
+    let go of for the room of all of them."""
+
+    removed: int
+    past: int
+    elsewhere: int
+
+
 def pruned_views(
-    host: Host, listed: Collection[Path], figured: Collection[Path]
-) -> int:
+    host: Host, listed: Collection[Path], figured: Iterable[Path]
+) -> Pruned:
     """Remove the views kept of a project's conversations and what was
     noted of those not kept (see note_unsettled and note_failed), but
     those of the transcripts listed, the latest long to make (see
     make_views of maker.py): of a conversation past the latest, gone, or
     no longer long to make (see long_to_make), whose view may hold what
     the launcher let go of since. And the figures kept (see
-    store_figures), but those of the transcripts figured, the latest.
-    And what a saving cut short left (see _saving), none of which
-    is underway: by the lock of the project's makers, see maker.py. How
-    many were removed."""
-    kept = {view_file(host, path) for path in listed}
-    kept |= {unsettled_file(host, path) for path in listed}
-    kept |= {failed_file(host, path) for path in listed}
-    kept |= {figures_file(host, path) for path in figured}
-    places = {file.parent for file in kept}
-    places |= {Path(host.state.views_dir, d.name) for d in own_transcript_dirs(host)}
+    store_figures), but those of the transcripts figured, the latest
+    first, among which those listed are. Of those, what the room of the
+    project's store leaves, the latest kept first (see Room). And what a
+    saving cut short left (see _saving), none of which is underway: by
+    the lock of the project's makers, see maker.py. Then what other
+    projects' stores keep, past the room of all (see _pruned_elsewhere).
+    What was let go of, see Pruned."""
+    room = Room(host, listed)
+    kept: set[Path] = set()
+    places = {Path(host.state.views_dir, d.name) for d in own_transcript_dirs(host)}
+    past = 0
+    for path in figured:
+        if room.left:
+            files = room.took(path)
+            kept.update(files)
+        else:
+            files = room.files(path)
+            past += 1
+        places.update(file.parent for file in files)
+    removed = sum(_pruned_in(place, kept) for place in places)
+    return Pruned(removed, past, _pruned_elsewhere(host, places))
+
+
+def _pruned_in(place: Path, kept: Collection[Path]) -> int:
+    """Remove what the maker keeps of conversations in a place of the
+    store (see STORED_SUFFIXES), but what is kept, and what a saving cut
+    short left there. How many were removed."""
+    try:
+        entries = list(os.scandir(place))
+    except OSError:
+        return 0
     removed = 0
-    for place in places:
+    for entry in entries:
+        name = entry.name
+        saving = _saving(name)
+        stored = name.endswith(STORED_SUFFIXES) and Path(entry.path) not in kept
+        if (saving or stored) and not entry.is_dir(follow_symlinks=False):
+            with suppress(FileNotFoundError):
+                os.unlink(entry.path)
+                removed += 1
+    return removed
+
+
+def _stored_elsewhere(
+    host: Host, places: Collection[Path]
+) -> list[tuple[int, int, str]]:
+    """What the maker keeps of conversations in the places of the store but
+    those given (see STORED_SUFFIXES), not through a link: when each was
+    last written, in nanoseconds, its length and its path. Not what a
+    saving left, which another project's maker may be writing."""
+    try:
+        tops = list(os.scandir(host.state.views_dir))
+    except OSError:
+        return []
+    found: list[tuple[int, int, str]] = []
+    for top in tops:
+        if not top.is_dir(follow_symlinks=False) or Path(top.path) in places:
+            continue
         try:
-            entries = list(os.scandir(place))
+            entries = list(os.scandir(top.path))
         except OSError:
             continue
         for entry in entries:
-            name = entry.name
-            saving = _saving(name)
-            view = (
-                name.endswith(
-                    (VIEW_SUFFIX, UNSETTLED_SUFFIX, FAILED_SUFFIX, FIGURES_SUFFIX)
-                )
-                and Path(entry.path) not in kept
-            )
-            if (saving or view) and not entry.is_dir(follow_symlinks=False):
-                with suppress(FileNotFoundError):
-                    os.unlink(entry.path)
-                    removed += 1
+            with suppress(OSError):
+                if entry.name.endswith(STORED_SUFFIXES) and entry.is_file(
+                    follow_symlinks=False
+                ):
+                    about = entry.stat(follow_symlinks=False)
+                    found.append((about.st_mtime_ns, about.st_size, entry.path))
+    return found
+
+
+def _pruned_elsewhere(host: Host, places: Collection[Path]) -> int:
+    """Remove what the stores of other projects keep, in the places of the
+    store but those of a project given, the longest written first, while
+    it takes more than the room of all leaves once that project has the
+    room of one (MOST_STORED.every less MOST_STORED.project): what a
+    project no session ran in lately keeps goes first, and the one whose
+    session runs has all the room it may take. How many files were
+    removed."""
+    found = sorted(_stored_elsewhere(host, places))
+    held = sum(size for _, size, _ in found)
+    room = MOST_STORED.every - MOST_STORED.project
+    removed = 0
+    for _, size, path in found:
+        if held <= room:
+            break
+        with suppress(FileNotFoundError):
+            os.unlink(path)
+            removed += 1
+        held -= size
     return removed

@@ -3,8 +3,9 @@
 the dashboard (see maker_start.py). It makes the figures of each of the
 project's latest conversations that has none to give, the latest first,
 then the view of each long one, then, once the session is over, those
-of what it wrote, and ends. The dashboard gives a page those rather
-than make them as the page waits.
+of what it wrote, and ends: of each file once, and within the room of
+the project's store (see make_views). The dashboard gives a page those
+rather than make them as the page waits.
 
 A process of its own, at the lowest priority (NICENESS): a long
 conversation takes seconds of a CPU to make the view of, and the
@@ -38,22 +39,26 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import suppress
 from pathlib import Path
 from typing import IO, NamedTuple
 
 from ...files import locked
 from ...report.session_trace import TRACE_SECONDS
+from ...report.shown import size
 from ...settings import Host
 from ..data.conversations import conversation_files, opens
 from ..data.stored import (
+    MOST_STORED,
     MadeOf,
     RecordsHeld,
+    Room,
     Stamps,
     digestible,
     failed_before,
     figures_kept_as_made,
+    identities,
     kept_as_made,
     long_to_make,
     made_by,
@@ -93,57 +98,101 @@ MOST_MEMORY = 2 << 30
 
 class Kept(NamedTuple):
     """What a pass of the maker kept: how many views, and of how many
-    conversations the figures."""
+    conversations the figures. And what it did not: of how many
+    conversations nothing, as other names of the files of a later one
+    (see _Listing), and as past the room of the project's store, and how
+    many files of other projects' stores it let go of, see Pruned."""
 
     views: int
     figures: int
+    named_again: int = 0
+    past: int = 0
+    elsewhere: int = 0
+
+
+class _Listing(NamedTuple):
+    """The conversations of a project a pass of the maker makes, see
+    make_views: those whose figures it makes, the latest first, with
+    their files (see made_of_files), those of them whose view it makes,
+    and how many it passed over as other names of their files."""
+
+    figured: dict[Path, MadeOf]
+    viewed: set[Path]
+    named_again: int
+
+
+def _listed(host: Host) -> _Listing:
+    """The conversations of a project a pass makes, see _Listing: of the
+    latest (see conversation_files), those a page can open (see opens of
+    conversations.py, which bounds a name so that every name made of it
+    fits) whose transcripts hold no more than the dashboard digests (see
+    digestible), each of files no later one is of (see identities): a
+    session gives a transcript, its own or a subagent's, as many names
+    as it likes at no cost of disk, each made apart would be read, made
+    and kept apart. Of those, the view of each long to make, see
+    long_to_make. The files of each are listed once a pass."""
+    files, _ = conversation_files(host)
+    records = RecordsHeld(host)
+    figured: dict[Path, MadeOf] = {}
+    taken: set[tuple[int, int]] = set()
+    named_again = 0
+    for path in files:
+        if not opens(path.stem):
+            continue
+        made_of = made_of_files(host, path)
+        if not digestible(made_of):
+            continue
+        found = identities(made_of)
+        if not found.isdisjoint(taken):
+            named_again += 1
+            continue
+        taken |= found
+        figured[path] = made_of
+    viewed = {
+        path for path, made_of in figured.items() if long_to_make(made_of, records)
+    }
+    return _Listing(figured, viewed, named_again)
 
 
 def make_views(host: Host, stop: threading.Event | None = None) -> Kept:
     """Make the figures of each of a project's latest conversations that
-    have none to give, the latest first (see conversation_files), and
-    keep them (see store_figures), then the view of each that is long to
-    make (see long_to_make), and keep those that are to be kept (see
-    store_view), once what was kept of the others is let go of (see
-    pruned_views). The figures first: a dashboard that starts lists every
-    conversation, and opens few. Of one a page cannot open (see opens of
-    conversations.py, which bounds its name so that every name made of
-    it fits), or whose transcripts hold more than the dashboard digests
-    (see digestible), nothing. The files of each are listed once a pass,
-    see made_of_files. Stopped between two once stop is set. One that
-    cannot be made is said to the log and passed over."""
-    files, _ = conversation_files(host)
-    records = RecordsHeld(host)
-    figured: dict[Path, MadeOf] = {}
-    for path in files:
-        if opens(path.stem):
-            made_of = made_of_files(host, path)
-            if digestible(made_of):
-                figured[path] = made_of
-    viewed = {
-        path: made_of
-        for path, made_of in figured.items()
-        if long_to_make(made_of, records)
-    }
-    pruned_views(host, viewed, figured)
-    figures = _kept(host, figured, stop, _figures_made)
-    return Kept(_kept(host, viewed, stop, _view_made), figures)
+    have none to give, the latest first (see _listed), and keep them (see
+    store_figures), then the view of each that is long to make, and keep
+    those that are to be kept (see store_view), once what was kept of
+    the others is let go of (see pruned_views), within the room of the
+    project's store (see Room of stored.py): the next is not made once
+    it is full, and what the pass kept past it is let go of as it ends.
+    The figures first: a dashboard that starts lists every conversation,
+    and opens few. Stopped between two once stop is set. One that cannot
+    be made is said to the log and passed over."""
+    listing = _listed(host)
+    before = pruned_views(host, listing.viewed, listing.figured)
+    figures = _kept(host, listing, listing.figured, stop, _figures_made)
+    views = _kept(host, listing, listing.viewed, stop, _view_made)
+    after = pruned_views(host, listing.viewed, listing.figured)
+    elsewhere = before.elsewhere + after.elsewhere
+    return Kept(views, figures, listing.named_again, after.past, elsewhere)
 
 
 def _kept(
     host: Host,
-    listed: dict[Path, MadeOf],
+    listing: _Listing,
+    chosen: Collection[Path],
     stop: threading.Event | None,
     made: Callable[[Host, Path, Stamps], bool],
 ) -> int:
-    """Make what made makes of each conversation listed, in turn, until
-    stop is set, see make_views: given the stamps of its files as they
-    are then, see view_stamps. How many it kept."""
+    """Make what made makes of each conversation listed that is chosen, in
+    turn, until stop is set or the room of the project's store is full
+    (see Room), see make_views: given the stamps of its files as they are
+    then, see view_stamps. How many it kept."""
     kept = 0
-    for path, made_of in listed.items():
-        if stop is not None and stop.is_set():
+    room = Room(host, listing.viewed)
+    for path, made_of in listing.figured.items():
+        if (stop is not None and stop.is_set()) or not room.left:
             break
-        kept += made(host, path, view_stamps(host, path, made_of))
+        if path in chosen:
+            kept += made(host, path, view_stamps(host, path, made_of))
+        room.took(path)
     return kept
 
 
@@ -256,7 +305,8 @@ def _read_to_end(stream: IO[bytes], over: threading.Event) -> None:
 
 def _passed(host: Host, stop: threading.Event | None, said: str) -> None:
     """One pass over the views of a project, under its lock, said to the
-    log with how many were kept and how long it took."""
+    log with how many were kept and how long it took, and what was not
+    kept and why, see _not_kept."""
     began = time.monotonic()
     with locked(project_file(host, LOCK_SUFFIX)):
         kept = make_views(host, stop)
@@ -266,6 +316,32 @@ def _passed(host: Host, stop: threading.Event | None, said: str) -> None:
         f" {kept.figures} conversations kept in {took:.1f} s",
         file=sys.stderr,
     )
+    for not_kept in _not_kept(kept):
+        print(f"{time.ctime()}: {said}, {not_kept}", file=sys.stderr)
+
+
+def _not_kept(kept: Kept) -> list[str]:
+    """What a pass did not keep, as the log says it, by how many of each:
+    a line of each reason, none of those it does not apply to."""
+    said = []
+    if kept.named_again:
+        said.append(
+            f"nothing kept of {kept.named_again} conversations whose files"
+            " are those of a later one, other names of them"
+        )
+    if kept.past:
+        said.append(
+            f"nothing kept of {kept.past} conversations past the latest, what"
+            f" is kept of those takes the {size(MOST_STORED.project)} a"
+            " project's may"
+        )
+    if kept.elsewhere:
+        said.append(
+            f"{kept.elsewhere} files of other projects' views and figures let"
+            f" go of, the longest written first, all of them took more than"
+            f" the {size(MOST_STORED.every)} they may"
+        )
+    return said
 
 
 def _said_ready() -> None:
