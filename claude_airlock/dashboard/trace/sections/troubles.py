@@ -34,10 +34,12 @@ MOST_TROUBLES = 50
 LOOKED_AT = 200
 # A line that names what went wrong, as programs write it: an error or an
 # exception by its name, a compiler's error, git's fatal, what failed, a
-# place refused or not found
+# place refused or not found. A name is taken whole from where it begins,
+# not from each dot in it: a line of a session's output can be a name of
+# any length, and a look from each dot would take as long as its square
 _CAUSE = re.compile(
-    r"\b(?:[A-Za-z_.]*(?:Error|Exception)|error|ERROR|fatal|FAIL(?:ED)?|failed|"
-    r"denied|refused|not found|No such file)\b"
+    r"(?:(?<![A-Za-z_.])[A-Za-z_.]*(?:Error|Exception)|\b(?:error|ERROR|fatal"
+    r"|FAIL(?:ED)?|failed|denied|refused|not found|No such file))\b"
 )
 # The lines that say a command failed and no more: Claude Code's exit
 # code, make's own line after the command it ran, and a count of what

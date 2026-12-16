@@ -5,6 +5,8 @@ line that says what went wrong."""
 
 from __future__ import annotations
 
+import time
+
 from claude_airlock.dashboard.trace.sections.troubles import (
     MOST_TROUBLES,
     Troubles,
@@ -78,6 +80,38 @@ def test_the_line_that_says_what_went_wrong_is_the_last_that_names_an_error():
     tally = "FAILED t.py::a - x\n===== 1 failed, 2 passed in 0.12s =====\n"
     assert cause_of(tally) == "FAILED t.py::a - x"
     assert cause_of("") == cause_of(None) == ""
+
+
+def test_an_error_is_named_however_its_name_is_written():
+    named = [
+        "ValueError: bad value",
+        "requests.exceptions.ConnectionError: refused",
+        "pkg.v1.ConfigError raised",
+        "java.lang.NullPointerException",
+        "HTTP2ProtocolError",
+        "_private.Error",
+    ]
+    for line in named:
+        assert cause_of(f"{line}\nthen more\n") == line
+    assert cause_of("Errors happen\nthe last\n") == "the last"
+
+
+def took(output: str) -> float:
+    """The seconds the line that says what went wrong takes to find."""
+    began = time.monotonic()
+    cause_of(output)
+    return time.monotonic() - began
+
+
+def test_a_line_of_one_long_name_takes_no_longer_than_its_length():
+    # A session writes what its calls put out: a line of a name with a
+    # dot every other letter is looked at as fast as one of words of its
+    # length, timed against each other on the one machine, as CI's macOS
+    # runner is many times slower than another
+    length = 1 << 17
+    dotted = "a." * (length // 2)
+    words = ("the cat sat on the mat " * length)[:length]
+    assert any(took(dotted) < 10 * took(words) for _ in range(3))
 
 
 def test_the_line_said_is_on_one_line_cleaned_and_cut():
