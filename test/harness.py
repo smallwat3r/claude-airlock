@@ -51,6 +51,20 @@ atexit.register(shutil.rmtree, COMPILED, ignore_errors=True)
 # The launcher as its first line runs it, isolated, and told on the command
 # line where to compile to: it reads no PYTHONPYCACHEPREFIX
 LAUNCH = (sys.executable, "-I", "-X", f"pycache_prefix={COMPILED}", str(LAUNCHER))
+# The same, with the clocks of the dashboard a session starts held off for
+# so many seconds: a check that launches one asks what the session does
+# with it, not how fast the machine is. Under a busy runner, a launch has
+# taken longer than either to reach its session, which then started the
+# dashboard in the background (START_AFTER of sidecar.py), or ended the
+# maker of the views as not ready (READY_SECONDS of maker_start.py).
+HELD_OFF = 600.0
+HOLD_OFF = (
+    "import runpy, sys; sys.path.append(sys.argv[1]);"
+    " from claude_airlock.dashboard.host import maker_start, sidecar;"
+    f" sidecar.START_AFTER = maker_start.READY_SECONDS = {HELD_OFF};"
+    " sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+UNHURRIED = (*LAUNCH[:-1], "-c", HOLD_OFF, str(ROOT), str(LAUNCHER))
 # Where the temporary directories fold case, as on macOS, every check's
 # project has files to hide in one, which refuses its launch: the launches
 # go ahead there, as the user can have them (see folding.py)
@@ -437,8 +451,9 @@ class LauncherTest:
         if session:
             environment["FAKE_SESSION"] = session
         made = self.views_made()
+        started = environment["CLAUDE_AIRLOCK_DASHBOARD"] != "0"
         process = subprocess.run(
-            [*LAUNCH, *args],
+            [*(UNHURRIED if started else LAUNCH), *args],
             cwd=cwd or self.project,
             env=environment,
             stdin=subprocess.DEVNULL,
@@ -452,7 +467,9 @@ class LauncherTest:
             # for
             deadline = time.monotonic() + 60
             while self.views_made() == made:
-                assert time.monotonic() < deadline, "the views were never made"
+                assert time.monotonic() < deadline, (
+                    f"the views were never made, the launcher said: {process.stderr}"
+                )
                 time.sleep(0.01)
         return Result(process, self.calls())
 
