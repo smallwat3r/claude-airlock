@@ -262,7 +262,7 @@ class Commands:
         command line, how it ended, whether it went wrong, the call it ran
         under by what follows it, and when it opened its connections.
         Each call once, by what follows it, with its tool, why it was made
-        and whether it failed."""
+        and how it ended, as the list says it (see Command.said)."""
         calls: dict[str, dict] = {}
         programs = []
         for command in self.kept[: TREE.programs]:
@@ -273,7 +273,11 @@ class Commands:
                     "i": under.get("i"),
                     "tool": under.get("tool", ""),
                     "why": shortened(str(under.get("why") or ""), TREE.why),
+                    "done": under.get("done", False),
                     "failed": under.get("failed"),
+                    "exit": under.get("exit"),
+                    "meaning": shortened(str(under.get("meaning") or ""), TREE.why),
+                    "interrupted": under.get("interrupted", False),
                 }
             line = " ".join(map(flat, command.argv or (command.program,)))
             programs.append(

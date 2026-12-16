@@ -213,15 +213,36 @@ def test_the_tree_says_each_call_once_and_holds_the_first_programs(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(commands_section, "TREE", TreeBounds(programs=2, why=10))
-    under = {"follow": "3", "i": 4, "tool": "bash", "failed": False, "why": "w" * 20}
+    under = {
+        "follow": "3",
+        "i": 4,
+        "tool": "bash",
+        "done": True,
+        "failed": False,
+        "exit": 1,
+        "meaning": "m" * 20,
+        "interrupted": False,
+        "seconds": 2.0,
+        "why": "w" * 20,
+    }
     commands = made_commands([ran(10 + n, 1, "echo", when=n) for n in range(3)])
     kept = tuple(dataclasses.replace(one, under=under) for one in commands.kept)
     tree = dataclasses.replace(commands, kept=kept).tree()
     assert len(tree["programs"]) == 2
     assert (tree["all"], tree["kept"]) == (3, 3)
     assert [one["call"] for one in tree["programs"]] == ["3", "3"]
+    # How it ended as the list says it, what its exit code means cut short
     assert tree["calls"] == {
-        "3": {"i": 4, "tool": "bash", "why": "w" * 10 + "...", "failed": False}
+        "3": {
+            "i": 4,
+            "tool": "bash",
+            "why": "w" * 10 + "...",
+            "done": True,
+            "failed": False,
+            "exit": 1,
+            "meaning": "m" * 10 + "...",
+            "interrupted": False,
+        }
     }
 
 
