@@ -57,10 +57,10 @@ Documentation:
 
 - [The sandbox](docs/sandbox.md): what is mounted, hidden and hardened,
   the check when a session ends, and the opt-in doors
-- [Reviewing a session](docs/trace.md): `--trace` and the records behind
-  it
 - [Line mode](docs/line-mode.md): the default interface
 - [The dashboard](docs/dashboard.md): every session in a browser
+- [Reviewing a session](docs/trace.md): `--trace` and the records behind
+  it
 - [The image](docs/image.md): its features, and adding your own
 
 ## Requirements
@@ -150,7 +150,205 @@ native UI does:
 CLAUDE_AIRLOCK_LINE_MODE=0 claude-airlock   # then /login
 ```
 
-### Settings
+## Line mode
+
+![Line mode demo](docs/img/line-mode-demo.gif)
+
+Sessions run in line mode by default: Claude Code with a simpler
+interface. You type at a prompt, and above it the session's actions
+appear as they happen:
+
+- each command with the connections it made and the process behind
+  each, recorded from outside the sandbox, and the files it changed
+- refused connections, failed commands, writes outside the project and
+  possible prompt injection, in bold red
+- the tokens of each step, and the time, cost and network use of each
+  turn
+- Claude's progress notes, and the latest of its thinking while it
+  thinks
+
+It only ever adds lines and never redraws them, so it works the same in
+a terminal, an Emacs shell buffer or a file. `/show 7` shows a call in
+full, `/copy` copies a reply, `/btw` asks a side question, `/bg` and
+`/stop` deal with what is running, and `/rewind` puts files back. `CLAUDE_AIRLOCK_LINE_MODE=0` brings back the native UI.
+See [docs/line-mode.md](docs/line-mode.md).
+
+## The dashboard
+
+Every session on the machine, for every project, in one browser tab.
+Watch Claude work as it happens, or go back over anything a session
+did, down to a single command or connection. It shows what the launcher
+recorded from outside the sandbox, so you see what really happened, not
+only what Claude said it did.
+
+![The timeline of a conversation of six turns, the pauses between them
+folded: under the turns and the model's steps, a lane for each tool
+with Agent calls running for minutes, failed Bash runs in red, a lane
+for each of eight subagents, the connections with the refused ones in
+red, and the sandbox's memory and CPU rising under the test
+runs](docs/img/dashboard-timeline.png)
+
+- **Live.** The running sessions with their memory, CPU, processes,
+  calls, failures, subagents, cost and network, and a log of what they
+  all do. An alert pops up when the egress proxy denies a request, a
+  secrets file is opened or a sandbox nearly runs out of memory.
+- **Where the time went.** Each conversation on a timeline: your
+  prompts, the model's steps, every tool call and subagent, the
+  connections, and the sandbox's memory and CPU underneath, so a spike
+  sits under what caused it.
+- **What went wrong.** Failed calls, refused connections and risky git
+  commands, such as a force push or a skipped hook, listed first, each
+  linked to what led to it.
+- **Every command.** The programs the sandbox ran as a tree over time,
+  each under the one that started it, with its command line, why Claude
+  ran it, how it ended and where it connected.
+- **Every file.** A map of the files changed, sized by the lines
+  changed, then the diff of each edit, and what Claude read and
+  searched.
+- **Every connection.** Each host reached, with its traffic each way
+  and what was refused or denied, and a diagram of which projects
+  reached which hosts.
+- **Health.** Memory, CPU and processes over time, in amber and red as
+  they near their limits, with the commands that were running at each
+  moment.
+- **What Claude was told.** The instruction files it read, the hooks
+  that ran and anything that looks like planted instructions.
+
+![The tree of a conversation's 147 programs over an hour: Claude Code
+at the top, under it each shell and what it started, make, uv and
+Python, each as long as it ran, eight test workers side by side, the
+runs that failed in red, and the quiet stretches
+folded](docs/img/dashboard-commands.png)
+
+![A conversation's health zoomed in on a quarter of an hour: memory
+rising to 91% of its 4 GB limit, red at the top, while the tests ran on
+eight workers, CPU peaks in amber, and the tooltip at the peak with each
+value against its limit and the commands that ran just
+before](docs/img/dashboard-health.png)
+
+![Which projects reached which hosts: bands from four projects to the
+hosts they connected to, as thick as their connections, most of them to
+the model's API, and the refused connections in
+red](docs/img/dashboard-network.png)
+
+Start it, or find its address:
+
+```
+claude-airlock --dashboard           # print the address to open, Ctrl-C to let it go
+claude-airlock --dashboard --url     # print the address alone, while a session runs
+claude-airlock --dashboard --new-key # a new key, locking out browsers that had the old one
+```
+
+- **When it runs.** A session starts it once the session has lasted ten
+  seconds, and the last session to end removes it, unless `--dashboard`
+  is holding it open. `CLAUDE_AIRLOCK_DASHBOARD=always` leaves it up
+  after the last session, `0` keeps sessions from starting it.
+- **Where.** On the host's loopback only, at
+  `http://airlock.localhost:29480` or the next free port. The address `--dashboard` prints lets one browser
+  in, once, within a minute.
+- **Kept apart from the sessions.** It runs in its own container, on
+  networks no session is on, and its key is stored where no session can
+  read it. It only reads, and shows what sessions wrote as text, so a
+  transcript cannot run anything in your browser.
+- **Ctrl-K** searches everything, `/` filters the page and `?` lists the
+  keys.
+
+See [docs/dashboard.md](docs/dashboard.md) for the pages, searching and
+the keys.
+
+## Reviewing a session
+
+`claude-airlock --trace` shows what the latest session in the project
+did, in order: what it ran and why, what it wrote, and what it reached
+on the network.
+
+```
+2026-01-02 10:02:41  claude   bash        [1] $ npm ci
+2026-01-02 10:02:41  claude   bash        why: Install the dependencies
+2026-01-02 10:02:41  claude   bash        result: ok, 8.2s, 14 lines out
+2026-01-02 10:02:42  sandbox  net         [n1..n4] tcp/https registry.npmjs.org (104.16.3.35):443  opened  x4
+```
+
+Lines marked `claude` come from the transcript. Lines marked `sandbox`
+were recorded from outside the container. `--trace --follow` shows the
+same lines live, and `--trace stats` sums up every session of the
+project. See [docs/trace.md](docs/trace.md).
+
+## Editor integration
+
+Point your editor's Claude Code integration at `claude-airlock` instead
+of `claude`. For Emacs with
+[claude-code.el](https://github.com/stevemolitor/claude-code.el):
+
+```elisp
+(setq claude-code-program (executable-find "claude-airlock"))
+```
+
+Each claude-code.el buffer gets its own container (named after
+`CLAUDE_BUFFER_NAME`), so several sessions on one project work side by
+side. It runs in line mode, so no terminal emulator is needed:
+`claude-airlock` works the same from `M-x shell`.
+
+`--unlisted` is for sessions nobody will come back to, such as an
+editor command that commits. Line mode's `/resume` does not offer them
+and `--continue` skips them, but they are recorded and traced like any
+other session, and `/resume ID` still resumes one. It only applies to a
+new session, not with `--resume`, `--continue` or `--session-id`.
+
+## Reaching a session from elsewhere
+
+With `CLAUDE_AIRLOCK_TMUX=1` each session runs in its own tmux on the
+host, and `claude-airlock --attach` reaches it from another terminal,
+such as your phone or laptop over SSH. The launcher opens no port: how
+you reach the host is up to you. With [Tailscale](https://tailscale.com)
+on the host and the device:
+
+```
+# On the host
+tailscale up --ssh                   # or your own sshd, over the tailnet
+CLAUDE_AIRLOCK_TMUX=1 claude-airlock
+
+# From the device
+ssh you@host                         # by its name on the tailnet
+claude-airlock --attach              # this project's session, or the only one
+claude-airlock --attach proj-2       # one of several, by the name --attach lists
+claude-airlock --attach --list       # list them without attaching
+```
+
+- **Detach** with Ctrl-a then d, or close the terminal or the SSH
+  connection: the session carries on. `/exit` or Ctrl-C twice end it as
+  usual.
+- **When the session ends**, its window stays until you press Enter, so
+  you can read the summary and the check.
+- **Several terminals** can attach at once. The window takes the size of
+  the one used last.
+- **tmux stays out of the way**: no status bar, and Esc reaches the
+  session at once. Scrollback lives in tmux's history (50,000 lines):
+  Ctrl-a then [ scrolls back, q leaves.
+- **The prefix is Ctrl-a**, leaving Ctrl-b to the session. Ctrl-a twice
+  sends one Ctrl-a through.
+- **The tmux config** is `~/.config/claude-airlock/tmux.conf`, never your
+  own `~/.tmux.conf`. tmux config can run commands on the host, so like
+  [the config file](#the-config-file) it must stay out of every directory
+  a session is given. It is read after the launcher's own settings, so
+  it can change any of them:
+
+  ```
+  # ~/.config/claude-airlock/tmux.conf
+  set -g mouse on      # the wheel scrolls back, a drag selects in tmux
+  set -g prefix C-]
+  bind C-] send-prefix
+  ```
+
+- **The socket** is in `~/.local/state/claude-airlock/tmux`, which only
+  you can open and no session is given. Whoever can reach it can drive
+  the session and run commands on the host.
+- **Some runs skip tmux** and behave as without the setting: one-off
+  commands (`-p`, `--version`, `mcp list`), `--shell` with arguments, a
+  session without a terminal, or a terminal tmux cannot run in
+  (`TERM=dumb`, as in `M-x shell`).
+
+## Settings
 
 All optional, set in the environment or in
 [the config file](#the-config-file). Switches take `1` for on and `0`
@@ -282,204 +480,6 @@ What no setting closes:
 
 Narrower limits, on plugins, MCP servers, other projects' history and
 the egress filter, are in [docs/sandbox.md](docs/sandbox.md#known-limits).
-
-## Reviewing a session
-
-`claude-airlock --trace` shows what the latest session in the project
-did, in order: what it ran and why, what it wrote, and what it reached
-on the network.
-
-```
-2026-01-02 10:02:41  claude   bash        [1] $ npm ci
-2026-01-02 10:02:41  claude   bash        why: Install the dependencies
-2026-01-02 10:02:41  claude   bash        result: ok, 8.2s, 14 lines out
-2026-01-02 10:02:42  sandbox  net         [n1..n4] tcp/https registry.npmjs.org (104.16.3.35):443  opened  x4
-```
-
-Lines marked `claude` come from the transcript. Lines marked `sandbox`
-were recorded from outside the container. `--trace --follow` shows the
-same lines live, and `--trace stats` sums up every session of the
-project. See [docs/trace.md](docs/trace.md).
-
-## The dashboard
-
-Every session on the machine, for every project, in one browser tab.
-Watch Claude work as it happens, or go back over anything a session
-did, down to a single command or connection. It shows what the launcher
-recorded from outside the sandbox, so you see what really happened, not
-only what Claude said it did.
-
-![The timeline of a conversation of six turns, the pauses between them
-folded: under the turns and the model's steps, a lane for each tool
-with Agent calls running for minutes, failed Bash runs in red, a lane
-for each of eight subagents, the connections with the refused ones in
-red, and the sandbox's memory and CPU rising under the test
-runs](docs/img/dashboard-timeline.png)
-
-- **Live.** The running sessions with their memory, CPU, processes,
-  calls, failures, subagents, cost and network, and a log of what they
-  all do. An alert pops up when the egress proxy denies a request, a
-  secrets file is opened or a sandbox nearly runs out of memory.
-- **Where the time went.** Each conversation on a timeline: your
-  prompts, the model's steps, every tool call and subagent, the
-  connections, and the sandbox's memory and CPU underneath, so a spike
-  sits under what caused it.
-- **What went wrong.** Failed calls, refused connections and risky git
-  commands, such as a force push or a skipped hook, listed first, each
-  linked to what led to it.
-- **Every command.** The programs the sandbox ran as a tree over time,
-  each under the one that started it, with its command line, why Claude
-  ran it, how it ended and where it connected.
-- **Every file.** A map of the files changed, sized by the lines
-  changed, then the diff of each edit, and what Claude read and
-  searched.
-- **Every connection.** Each host reached, with its traffic each way
-  and what was refused or denied, and a diagram of which projects
-  reached which hosts.
-- **Health.** Memory, CPU and processes over time, in amber and red as
-  they near their limits, with the commands that were running at each
-  moment.
-- **What Claude was told.** The instruction files it read, the hooks
-  that ran and anything that looks like planted instructions.
-
-![The tree of a conversation's 147 programs over an hour: Claude Code
-at the top, under it each shell and what it started, make, uv and
-Python, each as long as it ran, eight test workers side by side, the
-runs that failed in red, and the quiet stretches
-folded](docs/img/dashboard-commands.png)
-
-![A conversation's health zoomed in on a quarter of an hour: memory
-rising to 91% of its 4 GB limit, red at the top, while the tests ran on
-eight workers, CPU peaks in amber, and the tooltip at the peak with each
-value against its limit and the commands that ran just
-before](docs/img/dashboard-health.png)
-
-![Which projects reached which hosts: bands from four projects to the
-hosts they connected to, as thick as their connections, most of them to
-the model's API, and the refused connections in
-red](docs/img/dashboard-network.png)
-
-Start it, or find its address:
-
-```
-claude-airlock --dashboard           # print the address to open, Ctrl-C to let it go
-claude-airlock --dashboard --url     # print the address alone, while a session runs
-claude-airlock --dashboard --new-key # a new key, locking out browsers that had the old one
-```
-
-- **When it runs.** A session starts it once the session has lasted ten
-  seconds, and the last session to end removes it, unless `--dashboard`
-  is holding it open. `CLAUDE_AIRLOCK_DASHBOARD=always` leaves it up
-  after the last session, `0` keeps sessions from starting it.
-- **Where.** On the host's loopback only, at
-  `http://airlock.localhost:29480` or the next free port. The address `--dashboard` prints lets one browser
-  in, once, within a minute.
-- **Kept apart from the sessions.** It runs in its own container, on
-  networks no session is on, and its key is stored where no session can
-  read it. It only reads, and shows what sessions wrote as text, so a
-  transcript cannot run anything in your browser.
-- **Ctrl-K** searches everything, `/` filters the page and `?` lists the
-  keys.
-
-See [docs/dashboard.md](docs/dashboard.md) for the pages, searching and
-the keys.
-
-## Line mode
-
-![Line mode demo](docs/img/line-mode-demo.gif)
-
-Sessions run in line mode by default: Claude Code with a simpler
-interface. You type at a prompt, and above it the session's actions
-appear as they happen:
-
-- each command with the connections it made and the process behind
-  each, recorded from outside the sandbox, and the files it changed
-- refused connections, failed commands, writes outside the project and
-  possible prompt injection, in bold red
-- the tokens of each step, and the time, cost and network use of each
-  turn
-- Claude's progress notes, and the latest of its thinking while it
-  thinks
-
-It only ever adds lines and never redraws them, so it works the same in
-a terminal, an Emacs shell buffer or a file. `/show 7` shows a call in
-full, `/copy` copies a reply, `/btw` asks a side question, `/bg` and
-`/stop` deal with what is running, and `/rewind` puts files back. `CLAUDE_AIRLOCK_LINE_MODE=0` brings back the native UI.
-See [docs/line-mode.md](docs/line-mode.md).
-
-## Editor integration
-
-Point your editor's Claude Code integration at `claude-airlock` instead
-of `claude`. For Emacs with
-[claude-code.el](https://github.com/stevemolitor/claude-code.el):
-
-```elisp
-(setq claude-code-program (executable-find "claude-airlock"))
-```
-
-Each claude-code.el buffer gets its own container (named after
-`CLAUDE_BUFFER_NAME`), so several sessions on one project work side by
-side. It runs in line mode, so no terminal emulator is needed:
-`claude-airlock` works the same from `M-x shell`.
-
-`--unlisted` is for sessions nobody will come back to, such as an
-editor command that commits. Line mode's `/resume` does not offer them
-and `--continue` skips them, but they are recorded and traced like any
-other session, and `/resume ID` still resumes one. It only applies to a
-new session, not with `--resume`, `--continue` or `--session-id`.
-
-## Reaching a session from elsewhere
-
-With `CLAUDE_AIRLOCK_TMUX=1` each session runs in its own tmux on the
-host, and `claude-airlock --attach` reaches it from another terminal,
-such as your phone or laptop over SSH. The launcher opens no port: how
-you reach the host is up to you. With [Tailscale](https://tailscale.com)
-on the host and the device:
-
-```
-# On the host
-tailscale up --ssh                   # or your own sshd, over the tailnet
-CLAUDE_AIRLOCK_TMUX=1 claude-airlock
-
-# From the device
-ssh you@host                         # by its name on the tailnet
-claude-airlock --attach              # this project's session, or the only one
-claude-airlock --attach proj-2       # one of several, by the name --attach lists
-claude-airlock --attach --list       # list them without attaching
-```
-
-- **Detach** with Ctrl-a then d, or close the terminal or the SSH
-  connection: the session carries on. `/exit` or Ctrl-C twice end it as
-  usual.
-- **When the session ends**, its window stays until you press Enter, so
-  you can read the summary and the check.
-- **Several terminals** can attach at once. The window takes the size of
-  the one used last.
-- **tmux stays out of the way**: no status bar, and Esc reaches the
-  session at once. Scrollback lives in tmux's history (50,000 lines):
-  Ctrl-a then [ scrolls back, q leaves.
-- **The prefix is Ctrl-a**, leaving Ctrl-b to the session. Ctrl-a twice
-  sends one Ctrl-a through.
-- **The tmux config** is `~/.config/claude-airlock/tmux.conf`, never your
-  own `~/.tmux.conf`. tmux config can run commands on the host, so like
-  [the config file](#the-config-file) it must stay out of every directory
-  a session is given. It is read after the launcher's own settings, so
-  it can change any of them:
-
-  ```
-  # ~/.config/claude-airlock/tmux.conf
-  set -g mouse on      # the wheel scrolls back, a drag selects in tmux
-  set -g prefix C-]
-  bind C-] send-prefix
-  ```
-
-- **The socket** is in `~/.local/state/claude-airlock/tmux`, which only
-  you can open and no session is given. Whoever can reach it can drive
-  the session and run commands on the host.
-- **Some runs skip tmux** and behave as without the setting: one-off
-  commands (`-p`, `--version`, `mcp list`), `--shell` with arguments, a
-  session without a terminal, or a terminal tmux cannot run in
-  (`TERM=dumb`, as in `M-x shell`).
 
 ## Development
 
