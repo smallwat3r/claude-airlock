@@ -369,8 +369,10 @@ Ctrl-C, a failing recorder or a full disk can cut the summary short,
 but never the check. If the launcher dies before its session ends (its
 terminal was killed, say), the next launch of any project runs the
 check first, and says whose it is. If no terminal is left to show the
-result, the next launch shows it. If the check cannot be prepared as a
-session starts, the session does not start.
+result, the next launch shows it. A launch whose errors go to
+`/dev/null`, as a program that starts it may send them, leaves such a
+check for the next launch that shows its errors. If the check cannot be
+prepared as a session starts, the session does not start.
 
 Sessions running side by side are checked together. A change one of
 them made, or that you made meanwhile, is reported when each ends, with

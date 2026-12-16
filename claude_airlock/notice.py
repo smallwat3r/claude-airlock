@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import TextIO
 
@@ -17,6 +18,19 @@ class UserLeft(Exception):
     behind is kept for the next launch to say, see _run_kept of tamper.py.
     No OSError, which what goes on around a write is often let to fail
     with, for it to end what says it."""
+
+
+def unheard(stream: TextIO | None) -> bool:
+    """Whether what is written to a stream goes nowhere, though a write
+    to it does not fail: there is none, or it is the null device, as for
+    a launch with 2>/dev/null or one a program started keeping none of
+    what it says. A pipe or a file is taken to be read."""
+    if stream is None:
+        return True
+    try:
+        return os.path.samestat(os.fstat(stream.fileno()), os.stat(os.devnull))
+    except (OSError, ValueError):
+        return False
 
 
 def said(stream: TextIO, text: str) -> None:

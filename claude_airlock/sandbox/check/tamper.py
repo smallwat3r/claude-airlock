@@ -12,6 +12,7 @@ import dataclasses
 import enum
 import json
 import os
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from typing import NamedTuple
 from ...errors import Fatal
 from ...files import file_id, private_dir, write_whole
 from ...launcher import Launcher, session_alive
-from ...notice import UserLeft, warn
+from ...notice import UserLeft, unheard, warn
 from ...projects import memory_dirs
 from ...settings import Host
 from ...state import PENDING_CHECK
@@ -508,7 +509,8 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
     """Run the check for every session that ended without it, see
     _run_kept for lists. Returns the checks still pending, the oldest
     first: of a session still going, left alone, and of one that could
-    not be run now, kept for a later launch."""
+    not be run now or would be said to nobody (see unheard), kept for a
+    later launch."""
     pending: list[Earlier] = []
     for file in sorted(directory.glob(f"*{PENDING_CHECK}")):
         found = _pending_in(file)
@@ -518,6 +520,12 @@ def report_unchecked_sessions(directory: Path, lists: str = "") -> list[Earlier]
         session, check = earlier.session, earlier.check
         if session_alive(launcher, session):
             pending.append(earlier)
+            continue
+        if unheard(sys.stderr):
+            # Its report would be said to nobody and the check then let go
+            # of: kept for a launch whose errors someone reads, as one
+            # whose terminal is gone keeps it (see _run_kept)
+            pending.append(earlier._replace(going=False))
             continue
         # Said first: this launch waits for it, of whatever project, and
         # it is the earlier session's to make long
