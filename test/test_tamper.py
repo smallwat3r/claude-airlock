@@ -3162,12 +3162,16 @@ class CtrlCAtTheEndTest:
         given: list[Budget] = []
         checked: list[str] = []
 
-        def recorded(*_: object) -> cli.Ran:
+        def recorded(*given: object) -> int:
             ending.started()
             ending.session_over()
             if not during_the_digest:
                 signal.raise_signal(signal.SIGINT)
-            return cli.Ran(0, [], {})
+            # The digest, run by the session once its recorders are done
+            digest = given[-1]
+            assert callable(digest)
+            digest([], {})
+            return 0
 
         def digest(*_: object, budget: Budget) -> None:
             given.append(budget)

@@ -1362,7 +1362,13 @@ class MovedMeanwhileTest(LauncherTest):
             pytest.raises(Fatal, match="it goes through"),
         ):
             cli.recorded_session(
-                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
+                plan,
+                "claude-proj",
+                Ending("claude-proj"),
+                DOCKERS_OWN,
+                "",
+                Reach.OPEN,
+                digest=unittest.mock.Mock(),
             )
         assert [call for call in self.calls() if call[0] == "run"] == []
         # Nor a container of its name removed, which would be another's
@@ -1575,7 +1581,13 @@ class CheckedMountsTest(LauncherTest):
             pytest.raises(Fatal, match="HostMounts did not mount it there"),
         ):
             cli.recorded_session(
-                plan, "claude-proj", Ending("claude-proj"), DOCKERS_OWN, "", Reach.OPEN
+                plan,
+                "claude-proj",
+                Ending("claude-proj"),
+                DOCKERS_OWN,
+                "",
+                Reach.OPEN,
+                digest=unittest.mock.Mock(),
             )
         assert [call for call in self.calls() if call[0] == "run"] == []
 

@@ -499,12 +499,16 @@ sandbox  net         [n3] tcp/https api.anthropic.com (160.79.104.10):443  left 
 | `(no call running)` | Claude Code itself (the API), or something a command left running |
 | `by:` | The process that made it, see [What ran](#what-ran) |
 | `FLAGGED` | A lookup that stands out (a very long or odd name, or many names under one domain, which can carry data out), or a connection that is not what it looks like |
+| `NEW for this project` | No earlier session of the project was noted reaching it when this one ended. On the line where it was first reached |
 
 The name is what the session looked up or asked for, and the address is
 what was actually reached: trust the address where they differ.
 
 - Connections are numbered in the order they were made, from 1 in each
   trace.
+- A destination is new by its name, or by its address when it has no
+  name. A session whose launcher ended before it could say marks none
+  new, and nor does the first session of a project.
 - A connection that was answered has two lines: one when it opened, and
   one when it closed, or at the end of the capture if it was still
   open. One that never opened (`REFUSED`, `NO ANSWER`) has a single

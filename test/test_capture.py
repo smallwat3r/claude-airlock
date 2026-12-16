@@ -3390,6 +3390,27 @@ class CaptureSessionTest(LauncherTest):
         self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
         assert "NEW" not in self.launch("--trace").stdout
 
+    def test_what_a_session_reached_new_is_noted_before_its_end(self):
+        # The views of a session's conversation are made once its end is
+        # noted: what was new to the project is in the record by then
+        known = Path(self.host.state.destinations.path)
+        known.parent.mkdir(parents=True)
+        known.write_text(json.dumps({"tcp good.test 443": 1}))
+        assert self.captured().status == 0
+        traced = Path(self.host.state.traced_sessions.path).read_text()
+        (new,) = (
+            line[state.T]
+            for line in map(json.loads, traced.splitlines())
+            if line.get("new")
+        )
+        starts = Path(self.host.state.starts.path).read_text()
+        (ended,) = (
+            line[state.T]
+            for line in map(json.loads, starts.splitlines())
+            if line["did"] == started.ENDED
+        )
+        assert new <= ended
+
 
 class EgressLogTest(LauncherTest):
     """The egress proxy's log: read within bounds, and kept within its

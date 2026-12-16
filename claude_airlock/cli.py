@@ -9,7 +9,7 @@ import io
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -569,14 +569,10 @@ def collect_all_left_behind(host: Host, days: int) -> None:
         let_go_of_old_records(host, days)
 
 
-class Ran(NamedTuple):
-    """How a session went, for what is said of it once it is over: its
-    exit status, what is to be said of the limits it ran into, and how
-    long each of the project's transcripts was when it started."""
-
-    status: int
-    limits: list[str]
-    lengths: dict[Path, int]
+# What is said of a session once it is over, the digest, given what is to
+# be said of the limits it ran into and how long each of the project's
+# transcripts was when it started, see recorded_session
+type Digest = Callable[[list[str], dict[Path, int]], None]
 
 
 def recorded_session(
@@ -586,11 +582,13 @@ def recorded_session(
     runtime: Runtime,
     capture: str,
     reach: Reach,
-) -> Ran:
+    digest: Digest,
+) -> int:
     """Run the session of a plan with its recorders around it, and its
-    doors open. capture names the sidecar whose network namespace the
-    session is in, if any, reach what its network reaches. Returns how it
-    went, see Ran."""
+    doors open, and say what it did once they are done (digest), before
+    its end is noted. capture names the sidecar whose network namespace
+    the session is in, if any, reach what its network reaches. Returns
+    its exit status."""
     settings, host, image = plan.settings, plan.host, plan.image
     # The container whose network namespace the session is in
     owner = capture or name
@@ -689,8 +687,19 @@ def recorded_session(
             # was restarted under it, a terminal that was detached), which
             # would go on writing with nothing looking any more
             remove_session_container(name)
-    # Whole once the recorders are done
-    return Ran(status, hit.lines(), copier.lengths)
+
+        # Once the recorders are done, which is when what they say is
+        # whole, and before the end is noted and the maker told: what the
+        # digest notes with the session's capture, the destinations it
+        # reached new, is then in the record the views made once the
+        # session is over are made of. Not once its run or a recorder
+        # raised.
+        def digested(failed: type[BaseException] | None, *_: object) -> None:
+            if failed is None:
+                digest(hit.lines(), copier.lengths)
+
+        at_last.push(digested)
+    return status
 
 
 def named_session(
@@ -718,19 +727,22 @@ def named_session(
     # would be reported as one that ended without it
     check = PendingCheck.begin(host, name, watched)
     started = time.time()
+
+    def digest(limits: list[str], lengths: dict[Path, int]) -> None:
+        # Of the session's own files of secrets, as the recorder has
+        # them, see session_secrets
+        secrets = session_secrets(settings, host, watched)
+        # Its deadline counts from here, see Ending.skippable for Ctrl-C
+        budget = ending.skippable(digest_budget())
+        report_session(host, name, started, secrets, limits, lengths, budget=budget)
+
     # From here to the end of the checks, see interrupts_held: once the
     # session is over, Ctrl-C skips the digest, never the check
     with interrupts_held(ending):
         try:
-            status, limits, lengths = recorded_session(
-                plan, name, ending, runtime, capture, reach
+            status = recorded_session(
+                plan, name, ending, runtime, capture, reach, digest
             )
-            # Of the session's own files of secrets, as the recorder has
-            # them, see session_secrets
-            secrets = session_secrets(settings, host, watched)
-            # Its deadline counts from here, see Ending.skippable for Ctrl-C
-            budget = ending.skippable(digest_budget())
-            report_session(host, name, started, secrets, limits, lengths, budget=budget)
         finally:
             # Whatever became of the recorders on their way out and of the
             # digest, of a session that was run: this check matters more.
