@@ -496,7 +496,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     mount_own_statusline(host, mounted, from_host)
     args: list[RunArg] = [
         *base_args(settings, host, name, from_host, runtime),
-        *session_args(plan.action, os.environ),
+        *session_args(plan.action, plan.claude_args, os.environ),
         *protect_config_args(settings, host, from_host),
         *history_args(settings, host, from_host),
         *extra_dir_args(dirs, hidden),

@@ -83,6 +83,14 @@ UNHURRIED = held_off(
 # project has files to hide in one, which refuses its launch: the launches
 # go ahead there, as the user can have them (see folding.py)
 FOLDS_CASE = {"CLAUDE_AIRLOCK_CASE_FOLDING": "1"} if sys.platform == "darwin" else {}
+# What the Agent SDK starts claude with to drive it, with no --print
+AGENT_SDK_ARGS: tuple[str, ...] = (
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+)
 # Under make coverage, what has the Python of a launcher measure it too:
 # a check gives it an environment of its own, without the variable
 # coverage set for the processes it starts. Empty in any other run.

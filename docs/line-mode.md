@@ -500,8 +500,9 @@ has it, and `claude-airlock --line-mode` then runs one session in line
 mode.
 
 What has no conversation runs as it would without line mode: `-p`,
-`--bg`, a `claude` command (`claude-airlock mcp list`), `--version` and
-`--shell`.
+`--bg`, a `claude` command (`claude-airlock mcp list`), `--version`,
+`--shell`, and a program that drives Claude Code itself, as the Agent
+SDK does (`--input-format stream-json`).
 
 ## How it works
 

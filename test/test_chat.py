@@ -13,7 +13,7 @@ import time
 
 import pytest
 from chat_harness import PATIENCE, SESSION, LineModeTest, turns
-from harness import LAUNCH
+from harness import AGENT_SDK_ARGS, LAUNCH
 from packets import answer, pcap_file, tcp
 
 from claude_airlock import cli
@@ -83,6 +83,9 @@ class ChatTest(LineModeTest):
         assert "--interactive" in call
         for arg in pipe.CHAT_ARGS:
             assert arg in call
+        # The chat's own tool to ask through says nothing of the user's
+        # about permissions
+        assert "--dangerously-skip-permissions" in call
         # For /rewind, which needs what the files were before a prompt
         assert "--env=CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1" in call
         # The user's own arguments come last
@@ -98,8 +101,10 @@ class ChatTest(LineModeTest):
         on = {"CLAUDE_AIRLOCK_LINE_MODE": "1"}
         assert "--input-format=stream-json" in launched("--model", "opus", **on)
         assert "--input-format=stream-json" in launched(**on)
-        # Not what has no conversation: claude is run as it is
-        for args in (["-p", "hi"], ["mcp", "list"], ["--version"], ["--print=x"]):
+        # Not what has no conversation: claude is run as it is, as the
+        # Agent SDK starts it too
+        sdk = list(AGENT_SDK_ARGS)
+        for args in (["-p", "hi"], ["mcp", "list"], ["--version"], ["--print=x"], sdk):
             call = launched(*args, **on)
             assert "--input-format=stream-json" not in call, args
             assert call[-len(args) :] == args
@@ -383,10 +388,31 @@ class ArgumentsTest:
             ["doctor"],
             ["update"],
             ["-v"],
+            ["--input-format", "stream-json"],
         ):
             assert not claude_args.has_a_conversation(args), args
         # Only as the first argument is a word a command of claude's
         assert claude_args.has_a_conversation(["--model", "mcp"])
+
+    def test_a_program_drives_claude_whose_input_is_json_lines(self):
+        for args in (
+            list(AGENT_SDK_ARGS),
+            ["-p", "--input-format=stream-json"],
+            ["--input-format=text", "--input-format", "stream-json"],
+        ):
+            assert claude_args.is_driven(args), args
+        for args in (
+            [],
+            ["--input-format", "text"],
+            ["--input-format"],
+            ["--input-format", "text", "stream-json"],
+            ["--output-format", "stream-json"],
+            ["--input-format=stream-jsonl"],
+            # The last one given is what claude takes
+            ["--input-format", "stream-json", "--input-format=text"],
+            ["--input-format=stream-json", "--input-format"],
+        ):
+            assert not claude_args.is_driven(args), args
 
     def test_the_arguments_of_a_resumed_session_name_it_alone(self):
         args = [

@@ -240,8 +240,8 @@ Docker's default runtime:
 
 - **Without asking.** With `--dangerously-skip-permissions`, as the
   container is what protects the host. `CLAUDE_AIRLOCK_ASK=1` makes it
-  ask as it does outside the sandbox, and a `--permission-mode` you
-  pass is respected.
+  ask as it does outside the sandbox, and a `--permission-mode` or
+  `--permission-prompt-tool` you pass is respected.
 - **On Opus at high effort**, with `--model=opus` and `--effort=high`,
   as print mode (which [line mode](line-mode.md) uses) ignores
   `effortLevel` in `settings.json`. `CLAUDE_AIRLOCK_MODEL` and

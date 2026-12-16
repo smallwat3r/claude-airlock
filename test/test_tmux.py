@@ -240,7 +240,15 @@ class RunInTmuxTest(TmuxTest):
         assert self.tmux_calls() == []
         assert len(self.runs()) == 1
 
-    @pytest.mark.parametrize("args", [("-p", "hello"), ("--version",), ("mcp", "list")])
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("-p", "hello"),
+            ("--version",),
+            ("mcp", "list"),
+            ("--input-format", "stream-json"),
+        ],
+    )
     def test_claude_without_a_conversation_runs_without_tmux(self, args):
         said = self.at_a_terminal(*args)
         assert self.tmux_calls() == []

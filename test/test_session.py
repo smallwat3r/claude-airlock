@@ -619,6 +619,9 @@ class DefaultSessionTest(LauncherTest):
             ["--permission-mode=acceptEdits", "-p", "hi"],
             ["--dangerously-skip-permissions"],
             ["--allow-dangerously-skip-permissions"],
+            # A program that shows claude's questions itself
+            ["--permission-prompt-tool", "stdio"],
+            ["--permission-prompt-tool=mcp__approve__ask", "-p", "hi"],
         ):
             assert self.command(*args) == [*CHOSEN, *args]
         # No session: a command of claude's, and bash

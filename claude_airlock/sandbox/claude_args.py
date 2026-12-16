@@ -1,8 +1,11 @@
 """The arguments of claude as the launcher reads them: whether they start
-a session or run one of claude's commands, whether they say how to go
-about permissions, and how they are changed to resume another session."""
+a session or run one of claude's commands, whether a program drives it,
+whether they say how to go about permissions, and how they are changed
+to resume another session."""
 
 from __future__ import annotations
+
+import itertools
 
 # The commands of claude that are not a session (claude mcp list), by
 # which they are told when one is its first argument
@@ -11,18 +14,25 @@ CLAUDE_COMMANDS = (
     *("install", "logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm"),
     *("setup-token", "stop", "kill", "ultrareview", "update", "upgrade"),
 )
-# What says how claude is to go about permissions, when the user does
+# What says how claude is to go about permissions, when the user does or
+# the program that drives it: a mode, or a tool claude asks through, as a
+# program that shows claude's questions itself gives
 PERMISSION_OPTIONS = (
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
     "--permission-mode",
+    "--permission-prompt-tool",
 )
 # What claude does without a conversation, and so without a screen to
 # replace: with one of these among its arguments, or one of its commands
-# as the first (claude mcp list), it is run as it is. A command that is
-# not known yet shows as what it writes, see Agent of chat/pipe.py.
-# Not --help, which is the launcher's own (see _parse_args of cli.py).
+# as the first (claude mcp list), it is run as it is, as is claude that a
+# program drives (see is_driven). A command that is not known yet shows
+# as what it writes, see Agent of chat/pipe.py. Not --help, which is the
+# launcher's own (see _parse_args of cli.py).
 NO_CONVERSATION = ("-p", "--print", "-v", "--version", "--bg")
+# What has claude read its input as JSON Lines, the messages of a program
+# that drives it
+DRIVEN = ("--input-format", "stream-json")
 
 
 def _option_of(arg: str) -> str:
@@ -47,10 +57,25 @@ def says_option(args: list[str], option: str) -> bool:
     return any(_option_of(arg) == option for arg in args)
 
 
+def is_driven(args: list[str]) -> bool:
+    """Whether a program drives claude over its input and output rather
+    than a person at a screen: its input is to be JSON Lines (DRIVEN), as
+    the Agent SDK has it, which gives no --print. By the last value the
+    option is given, the one claude takes."""
+    option, value = DRIVEN
+    given = None
+    for arg, following in itertools.pairwise([*args, ""]):
+        if arg == option:
+            given = following
+        elif _option_of(arg) == option:
+            given = arg.partition("=")[2]
+    return given == value
+
+
 def has_a_conversation(args: list[str]) -> bool:
     """Whether claude, run with these arguments, has a conversation with
     its user, the one thing a chat can stand in for the screen of."""
-    if any(_option_of(arg) in NO_CONVERSATION for arg in args):
+    if any(_option_of(arg) in NO_CONVERSATION for arg in args) or is_driven(args):
         return False
     return not is_a_command(args)
 

@@ -95,7 +95,8 @@ Any argument the launcher does not know is passed on to `claude`.
 - **Permissions.** The container is the sandbox, so `claude` runs with
   `--dangerously-skip-permissions` and uses tools without asking (see
   [Known limits](#known-limits)). `CLAUDE_AIRLOCK_ASK=1` makes it ask,
-  and a `--permission-mode` you pass is respected.
+  and a `--permission-mode` or `--permission-prompt-tool` you pass is
+  respected.
 - **Model.** Sessions start on Opus at high effort. Change that with
   `CLAUDE_AIRLOCK_MODEL` and `CLAUDE_AIRLOCK_EFFORT`, or pass `--model`
   or `--effort`.

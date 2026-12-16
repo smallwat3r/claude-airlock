@@ -50,7 +50,7 @@ from ..settings import (
 )
 from ..words import shell_words
 from .check.git_config import home_git_configs, included_configs
-from .claude_args import is_a_command, says_option, says_permissions
+from .claude_args import is_a_command, is_driven, says_option, says_permissions
 from .ending import Ending
 from .image import Image
 from .mounts.home import home_args, place_in_base, session_state, statusline_of
@@ -542,6 +542,26 @@ PASSED = (*PASSED_SECRETS, "CLAUDE_BUFFER_NAME")
 # What has Claude Code keep the files as they were before each prompt in
 # its print mode, as it does in its own UI, see session_args
 FILE_CHECKPOINTS = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
+# What a program that drives claude (see is_driven) tells it of itself
+# in its environment, as the Agent SDK does: which program it is, and
+# what it reads of what claude writes back. Passed on to such a run
+# alone, as the launcher's own environment can hold them for another
+# reason: Claude Code gives its commands its CLAUDE_CODE_ENTRYPOINT. Not
+# the rest of what the SDK sets, the login, the configuration directory
+# and tracing, which stay the session's own, nor what a user sets to
+# change how claude works, which no session is passed from the host.
+DRIVER_PASSED = (
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_AGENT_SDK_CLIENT_APP",
+    FILE_CHECKPOINTS,
+    "CLAUDE_CODE_SDK_READS_SESSION_STATE",
+    "CLAUDE_CODE_SDK_READS_STARTUP_MARKS",
+    "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT",
+    "CLAUDE_CODE_QUESTION_EXTENDED",
+    "CLAUDE_CODE_QUESTION_OPTIONAL_DESCRIPTIONS",
+    "CLAUDE_CODE_AGENT_PROGRESS_SUMMARIES",
+)
 
 
 def passed_secrets(env: Mapping[str, str]) -> list[str]:
@@ -550,7 +570,9 @@ def passed_secrets(env: Mapping[str, str]) -> list[str]:
     return [name for name in PASSED_SECRETS if name in env]
 
 
-def session_args(action: Action, env: Mapping[str, str]) -> list[str]:
+def session_args(
+    action: Action, claude_args: list[str], env: Mapping[str, str]
+) -> list[str]:
     """What depends on how this one session was started."""
     args = []
     if action is Action.SHELL:
@@ -565,6 +587,8 @@ def session_args(action: Action, env: Mapping[str, str]) -> list[str]:
         # in print mode only when told to: /rewind puts them back
         args.append(env_arg(FILE_CHECKPOINTS, 1))
     args += [env_arg(name) for name in PASSED if name in env]
+    if action is Action.RUN and is_driven(claude_args):
+        args += [env_arg(name) for name in DRIVER_PASSED if name in env]
     return args
 
 

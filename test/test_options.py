@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 from harness import (
+    AGENT_SDK_ARGS,
     LAUNCHER,
     ROOT,
     LauncherTest,
@@ -183,6 +184,31 @@ class OptionsTest(LauncherTest):
         # open, case-folding on macOS, whose temporary directories fold
         passed_env = [o for o in start["open"] if o.startswith(started.ENV_PREFIX)]
         assert passed_env == ["env:GH_TOKEN"]
+
+    def test_a_program_that_drives_claude_has_what_it_tells_it_passed_on(self):
+        told = dict.fromkeys(session.DRIVER_PASSED, "1")
+        # Set by the Agent SDK too, never passed: the login, the
+        # configuration directory and tracing stay the session's own
+        kept = dict.fromkeys(
+            ("CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH", "CLAUDE_CONFIG_DIR", "TRACEPARENT"),
+            "1",
+        )
+        # Passed by name, the value is not in the call
+        for args in (AGENT_SDK_ARGS, ("-p", "--input-format=stream-json", "hi")):
+            (self.work / "log").unlink(missing_ok=True)
+            result = self.launch(*args, **told, **kept)
+            assert result.status == 0, result.stderr
+            run = set(result.calls[session_index(result.calls)])
+            assert {f"--env={name}" for name in told} <= run, args
+            assert not {f"--env={name}" for name in kept} & run, args
+        # Not to a session of a person's: Claude Code on the host gives its
+        # commands CLAUDE_CODE_ENTRYPOINT, a launcher started by one has it
+        for args in ((), ("-p", "hi"), ("--input-format", "text")):
+            (self.work / "log").unlink(missing_ok=True)
+            result = self.launch(*args, **told)
+            assert result.status == 0, result.stderr
+            run = set(result.calls[session_index(result.calls)])
+            assert not {f"--env={name}" for name in told} & run, args
 
     def test_a_network_without_the_host_is_never_made_with_it_instead(self):
         said = "Error response from daemon: invalid option"
