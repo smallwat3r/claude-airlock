@@ -133,74 +133,109 @@ export function topOf(roots, children) {
  */
 export function treeLayout(programs, end, most = MOST_ROWS) {
   const { children, roots } = childrenOf(programs);
-  /**
-   * The programs of a block, each by its place and its row within it,
-   * its height, and when the latest of them ends
-   * @typedef {{ items: [number, number][], height: number, to: number }} Block
-   */
-  /** @type {(Block | undefined)[]} */
-  const blocks = [];
+  // Each program's block: how many rows it takes, when the latest program
+  // in it ends, and the row it starts on within the block it is packed
+  // in. The row of each program is worked out once, in a walk from the
+  // top, and the rows taken in a block are kept as one run for each block
+  // packed in it, not row by row: a line of programs each starting the
+  // next costs no more than its length.
+  /** @type {number[]} */
+  const height = [];
+  /** @type {number[]} */
+  const to = [];
+  /** @type {number[]} */
+  const offset = [];
   /**
    * The blocks of programs packed under one another, see treeLayout,
-   * each from the row given down
+   * each from the row given down: how many rows they take with those
+   * over them, and when the latest of them ends
    * @param {readonly number[]} places
    * @param {number} top
-   * @returns {Block}
    */
   const packed = (places, top) => {
-    /** @type {number[]} */
-    const free = [];
-    /** @type {[number, number][]} */
-    const items = [];
-    let to = -Infinity;
+    /** @type {Taken[]} */
+    const taken = [];
+    let rows = 0;
+    let last = -Infinity;
     for (const place of places) {
-      const block = blocks[place];
-      const from = programs[place]?.t ?? 0;
-      if (!block) continue;
-      let at = 0;
-      while (block.height && !fits(free, at, block.height, from)) at += 1;
-      for (let row = at; row < at + block.height; row += 1) free[row] = block.to;
-      for (const [p, row] of block.items) items.push([p, top + at + row]);
-      to = Math.max(to, block.to);
+      const at = firstFree(taken, height[place], programs[place]?.t ?? 0);
+      take(taken, at, height[place], to[place]);
+      offset[place] = top + at;
+      rows = Math.max(rows, at + height[place]);
+      last = Math.max(last, to[place]);
     }
-    return { items, height: top + free.length, to };
+    return { height: top + rows, to: last };
   };
   // Those a program started come after it: each is made before it
   for (let place = programs.length - 1; place >= 0; place -= 1) {
     const one = /** @type {TreeProgram} */ (programs[place]);
     const under = packed(children[place] ?? [], 1);
-    blocks[place] = {
-      items: [[place, 0], ...under.items],
-      height: Math.max(1, under.height),
-      to: Math.max(drawnTo(one, end), under.to),
-    };
+    height[place] = Math.max(1, under.height);
+    to[place] = Math.max(drawnTo(one, end), under.to);
   }
-  const all = packed(topOf(roots, children), 0);
+  const heads = topOf(roots, children);
+  const all = packed(heads, 0);
   /** @type {Placed[]} */
   const placed = [];
   let left = 0;
-  for (const [p, row] of all.items) {
+  // Each program with its row, before those it started in their order:
+  // the last pushed is the next taken
+  /** @type {[number, number][]} */
+  const next = [];
+  for (let k = heads.length - 1; k >= 0; k -= 1) next.push([heads[k], offset[heads[k]]]);
+  while (next.length) {
+    const [p, row] = /** @type {[number, number]} */ (next.pop());
     const one = /** @type {TreeProgram} */ (programs[p]);
     if (row >= most) left += 1;
     else placed.push({ p, row, from: one.t, to: drawnTo(one, end) });
+    const under = children[p] ?? [];
+    for (let k = under.length - 1; k >= 0; k -= 1) next.push([under[k], row + offset[under[k]]]);
   }
   placed.sort((a, b) => a.from - b.from || a.row - b.row);
   return { placed, rows: Math.min(most, all.height), left };
 }
 
 /**
- * Whether rows from at, so many of them, are all free by a time
- * @param {readonly number[]} free
- * @param {number} at
+ * Rows of a block taken by a block packed in it: the first, the one past
+ * the last, and until when. In the order of their rows, none over
+ * another.
+ * @typedef {{ first: number, past: number, until: number }} Taken
+ */
+
+/**
+ * The first row from which so many rows are all free by a time: past
+ * each run of rows taken until later that they would reach
+ * @param {readonly Taken[]} taken
  * @param {number} height
  * @param {number} from
  */
-function fits(free, at, height, from) {
-  for (let row = at; row < at + height; row += 1) {
-    const until = free[row];
-    if (until !== undefined && until > from) return false;
+function firstFree(taken, height, from) {
+  let at = 0;
+  for (const run of taken) {
+    if (run.first >= at + height) break;
+    if (run.until > from && run.past > at) at = run.past;
   }
-  return true;
+  return at;
+}
+
+/**
+ * Takes so many rows from at, until a time: the runs they cover go, one
+ * they cover in part keeps its rows past them. None of them starts before
+ * at, the first row or the end of a run (see firstFree).
+ * @param {Taken[]} taken
+ * @param {number} at
+ * @param {number} height
+ * @param {number} until
+ */
+function take(taken, at, height, until) {
+  const past = at + height;
+  let first = taken.length;
+  while (first > 0 && taken[first - 1].first >= at) first -= 1;
+  let after = first;
+  while (after < taken.length && taken[after].past <= past) after += 1;
+  const cut = taken[after];
+  if (cut && cut.first < past) cut.first = past;
+  taken.splice(first, after - first, { first: at, past, until });
 }
 
 /**

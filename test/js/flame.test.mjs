@@ -128,6 +128,68 @@ test("programs further down than the most rows are counted, not drawn", () => {
   assert.equal(treeLayout(programs, 200, 5).left, MOST_ROWS - 3);
 });
 
+test("a block takes the rows of one that ended, and those it does not need stay free", () => {
+  const programs = [
+    // Three rows taken until 1
+    program(0, null, 0, 1),
+    program(1, 0, 0.1, 0.9),
+    program(2, 0, 0.2, 0.8),
+    // The first of them, then the second, the third taken until 3.5 by
+    // one that started two
+    program(3, null, 2, 1),
+    program(4, null, 2.5, 1),
+    program(5, null, 2.6, 1),
+    program(6, 5, 2.7, 0.5),
+  ];
+  assert.deepEqual(rows(treeLayout(programs, 100)), { 0: 0, 1: 1, 2: 2, 3: 0, 4: 1, 5: 2, 6: 3 });
+});
+
+/**
+ * The milliseconds a layout of programs takes
+ * @param {object[]} programs
+ */
+const took = (programs) => {
+  const began = performance.now();
+  treeLayout(programs, 100);
+  return performance.now() - began;
+};
+
+/**
+ * Whether laying out some programs takes less than twice what laying out
+ * others takes, in one of three tries of the others then them: what else
+ * the machine runs slows both of a try alike as it comes and goes, and
+ * can still slow one of them
+ * @param {object[]} programs
+ * @param {object[]} others
+ */
+const quick = (programs, others) => {
+  for (let tries = 0; tries < 3; tries += 1) {
+    const bound = 2 * took(others);
+    if (took(programs) < bound) return true;
+  }
+  return false;
+};
+
+test("a line of programs each starting the next is laid out as a short one, no slower than as many side by side", () => {
+  // As many as the server lets through: a script that starts a copy of
+  // itself and ends, again and again
+  const many = 4000;
+  const line = Array.from({ length: many }, (_, place) =>
+    program(place, place ? place - 1 : null, place * 0.01, 0.005),
+  );
+  const layout = treeLayout(line, 100);
+  const short = treeLayout(line.slice(0, MOST_ROWS + 2), 100);
+  assert.deepEqual(layout.placed, short.placed);
+  assert.equal(layout.rows, MOST_ROWS);
+  assert.equal(layout.left, many - 1 - MOST_ROWS);
+  // One program that started all the others, each running beside the
+  // others: every one of them packed past all those before it
+  const side = Array.from({ length: many }, (_, place) =>
+    program(place, place ? 0 : null, place * 0.01, place ? 100 : null),
+  );
+  assert.ok(quick(line, side));
+});
+
 test("the one program that started the one that started all others is left out, once", () => {
   const { children, roots } = childrenOf([
     program(0, null, 0, null, { name: "docker-init" }),
