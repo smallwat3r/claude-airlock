@@ -64,6 +64,8 @@ import { RowToggle, useFirst, useOpenRows } from "./ui.js";
  * @property {number} [most] How many rows are shown, the first in the order
  *   chosen, all by default
  * @property {number} [from] Where in that order the rows shown start
+ * @property {readonly string[]} [openFirst] The rows open at first, by
+ *   their keys
  */
 
 /** @typedef {string | number | boolean | null | undefined} SortValue */
@@ -152,8 +154,9 @@ export function DataTable({
   detail,
   most,
   from = 0,
+  openFirst,
 }) {
-  const opened = useOpenRows();
+  const opened = useOpenRows(openFirst);
   const [order, setOrder] = useState({ key: sortBy ?? columns[0]?.id ?? "", down: descending });
   const body = useRef(/** @type {HTMLTableSectionElement | null} */ (null));
   const linkAt = Math.max(

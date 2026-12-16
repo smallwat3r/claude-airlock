@@ -158,10 +158,12 @@ export function useFirst(total, first, className) {
 
 /**
  * Which rows of a list are open, by their keys: a key stays open as the
- * list is read again, sorted or filtered, its row with it
+ * list is read again, sorted or filtered, its row with it. first: the
+ * keys open at first.
+ * @param {readonly string[]} [first]
  */
-export function useOpenRows() {
-  const [open, setOpen] = useState(/** @type {ReadonlySet<string>} */ (new Set()));
+export function useOpenRows(first = []) {
+  const [open, setOpen] = useState(() => /** @type {ReadonlySet<string>} */ (new Set(first)));
   /** @param {string} key */
   const toggle = (key) =>
     setOpen((was) => {
