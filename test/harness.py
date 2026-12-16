@@ -51,20 +51,34 @@ atexit.register(shutil.rmtree, COMPILED, ignore_errors=True)
 # The launcher as its first line runs it, isolated, and told on the command
 # line where to compile to: it reads no PYTHONPYCACHEPREFIX
 LAUNCH = (sys.executable, "-I", "-X", f"pycache_prefix={COMPILED}", str(LAUNCHER))
-# The same, with the clocks of the dashboard a session starts held off for
-# so many seconds: a check that launches one asks what the session does
-# with it, not how fast the machine is. Under a busy runner, a launch has
-# taken longer than either to reach its session, which then started the
-# dashboard in the background (START_AFTER of sidecar.py), or ended the
-# maker of the views as not ready (READY_SECONDS of maker_start.py).
+# Seconds a clock of the launcher is held off for, see held_off
 HELD_OFF = 600.0
-HOLD_OFF = (
-    "import runpy, sys; sys.path.append(sys.argv[1]);"
-    " from claude_airlock.dashboard.host import maker_start, sidecar;"
-    f" sidecar.START_AFTER = maker_start.READY_SECONDS = {HELD_OFF};"
-    " sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+
+
+def held_off(*clocks: str) -> tuple[str, ...]:
+    """The launch of LAUNCH, with each clock named, a module of the package
+    and a name in it, held off for HELD_OFF seconds: a check that launches
+    asks what the launcher does with what it waits for, not how fast the
+    machine is. Under a busy runner, a launch has taken longer than one
+    of them to get there. Only the modules of those named are imported
+    ahead of the launcher's own start."""
+    holding = "".join(
+        f" import claude_airlock.{module} as held; held.{name} = {HELD_OFF};"
+        for module, _, name in (clock.rpartition(".") for clock in clocks)
+    )
+    code = (
+        f"import runpy, sys; sys.path.append(sys.argv[1]);{holding}"
+        " sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    return (*LAUNCH[:-1], "-c", code, str(ROOT), str(LAUNCHER))
+
+
+# The clocks of the dashboard a session starts: past them, it started the
+# dashboard in the background (START_AFTER of sidecar.py), or ended the
+# maker of the views as not ready (READY_SECONDS of maker_start.py)
+UNHURRIED = held_off(
+    "dashboard.host.sidecar.START_AFTER", "dashboard.host.maker_start.READY_SECONDS"
 )
-UNHURRIED = (*LAUNCH[:-1], "-c", HOLD_OFF, str(ROOT), str(LAUNCHER))
 # Where the temporary directories fold case, as on macOS, every check's
 # project has files to hide in one, which refuses its launch: the launches
 # go ahead there, as the user can have them (see folding.py)

@@ -415,6 +415,7 @@ class TerminalTest(LineModeTest):
         said = self.at_a_terminal(
             ("> ", "\x04"),
             term="dumb",
+            settled=True,
             FAKE_EFFORT="high",
             FAKE_MODEL="claude-fable-5-2",
             FAKE_SETTINGS_AFTER="0.3",

@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness import FOLDS_CASE, LAUNCH, ROOT, LauncherTest, Terminal
+from harness import FOLDS_CASE, LAUNCH, ROOT, LauncherTest, Terminal, held_off
 
 from claude_airlock.chat import asking, pipe, status, talk
 from claude_airlock.chat import guard as guarding
@@ -421,6 +421,11 @@ while True:
         say({"type": "user", "message": {"content": [page]}, "parent_tool_use_id": "a1"})
 """
 )
+# The launch of a chat whose first prompt waits for what claude goes by
+# for as long as claude takes to start (SETTLE_WAIT of talk.py held off):
+# under a busy runner, its start through the fake docker took longer
+# than that wait, and the prompt was written without it
+SETTLED = held_off("chat.talk.SETTLE_WAIT")
 # Runs a chat in a process of its own, without the launcher: the threads
 # of the chat alone are there, claude played by FAKE_CLAUDE.
 #     python LONE_CHAT CHECKOUT HOME PROJECT STATE FAKE_CLAUDE
@@ -706,6 +711,7 @@ class LineModeTest(LauncherTest):
         ],
         term: str = "xterm",
         lone: bool = False,
+        settled: bool = False,
         **settings: str,
     ) -> str:
         """Run a chat at a terminal: for each step, wait for something to
@@ -714,12 +720,14 @@ class LineModeTest(LauncherTest):
         what is long, and after a pause when Paused, or do what is given
         instead (see let_ask). What was written in all, without colour
         unless NO_COLOR is given as empty. Lone, the chat is run without
-        the launcher, see LONE_CHAT."""
+        the launcher, see LONE_CHAT. Settled, a first prompt that waits
+        for what claude goes by waits for it however long claude takes
+        to start, see SETTLED."""
         environment = {**self.environment(), "TERM": term, "COLUMNS": "100"}
         # Without colour, unless it is given as empty
         environment["NO_COLOR"] = "1"
         environment.update(settings)
-        command = [*LAUNCH, "--line-mode"]
+        command = [*(SETTLED if settled else LAUNCH), "--line-mode"]
         if lone:
             script = self.work / "lone_chat.py"
             script.write_text(LONE_CHAT)
