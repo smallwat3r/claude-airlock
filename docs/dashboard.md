@@ -244,7 +244,8 @@ page still. The network shows once the session is over, see
 [Security](#security).
 
 Long conversations open quickly, as the launcher prepares them in the
-background. If that goes wrong, the reason is logged under
+background, the latest first and up to 2 GB for each project. Others are
+read as they are opened. If that goes wrong, the reason is logged under
 `~/.local/state/claude-airlock/views`.
 
 ### The network
