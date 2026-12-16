@@ -45,7 +45,7 @@ from claude_airlock.dashboard.data import (
 from claude_airlock.dashboard.data.catalogue import Catalogue, Project, Run, Status
 from claude_airlock.dashboard.data.containers import Listing, list_containers
 from claude_airlock.dashboard.data.conversations import Conversations
-from claude_airlock.dashboard.data.figures import Light, figures_brief
+from claude_airlock.dashboard.data.figures import figures_brief
 from claude_airlock.dashboard.data.reach import Reach, summed
 from claude_airlock.dashboard.trace import traces, views
 from claude_airlock.dashboard.trace.sections import commands
@@ -63,6 +63,7 @@ from claude_airlock.report.follow import Round
 from claude_airlock.report.session_trace import transcripts_bytes
 from claude_airlock.report.transcripts import entries
 from claude_airlock.report.transcripts.entries import Reading
+from claude_airlock.report.transcripts.summary import Figures
 from claude_airlock.sandbox.net.networks import EGRESS_PROXY, PROXY_NAMES
 from claude_airlock.sandbox.runtime import Runtime
 from claude_airlock.sandbox.session import SESSION_LABEL
@@ -643,7 +644,7 @@ class BoundedReadingTest(LauncherTest):
         held = []
         light_figures = conversations.light_figures
 
-        def watched(*given: object) -> Light:
+        def watched(*given: object) -> Figures:
             held.append(made._making.locked())
             return light_figures(*given)  # type: ignore[arg-type]
 
@@ -696,12 +697,12 @@ class FiguresTest(LauncherTest):
         # removes what its subagent did
         Copier(self.host, time.time() - 60).look()
         theirs.unlink()
-        listed = conversations.light_figures(self.host, own).figures
+        listed = conversations.light_figures(self.host, own)
         traced = views.made_trace(self.host, own).view
         assert sum(listed.calls.values()) == traced.figures["calls"] == 3
         # And of a session whose own transcript is gone too
         own.unlink()
-        gone = conversations.light_figures(self.host, own).figures
+        gone = conversations.light_figures(self.host, own)
         assert sum(gone.calls.values()) == 3
 
     def made(self, made: Conversations, path: Path, live: bool) -> dict:
@@ -745,7 +746,7 @@ class FiguresTest(LauncherTest):
                 transcript.write(json.dumps(entry) + "\n")
         figures = self.made(made, own, True)
         assert [line and json.loads(line) for line in read] == added
-        fresh = conversations.light_figures(self.host, own).figures
+        fresh = conversations.light_figures(self.host, own)
         assert figures == figures_brief(fresh)
         assert figures["calls"] == 4
         # As far as what it wrote since its trace was made too, the trace
@@ -972,7 +973,7 @@ class TraceMakerTest(LauncherTest):
         assert given[1:] == [(path.stem, None)] * 2
         # Its figures too
         monkeypatch.setattr(conversations, "LIVE_FIGURES_SECONDS", 0.0)
-        assert made.figures_maker._read(self.host, path, True)[1].figures.prompts == 0
+        assert made.figures_maker._read(self.host, path, True)[1].prompts == 0
         assert made.remembering._kept[str(path)][0] is None
 
     def test_what_was_worked_out_is_let_go_of_when_nothing_is_asked_for(
@@ -1328,7 +1329,7 @@ class ApiTest(LauncherTest):
         let = threading.Event()
         light_figures = conversations.light_figures
 
-        def held(host: Host, path: Path, reading: Reading) -> Light:
+        def held(host: Host, path: Path, reading: Reading) -> Figures:
             let.wait(30)
             return light_figures(host, path, reading)
 

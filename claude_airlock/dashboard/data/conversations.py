@@ -59,16 +59,11 @@ from ...recording.transcripts.copies import (
 )
 from ...report.session_list import SessionRow, session_rows
 from ...report.transcripts.entries import Reading
+from ...report.transcripts.summary import Figures
 from ...settings import Host
 from ..trace.views import Remade, TraceView, made_trace
 from .catalogue import Run
-from .figures import (
-    FiguresMade,
-    Light,
-    figures_made,
-    figures_reading,
-    light_figures,
-)
+from .figures import FiguresMade, figures_made, figures_reading, light_figures
 from .kept import Grouped, Kept, Maker
 from .memory import MEMORY
 from .stored import (
@@ -321,14 +316,14 @@ class FiguresMaker(Maker[FiguresMade]):
                     return made_of, stored
             with self._reading:
                 made_of = all_stamps(host, path)
-                reading, light = self._read(host, path, live)
-            return made_of, figures_made(light, bool(reading.cut or reading.left))
+                reading, figures = self._read(host, path, live)
+            return made_of, figures_made(figures, bool(reading.cut or reading.left))
 
         kept_for = LIVE_FIGURES_SECONDS if live else 0.0
         made_of = all_stamps(host, path)
         return self.get(str(path), made_of, make, kept_for, host.project_dir)
 
-    def _read(self, host: Host, path: Path, live: bool) -> tuple[Reading, Light]:
+    def _read(self, host: Host, path: Path, live: bool) -> tuple[Reading, Figures]:
         """The figures of a conversation and the reading they were read
         by, see light_figures of figures.py: of a running run's, each line read before
         as it was then, see Remembering. The same figures as from
@@ -340,9 +335,9 @@ class FiguresMaker(Maker[FiguresMade]):
             return reading, light_figures(host, path, reading)
         reading = figures_reading(remade.trace.lines)
         with remade.trace.lines.making():
-            light = light_figures(host, path, reading)
+            figures = light_figures(host, path, reading)
         self._remembering.kept(key, remade)
-        return reading, light
+        return reading, figures
 
 
 class BeingRead(Exception):

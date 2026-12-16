@@ -22,7 +22,7 @@ from typing import Any
 
 from ...report.session_list import SessionRow
 from ...settings import Host
-from .catalogue import Project, Run, Status
+from .catalogue import Run, Status
 from .conversations import Conversations
 from .figures import FiguresMade
 from .mix import Mix
@@ -177,21 +177,13 @@ def _of_words(text: str, asked: frozenset[str], against: frozenset[str]) -> bool
     return (not asked or _holds_any(text, asked)) and not _holds_any(text, against)
 
 
-def of_projects(
-    project: Project, projects: frozenset[str], not_projects: frozenset[str]
-) -> bool:
-    """Whether a word of projects is in the name or the slug of a project,
-    when some are, and no word of not_projects is."""
-    named = f"{project.name} {project.slug}".lower()
-    return _of_words(named, projects, not_projects)
-
-
 def _of_projects(
     run: Run, projects: frozenset[str], not_projects: frozenset[str]
 ) -> bool:
     """Whether a run is of a project a word of projects is the name or the
     slug of, and of none a word of not_projects is."""
-    return of_projects(run.project, projects, not_projects)
+    project = f"{run.project.name} {run.project.slug}".lower()
+    return _of_words(project, projects, not_projects)
 
 
 def ran_since(run: Run, since: float) -> bool:

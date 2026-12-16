@@ -190,7 +190,7 @@ export function Projects({ q }) {
 
 /**
  * The head of a project's pages: where it is, its name, and its pages
- * @param {{ project: Project, current: "sessions" | "network" | "history" }} props
+ * @param {{ project: Project, current: "sessions" | "network" }} props
  */
 export function ProjectHeader({ project, current }) {
   return [

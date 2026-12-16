@@ -420,30 +420,6 @@ export interface ProjectAnswer {
   pending: number;
 }
 
-/**
- * GET /history: what the sessions and the conversations did by the hour,
- * each hour by its number since the epoch, starting shift seconds into
- * those of UTC, the projects and the models by their place in the lists.
- */
-export interface HistoryAnswer {
-  schema: Schema;
-  at: number;
-  shift: number;
-  /** The earliest moment summed. */
-  since: number;
-  projects: ProjectRef[];
-  models: string[];
-  /** Hour, project, seconds the sandboxes ran, seconds Claude worked, prompts, calls, failed. */
-  work: [number, number, number, number, number, number, number][];
-  /** Hour, project, model, steps, tokens out, read anew, put in the cache, read from it, cost and saved in dollars of the steps whose cost is known, steps whose cost is not. */
-  used: [number, number, number, number, number, number, number, number, number, number, number][];
-  /** Conversations summed, and of them those whose cost is not known. */
-  conversations: number;
-  unpriced: number;
-  /** Conversations whose figures are not made yet, left out. */
-  pending: number;
-}
-
 /** GET /projects/{slug}/stats: what its conversations did, summed, of each its MOST_MIXED most of each list, the MOST_SAID most of each said. */
 export interface ProjectStats {
   schema: Schema;

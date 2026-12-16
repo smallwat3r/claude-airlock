@@ -8,7 +8,6 @@ token.
                     takes
   conversations.py  a conversation, its events and one of them
   network.py        the places the runs reached
-  history.py        what the runs and the conversations did by the hour
   stream.py         what the running sessions do, as server-sent events"""
 
 from __future__ import annotations
@@ -18,16 +17,7 @@ from fastapi import APIRouter, Depends
 from ...api import API
 from ..dependencies import authorised
 from ..responses import Json
-from . import (
-    conversations,
-    history,
-    network,
-    overview,
-    pages,
-    projects,
-    runs,
-    stream,
-)
+from . import conversations, network, overview, pages, projects, runs, stream
 
 __all__ = ["api_router", "pages"]
 
@@ -37,6 +27,6 @@ def api_router() -> APIRouter:
     api = APIRouter(
         prefix=API, dependencies=[Depends(authorised)], default_response_class=Json
     )
-    for each in (overview, runs, projects, conversations, network, history, stream):
+    for each in (overview, runs, projects, conversations, network, stream):
         api.include_router(each.router)
     return api

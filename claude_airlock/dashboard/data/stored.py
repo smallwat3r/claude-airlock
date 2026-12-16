@@ -783,13 +783,13 @@ def store_figures(host: Host, transcript: Path) -> bool:
         return False
     made_of, held = taken
     reading = figures_reading()
-    light = light_figures(host, transcript, reading)
+    figures = light_figures(host, transcript, reading)
     cut = bool(reading.cut or reading.left)
     if cut and reading.budget.spent is Spent.TIME:
         return False
     if view_stamps(host, transcript) != made_of:
         return False
-    listed = figures_made(light, cut).as_json()
+    listed = figures_made(figures, cut).as_json()
     noted = {MADE_OF: made_of, HELD: held, LISTED: listed}
     return _note(figures_file(host, transcript), noted)
 

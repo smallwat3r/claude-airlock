@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, HistoryAnswer, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -251,12 +251,6 @@ export const api = {
    * @param {AbortSignal} [signal]
    */
   project: (slug, signal) => /** @type {Promise<ProjectAnswer>} */ (get(projectPath(slug), signal)),
-  /**
-   * @param {Query} asked
-   * @param {AbortSignal} [signal]
-   */
-  history: (asked, signal) =>
-    /** @type {Promise<HistoryAnswer>} */ (get(`/history${query(asked)}`, signal)),
   /**
    * @param {string} slug
    * @param {AbortSignal} [signal]

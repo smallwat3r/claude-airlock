@@ -56,7 +56,7 @@ function niceStep(span, ticks) {
  * @param {number} [ticks]
  * @param {number} [unit]
  */
-export function niceTicks(top, ticks = 4, unit = 1) {
+function niceTicks(top, ticks = 4, unit = 1) {
   if (!(top > 0)) return [0, unit];
   const step = niceStep(top / unit, ticks) * unit;
   const values = [];

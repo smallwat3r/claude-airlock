@@ -298,26 +298,9 @@ class ListRoutesTest(RecordedTest):
         assert network["sessions"]["all"] == 1
         assert network["places"] == []
 
-    def test_the_history_of_the_projects_by_the_hours_of_a_time_zone(self):
-        wait_until(lambda: self.said("/history")["pending"] == 0)
-        said = self.said("/history?project=proj&shift=30")
-        assert said["shift"] == 1800
-        assert [one["slug"] for one in said["projects"]] == [self.slug]
-        assert said["conversations"] == 1
-        prompts, calls, failed = (
-            sum(row[place] for row in said["work"]) for place in (4, 5, 6)
-        )
-        assert (prompts, calls, failed) == (1, 1, 1)
-        assert self.said("/history?not_project=proj")["projects"] == []
-        mine = self.said(f"/history?slug={self.slug}")
-        assert [one["slug"] for one in mine["projects"]] == [self.slug]
-        assert self.with_token("/api/v1/history?slug=nothing").status == 404
-
     @pytest.mark.parametrize(
         "asked",
         [
-            "/history?shift=10",
-            "/history?slug=a/b",
             "/runs?sort=nothing",
             "/runs?limit=0",
             "/runs?kind=other",

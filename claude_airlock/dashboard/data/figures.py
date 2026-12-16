@@ -6,9 +6,7 @@ conversations.py), or by the launcher (see store_figures of stored.py),
 which notes them as JSON: a dashboard started again
 then has those of every conversation the launcher made them of, and
 reads the transcripts of none of them for their entries, only digests
-them to tell they are the ones to give. With them, what the
-conversation did by the time it did it (see hours.py), which the history
-of the projects sums. Here, the code that reads them
+them to tell they are the ones to give. Here, the code that reads them
 is among what tells the launcher's from another's (see made_by of
 stored.py)."""
 
@@ -26,7 +24,6 @@ from ...report.transcripts.entries import Reading
 from ...report.transcripts.summary import Figures, session_figures
 from ...report.worked import Worked
 from ...settings import Host
-from .hours import Hours, hours_of
 from .memory import MEMORY
 from .mix import CUT_DIGEST, Cut, Mix, Name, Written, mix_of
 
@@ -57,30 +54,19 @@ def figures_reading(
     return Reading(figures_budget(), worked, EVENTS_MADE)
 
 
-class Light(NamedTuple):
-    """What the dashboard reads of a conversation without its trace: its
-    figures, and what it did by the time it did it (see Hours)."""
-
-    figures: Figures
-    hours: Hours
-
-
-def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Light:
+def light_figures(host: Host, path: Path, reading: Reading | None = None) -> Figures:
     """The figures of a conversation's transcripts as the header of its
-    trace says them, without the rest of a trace, and its hours: of its
-    own and of its subagents', those still there and those the launcher
-    has a copy of that a session removed, read as its trace reads them
-    (see transcripts_read of session_trace.py). Read within the budget of
-    a reading, which then says what it left out, the dashboard's own
+    trace says them, without the rest of a trace: of its own and of its
+    subagents', those still there and those the launcher has a copy of
+    that a session removed, read as its trace reads them (see
+    transcripts_read of session_trace.py). Read within the budget of a
+    reading, which then says what it left out, the dashboard's own
     without one (see figures_reading)."""
     reading = reading or figures_reading()
     own, subagents = transcripts_read(host, path, reading)
     read = [] if own is None else [own, *subagents]
     entries = [entry for transcript in read for entry in transcript.known]
-    figures = session_figures(entries, project_root(path, host))
-    known = [transcript.known for transcript in read]
-    hours = hours_of(known[0] if known else None, known[1:], figures.cost)
-    return Light(figures, hours)
+    return session_figures(entries, project_root(path, host))
 
 
 def figures_brief(figures: Figures, cut: bool = False) -> dict:
@@ -108,13 +94,11 @@ def figures_brief(figures: Figures, cut: bool = False) -> dict:
 
 class FiguresMade(NamedTuple):
     """What is kept of the figures of a conversation as they were made:
-    what a list says of them (see figures_brief), what they add to
-    their project's sums (see Mix), and what it did by the time it did it
-    (see Hours)."""
+    what a list says of them (see figures_brief), and what they add to
+    their project's sums (see Mix)."""
 
     brief: dict
     mix: Mix
-    hours: Hours
 
     def as_json(self) -> dict:
         """As the launcher notes it, see read. Each list in its order,
@@ -131,7 +115,6 @@ class FiguresMade(NamedTuple):
             "read_outside": _counts_json(mix.read_outside),
             "pages": _counts_json(mix.pages),
             "counted": mix.counted,
-            "hours": self.hours.as_json(),
         }
 
     @classmethod
@@ -144,7 +127,6 @@ class FiguresMade(NamedTuple):
         written = _written_read(noted.get("written"))
         read_outside = _counts_read(noted.get("read_outside"), _name_read)
         pages = _counts_read(noted.get("pages"), _name_read)
-        hours = Hours.read(noted.get("hours"))
         if (
             not isinstance(brief, dict)
             or not isinstance(counted, dict)
@@ -153,17 +135,14 @@ class FiguresMade(NamedTuple):
             or written is None
             or read_outside is None
             or pages is None
-            or hours is None
         ):
             return None
-        mix = Mix(by_tool, written, read_outside, pages, counted)
-        return cls(brief, mix, hours)
+        return cls(brief, Mix(by_tool, written, read_outside, pages, counted))
 
 
-def figures_made(light: Light, cut: bool = False) -> FiguresMade:
+def figures_made(figures: Figures, cut: bool = False) -> FiguresMade:
     """What is kept of the figures of a conversation, see FiguresMade."""
-    figures = light.figures
-    return FiguresMade(figures_brief(figures, cut), mix_of(figures), light.hours)
+    return FiguresMade(figures_brief(figures, cut), mix_of(figures))
 
 
 def _name_json(name: Name) -> str | list[str]:
