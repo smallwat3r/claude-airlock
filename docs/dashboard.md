@@ -313,7 +313,13 @@ The other tabs:
   - After `f` or `c`, the browser's Back returns to the list as it was.
   - `]` and `[` move to the next and the previous row that went wrong.
 - **commands**: every program the sandbox started, with its command
-  line, directory, parent, and where it connected. Above them, how many
+  line, directory, parent, and where it connected. The tab opens on a
+  tree of the programs over time: Claude Code at the top, each program
+  under the one that started it, as long as it ran, in red when it
+  failed, with a tick where it opened a connection. Point at one for
+  its command line and how it ended, click it to list it and all it
+  started below (`tree:N`, `-tree:N` for the rest), and drag across
+  the tree to zoom in. Above the list, how many
   times each program ran: click one to list its commands alone, which
   puts `program:NAME` in the filter, and again to list all of them. For a git or `gh`
   command, the `git` column says what it does (`push`, `pr create`) and
