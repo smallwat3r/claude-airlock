@@ -13,11 +13,14 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
-from harness import LAUNCHER, ROOT, LauncherTest, Result
+from harness import AGENT_SDK_ARGS, LAUNCHER, ROOT, LauncherTest, Result
 
 from claude_airlock import __version__, errors, settings
+from claude_airlock.sandbox import session
+from claude_airlock.sandbox.net import socket_proxy
 
 NAMED = re.compile(r"CLAUDE_AIRLOCK_[A-Z_]+")
 # What a session is told that is not a setting: its container's name, the
@@ -57,6 +60,7 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_CPUS=2",
             "CLAUDE_AIRLOCK_NET_LOG=1",
             "CLAUDE_AIRLOCK_LINE_MODE=1",
+            "CLAUDE_AIRLOCK_PASS_ENV=GH_TOKEN:GITLAB_TOKEN",
         )
         config = str(self.home / ".config" / "claude-airlock" / "config")
         planted = {
@@ -67,6 +71,8 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_PIDS": "-1",
             "CLAUDE_AIRLOCK_CPUS": "0",
             "CLAUDE_AIRLOCK_NET_LOG": "0",
+            # A secret the file does not pass, though it names fewer
+            "CLAUDE_AIRLOCK_PASS_ENV": "AWS_SECRET_ACCESS_KEY",
         }
         settings.load_settings(planted, config)
         said = settings.loosened(planted, config)
@@ -87,10 +93,17 @@ class SettingsListTest(LauncherTest):
             "CLAUDE_AIRLOCK_CPUS": "1.5",
             "CLAUDE_AIRLOCK_LINE_MODE": "0",
             "CLAUDE_AIRLOCK_RW_CONFIG": "1",
+            "CLAUDE_AIRLOCK_PASS_ENV": "GITLAB_TOKEN::GH_TOKEN",
         }
         settings.load_settings(kept, config)
         assert settings.loosened(kept, config) == []
-        assert settings.loosened(planted, str(self.work / "no-config")) == []
+        # Without the file, what the environment passes beyond the default
+        # alone: what it names is passed from the host
+        missing = str(self.work / "no-config")
+        [line] = settings.loosened(planted, missing)
+        assert line.startswith("CLAUDE_AIRLOCK_PASS_ENV=AWS_SECRET_ACCESS_KEY ")
+        assert "=ANTHROPIC_API_KEY:GH_TOKEN by default, and wins" in line
+        assert settings.loosened({"CLAUDE_AIRLOCK_PASS_ENV": "GH_TOKEN"}, missing) == []
 
     def test_a_launch_says_what_the_environment_loosens_of_the_config_file(self):
         self.write_config("CLAUDE_AIRLOCK_NET_FILTER=1")
@@ -288,6 +301,132 @@ class SettingsListTest(LauncherTest):
         }
         assert {"CLAUDE_AIRLOCK_PROTECT", "CLAUDE_AIRLOCK_DIRS"} <= given
         assert given - {"CLAUDE_AIRLOCK_SANDBOX"} <= set(NAMED.findall(told))
+
+
+class PassedEnvironmentTest(LauncherTest):
+    """CLAUDE_AIRLOCK_PASS_ENV, the variables of the host's environment a
+    session is passed: names of variables, none of the sandbox's own."""
+
+    def test_the_api_key_and_gh_token_are_passed_unless_others_are_listed(self):
+        missing = str(self.work / "no-config")
+        config = self.work / "config"
+        default = ("ANTHROPIC_API_KEY", "GH_TOKEN")
+        assert settings.load_settings({}, missing).pass_env == default
+        config.write_text("CLAUDE_AIRLOCK_PASS_ENV=GITLAB_TOKEN:UV_PUBLISH_TOKEN\n")
+        listed = ("GITLAB_TOKEN", "UV_PUBLISH_TOKEN")
+        assert settings.load_settings({}, str(config)).pass_env == listed
+        # The environment wins, each name once, and empty passes none, as
+        # it does in the file
+        env = {"CLAUDE_AIRLOCK_PASS_ENV": "NPM_TOKEN::NPM_TOKEN"}
+        assert settings.load_settings(env, str(config)).pass_env == ("NPM_TOKEN",)
+        env = {"CLAUDE_AIRLOCK_PASS_ENV": ""}
+        assert settings.load_settings(env, str(config)).pass_env == ()
+        config.write_text("CLAUDE_AIRLOCK_PASS_ENV=\n")
+        assert settings.load_settings({}, str(config)).pass_env == ()
+
+    def test_what_is_no_variable_or_is_the_sandboxs_own_is_refused(
+        self, subtests: pytest.Subtests
+    ):
+        missing = str(self.work / "no-config")
+        config = self.work / "config"
+        refused = (
+            # What names no variable
+            *("1TOKEN", "GITLAB-TOKEN", "A=B", "TOKÉN", "GITLAB TOKEN"),
+            # What the launcher and the image set, in either case
+            *("HOME", "PATH", "TERM", "http_proxy", "NO_PROXY", "DO_NOT_TRACK"),
+            *("SHELL", "GOPATH", "NODE_PATH", "GH_TELEMETRY", "all_proxy"),
+            *("ENABLE_CLAUDEAI_MCP_SERVERS", "DISABLE_TELEMETRY", "GIT_SSH_COMMAND"),
+            *("SSH_AUTH_SOCK", "DOCKER_HOST", "OTEL_LOG_RAW_API_BODIES", "LD_PRELOAD"),
+            # What Claude Code reads: how it runs and where it sends
+            *("CLAUDE_CONFIG_DIR", "CLAUDE_AIRLOCK_NET_FILTER", "MCP_TIMEOUT"),
+            *("anthropic_base_url", "ANTHROPIC_AUTH_TOKEN", "BASH_ENV"),
+        )
+        wanted = "must be names of variables of your own"
+        for name in refused:
+            with subtests.test(name=name):
+                env = {"CLAUDE_AIRLOCK_PASS_ENV": f"GITLAB_TOKEN:{name}"}
+                with pytest.raises(
+                    errors.Fatal, match=f"{wanted}.*: {re.escape(name)}$"
+                ):
+                    settings.load_settings(env, missing)
+                config.write_text(f"CLAUDE_AIRLOCK_PASS_ENV={name}\n", encoding="utf-8")
+                with pytest.raises(errors.Fatal, match=wanted):
+                    settings.load_settings({}, str(config))
+        # Claude Code's logins change nothing of where it sends, and the
+        # tokens of the image's tools are the user's own
+        passed = (
+            *("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "GITHUB_TOKEN"),
+            *("GITLAB_TOKEN", "gitlab_token", "UV_PUBLISH_TOKEN", "NODE_AUTH_TOKEN"),
+            *("CARGO_REGISTRY_TOKEN", "TWINE_PASSWORD", "_TOKEN"),
+        )
+        env = {"CLAUDE_AIRLOCK_PASS_ENV": ":".join(passed)}
+        assert settings.load_settings(env, missing).pass_env == passed
+
+    def test_nothing_the_image_sets_can_be_passed_in_its_place(self):
+        # Every ENV of its parts, a continued one read on: docker run
+        # would take the host's value over the image's
+        parts = [
+            *(ROOT / "docker").glob("*.Dockerfile"),
+            *(ROOT / "docker" / "features").glob("*.Dockerfile"),
+        ]
+        set_by_image = set()
+        for part in parts:
+            text = part.read_text(encoding="utf-8").replace("\\\n", " ")
+            for line in text.splitlines():
+                words = line.split()
+                if words[:1] == ["ENV"]:
+                    set_by_image |= {w.split("=", 1)[0] for w in words[1:] if "=" in w}
+        assert {"PATH", "GOPATH", "GH_TELEMETRY", "UV_PYTHON_BIN_DIR"} <= set_by_image
+        assert sorted(n for n in set_by_image if n not in settings.SANDBOX_ENV) == []
+
+    def test_a_launch_that_would_pass_one_of_the_sandboxs_own_is_refused(self):
+        listed = {"CLAUDE_AIRLOCK_PASS_ENV": "GITLAB_TOKEN:HOME"}
+        result = self.launch(**listed)
+        self.assert_refused(
+            result, "CLAUDE_AIRLOCK_PASS_ENV must be names of variables of your own"
+        )
+
+    def test_no_variable_a_session_is_given_could_be_passed_in_its_place(
+        self, unix_socket: str
+    ):
+        # What the launcher sets with its doors open, a filtered network,
+        # the requests to the model kept and a program driving claude: all
+        # of the sandbox's own, but for what is passed
+        driven = dict.fromkeys(session.DRIVER_PASSED, "1")
+        passed = {
+            "CLAUDE_AIRLOCK_PASS_ENV": "ANTHROPIC_API_KEY:GITLAB_TOKEN",
+            "ANTHROPIC_API_KEY": "k",
+            "GITLAB_TOKEN": "t",
+        }
+        result = self.launch(
+            *AGENT_SDK_ARGS,
+            SSH_AUTH_SOCK="/tmp/agent.sock",
+            CLAUDE_AIRLOCK_SSH_AGENT="1",
+            CLAUDE_AIRLOCK_NET_FILTER="1",
+            CLAUDE_AIRLOCK_API_LOG="1",
+            CLAUDE_AIRLOCK_RW_CONFIG="1",
+            CLAUDE_AIRLOCK_SHARED_HISTORY="1",
+            CLAUDE_AIRLOCK_CPUS="2",
+            CLAUDE_BUFFER_NAME="*claude*",
+            **driven,
+            **passed,
+        )
+        assert result.status == 0, result.stderr
+        # And the door of the Docker socket, which a launch opens where
+        # the host has the socket, as a check run here does not
+        with mock.patch.object(socket_proxy, "DOCKER_SOCK", unix_socket):
+            door = socket_proxy.socket_proxy_args(
+                settings.Settings(docker_socket=settings.SocketAccess.LIMITED)
+            )
+        given = {
+            flag.removeprefix("--env=").split("=", 1)[0]
+            for flag in [*result.flags, *door]
+            if flag.startswith("--env=")
+        }
+        doors = {"SSH_AUTH_SOCK", "HTTPS_PROXY", "GIT_SSH_COMMAND", "DOCKER_HOST"}
+        assert {*doors, "OTEL_LOG_RAW_API_BODIES", *driven} <= given
+        mine = sorted(name for name in given if name not in settings.SANDBOX_ENV)
+        assert mine == ["ANTHROPIC_API_KEY", "GITLAB_TOKEN"]
 
 
 class BaseDirectoryTest(LauncherTest):

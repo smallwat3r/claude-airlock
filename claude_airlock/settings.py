@@ -62,6 +62,10 @@ SESSION_SANDBOX = SETTING_PREFIX + "SANDBOX"
 SESSION_DIRS = SETTING_PREFIX + "DIRS"
 SESSION_KERNEL = SETTING_PREFIX + "KERNEL"
 SESSION_SAID = frozenset((SESSION_SANDBOX, SESSION_DIRS, SESSION_KERNEL))
+# The variables that hold a login of Claude Code's, when it logs in with
+# one: an API key, or a token of claude setup-token
+API_KEY = "ANTHROPIC_API_KEY"
+CLAUDE_LOGINS = frozenset((API_KEY, "CLAUDE_CODE_OAUTH_TOKEN"))
 # What the launcher is called, and says its own word under
 NAME = "claude-airlock"
 
@@ -140,6 +144,11 @@ class Settings:
     connectors: bool = False
     ssh_agent: bool = False
     docker_socket: SocketAccess = SocketAccess.OFF
+    # The variables of the host's environment a session is passed when
+    # they are set, see passed_secrets of sandbox/session.py: Claude
+    # Code's API key, a login, and GH_TOKEN, how gh logs in there, its
+    # config directory is a tmpfs
+    pass_env: tuple[str, ...] = (API_KEY, "GH_TOKEN")
     rw_config: bool = False
     shared_history: bool = False
     shadow: tuple[str, ...] = ()
@@ -367,9 +376,30 @@ def _days(value: str) -> int | None:
     return days if 1 <= days <= MOST_DAYS else None
 
 
+# Whether a value of a setting restricts a session less than another,
+# for Setting.loosens
+type Loosens = Callable[[str, str], bool]
+
+
+def _ranked(strictness: Callable[[str], float]) -> Loosens:
+    """Whether a value restricts a session less than another, by how much
+    each does, the more the higher."""
+
+    def loosens(said: str, kept: str) -> bool:
+        return strictness(said) < strictness(kept)
+
+    return loosens
+
+
+def _names_more(said: str, kept: str) -> bool:
+    """Whether a list of what a session is given names what another does
+    not."""
+    return bool({item for item in said.split(":") if item} - set(kept.split(":")))
+
+
 def _strict_on(value: str) -> float:
     """How much a switch restricts a session that does when it is on,
-    for Setting.strict."""
+    for _ranked."""
     return float(value == "1")
 
 
@@ -396,6 +426,78 @@ def _strict_count(value: str) -> float:
     (0, -1, nothing)."""
     count = float(value.strip() or 0)
     return -count if count > 0 else -math.inf
+
+
+@dataclass(frozen=True)
+class Names:
+    """Names of variables of an environment, whole or by how they begin,
+    but for some, in any case: a tool takes some in either (http_proxy,
+    HTTP_PROXY)."""
+
+    whole: frozenset[str]
+    prefixes: tuple[str, ...]
+    but: frozenset[str] = frozenset()
+
+    def __contains__(self, name: str) -> bool:
+        said = name.upper()
+        if said in self.but:
+            return False
+        return said in self.whole or said.startswith(self.prefixes)
+
+
+# What of a session's environment is the sandbox's own, which no variable
+# of the host's is passed in the place of (CLAUDE_AIRLOCK_PASS_ENV), each
+# group by where it is set or read. test/test_settings.py holds it to what
+# a session is given and to what the image's parts set.
+SANDBOX_ENV = Names(
+    whole=frozenset(
+        (
+            # What the launcher sets for the session's settings, its doors
+            # and its records: sandbox/session.py, sandbox/net,
+            # recording/ssh_agent.py and recording/api_log.py
+            *("HOME", "TERM", "INSIDE_EMACS", "DO_NOT_TRACK"),
+            *("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"),
+            "ENABLE_CLAUDEAI_MCP_SERVERS",
+            # What the image's parts set with ENV, docker/*.Dockerfile:
+            # where its tools are and keep their caches, and the reports
+            # of those it keeps from being sent
+            *("PATH", "SHELL", "GOPATH", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH"),
+            *("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_PYTHON_INSTALL_DIR"),
+            *("UV_PYTHON_BIN_DIR", "NPM_CONFIG_CACHE", "QT_QPA_PLATFORM"),
+            *("NPM_CONFIG_FUND", "NPM_CONFIG_UPDATE_NOTIFIER"),
+            *("PIP_DISABLE_PIP_VERSION_CHECK", "GH_NO_UPDATE_NOTIFIER"),
+            *("GH_TELEMETRY", "NEXT_TELEMETRY_DISABLED", "NUXT_TELEMETRY_DISABLED"),
+            *("ASTRO_TELEMETRY_DISABLED", "GATSBY_TELEMETRY_DISABLED"),
+            *("STORYBOOK_DISABLE_TELEMETRY", "TURBO_TELEMETRY_DISABLED"),
+            *("NG_CLI_ANALYTICS", "SCARF_ANALYTICS", "HF_HUB_DISABLE_TELEMETRY"),
+            "CHECKPOINT_DISABLE",
+            # What Claude Code reads that has none of its prefixes
+            *("NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "API_TIMEOUT_MS"),
+            *("MAX_THINKING_TOKENS", "MAX_MCP_OUTPUT_TOKENS", "USE_BUILTIN_RIPGREP"),
+        )
+    ),
+    prefixes=(
+        # Claude Code's own: how it runs, where it sends the conversation
+        # and what it reports
+        *("CLAUDE_", "ANTHROPIC_", "OTEL_", "DISABLE_", "BASH_", "MCP_"),
+        # What git, ssh, docker and the loader of programs go by, which
+        # the launcher sets some of for its doors
+        *("GIT_", "SSH_", "DOCKER_", "LD_"),
+    ),
+    # Claude Code's logins, the user's own, which send nothing elsewhere
+    but=CLAUDE_LOGINS,
+)
+# What a variable is named, as a shell takes it
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _passable(name: str) -> str | None:
+    """The name of a variable of the host's environment that a session can
+    be passed, none for one it cannot: what names no variable, and what
+    is the sandbox's own (SANDBOX_ENV)."""
+    if _VARIABLE.fullmatch(name) is None or name in SANDBOX_ENV:
+        return None
+    return name
 
 
 class Kind(enum.Enum):
@@ -432,15 +534,16 @@ class Setting:
     config_file: bool = True
     # For a list of globs of file names: none holds a blank, see _items
     globs: bool = False
-    # For a text, what it is read as, none for one it is not, and what it
-    # is to be, said when it is not: a value docker does not read as it
-    # was meant would lift a limit without a word, or fail a launch late
+    # For a text, what it is read as, and for a list, what each item is
+    # checked by, none for one it is not, and what it is to be, said when
+    # it is not: a value docker does not read as it was meant would lift
+    # a limit without a word, or fail a launch late
     reads: Callable[[str], object | None] | None = None
     wanted: str = ""
-    # How much a value of it restricts a session, the more the higher,
-    # none for a setting that restricts nothing: what the config file
-    # sets and the environment sets to less is said, see loosened
-    strict: Callable[[str], float] | None = None
+    # Whether a value of it restricts a session less than another, none
+    # for a setting that restricts nothing: what the config file sets and
+    # the environment loosens is said, see loosened
+    loosens: Loosens | None = None
 
     @property
     def variable(self) -> str:
@@ -461,7 +564,7 @@ SETTINGS = (
         "NET_FILTER",
         Kind.SWITCH,
         "1 restricts egress to allowed-domains.txt",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "NET_ASK",
@@ -472,52 +575,66 @@ SETTINGS = (
         "NET_LOG",
         Kind.SWITCH,
         "0 stops recording what a session connects to",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "PROC_LOG",
         Kind.SWITCH,
         "0 stops recording the processes of a session",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "API_LOG",
         Kind.SWITCH,
         "1 keeps what Claude Code sends to the model, and the answers",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "TELEMETRY",
         Kind.SWITCH,
         "1 lets Claude Code send usage and crash reports",
-        strict=_strict_off,
+        loosens=_ranked(_strict_off),
     ),
     Setting(
         "CONNECTORS",
         Kind.SWITCH,
         "1 loads the connectors of the claude.ai account",
-        strict=_strict_off,
+        loosens=_ranked(_strict_off),
     ),
-    Setting("SSH_AGENT", Kind.SWITCH, "1 forwards the SSH agent", strict=_strict_off),
+    Setting(
+        "SSH_AGENT",
+        Kind.SWITCH,
+        "1 forwards the SSH agent",
+        loosens=_ranked(_strict_off),
+    ),
     Setting(
         "DOCKER_SOCKET",
         Kind.CHOICE,
         "1 allows docker ps and logs, full adds inspect",
         choices=tuple(access.value for access in SocketAccess),
         of=SocketAccess,
-        strict=_strict_socket,
+        loosens=_ranked(_strict_socket),
+    ),
+    Setting(
+        "PASS_ENV",
+        Kind.LIST,
+        "variables of the host's environment a session is passed when they"
+        " are set, colon separated",
+        reads=_passable,
+        wanted="names of variables of your own, not of the sandbox or of Claude Code",
+        loosens=_names_more,
     ),
     Setting(
         "RW_CONFIG",
         Kind.SWITCH,
         "1 leaves the protected ~/.claude config writable",
-        strict=_strict_off,
+        loosens=_ranked(_strict_off),
     ),
     Setting(
         "SHARED_HISTORY",
         Kind.SWITCH,
         "1 lets a session see what Claude Code remembers of other projects",
-        strict=_strict_off,
+        loosens=_ranked(_strict_off),
     ),
     Setting(
         "SHADOW",
@@ -535,7 +652,7 @@ SETTINGS = (
         Kind.SWITCH,
         "1 starts a session where a file to hide or protect is in a directory"
         " that folds case, as macOS has them by default",
-        strict=_strict_off,
+        loosens=_ranked(_strict_off),
     ),
     Setting(
         "MEMORY",
@@ -544,7 +661,7 @@ SETTINGS = (
         reads=_memory_limit,
         wanted=f"a size as docker writes it (16g, 512m), {LEAST_MEMORY}m at least,"
         " or 0 for none",
-        strict=_strict_memory,
+        loosens=_ranked(_strict_memory),
     ),
     Setting(
         "PIDS",
@@ -552,7 +669,7 @@ SETTINGS = (
         "process limit, -1 for none",
         reads=_process_limit,
         wanted="a number of processes, or -1 for none",
-        strict=_strict_count,
+        loosens=_ranked(_strict_count),
     ),
     Setting(
         "CPUS",
@@ -560,7 +677,7 @@ SETTINGS = (
         "CPU limit, e.g. 4 or 1.5, all of them when not set",
         reads=_cpu_limit,
         wanted="a number of CPUs (4, 1.5), or 0 for all of them",
-        strict=_strict_count,
+        loosens=_ranked(_strict_count),
     ),
     Setting("CACHE", Kind.SWITCH, "0 keeps ~/.cache on a tmpfs, nothing persists"),
     Setting(
@@ -576,7 +693,7 @@ SETTINGS = (
         "ASK",
         Kind.SWITCH,
         "1 has Claude Code ask before it uses a tool",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "MODEL",
@@ -593,7 +710,7 @@ SETTINGS = (
         "INJECTION_STOP",
         Kind.SWITCH,
         "1 stops a turn in line mode once it read what looks forged",
-        strict=_strict_on,
+        loosens=_ranked(_strict_on),
     ),
     Setting(
         "THINKING",
@@ -655,7 +772,9 @@ def settings_help() -> str:
     for setting in SETTINGS:
         says = setting.says
         default = getattr(defaults, setting.field)
-        if setting.kind in (Kind.TEXT, Kind.NAME) and default:
+        if setting.kind is Kind.LIST:
+            default = ":".join(default)
+        if setting.kind in (Kind.TEXT, Kind.NAME, Kind.LIST) and default:
             says += f" (default {default})"
         if not setting.config_file:
             says += ", not taken from the config file"
@@ -686,7 +805,8 @@ def _items(setting: Setting, said: str) -> tuple[str, ...]:
     around it, wherever it was set, and for a blank in a glob of names
     (see Setting.globs): taken as it is, it would name nothing, and what
     it was to hide would be left open without a word. A glob that is to
-    match a blank in a name has ? for it."""
+    match a blank in a name has ? for it. And for one that what checks
+    the items of the list refuses, see Setting.reads."""
     found = [item for item in said.split(":") if item]
     for item in found:
         if _quoted(item) or item != item.strip():
@@ -699,6 +819,8 @@ def _items(setting: Setting, said: str) -> tuple[str, ...]:
                 f"{setting.variable}: the globs are separated by colons, a blank"
                 f" in a name is matched by ?: {item}"
             )
+        if setting.reads is not None and setting.reads(item) is None:
+            raise Fatal(f"{setting.variable} must be {setting.wanted}, got: {item}")
     return tuple(dict.fromkeys(found))
 
 
@@ -790,7 +912,8 @@ def load_settings(env: Mapping[str, str], config_file: str) -> Settings:
         if kind is Kind.NAME:
             return env.get(key, default if in_file is None else in_file)
         if kind is Kind.LIST:
-            return _items(setting, env.get(key, in_file or ""))
+            said = env.get(key, in_file)
+            return default if said is None else _items(setting, said)
         if kind is Kind.MERGED:
             return _items(setting, f"{in_file or ''}:{env.get(key, '')}")
         if kind is Kind.SWITCH:
@@ -817,22 +940,29 @@ def loosened(env: Mapping[str, str], config_file: str) -> list[str]:
     """What is said of each setting the environment loosens against the
     user's config file, a line each, none where it loosens none: a
     restriction the file sets, the filter on, the SSH agent off or a
-    limit, which a variable of the environment switches off or widens
-    (see Setting.strict). The environment wins, see load_settings, and
-    it is not always the user's own word: a tool that loads the .env of
-    a project into a terminal sets what that file says, and a session
-    writes that file. Of values load_settings has read: one it refuses
-    never gets here."""
+    limit, which a variable of the environment switches off or widens,
+    and a list of what a session is given, which it names more of (see
+    Setting.loosens). Of such a list also where the file does not set
+    it, against its default: what it names is passed from the host, its
+    secrets. The environment wins, see load_settings, and it is not
+    always the user's own word: a tool that loads the .env of a project
+    into a terminal sets what that file says, and a session writes that
+    file. Of values load_settings has read: one it refuses never gets
+    here."""
     file_values = _read_config_file(config_file)
+    defaults = Settings()
     lines = []
     for setting in SETTINGS:
         said, kept = env.get(setting.variable), file_values.get(setting.variable)
-        if setting.strict is None or not said or kept is None:
+        of = f"of {config_file}"
+        if kept is None and setting.kind is Kind.LIST:
+            kept, of = ":".join(getattr(defaults, setting.field)), "by default"
+        if setting.loosens is None or not said or kept is None:
             continue
-        if setting.strict(said) < setting.strict(kept):
+        if setting.loosens(said, kept):
             lines.append(
                 f"{setting.variable}={said} of the environment restricts this"
-                f" session less than {setting.variable}={kept} of {config_file},"
+                f" session less than {setting.variable}={kept} {of},"
                 " and wins: unset it if it is not yours"
             )
     return lines

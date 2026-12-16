@@ -346,7 +346,7 @@ What a session gets:
 | `CLAUDE_AIRLOCK_RW_CONFIG` | `0` | `1` makes Claude's configuration in `~/.claude` writable (`settings.json`, `CLAUDE.md`, `hooks`...) |
 | `CLAUDE_AIRLOCK_SHARED_HISTORY` | `0` | `1` lets a session see Claude Code's history for every project, not just its own |
 | `CLAUDE_AIRLOCK_CACHE` | `1` | `~/.cache` persists per project. `0` makes it a tmpfs of at most 2g |
-| `ANTHROPIC_API_KEY`, `GH_TOKEN` | unset | Passed through when set, and listed as open when the session starts. `gh` logs in with `GH_TOKEN` |
+| `CLAUDE_AIRLOCK_PASS_ENV=GH_TOKEN:GITLAB_TOKEN` | `ANTHROPIC_API_KEY:GH_TOKEN` | Variables of your environment to pass in, each when it is set, and listed as open when the session starts. A list replaces the default, empty passes none. Name them in the config file and set the tokens per project, with direnv say: the launch tells you when the environment names more. The sandbox's own names and Claude Code's (`CLAUDE_*`, `ANTHROPIC_*`...) are refused, but for its logins. `gh` logs in with `GH_TOKEN` |
 
 The doors, all closed by default:
 
@@ -436,7 +436,7 @@ to. A setting closes or narrows most of the gaps:
 | Possible prompt injection is only flagged (see [What it read](docs/trace.md#what-it-read)) | `CLAUDE_AIRLOCK_INJECTION_STOP=1` stops the turn in line mode |
 | The network is open: a session can reach what the host listens on, and the rest of your network | `CLAUDE_AIRLOCK_NET_FILTER=1` |
 | GitHub and npm are on the allowlist, so a session could upload there with a token planted in something it read | Remove what you do not need from `docker/allowed-domains.txt`, or allow hosts one at a time with `CLAUDE_AIRLOCK_NET_ASK=1` |
-| With your SSH agent or a `GH_TOKEN`, a session can push or publish as you | Leave `CLAUDE_AIRLOCK_SSH_AGENT` off and `GH_TOKEN` unset |
+| With your SSH agent or a token passed in (`GH_TOKEN` by default), a session can push or publish as you, and one with `CLAUDE_AIRLOCK_DOCKER_SOCKET=full` can read the tokens of every other session | Leave `CLAUDE_AIRLOCK_SSH_AGENT` off, and pass only tokens scoped to the project with `CLAUDE_AIRLOCK_PASS_ENV` |
 | Any file in the project can change, including ones that later run code on the host | `CLAUDE_AIRLOCK_PROTECT` makes the paths you name read-only |
 | Secrets in files outside the `.env` family are readable | `CLAUDE_AIRLOCK_SHADOW` hides more by name (`*.pem:.npmrc`) |
 

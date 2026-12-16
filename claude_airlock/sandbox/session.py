@@ -78,7 +78,7 @@ def named_after(host: Host, env: Mapping[str, str]) -> str:
     """What a session is named after: its project, and the instance of
     the Emacs buffer it runs in (*claude:dir:instance*), when it does."""
     name = os.path.basename(host.project_dir)
-    buffer_name = env.get("CLAUDE_BUFFER_NAME")
+    buffer_name = env.get(BUFFER_NAME)
     if buffer_name:
         instance = buffer_name.rsplit(":", 1)[-1]
         name += "-" + instance.removesuffix("*")
@@ -533,12 +533,10 @@ def _scratch_args(settings: Settings, host: Host) -> list[RunArg]:
     return args
 
 
-# What of the host's environment a session is passed when it is set:
-# the secrets, which a start names among what is open (see Start), and
-# the name of the Emacs buffer it runs in. GH_TOKEN is how gh
-# authenticates in here, its config directory is a tmpfs
-PASSED_SECRETS = ("ANTHROPIC_API_KEY", "GH_TOKEN")
-PASSED = (*PASSED_SECRETS, "CLAUDE_BUFFER_NAME")
+# What of the host's environment a session is passed when it is set,
+# besides what CLAUDE_AIRLOCK_PASS_ENV names: the name of the Emacs
+# buffer it runs in
+BUFFER_NAME = "CLAUDE_BUFFER_NAME"
 # What has Claude Code keep the files as they were before each prompt in
 # its print mode, as it does in its own UI, see session_args
 FILE_CHECKPOINTS = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
@@ -564,14 +562,17 @@ DRIVER_PASSED = (
 )
 
 
-def passed_secrets(env: Mapping[str, str]) -> list[str]:
-    """The names of the secrets of the host's environment a session is
-    passed, see PASSED_SECRETS."""
-    return [name for name in PASSED_SECRETS if name in env]
+def passed_secrets(settings: Settings, env: Mapping[str, str]) -> list[str]:
+    """The names of the variables of the host's environment a session is
+    passed, which a start names among what is open (see Start): those
+    CLAUDE_AIRLOCK_PASS_ENV names that are set. By name alone, docker
+    takes each value from the launcher's own environment, and no command
+    line has it."""
+    return [name for name in settings.pass_env if name in env]
 
 
 def session_args(
-    action: Action, claude_args: list[str], env: Mapping[str, str]
+    settings: Settings, action: Action, claude_args: list[str], env: Mapping[str, str]
 ) -> list[str]:
     """What depends on how this one session was started."""
     args = []
@@ -586,7 +587,13 @@ def session_args(
         # What the files were before each prompt, which Claude Code keeps
         # in print mode only when told to: /rewind puts them back
         args.append(env_arg(FILE_CHECKPOINTS, 1))
-    args += [env_arg(name) for name in PASSED if name in env]
+    args += [env_arg(name) for name in passed_secrets(settings, env)]
+    if BUFFER_NAME in env:
+        args.append(env_arg(BUFFER_NAME))
+    # Which are to be passed, set or not, told to the session, see
+    # docker/CLAUDE-airlock.md
+    if settings.pass_env:
+        args.append(env_arg(variable("pass_env"), ":".join(settings.pass_env)))
     if action is Action.RUN and is_driven(claude_args):
         args += [env_arg(name) for name in DRIVER_PASSED if name in env]
     return args

@@ -53,7 +53,7 @@ CASE_FOLDING = "case-folding"
 # on a daemon that cannot keep it off, see Reach of networks.py
 HOST_REACHED = "host:reachable"
 # What a variable of the host's environment that holds a secret is said
-# as among what is open, its name after this, see PASSED_SECRETS of
+# as among what is open, its name after this, see passed_secrets of
 # session.py
 ENV_PREFIX = "env:"
 SOCKET_SHOWN = {SocketAccess.LIMITED: DOCKER_PS, SocketAccess.FULL: DOCKER_FULL}

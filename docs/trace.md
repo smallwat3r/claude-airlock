@@ -848,7 +848,7 @@ sandbox  started  model's API: llm-gw.corp.example
 | `limits` | `CLAUDE_AIRLOCK_MEMORY`, `CLAUDE_AIRLOCK_PIDS` and `CLAUDE_AIRLOCK_CPUS` as they were set |
 | `network` | Whether `CLAUDE_AIRLOCK_NET_FILTER` was on, and with `CLAUDE_AIRLOCK_NET_ASK`, that you are asked about other hosts |
 | `recorded` | What the launcher recorded from outside: connections, processes, or under gVisor memory and CPU use. And `requests to the model` with `CLAUDE_AIRLOCK_API_LOG=1` |
-| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` configuration, other projects' history, the connectors, telemetry, `ANTHROPIC_API_KEY` or `GH_TOKEN` passed in (`env:GH_TOKEN`), a file hidden or protected on a case-insensitive volume (`case-folding`), and the host reachable from a filtered session on Docker before 28 (`host:reachable`) |
+| `open` | What was open that is closed by default: the SSH agent, the Docker socket, a writable `~/.claude` configuration, other projects' history, the connectors, telemetry, a variable of `CLAUDE_AIRLOCK_PASS_ENV` passed in (`env:GH_TOKEN`), a file hidden or protected on a case-insensitive volume (`case-folding`), and the host reachable from a filtered session on Docker before 28 (`host:reachable`) |
 | `mounted` | The directories mounted next to the project |
 | `plugins` | The plugins your settings and the project's switch on, with their versions |
 | `language servers` | The language servers of the [image](image.md) |

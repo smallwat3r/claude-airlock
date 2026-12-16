@@ -496,7 +496,7 @@ def session_run_args(plan: Plan, name: str, runtime: Runtime, capture: str) -> R
     mount_own_statusline(host, mounted, from_host)
     args: list[RunArg] = [
         *base_args(settings, host, name, from_host, runtime),
-        *session_args(plan.action, plan.claude_args, os.environ),
+        *session_args(settings, plan.action, plan.claude_args, os.environ),
         *protect_config_args(settings, host, from_host),
         *history_args(settings, host, from_host),
         *extra_dir_args(dirs, hidden),
@@ -644,7 +644,7 @@ def recorded_session(
             servers=image.language_servers if plan.runs_claude else (),
         ).with_case_folding(planned.folding)
         start = start.with_host_reached(reach is Reach.INTERNAL)
-        start = start.with_secrets_passed(passed_secrets(os.environ))
+        start = start.with_secrets_passed(passed_secrets(settings, os.environ))
         start = start.with_model_hosts(planned.model_hosts)
         said = note_start(host, name, start)
         # Noted to be over once the recorders are done: what they note

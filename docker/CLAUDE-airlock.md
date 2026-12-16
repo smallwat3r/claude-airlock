@@ -81,6 +81,14 @@ their shell, or in ~/.config/claude-airlock/config for every session).
   docker feature of the image. Set by the user but not listed: the host
   has no socket at /var/run/docker.sock, the one place the setting takes
   the daemon's from.
+- CLAUDE_AIRLOCK_PASS_ENV (none passed unless listed), the variables of
+  the user's environment a session is given, each one that is set there
+  (ANTHROPIC_API_KEY and GH_TOKEN unless the user lists others). A tool
+  that needs a token that is not in your environment (a GitLab or PyPI
+  token, say): name the variable it reads, for the user to add to the
+  setting and set on the host. Never ask for a token's value in the
+  conversation. The sandbox's own names and Claude Code's cannot be
+  passed, but for its logins.
 - CLAUDE_AIRLOCK_CONNECTORS (off unless 1, not listed in the environment).
   Off, the connectors of the user's claude.ai account (Gmail, Google Drive
   and the like) are not loaded.

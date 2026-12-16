@@ -171,19 +171,44 @@ class OptionsTest(LauncherTest):
         assert started.HOST_REACHED in start["open"]
 
     def test_the_secrets_of_the_host_a_session_is_passed_are_noted_open(self):
-        passed = {"GH_TOKEN": "x", "CLAUDE_BUFFER_NAME": "*claude*"}
-        result = self.launch(**passed)
-        assert result.status == 0, result.stderr
-        run = result.calls[session_index(result.calls)]
-        # By name, its value is not in the call
-        assert {"--env=GH_TOKEN", "--env=CLAUDE_BUFFER_NAME"} <= set(run)
-        assert "--env=ANTHROPIC_API_KEY" not in run
-        notes = Path(self.host.state.starts.path).read_text().splitlines()
-        [start] = [json.loads(note) for note in notes if '"started"' in note]
-        # The secret alone, not the buffer's name. Besides what else is
-        # open, case-folding on macOS, whose temporary directories fold
-        passed_env = [o for o in start["open"] if o.startswith(started.ENV_PREFIX)]
-        assert passed_env == ["env:GH_TOKEN"]
+        secrets = {
+            "ANTHROPIC_API_KEY": "secret-key",
+            "GH_TOKEN": "secret-gh",
+            "GITLAB_TOKEN": "secret-gitlab",
+        }
+        for listed, passed in (
+            # The API key and GH_TOKEN unless others are listed, each when
+            # it is set: NPM_TOKEN is not
+            (None, ["ANTHROPIC_API_KEY", "GH_TOKEN"]),
+            ("GITLAB_TOKEN:NPM_TOKEN", ["GITLAB_TOKEN"]),
+            ("", []),
+        ):
+            (self.work / "log").unlink(missing_ok=True)
+            said = {} if listed is None else {"CLAUDE_AIRLOCK_PASS_ENV": listed}
+            result = self.launch(CLAUDE_BUFFER_NAME="*claude*", **secrets, **said)
+            assert result.status == 0, result.stderr
+            run = result.calls[session_index(result.calls)]
+            # By name, no value is in the call
+            given = [
+                arg.removeprefix("--env=") for arg in run if arg.startswith("--env=")
+            ]
+            by_name = {name for name in given if "=" not in name}
+            assert by_name & {*secrets, "CLAUDE_BUFFER_NAME"} == {
+                *passed,
+                "CLAUDE_BUFFER_NAME",
+            }, listed
+            assert not [arg for arg in run if "secret-" in arg]
+            # Told what is listed, set or not
+            told = [a for a in run if a.startswith("--env=CLAUDE_AIRLOCK_PASS_ENV=")]
+            shown = "ANTHROPIC_API_KEY:GH_TOKEN" if listed is None else listed
+            assert told == ([f"--env=CLAUDE_AIRLOCK_PASS_ENV={shown}"] if shown else [])
+            notes = Path(self.host.state.starts.path).read_text().splitlines()
+            *_, start = [json.loads(note) for note in notes if '"started"' in note]
+            # The secrets alone, not the buffer's name. Besides what else
+            # is open, case-folding on macOS, whose temporary directories
+            # fold
+            noted = [o for o in start["open"] if o.startswith(started.ENV_PREFIX)]
+            assert noted == [started.ENV_PREFIX + name for name in passed], listed
 
     def test_a_program_that_drives_claude_has_what_it_tells_it_passed_on(self):
         told = dict.fromkeys(session.DRIVER_PASSED, "1")
