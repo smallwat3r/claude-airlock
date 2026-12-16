@@ -6,9 +6,10 @@ database that a page asks a part of at a time.
             figures, what its events come to (see Tally), a section made
             by a collector of its own of each of its subagents, turns,
             timeline, files changed, what it was told and what went wrong
-            (see Section), what each tool took (see timeline.py), what
-            its commands do, when it was made, and what whoever saves it
-            notes of it (see TraceView.save)
+            (see Section), the tree of its programs (see Commands.tree),
+            what each tool took (see timeline.py), what its commands do,
+            when it was made, and what whoever saves it notes of it (see
+            TraceView.save)
   events    each event, in the order they happened: what a list gives
             of it (see Shown.listed), the lines kept of it, its values as
             --trace --json writes them (none past MOST_KEPT_BYTES), and
@@ -16,7 +17,9 @@ database that a page asks a part of at a time.
             others among it (see ties.py), and what it is flagged for as
             the header counts what was flagged (see SessionTrace.flags)
   commands  each command it ran (see commands.py): what a list gives of
-            it, and what a query tells it by and puts it in order by
+            it, and what a query tells it by and puts it in order by, the
+            places of the programs that started it among it (see
+            Commands.lines)
 
 A view is made in memory (see made_view), where the dashboard keeps the
 latest it made, and saved whole to a file, where the launcher keeps one
@@ -71,6 +74,7 @@ from .sections.commands import (
     Command,
     CommandIs,
     CommandQuery,
+    Commands,
     CommandSort,
     GitKind,
     made_commands,
@@ -143,7 +147,7 @@ SAVING_PREFIX = "."
 SAVING_SUFFIX = ".making"
 # What adds an event and a command to a view
 EVENT_ADDED = "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+COMMAND_ADDED = "INSERT INTO commands VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 SCHEMA = """
 CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -173,6 +177,7 @@ CREATE TABLE commands (
     reached INTEGER NOT NULL,
     failed INTEGER NOT NULL,
     text BLOB NOT NULL,
+    tree TEXT NOT NULL,
     said TEXT NOT NULL
 );
 """
@@ -202,8 +207,9 @@ class Section(enum.StrEnum):
     """A section of the about of a view made of the events of its trace by
     a collector of its own (see collectors): its subagents, its turns, its
     timeline, the files it changed, what it was told and what went wrong
-    in it. A page asks for some of them apart from the trace, each by its
-    name (see Dashboard.section of api.py)."""
+    in it. And the tree of its programs, made of its commands (see
+    Commands.tree). A page asks for some of them apart from the trace,
+    each by its name (see Dashboard.section of api.py)."""
 
     AGENTS = "agents"
     TURNS = "turns"
@@ -211,6 +217,7 @@ class Section(enum.StrEnum):
     CHANGES = "changes"
     TOLD = "told"
     TROUBLES = "troubles"
+    PROCESSES = "processes"
 
 
 class Collector(Protocol):
@@ -298,11 +305,13 @@ def _event_row(
     )
 
 
-def _command_row(place: int, command: Command) -> tuple[object, ...]:
+def _command_row(place: int, command: Command, line: str) -> tuple[object, ...]:
     """A command as its row holds it: its kinds of flag each between
     commas, for a query to find one by its name, its name in the small
-    letters of the dashboard's Python (see known_lower), and what is none
-    (a directory that was not recorded, nothing sent) as none."""
+    letters of the dashboard's Python (see known_lower), what is none (a
+    directory that was not recorded, nothing sent) as none, and the
+    places of it and of the programs that started it, see
+    Commands.lines."""
     flags = "".join(f",{flagged.flag}" for flagged in command.flags)
     return (
         place,
@@ -319,6 +328,7 @@ def _command_row(place: int, command: Command) -> tuple[object, ...]:
         int(bool(command.reached)),
         int(command.failed),
         _held(command.text),
+        line,
         json.dumps(command.said()),
     )
 
@@ -454,6 +464,10 @@ def _queried(query: CommandQuery) -> tuple[str, list[object], str]:
         if programs:
             clauses.append(f"name {among} ({', '.join('?' * len(programs))})")
             given += [_held(known_lower(name)) for name in sorted(programs)]
+    if query.trees:
+        trees = sorted(query.trees)
+        clauses.append(f"({' OR '.join(['instr(tree, ?) > 0'] * len(trees))})")
+        given += [f",{place}," for place in trees]
     for text in query.texts:
         clauses.append("instr(text, ?) > 0")
         given.append(_held(text))
@@ -591,8 +605,14 @@ class TraceView:
 
     def section(self, name: Section) -> Any:
         """A section of it, see Section: of a view that has none, one that
-        could not be made, what its collector says of no event."""
-        return self._part(name) or collectors()[name].said()
+        could not be made, what its collector says of no event, or of the
+        tree of the programs, the tree of none."""
+        found = self._part(name)
+        if found:
+            return found
+        if name is Section.PROCESSES:
+            return Commands().tree()
+        return collectors()[name].said()
 
     def _spans(self, choice: Choice) -> list[tuple[int, int]]:
         """The places each of its turns spans, from its first up to its
@@ -791,7 +811,12 @@ def made_view(
     commands = made_commands(traced.events, ties)
     db.executemany(
         COMMAND_ADDED,
-        (_command_row(place, one) for place, one in enumerate(commands.kept)),
+        (
+            _command_row(place, one, line)
+            for place, (one, line) in enumerate(
+                zip(commands.kept, commands.lines(), strict=True)
+            )
+        ),
     )
     about = {
         "made": made,
@@ -804,6 +829,7 @@ def made_view(
         **{name.value: collector.said() for name, collector in sections.items()},
         "timed": timeline.timed(),
         "commands": commands.said(),
+        Section.PROCESSES.value: commands.tree(),
         "settled": traced.settled,
         "span": None if traced.span is None else list(traced.span),
         "spent": None if spent is None else spent.name,

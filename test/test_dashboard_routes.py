@@ -68,6 +68,7 @@ class TraceRoutesTest(RecordedTest):
             "/timeline",
             "/changes",
             "/troubles",
+            "/processes",
             "/events/0",
         ):
             answer = self.with_token(f"/api/v1{self.of_conversation}{route}")
@@ -237,6 +238,14 @@ class TurnRangesTest(ServedTest):
         # As many is taken, places side by side one span of the query
         near = ",".join(str(place) for place in range(MOST_NAMES))
         assert len(self.prompted(f"near={near}")) >= MOST_NAMES
+        # So of the trees of the commands, each an OR term too
+        for query in (f"tree={many}", apart.format(name="tree")):
+            answer = self.with_token(f"/api/v1{self.of_conversation}/commands?{query}")
+            assert answer.status == 400, query
+            said = answer.json()["error"]
+            assert said.startswith(f"tree takes {MOST_NAMES} values at the most")
+        trees = ",".join(str(place) for place in range(MOST_NAMES))
+        assert self.said(f"{self.of_conversation}/commands?tree={trees}")["total"] == 0
 
 
 class ListRoutesTest(RecordedTest):
@@ -359,6 +368,11 @@ class ListRoutesTest(RecordedTest):
             (one["kind"], one["what"], one["head"], one["count"])
             for one in troubles["troubles"]
         ] == [("call", "bash", "$ make test", 1)]
+        processes = self.said(f"{self.of_conversation}/processes")
+        assert (processes["made"], processes["programs"]) == (trace["made"], [])
+        assert (processes["all"], processes["kept"]) == (0, 0)
+        trees = self.said(f"{self.of_conversation}/commands?tree=0,x&tree=3")
+        assert (trees["total"], trees["commands"]) == (0, [])
         events = self.said(f"{self.of_conversation}/events?turn=1&turn=x")
         assert events["total"] == 4
         first = self.said(f"{self.of_conversation}/events/0")
@@ -376,6 +390,7 @@ class ListRoutesTest(RecordedTest):
             ("/projects/nope/conversations/nope/timeline", "no such project"),
             ("/projects/nope/conversations/nope/changes", "no such project"),
             ("/projects/nope/conversations/nope/troubles", "no such project"),
+            ("/projects/nope/conversations/nope/processes", "no such project"),
             ("/runs/nothing~here~1", "no such run"),
         ):
             answer = self.with_token(f"/api/v1{missing}")

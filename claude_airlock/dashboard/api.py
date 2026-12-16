@@ -40,11 +40,12 @@ route reads, none changes anything.
                                              latest first with order=desc
   GET .../ID/events/N[?made=MADE]            one event, whole: with made,
                                              of the trace made then alone
-  GET .../ID/commands[?is=&not_is=&q=&sort=&order=&offset=&limit=]
+  GET .../ID/commands[?is=&not_is=&program=&not_program=&tree=&q=
+      &sort=&order=&offset=&limit=]
                                              the programs it started,
                                              those chosen, a page at a
                                              time
-  GET .../ID/turns, timeline, troubles, changes
+  GET .../ID/turns, timeline, troubles, changes, processes
                                              a section of its trace,
                                              see Section of views.py
   GET /api/v1/stream                         what the running sessions
@@ -931,7 +932,9 @@ class Dashboard:
         files it changed, each with the calls that changed it (see
         changes.py). Of its timeline, when its calls ran, its steps came
         and its connections were opened (see timeline.py), with the span
-        of each of its turns and whether a call of it runs still."""
+        of each of its turns and whether a call of it runs still. Of its
+        processes, each program it started under the one that started it
+        (see Commands.tree of commands.py)."""
         view, _ = self._trace(slug, conversation, wait)
         said = {"schema": SCHEMA, "made": view.made, **view.section(name)}
         if name is Section.TIMELINE:

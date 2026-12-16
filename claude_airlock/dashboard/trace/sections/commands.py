@@ -21,7 +21,9 @@ command connects to the egress proxy, and is said to: the proxy's log
 does not tell which process asked it for what.
 
 What a list of them takes of a query is a CommandQuery, which a view of
-a trace answers (see views.py)."""
+a trace answers (see views.py). The tree of the programs, each under the
+one that started it, is what a page draws of all of them at once (see
+Commands.tree), with when each opened its connections."""
 
 from __future__ import annotations
 
@@ -33,9 +35,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from ....events import Event, Kind, Who, flat
+from ....events import Event, Kind, Who, Wrong, flat
+from ....report.brief import shortened
 from ....report.records.net_events import exit_said
-from ....report.records.reached import Place
+from ....report.records.predicates import opens_connection
+from ....report.records.reached import Place, Tells, told_of
 from ....report.unicode_known import known_lower
 from ..destinations import Destination, add_told
 from ..ties import Tied, tied
@@ -50,6 +54,25 @@ MOST_UP = 8
 # Of each command, the most places it connected to that it lists, those
 # that most need a look first, see Destination.rank
 MOST_PLACES = 20
+
+
+@dataclass(frozen=True)
+class TreeBounds:
+    """What the tree of the programs holds at the most (see
+    Commands.tree): the first programs, the letters of a command line and
+    of why a call was made, and the connections marked on a program, the
+    first ones, the others counted. And how many programs up the line of
+    those that started a command is noted (see Commands.lines): one
+    deeper is found under the nearest of them alone."""
+
+    programs: int = 4000
+    line: int = 160
+    why: int = 160
+    opened: int = 16
+    depth: int = 32
+
+
+TREE = TreeBounds()
 
 
 class GitKind(enum.IntEnum):
@@ -71,7 +94,11 @@ class Command:
     started it, empty where not known, where it and what it started
     connected, the call of a tool it ran under, as its result tells how
     it ended, none for one that ran under none (see ties.py), and when its
-    process was gone and how it ended, where the record says."""
+    process was gone and how it ended, where the record says. And the
+    place among the commands kept of the one that started it, none for
+    one started by none of them, and when it opened each connection of
+    its own, the first ones, and whether that went wrong, with how many
+    it opened in all."""
 
     place: int
     when: float
@@ -90,6 +117,9 @@ class Command:
     ended: float | None = None
     code: int | None = None
     signal: int | None = None
+    up: int | None = None
+    opened: tuple[tuple[float, bool], ...] = ()
+    opens: int = 0
 
     @property
     def ran(self) -> float | None:
@@ -203,10 +233,13 @@ def _known(value: object) -> int | None:
 @dataclass(frozen=True)
 class Commands:
     """The commands of a trace, as many as were kept (see MOST_COMMANDS),
-    and how many there were in all."""
+    how many there were in all, and when the trace's last event was, none
+    of one without events: what a process not known to have ended ran to,
+    as far as the trace tells."""
 
     kept: tuple[Command, ...] = ()
     total: int = 0
+    end: float | None = None
 
     def said(self) -> dict:
         """What the trace says of its commands, for the card of their tab."""
@@ -218,6 +251,71 @@ class Commands:
             "flagged": sum(bool(command.flags) for command in self.kept),
             "failed": sum(command.failed for command in self.kept),
         }
+
+    def tree(self) -> dict:
+        """The programs as a page draws them all at once, each under the
+        one that started it, the first TREE.programs of those kept: each
+        by the place of its event, the place in the list of the one that
+        started it (none of one that none of them started, which comes
+        before it), when it started, how long it ran (none where its end
+        is not known: of a session that runs, it runs still), its name and
+        command line, how it ended, whether it went wrong, the call it ran
+        under by what follows it, and when it opened its connections.
+        Each call once, by what follows it, with its tool, why it was made
+        and whether it failed."""
+        calls: dict[str, dict] = {}
+        programs = []
+        for command in self.kept[: TREE.programs]:
+            under = command.under or {}
+            follow = str(under.get("follow") or "")
+            if follow and follow not in calls:
+                calls[follow] = {
+                    "i": under.get("i"),
+                    "tool": under.get("tool", ""),
+                    "why": shortened(str(under.get("why") or ""), TREE.why),
+                    "failed": under.get("failed"),
+                }
+            line = " ".join(map(flat, command.argv or (command.program,)))
+            programs.append(
+                {
+                    "i": command.place,
+                    "up": command.up,
+                    "t": command.when,
+                    "ran": command.ran,
+                    "name": flat(command.name),
+                    "line": shortened(line, TREE.line),
+                    "exit": exit_said(command.code, command.signal),
+                    "failed": command.failed,
+                    "call": follow,
+                    "opened": [[when, bad] for when, bad in command.opened],
+                    "opens": command.opens,
+                }
+            )
+        return {
+            "programs": programs,
+            "calls": calls,
+            "all": self.total,
+            "kept": len(self.kept),
+            "end": self.end,
+        }
+
+    def lines(self) -> list[str]:
+        """Of each command kept, the places of the events of it and of the
+        programs that started it, nearest first, each between commas, no
+        more than TREE.depth of them: what a query for a program and what
+        it started looks for its place in (see CommandQuery.trees)."""
+        lines: list[str] = []
+        depths: list[int] = []
+        for command in self.kept:
+            up = command.up
+            own = f",{command.place}"
+            if up is None or depths[up] >= TREE.depth:
+                lines.append(f"{own},")
+                depths.append(1)
+            else:
+                lines.append(own + lines[up])
+                depths.append(depths[up] + 1)
+        return lines
 
 
 class CommandIs(enum.StrEnum):
@@ -254,7 +352,9 @@ class CommandQuery:
     are each of is (see CommandIs), those not of each, those of any of
     the programs and of none of not_programs, by their name for short (see
     program_name), and with every text in their command line, their
-    directory or their why (see Command.text).
+    directory or their why (see Command.text), and of trees, those of any
+    of the programs at those places of the events of the trace and of
+    what each of them started (see Commands.lines).
     In the order of sort, see CommandSort, the order they ran in by
     default. Those the order does not tell apart in the order they ran,
     and those without what it is by last, whichever way, as ordered of
@@ -264,6 +364,7 @@ class CommandQuery:
     not_is: frozenset[str] = frozenset()
     programs: frozenset[str] = frozenset()
     not_programs: frozenset[str] = frozenset()
+    trees: frozenset[int] = frozenset()
     texts: tuple[str, ...] = ()
     sort: str = CommandSort.WHEN
     descending: bool = False
@@ -273,11 +374,15 @@ class CommandQuery:
 class _Made:
     """A command as it is being made, see _Making: the command of the
     process that started it, by its place among those made, none where it
-    is not known, and where it connected so far."""
+    is not known, where it connected so far, and when its own process
+    opened a connection and whether that went wrong, the first
+    TREE.opened, with how many it opened in all."""
 
     command: Command
     parent: int | None
     reached: dict[Place, Destination] = field(default_factory=dict)
+    opened: list[tuple[float, bool]] = field(default_factory=list)
+    opens: int = 0
 
 
 @dataclass
@@ -290,6 +395,7 @@ class _Making:
     made: list[_Made] = field(default_factory=list)
     of_pid: dict[int, int] = field(default_factory=dict)
     total: int = 0
+    end: float | None = None
 
     def started(self, place: int, event: Event) -> None:
         command = _started(place, event)
@@ -316,6 +422,11 @@ class _Making:
         at = self.of_pid.get(_int(process.get("pid")))
         if at is None:
             return
+        if told_of(event) is Tells.CONNECTION and opens_connection(event):
+            own = self.made[at]
+            own.opens += 1
+            if len(own.opened) < TREE.opened:
+                own.opened.append((event.when, event.wrong > Wrong.NO))
         for one in self._with(at):
             add_told(one.reached, event, timed=False)
 
@@ -357,10 +468,13 @@ class _Making:
                 ),
                 reached=tuple(made.reached.values()),
                 under=self._under(made, programs),
+                up=made.parent,
+                opened=tuple(made.opened),
+                opens=made.opens,
             )
             for made in self.made
         )
-        return Commands(kept, self.total)
+        return Commands(kept, self.total, self.end)
 
 
 def made_commands(events: Sequence[Event], ties: Tied | None = None) -> Commands:
@@ -369,6 +483,8 @@ def made_commands(events: Sequence[Event], ties: Tied | None = None) -> Commands
     the events (see ties.py), worked out here where it is not given."""
     making = _Making(tied(events) if ties is None else ties)
     for place, event in enumerate(events):
+        if making.end is None or event.when > making.end:
+            making.end = event.when
         if event.who is not Who.SANDBOX:
             continue
         if event.kind is Kind.EXEC:

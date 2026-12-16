@@ -39,7 +39,13 @@ RETRY_SECONDS = 2
 MOST_READERS = 8
 READERS = "trace_readers"
 # The sections of a trace a page asks for apart, each at .../NAME
-SECTIONS = (Section.TURNS, Section.TIMELINE, Section.TROUBLES, Section.CHANGES)
+SECTIONS = (
+    Section.TURNS,
+    Section.TIMELINE,
+    Section.TROUBLES,
+    Section.CHANGES,
+    Section.PROCESSES,
+)
 
 router = APIRouter(prefix="/projects/{project}/conversations/{conversation}")
 
@@ -149,11 +155,14 @@ async def commands(
     dashboard: DashboardDep,
     limiter: ReadersDep,
 ) -> Json:
+    # Refused before a reader is taken, see CommandsAsked.counted
+    query = asked.query()
+
     def ask() -> dict:
         return dashboard.commands(
             project,
             conversation,
-            asked.query(),
+            query,
             asked.offset,
             asked.limit,
             TRACE_WAIT_SECONDS,

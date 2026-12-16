@@ -1,21 +1,30 @@
 """The commands of a session as the dashboard lists them (see
 dashboard/trace/sections/commands.py): what a search looks through, how long
-each ran and how it ended, and whether it went wrong."""
+each ran and how it ended, whether it went wrong, and the tree of them a
+page draws, each under the program that started it."""
 
 from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
 
+import pytest
 from fakes import file_size_limit
 
+from claude_airlock.dashboard.trace.sections import commands as commands_section
 from claude_airlock.dashboard.trace.sections.commands import (
     CommandQuery,
     CommandSort,
+    TreeBounds,
     made_commands,
 )
-from claude_airlock.dashboard.trace.views import TraceView, made_view
-from claude_airlock.events import Event, Kind, Who
+from claude_airlock.dashboard.trace.views import (
+    Section,
+    TraceView,
+    made_view,
+    unmade_view,
+)
+from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts.summary import Flagged, session_figures
 
@@ -147,3 +156,125 @@ def test_commands_are_chosen_by_the_name_of_their_program():
     assert chosen(CommandQuery(programs=frozenset({"node", "bash"}))) == [10, 12, 13]
     assert chosen(CommandQuery(not_programs=frozenset({"node"}))) == [11, 13]
     assert chosen(CommandQuery(programs=frozenset({"nothing"}))) == []
+
+
+def connected(
+    pid: int, when: float, wrong: Wrong = Wrong.NO, **fields: object
+) -> Event:
+    """A connection a process opened, as the record of connections gives
+    it: refused where it went wrong."""
+    values = {"transport": "tcp", "address": "10.0.0.9", "port": 443}
+    values |= {"process": {"pid": pid}} | fields
+    return Event(when, Who.SANDBOX, Kind.NET, ["opened"], values, wrong=wrong)
+
+
+def test_the_tree_puts_each_program_under_the_one_that_started_it():
+    events = [
+        ran(7, 1, "claude", when=1.0),
+        ran(8, 7, "bash", "-c", "make test", when=2.0, ended=9.0, code=2),
+        ran(9, 8, "make", "test", when=2.5, ended=8.5, code=2),
+        # A fork of make, which is make still: what it starts is make's
+        ran(10, 9, "make", "test", when=3.0),
+        ran(11, 10, "cc", "-c", "a.c", when=3.5, ended=4.0, code=0),
+        ran(12, 99, "orphan", when=6.0, ended=6.5, code=0),
+        connected(11, 3.6),
+        connected(11, 3.7, Wrong.THROUGHOUT),
+        # What became of a connection is no new one
+        connected(11, 3.9, stage="outcome"),
+        Event(12.0, Who.CLAUDE, Kind.STEP, ["done"], {}),
+    ]
+    tree = made_commands(events).tree()
+    programs = tree["programs"]
+    assert [(one["name"], one["up"]) for one in programs] == [
+        ("claude", None),
+        ("bash", 0),
+        ("make", 1),
+        ("cc", 2),
+        ("orphan", None),
+    ]
+    # Each by the place of its event, which a query of its tree names
+    assert [one["i"] for one in programs] == [0, 1, 2, 4, 5]
+    claude, bash, _, cc, _ = programs
+    assert (claude["ran"], bash["ran"], bash["exit"], bash["failed"]) == (
+        None,
+        7.0,
+        "exit 2",
+        True,
+    )
+    assert bash["line"] == "bash -c make test"
+    assert (cc["opened"], cc["opens"]) == ([[3.6, False], [3.7, True]], 2)
+    assert claude["opened"] == bash["opened"] == []
+    # What a program not known to have ended ran to, as far as the trace
+    # tells: its last event, Claude's or the sandbox's
+    assert (tree["end"], tree["all"], tree["kept"]) == (12.0, 5, 5)
+
+
+def test_the_tree_says_each_call_once_and_holds_the_first_programs(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(commands_section, "TREE", TreeBounds(programs=2, why=10))
+    under = {"follow": "3", "i": 4, "tool": "bash", "failed": False, "why": "w" * 20}
+    commands = made_commands([ran(10 + n, 1, "echo", when=n) for n in range(3)])
+    kept = tuple(dataclasses.replace(one, under=under) for one in commands.kept)
+    tree = dataclasses.replace(commands, kept=kept).tree()
+    assert len(tree["programs"]) == 2
+    assert (tree["all"], tree["kept"]) == (3, 3)
+    assert [one["call"] for one in tree["programs"]] == ["3", "3"]
+    assert tree["calls"] == {
+        "3": {"i": 4, "tool": "bash", "why": "w" * 10 + "...", "failed": False}
+    }
+
+
+def test_a_tree_of_commands_is_a_program_and_all_it_started(tmp_path: Path):
+    events = [
+        ran(7, 1, "claude", when=1.0),
+        ran(8, 7, "bash", "-c", "make", when=2.0),
+        ran(9, 8, "make", when=3.0),
+        ran(10, 9, "cc", when=4.0),
+        ran(11, 7, "rg", "x", when=5.0),
+    ]
+    trace = SessionTrace([], events, session_figures([], "/project"), "", 0, Flagged())
+    made = made_view(Path("c.jsonl"), trace, 9.0)
+    made.save(tmp_path / "view", {})
+    stored = TraceView.opened(tmp_path / "view", Path("c.jsonl"))
+    assert stored is not None
+    for view in (made, stored):
+
+        def chosen(query: CommandQuery, of: TraceView = view) -> list[int]:
+            return [one["pid"] for one in of.commands(query, 0, 100)[1]]
+
+        assert chosen(CommandQuery(trees=frozenset({1}))) == [8, 9, 10]
+        assert chosen(CommandQuery(trees=frozenset({2, 4}))) == [9, 10, 11]
+        assert chosen(CommandQuery(trees=frozenset({0}))) == [7, 8, 9, 10, 11]
+        # With the other choices, and what is no place takes nothing
+        cc = CommandQuery(trees=frozenset({0}), programs=frozenset({"cc"}))
+        assert chosen(cc) == [10]
+        assert chosen(CommandQuery(trees=frozenset({-1}))) == []
+        tree = view.section(Section.PROCESSES)
+        assert [one["up"] for one in tree["programs"]] == [None, 0, 1, 2, 0]
+
+
+def test_a_program_far_down_a_line_is_found_under_the_nearest_that_started_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(commands_section, "TREE", TreeBounds(depth=3))
+    events = [ran(10 + n, 9 + n, "sh", f"{n}", when=n) for n in range(6)]
+    assert made_commands(events).lines() == [
+        ",0,",
+        ",1,0,",
+        ",2,1,0,",
+        ",3,",
+        ",4,3,",
+        ",5,4,3,",
+    ]
+
+
+def test_a_view_without_a_tree_of_programs_has_the_tree_of_none():
+    view = unmade_view(Path("c.jsonl"), 9.0, "could not be read", None)
+    assert view.section(Section.PROCESSES) == {
+        "programs": [],
+        "calls": {},
+        "all": 0,
+        "kept": 0,
+        "end": None,
+    }
