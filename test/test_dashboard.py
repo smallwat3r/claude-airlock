@@ -797,6 +797,37 @@ class TraceMakerTest(LauncherTest):
         assert made.trace(self.host, path, False, wait=0) is view
         wait_until(lambda: made.trace_maker._thread is None)
 
+    def test_a_trace_kept_while_it_was_looked_for_is_given_not_made_again(
+        self, sandbox: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        path = self.write_transcript(str(uuid.UUID(int=1)), [a_call(1)])
+        let = threading.Event()
+        makers: list[str] = []
+        made_trace = conversations.made_trace
+        stored_view = conversations.stored_view
+        made = Conversations(self.host)
+
+        def slow(*given: object, **named: object) -> views.MadeTrace:
+            makers.append(threading.current_thread().name)
+            let.wait(30)
+            return made_trace(*given, **named)  # type: ignore[arg-type]
+
+        def late(*given: object, **named: object) -> views.TraceView | None:
+            # The making ends and keeps its view while who asks reads the
+            # launcher's, after it looked at the one kept
+            if let.is_set():
+                wait_until(lambda: made.trace_maker._thread is None)
+            return stored_view(*given, **named)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(conversations, "made_trace", slow)
+        monkeypatch.setattr(conversations, "stored_view", late)
+        with pytest.raises(conversations.BeingRead, match="is being read"):
+            made.trace(self.host, path, False, wait=0.01)
+        let.set()
+        view = made.trace(self.host, path, False, wait=30)
+        assert makers == ["dashboard-traces"]
+        assert made.trace(self.host, path, False, wait=0) is view
+
     def test_one_that_cannot_be_made_fails_for_who_asked_and_the_next_is_made(
         self, sandbox: None, monkeypatch: pytest.MonkeyPatch
     ):

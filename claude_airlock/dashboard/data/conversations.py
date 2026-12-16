@@ -550,6 +550,17 @@ class TraceMaker:
         """The view kept of a conversation while it is fresh, else the
         launcher's, else its making, asked for unless it is already: of a
         running run's, with the view kept, given while it is made."""
+        while True:
+            found = self._looked(host, path, live, ongoing)
+            if found is not None:
+                return found
+
+    def _looked(
+        self, host: Host, path: Path, live: bool, ongoing: Ongoing
+    ) -> TraceView | tuple[Future[TraceView], TraceView | None] | None:
+        """One look of _fresh_or_asked, None when a view was kept while the
+        one before was looked at: its making is over, and asking for it
+        again would make it twice, the next look has it."""
         key = str(path)
         made_of, runs = all_stamps(host, path), run_stamps(host)
         with self._lock:
@@ -573,6 +584,8 @@ class TraceMaker:
                 self._keep(key, found)
                 return stored
             asked = self._asked.get(key)
+            if asked is None and self._kept.get(key) is not kept:
+                return None
             if asked is None:
                 asked = self._asked[key] = _Asked(
                     host, path, live, Future(), ongoing.containers
