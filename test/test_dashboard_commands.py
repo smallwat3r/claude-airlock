@@ -18,6 +18,7 @@ from claude_airlock.dashboard.trace.sections.commands import (
     TreeBounds,
     made_commands,
 )
+from claude_airlock.dashboard.trace.ties import tied
 from claude_airlock.dashboard.trace.views import (
     Section,
     TraceView,
@@ -207,6 +208,75 @@ def test_the_tree_puts_each_program_under_the_one_that_started_it():
     # What a program not known to have ended ran to, as far as the trace
     # tells: its last event, Claude's or the sandbox's
     assert (tree["end"], tree["all"], tree["kept"]) == (12.0, 5, 5)
+
+
+# Two sessions of one project side by side, each numbering its processes
+# from 1, the other running the very same command line as this
+# conversation's own under the same pids: only the container tells them
+# apart
+OWN, OTHER = "claude-proj", "claude-proj-2"
+BESIDE = (
+    ran(1, 0, "docker-init", when=1.0, container=OWN),
+    ran(7, 1, "claude", when=1.1, container=OWN),
+    ran(1, 0, "docker-init", when=2.0, container=OTHER),
+    ran(7, 1, "claude", when=2.1, container=OTHER),
+    # The conversation's call, during which its own session runs make
+    Event(
+        5.0,
+        Who.CLAUDE,
+        "bash",
+        ["$ make test"],
+        {
+            "tool": "Bash",
+            "id": "toolu_1",
+            "input": {"command": "make test", "description": "run the tests"},
+            "failed": False,
+            "seconds": 10.0,
+        },
+        call=True,
+    ),
+    ran(30, 7, "bash", "-c", "make test", when=5.1, container=OWN),
+    ran(31, 30, "make", "test", when=5.2, container=OWN),
+    ran(30, 7, "bash", "-c", "make test", when=6.0, container=OTHER),
+    ran(31, 30, "make", "test", when=6.1, container=OTHER),
+    connected(31, 6.5, container=OTHER, name="registry.npmjs.org"),
+    connected(7, 7.0, container=OWN, name="api.anthropic.com"),
+)
+
+
+def test_of_two_sessions_side_by_side_the_tab_ties_its_own_and_names_the_other():
+    commands = made_commands(list(BESIDE), tied(list(BESIDE), frozenset({OWN})))
+    said = [one.said() for one in commands.kept]
+    # Each under the program that started it in its own container
+    assert [one.up for one in commands.kept] == [None, 0, None, 2, 1, 4, 3, 6]
+    # The conversation's call ran its own programs alone
+    why = [(one["call"] or {}).get("why") for one in said]
+    assert why == [None, None, None, None, "run the tests", "run the tests", None, None]
+    assert said[4]["call"]["programs"] == 2
+    # Each connection with the process of its container
+    reached = [[place["name"] for place in one["reached"]] for one in said]
+    assert reached[1] == ["api.anthropic.com"]
+    assert reached[7] == ["registry.npmjs.org"]
+    assert reached[3] == reached[5] == []
+    # The other's commands named by their container, in the list and in
+    # the tree
+    told = ["", "", OTHER, OTHER, "", "", OTHER, OTHER]
+    assert [one["container"] for one in said] == told
+    assert [one["container"] for one in commands.tree()["programs"]] == told
+
+
+def test_where_its_own_session_is_not_known_each_command_is_named_by_its_container():
+    commands = made_commands(list(BESIDE))
+    said = [one.said() for one in commands.kept]
+    assert [one.up for one in commands.kept] == [None, 0, None, 2, 1, 4, 3, 6]
+    assert [one["container"] for one in said] == [OWN, OWN, OTHER, OTHER] * 2
+    # The connection of the conversation's claude is not the other's
+    assert commands.kept[3].reached == ()
+    # Of one session alone, none is
+    (alone,) = made_commands([ran(7, 1, "claude", container=OWN)]).kept
+    assert alone.said()["container"] == ""
+    known = made_commands(BESIDE[:2], tied(BESIDE[:2], frozenset({OWN})))
+    assert [one.said()["container"] for one in known.kept] == ["", ""]
 
 
 def test_the_tree_says_each_call_once_and_holds_the_first_programs(

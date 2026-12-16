@@ -7,7 +7,9 @@
 // line, why the call it ran under was made and how that ended, the
 // directory it started in, the program that started it, where it
 // connected, and of git and gh what calls for a look. A row opens on all
-// it holds, the output of its call among it.
+// it holds, the output of its call among it. A command of another
+// session of the project, which the trace holds too, is tagged with its
+// container, as the lines of a trace are.
 
 import { h } from "preact";
 import { useRef, useState } from "preact/hooks";
@@ -17,7 +19,7 @@ import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { followQuery } from "../../filters.js";
 import { eventAt, Lines, outcomeOf, useWholeEvent } from "../../components/events.js";
-import { ProcessTree } from "../../components/flame.js";
+import { containerTag, ProcessTree } from "../../components/flame.js";
 import { listCount, pagedTable } from "../../components/paged.js";
 import {
   FilterInput,
@@ -366,6 +368,7 @@ function CommandDetail({ one, slug, id, made, stale }) {
   return h(Facts, {
     rows: [
       ["command", h("pre", { class: "command-line" }, lineOf(one))],
+      one.container ? ["container", one.container] : null,
       ["ran under", h(RanUnderSaid, { call, slug, id })],
       call?.why ? ["why", h("span", { class: "why" }, call.why)] : null,
       call && fmt.isNumber(call.seconds) ? ["took", fmt.gap(call.seconds)] : null,
@@ -460,8 +463,14 @@ const COMMAND_COLUMNS = [
     className: "cell-title",
     cell: (one) => {
       const line = lineOf(one);
+      const tag = containerTag(one);
       const title = one.exe && one.exe !== one.argv[0] ? `${one.exe}\n${line}` : line;
-      return h("span", { class: "cell-name", title }, line);
+      return h(
+        "span",
+        { class: "cell-name", title: tag ? `${tag} ${title}` : title },
+        tag ? h("span", { class: "text-quiet" }, `${tag} `) : null,
+        line,
+      );
     },
   },
   {

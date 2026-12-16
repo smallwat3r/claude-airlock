@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   childrenOf,
+  containerTag,
   drawnOf,
   drawnTo,
   MOST_ROWS,
@@ -44,6 +45,7 @@ const program = (i, up, t, ran, more = {}) => ({
   call: "",
   opened: [],
   opens: 0,
+  container: "",
   ...more,
 });
 
@@ -383,6 +385,19 @@ test("what a program's tooltip says: its line, how long it ran, how it ended and
   assert.deepEqual(endedSaid, ["ended", "code not told"]);
   assert.equal(ranSaid(programs[0], true), "runs still");
   assert.equal(ranSaid(programs[0], false), "its end was not recorded");
+});
+
+test("a program of another session is named with its container, one of the conversation's own is not", () => {
+  const programs = [
+    program(0, null, 0, null, { name: "make", container: "" }),
+    program(1, null, 10, 5, { name: "make", container: "claude-proj-2" }),
+  ];
+  const answer = answerOf(programs);
+  const drawn = drawnOf(treeLayout(programs, 100).placed, programs, axisFrom(0, 100));
+  const titles = drawn.map((one) => pointedSaid(one, answer, 0, 100, false).title);
+  assert.deepEqual(titles, ["make", "[claude-proj-2] make"]);
+  assert.equal(containerTag(programs[1]), "[claude-proj-2]");
+  assert.equal(containerTag(programs[0]), "");
 });
 
 test("a click on a program writes the word of its tree, which the list asks for", () => {

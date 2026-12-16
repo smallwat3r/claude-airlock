@@ -10,7 +10,8 @@
 // narrow gap, as on the timeline but shorter ones: programs run in
 // bursts, a call's, between the model's steps. The one program that
 // started everything else and nothing but it, the sandbox's init, is
-// left out: Claude Code is at the top.
+// left out: Claude Code is at the top. A program of another session of
+// the project, which the trace holds too, is named with its container.
 //
 // Dragging across it zooms in on that time. A click on a program lists it
 // and what it started below (tree:N), a click again all of them. With the
@@ -431,6 +432,20 @@ export function treeCutSaid(answer, left) {
 }
 
 /**
+ * The tag of a program of another session of the project than the
+ * conversation's own, as the lines of a trace tag them: the container it
+ * ran in, empty for one of its own
+ * @param {{ container: string }} one
+ */
+export const containerTag = (one) => (one.container ? `[${one.container}]` : "");
+
+/**
+ * A program's name, after its tag where it has one (see containerTag)
+ * @param {TreeProgram} one
+ */
+const taggedName = (one) => (one.container ? `${containerTag(one)} ${one.name || "?"}` : one.name);
+
+/**
  * How long a program ran, as its tooltip says it
  * @param {TreeProgram} one
  * @param {boolean} live
@@ -486,7 +501,7 @@ export function pointedSaid(one, answer, first, last, live) {
       "opened",
       `${fmt.plural(program.opens, "connection")}${refused ? `, ${fmt.count(refused)} went wrong` : ""}`,
     ]);
-  return { title: program.name || "?", wrong: program.failed, rows };
+  return { title: taggedName(program) || "?", wrong: program.failed, rows };
 }
 
 /**
@@ -568,7 +583,9 @@ function shapeOf(one, answer, x, under) {
   }
   const program = /** @type {TreeProgram} */ (answer.programs[one.p]);
   const width = one.x1 - one.x0;
-  const named = program.name.length * SIZE.letter + SIZE.nameRoom <= width;
+  // Of another session, its name with its container or none
+  const name = taggedName(program);
+  const named = name.length * SIZE.letter + SIZE.nameRoom <= width;
   const foot = top + SIZE.box;
   const faded = under !== null && !under.has(one.p);
   return h(
@@ -606,7 +623,7 @@ function shapeOf(one, answer, x, under) {
             y: top + SIZE.box / 2,
             "dominant-baseline": "middle",
           },
-          program.name,
+          name,
         )
       : null,
   );

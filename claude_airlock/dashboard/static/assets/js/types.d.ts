@@ -769,6 +769,8 @@ export interface Command {
   code: number | null;
   /** How it ended in words, exit 2 or killed by SIGKILL, empty where not known. */
   exit: string;
+  /** The container it ran in, of another session of the project than the conversation's own, or of any where the trace holds several and which is its own is not known; empty else. */
+  container: string;
 }
 
 /** The call of a tool a command ran under, and how it ended. */
@@ -1334,6 +1336,8 @@ export interface TreeProgram {
   opened: [number, boolean][];
   /** How many it opened in all. */
   opens: number;
+  /** The container it ran in, as the list says it of its command. */
+  container: string;
 }
 
 /** A call a program of the tree ran under, as the list says it, why it was made and what its exit code means cut short. */

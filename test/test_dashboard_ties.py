@@ -262,6 +262,46 @@ def test_calls_that_ran_at_once_each_have_what_ran_then():
     assert followed(view, a, b) == [0, 1, 2, 3]
 
 
+def beside(event: Event, container: str) -> Event:
+    """An event of the record of a session in that container, as it names
+    it."""
+    event.fields["container"] = container
+    return event
+
+
+OWN, OTHER = "claude-proj", "claude-proj-2"
+# Two sessions of one project side by side, each numbering its processes
+# from 1: the conversation's call, its own session's make and the other's,
+# the same command under the same pids, both opening a connection the
+# trace says was made during the call
+BESIDE = (
+    beside(ran(1.0, 7, 1, "claude"), OWN),
+    beside(ran(2.0, 7, 1, "claude"), OTHER),
+    call(10.0, "toolu_1"),
+    beside(ran(11.0, 20, 7, "bash", "-c", "make"), OWN),
+    beside(ran(11.5, 20, 7, "bash", "-c", "make"), OTHER),
+    beside(ran(12.0, 21, 20, "make"), OTHER),
+    beside(connected(13.0, "n1", "toolu_1"), OWN),
+    beside(connected(13.5, "n2", "toolu_1"), OTHER),
+    beside(connected(14.0, "n2.1"), OTHER),
+)
+
+
+def tied_to(ties: list[tuple[str, ...]], value: str) -> list[int]:
+    """The places of the events a value ties."""
+    return [place for place, values in enumerate(ties) if value in values]
+
+
+def test_of_two_sessions_side_by_side_a_call_has_what_ran_in_its_own_alone():
+    value = call_value("toolu_1")
+    ties = tied(BESIDE, frozenset({OWN}))
+    assert tied_to(ties.ties, value) == [2, 3, 6]
+    assert ties.under == {0: (), 1: (), 3: (value,), 4: (), 5: ()}
+    assert ties.ties[7:] == [("n2",), ("n2",)]
+    # Where which is its own is not known, what ran then in either
+    assert tied_to(tied(BESIDE).ties, value) == [2, 3, 4, 5, 6, 7, 8]
+
+
 def test_an_id_a_session_wrote_is_followed_by_a_short_value():
     for said in (ESCAPES, "x" * 1_000_000, "", "c" + "0" * CALL_DIGITS):
         value = call_value(said)

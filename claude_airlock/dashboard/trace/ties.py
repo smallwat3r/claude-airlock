@@ -24,7 +24,14 @@ of any length and hold anything. A connection and a subagent by their
 links (n2, a3). A value that ties one event alone, as a call that ran
 nothing and connected nowhere, is not what a page follows it by: the
 filter would show that event and no other. The next of its values is,
-as the subagent of a subagent's call, where it has one."""
+as the subagent of a subagent's call, where it has one.
+
+A trace holds the records of every session of its project that ran in
+its time, each event of them naming the container it ran in, and two
+sessions side by side each number their processes from 1: a process is
+told by its container and its pid. Where the conversation's own
+containers are known (see tied), what ran in another is tied to none of
+its calls, nor is a connection made there."""
 
 from __future__ import annotations
 
@@ -59,6 +66,9 @@ _AGENT = re.compile(r"a[0-9]{1,12}")
 # What the result of a call of a shell says first of how it ended, of one
 # that failed, as Claude Code writes it: the exit code, where it is said
 _EXIT = re.compile(r"\A(?:Error: )?Exit code (-?[0-9]{1,9})\b")
+
+# A process of a trace: the container it ran in and its pid
+type Process = tuple[str, int]
 
 
 def call_value(said: str) -> str:
@@ -198,12 +208,20 @@ class Tied:
     another event the one a page follows it by. The calls,
     by their value, and of each program started, the calls it ran under,
     the one started last first. And how many events each value ties, as
-    many as a filter that follows it shows."""
+    many as a filter that follows it shows. own: the containers of the
+    conversation's own sessions, none where that is not known (see
+    tied)."""
 
     ties: list[tuple[str, ...]] = field(default_factory=list)
     calls: dict[str, Ran] = field(default_factory=dict)
     under: dict[int, tuple[str, ...]] = field(default_factory=dict)
     counted: Counter[str] = field(default_factory=Counter)
+    own: frozenset[str] | None = None
+
+    def owns(self, container: str) -> bool:
+        """Whether what ran in a container may be of the conversation's
+        calls: one of its own, or any where those are not known."""
+        return self.own is None or container in self.own
 
     def followed(self, place: int) -> str:
         """What a page follows an event by, none where nothing ties it to
@@ -221,13 +239,13 @@ class Tied:
 class _Tying:
     """The ties of the events of a trace as they are gone through, see
     tied: the calls running, what each call is followed by by its id,
-    the calls each process runs under by its id, and the calls each
-    connection was opened during by its link."""
+    the calls each process runs under by its container and its id, and
+    the calls each connection was opened during by its link."""
 
     tied: Tied = field(default_factory=Tied)
     running: _Running = field(default_factory=_Running)
     values: dict[str, str] = field(default_factory=dict)
-    of_pid: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    of_process: dict[Process, tuple[str, ...]] = field(default_factory=dict)
     of_connection: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def take(self, place: int, event: Event) -> tuple[str, ...]:
@@ -272,10 +290,14 @@ class _Tying:
     def _started(self, place: int, event: Event) -> tuple[str, ...]:
         """A program runs under what the process that started it runs
         under, and one started by a process that runs under none under
-        the calls running then."""
+        the calls running then, where its container is one of the
+        conversation's own."""
         values = event.fields
-        under = self.of_pid.get(_pid(values.get("ppid"))) or self.running.at(event.when)
-        self.of_pid[_pid(values.get("pid"))] = under
+        container = container_of(event)
+        under = self.of_process.get((container, _pid(values.get("ppid"))), ())
+        if not under and self.tied.owns(container):
+            under = self.running.at(event.when)
+        self.of_process[container, _pid(values.get("pid"))] = under
         self.tied.under[place] = under
         return _with_agents(under)
 
@@ -299,6 +321,8 @@ class _Tying:
                 reverse=True,
             )
         )
+        if not self.tied.owns(container_of(event)):
+            during = ()
         if own and during:
             self.of_connection[own[0]] = during
         elif own:
@@ -310,10 +334,19 @@ def _pid(value: object) -> int:
     return value if type(value) is int else -1
 
 
-def tied(events: Sequence[Event]) -> Tied:
+def container_of(event: Event) -> str:
+    """The container an event of the record is of, as the record names
+    it, empty where it names none."""
+    named = event.fields.get("container")
+    return named if isinstance(named, str) else ""
+
+
+def tied(events: Sequence[Event], own: frozenset[str] | None = None) -> Tied:
     """What ties the events of a trace, in the order they happened, see
-    the module."""
-    tying = _Tying()
+    the module. own: the containers of the sessions the conversation is
+    the own of, none where that is not known, which takes every
+    container's for its own."""
+    tying = _Tying(Tied(own=own))
     for place, event in enumerate(events):
         tying.tied.ties.append(tying.take(place, event))
     found = tying.tied

@@ -1,0 +1,89 @@
+"""Which of the sessions whose records a conversation's trace holds are its
+own (see report/records/owners.py): by what their launchers noted as each
+was over, the first transcript each saw written that a session begun
+before it did not write first, and none while one of them is not noted
+over."""
+
+from __future__ import annotations
+
+import itertools
+import math
+from pathlib import Path
+
+import pytest
+from dashboard_harness import noted_start
+from harness import LauncherTest
+
+from claude_airlock import state
+from claude_airlock.projects import transcript_dir_name
+from claude_airlock.recording import started
+from claude_airlock.report.records.owners import own_containers
+
+# All the time there is, for the sessions that ran in it
+ALL_ALONG = (0.0, math.inf)
+FIRST, SECOND = "claude-proj", "claude-proj-2"
+
+
+class OwnersTest(LauncherTest):
+    @pytest.fixture(autouse=True)
+    def ticking(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Each note a second after the one before: two noted in one
+        moment are of sessions that ran together, as far as the record
+        tells, and a check notes them faster than its clock ticks."""
+        ticks = itertools.count(state.stamp_now())
+        monkeypatch.setattr(state, "stamp_now", lambda: next(ticks))
+
+    def transcript(self, session: str) -> tuple[Path, str]:
+        """A transcript of the project, and where it is below the directory
+        of projects, as a launcher notes it."""
+        path = self.write_transcript(session, [{"type": "user"}])
+        return path, f"{transcript_dir_name(str(self.project))}/{path.name}"
+
+    def test_of_two_sessions_side_by_side_each_conversation_is_its_own(self):
+        noted_start(self, FIRST)
+        noted_start(self, SECOND)
+        first, first_named = self.transcript("aaaa")
+        second, second_named = self.transcript("bbbb")
+        # The second's launcher saw the first's transcript written before
+        # its own, as each sees what the other writes
+        started.note_end(self.host, SECOND, [first_named, second_named], 2)
+        started.note_end(self.host, FIRST, [first_named, second_named], 2)
+        assert own_containers(self.host, first, ALL_ALONG) == {FIRST}
+        assert own_containers(self.host, second, ALL_ALONG) == {SECOND}
+
+    def test_a_conversation_carried_on_in_a_later_session_is_the_own_of_both(self):
+        path, named = self.transcript("aaaa")
+        noted_start(self, FIRST)
+        started.note_end(self.host, FIRST, [named], 1)
+        noted_start(self, SECOND)
+        started.note_end(self.host, SECOND, [named], 1)
+        assert own_containers(self.host, path, ALL_ALONG) == {FIRST, SECOND}
+
+    def test_not_known_while_a_session_of_its_time_is_not_noted_over(self):
+        path, named = self.transcript("aaaa")
+        noted_start(self, FIRST)
+        noted_start(self, SECOND)
+        started.note_end(self.host, FIRST, [named], 1)
+        assert own_containers(self.host, path, ALL_ALONG) is None
+        # Over, its launcher killed: no word of what it wrote
+        noted_start(self, SECOND)
+        assert own_containers(self.host, path, ALL_ALONG) is None
+
+    def test_only_the_sessions_of_its_time_count(self):
+        path, named = self.transcript("aaaa")
+        noted_start(self, FIRST)
+        started.note_end(self.host, FIRST, [named], 1)
+        (stay,) = started.noted_stays(self.host)
+        assert stay.over is not None
+        # A session that runs now, after the conversation's time
+        noted_start(self, SECOND)
+        assert own_containers(self.host, path, (stay.start, stay.over)) == {FIRST}
+        assert own_containers(self.host, path, None) is None
+
+    def test_none_where_no_session_noted_it(self):
+        path, _ = self.transcript("aaaa")
+        _, other = self.transcript("bbbb")
+        assert own_containers(self.host, path, ALL_ALONG) is None
+        noted_start(self, FIRST)
+        started.note_end(self.host, FIRST, [other], 1)
+        assert own_containers(self.host, path, ALL_ALONG) is None

@@ -23,7 +23,14 @@ does not tell which process asked it for what.
 What a list of them takes of a query is a CommandQuery, which a view of
 a trace answers (see views.py). The tree of the programs, each under the
 one that started it, is what a page draws of all of them at once (see
-Commands.tree), with when each opened its connections."""
+Commands.tree), with when each opened its connections.
+
+A trace holds what every session of its project did in its time, and
+two sessions side by side each number their processes from 1: a process
+is told by the container it ran in and its pid (see ties.py). A command
+of a container that is not the conversation's own is said with its
+name, as the lines of a trace are, and of every container where which
+is its own is not known and the trace holds several."""
 
 from __future__ import annotations
 
@@ -42,7 +49,7 @@ from ....report.records.predicates import opens_connection
 from ....report.records.reached import Place, Tells, told_of
 from ....report.unicode_known import known_lower
 from ..destinations import Destination, add_told
-from ..ties import Tied, tied
+from ..ties import Process, Tied, container_of, tied
 from .git_ops import Flag, Flagged, GitOp, git_op, program_name
 
 # The most commands of a trace kept, the first ones: a build starts tens
@@ -98,7 +105,9 @@ class Command:
     place among the commands kept of the one that started it, none for
     one started by none of them, and when it opened each connection of
     its own, the first ones, and whether that went wrong, with how many
-    it opened in all."""
+    it opened in all. With the container it ran in, as the record names
+    it, and that name where it is said with it (see the module), empty
+    where it is not."""
 
     place: int
     when: float
@@ -120,6 +129,8 @@ class Command:
     up: int | None = None
     opened: tuple[tuple[float, bool], ...] = ()
     opens: int = 0
+    container: str = ""
+    told: str = ""
 
     @property
     def ran(self) -> float | None:
@@ -192,6 +203,7 @@ class Command:
             "ran": self.ran,
             "code": self.code,
             "exit": exit_said(self.code, self.signal),
+            "container": flat(self.told),
         }
 
 
@@ -215,6 +227,7 @@ def _started(place: int, event: Event) -> Command:
         ended=_time(values.get("ended")),
         code=_known(values.get("code")),
         signal=_known(values.get("signal")),
+        container=container_of(event),
     )
 
 
@@ -260,7 +273,8 @@ class Commands:
         before it), when it started, how long it ran (none where its end
         is not known: of a session that runs, it runs still), its name and
         command line, how it ended, whether it went wrong, the call it ran
-        under by what follows it, and when it opened its connections.
+        under by what follows it, when it opened its connections, and the
+        container it ran in where it is said with it (see the module).
         Each call once, by what follows it, with its tool, why it was made
         and how it ended, as the list says it (see Command.said)."""
         calls: dict[str, dict] = {}
@@ -293,6 +307,7 @@ class Commands:
                     "call": follow,
                     "opened": [[when, bad] for when, bad in command.opened],
                     "opens": command.opens,
+                    "container": flat(command.told),
                 }
             )
         return {
@@ -394,29 +409,33 @@ class _Made:
 @dataclass
 class _Making:
     """The commands of a trace as its events are gone through, in the
-    order they happened: the commands made, and the command each process
-    is at that moment, by its place among them."""
+    order they happened: the commands made, the command each process is
+    at that moment, by its place among them, and the containers they ran
+    in."""
 
     tied: Tied = field(default_factory=Tied)
     made: list[_Made] = field(default_factory=list)
-    of_pid: dict[int, int] = field(default_factory=dict)
+    of_process: dict[Process, int] = field(default_factory=dict)
+    containers: set[str] = field(default_factory=set)
     total: int = 0
     end: float | None = None
 
     def started(self, place: int, event: Event) -> None:
         command = _started(place, event)
-        parent = self.of_pid.get(command.ppid)
+        process = (command.container, command.pid)
+        parent = self.of_process.get((command.container, command.ppid))
         if parent is not None:
             was = self.made[parent].command
             if (was.program, was.argv) == (command.program, command.argv):
                 # Made, not yet another program
-                self.of_pid[command.pid] = parent
+                self.of_process[process] = parent
                 return
         self.total += 1
+        self.containers.add(command.container)
         if len(self.made) >= MOST_COMMANDS:
-            self.of_pid.pop(command.pid, None)
+            self.of_process.pop(process, None)
             return
-        self.of_pid[command.pid] = len(self.made)
+        self.of_process[process] = len(self.made)
         self.made.append(_Made(command, parent))
 
     def connected(self, event: Event) -> None:
@@ -425,7 +444,7 @@ class _Making:
         process = event.fields.get("process")
         if not isinstance(process, dict):
             return
-        at = self.of_pid.get(_int(process.get("pid")))
+        at = self.of_process.get((container_of(event), _int(process.get("pid"))))
         if at is None:
             return
         if told_of(event) is Tells.CONNECTION and opens_connection(event):
@@ -460,6 +479,14 @@ class _Making:
             return None
         return {**self.tied.calls[under[0]].said(), "programs": programs[under[0]]}
 
+    def _told(self, command: Command) -> str:
+        """The container a command is said with, see the module: empty
+        for one of the conversation's own, and for every one where the
+        trace holds one container alone."""
+        if self.tied.own is not None:
+            return "" if command.container in self.tied.own else command.container
+        return command.container if len(self.containers) > 1 else ""
+
     def commands(self) -> Commands:
         programs = Counter(
             under[0]
@@ -477,6 +504,7 @@ class _Making:
                 up=made.parent,
                 opened=tuple(made.opened),
                 opens=made.opens,
+                told=self._told(made.command),
             )
             for made in self.made
         )
