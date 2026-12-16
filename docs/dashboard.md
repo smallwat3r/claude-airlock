@@ -141,11 +141,12 @@ subagents](img/dashboard-session.png)
 One sandbox, from start to end: how it was started (runtime, image,
 limits, network, what was recorded, doors opened, and how many plugins
 and MCP servers it had, with a button that lists them), its memory,
-processes and CPU, live while it runs, and its conversation, whose
-events follow the session as it runs. Until Claude Code writes the
+processes and CPU now while it runs, and its conversation, whose
+events follow the session as it runs. Its health over time is the
+conversation's **health** tab. Until Claude Code writes the
 conversation, a live log of what the session does stands in for it,
-filtered with `-what:health` as the health samples are drawn just below
-it. Clear the filter to see them.
+with its health drawn below it. The log is filtered with `-what:health`
+to keep the health samples out of it. Clear the filter to see them.
 
 What the session left on the host is in its conversation's **record**
 tab. A session with no conversation to show has its own **record**
@@ -384,11 +385,18 @@ The other tabs:
   that found something says it in the colour of its gravity, with a link
   to its events.
 - **health**: memory, CPU and processes over the conversation's own
-  span, as charts or a table. Once the sandbox had to wait for memory,
-  a fourth chart says for how much of the time it did, which shows a
-  sandbox short of memory before anything is killed. Processes killed
-  for want of memory cover the session's whole run, as a command the
-  conversation left running may be what was killed.
+  span, a row each on one time line, or as a table. Each row is scaled
+  to what it reached and draws its limit when it comes near it. The
+  line turns amber past 75% of the limit and red past 90%. Beside each
+  row, its latest value and its peak against its limit. Pointing at a
+  moment says every value then, and which commands ran in the 30
+  seconds before it, under why Claude ran them. Drag across the rows to
+  zoom in, Escape zooms out, and quiet stretches with no samples are
+  folded. Once the sandbox had to wait for memory, a fourth row says
+  for how much of the time it did, which shows a sandbox short of
+  memory before anything is killed. Processes killed for want of memory
+  cover the session's whole run, as a command the conversation left
+  running may be what was killed.
 - **record**: the sessions the conversation was written in, the
   commands that show its trace in a terminal (with `--follow` while it
   runs) and give it whole as JSON Lines, and all it left on the host:

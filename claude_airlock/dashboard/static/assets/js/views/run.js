@@ -1,8 +1,9 @@
 // One run of claude-airlock: the session and how its sandbox was started
-// side by side, with how it does now while it runs, then its health, and
-// its conversation as --trace tells of it, last: one that is long would
-// push what comes after it out of reach. Until a running session has a
-// conversation to show, the log of what it does stands in for it.
+// side by side, with how it does now while it runs, then its
+// conversation as --trace tells of it, last: one that is long would push
+// what comes after it out of reach. Its health is a tab of the
+// conversation. Until a running session has a conversation to show, the
+// log of what it does and its health stand in for it.
 
 import { h } from "preact";
 import { useEffect, useId, useState } from "preact/hooks";
@@ -12,7 +13,7 @@ import { useAnswer, useTitle } from "../hooks.js";
 import { conversationHref, currentQuery, currentTab, link } from "../router.js";
 import * as store from "../store.js";
 import { ActivityLog } from "../components/activity.js";
-import { HealthBoard } from "../components/chart.js";
+import { HealthBoard } from "../components/health.js";
 import { RecordShelves } from "../components/records.js";
 import { dataTable } from "../components/table.js";
 import {
@@ -438,17 +439,20 @@ export function RunPage({ run: id }) {
       ? h(Failed, { problem, retry: reload })
       : h(Loading, { label: "reading the session" });
 
+  // The health of a running session shows in its conversation's tab,
+  // the whole of it: here only while it has none to show
   /** @type {ComponentChildren} */
-  const health = running
-    ? h(
-        Panel,
-        {
-          title: "health",
-          count: h("span", null, samplesSaid(points.length)),
-        },
-        h(HealthBoard, { points, empty: healthMissing(run), runsOn: true }),
-      )
-    : null;
+  const health =
+    running && !shownConversation(run)
+      ? h(
+          Panel,
+          {
+            title: "health",
+            count: h("span", null, samplesSaid(points.length)),
+          },
+          h(HealthBoard, { points, empty: healthMissing(run), runsOn: true }),
+        )
+      : null;
   // The session, as it runs what it does now and its health, then what
   // it did, at the foot for its events to run as long as they go
   return [

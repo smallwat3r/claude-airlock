@@ -13,9 +13,9 @@ import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { keepTab, link } from "../router.js";
 import * as store from "../store.js";
-import { HealthBoard } from "../components/chart.js";
 import { EVENT_QUERY } from "../filters.js";
 import { kindOf, Timeline } from "../components/events.js";
+import { HealthBoard } from "../components/health.js";
 import { RecordShelves } from "../components/records.js";
 import { Tabs } from "../components/tabs.js";
 import {
@@ -55,6 +55,7 @@ import {
   traceCommand,
   Unlisted,
   useProjectName,
+  useTracePart,
 } from "./parts.js";
 import { briefCards, Sections, tabCards } from "./conversation/sections.js";
 import { TimelineSection } from "./conversation/timeline.js";
@@ -288,11 +289,25 @@ function LiveHealth({ id, points, tail }) {
 }
 
 /**
+ * The health board of a conversation's session, with the programs it ran
+ * read apart, for the board to say which ran at a time
+ * @param {{ slug: string, id: string, trace: TraceRead, tail: boolean, points: readonly HealthPoint[] }} props
+ */
+function TracedHealth({ slug, id, trace, tail, points }) {
+  const { answer } = useTracePart(api.processes, slug, id, trace);
+  return h(HealthBoard, {
+    points,
+    runsOn: tail,
+    processes: answer?.programs.length ? answer : null,
+  });
+}
+
+/**
  * The health of a conversation's session. points: as the page shows them,
  * see useHealth, their time running on to now while it is followed (tail)
- * @param {{ trace: TraceRead, live: boolean, tail: boolean, points: readonly HealthPoint[] }} props
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail: boolean, points: readonly HealthPoint[] }} props
  */
-function HealthTab({ trace, live, tail, points }) {
+function HealthTab({ slug, id, trace, live, tail, points }) {
   const health = trace.tally.health;
   if (!health.samples) {
     return live
@@ -318,7 +333,7 @@ function HealthTab({ trace, live, tail, points }) {
         )
       : null,
     h("p", { class: "text-quiet" }, `${fmt.plural(samples, "sample")}${drawn}`),
-    h(HealthBoard, { points, runsOn: tail }),
+    h(TracedHealth, { slug, id, trace, tail, points }),
   ];
 }
 
@@ -690,7 +705,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
     },
     health: {
       count: samplesOf(trace.tally.health, health),
-      render: () => h(HealthTab, { trace, live, tail, points: health }),
+      render: () => h(HealthTab, { slug, id, trace, live, tail, points: health }),
     },
     record: {
       render: () => h(RecordTab, { trace, project, runs, slug, id, live }),

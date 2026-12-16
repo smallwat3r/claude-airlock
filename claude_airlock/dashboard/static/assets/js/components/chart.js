@@ -1,12 +1,11 @@
-// Charts of a session's health over time: one measure each, on one axis,
-// with its limit drawn as a line where it has one. A crosshair follows the
-// pointer or the arrow keys and a tooltip says the values; the same data
-// is one click away as a table. Of a session that runs, followed, the time
-// runs on to now past the latest sample, as the timeline does.
+// Charts of values over time, one measure each, on one axis, with its
+// limit drawn as a line where it has one. A crosshair follows the pointer
+// or the arrow keys and a tooltip says the values; the same data is one
+// click away as a table. And what the charts share: their legends,
+// tooltips and ticks, and ranked bars.
 
 import { h } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import { useRunTo } from "../clock.js";
 import { cx, keyStep, stepped } from "../dom.js";
 import * as fmt from "../format.js";
 import { useWidth } from "../hooks.js";
@@ -15,7 +14,6 @@ import { wrongRow } from "./table.js";
 import { Tag } from "./ui.js";
 
 /** @import { ComponentChildren } from "preact" */
-/** @import { HealthPoint } from "../types" */
 /** @import { Gravity } from "./table.js" */
 /** @import { Tone } from "./ui.js" */
 
@@ -56,7 +54,7 @@ function niceStep(span, ticks) {
  * @param {number} [ticks]
  * @param {number} [unit]
  */
-function niceTicks(top, ticks = 4, unit = 1) {
+export function niceTicks(top, ticks = 4, unit = 1) {
   if (!(top > 0)) return [0, unit];
   const step = niceStep(top / unit, ticks) * unit;
   const values = [];
@@ -249,21 +247,16 @@ export function marksAt(marks, times, index) {
 }
 
 /**
- * The plot of a chart, its crosshair on the time pointed, null for none.
- * runsOn: whether its time runs on to now (see useRunTo)
- * @param {{ title: string, data: Measured, width: number, limitLabel: string, format: (value: number | undefined) => string, pointed: number | null, point: (time: number | null) => void, marks: readonly Mark[], runsOn: boolean }} props
+ * The plot of a chart, its crosshair on the time pointed, null for none
+ * @param {{ title: string, data: Measured, width: number, limitLabel: string, format: (value: number | undefined) => string, pointed: number | null, point: (time: number | null) => void, marks: readonly Mark[] }} props
  */
-function Plot({ title, data, width, limitLabel, format, pointed, point, marks, runsOn }) {
+function Plot({ title, data, width, limitLabel, format, pointed, point, marks }) {
   const { shown, times, valueAt, ticks, yMax, limit } = data;
   const plotWidth = Math.max(10, width - MARGIN.left - MARGIN.right);
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
-  // How many seconds a pixel is, as the axis last drawn had it
-  const perPixel = useRef(1);
-  const until = useRunTo(runsOn, perPixel);
   const first = times[0] ?? 0;
-  const last = Math.max(times.at(-1) ?? first, until ?? -Infinity);
+  const last = times.at(-1) ?? first;
   const span = last - first || 1;
-  perPixel.current = span / plotWidth;
   /** @param {number} t */
   const x = (t) => MARGIN.left + ((t - first) / span) * plotWidth;
   /** @param {number} v */
@@ -466,10 +459,9 @@ function Plot({ title, data, width, limitLabel, format, pointed, point, marks, r
  * order; limit: a value drawn as a dashed line and named; format: how a
  * value of the measure is written; marks: moments drawn across it, which
  * the tooltip of the time after each says, and markKinds those the legend
- * names; runsOn: whether its time runs on to now past its latest value,
- * of a session that runs. What the reader chose (the table, the sample
- * the crosshair is on) and the focus stay as new samples come.
- * @param {{ title: string, series: readonly Series[], limit?: number, limitLabel?: string, format?: (value: number | undefined) => string, empty?: string, unit?: (top: number) => number, marks?: readonly Mark[], markKinds?: readonly MarkKind[], runsOn?: boolean }} props
+ * names. What the reader chose (the table, the value the crosshair is
+ * on) and the focus stay as new values come.
+ * @param {{ title: string, series: readonly Series[], limit?: number, limitLabel?: string, format?: (value: number | undefined) => string, empty?: string, unit?: (top: number) => number, marks?: readonly Mark[], markKinds?: readonly MarkKind[] }} props
  */
 export function LineChart({
   title,
@@ -481,7 +473,6 @@ export function LineChart({
   unit,
   marks = NO_MARKS,
   markKinds = NO_MARKS,
-  runsOn = false,
 }) {
   const id = useId();
   const body = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -572,7 +563,6 @@ export function LineChart({
                 pointed,
                 point: setPointed,
                 marks,
-                runsOn,
               }),
             ),
     ),
@@ -728,105 +718,6 @@ export function RankedBars({
           note,
           cut && (open || paged) ? pages.pager : null,
         )
-      : null,
-  );
-}
-
-/**
- * Memory is read in the binary units its limits are set in
- * @param {number} top
- */
-const memoryUnit = (top) => (top >= 2 ** 30 ? 2 ** 30 : top >= 2 ** 20 ? 2 ** 20 : 1);
-
-/** @param {number | undefined} value */
-const percent = (value) => fmt.percent(value);
-
-/**
- * The latest number a sample has of a measure
- * @param {readonly HealthPoint[]} points
- * @param {keyof HealthPoint} name
- */
-function latestOf(points, name) {
-  return points
-    .map((point) => point[name])
-    .filter(fmt.isNumber)
-    .at(-1);
-}
-
-// The most of the time a sandbox can have waited for memory, in percent
-const ALL_THE_TIME = 100;
-
-/**
- * The health of a session, as charts: memory, CPU and processes, each
- * against its limit, and once it waited for memory, for how much of the
- * time it did, which comes before it runs out. empty: what each says
- * without any sample. runsOn: whether their time runs on to now, of a
- * session that runs, see LineChart.
- * @param {{ points: readonly HealthPoint[], empty?: string, runsOn?: boolean }} props
- */
-export function HealthBoard({ points, empty, runsOn = false }) {
-  const charts = useMemo(() => {
-    const cpus = latestOf(points, "cpus");
-    /**
-     * @param {string} name
-     * @param {(point: HealthPoint) => number | null} value
-     * @returns {Series[]}
-     */
-    const series = (name, value) => [
-      { name, values: points.map((point) => [point.t, value(point)]) },
-    ];
-    return {
-      memory: series("used", (point) => point.memory),
-      memoryLimit: latestOf(points, "memory_limit"),
-      cpu: series("cpu", (point) => point.cpu),
-      quota: fmt.isNumber(cpus) ? cpus * 100 : undefined,
-      pids: series("processes", (point) => point.pids),
-      pidsLimit: latestOf(points, "pids_limit"),
-      // Shown once the sandbox waited for memory at all
-      stalled: points.some((point) => (point.stalled ?? 0) > 0)
-        ? series("waited", (point) => point.stalled)
-        : null,
-    };
-  }, [points]);
-  return h(
-    "div",
-    { class: "chart-grid" },
-    h(LineChart, {
-      title: "memory",
-      series: charts.memory,
-      limit: charts.memoryLimit,
-      format: fmt.memory,
-      unit: memoryUnit,
-      empty,
-      runsOn,
-    }),
-    h(LineChart, {
-      title: "cpu",
-      series: charts.cpu,
-      limit: charts.quota,
-      limitLabel: "quota",
-      format: percent,
-      empty,
-      runsOn,
-    }),
-    h(LineChart, {
-      title: "processes",
-      series: charts.pids,
-      limit: charts.pidsLimit,
-      format: fmt.count,
-      empty,
-      runsOn,
-    }),
-    charts.stalled
-      ? h(LineChart, {
-          title: "waiting for memory",
-          series: charts.stalled,
-          limit: ALL_THE_TIME,
-          limitLabel: "all the time",
-          format: percent,
-          empty,
-          runsOn,
-        })
       : null,
   );
 }

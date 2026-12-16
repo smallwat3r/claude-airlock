@@ -75,6 +75,9 @@ td.num,
 .flow__value,
 .hbar__text,
 .head__path,
+.health__latest,
+.health__peak text,
+.health__program,
 .kbd,
 .record__whole,
 .spark,
@@ -3297,6 +3300,243 @@ button.ev__link[aria-pressed="true"] {
   text-align: right;
 }
 
+/* The health of a session: a row a measure on one axis of time, what
+   each reached beside it, its line and wash in the colours of how near
+   its limit it came. The line and the wash take their colours from the
+   gradients they are given, never from here. */
+
+.health__body {
+  display: grid;
+  grid-template-columns: var(--size-health-readout) minmax(0, 1fr);
+}
+
+.health__readouts {
+  display: grid;
+  grid-auto-rows: var(--health-row);
+  border-right: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.health__readout {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.health__readout + .health__readout {
+  border-top: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.health__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.health__name {
+  font-weight: var(--weight-bold);
+  color: var(--color-text-secondary);
+}
+
+.health__latest {
+  font-size: var(--text-sm);
+}
+
+.health__when {
+  font-size: var(--text-xs);
+}
+
+.health__plots {
+  position: relative;
+  min-width: 0;
+}
+
+.health__plots:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.health__plots--dragging {
+  cursor: col-resize;
+}
+
+.health__row + .health__row {
+  border-top: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.health__svg,
+.health__axis {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.health__axis {
+  border-top: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+/* Each row's name over it, where the values are not beside it */
+.health__label {
+  display: none;
+  fill: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.health__fold {
+  fill: var(--color-grid);
+}
+
+.health__line {
+  fill: none;
+  stroke-width: var(--size-stroke);
+  stroke-linejoin: round;
+}
+
+.health__wash {
+  stroke: none;
+}
+
+.health__stop--ok {
+  stop-color: var(--color-series-1);
+}
+
+.health__stop--near {
+  stop-color: var(--color-warning);
+}
+
+.health__stop--at {
+  stop-color: var(--color-critical);
+}
+
+.health__peak circle,
+.health__end,
+.health__dot {
+  fill: var(--color-series-1);
+  stroke: var(--color-surface-panel);
+  stroke-width: var(--size-indicator);
+}
+
+.health__peak text {
+  fill: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.health__peak--near circle,
+.health__end--near,
+.health__dot--near {
+  fill: var(--color-warning);
+}
+
+.health__peak--at circle,
+.health__end--at,
+.health__dot--at {
+  fill: var(--color-critical);
+}
+
+.health__now {
+  stroke: var(--color-good);
+  stroke-width: var(--size-hairline);
+}
+
+.health__drag {
+  fill: var(--color-series-wash);
+  stroke: var(--color-series-1);
+  stroke-width: var(--size-hairline);
+}
+
+.health-swatch {
+  display: inline-block;
+  width: var(--size-swatch);
+  height: var(--size-indicator);
+  background: var(--color-series-1);
+}
+
+.health-swatch--near {
+  background: var(--color-warning);
+}
+
+.health-swatch--at {
+  background: var(--color-critical);
+}
+
+.health-swatch--fold {
+  height: var(--size-swatch);
+  background: var(--color-grid);
+}
+
+/* As wide as what it says: placed near the right edge, it would shrink
+   to the room left there before it is moved to the left of the time */
+.health__tip {
+  width: max-content;
+  max-width: var(--size-health-tip);
+}
+
+.health__tip-row {
+  grid-template-columns: auto 1fr auto auto;
+}
+
+.health__share {
+  color: var(--color-text-tertiary);
+}
+
+.health__running {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.health__why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health__program {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.health__program-line {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health__table {
+  max-height: var(--size-health-table);
+  overflow: auto;
+}
+
+@media (max-width: 48rem) {
+  .health__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .health__readouts {
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-auto-rows: auto;
+    border-right: 0;
+    border-bottom: var(--size-hairline) solid var(--color-border-subtle);
+  }
+
+  .health__readout {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .health__readout + .health__readout {
+    border-top: 0;
+  }
+
+  .health__label {
+    display: inline;
+  }
+}
+
 /* The timeline of a conversation: its lanes in bands, the names on the
    left, the turns washed, the calls as bars and what failed red, the
    pauses folded to a grey gap. A drag across it zooms, so the page does
@@ -4874,5 +5114,10 @@ button.ev__link[aria-pressed="true"] {
   .timeline__net--failed {
     fill: Mark;
     stroke: CanvasText;
+  }
+  .health__stop--ok,
+  .health__stop--near,
+  .health__stop--at {
+    stop-color: CanvasText;
   }
 }
