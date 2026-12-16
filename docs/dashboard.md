@@ -180,7 +180,12 @@ The other tabs:
   red. Point at one for its command line, click it to list it and what
   it started, drag across to zoom in. Below the tree, the list: each
   command with why Claude ran it, how it ended, how long it took and
-  where it connected. Git and `gh` commands worth a look are flagged:
+  where it connected. Programs of another session of the project that
+  ran at the same time are listed too, each starting with its
+  container (`[claude-api-2]`), and are not put under this
+  conversation's calls. While the sessions still run, the tab cannot
+  tell which is this conversation's, so every program starts with its
+  container. Git and `gh` commands worth a look are flagged:
   those that send something out (`is:out`), rewrite history or throw
   work away (`is:rewrite`), or change what is trusted (`is:trust`). The
   flags go by the command line alone, so an alias is not followed.

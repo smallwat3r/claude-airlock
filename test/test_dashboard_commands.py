@@ -279,6 +279,21 @@ def test_where_its_own_session_is_not_known_each_command_is_named_by_its_contain
     assert [one.said()["container"] for one in known.kept] == ["", ""]
 
 
+def test_a_view_ties_its_own_programs_alone_and_names_the_others():
+    trace = SessionTrace(
+        [], list(BESIDE), session_figures([], "/project"), "", 0, Flagged()
+    )
+    view = made_view(Path("c.jsonl"), trace, 9.0, own=frozenset({OWN}))
+    _, listed = view.commands(CommandQuery(), 0, 100)
+    assert [one["container"] for one in listed] == ["", "", OTHER, OTHER] * 2
+    assert [(one["call"] or {}).get("why") for one in listed][4:] == [
+        "run the tests",
+        "run the tests",
+        None,
+        None,
+    ]
+
+
 def test_the_tree_says_each_call_once_and_holds_the_first_programs(
     monkeypatch: pytest.MonkeyPatch,
 ):

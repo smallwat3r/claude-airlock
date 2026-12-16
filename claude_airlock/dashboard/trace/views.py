@@ -57,6 +57,7 @@ from ...errors import Fatal
 from ...events import Event, Wrong
 from ...report.layout import event_json
 from ...report.records.looked import RecordsLooked
+from ...report.records.owners import own_containers
 from ...report.records.predicates import proxied_containers
 from ...report.session_trace import (
     TRACE_STEPS,
@@ -783,17 +784,20 @@ def made_view(
     made: float,
     spent: Spent | None = None,
     deflated: Worked[bytes, bytes] | None = None,
+    own: frozenset[str] | None = None,
 ) -> TraceView:
     """The view of a trace, its events gone through once (see Tally and
     Section), and why its budget was spent, none where it was not. With
     deflated, the texts of its rows as they were deflated for the last
-    view made with it, kept in it for the next."""
+    view made with it, kept in it for the next. own: the containers of
+    the sessions the conversation is the own of, none where that is not
+    known (see tied)."""
     db = _new_database()
     session = path.stem
     tally = Tally(proxied_containers(traced.events))
     timeline = Timeline()
     sections = collectors(traced.figures.cost, timeline)
-    ties = tied(traced.events)
+    ties = tied(traced.events, own)
     rows: list[tuple[object, ...]] = []
     kept = 0
     with nullcontext() if deflated is None else deflated.making():
@@ -930,5 +934,6 @@ def made_trace(
     except Fatal as problem:
         return MadeTrace(unmade_view(path, now, str(problem), budget.spent))
     deflated = None if remade is None else remade.deflated
-    view = made_view(path, traced, now, budget.spent, deflated)
+    own = own_containers(host, path, traced.span)
+    view = made_view(path, traced, now, budget.spent, deflated, own)
     return MadeTrace(view, traced.looked)

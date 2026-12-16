@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import itertools
 import math
+import time
+import unittest.mock
 from pathlib import Path
 
 import pytest
 from dashboard_harness import noted_start
-from harness import LauncherTest
+from harness import LauncherTest, prompts_at
 
 from claude_airlock import state
+from claude_airlock.dashboard.trace import views
 from claude_airlock.projects import transcript_dir_name
 from claude_airlock.recording import started
 from claude_airlock.report.records.owners import own_containers
@@ -87,3 +90,20 @@ class OwnersTest(LauncherTest):
         noted_start(self, FIRST)
         started.note_end(self.host, FIRST, [other], 1)
         assert own_containers(self.host, path, ALL_ALONG) is None
+
+    def test_the_view_of_a_conversation_ties_by_its_own_sessions(self):
+        began = time.time()
+        noted_start(self, FIRST)
+        path = self.write_transcript("aaaa", prompts_at(began, began + 3600))
+        named = f"{transcript_dir_name(str(self.project))}/{path.name}"
+        started.note_end(self.host, FIRST, [named], 1)
+        given: list[frozenset[str] | None] = []
+        tied = views.tied
+
+        def spied(events: list, own: frozenset[str] | None = None) -> object:
+            given.append(own)
+            return tied(events, own)
+
+        with unittest.mock.patch.object(views, "tied", spied):
+            views.made_trace(self.host, path)
+        assert given == [{FIRST}]
