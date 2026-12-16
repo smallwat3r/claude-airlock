@@ -16,7 +16,13 @@ the run says so.
 
 The places a run reached are the session's doing, any number of them:
 no more than MOST_PLACES of a run's are kept, those the network tab lists
-first, the others counted as left out."""
+first, the others counted as left out.
+
+What the runs of each project carried to each host is summed apart, for
+the page to draw it as a flow from the projects to the hosts (see
+flows): of the hosts and of the projects no more than a few, those that
+carried the most, connected the most or went wrong the most, the others
+summed as one."""
 
 from __future__ import annotations
 
@@ -26,7 +32,7 @@ import functools
 import math
 import subprocess
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -59,6 +65,13 @@ MOST_RUNS_READ = 2000
 # it takes). No deadline: what is read is kept while its lines are as
 # they were, and a run cut short by a slow reading would stay so
 REACH_BYTES = MEMORY.reach.counted
+# Of the flows from the projects to the hosts (see flows), the most hosts
+# kept by each of what they carried, how often they were connected to and
+# how often that went wrong, those past all three summed as one, the
+# most projects alike, and of each host the most ports named
+MOST_FLOW_HOSTS = 24
+MOST_FLOW_PROJECTS = 16
+MOST_FLOW_PORTS = 8
 
 
 def listed_as(place: Destination) -> Place:
@@ -397,3 +410,151 @@ def summed(reached: Iterable[tuple[Run, Reach]]) -> list[Reached]:
             found.runs += 1
             found.projects[run.project.slug] = run.project
     return list(places.values())
+
+
+@dataclass(slots=True)
+class Flowed:
+    """What runs carried from a project to a host, or what all a project
+    or a host carried: its connections, the bytes each way, how many of
+    them failed and how many the egress proxy denied, and the runs that
+    did, by their ids."""
+
+    connections: int = 0
+    bytes_out: int = 0
+    bytes_in: int = 0
+    failed: int = 0
+    denied: int = 0
+    runs: set[str] = field(default_factory=set)
+
+    def add(self, place: Destination, run: str) -> None:
+        """What a run did at a place of the host."""
+        self.connections += place.count
+        self.bytes_out += place.bytes_out
+        self.bytes_in += place.bytes_in
+        self.failed += place.failed
+        self.denied += place.denied
+        self.runs.add(run)
+
+    def merge(self, other: Flowed) -> None:
+        self.connections += other.connections
+        self.bytes_out += other.bytes_out
+        self.bytes_in += other.bytes_in
+        self.failed += other.failed
+        self.denied += other.denied
+        self.runs |= other.runs
+
+    @property
+    def carried(self) -> int:
+        return self.bytes_out + self.bytes_in
+
+    @property
+    def wrong(self) -> int:
+        return self.failed + self.denied
+
+    def said(self) -> dict:
+        return {
+            "connections": self.connections,
+            "bytes_out": self.bytes_out,
+            "bytes_in": self.bytes_in,
+            "failed": self.failed,
+            "denied": self.denied,
+            "sessions": len(self.runs),
+        }
+
+
+# A host as the flows name it: its name, or its address without one, and
+# whether it is a name
+type FlowHost = tuple[str, bool]
+
+
+def _most_kept[Key](totals: dict[Key, Flowed], most: int) -> list[Key]:
+    """Those of totals kept as themselves, see flows: the most that
+    carried the most, connected the most and went wrong the most, each
+    up to most, the one that carried the most first."""
+    kept: set[Key] = set()
+    measures: tuple[Callable[[Flowed], int], ...] = (
+        lambda one: one.carried,
+        lambda one: one.connections,
+        lambda one: one.wrong,
+    )
+    for measure in measures:
+        ranked = sorted(
+            (key for key in totals if measure(totals[key])),
+            key=lambda key: measure(totals[key]),
+            reverse=True,
+        )
+        kept.update(ranked[:most])
+    return sorted(
+        kept,
+        key=lambda key: (-totals[key].carried, -totals[key].connections, str(key)),
+    )
+
+
+def _ports_said(ports: set[object]) -> tuple[list[int], int]:
+    """The ports of a host that are numbers, no more than MOST_FLOW_PORTS
+    of them, the lowest first, and how many more there were."""
+    numbers = sorted(port for port in ports if type(port) is int)
+    return numbers[:MOST_FLOW_PORTS], max(0, len(numbers) - MOST_FLOW_PORTS)
+
+
+def flows(reached: Iterable[tuple[Run, Reach]], chosen: Iterable[Reached]) -> dict:
+    """What the runs of each project carried to each host, of the places
+    chosen alone, for the page to draw as a flow from the projects to the
+    hosts: each project and each host with what it carried in all, then
+    each pair with what went between them. The projects and the hosts
+    kept are those that carried the most, connected the most or went
+    wrong the most (see _most_kept), the others counted as left out and
+    summed as one, which a pair names by -1. A host is all of its ports,
+    the first few named."""
+    taken = {_key(one.place) for one in chosen}
+    projects: dict[str, Project] = {}
+    links: dict[tuple[str, FlowHost], Flowed] = {}
+    ports: dict[FlowHost, set[object]] = {}
+    for run, reach in reached:
+        for place in reach.places:
+            if _key(place) not in taken:
+                continue
+            host = (place.name or place.address, bool(place.name))
+            slug = run.project.slug
+            projects[slug] = run.project
+            links.setdefault((slug, host), Flowed()).add(place, run.id)
+            ports.setdefault(host, set()).add(place.port)
+    by_project: dict[str, Flowed] = {}
+    by_host: dict[FlowHost, Flowed] = {}
+    for (slug, host), flowed in links.items():
+        by_project.setdefault(slug, Flowed()).merge(flowed)
+        by_host.setdefault(host, Flowed()).merge(flowed)
+    kept_projects = _most_kept(by_project, MOST_FLOW_PROJECTS)
+    kept_hosts = _most_kept(by_host, MOST_FLOW_HOSTS)
+    project_at = {slug: at for at, slug in enumerate(kept_projects)}
+    host_at = {host: at for at, host in enumerate(kept_hosts)}
+    pairs: dict[tuple[int, int], Flowed] = {}
+    for (slug, host), flowed in links.items():
+        pair = (project_at.get(slug, -1), host_at.get(host, -1))
+        pairs.setdefault(pair, Flowed()).merge(flowed)
+
+    def host_said(host: FlowHost) -> dict:
+        named, left_out = _ports_said(ports[host])
+        return {
+            "host": host[0],
+            "named": host[1],
+            "ports": named,
+            "ports_left_out": left_out,
+            **by_host[host].said(),
+        }
+
+    return {
+        "projects": [
+            {"slug": slug, "name": projects[slug].name, **by_project[slug].said()}
+            for slug in kept_projects
+        ],
+        "hosts": [host_said(host) for host in kept_hosts],
+        "links": [
+            {"project": project, "host": host, **flowed.said()}
+            for (project, host), flowed in sorted(
+                pairs.items(), key=lambda pair: (-pair[1].carried, pair[0])
+            )
+        ],
+        "projects_left_out": len(by_project) - len(kept_projects),
+        "hosts_left_out": len(by_host) - len(kept_hosts),
+    }

@@ -18,7 +18,9 @@ route reads, none changes anything.
                                              its conversations a query
                                              takes, a page at a time
   GET /api/v1/network[?slug=SLUG&...]        the places the runs
-                                             reached, a page at a time
+                                             reached, a page at a time,
+                                             and what each project
+                                             carried to each host
   GET /api/v1/history[?slug=SLUG&shift=MIN]  what the runs and the
                                              conversations did by the
                                              hour
@@ -94,7 +96,15 @@ from .data.queries import (
     RunQuery,
     of_projects,
 )
-from .data.reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
+from .data.reach import (
+    MOST_RUNS_READ,
+    Captures,
+    Reach,
+    Reaches,
+    flows,
+    said_over_time,
+    summed,
+)
 from .data.records import conversation_records, run_records
 from .trace.sections.commands import CommandQuery
 from .trace.ties import FOLLOWED
@@ -690,9 +700,11 @@ class Dashboard:
     ) -> dict:
         """The places the runs of the project of a slug, or of all, that a
         query takes reached, limit of them from the one at offset, with
-        what was done at those it takes in all. Of the latest
-        MOST_RUNS_READ runs, the others left out: what the others reached
-        is read in the background, as a page asks, see reach.py."""
+        what was done at those it takes in all, and what each project
+        carried to each of their hosts (see flows of reach.py). Of the
+        latest MOST_RUNS_READ runs, the others left out: what the others
+        reached is read in the background, as a page asks, see
+        reach.py."""
         query = query or PlaceQuery()
         snapshot, runs = self._scope(slug)
         runs = [run for run in runs if query.takes_run(run)]
@@ -742,6 +754,7 @@ class Dashboard:
                 "places_left_out": sum(reach.left_out for _, reach in read),
             },
             "places": said_over_time(read, chosen, chosen[offset : offset + limit]),
+            "flows": flows(read, chosen),
         }
 
     @staticmethod

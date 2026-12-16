@@ -2009,6 +2009,132 @@ class RunQueryTest:
         assert queries.RunQuery().takes(pending) is True
 
 
+class FlowsTest:
+    """What each project carried to each host, for the page of the
+    network to draw as a flow from the projects to the hosts."""
+
+    def place(self, host: str, port: int = 443, **counts: int) -> Destination:
+        place = Destination("tcp/https", host, "", port)
+        for name, count in counts.items():
+            setattr(place, name, count)
+        return place
+
+    def flows(self, *reached: tuple[Run, Reach]) -> dict:
+        return reach.flows(reached, summed(reached))
+
+    def test_each_project_to_each_host_with_what_went_between(self):
+        api_run = a_run()
+        web_run = a_run("/home/me/code/web", "claude-web", 300.0, 400.0)
+        said = self.flows(
+            (
+                api_run,
+                Reach(
+                    (
+                        # One host by its two ports
+                        self.place("pypi.org", count=2, bytes_out=10, bytes_in=90),
+                        self.place("pypi.org", 80, count=1, bytes_in=20),
+                        self.place("db.test", 5432, count=3, refused=2, unanswered=1),
+                    )
+                ),
+            ),
+            (web_run, Reach((self.place("pypi.org", count=1, bytes_in=400),))),
+            # A second run of the project counts as a session more
+            (
+                a_run(start=500.0, over=600.0),
+                Reach((self.place("pypi.org", count=1, bytes_in=5, denied=1),)),
+            ),
+        )
+        assert [one["name"] for one in said["projects"]] == ["web", "api"]
+        assert said["projects"][1]["slug"] == api_run.project.slug
+        assert [one["host"] for one in said["hosts"]] == ["pypi.org", "db.test"]
+        pypi, db = said["hosts"]
+        assert (pypi["ports"], pypi["sessions"], pypi["connections"]) == (
+            [80, 443],
+            3,
+            5,
+        )
+        assert (db["failed"], db["denied"], db["named"]) == (3, 0, True)
+        links = {(one["project"], one["host"]): one for one in said["links"]}
+        assert set(links) == {(0, 0), (1, 0), (1, 1)}
+        api_pypi = links[1, 0]
+        assert (api_pypi["bytes_out"], api_pypi["bytes_in"]) == (10, 115)
+        assert (api_pypi["sessions"], api_pypi["denied"]) == (2, 1)
+        assert (said["projects_left_out"], said["hosts_left_out"]) == (0, 0)
+
+    def test_of_the_places_chosen_alone(self):
+        run = a_run()
+        both = (
+            run,
+            Reach(
+                (
+                    self.place("pypi.org", count=2),
+                    self.place("db.test", 5432, count=1, refused=1),
+                )
+            ),
+        )
+        failed = queries.PlaceQuery(is_=frozenset({"failed"})).chosen(summed([both]))
+        said = reach.flows([both], failed)
+        assert [one["host"] for one in said["hosts"]] == ["db.test"]
+        assert [one["connections"] for one in said["projects"]] == [1]
+
+    def test_past_the_most_kept_the_others_are_summed_as_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Those that carried the most, connected the most and went wrong
+        # the most are kept, each up to the most: a host the proxy denied
+        # is not lost among the others
+        monkeypatch.setattr(reach, "MOST_FLOW_HOSTS", 1)
+        run = a_run()
+        said = self.flows(
+            (
+                run,
+                Reach(
+                    (
+                        self.place("big.test", count=1, bytes_in=1000),
+                        self.place("chatty.test", count=50, bytes_in=10),
+                        self.place("denied.test", count=1, denied=1),
+                        self.place("quiet.test", count=1, bytes_in=5),
+                        self.place("still.test", count=1, bytes_in=1),
+                    )
+                ),
+            )
+        )
+        assert [one["host"] for one in said["hosts"]] == [
+            "big.test",
+            "chatty.test",
+            "denied.test",
+        ]
+        assert said["hosts_left_out"] == 2
+        others = [one for one in said["links"] if one["host"] == -1]
+        assert [(one["connections"], one["bytes_in"]) for one in others] == [(2, 6)]
+
+    def test_an_address_without_a_name_and_ports_past_the_most(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(reach, "MOST_FLOW_PORTS", 2)
+        address = Destination("tcp/9000", "", "198.51.100.7", 9000, count=1)
+        places = (
+            address,
+            *(self.place("many.test", port, count=1) for port in (3, 1, 2)),
+        )
+        said = self.flows((a_run(), Reach(places)))
+        hosts = {one["host"]: one for one in said["hosts"]}
+        assert hosts["198.51.100.7"]["named"] is False
+        assert (hosts["many.test"]["ports"], hosts["many.test"]["ports_left_out"]) == (
+            [1, 2],
+            1,
+        )
+
+    def test_nothing_reached_flows_nowhere(self):
+        assert self.flows() == {
+            "projects": [],
+            "hosts": [],
+            "links": [],
+            "projects_left_out": 0,
+            "hosts_left_out": 0,
+        }
+
+
 class PlaceQueryTest:
     def test_by_port_protocol_what_it_is_and_words(self):
         run = a_run()
