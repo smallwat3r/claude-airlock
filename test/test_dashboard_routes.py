@@ -297,12 +297,15 @@ class ListRoutesTest(RecordedTest):
         )
         assert (prompts, calls, failed) == (1, 1, 1)
         assert self.said("/history?not_project=proj")["projects"] == []
+        mine = self.said(f"/history?slug={self.slug}")
+        assert [one["slug"] for one in mine["projects"]] == [self.slug]
+        assert self.with_token("/api/v1/history?slug=nothing").status == 404
 
     @pytest.mark.parametrize(
         "asked",
         [
             "/history?shift=10",
-            "/history?slug=x",
+            "/history?slug=a/b",
             "/runs?sort=nothing",
             "/runs?limit=0",
             "/runs?kind=other",

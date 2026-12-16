@@ -32,6 +32,7 @@ import { Toasts } from "./components/toasts.js";
 import { Keys } from "./components/ui.js";
 import { Conversation } from "./views/conversation.js";
 import { Boundary, Locked, Missing } from "./views/locked.js";
+import { History, ProjectHistory } from "./views/history.js";
 import { Network, ProjectNetwork } from "./views/network.js";
 import { Overview } from "./views/overview.js";
 import { ProjectPage, Projects } from "./views/projects.js";
@@ -48,6 +49,7 @@ const NAV = /** @type {const} */ ([
   ["runs", "sessions", link.runs()],
   ["projects", "projects", link.projects()],
   ["network", "network", link.network()],
+  ["history", "history", link.history()],
 ]);
 /**
  * Which item of the navigation each page is under
@@ -60,8 +62,10 @@ const SECTION = {
   projects: "projects",
   project: "projects",
   projectNetwork: "projects",
+  projectHistory: "projects",
   conversation: "projects",
   network: "network",
+  history: "history",
 };
 const THEMES = /** @type {const} */ (["auto", "light", "dark"]);
 const THEME_KEY = "airlock-theme";
@@ -70,7 +74,13 @@ const LEADER_MS = 1200;
 // How long a new page's title waits to be drawn to take the focus
 const TITLE_WATCH_MS = 5000;
 /** @type {Record<string, () => string>} */
-const LEADS = { o: link.overview, s: link.runs, p: link.projects, n: link.network };
+const LEADS = {
+  o: link.overview,
+  s: link.runs,
+  p: link.projects,
+  n: link.network,
+  h: link.history,
+};
 
 /** @typedef {(typeof THEMES)[number]} Theme */
 
@@ -113,6 +123,7 @@ const COMMANDS = [
   { title: "go to the sessions", keys: "g s", run: () => go(link.runs()) },
   { title: "go to the projects", keys: "g p", run: () => go(link.projects()) },
   { title: "go to the network", keys: "g n", run: () => go(link.network()) },
+  { title: "go to the history", keys: "g h", run: () => go(link.history()) },
   { title: "sessions running", run: () => go(link.runs("status:running")) },
   { title: "sessions cut short", run: () => go(link.runs("status:cut-short")) },
   { title: "sessions with an open network", run: () => go(link.runs("net:open")) },
@@ -152,6 +163,7 @@ const HELP = [
       [["g", "s"], "the sessions"],
       [["g", "p"], "the projects"],
       [["g", "n"], "the network"],
+      [["g", "h"], "the history"],
     ],
   ],
   [
@@ -486,6 +498,10 @@ function View({ at }) {
       return h(ProjectNetwork, { project: at.project, q: at.q });
     case "network":
       return h(Network, { q: at.q });
+    case "history":
+      return h(History, { q: at.q, tab: at.tab });
+    case "projectHistory":
+      return h(ProjectHistory, { project: at.project, q: at.q, tab: at.tab });
     case "conversation":
       return h(Conversation, {
         project: at.project,

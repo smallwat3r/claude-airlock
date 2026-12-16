@@ -16,5 +16,7 @@ router = APIRouter()
 
 @router.get("/history")
 def history(asked: Annotated[HistoryAsked, Query()], dashboard: DashboardDep) -> Json:
-    said = dashboard.history(asked.projects(), asked.not_projects(), asked.seconds())
+    said = dashboard.history(
+        asked.slug, asked.projects(), asked.not_projects(), asked.seconds()
+    )
     return Json(said)

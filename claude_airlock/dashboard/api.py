@@ -19,7 +19,7 @@ route reads, none changes anything.
                                              takes, a page at a time
   GET /api/v1/network[?slug=SLUG&...]        the places the runs
                                              reached, a page at a time
-  GET /api/v1/history[?project=&shift=MIN]   what the runs and the
+  GET /api/v1/history[?slug=SLUG&shift=MIN]  what the runs and the
                                              conversations did by the
                                              hour
   GET /api/v1/index                          what a page searches: the
@@ -488,28 +488,32 @@ class Dashboard:
 
     def history(
         self,
+        slug: str = "",
         projects: frozenset[str] = frozenset(),
         not_projects: frozenset[str] = frozenset(),
         shift: int = 0,
     ) -> dict:
-        """What the sessions and the conversations of the projects a word
-        of projects is in the name of, of all when none is given, and of
-        none a word of not_projects is, did by the hour, see history.py:
-        in hours shift seconds into those of UTC, of the conversations
-        each project lists whose figures were made. pending says how many
-        were not yet."""
-        snapshot = self.catalogue.snapshot()
+        """What the sessions and the conversations of the project of a
+        slug, or of the projects a word of projects is in the name of, of
+        all when neither is given, and of none a word of not_projects is,
+        did by the hour, see history.py: in hours shift seconds into those
+        of UTC, of the conversations each project lists whose figures were
+        made. pending says how many were not yet."""
+        if slug:
+            snapshot, named = self._project(slug)
+            found: tuple[Project, ...] = (named,)
+        else:
+            snapshot = self.catalogue.snapshot()
+            found = snapshot.projects
         chosen = [
-            project
-            for project in snapshot.projects
-            if of_projects(project, projects, not_projects)
+            project for project in found if of_projects(project, projects, not_projects)
         ]
         hours: list[tuple[Project, Hours]] = []
         pending = 0
         for project in chosen:
             conversations, _ = self._conversation_facts(snapshot, project)
-            for one in conversations:
-                made = one.made
+            for conversation in conversations:
+                made = conversation.made
                 if made is None:
                     pending += 1
                 else:

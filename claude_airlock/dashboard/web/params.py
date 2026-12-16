@@ -138,10 +138,11 @@ Shift = Annotated[int, Field(ge=0, le=45, multiple_of=15)]
 
 
 class HistoryAsked(Asked):
-    """What GET /history takes: the projects a word of project is in the
-    name of, and none a word of not_project is, and the shift of the
-    hours of the page's time zone."""
+    """What GET /history takes: the project of a slug, or the projects a
+    word of project is in the name of, and none a word of not_project is,
+    and the shift of the hours of the page's time zone."""
 
+    slug: Slug = ""
     project: Names = []
     not_project: Names = []
     shift: Shift = 0

@@ -443,6 +443,32 @@ note showing how many are done. The latest 2,000 sessions are covered.
 A capture too large to read within the dashboard's bounds (about 98,000
 packets) is left out, and the page counts those.
 
+### The history
+
+`history` shows what every project did, day by day, as far back as the
+records go: a month by default, more when records are kept longer. Its
+figures sum it all: the days something was done, how long the sandboxes
+ran and Claude worked, the prompts, calls, cost, what the cache saved
+and the tokens.
+
+The activity box has two grids. The calendar has a cell for each day,
+a column for each week, and the hours of the week have a cell for each
+hour of each weekday, summed over every week. A cell is darker the more
+was done in it, by Claude's working time, the sandboxes' time, the
+prompts, the calls or the cost, as chosen above it. Pointing at a cell
+says what was done, and a click on a day says it under the grids, with
+what each project cost that day and how long Claude worked for it.
+
+Under it, a bar for each day, split by project or by model by what it
+cost, with what the cache saved drawn hollow over it, the cost the day
+would have had without it. It can also show the tokens by kind, or how
+long Claude worked, by project. Pointing at a bar says each part, and
+the arrow keys step from one day to the next.
+
+Days and hours are those of the browser's time zone. `project:api`
+narrows the page to one project, `-project:api` leaves it out, and a
+project's page has the same history as a tab.
+
 ## Searching
 
 Ctrl-K searches every project, session and conversation, and the
@@ -457,6 +483,7 @@ A query takes words, all of which must match, and keys with values:
 | Ctrl-K | `is`, `project`, `status` | `is:conv project:api redis` |
 | The sessions, and a project's | `status`, `net`, `project`, `reached`, `since` | `status:running since:2h` |
 | The network | `project`, `port`, `proto`, `is` | `project:api port:5432 is:failed` |
+| The history | `project` | `project:api,web` |
 | The log, of the overview or a session | `project`, `who`, `what`, `is` | `project:api what:bash` |
 | The events | `who`, `what`, `is`, `link`, `turn`, `near` | `who:claude what:bash,read -is:call is:wrong` |
 
@@ -502,7 +529,7 @@ A query takes words, all of which must match, and keys with values:
 | Enter | open the row |
 | `o` | show everything the row holds, under it, or less again |
 | Esc | leave the filter |
-| `g o`, `g s`, `g p`, `g n` | go to the overview, the sessions, the projects, the network |
+| `g o`, `g s`, `g p`, `g n`, `g h` | go to the overview, the sessions, the projects, the network, the history |
 | `1` to `9` | open a conversation's tabs, in order, the overview first |
 | `d` | show or hide the time since the previous event |
 | ← and →, Enter, Esc | on the timeline: step from one turn, call or connection to the next, zoom in on it or show it in the events, zoom out again |

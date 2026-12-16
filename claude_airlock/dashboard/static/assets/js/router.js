@@ -15,9 +15,9 @@ import { signal } from "@preact/signals";
  * and the tab chosen on it, empty for its first. visit: the count of hash
  * changes, a page drawn anew for each.
  * @typedef {{ q: string, tab: string, visit: number }} Visit
- * @typedef {Visit & { name: "overview" | "runs" | "projects" | "network" | "locked" | "missing" }} PlainRoute
+ * @typedef {Visit & { name: "overview" | "runs" | "projects" | "network" | "history" | "locked" | "missing" }} PlainRoute
  * @typedef {Visit & { name: "run", run: string }} RunRoute
- * @typedef {Visit & { name: "project" | "projectNetwork", project: string }} ProjectRoute
+ * @typedef {Visit & { name: "project" | "projectNetwork" | "projectHistory", project: string }} ProjectRoute
  * @typedef {Visit & { name: "conversation", project: string, conversation: string }} ConversationRoute
  * @typedef {PlainRoute | RunRoute | ProjectRoute | ConversationRoute} Route
  * @typedef {Route["name"]} RouteName
@@ -33,7 +33,9 @@ const ROUTES = [
   ["projects", /^\/projects\/?$/, []],
   ["project", new RegExp(`^/projects/${SEGMENT}/?$`), ["project"]],
   ["projectNetwork", new RegExp(`^/projects/${SEGMENT}/network/?$`), ["project"]],
+  ["projectHistory", new RegExp(`^/projects/${SEGMENT}/history/?$`), ["project"]],
   ["network", /^\/network\/?$/, []],
+  ["history", /^\/history\/?$/, []],
   [
     "conversation",
     new RegExp(`^/projects/${SEGMENT}/conversations/${SEGMENT}/?$`),
@@ -156,8 +158,15 @@ export const link = {
    * @param {string} [q]
    */
   projectNetwork: (slug, q) => withQuery(`/projects/${encodeURIComponent(slug)}/network`, q),
+  /**
+   * @param {string} slug
+   * @param {string} [q]
+   */
+  projectHistory: (slug, q) => withQuery(`/projects/${encodeURIComponent(slug)}/history`, q),
   /** @param {string} [q] */
   network: (q) => withQuery("/network", q),
+  /** @param {string} [q] */
+  history: (q) => withQuery("/history", q),
   /**
    * @param {string} slug
    * @param {string} id
