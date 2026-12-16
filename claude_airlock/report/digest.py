@@ -7,8 +7,9 @@ own tools were on, what it took out of its transcript, and its use of the
 SSH agent and the Docker socket.
 
 Nothing new is recorded for it but one thing: the destinations each
-project is known to reach, to tell a new one by. All of the rest is what
---trace shows, which has every line of it. Silent when there is nothing to
+project is known to reach, to tell a new one by, and those a session
+reached new, with the line of its capture, for its trace to say. All of
+the rest is what --trace shows, which has every line of it. Silent when there is nothing to
 say, and about the first recorded session of a project, whose destinations
 are all new.
 
@@ -27,6 +28,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -48,7 +50,11 @@ from ..recording.net.model_api import ANTHROPIC_ONLY, ModelPlaces, is_model_api
 from ..recording.net.pcap import Capture
 from ..recording.proc.processes import ProcessRecord
 from ..recording.procwatch import Secrets
-from ..recording.records import TracedSession, recorded_sessions
+from ..recording.records import (
+    TracedSession,
+    record_traced_session,
+    recorded_sessions,
+)
 from ..recording.transcripts.compared import Compared, first_and_more
 from ..recording.transcripts.copies import (
     Twice,
@@ -64,6 +70,7 @@ from .brief import shortened
 from .records.net_events import (
     capture_incomplete,
     capture_recorders,
+    destination_key,
     opened_files,
     reached_from,
     slowed,
@@ -129,14 +136,6 @@ def digest_budget() -> Budget:
     for it as the session ends, for the launcher to stop at Ctrl-C (see
     Budget.stop) and to give to report_session."""
     return Budget(DIGEST_SECONDS, most_bytes=DIGEST_BYTES)
-
-
-def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
-    """What a destination is known by: its transport, its name (its
-    address without one) in small letters as the Unicode of Python 3.13
-    has them (see known_lower), and its port. What a project's sessions
-    reached before is kept by it, and a host of another Python reads it."""
-    return f"{transport} {known_lower(name or address)} {port}"
 
 
 @dataclass
@@ -521,6 +520,8 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
     as it is copied out, see CaptureSidecar.not_copied."""
     lines: list[str] = []
     found: dict[str, Reach] = {}
+    # Each capture's line, with the destinations of that capture
+    captured: list[tuple[TracedSession, list[str]]] = []
     filtered = bool(recorded.filtered)
     for kept in recorded.traced:
         session = kept.session
@@ -529,7 +530,9 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
         elif session.processes:
             lines.append(UNREAD_RECORD.format("the record of its processes"))
         if kept.capture is not None:
-            for key, reach in _destinations(kept.capture).items():
+            reached_there = _destinations(kept.capture)
+            captured.append((session, list(reached_there)))
+            for key, reach in reached_there.items():
                 had = found.setdefault(key, reach)
                 if had is not reach:
                     had.flagged |= reach.flagged
@@ -538,18 +541,26 @@ def _network_lines(host: Host, recorded: Recorded) -> list[str]:
             lines += _capture_lines(kept, kept.capture, filtered, places)
         elif session.capture:
             lines.append(UNREAD_RECORD.format("its capture"))
-    return [*_new_lines(host, found if recorded.captured else None), *lines]
+    new = _new_lines(host, found if recorded.captured else None, captured)
+    return [*new, *lines]
 
 
-def _new_lines(host: Host, found: dict[str, Reach] | None) -> list[str]:
+def _new_lines(
+    host: Host,
+    found: dict[str, Reach] | None,
+    captured: Iterable[tuple[TracedSession, list[str]]] = (),
+) -> list[str]:
     """Where a session went that no session of the project had gone
     before (see newly_reached), of what its captures found, none without
     a capture: those that stand out first, see Reach.rank. And how many
-    of them were not noted to be known, past MOST_NEW_NOTED."""
+    of them were not noted to be known, past MOST_NEW_NOTED. Those noted
+    are noted with the line of each capture that reached them too, given
+    with what each reached, see _noted_new."""
     if found is None:
         return []
-    shown = set(newly_reached(host, {key: reach.shown for key, reach in found.items()}))
-    reaches = [reach for reach in found.values() if reach.shown in shown]
+    keys = newly_reached(host, {key: key for key in found})
+    _noted_new(host, captured, keys[:MOST_NEW_NOTED])
+    reaches = [found[key] for key in keys]
     crowd = Counter(reach.under for reach in reaches)
     new = [reach.shown for reach in sorted(reaches, key=lambda one: one.rank(crowd))]
     lines = _headed("reached for the first time from this project:", new)
@@ -561,6 +572,25 @@ def _new_lines(host: Host, found: dict[str, Reach] | None) -> list[str]:
             " reaches them has them said again"
         )
     return lines
+
+
+def _noted_new(
+    host: Host, captured: Iterable[tuple[TracedSession, list[str]]], new: list[str]
+) -> None:
+    """Note the line of each capture again with the destinations it
+    reached of those that are new and noted to be known (see
+    newly_reached), for a trace of the session to say them new: a fact
+    once it is over, which a later session that reaches them does not
+    change. MOST_NEW_NOTED of them at the most, each by a digest (see
+    TracedSession.new), a line is no longer for what a session reached.
+    Not of a capture that reached none. A line that cannot be written is
+    passed over, the digest says them all the same."""
+    noted = set(new)
+    for session, reached_there in captured:
+        its_own = [key for key in reached_there if key in noted]
+        if its_own:
+            with suppress(OSError):
+                record_traced_session(host, session.noting_new(its_own))
 
 
 def _denied_lines(recorded: Recorded) -> list[str]:

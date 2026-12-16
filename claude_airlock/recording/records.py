@@ -3,7 +3,9 @@ besides their transcript: a line per session in its state directory, with
 the address a filtered one had on the internal network (see networks.py),
 the file of its capture (see capture.py) or that it was lost, or the file
 of its processes (see processes.py). Written as a session runs and ends,
-read by --trace.
+read by --trace. The line of a capture is noted again once the
+destinations of it new to the project are known, with those, see
+TracedSession.new.
 
 A record of Lines of the state directory, of every project (see
 state.py): the launcher's own, never mounted into a session. It is still
@@ -14,12 +16,20 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
+import hashlib
 import math
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
 from ..settings import Host
+
+# How many bytes of a digest of what a destination is known by (see
+# destination_key of net_events.py) a line notes it new by, see
+# TracedSession.new. Not its name, which is the session's to make as long
+# as it likes: a line is no longer for the names it chose.
+NEW_DIGEST = 8
 
 
 def moment(value: object) -> float | None:
@@ -87,6 +97,25 @@ class TracedSession:
     # said aloud so far (see said_aloud of processes.py), not its record,
     # which stays in the sidecar until it is over. Never on a line
     aloud: bool = False
+    # Of a capture, the destinations it reached that no session of the
+    # project was noted to reach before, as the session ended (see
+    # newly_reached of digest.py): the digest of each, NEW_DIGEST bytes one
+    # after another, see new_digest. A fact once the session is over,
+    # which no later session changes. Empty when it reached none, of the
+    # first session of its project, and of one whose launcher ended before
+    # it could say.
+    new: bytes = b""
+
+    def reached_new(self) -> frozenset[bytes]:
+        """The digests of the destinations its line notes new, see new."""
+        return frozenset(
+            self.new[at : at + NEW_DIGEST] for at in range(0, len(self.new), NEW_DIGEST)
+        )
+
+    def noting_new(self, keys: Iterable[str]) -> TracedSession:
+        """The session with the destinations it reached new, each by what
+        it is known by, see new."""
+        return dataclasses.replace(self, new=b"".join(map(new_digest, keys)))
 
     def as_line(self) -> dict[str, object]:
         """The session as its line of the record."""
@@ -111,7 +140,7 @@ class TracedSession:
             kept["how_ended"] = self.how_ended
         if self.ended_with_session is not None:
             kept["ended_with_session"] = self.ended_with_session
-        return kept
+        return kept | ({"new": self.new.hex()} if self.new else {})
 
     @classmethod
     def from_line(cls, said: dict) -> TracedSession | None:
@@ -157,7 +186,27 @@ class TracedSession:
             ended_early=moment(said.get("ended_early")),
             how_ended=how_ended,
             ended_with_session=moment(said.get("ended_with_session")),
+            new=_digests(said.get("new")) if capture else b"",
         )
+
+
+def new_digest(key: str) -> bytes:
+    """The digest a destination new to its project is noted by, of what it
+    is known by, see TracedSession.new."""
+    said = key.encode("utf-8", "surrogatepass")
+    return hashlib.blake2b(said, digest_size=NEW_DIGEST).digest()
+
+
+def _digests(said: object) -> bytes:
+    """The digests a line notes, see TracedSession.new: none for what is
+    not a whole number of them in hex."""
+    if not isinstance(said, str):
+        return b""
+    try:
+        digests = bytes.fromhex(said)
+    except ValueError:
+        return b""
+    return digests if len(digests) % NEW_DIGEST == 0 else b""
 
 
 def record_traced_session(host: Host, session: TracedSession) -> None:
@@ -168,9 +217,29 @@ def record_traced_session(host: Host, session: TracedSession) -> None:
 
 def read_traced_sessions(host: Host) -> list[TracedSession]:
     """Every session of the record, none when nothing was recorded yet,
-    nor when it cannot be read, see Lines.unread."""
-    sessions = map(TracedSession.from_line, host.state.traced_sessions.read())
-    return [session for session in sessions if session]
+    nor when it cannot be read, see Lines.unread. The line of a capture
+    noted again, with what it reached new (see TracedSession.new), stands
+    for the one before it, in its place: a capture is told of once."""
+    sessions = [
+        session
+        for session in map(TracedSession.from_line, host.state.traced_sessions.read())
+        if session
+    ]
+    latest = {_captured(session): session for session in sessions if session.capture}
+    found = []
+    for session in sessions:
+        if session.capture:
+            if _captured(session) not in latest:
+                continue
+            session = latest.pop(_captured(session))
+        found.append(session)
+    return found
+
+
+def _captured(session: TracedSession) -> tuple[str, str, float, str]:
+    """What the line of a capture is the same capture's by: its session's
+    container, project and start, and the file."""
+    return (session.name, session.project, session.start, session.capture)
 
 
 def recorded_sessions(host: Host, start: float, end: float) -> list[TracedSession]:

@@ -3167,6 +3167,35 @@ class CaptureSessionTest(LauncherTest):
         )
         assert kept.capture == "passwd"
 
+    def test_what_a_capture_reached_new_is_read_as_its_line_notes_it(self):
+        line = {"name": "a", "project": "/p", "start": 5, "end": 9, "capture": "a.pcap"}
+        session = records.TracedSession.from_line(line)
+        assert session is not None
+        reached = ["tcp a.test 443", "udp 10.0.0.7 53"]
+        noted = session.noting_new(reached)
+        assert len(noted.new) == 2 * records.NEW_DIGEST
+        assert records.TracedSession.from_line(noted.as_line()) == noted
+        assert noted.reached_new() == set(map(records.new_digest, reached))
+        # What is not a whole number of digests in hex is none, the line is
+        # read all the same, as is one of no capture
+        for said in ("zz", "ab" * (records.NEW_DIGEST + 1), 7, reached):
+            kept = records.TracedSession.from_line(line | {"new": said})
+            assert kept is not None
+            assert kept.new == b""
+        filtered = {"name": "a", "project": "/p", "start": 5, "ip": "10.0.0.1"}
+        kept = records.TracedSession.from_line(filtered | {"new": noted.new.hex()})
+        assert kept is not None
+        assert kept.new == b""
+
+    def test_a_captures_line_noted_again_stands_for_the_one_before(self):
+        host = settings.detect_host({"HOME": str(self.home)})
+        first = records.TracedSession("a", "/p", 5.0, capture="a.pcap", end=9.0)
+        between = records.TracedSession("b", "/p", 6.0, ip="10.0.0.1")
+        noted = first.noting_new(["tcp a.test 443"])
+        for line in (first, between, noted):
+            records.record_traced_session(host, line)
+        assert records.read_traced_sessions(host) == [noted, between]
+
     def trace(self, *args: str) -> str:
         self.captured()
         self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
@@ -3322,6 +3351,44 @@ class CaptureSessionTest(LauncherTest):
         ]
         (lookup,) = (e for e in events if e["what"] == "dns")
         assert (lookup["who"], lookup["name"]) == ("sandbox", "good.test")
+
+    def test_the_trace_says_what_was_new_to_the_project_as_the_session_ended(self):
+        # Of the three places, the project's earlier sessions were noted
+        # to reach one: a name and an address are new
+        known = Path(self.host.state.destinations.path)
+        known.parent.mkdir(parents=True)
+        known.write_text(json.dumps({f"tcp sni.test {UNNAMED}": 1}))
+        stdout = self.trace()
+        new = [line for line in stdout.splitlines() if "NEW" in line]
+        assert len(new) == 2
+        # Each where it was first reached, as --trace --follow says it
+        opened = "[n1] tcp/https good.test (198.51.100.7):443  opened  NEW for this"
+        assert opened in new[0]
+        assert "[n2] tcp/postgres 10.0.0.7:5432  NEW for this" in new[1]
+        traced = self.launch("--trace", "--json").stdout
+        events = [json.loads(line) for line in traced.splitlines()]
+        marked = [(e["name"], e["address"]) for e in events if e.get("new")]
+        assert marked == [("good.test", "198.51.100.7"), (None, "10.0.0.7")]
+        # A fact once the session is over: what later sessions note does
+        # not change it
+        known.write_text(json.dumps({}))
+        assert self.launch("--trace").stdout.count("NEW for this project") == 2
+        known.unlink()
+        assert self.launch("--trace").stdout.count("NEW for this project") == 2
+
+    def test_a_session_noted_before_what_it_reached_new_was_says_none_new(self):
+        known = Path(self.host.state.destinations.path)
+        known.parent.mkdir(parents=True)
+        known.write_text(json.dumps({"tcp good.test 443": 1}))
+        self.captured()
+        # As the record of a launcher that noted none, or of a session
+        # whose launcher ended before it could say
+        lines = Path(self.host.state.traced_sessions.path)
+        noted = [json.loads(line) for line in lines.read_text().splitlines()]
+        assert [line.get("new") for line in noted] == [None, unittest.mock.ANY]
+        lines.write_text(json.dumps(noted[0]) + "\n")
+        self.write_transcript("0a", prompts_at(self.now, self.until(self.now + 10)))
+        assert "NEW" not in self.launch("--trace").stdout
 
 
 class EgressLogTest(LauncherTest):

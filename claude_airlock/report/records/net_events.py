@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import os
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -47,7 +47,7 @@ from ...recording.proc.processes import (
 from ...recording.proc.secrets import own_login, said
 from ...recording.procwatch import MOST_DESCRIPTORS
 from ...recording.procwatch.linked import MOST_IN_DIRECTORY, MOST_LINKED
-from ...recording.records import TracedSession, read_traced_sessions
+from ...recording.records import TracedSession, new_digest, read_traced_sessions
 from ...recording.started import stays_between
 from ...state import TRACED_SESSIONS, LetGo
 from ..shown import (
@@ -65,7 +65,9 @@ from ..shown import (
     unread_parts,
     verdict,
 )
+from ..unicode_known import known_lower
 from .links import Links, links_of
+from .predicates import made_connection, opens_connection
 from .recorded import Recorded, Traced
 
 # Of the command line of a process seen to run
@@ -97,6 +99,40 @@ MOST_HEADED = 50
 CAPTURE_LOST = (
     "was LOST as the session ended, it could not be copied out of its sidecar"
 )
+# What is said next to a destination the project was not noted to reach
+NEW = "NEW for this project"
+
+
+def destination_key(transport: str, name: str | None, address: str, port: int) -> str:
+    """What a destination is known by: its transport, its name (its
+    address without one) in small letters as the Unicode of Python 3.13
+    has them (see known_lower), and its port. What a project's sessions
+    reached before is kept by it, and a host of another Python reads it."""
+    return f"{transport} {known_lower(name or address)} {port}"
+
+
+def say_new(
+    events: Iterable[Event], new: Callable[[str], bool], said: set[str]
+) -> None:
+    """Say of each destination the events reach that is new to the
+    project, by what it is known by (see destination_key), that it is:
+    once, where it is first reached, said holding those said so far. A
+    destination is reached by a connection the session made, or what it
+    sent another way, by the line it is counted by (see
+    opens_connection): as it opened, or the one line of one that never
+    did."""
+    reaching = [
+        event for event in events if made_connection(event) and opens_connection(event)
+    ]
+    for event in sorted(reaching, key=lambda event: event.when):
+        fields = event.fields
+        key = destination_key(
+            fields["transport"], fields["name"], fields["address"], fields["port"]
+        )
+        if key not in said and new(key):
+            said.add(key)
+            fields["new"] = True
+            event.notes.append(NEW)
 
 
 def _proxy_summary(
@@ -1228,6 +1264,10 @@ def _captured_connections(
             gone = f"is NOT READ, the trace is {found.unread}"
         return [heading, f"  its capture {gone}", *recorders], []
     events = capture_events(capture, verbose, links=found.links)
+    # As its line notes them, which --trace --follow says as they come
+    new = session.reached_new()
+    if new:
+        say_new(events, lambda key: new_digest(key) in new, set())
     record = recorded.processes_of(session)
     if record:
         name_processes(events, record)

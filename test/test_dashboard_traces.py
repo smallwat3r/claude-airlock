@@ -6,20 +6,24 @@ record are a run's, and what a run reached by them."""
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
 import pytest
-from harness import LauncherTest
+from harness import LauncherTest, prompts_at
 from packets import (
+    UNNAMED,
     answer,
     client_hello,
     dns_response,
     lookups_under,
     pcap_file,
     read_parts,
+    sample_capture,
     tcp,
 )
 from transcribed import PROJECT, call, events, hook
@@ -47,7 +51,7 @@ from claude_airlock.dashboard.trace.traces import (
     figures_said,
     shown_of,
 )
-from claude_airlock.dashboard.trace.views import NEAR_EVENTS, made_view
+from claude_airlock.dashboard.trace.views import NEAR_EVENTS, made_trace, made_view
 from claude_airlock.events import Event, Kind, Who, Wrong
 from claude_airlock.recording.net.capture import session_capture
 from claude_airlock.recording.net.connection import Went
@@ -56,7 +60,7 @@ from claude_airlock.recording.net.egress_log import (
     ProxyRequest,
     proxy_log,
 )
-from claude_airlock.recording.records import TracedSession
+from claude_airlock.recording.records import TracedSession, read_traced_sessions
 from claude_airlock.recording.started import Start
 from claude_airlock.report.records.net_events import (
     capture_events,
@@ -965,3 +969,30 @@ class ReachTest(LauncherTest):
         # A byte less, and it is not read, but still kept
         monkeypatch.setattr(reach_module, "REACH_BYTES", held - 1)
         assert self.read(self.host, run) == Reach(recorded=True, kept=True, unread=True)
+
+
+class NewPlacesTest(LauncherTest):
+    """The places a session reached that no session of its project had
+    reached before, as the view of a conversation of it says them."""
+
+    def test_the_view_marks_what_was_new_to_the_project_as_the_session_ended(self):
+        now = time.time()
+        capture = self.work / "capture.pcap"
+        capture.write_bytes(sample_capture(now))
+        # The project's earlier sessions were noted to reach the one asked
+        # for as sni.test: good.test, by its name, and 10.0.0.7, by its
+        # address, are new
+        known = Path(self.host.state.destinations.path)
+        known.parent.mkdir(parents=True)
+        known.write_text(json.dumps({f"tcp sni.test {UNNAMED}": 1}))
+        launched = self.launch(CLAUDE_AIRLOCK_NET_LOG="1", FAKE_CAPTURE=str(capture))
+        assert launched.status == 0, launched.stderr
+        # Its capture's line, noted again with them, is told of once
+        (line,) = read_traced_sessions(self.host)
+        assert line.end is not None
+        path = self.write_transcript("0a", prompts_at(now, max(now + 10, line.end)))
+        network = made_trace(self.host, path).view.summary()["tally"]["network"]
+        assert len(network["listed"]) == 3
+        marked = [(p["name"], p["address"]) for p in network["listed"] if p["new"]]
+        assert sorted(marked) == [("", "10.0.0.7"), ("good.test", "198.51.100.7")]
+        assert network["new"] == 2

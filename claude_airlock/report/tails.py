@@ -53,7 +53,6 @@ from ..recording.proc.processes import (
     said_since,
 )
 from ..recording.procwatch import HEARTBEAT_EVERY, stamped_before
-from .digest import destination_key
 from .records.links import Links
 from .records.net_events import (
     SAID_NO_MORE,
@@ -63,6 +62,7 @@ from .records.net_events import (
     name_container,
     opened_events,
     proxy_event,
+    say_new,
 )
 from .records.wire import Sent, Wire, answer_event, tunnel_to_model, upload_event
 from .shown import over, reached, size
@@ -93,8 +93,6 @@ SETTLE = 0.5
 # capture.py
 PROGRESS_STEP = 1 << 24
 PROGRESS_EVERY = 10.0
-# What is said next to a destination the project was not noted to reach
-NEW = "NEW for this project"
 # Seconds without a line from what watches a session after which it is
 # taken to have ended, or hung: it says it is there every HEARTBEAT_EVERY
 SILENT_AFTER = SILENT_BEATS * HEARTBEAT_EVERY
@@ -656,22 +654,12 @@ class CaptureTail:
     def _say_new(self, events: list[Event]) -> None:
         """Say of each destination that is reached, and that no session
         of the project was noted to reach before, that it is new: once,
-        where it is first reached. Nothing when the project has no
-        record of them yet, all of them would be."""
-        if self._known is None:
-            return
-        for event in events:
-            fields = event.fields
-            reaching = fields.get("stage") == Stage.OPEN and "transport" in fields
-            if not reaching:
-                continue
-            key = destination_key(
-                fields["transport"], fields["name"], fields["address"], fields["port"]
-            )
-            if key not in self._known and key not in self._new:
-                self._new.add(key)
-                fields["new"] = True
-                event.notes.append(NEW)
+        where it is first reached, as a trace says it once the session is
+        over (see say_new). Nothing when the project has no record of
+        them yet, all of them would be."""
+        known = self._known
+        if known is not None:
+            say_new(events, lambda key: key not in known, self._new)
 
     def _uploads_over(self, over: bool = False) -> list[Event]:
         """The uploads that are over since the last time, to the model's

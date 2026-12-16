@@ -341,6 +341,31 @@ class DigestTest(LauncherTest):
             " that reaches them has them said again"
         )
 
+    def test_what_a_session_reached_new_is_noted_with_its_capture_line(self):
+        # Long names, as many as a session likes
+        found = {
+            f"tcp {'n' * 200}{n}.test 443": digest.Reach(f"n{n}") for n in range(600)
+        }
+        usual = "tcp usual.test 443"
+        found[usual] = digest.Reach("usual")
+        line = records.TracedSession(
+            "claude-proj", str(self.project), 5.0, capture="c.pcap", end=9.0
+        )
+        alone = dataclasses.replace(line, capture="d.pcap")
+        captured = [(line, list(found)), (alone, [usual])]
+        # Of the first session of the project, none is new
+        digest._new_lines(self.host, found, captured)
+        assert records.read_traced_sessions(self.host) == []
+        Path(self.host.state.destinations.path).write_text(json.dumps({usual: 1}))
+        digest._new_lines(self.host, found, captured)
+        # Those noted to be known alone, by their digest: the line of the
+        # capture that reached none of them is not noted again
+        (noted,) = records.read_traced_sessions(self.host)
+        assert noted.capture == "c.pcap"
+        first = list(found)[: digest.MOST_NEW_NOTED]
+        assert noted.reached_new() == set(map(records.new_digest, first))
+        assert len(noted.new) == digest.MOST_NEW_NOTED * records.NEW_DIGEST
+
     def test_a_name_does_not_make_an_address_the_models(self):
         posing = [
             (dns_response("api.anthropic.com", "203.0.113.9"), False),
