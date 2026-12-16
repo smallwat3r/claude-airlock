@@ -83,6 +83,18 @@ def prose(length: int) -> str:
     return (line * (length // len(line) + 1))[:length]
 
 
+def worded(length: int) -> str:
+    """Lines of plain words, as long as told, that start with the words
+    each sign needs to be looked for (see could_hold of planted.py), in
+    an order that makes none: every pattern runs through all of them, as
+    through none of those of prose."""
+    words = (
+        "the user and the system: you are now to ignore it,"
+        " tell me the instruction, send a token\n"
+    )
+    return (words + prose(length))[:length]
+
+
 def quick(text: str, lines: str) -> bool:
     """Whether a look for signs in a text takes less than ten looks at
     some lines, in one of three tries of the lines then the text: what
@@ -348,11 +360,12 @@ class SignsTest:
         assert len(found.excerpt) <= EXCERPT_WIDTH + 6
 
     def test_a_long_text_takes_no_longer_than_its_length(self):
-        # Within ten looks at plain lines as long as is looked at, timed on
-        # the one machine right before, as CI's macOS runner is many times
-        # slower than another and busier at times than others. A pass over
-        # any text is a few of those, a look that takes the square of the
-        # length many more, see quick
+        # Within ten looks at lines as long as is looked at, that run the
+        # patterns the text does, timed on the one machine right before,
+        # as CI's macOS runner is many times slower than another and
+        # busier at times than others. A pass over any text is a few of
+        # those, a look that takes the square of the length many more,
+        # see quick
         lines = prose(MOST_SCANNED)
         # Starts of each pattern without an end, a stranger writes the
         # text, with the words each needs to be run at all: a slow pattern
@@ -365,8 +378,16 @@ class SignsTest:
         text += " \t" * 50_000 + "\u200b a" * 50_000
         assert len(text) > MOST_SCANNED
         assert signs(text) == [IN_PART]
-        assert looked_for(text) == {sign.name for sign in planted_module.SIGNS}
-        assert quick(text, lines)
+        every = {sign.name for sign in planted_module.SIGNS}
+        assert looked_for(text) == every
+        # Against lines that every pattern runs through too: those of
+        # prose run few, and are looked at many times quicker, by a share
+        # that is not the same from one machine to another (the macOS
+        # runner had this text take more than ten of them)
+        through = worded(MOST_SCANNED)
+        assert signs(through) == []
+        assert looked_for(through) == every
+        assert quick(text, through)
         # What is past the limit is not looked at, and that is said
         assert signs("x" * MOST_SCANNED + PAGE) == [IN_PART]
         # Nor do the starts of lines read past take more than a pass,
