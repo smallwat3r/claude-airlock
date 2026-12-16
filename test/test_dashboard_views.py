@@ -49,7 +49,7 @@ from transcribed import (
 from claude_airlock.budget import Budget
 from claude_airlock.dashboard.data import conversations, stored
 from claude_airlock.dashboard.data.conversations import Conversations
-from claude_airlock.dashboard.data.figures import FiguresMade, figures_made
+from claude_airlock.dashboard.data.figures import FiguresMade, Light, figures_made
 from claude_airlock.dashboard.data.records import Why, conversation_records
 from claude_airlock.dashboard.host import maker, maker_start
 from claude_airlock.dashboard.trace import views
@@ -68,7 +68,6 @@ from claude_airlock.report.records import recorded
 from claude_airlock.report.session_trace import SessionTrace
 from claude_airlock.report.transcripts import entries, planted
 from claude_airlock.report.transcripts.summary import (
-    Figures,
     Flagged,
     session_figures,
 )
@@ -529,7 +528,7 @@ class StoredTest(LauncherTest):
 
         def counted(
             host: Host, path: Path, reading: entries.Reading | None = None
-        ) -> Figures:
+        ) -> Light:
             read.append(path)
             return light(host, path, reading)
 

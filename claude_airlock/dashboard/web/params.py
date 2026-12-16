@@ -132,6 +132,30 @@ class RunsAsked(PageAsked):
         )
 
 
+# How far into an hour of UTC the hours of a page's time zone start, in
+# minutes: every offset from UTC is a whole number of quarters of an hour
+Shift = Annotated[int, Field(ge=0, le=45, multiple_of=15)]
+
+
+class HistoryAsked(Asked):
+    """What GET /history takes: the projects a word of project is in the
+    name of, and none a word of not_project is, and the shift of the
+    hours of the page's time zone."""
+
+    project: Names = []
+    not_project: Names = []
+    shift: Shift = 0
+
+    def projects(self) -> frozenset[str]:
+        return lowered(self.project)
+
+    def not_projects(self) -> frozenset[str]:
+        return lowered(self.not_project)
+
+    def seconds(self) -> int:
+        return self.shift * 60
+
+
 class ConversationsAsked(PageAsked):
     """What GET /projects/SLUG/conversations takes, see ConversationQuery."""
 

@@ -19,6 +19,9 @@ route reads, none changes anything.
                                              takes, a page at a time
   GET /api/v1/network[?slug=SLUG&...]        the places the runs
                                              reached, a page at a time
+  GET /api/v1/history[?project=&shift=MIN]   what the runs and the
+                                             conversations did by the
+                                             hour
   GET /api/v1/index                          what a page searches: the
                                              projects, runs and latest
                                              conversations of all, in
@@ -79,6 +82,8 @@ from ..settings import Host
 from .data.catalogue import Catalogue, Project, Run, Snapshot, Status
 from .data.containers import Listing, list_containers
 from .data.conversations import NOTHING_ONGOING, Conversations, Ongoing, opens
+from .data.history import history_of
+from .data.hours import Hours
 from .data.live import Hub, LiveFeed, RunLive
 from .data.mix import Mixed
 from .data.queries import (
@@ -87,6 +92,7 @@ from .data.queries import (
     PlaceQuery,
     RunFacts,
     RunQuery,
+    of_projects,
 )
 from .data.reach import MOST_RUNS_READ, Captures, Reach, Reaches, said_over_time, summed
 from .data.records import conversation_records, run_records
@@ -479,6 +485,43 @@ class Dashboard:
     def projects(self) -> dict:
         snapshot = self.catalogue.snapshot()
         return {"schema": SCHEMA, "projects": self._projects_said(snapshot)}
+
+    def history(
+        self,
+        projects: frozenset[str] = frozenset(),
+        not_projects: frozenset[str] = frozenset(),
+        shift: int = 0,
+    ) -> dict:
+        """What the sessions and the conversations of the projects a word
+        of projects is in the name of, of all when none is given, and of
+        none a word of not_projects is, did by the hour, see history.py:
+        in hours shift seconds into those of UTC, of the conversations
+        each project lists whose figures were made. pending says how many
+        were not yet."""
+        snapshot = self.catalogue.snapshot()
+        chosen = [
+            project
+            for project in snapshot.projects
+            if of_projects(project, projects, not_projects)
+        ]
+        hours: list[tuple[Project, Hours]] = []
+        pending = 0
+        for project in chosen:
+            conversations, _ = self._conversation_facts(snapshot, project)
+            for one in conversations:
+                made = one.made
+                if made is None:
+                    pending += 1
+                else:
+                    hours.append((project, made.hours))
+        runs = (run for project in chosen for run in snapshot.runs_of(project))
+        history = history_of(snapshot.at, shift, runs, hours)
+        return {
+            "schema": SCHEMA,
+            "at": snapshot.at,
+            **history.said(),
+            "pending": pending,
+        }
 
     def index(self) -> dict:
         """What the search of a page looks through, see MOST_INDEXED_RUNS:
