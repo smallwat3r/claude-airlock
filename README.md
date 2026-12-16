@@ -1,6 +1,9 @@
 # claude-airlock
 
-![Line mode demo](docs/img/line-mode-demo.gif)
+![The dashboard's overview: four running sessions with their memory,
+CPU, processes, calls, failures, subagents, cost and network, the
+sessions that ended, and a live log of what the running sessions
+do](docs/img/dashboard-overview.png)
 
 > [!NOTE]
 > claude-airlock is under active development: settings and behaviour can
@@ -39,19 +42,16 @@ reachable from the host](docs/img/architecture.excalidraw.png)
   recorded from outside the container. Tool calls come from Claude
   Code's transcript, which the launcher copies as it is written, so any
   later edit to it is caught. `claude-airlock --trace` shows it all.
+- **A dashboard.** Every session on the machine in your browser, live
+  or after the fact: what Claude ran and why, every connection, every
+  file it changed, and how close its sandbox came to its limits.
 - **A check at the end.** When a session ends, the launcher warns you if
   it changed a file that can run code on your machine, such as a git
   hook or a Makefile.
 - **Line mode.** A simpler interface for Claude Code that shows what
   each command actually did, network traffic included.
-- **A dashboard.** Every session on the machine in your browser, live.
 - **Opt-in doors.** A domain allowlist, your SSH agent and the Docker
   socket, each closed until you open it.
-
-![The dashboard's overview: four running sessions with their memory,
-CPU, processes, calls, failures, subagents, cost and network, the
-sessions that ended, and a live log of what the running sessions
-do](docs/img/dashboard-overview.png)
 
 Documentation:
 
@@ -303,10 +303,63 @@ project. See [docs/trace.md](docs/trace.md).
 
 ## The dashboard
 
-Every session on the machine, for every project, in your browser.
-Running sessions show live, with their memory, CPU and processes.
-Finished ones show their whole trace: events, network, tools, files and
-health. A network page lists every host the sessions reached.
+Every session on the machine, for every project, in one browser tab.
+Watch Claude work as it happens, or go back over anything a session
+did, down to a single command or connection. It shows what the launcher
+recorded from outside the sandbox, so you see what really happened, not
+only what Claude said it did.
+
+![The timeline of a conversation of six turns, the pauses between them
+folded: under the turns and the model's steps, a lane for each tool
+with Agent calls running for minutes, failed Bash runs in red, a lane
+for each of eight subagents, the connections with the refused ones in
+red, and the sandbox's memory and CPU rising under the test
+runs](docs/img/dashboard-timeline.png)
+
+- **Live.** The running sessions with their memory, CPU, processes,
+  calls, failures, subagents, cost and network, and a log of what they
+  all do. An alert pops up when the egress proxy denies a request, a
+  secrets file is opened or a sandbox nearly runs out of memory.
+- **Where the time went.** Each conversation on a timeline: your
+  prompts, the model's steps, every tool call and subagent, the
+  connections, and the sandbox's memory and CPU underneath, so a spike
+  sits under what caused it.
+- **What went wrong.** Failed calls, refused connections and risky git
+  commands, such as a force push or a skipped hook, listed first, each
+  linked to what led to it.
+- **Every command.** The programs the sandbox ran as a tree over time,
+  each under the one that started it, with its command line, why Claude
+  ran it, how it ended and where it connected.
+- **Every file.** A map of the files changed, sized by the lines
+  changed, then the diff of each edit, and what Claude read and
+  searched.
+- **Every connection.** Each host reached, with its traffic each way
+  and what was refused or denied, and a diagram of which projects
+  reached which hosts.
+- **Health.** Memory, CPU and processes over time, in amber and red as
+  they near their limits, with the commands that were running at each
+  moment.
+- **What Claude was told.** The instruction files it read, the hooks
+  that ran and anything that looks like planted instructions.
+
+![The tree of a conversation's 147 programs over an hour: Claude Code
+at the top, under it each shell and what it started, make, uv and
+Python, each as long as it ran, eight test workers side by side, the
+runs that failed in red, and the quiet stretches
+folded](docs/img/dashboard-commands.png)
+
+![A conversation's health zoomed in on a quarter of an hour: memory
+rising to 91% of its 4 GB limit, red at the top, while the tests ran on
+eight workers, CPU peaks in amber, and the tooltip at the peak with each
+value against its limit and the commands that ran just
+before](docs/img/dashboard-health.png)
+
+![Which projects reached which hosts: bands from four projects to the
+hosts they connected to, as thick as their connections, most of them to
+the model's API, and the refused connections in
+red](docs/img/dashboard-network.png)
+
+Start it, or find its address:
 
 ```
 claude-airlock --dashboard           # print the address to open, Ctrl-C to let it go
@@ -332,6 +385,8 @@ See [docs/dashboard.md](docs/dashboard.md) for the pages, searching and
 the keys.
 
 ## Line mode
+
+![Line mode demo](docs/img/line-mode-demo.gif)
 
 Sessions run in line mode by default: Claude Code with a simpler
 interface. You type at a prompt, and above it the session's actions
