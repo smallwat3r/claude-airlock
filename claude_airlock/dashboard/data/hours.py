@@ -11,9 +11,11 @@ zone's offset from UTC is a whole number of: a page sums them into the
 hours and the days of its own.
 
 Claude works from a prompt to the last thing it did before the next
-one, its own or a subagent's: a step of the model or the result of a
-call. What Claude Code writes in between (what the session cost, a
-title) is no work, nor is the time a turn waited for the next prompt.
+one: a step of the model or the result of a call. A subagent works from
+each message it is sent, its task or one sent to it later, to the last
+thing it did before the next. What Claude Code writes in between (what
+the session cost, a title) is no work, nor is the time a turn waited
+for the next prompt.
 Every value is the session's own word, as the rest of its transcript,
 and a line it dated out of the order of the lines ahead of it (see
 written_order of entries.py) is placed where those put it."""
@@ -186,8 +188,8 @@ class _Placed(NamedTuple):
     figures count them (see prompts of entries.py), the calls it makes
     and the results that say one failed, whether it is something Claude
     did (a step of the model, or the result of one of its calls) and
-    whether it starts a turn (a prompt of the user's, or one from outside
-    the conversation)."""
+    whether it starts a turn (a prompt of the user's, one from outside
+    the conversation, or a message a subagent is sent)."""
 
     entry: dict
     at: float
@@ -218,14 +220,21 @@ def _read(entry: dict, at: float) -> _Placed:
             and interrupt_of(block) is None
             for block in blocks
         )
-    told = is_told(entry) and not entry.get("isSidechain")
+    sidechain = bool(entry.get("isSidechain"))
+    told = is_told(entry) and not sidechain
+    asked = (
+        sidechain
+        and not results
+        and not entry.get("isMeta")
+        and any(block.get("type") == Block.TEXT for block in blocks)
+    )
     return _Placed(
         entry,
         at,
         prompts=prompts,
         failed=failed,
         did=bool(results),
-        starts=prompts > 0 or told,
+        starts=prompts > 0 or told or asked,
     )
 
 
@@ -240,29 +249,26 @@ def placed(entries: Iterable[dict]) -> Iterator[_Placed]:
             yield _read(entry, at)
 
 
-def turn_spans(own: Iterable[_Placed]) -> list[tuple[float, float]]:
-    """The spans Claude worked in a conversation's own transcript: from
-    each prompt to the last thing Claude did before the next one."""
+def turn_spans(entries: Iterable[_Placed]) -> list[tuple[float, float]]:
+    """The spans Claude worked in a transcript, its own or a subagent's:
+    from each entry that starts a turn to the last thing Claude did
+    before the next one, and from the first thing it did where nothing
+    read before it starts one."""
     spans: list[tuple[float, float]] = []
     start: float | None = None
     end = 0.0
-    for one in own:
+    for one in entries:
         if one.starts:
             if start is not None:
                 spans.append((start, end))
             start = end = one.at
-        elif start is not None and one.did:
+        elif one.did:
+            if start is None:
+                start = end = one.at
             end = max(end, one.at)
     if start is not None:
         spans.append((start, end))
     return spans
-
-
-def did_span(entries: Iterable[_Placed]) -> tuple[float, float] | None:
-    """The span a subagent worked: from the first to the last thing it
-    did, none for one that did nothing."""
-    times = [one.at for one in entries if one.did]
-    return (min(times), max(times)) if times else None
 
 
 def merged(spans: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -369,9 +375,7 @@ def hours_of(
         theirs = list(placed(entries))
         for one in theirs:
             summing.took(one)
-        span = did_span(theirs)
-        if span is not None:
-            spans.append(span)
+        spans.extend(turn_spans(theirs))
     for start, end in merged(spans):
         for slot, seconds in spread(start, end):
             summing.add(slot, Work(seconds))

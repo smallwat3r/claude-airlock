@@ -130,6 +130,27 @@ def test_a_subagent_works_while_its_turn_does_and_past_it():
     assert sum(work.calls for work in hours.work.values()) == 1
 
 
+def test_a_subagent_sent_a_message_later_works_from_it_again():
+    own = [prompt(0), step(100, "s1", calls=1), prompt(86400), step(86460, "s2")]
+    theirs = [
+        {**prompt(20, "map the code"), "isSidechain": True},
+        {**step(80, "a1"), "isSidechain": True},
+        # Sent a message the next day: not a day of work since its task
+        {**prompt(86410, "and the tests?"), "isSidechain": True},
+        {**step(86500, "a2"), "isSidechain": True},
+    ]
+    hours = hours_of(own, [theirs], None)
+    # 0 to 100, and 86400 to 86500 as theirs runs past its turn
+    assert worked(hours) == pytest.approx(200)
+    # What a subagent is sent is no prompt of the user's
+    assert sum(work.prompts for work in hours.work.values()) == 2
+
+
+def test_what_claude_did_before_any_prompt_read_counts_from_itself():
+    own = [step(0, "s1", calls=1), result(30), step(60, "s2")]
+    assert worked(hours_of(own, [], None)) == pytest.approx(60)
+
+
 def test_each_step_counts_once_in_the_slot_it_started_in_and_prices_its_tokens():
     used = {
         "input_tokens": 100,
