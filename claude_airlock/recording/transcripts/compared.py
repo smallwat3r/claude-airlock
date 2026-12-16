@@ -9,12 +9,14 @@ from __future__ import annotations
 import array
 import bisect
 import itertools
+import math
 import os
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from ...budget import Budget
 from ...files import (
     LINE_LIMIT,
     Unopened,
@@ -42,7 +44,8 @@ CHUNK = 1 << 20
 # not compared with its copies: each has its place held, to be compared
 # in order. And of the lines found gone or put in no more is held than
 # this, all of them together, as the entries they are once read (see
-# held_size): both are a session's to make large
+# held_size), by a comparing that is given no room (see Room): both are
+# a session's to make large
 MOST_COMPARED = 1_000_000
 MOST_GONE_HELD = 256 * 1024 * 1024
 
@@ -242,7 +245,7 @@ class Compared:
     # the transcript holds past it has nothing to be compared with
     cut_short: bool = False
     # How many more lines are gone than the entries of gone, which holds
-    # no more than MOST_GONE_HELD of them
+    # no more of them than there was room for, see Room
     more_gone: int = 0
     # The entries of the lines the transcript has, where its copy holds
     # what it had, that its copy does not have there: put in later, in
@@ -250,7 +253,7 @@ class Compared:
     # were, in the order they are in it
     put_in: list[dict] = field(default_factory=list)
     # How many more lines were put in than the entries of put_in, which
-    # holds no more than MOST_GONE_HELD leaves of them after gone
+    # holds no more of them than the room gone left
     more_put_in: int = 0
     # Whether the transcript has more lines than are compared: what was
     # taken out of it or put in is then not known
@@ -416,24 +419,42 @@ def first_and_more(times: Sequence[Unseen | Twice], more: int) -> str:
     return times[0].said() + (f", and {count} more times" if count else "")
 
 
-@dataclass
-class _Room:
-    """How much more the entries of the lines found gone or put in may
-    take once read, see MOST_GONE_HELD."""
+def _held_alone(_entry: dict) -> int:
+    """What an entry takes besides what it holds read, where nothing is
+    made of it: none."""
+    return 0
 
-    left: int
+
+@dataclass(frozen=True)
+class Room:
+    """What the entries of the lines found gone or put in may take once
+    read, taken from a budget: each what it holds read, a line of small
+    values takes dozens of times its length (see held_size), and what
+    cost says it takes besides. Once the budget is spent the lines after
+    are counted and not held. A comparing of its own, which lets go of
+    them before the next, holds them within MOST_GONE_HELD (see alone).
+    The reading of a whole holds those of all its transcripts with the
+    rest of what it reads, and makes events of them, within its budget,
+    see Reading of entries.py."""
+
+    budget: Budget
+    cost: Callable[[dict], int] = _held_alone
+
+    @classmethod
+    def alone(cls) -> Room:
+        """The room of a comparing of its own, see MOST_GONE_HELD."""
+        return cls(Budget(math.inf, most_bytes=MOST_GONE_HELD))
 
     def held(self, line: bytes | None) -> tuple[dict | None, bool]:
-        """A line as the entry it holds, and whether there was room for
-        it, which an entry then takes: what it takes once read, a line of
-        small values takes dozens of times its length. One that holds no
+        """A line that is not blank as the entry it holds, and whether
+        there was room for it, which it then takes. One that holds no
         entry is one too, as that, and so is one too long to be read (see
-        line_read). An empty line is none."""
-        entry, size = line_read(line)
-        if size > self.left:
+        line_read). Not read once the budget is spent."""
+        if self.budget.spent is not None:
             return None, False
-        if entry:
-            self.left -= size
+        entry, size = line_read(line)
+        if entry and not self.budget.take(size=size + self.cost(entry)):
+            return None, False
         return entry, True
 
 
@@ -454,7 +475,7 @@ def left_uncompared(host: Host, transcript: Path, why: str) -> Compared:
     )
 
 
-def compare(host: Host, transcript: Path) -> Compared:
+def compare(host: Host, transcript: Path, room: Room | None = None) -> Compared:
     """What the launcher's copies of a transcript have that it no longer
     does, line by line, and what it has that they never did where its
     copy holds what it had: a session that edits its transcript can do
@@ -464,7 +485,9 @@ def compare(host: Host, transcript: Path) -> Compared:
     _gone_from_current, those put aside line by line, see
     _gone_from_aside. One that cannot be read is not one that is gone,
     see opened_transcript: what the copies hold of it is all that is
-    known of it, as of one that was removed."""
+    known of it, as of one that was removed. The entries of the lines
+    found gone or put in are held within room, one of its own without
+    (see Room.alone), and the rest counted."""
     copy = copy_path(host, transcript)
     aside = put_aside(copy)
     beyond = Beyond.of(copy)
@@ -482,7 +505,7 @@ def compare(host: Host, transcript: Path) -> Compared:
         # session can make any number that were never copied
         return found
     opened = opened_transcript(host, transcript)
-    room = _Room(MOST_GONE_HELD)
+    room = Room.alone() if room is None else room
     # The lines found gone of those put aside, each once
     seen: set[bytes] = set()
     if isinstance(opened, Unopened):
@@ -515,7 +538,7 @@ def _gone_from_aside(
     lines: Iterable[tuple[bytes, bytes | None]],
     placed: _Placed | None,
     seen: set[bytes],
-    room: _Room,
+    room: Room,
 ) -> None:
     """Count the lines of a copy put aside, and add to what was found the
     entries of those the transcript has nowhere (placed, none when it is
@@ -539,7 +562,7 @@ def _gone_from_current(
     transcript: BinaryIO,
     placed: _Placed | None,
     seen: set[bytes],
-    room: _Room,
+    room: Room,
 ) -> tuple[bytearray | None, int]:
     """Count the lines of the copy a transcript is copied to now (see
     _Current), and add to what was found the entries of those that are
@@ -585,7 +608,7 @@ def _gone_out_of_order(
     placed: _Placed,
     kept: bytearray,
     seen: set[bytes],
-    room: _Room,
+    room: Room,
 ) -> bytearray:
     """Add to what was found the entries of the lines of the copy a
     transcript is copied to now that are not where it has them, as far as
@@ -612,7 +635,7 @@ def _gone_out_of_order(
     return had
 
 
-def _add_gone(found: Compared, line: bytes | None, room: _Room) -> None:
+def _add_gone(found: Compared, line: bytes | None, room: Room) -> None:
     """Add a line found gone to what was found, as its entry where there
     is room for it, else counted."""
     entry, held = room.held(line)
@@ -627,7 +650,7 @@ def _find_put_in(
     transcript: BinaryIO,
     had: bytearray,
     covered: int,
-    room: _Room,
+    room: Room,
 ) -> None:
     """Add to what was found the entries of the lines of a transcript
     that its copy does not have where it has them (had, by their place,

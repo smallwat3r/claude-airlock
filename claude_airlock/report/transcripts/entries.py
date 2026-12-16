@@ -35,7 +35,12 @@ from ...files import (
     plain_or_why,
 )
 from ...projects import listed_transcripts, projects_dir_of, transcript_dirs
-from ...recording.transcripts.compared import Compared, compare, left_uncompared
+from ...recording.transcripts.compared import (
+    Compared,
+    Room,
+    compare,
+    left_uncompared,
+)
 from ...recording.transcripts.copies import copy_path, copy_rank, length, put_aside
 from ...settings import Host
 from ..brief import between
@@ -396,7 +401,7 @@ def _entries_in(
             entries.append(Unreadable(NOT_ALL_HELD))
             return TranscriptRead(entries, False), False
         moved, at = file.tell() - at, file.tell()
-        events = made.held * events_of(entry, made.kinds) if made and entry else 0
+        events = made.taken(entry) if made and entry else 0
         if budget is not None and not budget.take(size=max(moved, takes) + events):
             entries.append(Unreadable(NOT_ALL_TAKEN.format(budget.said())))
             return TranscriptRead(entries, False), True
@@ -421,6 +426,10 @@ class EventsMade:
 
     held: int
     kinds: frozenset[str]
+
+    def taken(self, entry: dict) -> int:
+        """What the events a walk makes of an entry take, see events_of."""
+        return self.held * events_of(entry, self.kinds)
 
 
 def events_of(entry: dict, kinds: frozenset[str]) -> int:
@@ -471,7 +480,8 @@ class Reading:
     made into take (see EventsMade), for a reading that makes them: what
     a line holds read does not bound them, a line of many small blocks
     is made into as many events, each of which takes more than its part
-    of the line."""
+    of the line. And so do the lines the comparing finds gone or put in,
+    which such a reading holds and makes events of too, see _compare."""
 
     def __init__(
         self,
@@ -484,18 +494,26 @@ class Reading:
         self._made = made
         self._files: set[tuple[int, int]] = set()
         self.left = 0
-        self.cut = 0
+        # Those read in part, see cut
+        self._cut: set[Path] = set()
         self.again = 0
+
+    @property
+    def cut(self) -> int:
+        """How many transcripts it read in part, each once: of their
+        lines, or of what their copies hold that they no longer do."""
+        return len(self._cut)
 
     def compared(self, host: Host, path: Path) -> Compared | None:
         """A transcript next to the launcher's copies of it, see compare,
         once what that reads is taken from the budget: the copies, and
         the transcript where there are any, which it is read again to be
-        compared with. Where that is more than is left of the budget, not
-        compared and said so, see left_uncompared, the budget left as it
-        is, for the transcript to be read within it: a session can make
-        its transcript as long as it likes, a hole takes no room on the
-        disk, and nothing of its trace would be shown. None once the
+        compared with. What it holds of them is taken as it is held, see
+        _compare. Where what it reads is more than is left of the budget,
+        not compared and said so, see left_uncompared, the budget left as
+        it is, for the transcript to be read within it: a session can
+        make its transcript as long as it likes, a hole takes no room on
+        the disk, and nothing of its trace would be shown. None once the
         budget is spent: nothing of it is then compared, and it is not to
         be read either, what comes after the point the budget is spent at
         is left out whole."""
@@ -510,9 +528,28 @@ class Reading:
                 )
                 return left_uncompared(host, path, why)
             if self.budget.take(size=copies + size):
-                return compare(host, path)
+                return self._compare(host, path)
         self.left += 1
         return None
+
+    def _compare(self, host: Host, path: Path) -> Compared:
+        """A transcript next to the launcher's copies of it, see compare.
+        Of a reading that makes events, the entries of the lines found
+        gone or put in take from the budget what they hold read and what
+        the events made of them take, as the lines of a transcript do:
+        such a reading holds them with all else it reads, of every
+        transcript, a few megabytes of copies can be made into gigabytes
+        of events, and a session has up to a thousand subagents. Those
+        past the budget are counted, and the transcript is one read in
+        part. Of a reading that makes none, as what is said as a session
+        ends reads one transcript at a time and lets go of each, they are
+        held within a room of the comparing's own, see Room.alone."""
+        if self._made is None:
+            return compare(host, path)
+        found = compare(host, path, Room(self.budget, self._made.taken))
+        if found.more_gone or found.more_put_in:
+            self._cut.add(path)
+        return found
 
     def transcript(self, path: Path, start: int = 0) -> Taken:
         """The entries of a transcript as read_transcript has them, of
@@ -536,7 +573,8 @@ class Reading:
                 worked=self._worked,
                 made=self._made,
             )
-        self.cut += cut
+        if cut:
+            self._cut.add(path)
         return Taken(read.entries, read.whole, cut)
 
 

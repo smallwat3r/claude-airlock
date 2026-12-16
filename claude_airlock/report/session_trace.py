@@ -131,7 +131,12 @@ CAPTURES_SHARE = 4
 # 3 times. With it, none of the worst transcripts built takes more than
 # 0.86 times its count, and the largest conversation here, whose parts
 # are long, counts 5% more. --trace, which makes no view, reads one
-# within 0.77 times its count, 3.1 GB at TRACE_BYTES
+# within 0.77 times its count, 3.1 GB at TRACE_BYTES. The entries of the
+# launcher's copies that a transcript no longer has, and of what was put
+# in it, take from the budget the same way as they are held (see Room of
+# compared.py): of the copies of removed subagents, a thousand results
+# to a line, a view is made within 0.83 times its count, and --trace
+# reads them within 0.57
 EVENT_HELD = 2048
 # What the events a trace makes of its entries take, of the blocks a walk
 # makes an event of alone: of the rest of what a line holds, none is made

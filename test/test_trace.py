@@ -5,6 +5,7 @@ filtered session from the egress proxy's log."""
 from __future__ import annotations
 
 import difflib
+import gc
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tracemalloc
 import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
@@ -2886,6 +2888,89 @@ class BudgetTest(LauncherTest):
         whole = session_trace.traced_session(own, self.host, False, trace_budget())
         assert len(self.commands(whole)) == 5
         assert not any(line.startswith("transcripts") for line in whole.header)
+
+    def removed_subagents(self, count: int, lines: int, blocks: int) -> list[bytes]:
+        """Have so many subagents of the session each write so many lines
+        of so many text blocks of a letter, the launcher copy them, and
+        the session remove them. The lines, in the order a trace reads
+        their copies."""
+        theirs = self.transcripts / self.SESSION / "subagents"
+        theirs.mkdir(parents=True, exist_ok=True)
+        written = []
+        for number in range(count):
+            path = theirs / f"agent-r{number}.jsonl"
+            # Each line its own, lines alike are found gone once
+            said = [
+                {
+                    "type": "assistant",
+                    "timestamp": "2026-01-02T10:00:02Z",
+                    "isSidechain": True,
+                    "message": {
+                        "id": f"m{number}.{line}",
+                        "content": [{"type": "text", "text": "a"}] * blocks,
+                    },
+                }
+                for line in range(lines)
+            ]
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in said))
+            written += path.read_bytes().splitlines(keepends=True)
+            catch_up(path, copy_path(self.host, path))
+            path.unlink()
+        return written
+
+    def held_by_trace(
+        self, own: Path, budget: Budget
+    ) -> tuple[session_trace.SessionTrace, int]:
+        """The trace of a session, and the most Python held as it was
+        made over what it held before, as tracemalloc sees it."""
+        gc.collect()
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            traced = session_trace.traced_session(own, self.host, False, budget)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        return traced, peak - before
+
+    def test_what_the_copies_of_removed_subagents_hold_is_within_the_budget(self):
+        # A session writes the transcripts of its subagents in lines of a
+        # thousand one-letter blocks, has the launcher copy them and
+        # removes them: of each block a walk makes an event, which takes
+        # dozens of times its bytes on the disk, and a session has a
+        # thousand subagents
+        own = self.write_transcript(self.SESSION, [self.ran("t1", "make")])
+        # What the trace of the session holds without them, made first
+        alone = Budget(300, most_bytes=1 << 30)
+        _, held_alone = self.held_by_trace(own, alone)
+        lines = self.removed_subagents(3, 2, 1000)
+        events = session_trace.EVENTS_MADE
+        charged = [
+            files.held_size(line) + events.taken(json.loads(line)) for line in lines
+        ]
+        # Room for the session's own and the two lines of the first, with
+        # the bytes of their copies, as they are read, and for the copy of
+        # the next and half of its first line
+        copies = [len(b"".join(lines[at : at + 2])) for at in (0, 2)]
+        room = alone._bytes + sum(copies) + sum(charged[:2]) + charged[2] // 2
+        kept = room // (session_trace.CAPTURES_SHARE - 1)
+        budget = Budget(300, most_bytes=room + kept)
+        traced, held = self.held_by_trace(own, budget)
+        removed = sum(event.fields.get("removed") is True for event in traced.events)
+        # The first is shown, and what is past it said not to be
+        assert removed == 2000
+        part = session_trace.transcripts_budget(Budget(300, most_bytes=room + kept))
+        said = (
+            f"NOT ALL READ, past its limit of {part.bytes_said()}: 1 in part,"
+            " 1 not at all, what is past that is not told"
+        )
+        assert labelled("transcripts", said) in traced.header
+        # Each event made of them taken from the budget, and what they
+        # held within what they took, next to the session alone
+        assert removed * session_trace.EVENT_HELD <= budget._bytes
+        assert held - held_alone <= budget._bytes - alone._bytes
+        # The rest is the captures'
+        assert budget.spent is None
 
     def test_what_no_event_is_made_of_takes_what_it_holds_alone(self):
         # A session fills its transcript with what a walk makes no event

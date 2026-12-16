@@ -21,6 +21,7 @@ import pytest
 from harness import LauncherTest, prompts_at
 
 from claude_airlock import files, projects, settings
+from claude_airlock.budget import Budget, Spent
 from claude_airlock.events import labelled
 from claude_airlock.recording import started
 from claude_airlock.recording.transcripts import compared as compared_module
@@ -332,6 +333,34 @@ class RecorderTest(LauncherTest):
         assert len(compared.gone) == 1
         assert (compared.more_gone, compared.missing) == (gone - 1, gone)
         assert f"{gone} lines the launcher copied" in compared.header()[0]
+
+    def test_what_is_found_gone_and_put_in_takes_from_the_room_given(self):
+        # As a trace holds them, with all else it reads and the events it
+        # makes of them: each takes what it holds read and what the room
+        # says it costs besides, and once one would spend the budget, it
+        # and those after it are counted and not held
+        copier_module.catch_up(self.transcript, self.copy)
+        edited = self.transcript.read_text().replace("o", "0")
+        self.transcript.write_text(edited)
+        lines = [json.dumps(entry).encode() + b"\n" for entry in self.entries]
+        costs: list[dict] = []
+
+        def cost(entry: dict) -> int:
+            costs.append(entry)
+            return 1000
+
+        first = files.held_size(lines[0]) + 1000
+        budget = Budget(300, most_bytes=first)
+        room = compared_module.Room(budget, cost)
+        compared = compared_module.compare(self.host, self.transcript, room)
+        assert compared.gone == self.entries[:1]
+        assert compared.more_gone == len(self.entries) - 1
+        # Of the one that did not fit, and of none after it, which are not
+        # read once the budget is spent
+        assert costs == self.entries[:2]
+        assert (compared.put_in, compared.more_put_in) == ([], len(self.entries))
+        assert compared.missing == compared.uncopied == len(self.entries)
+        assert (budget._bytes, budget.spent) == (first, Spent.BYTES)
 
     def test_a_transcript_rewritten_shorter_keeps_its_earlier_copy(self):
         copier_module.catch_up(self.transcript, self.copy)
