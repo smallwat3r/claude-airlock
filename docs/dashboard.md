@@ -133,7 +133,7 @@ problems, which are as of now.
 ### A session
 
 ![A running session: how its filtered sandbox was started, its memory,
-processes and CPU now and over time, and its conversation's figures,
+processes and CPU now, and its conversation's figures,
 its tabs and the overview they open on, with the two builds that failed
 and why, over the timeline with a lane for each of its four
 subagents](img/dashboard-session.png)
@@ -341,6 +341,13 @@ The other tabs:
   `is:failed`, lists the commands that went wrong: those that did not
   end with `exit 0` and, where how a program ended is not known, those
   whose call failed.
+
+  ![The tree of a conversation's 147 programs over an hour: Claude Code
+  at the top, under it each shell and what it started, make, uv and
+  Python, each as long as it ran, eight test workers side by side, the
+  runs that failed in red, and the quiet stretches
+  folded](img/dashboard-commands.png)
+
 - **context**: what Claude was told and how it was set. The files of
   instructions Claude Code read (each `CLAUDE.md`, its rules, its
   memory), and the texts it put before the model, such as an MCP
@@ -366,6 +373,11 @@ The other tabs:
   read and the searches it made with Grep and Glob, those outside the
   project first and marked, and the pages fetched, by host. In the
   events too, the lines a diff adds and removes are in green and red.
+
+  ![A map of the 14 files a conversation changed, by directory: the rate
+  limiter and its tests the largest, in green for the lines added, paler
+  where lines were removed too](img/dashboard-files.png)
+
 - **net**: where the session connected. Each destination with its port,
   protocol, connections and bytes each way, in red those denied,
   refused or unanswered, and hosts no earlier session reached marked
@@ -398,6 +410,13 @@ The other tabs:
   memory before anything is killed. Processes killed for want of memory
   cover the session's whole run, as a command the conversation left
   running may be what was killed.
+
+  ![A conversation's health zoomed in on a quarter of an hour: memory
+  rising to 91% of its 4 GB limit, red at the top, while the tests ran
+  on eight workers, CPU peaks in amber, and the tooltip at the peak with
+  each value against its limit and the commands that ran just before,
+  the eight workers as one line](img/dashboard-health.png)
+
 - **record**: the sessions the conversation was written in, the
   commands that show its trace in a terminal (with `--follow` while it
   runs) and give it whole as JSON Lines, and all it left on the host:
@@ -458,6 +477,11 @@ between them, or the bytes, and what failed or was denied is red.
 Pointing at a band or a host says what went there, and a click on a
 project or a host filters the list to it. The diagram follows the
 filter, so `is:failed` draws only where things went wrong.
+
+![Which projects reached which hosts: bands from four projects to the
+hosts they connected to, as thick as their connections, most of them to
+the model's API, and the refused connections to a database, to Redis
+and to the cloud's metadata address in red](img/dashboard-network.png)
 
 A session's capture is read once the session is over, in the background,
 and the page fills in as captures are read, a row of cells beside its
