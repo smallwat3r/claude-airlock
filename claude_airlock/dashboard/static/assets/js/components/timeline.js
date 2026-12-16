@@ -258,13 +258,16 @@ export function across(knots, at) {
  * happened within the zoom, each as wide as it was long, the pauses
  * longer than FOLD.after between them folded. x gives where a time is
  * drawn, a time in a fold across it, t the time drawn at a place, and
- * scale how many pixels a second of a run is.
+ * scale how many pixels a second of a run is. fold: how pauses are
+ * folded, FOLD's unless given, and the least a run is drawn as, in
+ * seconds, LEAST_RUN unless it says.
  * @param {readonly [number, number][]} spans
  * @param {readonly [number, number] | null} zoom
  * @param {number} left
  * @param {number} width
+ * @param {{ after: number, width: number, share: number, least?: number }} [fold]
  */
-export function foldedAxis(spans, zoom, left, width) {
+export function foldedAxis(spans, zoom, left, width, fold = FOLD) {
   const [lo, hi] = zoom ?? [spans[0]?.[0] ?? 0, spans.at(-1)?.[1] ?? 0];
   const within = spans
     .filter(([from, to]) => to >= lo && from <= hi)
@@ -275,16 +278,17 @@ export function foldedAxis(spans, zoom, left, width) {
   const runs = [];
   for (const [from, to] of within) {
     const last = runs.at(-1);
-    if (last && from - last.to <= FOLD.after) last.to = Math.max(last.to, to);
+    if (last && from - last.to <= fold.after) last.to = Math.max(last.to, to);
     else runs.push({ from, to });
   }
   if (!runs.length) runs.push({ from: lo, to: hi });
+  const least = fold.least ?? LEAST_RUN;
   for (const run of runs) {
-    const short = LEAST_RUN - (run.to - run.from);
+    const short = least - (run.to - run.from);
     if (short > 0 && !zoom) ((run.from -= short / 2), (run.to += short / 2));
   }
   const folds = runs.length - 1;
-  const foldWidth = folds ? Math.min(FOLD.width, (width * FOLD.share) / folds) : 0;
+  const foldWidth = folds ? Math.min(fold.width, (width * fold.share) / folds) : 0;
   const seconds = runs.reduce((sum, run) => sum + (run.to - run.from), 0) || 1;
   const scale = Math.max(0, width - folds * foldWidth) / seconds;
   /** @type {Run[]} */

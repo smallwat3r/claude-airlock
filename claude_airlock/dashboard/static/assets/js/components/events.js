@@ -451,7 +451,7 @@ function Gap({ seconds }) {
  * How the call a command ran under ended, in a word: ok, failed with its
  * exit code where its result says it, or what that code means where it
  * is no failure, running before its result came
- * @param {RanUnder} call
+ * @param {Pick<RanUnder, "done" | "interrupted" | "failed" | "exit" | "meaning">} call
  */
 export function outcomeOf(call) {
   if (!call.done) return "running";

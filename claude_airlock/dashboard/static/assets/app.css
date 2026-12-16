@@ -69,6 +69,8 @@ td.num,
 .ev__what,
 .ev__who,
 .facts__value,
+.flame__name,
+.flame__tip-row--line,
 .filter__input,
 .filter__prompt,
 .flow__node--host .flow__label,
@@ -4556,6 +4558,168 @@ button.ev__link[aria-pressed="true"] {
   overflow: auto;
 }
 
+/* The programs as a tree over time, over the commands: each a box under
+   the program that started it, its name in it where it fits, what failed
+   red, one whose end is not known open at its end, a tick at its foot for
+   each connection it opened. Boxes too narrow to tell apart are one solid
+   sliver. A program whose tree the list shows is ringed, the others
+   faded. A drag across it zooms, as on the timeline */
+.flame {
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  border: var(--size-hairline) solid var(--color-border-subtle);
+}
+
+.flame__head {
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+
+.flame__events {
+  font-size: var(--text-xs);
+}
+
+.flame__body {
+  position: relative;
+}
+
+.flame__body:focus-visible {
+  outline-offset: calc(-1 * var(--size-ring));
+}
+
+.flame__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.flame__svg--dragging {
+  cursor: col-resize;
+}
+
+.flame__box {
+  fill: var(--color-kind-proc-tint);
+  stroke: var(--color-kind-proc);
+  stroke-width: var(--size-hairline);
+}
+
+.flame__box--failed {
+  fill: var(--color-critical-tint);
+  stroke: var(--color-critical);
+}
+
+.flame__box--open {
+  stroke-dasharray: 3 2;
+}
+
+.flame__box--faded {
+  opacity: 0.3;
+}
+
+.flame__name {
+  fill: var(--color-text-primary);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+.flame__many {
+  fill: var(--color-kind-proc);
+}
+
+.flame__many--failed {
+  fill: var(--color-critical);
+}
+
+.flame__tick {
+  stroke: var(--color-kind-net);
+  stroke-width: var(--size-stroke);
+}
+
+.flame__tick--failed {
+  stroke: var(--color-critical);
+}
+
+.flame__fold {
+  fill: var(--color-grid);
+}
+
+.flame__now {
+  stroke: var(--color-good);
+  stroke-width: var(--size-hairline);
+}
+
+.flame__picked {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: var(--size-stroke);
+}
+
+.flame__pointed {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: var(--size-hairline);
+}
+
+.flame__drag {
+  fill: var(--color-series-wash);
+  stroke: var(--color-series-1);
+  stroke-width: var(--size-hairline);
+}
+
+.flame__hit--link {
+  cursor: pointer;
+}
+
+.flame__swatch {
+  display: inline-block;
+  width: var(--size-swatch);
+  height: var(--size-swatch);
+  background: var(--color-kind-proc-tint);
+  border: var(--size-hairline) solid var(--color-kind-proc);
+}
+
+.flame__swatch--failed {
+  background: var(--color-critical-tint);
+  border-color: var(--color-critical);
+}
+
+.flame__swatch--open {
+  border-style: dashed;
+}
+
+.flame__swatch--net {
+  width: var(--size-stroke);
+  background: var(--color-kind-net);
+  border: 0;
+}
+
+.flame__swatch--fold {
+  background: var(--color-grid);
+  border: 0;
+}
+
+.flame__tip {
+  max-width: var(--size-tooltip);
+}
+
+.flame__tip-row {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.flame__tip-row--line {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.flame__tip-row--line .tooltip__value {
+  text-align: left;
+}
+
 /* The calls that changed a file, each a line that opens on what it
    changed: the diff of an edit, what a write put in the file */
 .changes {
@@ -4885,6 +5049,28 @@ button.ev__link[aria-pressed="true"] {
 
   .timeline__model {
     fill: transparent;
+  }
+
+  .flame__box {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .flame__name {
+    fill: CanvasText;
+  }
+
+  .flame__many,
+  .flame__tick {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+
+  .flame__box--failed,
+  .flame__many--failed,
+  .flame__tick--failed {
+    fill: Mark;
+    stroke: CanvasText;
   }
 
   .timeline__model-edge,

@@ -1,8 +1,9 @@
 // The programs a conversation's sandbox started, as its commands tab
-// lists them a page at a time under how many times each program ran, a
-// click on one choosing its commands, filtered by a query (is:git
-// is:flagged program:node and words of the command line or its
-// directory): each with its command
+// draws them as a tree over time (see components/flame.js), a click on
+// one choosing it and what it started (tree:N), and lists them a page at
+// a time under how many times each program ran, a click on one choosing
+// its commands, filtered by a query (is:git is:flagged program:node
+// tree:N and words of the command line or its directory): each with its command
 // line, why the call it ran under was made and how that ended, the
 // directory it started in, the program that started it, where it
 // connected, and of git and gh what calls for a look. A row opens on all
@@ -16,6 +17,7 @@ import * as fmt from "../../format.js";
 import { link } from "../../router.js";
 import { followQuery } from "../../filters.js";
 import { eventAt, Lines, outcomeOf, useWholeEvent } from "../../components/events.js";
+import { ProcessTree } from "../../components/flame.js";
 import { listCount, pagedTable } from "../../components/paged.js";
 import {
   FilterInput,
@@ -28,7 +30,15 @@ import { wrongRow } from "../../components/table.js";
 import { Empty, ErrorState, Facts, Loading, Tag } from "../../components/ui.js";
 import { programsLive } from "./live.js";
 import { destinationName, DestinationNotes } from "./net.js";
-import { CutShort, EventsLink, eventsTitle, ListBox, shellQuoted } from "../parts.js";
+import {
+  CutShort,
+  EventsLink,
+  eventsTitle,
+  ListBox,
+  PartPending,
+  shellQuoted,
+  useTracePart,
+} from "../parts.js";
 
 /** @import { Query } from "../../api.js" */
 /** @import { Filter } from "../../components/search.js" */
@@ -40,7 +50,8 @@ const TYPING_MS = 220;
 // The keys of the query of the commands, and the choices its presets
 // write, each with how many it finds as the trace counts them
 const PROGRAM_KEY = "program";
-const COMMAND_KEYS = ["is", PROGRAM_KEY];
+const TREE_KEY = "tree";
+const COMMAND_KEYS = ["is", PROGRAM_KEY, TREE_KEY];
 /** @type {readonly { label: string, query: string, count: (counts: CommandCounts) => number }[]} */
 const COMMAND_PRESETS = [
   { label: "all", query: "", count: (counts) => counts.all },
@@ -73,8 +84,29 @@ export function commandsAsked(text) {
     not_is: (against.is ?? []).slice(0, MOST_NAMES),
     program: (terms[PROGRAM_KEY] ?? []).slice(0, MOST_NAMES),
     not_program: (against[PROGRAM_KEY] ?? []).slice(0, MOST_NAMES),
+    tree: (terms[TREE_KEY] ?? []).slice(0, MOST_NAMES),
+    not_tree: (against[TREE_KEY] ?? []).slice(0, MOST_NAMES),
     q: free.slice(0, MOST_TEXTS),
   };
+}
+
+/**
+ * The word of a query that chooses a program and what it started, by the
+ * place of its event
+ * @param {number} i
+ */
+export const treeWord = (i) => `${TREE_KEY}:${i}`;
+
+/**
+ * The program whose tree a query chooses, by the place of its event:
+ * none where it chooses none, or more than one
+ * @param {string} text
+ * @returns {number | null}
+ */
+export function treePicked(text) {
+  const asked = parseQuery(text, COMMAND_KEYS).terms[TREE_KEY] ?? [];
+  const only = asked.length === 1 ? Number(asked[0]) : NaN;
+  return Number.isInteger(only) && only >= 0 ? only : null;
 }
 
 /**
@@ -514,6 +546,28 @@ const commandColumns = (slug, id) => [
 ];
 
 /**
+ * The programs as a tree over time, read apart from the trace and again
+ * as it is, a click on one choosing it and what it started in the filter
+ * of the list, and again letting go of it
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail: boolean, filter: Filter }} props
+ */
+function ProcessesChart({ slug, id, trace, live, tail, filter }) {
+  const reading = useTracePart(api.processes, slug, id, trace);
+  const { answer } = reading;
+  if (!answer) return h(PartPending, { reading, label: "reading the process tree" });
+  if (!answer.programs.length) return null;
+  return h(ProcessTree, {
+    answer,
+    picked: treePicked(filter.text),
+    onPick: (i) => filter.set(toggledQuery(treeWord(i), filter.typed.value, [TREE_KEY])),
+    live,
+    tail,
+    slug,
+    id,
+  });
+}
+
+/**
  * How many times a trace was read again since a tab was drawn, for what
  * the tab read of it to be read again with it
  * @param {number} made
@@ -525,10 +579,11 @@ function useReadsSince(made) {
 }
 
 /**
- * The programs the sandbox started, see the module
- * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, opened: Opened }} props
+ * The programs the sandbox started, see the module. tail: whether its
+ * trace is read again as the session writes it, see ProcessTree.
+ * @param {{ slug: string, id: string, trace: TraceRead, live: boolean, tail: boolean, opened: Opened }} props
  */
-export function CommandsTab({ slug, id, trace, live, opened }) {
+export function CommandsTab({ slug, id, trace, live, tail, opened }) {
   const filter = useFilter("", { delay: TYPING_MS, kept: false });
   const [said, setSaid] = useState(/** @type {{ answer: CommandsPage } | null} */ (null));
   const reloads = useReadsSince(trace.made);
@@ -545,6 +600,7 @@ export function CommandsTab({ slug, id, trace, live, opened }) {
           hint: "the programs a session starts are recorded with CLAUDE_AIRLOCK_PROC_LOG=1",
         });
   return [
+    h(ProcessesChart, { slug, id, trace, live, tail, filter }),
     h(ProgramsRun, { trace, filter, opened }),
     h(
       "div",
@@ -562,7 +618,7 @@ export function CommandsTab({ slug, id, trace, live, opened }) {
         filter,
         placeholder: "is:git is:flagged is:failed program:node -is:git words",
         label:
-          "Filter the commands: is:git, remote, flagged, failed, out, rewrite, trust or reached, program: and the name of a program, a minus for the opposite, and words of the command line or its directory",
+          "Filter the commands: is:git, remote, flagged, failed, out, rewrite, trust or reached, program: and the name of a program, tree: and the number a click on the tree writes for a program and all it started, a minus for the opposite, and words of the command line or its directory",
       }),
       h(
         "div",

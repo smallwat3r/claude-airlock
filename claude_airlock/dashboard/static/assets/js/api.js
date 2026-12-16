@@ -3,7 +3,7 @@
 // route is a function of its own, its answer typed as the server makes it
 // (see types.d.ts).
 
-/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, HistoryAnswer, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
+/** @import { ActivityItem, ChangesAnswer, CommandsPage, ConversationBrief, ConversationRecords, ConversationsPage, EventAnswer, EventsPage, HistoryAnswer, IndexAnswer, Meta, Note, OverviewAnswer, PlacesPage, ProcessesAnswer, ProjectAnswer, ProjectsAnswer, ProjectStats, RunAnswer, RunRecords, RunsPage, RunsPayload, TimelineAnswer, TraceAnswer, TroublesAnswer, TurnsAnswer } from "./types" */
 
 const API = "/api/v1";
 // How long the stream waits to open again once closed for good, as when
@@ -314,6 +314,15 @@ export const api = {
   commands: (slug, id, asked, signal) =>
     /** @type {Promise<CommandsPage>} */ (
       get(`${conversationPath(slug, id)}/commands${query(asked)}`, signal)
+    ),
+  /**
+   * @param {string} slug
+   * @param {string} id
+   * @param {AbortSignal} [signal]
+   */
+  processes: (slug, id, signal) =>
+    /** @type {Promise<ProcessesAnswer>} */ (
+      get(`${conversationPath(slug, id)}/processes`, signal)
     ),
   /**
    * @param {string} slug

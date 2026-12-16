@@ -678,7 +678,7 @@ function TraceShown({ slug, id, answer, reading, embedded, q, tab }) {
   /** @type {Record<PanelId, TabBody>} */
   const panels = {
     events: { count: trace.events, keep: true, render: () => timeline },
-    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live, opened }) },
+    commands: { keep: true, render: () => h(CommandsTab, { slug, id, trace, live, tail, opened }) },
     context: { render: () => h(ToldTab, { slug, id, told: trace.told }) },
     files: { render: () => h(FilesTab, { slug, id, trace, opened }) },
     network: {

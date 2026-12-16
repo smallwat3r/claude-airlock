@@ -1337,6 +1337,50 @@ export interface CommandsPage {
   commands: Command[];
 }
 
+/** A program of the tree of a conversation's programs, under the one that started it. */
+export interface TreeProgram {
+  /** The place of its event in the trace, which tree:N chooses it and what it started by. */
+  i: number;
+  /** The place in the list of the program that started it, which comes before it, null for one none of them started. */
+  up: number | null;
+  t: number;
+  /** How long it ran, null where its end is not known: of a session that runs, it runs still. */
+  ran: number | null;
+  name: string;
+  /** Its command line, cut short. */
+  line: string;
+  /** How it ended in words, exit 2 or killed by SIGKILL, empty where not known. */
+  exit: string;
+  failed: boolean;
+  /** What follows the call it ran under, a key of the tree's calls, empty for none. */
+  call: string;
+  /** When it opened each connection of its own, the first few, and whether that went wrong. */
+  opened: [number, boolean][];
+  /** How many it opened in all. */
+  opens: number;
+}
+
+/** A call a program of the tree ran under, as the list says it, why it was made and what its exit code means cut short. */
+export type TreeCall = Pick<
+  RanUnder,
+  "i" | "tool" | "why" | "done" | "failed" | "exit" | "meaning" | "interrupted"
+>;
+
+/** GET .../processes: the programs of a conversation, each under the one that started it. */
+export interface ProcessesAnswer {
+  schema: Schema;
+  made: number;
+  /** The first programs, those that started others before them. */
+  programs: TreeProgram[];
+  /** The calls they ran under, by what follows each. */
+  calls: Record<string, TreeCall>;
+  /** How many programs it started, and of those how many a trace keeps. */
+  all: number;
+  kept: number;
+  /** When its last event was, what a program whose end is not known ran to, null of none. */
+  end: number | null;
+}
+
 /** An event's values as --trace --json writes them, those of its kind after the first five. */
 export interface EventValues {
   schema: Schema;
