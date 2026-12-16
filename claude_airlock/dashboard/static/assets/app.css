@@ -74,6 +74,11 @@ td.num,
 .kbd,
 .record__whole,
 .spark,
+.treemap__head,
+.treemap__lines,
+.treemap__name,
+.treemap__tip-path,
+.treemap-chosen__what,
 .latest,
 .legend-item,
 .length,
@@ -4279,6 +4284,202 @@ button.ev__link[aria-pressed="true"] {
   width: 60%;
   max-width: 0;
   min-width: var(--size-cell-min);
+}
+
+/* The files changed as a map: a box for each, within the box of its
+   directory under a head that names it, several too small to see as
+   one with a dashed edge. The ground of a box goes from the green of
+   the lines a diff adds to the red of those it removes, by how much of
+   what changed in it was added; amber stripes and edge say it is
+   outside the project, a red edge on its left that a call on it
+   failed */
+.treemap {
+  margin-bottom: var(--space-3);
+}
+
+.treemap__plot {
+  position: relative;
+  margin: var(--space-1);
+}
+
+.treemap__plot:focus-visible {
+  outline-offset: var(--size-ring-offset);
+}
+
+.treemap__boxes {
+  position: absolute;
+  inset: 0;
+}
+
+.treemap__box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--color-text-primary);
+  background-color: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
+  cursor: pointer;
+}
+
+.treemap__box--dir {
+  padding: 0 var(--space-1);
+  background-color: transparent;
+  border-color: var(--color-border-strong);
+}
+
+.treemap__box--fold,
+.treemap__box--more {
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+}
+
+.treemap__box--added {
+  background-color: color-mix(in srgb, var(--color-good) 34%, var(--color-surface-panel));
+}
+
+.treemap__box--mostly-added {
+  background-color: color-mix(in srgb, var(--color-good) 18%, var(--color-surface-panel));
+}
+
+.treemap__box--even {
+  background-color: color-mix(in srgb, var(--color-text-tertiary) 20%, var(--color-surface-panel));
+}
+
+.treemap__box--mostly-removed {
+  background-color: color-mix(in srgb, var(--color-critical) 13%, var(--color-surface-panel));
+}
+
+/* Less of the red than of the green, for the two to differ in lightness
+   too, as they are seen by those who tell red from green apart badly */
+.treemap__box--removed {
+  background-color: color-mix(in srgb, var(--color-critical) 24%, var(--color-surface-panel));
+}
+
+.treemap__box--outside {
+  border-color: var(--color-warning);
+}
+
+.treemap__box--outside:not(.treemap__box--dir),
+.treemap-swatch--outside {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-warning) 30%, transparent) 0 1px,
+    transparent 1px 5px
+  );
+}
+
+.treemap__box--failed {
+  border-left: var(--size-indicator) solid var(--color-critical);
+}
+
+.treemap__box--pointed:not(.treemap__box--dir) {
+  z-index: 1;
+  border-color: var(--color-border-control);
+}
+
+.treemap__box--chosen {
+  outline: var(--size-indicator) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-indicator));
+}
+
+.treemap__box--chosen:not(.treemap__box--dir) {
+  z-index: 1;
+}
+
+.treemap__head,
+.treemap__name,
+.treemap__lines {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.treemap__head {
+  line-height: calc(1rem - var(--size-hairline));
+  color: var(--color-text-tertiary);
+}
+
+.treemap__box--pointed > .treemap__head,
+.treemap__box--chosen > .treemap__head {
+  color: var(--color-text-primary);
+}
+
+.treemap__away,
+.treemap__tip-away {
+  color: var(--color-warning);
+}
+
+.treemap__tip-failed {
+  color: var(--color-critical);
+}
+
+.treemap__tip {
+  margin-top: var(--space-4);
+}
+
+.treemap__tip--above {
+  margin-top: calc(-1 * var(--space-2));
+  transform: translate(var(--space-3), -100%);
+}
+
+.treemap__tip--above.tooltip--left {
+  transform: translate(calc(-100% - var(--space-3)), -100%);
+}
+
+.treemap__tip-path {
+  overflow-wrap: anywhere;
+}
+
+.treemap-swatch {
+  display: inline-block;
+  width: var(--size-swatch);
+  height: var(--size-bar);
+  background-color: var(--color-surface-panel);
+  border: var(--size-hairline) solid var(--color-border);
+}
+
+.treemap-swatch--added {
+  background-color: color-mix(in srgb, var(--color-good) 34%, var(--color-surface-panel));
+}
+
+.treemap-swatch--even {
+  background-color: color-mix(in srgb, var(--color-text-tertiary) 20%, var(--color-surface-panel));
+}
+
+.treemap-swatch--removed {
+  background-color: color-mix(in srgb, var(--color-critical) 24%, var(--color-surface-panel));
+}
+
+.treemap-swatch--outside {
+  border-color: var(--color-warning);
+}
+
+.treemap-swatch--failed {
+  border-left: var(--size-indicator) solid var(--color-critical);
+}
+
+/* The box chosen on the map whose files the list shows alone */
+.treemap-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.treemap-chosen__what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The outcome of a call that failed, a link to it in red as what went

@@ -345,9 +345,14 @@ The other tabs:
   could be driven from claude.ai. Where planted instructions were read,
   a red box comes first, by where they were read. Each box links to its
   events.
-- **files**: the files changed, one row each with how many calls
-  changed it, the lines they added and removed, how many failed and
-  when it was last changed, files outside the project marked. A row
+- **files**: first a map of the files changed, by directory, each file
+  a box as large as the lines changed in it, green where lines were
+  added and red where they were removed, striped in amber outside the
+  project and edged in red where a call on it failed. Point at a box
+  for its figures, click it to list its files alone. Then the files
+  changed, one row each with how many calls changed it, the lines they
+  added and removed, how many failed and when it was last changed,
+  files outside the project marked. A row
   opens on its calls, each with its time, its turn and why it was made
   when Claude said, and the diff of an edit or what a write put in the
   file. Below, the files written outside the project, the files Claude

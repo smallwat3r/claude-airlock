@@ -1,22 +1,25 @@
-// The files a conversation changed, a row each: how many calls changed
-// it, the lines they added and removed, how many failed, and when it was
-// last changed. A row opens on its calls, each with when it came, in
-// which turn, why Claude made it, and what it changed, read from its
-// event as it is opened: the diff of an edit, or what a write put in the
-// file. Read apart from the trace, again as it is (see Dashboard.section
-// of api.py).
+// The files a conversation changed, as a map of their directories (see
+// treemap.js), then a row each: how many calls changed it, the lines
+// they added and removed, how many failed, and when it was last changed.
+// A box chosen on the map has the list show its files alone. A row opens
+// on its calls, each with when it came, in which turn, why Claude made
+// it, and what it changed, read from its event as it is opened: the diff
+// of an edit, or what a write put in the file. Read apart from the
+// trace, again as it is (see Dashboard.section of api.py).
 
-import { h } from "preact";
+import { Fragment, h } from "preact";
 import { useState } from "preact/hooks";
 import { api } from "../../api.js";
 import * as fmt from "../../format.js";
 import { followQuery, turnQuery } from "../../filters.js";
 import { diffKind, eventAt, useWholeEvent } from "../../components/events.js";
 import { heldRows, wrongRow } from "../../components/table.js";
+import { choiceOf, FilesMap } from "../../components/treemap.js";
 import { Empty, ErrorState, Loading, Tag } from "../../components/ui.js";
 import { CutShort, EventsLink, FailedCount, PartPending, useTracePart } from "../parts.js";
 
 /** @import { Column } from "../../components/table.js" */
+/** @import { Chosen, MapBox } from "../../components/treemap.js" */
 /** @import { ChangedFile, FileChange, TraceRead } from "../../types" */
 
 // The lines of a call's event that say what it changed, by what each
@@ -25,6 +28,8 @@ const CHANGED = ["diff: ", "content: ", "source: "];
 // The changes of a file whose diffs show as it opens, at most: past it,
 // each shows on a click
 const OPEN_AT_ONCE = 3;
+// The files changed from which the map of them is drawn over their list
+const MAPPED_FROM = 2;
 
 /**
  * Of the lines of a call's event, those that say what it changed, each
@@ -219,30 +224,79 @@ const FILE_COLUMNS = [
 ];
 
 /**
- * The files a conversation changed, read apart and again as its trace is,
- * a row each in the order they were first changed, which opens on the
- * calls that changed it and what each changed
+ * What the list says of the box chosen on the map: what it is, how many
+ * of the files it shows, and a button that shows them all again
+ * @param {{ chosen: Chosen, shown: number, all: number, onAll: () => void }} props
+ */
+function ChosenLine({ chosen, shown, all, onAll }) {
+  return h(
+    "div",
+    { class: "treemap-chosen" },
+    h("span", { class: "treemap-chosen__what" }, chosen.said),
+    h("span", { class: "text-quiet" }, `${fmt.count(shown)} of ${fmt.plural(all, "file")}`),
+    h(
+      "button",
+      {
+        class: "btn btn--sm",
+        type: "button",
+        title: "List every file changed, Escape on the map",
+        onClick: onAll,
+      },
+      "all files",
+    ),
+  );
+}
+
+/**
+ * The files a conversation changed, read apart and again as its trace is:
+ * as a map, then a row each in the order they were first changed, which
+ * opens on the calls that changed it and what each changed. A box chosen
+ * on the map has the list show its files alone, the one file open.
  * @param {{ slug: string, id: string, trace: TraceRead }} props
  */
 export function ChangesTable({ slug, id, trace }) {
   const reading = useTracePart(api.changes, slug, id, trace);
+  const [chosen, setChosen] = useState(/** @type {Chosen | null} */ (null));
   const { answer } = reading;
   if (!trace.changes.changes) return h(Empty, { text: "no file was changed" });
   if (!answer) return h(PartPending, { reading, label: "reading the changes" });
   const { made } = answer;
+  const files = chosen ? answer.files.filter(chosen.has) : answer.files;
+  const only = chosen && files.length === 1 ? files[0] : undefined;
   return [
-    heldRows({
-      caption: "The files changed",
-      rows: answer.files,
-      rowKey: (file) => file.path,
-      sortBy: "last",
-      descending: true,
-      columns: FILE_COLUMNS,
-      rowClass: (file) => wrongRow(file.failed ? "critical" : file.outside ? "warning" : null),
-      detail: (file) => h(FileChanges, { file, slug, id, made, stale: reading.reload }),
-      empty: "no file was changed",
-      compact: true,
-    }),
+    answer.files.length >= MAPPED_FROM
+      ? h(FilesMap, {
+          files: answer.files,
+          chosen: chosen?.key ?? null,
+          onChoose: (/** @type {MapBox | null} */ box) => setChosen(box && choiceOf(box)),
+        })
+      : null,
+    chosen
+      ? h(ChosenLine, {
+          chosen,
+          shown: files.length,
+          all: answer.files.length,
+          onAll: () => setChosen(null),
+        })
+      : null,
+    // Drawn anew as another box is chosen, for its one file to be open
+    h(
+      Fragment,
+      { key: chosen?.key ?? "" },
+      heldRows({
+        caption: "The files changed",
+        rows: files,
+        rowKey: (file) => file.path,
+        sortBy: "last",
+        descending: true,
+        columns: FILE_COLUMNS,
+        rowClass: (file) => wrongRow(file.failed ? "critical" : file.outside ? "warning" : null),
+        detail: (file) => h(FileChanges, { file, slug, id, made, stale: reading.reload }),
+        empty: "no file was changed",
+        compact: true,
+        openFirst: only ? [only.path] : undefined,
+      }),
+    ),
     answer.unlisted
       ? h(
           "p",
