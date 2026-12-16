@@ -2,8 +2,11 @@
 // place their captures saw, with what was done there in all, filtered by
 // a query (project:api port:443 proto:https is:failed and words of the
 // host) and read a page at a time. Each place leads to the sessions that
-// reached it. What each session reached is read once it is over, in the
-// background: the list asks again while some are not read yet.
+// reached it. Above them, what each project carried to each host, as a
+// flow from the one to the other (see components/flow.js), of the places
+// the filter takes: a click on a project or a host filters by it. What
+// each session reached is read once it is over, in the background: the
+// list asks again while some are not read yet.
 
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -12,6 +15,7 @@ import * as fmt from "../format.js";
 import { useAnswer, useTitle } from "../hooks.js";
 import { link } from "../router.js";
 import * as store from "../store.js";
+import { FlowChart } from "../components/flow.js";
 import { listCount, pagedTable } from "../components/paged.js";
 import { wrongRow } from "../components/table.js";
 import { FilterInput, parseQuery, Presets, useFilter } from "../components/search.js";
@@ -22,6 +26,8 @@ import { Ago, Failed, FailedCount, placeGravity } from "./parts.js";
 import { ProjectHeader } from "./projects.js";
 
 /** @import { Query } from "../api.js" */
+/** @import { FlowNode, FlowPicking } from "../components/flow.js" */
+/** @import { Filter } from "../components/search.js" */
 /** @import { Column } from "../components/table.js" */
 /** @import { Place, PlacesPage, PlacesSessions } from "../types" */
 
@@ -312,6 +318,51 @@ function PlaceFigures({ answer, reading }) {
 const placeKey = (one) =>
   `${one.protocol} ${one.named ? "name" : "address"} ${one.host} ${one.port}`;
 
+/**
+ * A query with a word in it, or without it where it holds it already,
+ * the others as typed
+ * @param {string} text
+ * @param {string} word
+ */
+export function toggledWord(text, word) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lower = word.toLowerCase();
+  const held = words.some((one) => one.toLowerCase() === lower);
+  return (held ? words.filter((one) => one.toLowerCase() !== lower) : [...words, word]).join(" ");
+}
+
+/**
+ * The word of the filter a node of the flows picks: its project by its
+ * slug, its host as a word of the hosts
+ * @param {FlowNode} node
+ */
+const wordOf = (node) =>
+  node.of && "slug" in node.of ? `project:${node.of.slug}` : asWord(node.of?.host ?? "");
+
+/**
+ * What a click on a node of the flows does: lists the places of its
+ * project or of its host alone, or lets go of that again. Of the page of
+ * a project, its hosts alone.
+ * @param {Filter} filter
+ * @param {string} slug
+ * @returns {FlowPicking}
+ */
+function flowPicking(filter, slug) {
+  /** @param {FlowNode} node */
+  const picked = (node) => {
+    const { terms, free } = parseQuery(filter.text, KEYS);
+    if (node.of && "slug" in node.of) return (terms.project ?? []).includes(node.of.slug);
+    return free.includes((node.of?.host ?? "").toLowerCase());
+  };
+  return {
+    can: (node) => node.side === "host" || !slug,
+    picked,
+    title: (node) =>
+      picked(node) ? "a click again lets go of it" : "a click lists its places alone",
+    onPick: (node) => filter.set(toggledWord(filter.typed.value, wordOf(node))),
+  };
+}
+
 /** @param {Place} one */
 const placeClass = (one) => wrongRow(placeGravity(one));
 
@@ -362,6 +413,13 @@ function Places({ slug, q }) {
           })
         : null,
     ),
+    answer?.flows.links.length
+      ? h(FlowChart, {
+          flows: answer.flows,
+          title: slug ? "hosts reached" : "projects to hosts",
+          picking: flowPicking(filter, slug),
+        })
+      : null,
     pagedTable({
       read: api.network,
       ask: { ...askOf(filter.text), slug },

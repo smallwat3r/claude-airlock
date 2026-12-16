@@ -437,6 +437,13 @@ which projects, connections, failures and denials, bytes each way, a
 chart of traffic over time, and when it was last reached. Its count of
 sessions links to them. A project's page has its own network list.
 
+Above the list, a diagram shows which projects reached which hosts.
+Each band runs from a project to a host, as thick as the traffic between
+them, in bytes or in connections, and what failed or was denied is red.
+Pointing at a band or a host says what went there, and a click on a
+project or a host filters the list to it. The diagram follows the
+filter, so `is:failed` draws only where things went wrong.
+
 A session's capture is read once the session is over, in the background,
 and the page fills in as captures are read, a row of cells beside its
 note showing how many are done. The latest 2,000 sessions are covered.

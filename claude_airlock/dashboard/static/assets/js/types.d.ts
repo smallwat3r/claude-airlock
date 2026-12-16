@@ -1441,6 +1441,52 @@ export interface PlacesPage {
   };
   sessions: PlacesSessions;
   places: Place[];
+  flows: Flows;
+}
+
+/** What runs carried, from a project to a host or of one of them in all. */
+export interface Flowed {
+  connections: number;
+  bytes_out: number;
+  bytes_in: number;
+  /** Connections refused or not answered. */
+  failed: number;
+  /** Requests the egress proxy denied. */
+  denied: number;
+  /** How many runs did, of the pair or of the one. */
+  sessions: number;
+}
+
+/** A project of the flows, with what its runs carried to the hosts in all. */
+export interface FlowProject extends Flowed {
+  slug: string;
+  name: string;
+}
+
+/** A host of the flows, all of its ports, with what was carried there in all. */
+export interface FlowHost extends Flowed {
+  /** Its name, or its address without one. */
+  host: string;
+  named: boolean;
+  /** The first of its ports, the lowest first. */
+  ports: number[];
+  ports_left_out: number;
+}
+
+/** What went from a project to a host, each by its place in its list, -1 for the others summed. */
+export interface FlowLink extends Flowed {
+  project: number;
+  host: number;
+}
+
+/** What each project carried to each host, of the places the query chose, see flows of reach.py. */
+export interface Flows {
+  projects: FlowProject[];
+  hosts: FlowHost[];
+  links: FlowLink[];
+  /** Those past the ones kept, summed as one in the links. */
+  projects_left_out: number;
+  hosts_left_out: number;
 }
 
 /** The data of the stream's activity event: an event of a running session. */

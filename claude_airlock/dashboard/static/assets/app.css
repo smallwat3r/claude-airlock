@@ -71,6 +71,8 @@ td.num,
 .facts__value,
 .filter__input,
 .filter__prompt,
+.flow__node--host .flow__label,
+.flow__value,
 .hbar__text,
 .head__path,
 .heatgrid__name,
@@ -2608,6 +2610,118 @@ button.ev__link[aria-pressed="true"] {
   .col-spark {
     display: none;
   }
+}
+
+/* The flows from the projects to the hosts: each band faint in the
+   colour of its project, brighter under the pointer, the others faded
+   then, what failed or was denied of it red at its foot. The bars of the
+   hosts and of the others grey. A node that filters the places by it
+   shows so under the pointer and the focus, and once picked its name is
+   in the accent. */
+.flow {
+  margin-bottom: var(--space-3);
+}
+
+.flow__by .seg {
+  height: calc(var(--size-control-sm) - 2 * var(--size-hairline));
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.flow .chart__body {
+  min-height: 0;
+}
+
+.flow__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.flow--c1 {
+  --flow-colour: var(--color-agent-1);
+}
+
+.flow--c2 {
+  --flow-colour: var(--color-agent-2);
+}
+
+.flow--c3 {
+  --flow-colour: var(--color-agent-3);
+}
+
+.flow--c4 {
+  --flow-colour: var(--color-agent-5);
+}
+
+.flow--c5 {
+  --flow-colour: var(--color-agent-6);
+}
+
+.flow__fill {
+  fill: var(--flow-colour, var(--color-text-tertiary));
+  fill-opacity: 0.35;
+}
+
+.flow__red {
+  fill: var(--color-critical);
+  fill-opacity: 0.85;
+}
+
+.flow__band.is-lit .flow__fill {
+  fill-opacity: 0.7;
+}
+
+.flow__bands.is-pointed .flow__band:not(.is-lit) .flow__fill {
+  fill-opacity: 0.1;
+}
+
+.flow__bands.is-pointed .flow__band:not(.is-lit) .flow__red {
+  fill-opacity: 0.35;
+}
+
+.flow__bar {
+  fill: var(--flow-colour, var(--color-text-tertiary));
+}
+
+.flow__hit {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.flow__label {
+  fill: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.flow__value,
+.flow__node--others .flow__label {
+  fill: var(--color-text-tertiary);
+}
+
+.flow__node--picks {
+  cursor: pointer;
+  outline: none;
+}
+
+.flow__node--picks:hover .flow__name,
+.flow__node--picks:focus-visible .flow__name {
+  fill: var(--color-text-primary);
+  text-decoration: underline;
+}
+
+.flow__node--picks:focus-visible .flow__hit {
+  stroke: var(--color-focus-ring);
+  stroke-width: var(--size-ring);
+}
+
+.flow__node.is-picked .flow__name {
+  fill: var(--color-accent);
+}
+
+.flow__wrong-count {
+  color: var(--color-critical);
 }
 
 /* How many a list given cut leaves out, under it, and under a table as
