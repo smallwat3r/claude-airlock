@@ -220,11 +220,9 @@ Python, each as long as it ran, eight test workers side by side, the
 runs that failed in red, and the quiet stretches
 folded](docs/img/dashboard-commands.png)
 
-![A conversation's health zoomed in on a quarter of an hour: memory
-rising to 91% of its 4 GB limit, red at the top, while the tests ran on
-eight workers, CPU peaks in amber, and the tooltip at the peak with each
-value against its limit and the commands that ran just
-before](docs/img/dashboard-health.png)
+![A map of the 14 files a conversation changed, by directory: the rate
+limiter and its tests the largest, in green for the lines added, paler
+where lines were removed too](docs/img/dashboard-files.png)
 
 ![Which projects reached which hosts: bands from four projects to the
 hosts they connected to, as thick as their connections, most of them to
