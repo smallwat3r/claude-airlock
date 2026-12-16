@@ -111,7 +111,7 @@ claude-airlock --add-dir ~/code/api            # mount a second project read-wri
 claude-airlock --add-dir-ro ~/code/lib         # mount reference code read-only
 claude-airlock --worktree feature-x            # a second session on its own git worktree
 claude-airlock --shell                         # bash in the same sandbox, to look around
-claude-airlock --unlisted -p "commit this"     # keep it off /resume, see Editor integration
+claude-airlock --unlisted -p "commit this"     # keep it off /resume and --continue
 
 # The image
 claude-airlock --rebuild                       # rebuild from scratch, then exit
@@ -271,27 +271,6 @@ Lines marked `claude` come from the transcript. Lines marked `sandbox`
 were recorded from outside the container. `--trace --follow` shows the
 same lines live, and `--trace stats` sums up every session of the
 project. See [docs/trace.md](docs/trace.md).
-
-## Editor integration
-
-Point your editor's Claude Code integration at `claude-airlock` instead
-of `claude`. For Emacs with
-[claude-code.el](https://github.com/stevemolitor/claude-code.el):
-
-```elisp
-(setq claude-code-program (executable-find "claude-airlock"))
-```
-
-Each claude-code.el buffer gets its own container (named after
-`CLAUDE_BUFFER_NAME`), so several sessions on one project work side by
-side. It runs in line mode, so no terminal emulator is needed:
-`claude-airlock` works the same from `M-x shell`.
-
-`--unlisted` is for sessions nobody will come back to, such as an
-editor command that commits. Line mode's `/resume` does not offer them
-and `--continue` skips them, but they are recorded and traced like any
-other session, and `/resume ID` still resumes one. It only applies to a
-new session, not with `--resume`, `--continue` or `--session-id`.
 
 ## Reaching a session from elsewhere
 
